@@ -75,8 +75,40 @@ const Migration0001 = Effect.gen(function* () {
   `;
 });
 
-const migrations = { "1_FactoryCoordinator": Migration0001 };
-const LATEST_FACTORY_MIGRATION_ID = 1;
+const Migration0002 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-2: the request and logical step an upstream thread belongs to, and its runner emitter.
+  yield* sql`
+    CREATE TABLE factory_threads (
+      thread_id TEXT PRIMARY KEY NOT NULL,
+      request_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      parent_step_id TEXT,
+      label TEXT NOT NULL,
+      emitter_id TEXT
+    ) WITHOUT ROWID
+  `;
+  // The last status mapped for each upstream item, so only status transitions become events.
+  yield* sql`
+    CREATE TABLE factory_item_state (
+      item_key TEXT PRIMARY KEY NOT NULL,
+      status TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  // How far the ingestor has followed upstream's global event sequence.
+  yield* sql`
+    CREATE TABLE factory_ingest_cursor (
+      name TEXT PRIMARY KEY NOT NULL,
+      upstream_sequence INTEGER NOT NULL
+    ) WITHOUT ROWID
+  `;
+});
+
+const migrations = {
+  "1_FactoryCoordinator": Migration0001,
+  "2_FactoryIngestor": Migration0002,
+};
+const LATEST_FACTORY_MIGRATION_ID = 2;
 
 const run = Migrator.make({});
 

@@ -77,6 +77,14 @@ export interface FactoryTarget {
   readonly label: string;
 }
 
+/** The tuple a provider turn ran under; a turn of a superseded attempt fences as late. */
+export interface FactoryTurnOwner {
+  readonly attemptId: FactoryAttemptId;
+  readonly runId: FactoryRunId;
+  readonly leaseFence: FactoryLeaseFence;
+  readonly turnEpoch: FactoryTurnEpoch;
+}
+
 export type FactoryTurnEndReason = "completed" | "interrupted" | "failed" | "killed";
 
 /** Events after a cursor are replayed only this far back; older cursors get the projection. */
@@ -164,6 +172,12 @@ export interface FactoryCoordinatorShape {
     readonly attemptId: FactoryAttemptId;
     readonly nativeTurnRef: string;
   }) => Effect.Effect<FactoryTurnEpoch | null, FactoryCoordinatorError>;
+  /** The attempt and epoch an upstream provider turn ran under, in any attempt of the step. */
+  readonly turnOwner: (input: {
+    readonly requestId: FactoryRequestId;
+    readonly stepId: FactoryStepId;
+    readonly nativeTurnRef: string;
+  }) => Effect.Effect<FactoryTurnOwner | null, FactoryCoordinatorError>;
   readonly currentTargets: (
     requestId: FactoryRequestId,
   ) => Effect.Effect<ReadonlyArray<FactoryTarget>, FactoryCoordinatorError>;
@@ -635,6 +649,35 @@ const make = Effect.gen(function* () {
       Effect.mapError(fail("turnEpochFor")),
     );
 
+  const turnOwner: FactoryCoordinatorShape["turnOwner"] = ({ requestId, stepId, nativeTurnRef }) =>
+    sql<{
+      readonly attempt_id: string;
+      readonly run_id: string;
+      readonly lease_fence: number;
+      readonly turn_epoch: number;
+    }>`
+      SELECT t.attempt_id, a.run_id, a.lease_fence, t.turn_epoch
+      FROM factory_turns t
+      JOIN factory_attempts a ON a.attempt_id = t.attempt_id
+      WHERE t.native_turn_ref = ${nativeTurnRef} AND a.request_id = ${requestId}
+        AND a.step_id = ${stepId}
+      ORDER BY a.lease_fence DESC
+      LIMIT 1
+    `.pipe(
+      Effect.map((rows) => {
+        const row = rows[0];
+        return row === undefined
+          ? null
+          : {
+              attemptId: row.attempt_id as FactoryAttemptId,
+              runId: row.run_id as FactoryRunId,
+              leaseFence: row.lease_fence as FactoryLeaseFence,
+              turnEpoch: row.turn_epoch as FactoryTurnEpoch,
+            };
+      }),
+      Effect.mapError(fail("turnOwner")),
+    );
+
   const currentTargets: FactoryCoordinatorShape["currentTargets"] = (requestId) =>
     sql<{
       readonly run_id: string;
@@ -778,6 +821,7 @@ const make = Effect.gen(function* () {
     beginTurn,
     endTurn,
     turnEpochFor,
+    turnOwner,
     currentTargets,
     activeEmitters,
     readProjection,
