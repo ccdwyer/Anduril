@@ -1,0 +1,72 @@
+{
+  "ac_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "attempts": [
+    {
+      "attempt": 1,
+      "detail": "The verifier session did not give a valid result.",
+      "dir": "$WORK/runs/r5/proof/0-a1/scenario-1-a1",
+      "kind": "invalid",
+      "problems": ["claude exited 1", "structured_output missing or not an object"],
+      "scenario": 1,
+      "timing": {
+        "evidence": 0.0,
+        "install": 0.4,
+        "launch": 0.1,
+        "reset": 0.8,
+        "reset_kind": "clean",
+        "session": 0.9,
+        "total": 3.1,
+        "user": 0.0
+      },
+      "transcript_whole": true,
+      "usd": 0.0
+    },
+    {
+      "attempt": 2,
+      "detail": "The verifier session did not give a valid result.",
+      "dir": "$WORK/runs/r5/proof/0-a1/scenario-1-a2",
+      "kind": "invalid",
+      "problems": ["claude exited 1", "structured_output missing or not an object"],
+      "scenario": 1,
+      "timing": {
+        "evidence": 0.0,
+        "install": 1.0,
+        "launch": 0.1,
+        "reset": 69.7,
+        "reset_kind": "erase",
+        "session": 1.0,
+        "total": 72.6,
+        "user": 0.0
+      },
+      "transcript_whole": true,
+      "usd": 0.0
+    }
+  ],
+  "candidate": "manual smoke build",
+  "control": "none",
+  "design_diffs": [],
+  "device": "iPhone 17",
+  "ended": "2026-12-05T18:41:25Z",
+  "fixtures": {
+    "1": "none"
+  },
+  "flaky": false,
+  "notes": [],
+  "os": "26.5",
+  "outcome": "verifier_error",
+  "plan_shas": {},
+  "review_marks": [],
+  "runtime_version": "manual",
+  "sha": "0000000000000000000000000000000000000000",
+  "started": "2026-12-05T18:38:15Z",
+  "timing": {
+    "argent": 1.9,
+    "control": 111.5,
+    "setup": 0.0,
+    "total": 189.1,
+    "unit": "s"
+  },
+  "update_group": "manual",
+  "update_id": "manual",
+  "usd": 0.0
+}

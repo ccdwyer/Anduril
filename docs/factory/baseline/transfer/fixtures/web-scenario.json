@@ -1,0 +1,16 @@
+{
+  "number": 1,
+  "title": "The counter increments",
+  "account": "free",
+  "setup": "",
+  "start": "The page opens at its root URL.",
+  "steps": [
+    {
+      "number": 1,
+      "action": "Tap the button \"Count is 0\".",
+      "expects": ["The button shows \"Count is 1\"."],
+      "literals": ["Count is 0", "Count is 1"],
+      "design_matches": []
+    }
+  ]
+}

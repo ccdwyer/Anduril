@@ -1,0 +1,46 @@
+{
+  "ac_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "attempts": [
+    {
+      "attempt": 1,
+      "detail": "Factory could not make a test user on the dev backend.",
+      "dir": "$WORK/runs/r3/proof/0-a1/scenario-1-a1",
+      "kind": "infra",
+      "scenario": 1,
+      "timing": {
+        "install": 0.4,
+        "reset": 0.8,
+        "reset_kind": "clean",
+        "total": 15.2,
+        "user": 14.0
+      }
+    }
+  ],
+  "candidate": "manual smoke build",
+  "control": "none",
+  "design_diffs": [],
+  "device": "iPhone 17",
+  "ended": "2026-12-05T18:34:18Z",
+  "fixtures": {
+    "1": "none"
+  },
+  "flaky": false,
+  "notes": [],
+  "os": "26.5",
+  "outcome": "verifier_error",
+  "plan_shas": {},
+  "review_marks": [],
+  "runtime_version": "manual",
+  "sha": "0000000000000000000000000000000000000000",
+  "started": "2026-12-05T18:26:31Z",
+  "timing": {
+    "argent": 1.5,
+    "control": 449.9,
+    "setup": 0.0,
+    "total": 466.6,
+    "unit": "s"
+  },
+  "update_group": "manual",
+  "update_id": "manual",
+  "usd": 0.0
+}
