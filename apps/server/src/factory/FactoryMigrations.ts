@@ -1,0 +1,100 @@
+import * as Effect from "effect/Effect";
+import * as Migrator from "effect/sql/Migrator";
+import * as SqlClient from "effect/sql/SqlClient";
+
+/**
+ * Factory tables keep their own migration ledger. Upstream's migrator runs only ids above the
+ * highest one recorded, so a factory row in its list would block every later upstream migration
+ * (A-4 implementation map, storage row). Schema changes stay additive (plan B1 rollback).
+ */
+const FACTORY_MIGRATIONS_TABLE = "factory_sql_migrations";
+
+const Migration0001 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The request owns the intent revision and the gapless per-request `seq` counter.
+  yield* sql`
+    CREATE TABLE factory_requests (
+      request_id TEXT PRIMARY KEY NOT NULL,
+      intent_revision INTEGER NOT NULL DEFAULT 0,
+      last_seq INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE factory_emitters (
+      emitter_id TEXT PRIMARY KEY NOT NULL,
+      epoch INTEGER NOT NULL,
+      next_source_seq INTEGER NOT NULL DEFAULT 0
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE factory_attempts (
+      attempt_id TEXT PRIMARY KEY NOT NULL,
+      request_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      parent_step_id TEXT,
+      lease_fence INTEGER NOT NULL,
+      emitter_id TEXT,
+      turn_epoch INTEGER,
+      turn_open INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      label TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_attempts_by_request ON factory_attempts (request_id, active)`;
+  // The turn epoch each upstream provider turn was given.
+  yield* sql`
+    CREATE TABLE factory_turns (
+      attempt_id TEXT NOT NULL,
+      native_turn_ref TEXT NOT NULL,
+      turn_epoch INTEGER NOT NULL,
+      PRIMARY KEY (attempt_id, native_turn_ref)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE factory_events (
+      request_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      event_id TEXT NOT NULL UNIQUE,
+      emitter_id TEXT NOT NULL,
+      emitter_epoch INTEGER NOT NULL,
+      source_seq INTEGER NOT NULL,
+      event_json TEXT NOT NULL,
+      PRIMARY KEY (request_id, seq),
+      UNIQUE (emitter_id, emitter_epoch, source_seq)
+    ) WITHOUT ROWID
+  `;
+  // The durable client projection and its high-water mark, for cursors past the replay window.
+  yield* sql`
+    CREATE TABLE factory_projections (
+      request_id TEXT PRIMARY KEY NOT NULL,
+      projection_json TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+});
+
+const migrations = { "1_FactoryCoordinator": Migration0001 };
+const LATEST_FACTORY_MIGRATION_ID = 1;
+
+const run = Migrator.make({});
+
+/** Read-only, so the caller can decide whether it must take the server-ownership lock. */
+export const hasPendingFactoryMigrations = Effect.fn("hasPendingFactoryMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const ledger = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${FACTORY_MIGRATIONS_TABLE}
+  `;
+  if (ledger.length === 0) return true;
+  const [latest] = yield* sql<{ readonly id: number | null }>`
+    SELECT MAX(migration_id) AS id FROM factory_sql_migrations
+  `;
+  return (latest?.id ?? 0) < LATEST_FACTORY_MIGRATION_ID;
+});
+
+export const runFactoryMigrations = Effect.fn("runFactoryMigrations")(function* () {
+  // A current database must not take a write lock (CLI startup runs this too).
+  if (!(yield* hasPendingFactoryMigrations())) return [];
+  return yield* run({ loader: Migrator.fromRecord(migrations), table: FACTORY_MIGRATIONS_TABLE });
+});

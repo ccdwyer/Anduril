@@ -1,0 +1,789 @@
+import {
+  FactoryActivityProjection,
+  type FactoryActivityStreamItem,
+  type FactoryAttemptId,
+  type FactoryEmitterEpoch,
+  type FactoryEmitterId,
+  FactoryEvent,
+  type FactoryEventInput,
+  type FactoryIntentRevision,
+  type FactoryLeaseFence,
+  type FactoryRequestId,
+  type FactoryRunId,
+  type FactoryStepId,
+  type FactoryTurnEpoch,
+} from "@t3tools/contracts";
+import {
+  applyFactoryEvent,
+  emptyFactoryActivityProjection,
+  FACTORY_ATTEMPT_ENDED,
+  FACTORY_COORDINATOR_EMITTER_PREFIX,
+} from "@t3tools/shared/factoryActivity";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+/**
+ * The factory coordinator (B1-1): the durable owner of request, attempt, turn and emitter
+ * identities, the per-request `seq`, deduplication and the N2 fencing rule. Every write joins the
+ * caller's transaction when one is open, so B1 Steering commits a receipt, a hold and its event
+ * atomically.
+ */
+
+export class FactoryCoordinatorError extends Schema.TaggedError<FactoryCoordinatorError>()(
+  "FactoryCoordinatorError",
+  { operation: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return `Factory coordinator ${this.operation} failed.`;
+  }
+}
+
+export class FactoryStaleRevision extends Schema.TaggedError<FactoryStaleRevision>()(
+  "FactoryStaleRevision",
+  { requestId: Schema.String, expected: Schema.Number, current: Schema.Number },
+) {
+  override get message(): string {
+    return `Intent revision ${this.expected} is stale; ${this.requestId} is at ${this.current}.`;
+  }
+}
+
+export class FactoryTurnStillOpen extends Schema.TaggedError<FactoryTurnStillOpen>()(
+  "FactoryTurnStillOpen",
+  { attemptId: Schema.String, turnEpoch: Schema.Number },
+) {
+  override get message(): string {
+    return `Turn ${this.turnEpoch} of ${this.attemptId} has not been confirmed ended or killed.`;
+  }
+}
+
+export interface FactoryTarget {
+  readonly runId: FactoryRunId;
+  readonly stepId: FactoryStepId;
+  readonly parentStepId: FactoryStepId | null;
+  readonly attemptId: FactoryAttemptId;
+  readonly leaseFence: FactoryLeaseFence;
+  readonly turnEpoch: FactoryTurnEpoch | null;
+  readonly turnOpen: boolean;
+  readonly emitterId: FactoryEmitterId | null;
+  readonly emitterEpoch: FactoryEmitterEpoch | null;
+  readonly label: string;
+}
+
+export type FactoryTurnEndReason = "completed" | "interrupted" | "failed" | "killed";
+
+/** Events after a cursor are replayed only this far back; older cursors get the projection. */
+export const FACTORY_REPLAY_MAX_EVENTS = 256;
+const READ_BATCH = 256;
+
+export interface FactoryCoordinatorShape {
+  /**
+   * Coordinator time, epoch milliseconds. Monotonic within a process (anchored to the wall clock
+   * at start), so durations with both ends here survive host clock changes (A-11 clock rule).
+   */
+  readonly now: Effect.Effect<number>;
+  readonly appendEvent: (
+    input: FactoryEventInput,
+  ) => Effect.Effect<
+    { readonly event: FactoryEvent; readonly duplicate: boolean },
+    FactoryCoordinatorError
+  >;
+  /**
+   * Picks the emitter's next epoch and appends its opening handshake (source sequence 0) in one
+   * transaction, so concurrent openers never share an epoch.
+   */
+  readonly openEmitterEpoch: (
+    emitterId: FactoryEmitterId,
+    handshake: (emitterEpoch: FactoryEmitterEpoch) => FactoryEventInput,
+  ) => Effect.Effect<
+    { readonly event: FactoryEvent; readonly duplicate: boolean },
+    FactoryCoordinatorError
+  >;
+  /** The next source sequence for an emitter epoch the coordinator emits for. */
+  readonly allocateSourceSeq: (
+    emitterId: FactoryEmitterId,
+    emitterEpoch: FactoryEmitterEpoch,
+  ) => Effect.Effect<number, FactoryCoordinatorError>;
+  /**
+   * The epoch after any the emitter has used, opened or stored late, so a retried handshake never
+   * reuses a key a rejected one consumed.
+   */
+  readonly nextEmitterEpoch: (
+    emitterId: FactoryEmitterId,
+  ) => Effect.Effect<FactoryEmitterEpoch, FactoryCoordinatorError>;
+  readonly currentIntentRevision: (
+    requestId: FactoryRequestId,
+  ) => Effect.Effect<FactoryIntentRevision, FactoryCoordinatorError>;
+  readonly advanceIntentRevision: (input: {
+    readonly requestId: FactoryRequestId;
+    readonly expected: FactoryIntentRevision;
+    readonly commandId: string;
+  }) => Effect.Effect<FactoryIntentRevision, FactoryCoordinatorError | FactoryStaleRevision>;
+  /** Registers an attempt; a new attempt of the same step gets the next lease fence. */
+  readonly registerAttempt: (input: {
+    readonly requestId: FactoryRequestId;
+    readonly runId: FactoryRunId;
+    readonly stepId: FactoryStepId;
+    readonly parentStepId: FactoryStepId | null;
+    readonly attemptId: FactoryAttemptId;
+    readonly label: string;
+  }) => Effect.Effect<FactoryLeaseFence, FactoryCoordinatorError>;
+  readonly bindEmitter: (input: {
+    readonly attemptId: FactoryAttemptId;
+    readonly emitterId: FactoryEmitterId;
+  }) => Effect.Effect<void, FactoryCoordinatorError>;
+  readonly endAttempt: (
+    attemptId: FactoryAttemptId,
+  ) => Effect.Effect<void, FactoryCoordinatorError>;
+  /** N2 for authorization: the same check append uses, with an open turn required. */
+  readonly isCurrent: (input: {
+    readonly attemptId: FactoryAttemptId;
+    readonly leaseFence: FactoryLeaseFence;
+    readonly emitterId: FactoryEmitterId;
+    readonly emitterEpoch: FactoryEmitterEpoch;
+    readonly turnEpoch: FactoryTurnEpoch;
+  }) => Effect.Effect<boolean, FactoryCoordinatorError>;
+  readonly beginTurn: (
+    attemptId: FactoryAttemptId,
+    nativeTurnRef?: string,
+  ) => Effect.Effect<FactoryTurnEpoch, FactoryCoordinatorError | FactoryTurnStillOpen>;
+  readonly endTurn: (input: {
+    readonly attemptId: FactoryAttemptId;
+    readonly turnEpoch: FactoryTurnEpoch;
+    readonly reason: FactoryTurnEndReason;
+  }) => Effect.Effect<void, FactoryCoordinatorError>;
+  /** The epoch an upstream provider turn was given, if it began one. */
+  readonly turnEpochFor: (input: {
+    readonly attemptId: FactoryAttemptId;
+    readonly nativeTurnRef: string;
+  }) => Effect.Effect<FactoryTurnEpoch | null, FactoryCoordinatorError>;
+  readonly currentTargets: (
+    requestId: FactoryRequestId,
+  ) => Effect.Effect<ReadonlyArray<FactoryTarget>, FactoryCoordinatorError>;
+  readonly activeEmitters: () => Effect.Effect<
+    ReadonlyArray<{
+      readonly requestId: FactoryRequestId;
+      readonly attemptId: FactoryAttemptId;
+      readonly emitterId: FactoryEmitterId;
+    }>,
+    FactoryCoordinatorError
+  >;
+  readonly readProjection: (
+    requestId: FactoryRequestId,
+  ) => Effect.Effect<FactoryActivityProjection, FactoryCoordinatorError>;
+  readonly readEvents: (input: {
+    readonly requestId: FactoryRequestId;
+    readonly afterSeq: number;
+    readonly limit?: number;
+  }) => Effect.Effect<ReadonlyArray<FactoryEvent>, FactoryCoordinatorError>;
+  /** Snapshot when the cursor is missing or past the replay window, then every later event. */
+  readonly subscribeActivity: (input: {
+    readonly requestId: FactoryRequestId;
+    readonly afterSeq?: number | undefined;
+  }) => Stream.Stream<FactoryActivityStreamItem, FactoryCoordinatorError>;
+}
+
+export class FactoryCoordinator extends Context.Service<
+  FactoryCoordinator,
+  FactoryCoordinatorShape
+>()("t3/factory/FactoryCoordinator") {}
+
+const decodeEvent = Schema.decodeUnknownEffect(Schema.fromJsonString(FactoryEvent));
+const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(FactoryEvent));
+const decodeProjection = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(FactoryActivityProjection),
+);
+const encodeProjection = Schema.encodeEffect(Schema.fromJsonString(FactoryActivityProjection));
+
+const isCoordinatorEmitter = (emitterId: string) =>
+  emitterId.startsWith(FACTORY_COORDINATOR_EMITTER_PREFIX);
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const wallAtStart = yield* Clock.currentTimeMillis;
+  const monotonicAtStart = yield* Clock.monotonicTimeNanos;
+  const now = Clock.monotonicTimeNanos.pipe(
+    Effect.map((nanos) => wallAtStart + Number((nanos - monotonicAtStart) / 1_000_000n)),
+  );
+
+  // A nudge per committed append. Subscribers read the store, so an uncommitted or rolled-back
+  // write in a caller's transaction is never delivered.
+  const nudges = yield* PubSub.unbounded<FactoryRequestId>();
+
+  const fail = (operation: string) => (cause: unknown) =>
+    new FactoryCoordinatorError({ operation, cause });
+
+  const ensureRequest = (requestId: FactoryRequestId, now: number) =>
+    sql`
+      INSERT INTO factory_requests (request_id, created_at) VALUES (${requestId}, ${now})
+      ON CONFLICT (request_id) DO NOTHING
+    `;
+
+  const readProjectionRow = Effect.fn("FactoryCoordinator.readProjectionRow")(function* (
+    requestId: FactoryRequestId,
+  ) {
+    const rows = yield* sql<{ readonly projection_json: string }>`
+        SELECT projection_json FROM factory_projections WHERE request_id = ${requestId}
+      `;
+    const row = rows[0];
+    return row === undefined
+      ? emptyFactoryActivityProjection
+      : yield* decodeProjection(row.projection_json);
+  });
+
+  /**
+   * Plan 3.1 N2 for one attempt, read in one statement: it is active, belongs to the named request
+   * (and run and step, when named), the lease fence and emitter binding match, and the turn epoch
+   * is current. Runner work needs that turn open; liveness may come between turns.
+   */
+  const attemptIsCurrent = Effect.fn("FactoryCoordinator.attemptIsCurrent")(function* (input: {
+    readonly requestId: FactoryRequestId | null;
+    readonly runId: FactoryRunId | null;
+    readonly stepId: FactoryStepId | null;
+    readonly attemptId: FactoryAttemptId;
+    readonly leaseFence: FactoryLeaseFence | null;
+    readonly emitterId: FactoryEmitterId;
+    readonly emitterEpoch: FactoryEmitterEpoch | null;
+    readonly turnEpoch: FactoryTurnEpoch | null;
+    readonly requireOpenTurn: boolean;
+  }) {
+    const rows = yield* sql<{
+      readonly request_id: string;
+      readonly run_id: string;
+      readonly step_id: string;
+      readonly lease_fence: number;
+      readonly turn_epoch: number | null;
+      readonly turn_open: number;
+      readonly emitter_id: string | null;
+      readonly epoch: number | null;
+    }>`
+      SELECT a.request_id, a.run_id, a.step_id, a.lease_fence, a.turn_epoch, a.turn_open,
+        a.emitter_id, e.epoch
+      FROM factory_attempts a
+      LEFT JOIN factory_emitters e ON e.emitter_id = a.emitter_id
+      WHERE a.attempt_id = ${input.attemptId} AND a.active = 1
+    `;
+    const attempt = rows[0];
+    if (attempt === undefined) return false;
+    if (input.requestId !== null && input.requestId !== attempt.request_id) return false;
+    if (input.runId !== null && input.runId !== attempt.run_id) return false;
+    if (input.stepId !== null && input.stepId !== attempt.step_id) return false;
+    if (input.leaseFence === null || input.leaseFence !== attempt.lease_fence) return false;
+    if (attempt.emitter_id !== input.emitterId) return false;
+    if (input.emitterEpoch !== null && input.emitterEpoch !== attempt.epoch) return false;
+    if (input.requireOpenTurn) {
+      return (
+        input.turnEpoch !== null &&
+        attempt.turn_open === 1 &&
+        input.turnEpoch === attempt.turn_epoch
+      );
+    }
+    return input.turnEpoch === null || input.turnEpoch === attempt.turn_epoch;
+  });
+
+  /** Plan 3.1 fencing: anything not current under N2 is stored late and changes nothing. */
+  const fence = Effect.fn("FactoryCoordinator.fence")(function* (input: FactoryEventInput) {
+    const coordinatorEmitter = isCoordinatorEmitter(input.emitterId);
+    const isLiveness = input.kind === "liveness";
+    const isHandshake =
+      isLiveness && (input.payload as { readonly type?: unknown }).type === "handshake";
+    // The attempt check comes first, so a rejected event never touches emitter state. The
+    // coordinator's own emitters name targets only for attribution.
+    // A runner's epoch-opening handshake must carry its attempt and fence, so a superseded
+    // process cannot open a newer epoch over the live one.
+    let late = false;
+    if (!coordinatorEmitter) {
+      late =
+        input.attemptId === null
+          ? !isLiveness || isHandshake
+          : !(yield* attemptIsCurrent({
+              requestId: input.requestId,
+              runId: input.runId,
+              stepId: input.stepId,
+              attemptId: input.attemptId,
+              leaseFence: input.leaseFence,
+              emitterId: input.emitterId,
+              // The epoch is checked below, where a handshake may open a newer one.
+              emitterEpoch: null,
+              turnEpoch: input.turnEpoch,
+              requireOpenTurn: !isLiveness,
+            }));
+    }
+    const emitters = yield* sql<{ readonly epoch: number }>`
+      SELECT epoch FROM factory_emitters WHERE emitter_id = ${input.emitterId}
+    `;
+    const currentEpoch = emitters[0]?.epoch;
+    // Only a runner's handshake opens a newer epoch; coordinator emitters open on first use.
+    const opens =
+      !late &&
+      (isHandshake
+        ? currentEpoch === undefined || input.emitterEpoch > currentEpoch
+        : coordinatorEmitter && currentEpoch === undefined);
+    if (opens) {
+      yield* sql`
+        INSERT INTO factory_emitters (emitter_id, epoch, next_source_seq)
+        VALUES (${input.emitterId}, ${input.emitterEpoch}, ${input.sourceSeq + 1})
+        ON CONFLICT (emitter_id) DO UPDATE SET
+          epoch = excluded.epoch, next_source_seq = excluded.next_source_seq
+      `;
+    } else if (input.emitterEpoch !== currentEpoch) {
+      late = true;
+    }
+    return late;
+  });
+
+  const appendEvent: FactoryCoordinatorShape["appendEvent"] = (input) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const existing = yield* sql<{ readonly event_json: string }>`
+            SELECT event_json FROM factory_events
+            WHERE emitter_id = ${input.emitterId}
+              AND emitter_epoch = ${input.emitterEpoch}
+              AND source_seq = ${input.sourceSeq}
+          `;
+          if (existing[0] !== undefined) {
+            return { event: yield* decodeEvent(existing[0].event_json), duplicate: true };
+          }
+          const receivedAt = yield* now;
+          yield* ensureRequest(input.requestId, receivedAt);
+          const late = yield* fence(input);
+          const counters = yield* sql<{
+            readonly last_seq: number;
+            readonly intent_revision: number;
+          }>`
+            UPDATE factory_requests SET last_seq = last_seq + 1
+            WHERE request_id = ${input.requestId}
+            RETURNING last_seq, intent_revision
+          `;
+          const counter = counters[0];
+          if (counter === undefined) {
+            return yield* Effect.die(new Error(`factory request ${input.requestId} vanished`));
+          }
+          // Plan 3.2: the revision the emitter worked under; never one that does not exist yet.
+          const intentRevision =
+            input.intentRevision !== undefined && input.intentRevision <= counter.intent_revision
+              ? input.intentRevision
+              : (counter.intent_revision as FactoryIntentRevision);
+          const event = FactoryEvent.make({
+            ...input,
+            seq: counter.last_seq as FactoryEvent["seq"],
+            receivedAt,
+            intentRevision,
+            late,
+          });
+          yield* sql`
+            INSERT INTO factory_events (
+              request_id, seq, event_id, emitter_id, emitter_epoch, source_seq, event_json
+            ) VALUES (
+              ${event.requestId}, ${event.seq}, ${event.eventId}, ${event.emitterId},
+              ${event.emitterEpoch}, ${event.sourceSeq}, ${yield* encodeEvent(event)}
+            )
+          `;
+          const projection = applyFactoryEvent(yield* readProjectionRow(event.requestId), event);
+          yield* sql`
+            INSERT INTO factory_projections (request_id, projection_json)
+            VALUES (${event.requestId}, ${yield* encodeProjection(projection)})
+            ON CONFLICT (request_id) DO UPDATE SET projection_json = excluded.projection_json
+          `;
+          // Published only when the outermost transaction commits, including a caller's.
+          yield* sql.afterCommit(PubSub.publish(nudges, event.requestId).pipe(Effect.asVoid));
+          return { event, duplicate: false };
+        }),
+      )
+      .pipe(
+        Effect.mapError(fail("appendEvent")),
+        Effect.withSpan("FactoryCoordinator.appendEvent"),
+      );
+
+  /** Coordinator-authored closure, in the caller's transaction, so snapshot and replay agree. */
+  const appendAttemptEnded = Effect.fn("FactoryCoordinator.appendAttemptEnded")(function* (row: {
+    readonly attempt_id: string;
+    readonly request_id: string;
+    readonly run_id: string;
+    readonly step_id: string;
+  }) {
+    const emitterId =
+      `${FACTORY_COORDINATOR_EMITTER_PREFIX}attempts:${row.request_id}` as FactoryEmitterId;
+    const seqs = yield* sql<{ readonly next_source_seq: number }>`
+      SELECT next_source_seq FROM factory_emitters WHERE emitter_id = ${emitterId}
+    `;
+    const sourceSeq = seqs[0]?.next_source_seq ?? 0;
+    if (seqs[0] !== undefined) {
+      yield* sql`
+        UPDATE factory_emitters SET next_source_seq = ${sourceSeq + 1} WHERE emitter_id = ${emitterId}
+      `;
+    }
+    yield* appendEvent({
+      eventId: `${emitterId}:${sourceSeq}` as FactoryEventInput["eventId"],
+      requestId: row.request_id as FactoryRequestId,
+      runId: row.run_id as FactoryRunId,
+      stepId: row.step_id as FactoryStepId,
+      attemptId: row.attempt_id as FactoryAttemptId,
+      turnEpoch: null,
+      leaseFence: null,
+      emitterId,
+      emitterEpoch: 1 as FactoryEmitterEpoch,
+      sourceSeq: sourceSeq as FactoryEventInput["sourceSeq"],
+      observedAt: yield* now,
+      replayed: false,
+      kind: "action",
+      label: "Attempt ended",
+      payload: { type: "action", itemKind: FACTORY_ATTEMPT_ENDED },
+    });
+  });
+
+  const allocateSourceSeq: FactoryCoordinatorShape["allocateSourceSeq"] = (
+    emitterId,
+    emitterEpoch,
+  ) =>
+    sql<{ readonly next_source_seq: number; readonly epoch: number }>`
+      UPDATE factory_emitters SET next_source_seq = next_source_seq + 1
+      WHERE emitter_id = ${emitterId} AND epoch = ${emitterEpoch}
+      RETURNING next_source_seq - 1 AS next_source_seq, epoch
+    `.pipe(
+      Effect.map((rows) => rows[0]?.next_source_seq ?? 0),
+      Effect.mapError(fail("allocateSourceSeq")),
+    );
+
+  const nextEmitterEpoch: FactoryCoordinatorShape["nextEmitterEpoch"] = (emitterId) =>
+    sql<{ readonly epoch: number | null }>`
+      SELECT MAX(epoch) AS epoch FROM (
+        SELECT epoch FROM factory_emitters WHERE emitter_id = ${emitterId}
+        UNION ALL
+        SELECT emitter_epoch AS epoch FROM factory_events WHERE emitter_id = ${emitterId}
+      )
+    `.pipe(
+      Effect.map((rows) => ((rows[0]?.epoch ?? 0) + 1) as FactoryEmitterEpoch),
+      Effect.mapError(fail("nextEmitterEpoch")),
+    );
+
+  const currentIntentRevision: FactoryCoordinatorShape["currentIntentRevision"] = (requestId) =>
+    sql<{ readonly intent_revision: number }>`
+      SELECT intent_revision FROM factory_requests WHERE request_id = ${requestId}
+    `.pipe(
+      Effect.map((rows) => (rows[0]?.intent_revision ?? 0) as FactoryIntentRevision),
+      Effect.mapError(fail("currentIntentRevision")),
+    );
+
+  const advanceIntentRevision: FactoryCoordinatorShape["advanceIntentRevision"] = ({
+    requestId,
+    expected,
+  }) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* ensureRequest(requestId, yield* now);
+          const rows = yield* sql<{ readonly intent_revision: number }>`
+            UPDATE factory_requests SET intent_revision = intent_revision + 1
+            WHERE request_id = ${requestId} AND intent_revision = ${expected}
+            RETURNING intent_revision
+          `;
+          const advanced = rows[0];
+          if (advanced !== undefined) return advanced.intent_revision as FactoryIntentRevision;
+          const current = yield* currentIntentRevision(requestId);
+          return yield* new FactoryStaleRevision({ requestId, expected, current });
+        }),
+      )
+      .pipe(
+        Effect.catchTags({
+          SqlError: (cause) => Effect.fail(fail("advanceIntentRevision")(cause)),
+        }),
+      );
+
+  const registerAttempt: FactoryCoordinatorShape["registerAttempt"] = (input) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const existing = yield* sql<{ readonly lease_fence: number }>`
+            SELECT lease_fence FROM factory_attempts WHERE attempt_id = ${input.attemptId}
+          `;
+          if (existing[0] !== undefined) return existing[0].lease_fence as FactoryLeaseFence;
+          const updatedAt = yield* now;
+          const fences = yield* sql<{ readonly fence: number | null }>`
+            SELECT MAX(lease_fence) AS fence FROM factory_attempts
+            WHERE request_id = ${input.requestId} AND step_id = ${input.stepId}
+          `;
+          const leaseFence = ((fences[0]?.fence ?? 0) + 1) as FactoryLeaseFence;
+          // Reassignment: the step's earlier attempts stop being current, and their projected
+          // turns and waits close with them.
+          const superseded = yield* sql<{
+            readonly attempt_id: string;
+            readonly request_id: string;
+            readonly run_id: string;
+            readonly step_id: string;
+          }>`
+            UPDATE factory_attempts SET active = 0, turn_open = 0, updated_at = ${updatedAt}
+            WHERE request_id = ${input.requestId} AND step_id = ${input.stepId} AND active = 1
+            RETURNING attempt_id, request_id, run_id, step_id
+          `;
+          yield* Effect.forEach(superseded, appendAttemptEnded, { discard: true });
+          yield* sql`
+            INSERT INTO factory_attempts (
+              attempt_id, request_id, run_id, step_id, parent_step_id, lease_fence, label,
+              updated_at
+            ) VALUES (
+              ${input.attemptId}, ${input.requestId}, ${input.runId}, ${input.stepId},
+              ${input.parentStepId}, ${leaseFence}, ${input.label}, ${updatedAt}
+            )
+          `;
+          return leaseFence;
+        }),
+      )
+      .pipe(Effect.mapError(fail("registerAttempt")));
+
+  const bindEmitter: FactoryCoordinatorShape["bindEmitter"] = ({ attemptId, emitterId }) =>
+    sql`UPDATE factory_attempts SET emitter_id = ${emitterId} WHERE attempt_id = ${attemptId}`.pipe(
+      Effect.asVoid,
+      Effect.mapError(fail("bindEmitter")),
+    );
+
+  const endAttempt: FactoryCoordinatorShape["endAttempt"] = (attemptId) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const ended = yield* sql<{
+            readonly attempt_id: string;
+            readonly request_id: string;
+            readonly run_id: string;
+            readonly step_id: string;
+          }>`
+            UPDATE factory_attempts SET active = 0, turn_open = 0
+            WHERE attempt_id = ${attemptId} AND active = 1
+            RETURNING attempt_id, request_id, run_id, step_id
+          `;
+          yield* Effect.forEach(ended, appendAttemptEnded, { discard: true });
+        }),
+      )
+      .pipe(Effect.mapError(fail("endAttempt")));
+
+  const openEmitterEpoch: FactoryCoordinatorShape["openEmitterEpoch"] = (emitterId, handshake) =>
+    sql
+      .withTransaction(
+        Effect.flatMap(nextEmitterEpoch(emitterId), (emitterEpoch) =>
+          appendEvent(handshake(emitterEpoch)),
+        ),
+      )
+      .pipe(
+        Effect.catchTags({ SqlError: (cause) => Effect.fail(fail("openEmitterEpoch")(cause)) }),
+      );
+
+  const isCurrent: FactoryCoordinatorShape["isCurrent"] = Effect.fn("FactoryCoordinator.isCurrent")(
+    function* (input) {
+      return yield* attemptIsCurrent({
+        ...input,
+        requestId: null,
+        runId: null,
+        stepId: null,
+        requireOpenTurn: true,
+      });
+    },
+    Effect.mapError(fail("isCurrent")),
+  );
+
+  const beginTurn: FactoryCoordinatorShape["beginTurn"] = (attemptId, nativeTurnRef) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<{
+            readonly turn_epoch: number | null;
+            readonly turn_open: number;
+          }>`SELECT turn_epoch, turn_open FROM factory_attempts WHERE attempt_id = ${attemptId}`;
+          const row = rows[0];
+          if (row === undefined) {
+            return yield* Effect.die(new Error(`unknown factory attempt ${attemptId}`));
+          }
+          if (row.turn_open === 1 && row.turn_epoch !== null) {
+            return yield* new FactoryTurnStillOpen({ attemptId, turnEpoch: row.turn_epoch });
+          }
+          const epoch = ((row.turn_epoch ?? 0) + 1) as FactoryTurnEpoch;
+          yield* sql`
+            UPDATE factory_attempts SET turn_epoch = ${epoch}, turn_open = 1
+            WHERE attempt_id = ${attemptId}
+          `;
+          if (nativeTurnRef !== undefined) {
+            yield* sql`
+              INSERT INTO factory_turns (attempt_id, native_turn_ref, turn_epoch)
+              VALUES (${attemptId}, ${nativeTurnRef}, ${epoch})
+              ON CONFLICT (attempt_id, native_turn_ref) DO NOTHING
+            `;
+          }
+          return epoch;
+        }),
+      )
+      .pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(fail("beginTurn")(cause)) }));
+
+  const endTurn: FactoryCoordinatorShape["endTurn"] = ({ attemptId, turnEpoch }) =>
+    sql`
+      UPDATE factory_attempts SET turn_open = 0
+      WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+    `.pipe(Effect.asVoid, Effect.mapError(fail("endTurn")));
+
+  const turnEpochFor: FactoryCoordinatorShape["turnEpochFor"] = ({ attemptId, nativeTurnRef }) =>
+    sql<{ readonly turn_epoch: number }>`
+      SELECT turn_epoch FROM factory_turns
+      WHERE attempt_id = ${attemptId} AND native_turn_ref = ${nativeTurnRef}
+    `.pipe(
+      Effect.map((rows) => (rows[0]?.turn_epoch ?? null) as FactoryTurnEpoch | null),
+      Effect.mapError(fail("turnEpochFor")),
+    );
+
+  const currentTargets: FactoryCoordinatorShape["currentTargets"] = (requestId) =>
+    sql<{
+      readonly run_id: string;
+      readonly step_id: string;
+      readonly parent_step_id: string | null;
+      readonly attempt_id: string;
+      readonly lease_fence: number;
+      readonly turn_epoch: number | null;
+      readonly turn_open: number;
+      readonly emitter_id: string | null;
+      readonly epoch: number | null;
+      readonly label: string;
+    }>`
+      SELECT a.run_id, a.step_id, a.parent_step_id, a.attempt_id, a.lease_fence, a.turn_epoch,
+        a.turn_open, a.emitter_id, e.epoch, a.label
+      FROM factory_attempts a
+      LEFT JOIN factory_emitters e ON e.emitter_id = a.emitter_id
+      WHERE a.request_id = ${requestId} AND a.active = 1
+      ORDER BY a.updated_at
+    `.pipe(
+      Effect.map((rows) =>
+        rows.map((row): FactoryTarget => ({
+          runId: row.run_id as FactoryRunId,
+          stepId: row.step_id as FactoryStepId,
+          parentStepId: row.parent_step_id as FactoryStepId | null,
+          attemptId: row.attempt_id as FactoryAttemptId,
+          leaseFence: row.lease_fence as FactoryLeaseFence,
+          turnEpoch: row.turn_epoch as FactoryTurnEpoch | null,
+          turnOpen: row.turn_open === 1,
+          emitterId: row.emitter_id as FactoryEmitterId | null,
+          emitterEpoch: row.epoch as FactoryEmitterEpoch | null,
+          label: row.label,
+        })),
+      ),
+      Effect.mapError(fail("currentTargets")),
+    );
+
+  const activeEmitters: FactoryCoordinatorShape["activeEmitters"] = () =>
+    sql<{ readonly request_id: string; readonly attempt_id: string; readonly emitter_id: string }>`
+      SELECT request_id, attempt_id, emitter_id FROM factory_attempts
+      WHERE active = 1 AND turn_open = 1 AND emitter_id IS NOT NULL
+    `.pipe(
+      Effect.map((rows) =>
+        rows.map((row) => ({
+          requestId: row.request_id as FactoryRequestId,
+          attemptId: row.attempt_id as FactoryAttemptId,
+          emitterId: row.emitter_id as FactoryEmitterId,
+        })),
+      ),
+      Effect.mapError(fail("activeEmitters")),
+    );
+
+  const readProjection: FactoryCoordinatorShape["readProjection"] = (requestId) =>
+    readProjectionRow(requestId).pipe(Effect.mapError(fail("readProjection")));
+
+  const readEvents: FactoryCoordinatorShape["readEvents"] = ({ requestId, afterSeq, limit }) =>
+    sql<{ readonly event_json: string }>`
+      SELECT event_json FROM factory_events
+      WHERE request_id = ${requestId} AND seq > ${afterSeq}
+      ORDER BY seq LIMIT ${limit ?? READ_BATCH}
+    `.pipe(
+      Effect.flatMap((rows) => Effect.forEach(rows, (row) => decodeEvent(row.event_json))),
+      Effect.mapError(fail("readEvents")),
+    );
+
+  const subscribeActivity: FactoryCoordinatorShape["subscribeActivity"] = ({
+    requestId,
+    afterSeq,
+  }) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        // Inside a caller's transaction the reads would see uncommitted rows, and reading outside
+        // it would deadlock on the single SQLite connection: refuse instead.
+        if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
+          return yield* new FactoryCoordinatorError({
+            operation: "subscribeActivity in a transaction",
+          });
+        }
+        // Subscribe before the first read so no commit between them is missed.
+        const subscription = yield* PubSub.subscribe(nudges);
+        const counters = yield* sql<{ readonly last_seq: number }>`
+          SELECT last_seq FROM factory_requests WHERE request_id = ${requestId}
+        `.pipe(Effect.mapError(fail("subscribeActivity")));
+        const latest = counters[0]?.last_seq ?? 0;
+        const needsSnapshot =
+          afterSeq === undefined ||
+          afterSeq > latest ||
+          latest - afterSeq > FACTORY_REPLAY_MAX_EVENTS;
+        const initial: FactoryActivityStreamItem[] = [];
+        let cursor = afterSeq ?? 0;
+        if (needsSnapshot) {
+          const projection = yield* readProjection(requestId);
+          cursor = projection.cursor;
+          initial.push({
+            type: "snapshot",
+            projection,
+            serverNow: yield* now,
+          });
+        }
+        const sent = yield* Ref.make(cursor);
+        // Reads every committed event after the cursor, in batches, as one item.
+        const drain = Effect.gen(function* () {
+          const events: FactoryEvent[] = [];
+          while (true) {
+            const batch = yield* readEvents({ requestId, afterSeq: yield* Ref.get(sent) });
+            if (batch.length === 0) break;
+            events.push(...batch);
+            yield* Ref.set(sent, batch[batch.length - 1]!.seq);
+            if (batch.length < READ_BATCH) break;
+          }
+          if (events.length === 0) return [];
+          const item: FactoryActivityStreamItem = {
+            type: "events",
+            events,
+            serverNow: yield* now,
+          };
+          return [item];
+        });
+        const first = yield* drain;
+        const live = Stream.fromSubscription(subscription).pipe(
+          Stream.filter((nudged) => nudged === requestId),
+          Stream.mapEffect(() => drain),
+          Stream.flatMap((items) => Stream.fromIterable(items)),
+        );
+        return Stream.concat(Stream.fromIterable([...initial, ...first]), live);
+      }),
+    );
+
+  return FactoryCoordinator.of({
+    now,
+    appendEvent,
+    openEmitterEpoch,
+    allocateSourceSeq,
+    nextEmitterEpoch,
+    currentIntentRevision,
+    advanceIntentRevision,
+    registerAttempt,
+    bindEmitter,
+    endAttempt,
+    isCurrent,
+    beginTurn,
+    endTurn,
+    turnEpochFor,
+    currentTargets,
+    activeEmitters,
+    readProjection,
+    readEvents,
+    subscribeActivity,
+  });
+});
+
+export const layer = Layer.effect(FactoryCoordinator, make);
