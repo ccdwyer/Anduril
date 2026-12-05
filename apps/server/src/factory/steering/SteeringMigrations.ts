@@ -102,10 +102,44 @@ const migration0003 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN withdrawn_at TEXT`;
 });
 
+const migration0004 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // A decision card and, once decided, its plan 3.7 record. Validity is derived, never stored.
+  yield* sql`
+    CREATE TABLE factory_steering_decisions (
+      decision_id TEXT PRIMARY KEY NOT NULL,
+      card_json TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      owner TEXT NOT NULL,
+      intent_revision INTEGER NOT NULL,
+      state TEXT NOT NULL,
+      opened_at TEXT NOT NULL,
+      action TEXT,
+      command_id TEXT UNIQUE,
+      decide_json TEXT,
+      decided_at TEXT,
+      superseded_by TEXT
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE factory_steering_stops (
+      command_id TEXT PRIMARY KEY NOT NULL,
+      payload_json TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      attempt_id TEXT NOT NULL,
+      state TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      finished_at TEXT
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
   "3_SteeringResolution": migration0003,
+  "4_SteeringDecisionsAndStop": migration0004,
 });
 
 const run = Migrator.make({});

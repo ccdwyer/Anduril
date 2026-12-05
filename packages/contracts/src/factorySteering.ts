@@ -13,6 +13,9 @@ export type SteeringAuthorId = typeof SteeringAuthorId.Type;
 export const SteeringHoldId = TrimmedNonEmptyString.pipe(Schema.brand("SteeringHoldId"));
 export type SteeringHoldId = typeof SteeringHoldId.Type;
 
+export const SteeringDecisionId = TrimmedNonEmptyString.pipe(Schema.brand("SteeringDecisionId"));
+export type SteeringDecisionId = typeof SteeringDecisionId.Type;
+
 /**
  * A Send: text that reaches the agent and is held for publication until classified. Approve and
  * Stop are separate commands with their own schemas, so text can never become an approval.
@@ -119,6 +122,57 @@ export const SteeringClassificationCause = Schema.Literals([
 ]);
 export type SteeringClassificationCause = typeof SteeringClassificationCause.Type;
 
+/** What a decision card permits its owner to do. Text never maps onto one of these. */
+export const SteeringDecisionAction = Schema.Literals(["approve", "reject"]);
+export type SteeringDecisionAction = typeof SteeringDecisionAction.Type;
+
+/** Plan 3.7: an approval is bound to (intent revision, head revision, build). */
+export const SteeringDecisionBinding = Schema.Struct({
+  intentRevision: FactoryIntentRevision,
+  headRevision: Schema.NullOr(TrimmedNonEmptyString),
+  build: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type SteeringDecisionBinding = typeof SteeringDecisionBinding.Type;
+
+/** B1-7: a version-bound decision card with one owner and the actions it permits. */
+export const SteeringDecisionCard = Schema.Struct({
+  decisionId: SteeringDecisionId,
+  requestId: FactoryRequestId,
+  projectId: TrimmedNonEmptyString,
+  stepId: FactoryStepId,
+  title: TrimmedNonEmptyString,
+  owner: SteeringAuthorId,
+  permittedActions: Schema.NonEmptyArray(SteeringDecisionAction),
+  /** Steps whose proof the decision rests on; a material change to one makes the card stale. */
+  scopeStepIds: Schema.NonEmptyArray(FactoryStepId),
+  binding: SteeringDecisionBinding,
+  /** The earlier card this one replaces; deciding this one supersedes that record. */
+  supersedes: Schema.NullOr(SteeringDecisionId),
+});
+export type SteeringDecisionCard = typeof SteeringDecisionCard.Type;
+
+/** The typed command that settles a card, with the plan 3.7 decision record fields. */
+export const SteeringDecide = Schema.Struct({
+  commandId: CommandId,
+  decisionId: SteeringDecisionId,
+  actor: SteeringAuthorId,
+  action: SteeringDecisionAction,
+  /** The binding the actor was shown; it must still be the card's. */
+  seenBinding: SteeringDecisionBinding,
+  rationale: Schema.String,
+  alternativesConsidered: Schema.Array(Schema.String),
+});
+export type SteeringDecide = typeof SteeringDecide.Type;
+
+/** A separate permissioned command: never classified or held; it ends the step's turn. */
+export const SteeringStop = Schema.Struct({
+  commandId: CommandId,
+  requestId: FactoryRequestId,
+  stepId: FactoryStepId,
+  actor: SteeringAuthorId,
+});
+export type SteeringStop = typeof SteeringStop.Type;
+
 /**
  * Payloads of the `steer` events steering appends to the coordinator envelope. Bounded: ids and
  * states only, never the instruction text.
@@ -183,6 +237,26 @@ export const SteeringEventPayload = Schema.Union([
     commandId: CommandId,
     level: Schema.Literals(["author", "owner"]),
   }),
+  Schema.Struct({
+    type: Schema.Literal("decision.opened"),
+    decisionId: SteeringDecisionId,
+    owner: SteeringAuthorId,
+    permittedActions: Schema.Array(SteeringDecisionAction),
+  }),
+  /** `superseded`: a newer card replaced this one before anyone decided it. */
+  Schema.Struct({
+    type: Schema.Literal("decision.closed"),
+    decisionId: SteeringDecisionId,
+    action: Schema.Literals(["approve", "reject", "superseded"]),
+    commandId: Schema.NullOr(CommandId),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("stop.received"),
+    commandId: CommandId,
+    attemptId: FactoryAttemptId,
+  }),
+  Schema.Struct({ type: Schema.Literal("stop.delivered"), commandId: CommandId }),
+  Schema.Struct({ type: Schema.Literal("stop.failed"), commandId: CommandId }),
   /** An immaterial verdict went stale: an earlier command changed the intent before Applied. */
   Schema.Struct({
     type: Schema.Literal("hold.reopened"),

@@ -53,6 +53,10 @@ export class SteeringCoordinatorPort extends Context.Service<
     readonly projectOwner: (
       requestId: FactoryRequestId,
     ) => Effect.Effect<SteeringAuthorId | null, SteeringCoordinatorError>;
+    /** The PM whose thread the request is; with the project owner, may Stop a step. */
+    readonly requestPm: (
+      requestId: FactoryRequestId,
+    ) => Effect.Effect<SteeringAuthorId | null, SteeringCoordinatorError>;
     readonly advanceIntentRevision: (input: {
       readonly requestId: FactoryRequestId;
       readonly expected: FactoryIntentRevision;

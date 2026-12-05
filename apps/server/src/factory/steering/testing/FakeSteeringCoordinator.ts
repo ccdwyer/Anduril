@@ -16,6 +16,7 @@ import * as SteeringCoordinatorPort from "../SteeringCoordinatorPort.ts";
 export interface FakeCoordinatorState {
   step: StepTargetView;
   owner?: SteeringAuthorId | null;
+  pm?: SteeringAuthorId | null;
 }
 
 const encodePayload = Schema.encodeSync(Schema.fromJsonString(SteeringEventPayload));
@@ -55,6 +56,7 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
           revisionOf(requestId).pipe(Effect.mapError(fail("currentIntentRevision"))),
         stepTarget: () => Effect.sync(() => state.step),
         projectOwner: () => Effect.sync(() => state.owner ?? null),
+        requestPm: () => Effect.sync(() => state.pm ?? null),
         advanceIntentRevision: ({ requestId, expected, commandId }) =>
           Effect.gen(function* () {
             const current = yield* revisionOf(requestId).pipe(
