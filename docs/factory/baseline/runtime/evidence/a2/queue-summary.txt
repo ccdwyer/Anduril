@@ -1,0 +1,12 @@
+claude-a2-idle-queue-a: send=started req 19:26:48.029 resp 19:26:48.046; runs=[run1 46.008-47.620, run2 48.054-49.123]; steerItem=[2:completed@48.039]; effects=[]; replies=[ONE | TWO]
+claude-a2-idle-queue-b: send=queued req 19:26:51.994 resp 19:26:52.006; runs=[run1 50.474-51.926, run2 52.039-52.999]; steerItem=[2:completed@52.023]; effects=[]; replies=[ONE | TWO]
+claude-a2-endturn-queue-0a: send=queued req 19:26:55.341 resp 19:26:55.354; runs=[run1 53.968-55.357, run2 55.460-56.443]; steerItem=[2:completed@55.446]; effects=[]; replies=[ECHO | FOXTROT]; waitItem hit=True
+claude-a2-endturn-queue-0b: send=queued req 19:26:59.239 resp 19:26:59.249; runs=[run1 57.757-59.261, run2 59.376-00.453]; steerItem=[2:completed@59.362]; effects=[]; replies=[ECHO | FOXTROT]; waitItem hit=True
+claude-a2-endturn-queue-0c: send=queued req 19:27:03.195 resp 19:27:03.251; runs=[run1 01.647-03.235, run2 03.638-05.021]; steerItem=[2:completed@03.542]; effects=[]; replies=[ECHO | FOXTROT]; waitItem hit=True
+claude-a2-endturn-queue-0d: send=queued req 19:27:09.353 resp 19:27:09.395; runs=[run1 06.842-09.406, run2 09.690-10.650]; steerItem=[2:completed@09.674]; effects=[]; replies=[ECHO | FOXTROT]; waitItem hit=True
+codex-a2-idle-queue-a: send=started req 19:27:49.218 resp 19:27:49.231; runs=[run1 46.735-48.875, run2 49.237-50.084]; steerItem=[2:completed@49.224]; effects=[]; replies=[ONE | TWO]
+codex-a2-idle-queue-b: send=started req 19:27:54.203 resp 19:27:54.216; runs=[run1 51.209-53.757, run2 54.221-55.111]; steerItem=[2:completed@54.208]; effects=[]; replies=[ONE | TWO]
+codex-a2-endturn-queue-0a: send=queued req 19:28:00.774 resp 19:28:00.784; runs=[run1 56.182-00.789, run2 00.891-03.743]; steerItem=[2:completed@00.878]; effects=[]; replies=[ECHO | FOXTROT]; waitItem hit=True
+codex-a2-endturn-queue-0b: send=queued req 19:28:06.716 resp 19:28:06.729; runs=[run1 04.799-06.698, run2 06.802-07.905]; steerItem=[2:completed@06.789]; effects=[]; replies=[ECHO | FOXTROT]; waitItem hit=True
+codex-a2-endturn-queue-0c: send=queued req 19:28:11.247 resp 19:28:11.258; runs=[run1 09.188-11.262, run2 11.364-12.625]; steerItem=[2:completed@11.353]; effects=[]; replies=[ECHO | FOXTROT]; waitItem hit=True
+codex-a2-endturn-queue-0d: send=queued req 19:28:15.585 resp 19:28:15.603; runs=[run1 13.752-15.583, run2 15.694-16.874]; steerItem=[2:completed@15.682]; effects=[]; replies=[ECHO | FOXTROT]; waitItem hit=True

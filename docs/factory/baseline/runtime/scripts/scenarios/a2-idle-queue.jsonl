@@ -1,0 +1,6 @@
+// A-2 idle: queue on a thread with no active run.
+{"op":"call","tool":"t3_thread_launch","args":{"projectId":"%PROJECT%","title":"A-2 idle queue","message":"Reply with exactly the word ONE.","modelSelection":{"instanceId":"%INSTANCE%","model":"%MODEL%"}}}
+{"op":"waitIdle","threadId":"$thread","timeoutMs":240000,"pollMs":500}
+{"op":"call","tool":"t3_thread_send","args":{"threadId":"$thread","message":"Reply with exactly the word TWO.","mode":"queue"}}
+{"op":"waitIdle","threadId":"$thread","timeoutMs":240000,"pollMs":500}
+{"op":"call","tool":"t3_thread_read","args":{"threadId":"$thread","view":"activity","limit":100}}

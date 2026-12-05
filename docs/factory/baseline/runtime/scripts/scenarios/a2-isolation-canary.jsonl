@@ -1,0 +1,5 @@
+// Isolation check before the queue trials: one turn with a short tool call. The process
+// watcher must see the tool's `sleep` as a descendant of the server and nothing from user hooks or MCP.
+{"op":"call","tool":"t3_thread_launch","args":{"projectId":"%PROJECT%","title":"A-2 isolation canary","message":"Use your shell tool to run exactly this command: sleep 1 && echo CANARY_TOOL. Then reply with the single word CANARY.","modelSelection":{"instanceId":"%INSTANCE%","model":"%MODEL%"}}}
+{"op":"waitIdle","threadId":"$thread","timeoutMs":240000,"pollMs":500}
+{"op":"call","tool":"t3_thread_read","args":{"threadId":"$thread","view":"activity","limit":100}}

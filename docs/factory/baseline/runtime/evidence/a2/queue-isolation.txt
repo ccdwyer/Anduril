@@ -1,0 +1,42 @@
+A-2 queue trials: isolation check (2026-12-05, 19:25-19:29 UTC)
+Disposable T3 home q-home, port 47320, fresh project q-project (git repo with a project hook canary).
+Server built from factory/a-runtime-followup at 1934d7cd86. Times below are UTC.
+
+Provider instance launch arguments (userdata/settings.json of q-home)
+  claudeAgent: --settings <scratch file holding {"disableAllHooks": true}> --strict-mcp-config
+  codex:       --disable hooks --disable plugins --disable apps --disable memories -c notify=[]
+               -c mcp_servers.<name>.enabled=false, once for each of the 9 servers in the user's
+               Codex config (names read from `codex mcp list --json`, kept out of this file)
+
+Static checks
+  /Library/Application Support/ClaudeCode/ does not exist, so no managed-mcp.json forbids
+    --strict-mcp-config.
+  codex mcp list --json --disable hooks                  -> 12 servers listed, 10 enabled
+  codex mcp list --json <the codex launch args above>    -> 9 servers listed, 0 enabled
+    (the 3 plugin-provided servers are gone with plugins off; the 9 configured ones are disabled)
+  Observed argv of the provider processes the server spawned:
+    claude ... --strict-mcp-config ... --settings {"disableAllHooks":true,"showThinkingSummaries":true}
+    codex app-server -c thread_unload_delay_secs=0 --disable hooks --disable plugins --disable apps
+      --disable memories -c notify=[] -c mcp_servers.<name>.enabled=false ...
+
+Runtime checks (canary threads: claude-a2-isolation-canary, codex-a2-isolation-canary, then all 12 trials)
+  Process watcher: descendants of the server pid, sampled every 50 ms (a process shorter than
+    one sample could be missed), in three sessions:
+    each canary, and one from before the first trial to after the last (43 + 29 + 315 records).
+    Positive control: each canary's tool command `sleep 1` was recorded as a descendant.
+    Not recorded at any point: an MCP server process, a user hook command (none of the user's
+    Claude or Codex hook programs), or the Codex notify program.
+  MCP sign-in notices in turn items: 0 across the 14 threads of q-home.
+    Phase-1 home a2-home (personal MCP config loaded): 87 across 26 threads.
+  MCP server state folder in the project: absent from q-project.
+    Phase-1 project a2-project has one.
+  Project hook canary (SessionStart and UserPromptSubmit `touch` in q-project/.claude/settings.json):
+    never created.
+  ~/.codex/config.toml: last modified 18:10:53 UTC, before the trials; no entry for the scratch paths.
+
+Personal configuration that still applied (not hooks or MCP servers)
+  Both CLIs ran their shell tool through the user's login shell profile (zsh -l).
+  The Claude CLI ran one read-only git fetch of a plugin marketplace over SSH to github.com.
+    With hooks off and --strict-mcp-config, no plugin hook or plugin MCP server ran.
+  Codex used the real CODEX_HOME for its sign-in, so its user instructions file loaded and its
+    session files were written there. Claude loaded the user's non-hook settings and instructions.
