@@ -41,6 +41,15 @@ export const SteeringSend = Schema.Struct({
 });
 export type SteeringSend = typeof SteeringSend.Type;
 
+/** A child the composer can steer: an active step and the attempt currently running it. */
+export const SteeringComposerTarget = Schema.Struct({
+  stepId: FactoryStepId,
+  attemptId: FactoryAttemptId,
+  parentStepId: Schema.NullOr(FactoryStepId),
+  label: TrimmedNonEmptyString,
+});
+export type SteeringComposerTarget = typeof SteeringComposerTarget.Type;
+
 /** Delivery track (plan 3.4). `needs_confirmation` counts as routed for the route metric. */
 export const SteeringDeliveryState = Schema.Literals([
   "received",

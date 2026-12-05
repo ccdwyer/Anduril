@@ -1,0 +1,117 @@
+import {
+  CommandId,
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryStepId,
+  SteeringAuthorId,
+  type SteeringComposerTarget,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  buildSteeringSend,
+  resolveSteeringComposer,
+  selectSteeringTarget,
+  type SteeringComposerState,
+} from "./steeringComposer.logic.ts";
+
+const target = (step: string, attempt: string, label: string): SteeringComposerTarget => ({
+  stepId: FactoryStepId.make(step),
+  attemptId: FactoryAttemptId.make(attempt),
+  parentStepId: null,
+  label,
+});
+
+const ios = target("step:ios", "attempt:ios-1", "iOS build");
+const android = target("step:android", "attempt:android-1", "Android build");
+
+const send = (state: SteeringComposerState, kind: "steer" | "queue" = "steer") =>
+  buildSteeringSend({
+    state,
+    kind,
+    commandId: CommandId.make("command:1"),
+    author: SteeringAuthorId.make("pm:alice"),
+    requestId: FactoryRequestId.make("request:1"),
+    expectedIntentRevision: FactoryIntentRevision.make(2),
+    content: "Use the new icon.",
+  });
+
+describe("resolveSteeringComposer", () => {
+  it("leaves the upstream composer alone when no child is active", () => {
+    expect(resolveSteeringComposer({ targets: [], selection: null })).toEqual({ kind: "idle" });
+  });
+
+  it("names the only active child as the Steer target", () => {
+    const state = resolveSteeringComposer({ targets: [ios], selection: null });
+    expect(state).toEqual({
+      kind: "ready",
+      target: ios,
+      seenAttemptId: ios.attemptId,
+      attemptChanged: false,
+    });
+    expect(send(state)?.target).toEqual({ stepId: ios.stepId, seenAttemptId: ios.attemptId });
+  });
+
+  it("asks the author to pick when several children are active", () => {
+    const state = resolveSteeringComposer({ targets: [ios, android], selection: null });
+    expect(state).toEqual({ kind: "pick", options: [ios, android], ended: null });
+    expect(send(state)).toBeNull();
+  });
+
+  it("sends to the picked child among several", () => {
+    const state = resolveSteeringComposer({
+      targets: [ios, android],
+      selection: selectSteeringTarget(android),
+    });
+    expect(send(state)?.target).toEqual({
+      stepId: android.stepId,
+      seenAttemptId: android.attemptId,
+    });
+  });
+
+  it("keeps the seen attempt when the picked step's attempt was replaced", () => {
+    const restarted = { ...android, attemptId: FactoryAttemptId.make("attempt:android-2") };
+    const state = resolveSteeringComposer({
+      targets: [ios, restarted],
+      selection: selectSteeringTarget(android),
+    });
+    expect(state).toMatchObject({ kind: "ready", target: restarted, attemptChanged: true });
+    expect(send(state)?.target).toEqual({
+      stepId: android.stepId,
+      seenAttemptId: android.attemptId,
+    });
+  });
+
+  it("never falls back to another child when the picked one ended", () => {
+    const picked = selectSteeringTarget(android);
+    const state = resolveSteeringComposer({ targets: [ios], selection: picked });
+    expect(state).toEqual({ kind: "pick", options: [ios], ended: picked });
+    expect(send(state)).toBeNull();
+  });
+
+  it("does not drop back to the upstream composer when the picked child ended last", () => {
+    const picked = selectSteeringTarget(android);
+    const state = resolveSteeringComposer({ targets: [], selection: picked });
+    expect(state).toEqual({ kind: "pick", options: [], ended: picked });
+    expect(send(state)).toBeNull();
+  });
+});
+
+describe("buildSteeringSend", () => {
+  it("sends to the target the author was shown, even if it ended before the click", () => {
+    const shown = resolveSteeringComposer({ targets: [ios], selection: null });
+    // The iOS child ends and an Android child starts before the click: the Send still names iOS,
+    // so the server reports it undeliverable instead of steering Android.
+    expect(resolveSteeringComposer({ targets: [android], selection: null })).toMatchObject({
+      target: android,
+    });
+    expect(send(shown)?.target.stepId).toBe(ios.stepId);
+  });
+
+  it("queues only when the author chose Queue", () => {
+    const state = resolveSteeringComposer({ targets: [ios], selection: null });
+    expect(send(state)?.kind).toBe("steer");
+    expect(send(state, "queue")?.kind).toBe("queue");
+  });
+});
