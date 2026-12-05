@@ -532,3 +532,48 @@ it.effect("leaves an Applied Send alone when an earlier command turns material",
     );
   }),
 );
+
+it.effect("judges each reopened Send once at the new revision", () =>
+  Effect.gen(function* () {
+    const calls: Array<ModelInput> = [];
+    const first = yield* Deferred.make<SteeringClassifierVerdict>();
+    const secondAgain = yield* Deferred.make<SteeringClassifierVerdict>();
+    const thirdAgain = yield* Deferred.make<SteeringClassifierVerdict>();
+    yield* Effect.gen(function* () {
+      const classification = yield* SteeringClassification.SteeringClassification;
+      const receipts = yield* SteeringReceipts.SteeringReceipts;
+      const sendC = makeSend({ commandId: CommandId.make("command:c"), content: "third" });
+      yield* receiveBoth;
+      yield* receipts.receive(sendC);
+      const a = yield* Effect.forkChild(classification.classify(CommandId.make("command:a")));
+      yield* classification.classify(sendB.commandId);
+      yield* classification.classify(sendC.commandId);
+
+      // A turns material and reopens B and C; both re-checks start in the background.
+      yield* Deferred.succeed(first, verdict("material"));
+      yield* Fiber.join(a);
+      // B finishes first; its drain finds C still in flight and must not judge C again.
+      yield* Deferred.succeed(secondAgain, verdict("immaterial"));
+      yield* classification.classify(sendB.commandId);
+      yield* Deferred.succeed(thirdAgain, verdict("immaterial"));
+      yield* classification.classify(sendC.commandId);
+
+      const atRevision1 = (content: string) =>
+        calls.filter((call) => call.content === content && call.intentRevision === 1).length;
+      assert.deepStrictEqual([atRevision1("second"), atRevision1("third")], [1, 1]);
+      assert.deepStrictEqual(
+        (yield* classificationRows("command:c")).map((row) => row.evaluated_revision),
+        [0, 1],
+      );
+    }).pipe(
+      Effect.provide(
+        testLayer((input) => {
+          calls.push(input);
+          if (input.content === "first") return Deferred.await(first);
+          if (input.changesSinceSeen.length === 0) return Effect.succeed(verdict("immaterial"));
+          return Deferred.await(input.content === "second" ? secondAgain : thirdAgain);
+        }),
+      ),
+    );
+  }),
+);

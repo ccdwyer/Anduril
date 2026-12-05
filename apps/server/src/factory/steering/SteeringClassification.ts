@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
@@ -247,6 +248,24 @@ const make = Effect.gen(function* () {
       `;
   });
 
+  // One judgment per command and revision at a time: a concurrent caller waits for the running
+  // one instead of calling the model again. The entry lives until the verdict is recorded.
+  const inFlight = new Map<string, Deferred.Deferred<void, SqlError.SqlError>>();
+  const judgeAndRecord = (command: CommandRow, intentRevision: number) =>
+    Effect.suspend(() => {
+      const key = `${intentRevision}:${command.command_id}`;
+      const running = inFlight.get(key);
+      if (running !== undefined) return Deferred.await(running);
+      const done = Deferred.makeUnsafe<void, SqlError.SqlError>();
+      inFlight.set(key, done);
+      return Effect.gen(function* () {
+        yield* record(command, yield* judge(command, intentRevision), intentRevision);
+      }).pipe(
+        Effect.onExit((exit) => Deferred.done(done, exit)),
+        Effect.ensuring(Effect.sync(() => inFlight.delete(key))),
+      );
+    });
+
   const latestClassification = (commandId: string) => sql<ClassificationRow>`
     SELECT evaluated_revision, classification, confidence, affected_step_ids_json, constraints_json
     FROM factory_steering_classifications WHERE command_id = ${commandId}
@@ -442,10 +461,12 @@ const make = Effect.gen(function* () {
         if ((yield* pendingHolds(CommandId.make(commandId))).length === 0) return NOTHING;
         const [latest] = yield* latestClassification(commandId);
         if (latest === undefined) return NOTHING;
-        const current = yield* coordinator.currentIntentRevision(
-          FactoryRequestId.make(command.request_id),
-        );
-        if (isStale(latest, current)) return { outcome: "stale", reopened: [] } satisfies Applied;
+        if (latest.classification === "immaterial") {
+          const current = yield* coordinator.currentIntentRevision(
+            FactoryRequestId.make(command.request_id),
+          );
+          if (isStale(latest, current)) return { outcome: "stale", reopened: [] } satisfies Applied;
+        }
         const verdict: SteeringClassifierVerdict = {
           classification: latest.classification,
           confidence: latest.confidence,
@@ -528,7 +549,7 @@ const make = Effect.gen(function* () {
       const [latest] = yield* latestClassification(commandId);
       if (latest === undefined || isStale(latest, current)) {
         // The model call runs outside any transaction so it never holds the write lock.
-        yield* record(command, yield* judge(command, current), current);
+        yield* judgeAndRecord(command, current);
       }
       const { mine, again } = yield* drain(command.request_id, commandId);
       yield* Effect.forEach(again, (id) => start(CommandId.make(id)), { discard: true });
