@@ -151,6 +151,9 @@ const migration0005 = Effect.gen(function* () {
 const migration0006 = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // B1-13 delivery track. Delivery is a recorded fact even when a later verdict moves the state.
+  // Each claim is a numbered hand-off; results and acknowledgments must name the current one.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_seq INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_id TEXT`;
   yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN routed_at TEXT`;
   yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivered_at TEXT`;
   yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_level TEXT`;

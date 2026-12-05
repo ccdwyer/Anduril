@@ -17,8 +17,8 @@ export interface FakeCoordinatorState {
   step: StepTargetView;
   owner?: SteeringAuthorId | null;
   pm?: SteeringAuthorId | null;
-  /** Defaults to an open turn with epoch 1. */
-  turnEpoch?: number | null;
+  /** Defaults to an open turn with epoch 1; "fail" makes the lookup fail. */
+  turnEpoch?: number | null | "fail";
   toolWait?: { waitId: string; label: string; deadlineAtMs: number | null } | null;
 }
 
@@ -62,7 +62,11 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
         projectOwner: () => Effect.sync(() => state.owner ?? null),
         requestPm: () => Effect.sync(() => state.pm ?? null),
         openTurnEpoch: () =>
-          Effect.sync(() => (state.turnEpoch === undefined ? 1 : state.turnEpoch)),
+          state.turnEpoch === "fail"
+            ? Effect.fail(fail("openTurnEpoch")(undefined))
+            : Effect.sync(() =>
+                state.turnEpoch === undefined ? 1 : (state.turnEpoch as number | null),
+              ),
         openToolWait: () => Effect.sync(() => state.toolWait ?? null),
         advanceIntentRevision: ({ requestId, expected, commandId }) =>
           Effect.gen(function* () {

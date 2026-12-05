@@ -225,6 +225,8 @@ export const SteeringEventPayload = Schema.Union([
     commandId: CommandId,
     deliveryState: SteeringDeliveryState,
     attemptId: FactoryAttemptId,
+    /** One hand-off; an acknowledgment counts only for the hand-off it names. */
+    deliveryId: TrimmedNonEmptyString,
     /** True when it goes to the attempt's next turn instead of the open one. */
     nextTurn: Schema.Boolean,
   }),
@@ -233,6 +235,7 @@ export const SteeringEventPayload = Schema.Union([
     commandId: CommandId,
     deliveryState: SteeringDeliveryState,
     attemptId: FactoryAttemptId,
+    deliveryId: TrimmedNonEmptyString,
     level: SteeringDeliveryLevel,
   }),
   Schema.Struct({
@@ -240,6 +243,7 @@ export const SteeringEventPayload = Schema.Union([
     commandId: CommandId,
     deliveryState: SteeringDeliveryState,
     attemptId: FactoryAttemptId,
+    deliveryId: TrimmedNonEmptyString,
     waitId: TrimmedNonEmptyString,
     /** "Delivers after <label>". */
     label: Schema.String,

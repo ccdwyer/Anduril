@@ -54,10 +54,10 @@ export class SteeringRouting extends Context.Service<
   SteeringRouting,
   {
     readonly route: (commandId: CommandId) => Effect.Effect<SteeringRouteOutcome, RoutingError>;
-    /** An adapter's later proof of receipt, for the attempt the command was routed to. */
+    /** An adapter's later proof of receipt, for the hand-off it names. */
     readonly acknowledge: (input: {
       readonly commandId: CommandId;
-      readonly attemptId: FactoryAttemptId;
+      readonly deliveryId: string;
       readonly level: SteeringDeliveryLevel;
     }) => Effect.Effect<{ readonly recorded: boolean }, RoutingError>;
     /** Blocks tool waits past their deadline, offering Stop and escalation. Returns the count. */
@@ -75,6 +75,8 @@ interface CommandRow {
   readonly delivery_state: string;
   readonly delivered_at: string | null;
   readonly delivery_level: SteeringDeliveryLevel | null;
+  readonly delivery_id: string | null;
+  readonly wait_deadline_ms: number | null;
 }
 
 const decodeSendJson = Schema.decodeSync(Schema.fromJsonString(SteeringSend));
@@ -101,7 +103,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const readCommand = (commandId: string) =>
     sql<CommandRow>`
       SELECT command_id, request_id, step_id, kind, target_attempt_id, payload_json,
-             delivery_state, delivered_at, delivery_level
+             delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms
       FROM factory_steering_commands WHERE command_id = ${commandId}
     `.pipe(Effect.map(([row]) => row));
 
@@ -111,7 +113,25 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     attemptId: row.target_attempt_id === null ? null : FactoryAttemptId.make(row.target_attempt_id),
   });
 
-  const block = (row: CommandRow, from: string, reason: SteeringBlockedReason) =>
+  const blockEvent = (row: CommandRow, reason: SteeringBlockedReason) =>
+    appendEvent({
+      ...eventFor(row),
+      payload: {
+        type: "steer.blocked",
+        commandId: CommandId.make(row.command_id),
+        deliveryState: "blocked",
+        reason,
+      },
+    });
+
+  // `deliveryId` null blocks a Send before any hand-off; otherwise only the hand-off it names,
+  // so a stale result changes nothing once a newer claim has replaced it.
+  const block = (
+    row: CommandRow,
+    from: string,
+    deliveryId: string | null,
+    reason: SteeringBlockedReason,
+  ) =>
     store(
       sql.withTransaction(
         Effect.gen(function* () {
@@ -119,50 +139,59 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             UPDATE factory_steering_commands
             SET delivery_state = 'blocked', blocked_reason = ${reason}
             WHERE command_id = ${row.command_id} AND delivery_state = ${from}
+              AND (${deliveryId} IS NULL OR delivery_id = ${deliveryId})
             RETURNING command_id
           `;
           if (changed.length === 0) return false;
-          yield* appendEvent({
-            ...eventFor(row),
-            payload: {
-              type: "steer.blocked",
-              commandId: CommandId.make(row.command_id),
-              deliveryState: "blocked",
-              reason,
-            },
-          });
+          yield* blockEvent(row, reason);
           return true;
         }),
       ),
     );
 
-  // Delivery is recorded once, for the routed attempt only, whatever state a verdict has set.
-  const recordDelivered = (commandId: string, attemptId: string, level: SteeringDeliveryLevel) =>
+  // Delivery is recorded once per hand-off, whatever state a verdict has set. A tool wait that
+  // overran its deadline still shows Blocked before the late delivery.
+  const recordDelivered = (commandId: string, deliveryId: string, level: SteeringDeliveryLevel) =>
     store(
       sql.withTransaction(
         Effect.gen(function* () {
           const row = yield* readCommand(commandId);
-          if (row === undefined || row.target_attempt_id !== attemptId) return false;
-          if (row.delivered_at !== null) return false;
-          const now = DateTime.formatIso(yield* DateTime.now);
-          const [updated] = yield* sql<{ readonly delivery_state: string }>`
+          if (row === undefined || row.delivery_id !== deliveryId || row.delivered_at !== null) {
+            return false;
+          }
+          const now = yield* DateTime.now;
+          if (
+            row.delivery_state === "waiting_on_tool" &&
+            row.wait_deadline_ms !== null &&
+            row.wait_deadline_ms <= DateTime.toEpochMillis(now)
+          ) {
+            yield* sql`
+              UPDATE factory_steering_commands
+              SET delivery_state = 'blocked', blocked_reason = 'tool_wait_deadline'
+              WHERE command_id = ${commandId} AND delivery_id = ${deliveryId}
+            `;
+            yield* blockEvent(row, "tool_wait_deadline");
+          }
+          const [updated] = yield* sql<{ readonly delivery_state: SteeringDeliveryState }>`
             UPDATE factory_steering_commands
-            SET delivered_at = ${now}, delivery_level = ${level},
+            SET delivered_at = ${DateTime.formatIso(now)}, delivery_level = ${level},
                 delivery_state = CASE
                   WHEN delivery_state IN ('routed', 'waiting_on_tool', 'blocked') THEN 'delivered'
                   ELSE delivery_state
                 END
-            WHERE command_id = ${commandId} AND delivered_at IS NULL
+            WHERE command_id = ${commandId} AND delivery_id = ${deliveryId}
+              AND delivered_at IS NULL
             RETURNING delivery_state
           `;
-          if (updated === undefined) return false;
+          if (updated === undefined || row.target_attempt_id === null) return false;
           yield* appendEvent({
             ...eventFor(row),
             payload: {
               type: "steer.delivered",
               commandId: CommandId.make(commandId),
-              deliveryState: updated.delivery_state as SteeringDeliveryState,
-              attemptId: FactoryAttemptId.make(attemptId),
+              deliveryState: updated.delivery_state,
+              attemptId: FactoryAttemptId.make(row.target_attempt_id),
+              deliveryId,
               level,
             },
           });
@@ -171,9 +200,16 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       ),
     );
 
-  const settled = Effect.fn("SteeringRouting.settled")(function* (commandId: string) {
+  const settled = Effect.fn("SteeringRouting.settled")(function* (
+    commandId: string,
+    deliveryId: string,
+  ) {
     const row = yield* store(readCommand(commandId));
-    if (row?.delivered_at != null && row.delivery_level !== null) {
+    if (
+      row?.delivery_id === deliveryId &&
+      row.delivered_at !== null &&
+      row.delivery_level !== null
+    ) {
       return { _tag: "Delivered", level: row.delivery_level } as const;
     }
     return { _tag: "Moved", deliveryState: row?.delivery_state ?? "unknown" } as const;
@@ -205,35 +241,39 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         .capabilities(target)
         .pipe(Effect.catchTags({ SteeringDeliveryError: () => Effect.succeed("error" as const) }));
       if (capabilities === "error") {
-        return (yield* block(row, "received", "adapter_error"))
+        return (yield* block(row, "received", null, "adapter_error"))
           ? blocked("adapter_error")
           : yield* notRoutable;
       }
       // A queued Send always waits for the next turn; a steer uses the open turn when it can.
       const turnEpoch =
-        row.kind === "queue" ? null : yield* coordinator.openTurnEpoch(target.attemptId);
-      const sameTurn = capabilities !== null && capabilities.sameTurn && turnEpoch !== null;
+        row.kind !== "queue" && capabilities?.sameTurn === true
+          ? yield* coordinator.openTurnEpoch(target.attemptId)
+          : null;
+      const sameTurn = turnEpoch !== null;
       if (!sameTurn && capabilities?.nextTurn !== true) {
-        return (yield* block(row, "received", "adapter_cannot_deliver"))
+        return (yield* block(row, "received", null, "adapter_cannot_deliver"))
           ? blocked("adapter_cannot_deliver")
           : yield* notRoutable;
       }
 
-      // Each claim is a new hand-off: a Send confirmed after a speculative delivery goes again,
-      // as executable. The earlier delivery stays in the event log.
-      const claimed = yield* store(
+      // Each claim is a new numbered hand-off: a Send confirmed after a speculative delivery goes
+      // again, as executable. The earlier delivery stays in the event log.
+      const deliveryId = yield* store(
         sql.withTransaction(
           Effect.gen(function* () {
             const now = DateTime.formatIso(yield* DateTime.now);
-            const changed = yield* sql`
+            const [claimed] = yield* sql<{ readonly delivery_id: string }>`
               UPDATE factory_steering_commands
-              SET delivery_state = 'routed', routed_at = ${now}, delivered_at = NULL,
-                  delivery_level = NULL, wait_id = NULL, wait_deadline_ms = NULL,
-                  blocked_reason = NULL
+              SET delivery_state = 'routed', routed_at = ${now},
+                  delivery_seq = delivery_seq + 1,
+                  delivery_id = command_id || '#' || (delivery_seq + 1),
+                  delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
+                  wait_deadline_ms = NULL, blocked_reason = NULL
               WHERE command_id = ${commandId} AND delivery_state = 'received'
-              RETURNING command_id
+              RETURNING delivery_id
             `;
-            if (changed.length === 0) return false;
+            if (claimed === undefined) return null;
             yield* appendEvent({
               ...eventFor(row),
               payload: {
@@ -241,20 +281,22 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 commandId,
                 deliveryState: "routed",
                 attemptId: target.attemptId,
+                deliveryId: claimed.delivery_id,
                 nextTurn: !sameTurn,
               },
             });
-            return true;
+            return claimed.delivery_id;
           }),
         ),
       );
-      if (!claimed) return yield* notRoutable;
+      if (deliveryId === null) return yield* notRoutable;
 
       const ack = yield* adapter
         .deliver({
           ...target,
-          turnEpoch: sameTurn ? turnEpoch : null,
+          turnEpoch,
           commandId,
+          deliveryId,
           content: decodeSendJson(row.payload_json).content,
         })
         .pipe(
@@ -265,14 +307,14 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
 
       switch (ack._tag) {
         case "Acknowledged":
-          yield* recordDelivered(commandId, target.attemptId, ack.level);
-          return yield* settled(commandId);
+          yield* recordDelivered(commandId, deliveryId, ack.level);
+          return yield* settled(commandId, deliveryId);
         case "Error":
         case "Refused": {
           const reason = ack._tag === "Error" ? "adapter_error" : "adapter_refused";
-          return (yield* block(row, "routed", reason))
+          return (yield* block(row, "routed", deliveryId, reason))
             ? blocked(reason)
-            : yield* settled(commandId);
+            : yield* settled(commandId, deliveryId);
         }
         case "Pending":
           break;
@@ -293,6 +335,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 SET delivery_state = 'waiting_on_tool', wait_id = ${wait.waitId},
                     wait_deadline_ms = ${deadlineAtMs}
                 WHERE command_id = ${commandId} AND delivery_state = 'routed'
+                  AND delivery_id = ${deliveryId}
                 RETURNING command_id
               `;
               if (changed.length === 0) return false;
@@ -303,6 +346,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                   commandId,
                   deliveryState: "waiting_on_tool",
                   attemptId: target.attemptId,
+                  deliveryId,
                   waitId: wait.waitId,
                   label: wait.label,
                   deadlineAtMs,
@@ -313,20 +357,20 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           ),
         );
         if (waiting) return { _tag: "WaitingOnTool", waitId: wait.waitId, deadlineAtMs } as const;
-        return yield* settled(commandId);
+        return yield* settled(commandId, deliveryId);
       }
       const now = yield* store(readCommand(commandId));
-      if (now?.delivery_state === "routed") {
+      if (now?.delivery_state === "routed" && now.delivery_id === deliveryId) {
         return { _tag: "Offered", nextTurn: !sameTurn } as const;
       }
-      return yield* settled(commandId);
+      return yield* settled(commandId, deliveryId);
     },
   );
 
   const acknowledge: SteeringRouting["Service"]["acknowledge"] = Effect.fn(
     "SteeringRouting.acknowledge",
-  )(function* ({ commandId, attemptId, level }) {
-    return { recorded: yield* recordDelivered(commandId, attemptId, level) };
+  )(function* ({ commandId, deliveryId, level }) {
+    return { recorded: yield* recordDelivered(commandId, deliveryId, level) };
   });
 
   const expireToolWaits: SteeringRouting["Service"]["expireToolWaits"] = Effect.fn(
@@ -335,14 +379,14 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const due = yield* store(sql<CommandRow>`
       SELECT command_id, request_id, step_id, kind, target_attempt_id, payload_json,
-             delivery_state, delivered_at, delivery_level
+             delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms
       FROM factory_steering_commands
       WHERE delivery_state = 'waiting_on_tool' AND wait_deadline_ms <= ${nowMs}
       ORDER BY receipt_order
     `);
     let count = 0;
     for (const row of due) {
-      if (yield* block(row, "waiting_on_tool", "tool_wait_deadline")) count += 1;
+      if (yield* block(row, "waiting_on_tool", row.delivery_id, "tool_wait_deadline")) count += 1;
     }
     return count;
   });

@@ -53,6 +53,8 @@ export class SteeringDeliveryAdapter extends Context.Service<
       readonly attemptId: FactoryAttemptId;
       readonly turnEpoch: number | null;
       readonly commandId: CommandId;
+      /** Unique per hand-off; the adapter's later acknowledgment must carry it. */
+      readonly deliveryId: string;
       readonly content: string;
     }) => Effect.Effect<SteeringDeliveryAck, SteeringDeliveryError>;
   }
