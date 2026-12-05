@@ -19,6 +19,7 @@ export interface FakeCoordinatorState {
   pm?: SteeringAuthorId | null;
   /** Defaults to an open turn with epoch 1. */
   turnEpoch?: number | null;
+  toolWait?: { waitId: string; label: string; deadlineAtMs: number | null } | null;
 }
 
 const encodePayload = Schema.encodeSync(Schema.fromJsonString(SteeringEventPayload));
@@ -62,6 +63,7 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
         requestPm: () => Effect.sync(() => state.pm ?? null),
         openTurnEpoch: () =>
           Effect.sync(() => (state.turnEpoch === undefined ? 1 : state.turnEpoch)),
+        openToolWait: () => Effect.sync(() => state.toolWait ?? null),
         advanceIntentRevision: ({ requestId, expected, commandId }) =>
           Effect.gen(function* () {
             const current = yield* revisionOf(requestId).pipe(

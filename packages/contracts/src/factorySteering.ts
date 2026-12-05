@@ -188,6 +188,18 @@ export type SteeringStop = typeof SteeringStop.Type;
  * Payloads of the `steer` events steering appends to the coordinator envelope. Bounded: ids and
  * states only, never the instruction text.
  */
+/** How far an adapter's acknowledgment proves delivery (A-2). An expectation is not one. */
+export const SteeringDeliveryLevel = Schema.Literals(["recorded", "accepted", "turn_started"]);
+export type SteeringDeliveryLevel = typeof SteeringDeliveryLevel.Type;
+
+export const SteeringBlockedReason = Schema.Literals([
+  "adapter_cannot_deliver",
+  "adapter_refused",
+  "adapter_error",
+  "tool_wait_deadline",
+]);
+export type SteeringBlockedReason = typeof SteeringBlockedReason.Type;
+
 export const SteeringEventPayload = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("steer.received"),
@@ -207,6 +219,37 @@ export const SteeringEventPayload = Schema.Union([
     commandId: CommandId,
     deliveryState: SteeringDeliveryState,
     reason: SteeringUndeliverableReason,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steer.routed"),
+    commandId: CommandId,
+    deliveryState: SteeringDeliveryState,
+    attemptId: FactoryAttemptId,
+    /** True when it goes to the attempt's next turn instead of the open one. */
+    nextTurn: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steer.delivered"),
+    commandId: CommandId,
+    deliveryState: SteeringDeliveryState,
+    attemptId: FactoryAttemptId,
+    level: SteeringDeliveryLevel,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steer.waiting_on_tool"),
+    commandId: CommandId,
+    deliveryState: SteeringDeliveryState,
+    attemptId: FactoryAttemptId,
+    waitId: TrimmedNonEmptyString,
+    /** "Delivers after <label>". */
+    label: Schema.String,
+    deadlineAtMs: NonNegativeInt,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steer.blocked"),
+    commandId: CommandId,
+    deliveryState: SteeringDeliveryState,
+    reason: SteeringBlockedReason,
   }),
   Schema.Struct({
     type: Schema.Literal("steer.retargeted"),

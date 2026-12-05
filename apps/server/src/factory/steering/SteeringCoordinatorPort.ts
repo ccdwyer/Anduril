@@ -61,6 +61,15 @@ export class SteeringCoordinatorPort extends Context.Service<
     readonly openTurnEpoch: (
       attemptId: FactoryAttemptId,
     ) => Effect.Effect<number | null, SteeringCoordinatorError>;
+    /** The open tool wait the attempt's turn is in, from the activity projection; else null. */
+    readonly openToolWait: (attemptId: FactoryAttemptId) => Effect.Effect<
+      {
+        readonly waitId: string;
+        readonly label: string;
+        readonly deadlineAtMs: number | null;
+      } | null,
+      SteeringCoordinatorError
+    >;
     readonly advanceIntentRevision: (input: {
       readonly requestId: FactoryRequestId;
       readonly expected: FactoryIntentRevision;

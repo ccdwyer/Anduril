@@ -1,0 +1,437 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryStepId,
+  SteeringAuthorId,
+  type SteeringSend,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
+import * as SteeringDeliveryAdapter from "./SteeringDeliveryAdapter.ts";
+import * as SteeringReceipts from "./SteeringReceipts.ts";
+import * as SteeringRouting from "./SteeringRouting.ts";
+import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
+
+const requestId = FactoryRequestId.make("request:1");
+const stepId = FactoryStepId.make("step:build");
+const attempt1 = FactoryAttemptId.make("attempt:1");
+const commandId = CommandId.make("command:a");
+
+const makeSend = (overrides: Partial<SteeringSend> = {}): SteeringSend => ({
+  commandId,
+  author: SteeringAuthorId.make("pm:alice"),
+  requestId,
+  target: { stepId, seenAttemptId: attempt1 },
+  expectedIntentRevision: FactoryIntentRevision.make(0),
+  kind: "steer",
+  content: "Use the new icon.",
+  ...overrides,
+});
+
+const claude: SteeringDeliveryAdapter.SteeringDeliveryCapabilities = {
+  sameTurn: true,
+  nextTurn: true,
+  waitsForTools: true,
+};
+const codex: SteeringDeliveryAdapter.SteeringDeliveryCapabilities = {
+  sameTurn: true,
+  nextTurn: true,
+  waitsForTools: false,
+};
+
+type DeliverInput = Parameters<
+  SteeringDeliveryAdapter.SteeringDeliveryAdapter["Service"]["deliver"]
+>[0];
+
+interface FakeAdapter {
+  capabilities: SteeringDeliveryAdapter.SteeringDeliveryCapabilities | null | "error";
+  ack: SteeringDeliveryAdapter.SteeringDeliveryAck | "error";
+  onDeliver?: Effect.Effect<void, never, SqlClient.SqlClient>;
+  delivered: Array<DeliverInput>;
+}
+
+const fakeAdapter = (overrides: Partial<FakeAdapter> = {}): FakeAdapter => ({
+  capabilities: codex,
+  ack: { _tag: "Acknowledged", level: "recorded" },
+  delivered: [],
+  ...overrides,
+});
+
+const testLayer = (
+  adapter: FakeAdapter,
+  state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+  },
+  initialRevision = 0,
+) =>
+  Layer.mergeAll(
+    SteeringRouting.layerWith({ toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS }),
+    SteeringReceipts.layer,
+  ).pipe(
+    Layer.provideMerge(
+      Layer.effect(
+        SteeringDeliveryAdapter.SteeringDeliveryAdapter,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const fail = (operation: string) =>
+            Effect.fail(new SteeringDeliveryAdapter.SteeringDeliveryError({ operation }));
+          return SteeringDeliveryAdapter.SteeringDeliveryAdapter.of({
+            capabilities: () =>
+              adapter.capabilities === "error"
+                ? fail("capabilities")
+                : Effect.succeed(adapter.capabilities),
+            deliver: (input) =>
+              Effect.gen(function* () {
+                adapter.delivered.push(input);
+                if (adapter.onDeliver !== undefined) {
+                  yield* adapter.onDeliver.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+                }
+                if (adapter.ack === "error") return yield* fail("deliver");
+                return adapter.ack;
+              }),
+          });
+        }),
+      ),
+    ),
+    Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+    Layer.provideMerge(FakeSteeringCoordinator.layer(state, initialRevision)),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
+
+const receive = (send: SteeringSend = makeSend()) =>
+  Effect.flatMap(SteeringReceipts.SteeringReceipts, (receipts) => receipts.receive(send));
+
+const deliveryEvents = Effect.map(FakeSteeringCoordinator.events, (events) =>
+  events.filter((event) => event.type.startsWith("steer.") && event.type !== "steer.received"),
+);
+
+const commandState = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{
+    readonly delivery_state: string;
+    readonly delivered_at: string | null;
+    readonly blocked_reason: string | null;
+  }>`
+    SELECT delivery_state, delivered_at, blocked_reason FROM factory_steering_commands
+    WHERE command_id = ${commandId}
+  `;
+  return row;
+});
+
+it.effect("delivers into the open turn and records the acknowledgment level", () => {
+  const adapter = fakeAdapter();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    const outcome = yield* routing.route(commandId);
+    assert.deepStrictEqual(outcome, { _tag: "Delivered", level: "recorded" });
+    assert.strictEqual(adapter.delivered[0]?.turnEpoch, 7);
+    assert.strictEqual(adapter.delivered[0]?.content, "Use the new icon.");
+    assert.deepStrictEqual(yield* deliveryEvents, [
+      {
+        type: "steer.routed",
+        commandId,
+        deliveryState: "routed",
+        attemptId: attempt1,
+        nextTurn: false,
+      },
+      {
+        type: "steer.delivered",
+        commandId,
+        deliveryState: "delivered",
+        attemptId: attempt1,
+        level: "recorded",
+      },
+    ]);
+    // A second route, or a racing one, never hands the Send off again.
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "NotRoutable",
+      deliveryState: "delivered",
+    });
+    assert.strictEqual(adapter.delivered.length, 1);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("hands a Send to the adapter once when two routes race", () => {
+  const adapter = fakeAdapter();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    const outcomes = yield* Effect.all([routing.route(commandId), routing.route(commandId)], {
+      concurrency: "unbounded",
+    });
+    assert.strictEqual(adapter.delivered.length, 1);
+    assert.deepStrictEqual(outcomes.map((outcome) => outcome._tag).sort(), [
+      "Delivered",
+      "NotRoutable",
+    ]);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("waits on a running tool, then delivers when the adapter acknowledges", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+    toolWait: { waitId: "wait:build", label: "build submission", deadlineAtMs: 600_000 },
+  };
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "WaitingOnTool",
+      waitId: "wait:build",
+      deadlineAtMs: 600_000,
+    });
+    assert.strictEqual((yield* commandState)?.delivery_state, "waiting_on_tool");
+    assert.deepStrictEqual(
+      yield* routing.acknowledge({ commandId, attemptId: attempt1, level: "accepted" }),
+      { recorded: true },
+    );
+    assert.deepStrictEqual(
+      yield* routing.acknowledge({ commandId, attemptId: attempt1, level: "accepted" }),
+      { recorded: false },
+    );
+    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+    assert.deepStrictEqual(
+      (yield* deliveryEvents).map((event) => event.type),
+      ["steer.routed", "steer.waiting_on_tool", "steer.delivered"],
+    );
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("blocks a tool wait at its deadline, using the bound when the wait has none", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+    toolWait: { waitId: "wait:tool", label: "sleep 900", deadlineAtMs: null },
+  };
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    const outcome = yield* routing.route(commandId);
+    assert.deepStrictEqual(outcome, {
+      _tag: "WaitingOnTool",
+      waitId: "wait:tool",
+      deadlineAtMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
+    });
+    yield* TestClock.adjust(SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS - 1);
+    assert.strictEqual(yield* routing.expireToolWaits(), 0);
+    yield* TestClock.adjust(1);
+    assert.strictEqual(yield* routing.expireToolWaits(), 1);
+    assert.strictEqual(yield* routing.expireToolWaits(), 0);
+    assert.deepStrictEqual(yield* commandState, {
+      delivery_state: "blocked",
+      delivered_at: null,
+      blocked_reason: "tool_wait_deadline",
+    });
+    // A late acknowledgment still records delivery, which closes the Blocked row.
+    yield* routing.acknowledge({ commandId, attemptId: attempt1, level: "accepted" });
+    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+    assert.deepStrictEqual(
+      (yield* deliveryEvents).map((event) => event.type),
+      ["steer.routed", "steer.waiting_on_tool", "steer.blocked", "steer.delivered"],
+    );
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("shows Blocked for an adapter that can deliver neither now nor next turn", () => {
+  const adapter = fakeAdapter({
+    capabilities: { sameTurn: false, nextTurn: false, waitsForTools: false },
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "Blocked",
+      reason: "adapter_cannot_deliver",
+    });
+    assert.strictEqual(adapter.delivered.length, 0);
+    assert.deepStrictEqual(yield* deliveryEvents, [
+      {
+        type: "steer.blocked",
+        commandId,
+        deliveryState: "blocked",
+        reason: "adapter_cannot_deliver",
+      },
+    ]);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("shows Blocked when no adapter is known for the attempt", () => {
+  const adapter = fakeAdapter({ capabilities: null });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "Blocked",
+      reason: "adapter_cannot_deliver",
+    });
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("offers a steer to the next turn when no turn is open, until it starts", () => {
+  const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Offered", nextTurn: true });
+    assert.strictEqual(adapter.delivered[0]?.turnEpoch, null);
+    assert.strictEqual((yield* commandState)?.delivery_state, "routed");
+    yield* routing.acknowledge({ commandId, attemptId: attempt1, level: "turn_started" });
+    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+  }).pipe(
+    Effect.provide(
+      testLayer(adapter, { step: { _tag: "Active", currentAttemptId: attempt1 }, turnEpoch: null }),
+    ),
+  );
+});
+
+it.effect("sends a queued Send to the next turn even while a turn is open", () => {
+  const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive(makeSend({ kind: "queue" }));
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Offered", nextTurn: true });
+    assert.strictEqual(adapter.delivered[0]?.turnEpoch, null);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("blocks without retrying when the adapter refuses or fails", () =>
+  Effect.gen(function* () {
+    for (const [ack, reason] of [
+      [{ _tag: "Refused" }, "adapter_refused"],
+      ["error", "adapter_error"],
+    ] as const) {
+      const adapter = fakeAdapter({ ack });
+      const outcome = yield* Effect.gen(function* () {
+        const routing = yield* SteeringRouting.SteeringRouting;
+        yield* receive();
+        const first = yield* routing.route(commandId);
+        assert.deepStrictEqual(yield* routing.route(commandId), {
+          _tag: "NotRoutable",
+          deliveryState: "blocked",
+        });
+        return first;
+      }).pipe(Effect.provide(testLayer(adapter)));
+      assert.deepStrictEqual(outcome, { _tag: "Blocked", reason });
+      assert.strictEqual(adapter.delivered.length, 1);
+    }
+    const unknown = fakeAdapter({ capabilities: "error" });
+    const outcome = yield* Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      return yield* routing.route(commandId);
+    }).pipe(Effect.provide(testLayer(unknown)));
+    assert.deepStrictEqual(outcome, { _tag: "Blocked", reason: "adapter_error" });
+    assert.strictEqual(unknown.delivered.length, 0);
+  }),
+);
+
+it.effect("keeps a verdict's needs_confirmation that lands during the hand-off", () => {
+  const adapter = fakeAdapter({
+    ack: { _tag: "Pending" },
+    onDeliver: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        UPDATE factory_steering_commands SET delivery_state = 'needs_confirmation'
+        WHERE command_id = ${commandId}
+      `.pipe(Effect.orDie);
+    }),
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "Moved",
+      deliveryState: "needs_confirmation",
+    });
+    // The agent did receive it: the fact is recorded, and the state stays for the author.
+    yield* routing.acknowledge({ commandId, attemptId: attempt1, level: "recorded" });
+    const row = yield* commandState;
+    assert.strictEqual(row?.delivery_state, "needs_confirmation");
+    assert.notStrictEqual(row?.delivered_at, null);
+    assert.deepStrictEqual((yield* deliveryEvents).at(-1), {
+      type: "steer.delivered",
+      commandId,
+      deliveryState: "needs_confirmation",
+      attemptId: attempt1,
+      level: "recorded",
+    });
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("ignores an acknowledgment from another attempt", () => {
+  const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    assert.deepStrictEqual(
+      yield* routing.acknowledge({
+        commandId,
+        attemptId: FactoryAttemptId.make("attempt:old"),
+        level: "recorded",
+      }),
+      { recorded: false },
+    );
+    assert.strictEqual((yield* commandState)?.delivery_state, "routed");
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("does not route a Send that waits for the author's confirmation", () => {
+  const adapter = fakeAdapter();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive(makeSend({ expectedIntentRevision: FactoryIntentRevision.make(0) }));
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "NotRoutable",
+      deliveryState: "needs_confirmation",
+    });
+    assert.strictEqual(adapter.delivered.length, 0);
+  }).pipe(
+    Effect.provide(
+      testLayer(adapter, { step: { _tag: "Active", currentAttemptId: attempt1 }, turnEpoch: 7 }, 1),
+    ),
+  );
+});
+
+it.effect("delivers again, as executable, after the author confirms a delivered Send", () => {
+  const adapter = fakeAdapter();
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    // A material verdict ordered behind another moves it to confirmation; confirming returns it
+    // to `received` (SteeringResolution.confirm).
+    yield* sql`
+      UPDATE factory_steering_commands SET delivery_state = 'needs_confirmation'
+      WHERE command_id = ${commandId}
+    `;
+    yield* sql`
+      UPDATE factory_steering_commands SET delivery_state = 'received'
+      WHERE command_id = ${commandId}
+    `;
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "Delivered",
+      level: "recorded",
+    });
+    assert.strictEqual(adapter.delivered.length, 2);
+    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+    assert.deepStrictEqual(
+      (yield* deliveryEvents).map((event) => event.type),
+      ["steer.routed", "steer.delivered", "steer.routed", "steer.delivered"],
+    );
+  }).pipe(Effect.provide(testLayer(adapter)));
+});

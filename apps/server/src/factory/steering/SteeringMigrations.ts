@@ -148,12 +148,24 @@ const migration0005 = Effect.gen(function* () {
   `;
 });
 
+const migration0006 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-13 delivery track. Delivery is a recorded fact even when a later verdict moves the state.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN routed_at TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivered_at TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_level TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_id TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_deadline_ms INTEGER`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN blocked_reason TEXT`;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
   "3_SteeringResolution": migration0003,
   "4_SteeringDecisionsAndStop": migration0004,
   "5_SteeringTemplateUses": migration0005,
+  "6_SteeringDelivery": migration0006,
 });
 
 const run = Migrator.make({});
