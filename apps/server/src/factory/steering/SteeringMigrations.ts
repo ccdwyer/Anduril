@@ -72,6 +72,8 @@ const migration0002 = Effect.gen(function* () {
     ) WITHOUT ROWID
   `;
   yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN classified_at TEXT`;
+  // The stored verdict lets material commands apply in receipt order without a second model call.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN verdict_json TEXT`;
 });
 
 const loader = Migrator.fromRecord({

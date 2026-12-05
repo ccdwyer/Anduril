@@ -6,7 +6,7 @@ import {
   FactoryStepId,
   SteeringHoldId,
   SteeringSend,
-  type SteeringClassifierVerdict,
+  SteeringClassifierVerdict,
   type SteeringSendKind,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -54,7 +54,21 @@ export interface ClassificationOutcome {
   readonly staleRevision: boolean;
   /** The holds were already classified; nothing changed. */
   readonly alreadyClassified: boolean;
+  /** Material, waiting for an earlier receipt's verdict so revisions follow receipt order. */
+  readonly queuedBehindEarlier: boolean;
 }
+
+const outcome = (
+  classification: ClassificationOutcome["classification"],
+  fields: Partial<Omit<ClassificationOutcome, "classification">> = {},
+): ClassificationOutcome => ({
+  classification,
+  intentRevision: null,
+  staleRevision: false,
+  alreadyClassified: false,
+  queuedBehindEarlier: false,
+  ...fields,
+});
 
 type ClassifyError =
   | SteeringCommandNotFound
@@ -79,6 +93,9 @@ export class SteeringClassification extends Context.Service<
 >()("t3/factory/steering/SteeringClassification") {}
 
 const decodeSendJson = Schema.decodeSync(Schema.fromJsonString(SteeringSend));
+const verdictJson = Schema.fromJsonString(SteeringClassifierVerdict);
+const encodeVerdictJson = Schema.encodeSync(verdictJson);
+const decodeVerdictJson = Schema.decodeSync(verdictJson);
 const encodeStepIdsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(FactoryStepId)));
 const encodeStringsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
@@ -90,12 +107,14 @@ const AMBIGUOUS: SteeringClassifierVerdict = {
 };
 
 interface CommandRow {
+  readonly command_id: string;
   readonly request_id: string;
   readonly step_id: string;
   readonly target_attempt_id: string | null;
   readonly kind: SteeringSendKind;
   readonly payload_json: string;
   readonly expected_intent_revision: number;
+  readonly verdict_json: string | null;
 }
 
 interface HoldRow {
@@ -123,162 +142,176 @@ const make = Effect.gen(function* () {
         constraints: [],
       } satisfies SteeringClassifierVerdict;
     }
-    const verdict = yield* model
-      .classify({
+    const verdict = yield* Effect.suspend(() =>
+      model.classify({
         requestId: FactoryRequestId.make(command.request_id),
         stepId,
         kind: command.kind,
         content: decodeSendJson(command.payload_json).content,
-      })
-      .pipe(
-        Effect.timeout(CLASSIFIER_TIMEOUT),
-        // An error, a defect or a timeout holds; it never releases.
-        Effect.catchCause(() => Effect.succeed(AMBIGUOUS)),
-      );
+      }),
+    ).pipe(
+      Effect.timeout(CLASSIFIER_TIMEOUT),
+      // An error, a defect or a timeout holds; it never releases.
+      Effect.catchCause(() => Effect.succeed(AMBIGUOUS)),
+    );
     return verdict.classification !== "ambiguous" && verdict.confidence < MIN_CONFIDENCE
       ? AMBIGUOUS
       : verdict;
   });
 
-  const apply = (commandId: CommandId, command: CommandRow, verdict: SteeringClassifierVerdict) =>
+  const pendingHolds = (commandId: CommandId) => sql<HoldRow>`
+    SELECT hold_id, classification FROM factory_steering_holds
+    WHERE command_id = ${commandId} AND classification = 'pending'
+    ORDER BY hold_id
+  `;
+
+  const settledOutcome = Effect.fn("SteeringClassification.settledOutcome")(function* (
+    commandId: CommandId,
+  ) {
+    const [first] = yield* sql<HoldRow>`
+      SELECT hold_id, classification FROM factory_steering_holds
+      WHERE command_id = ${commandId} ORDER BY hold_id LIMIT 1
+    `;
+    return outcome(
+      first?.classification === "immaterial" || first?.classification === "material"
+        ? first.classification
+        : "ambiguous",
+      { alreadyClassified: true },
+    );
+  });
+
+  // Runs inside the drain transaction, for a command that still has pending holds.
+  const applyVerdict = Effect.fn("SteeringClassification.applyVerdict")(function* (
+    command: CommandRow,
+    verdict: SteeringClassifierVerdict,
+  ) {
+    const commandId = CommandId.make(command.command_id);
+    const requestId = FactoryRequestId.make(command.request_id);
+    const stepId = FactoryStepId.make(command.step_id);
+    const pending = yield* pendingHolds(commandId);
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const event = {
+      requestId,
+      stepId,
+      attemptId:
+        command.target_attempt_id === null
+          ? null
+          : FactoryAttemptId.make(command.target_attempt_id),
+    };
+    const setPending = (state: "held" | "released", classification: string) => sql`
+      UPDATE factory_steering_holds
+      SET state = ${state}, classification = ${classification}, classified_at = ${now}
+      WHERE command_id = ${commandId} AND classification = 'pending'
+    `;
+    const released = (classification: "immaterial" | "material", revision: number | null) =>
+      Effect.forEach(pending, (hold) =>
+        appendEvent({
+          ...event,
+          payload: {
+            type: "hold.released",
+            holdId: SteeringHoldId.make(hold.hold_id),
+            commandId,
+            classification,
+            intentRevision: revision === null ? null : FactoryIntentRevision.make(revision),
+          },
+        }),
+      );
+
+    if (verdict.classification === "ambiguous") {
+      yield* setPending("held", "ambiguous");
+      yield* Effect.forEach(pending, (hold) =>
+        appendEvent({
+          ...event,
+          payload: { type: "hold.ambiguous", holdId: SteeringHoldId.make(hold.hold_id), commandId },
+        }),
+      );
+      return outcome("ambiguous");
+    }
+
+    if (verdict.classification === "immaterial") {
+      yield* setPending("released", "immaterial");
+      yield* released("immaterial", null);
+      return outcome("immaterial");
+    }
+
+    const advanced = yield* coordinator
+      .advanceIntentRevision({
+        requestId,
+        expected: FactoryIntentRevision.make(command.expected_intent_revision),
+        commandId,
+      })
+      .pipe(Effect.catchTags({ SteeringStaleRevision: () => Effect.succeed(null) }));
+
+    if (advanced === null) {
+      // Ordered behind another material command: the author confirms before it executes.
+      const current = yield* coordinator.currentIntentRevision(requestId);
+      yield* setPending("held", "material");
+      yield* sql`
+        UPDATE factory_steering_commands
+        SET delivery_state = 'needs_confirmation', current_intent_revision = ${current}
+        WHERE command_id = ${commandId}
+          AND delivery_state NOT IN ('undeliverable', 'withdrawn', 'applied', 'verified')
+      `;
+      yield* appendEvent({
+        ...event,
+        payload: {
+          type: "steer.needs_confirmation",
+          commandId,
+          deliveryState: "needs_confirmation",
+          currentIntentRevision: current,
+        },
+      });
+      return outcome("material", { staleRevision: true });
+    }
+
+    // The target step is always affected; extra model-named steps only over-invalidate.
+    const affected = [...new Set([stepId, ...verdict.affectedStepIds])];
+    yield* sql`
+      INSERT INTO factory_steering_revisions (
+        request_id, intent_revision, command_id, affected_step_ids_json, constraints_json,
+        created_at
+      ) VALUES (
+        ${requestId}, ${advanced}, ${commandId}, ${encodeStepIdsJson(affected)},
+        ${encodeStringsJson(verdict.constraints)}, ${now}
+      )
+    `;
+    yield* setPending("released", "material");
+    yield* released("material", advanced);
+    return outcome("material", { intentRevision: advanced });
+  });
+
+  // Applies stored verdicts in receipt order. A material verdict waits while an earlier receipt
+  // has no verdict yet, so the revision follows receipt order; other verdicts apply at once.
+  const drain = (requestId: string) =>
     sql.withTransaction(
       Effect.gen(function* () {
-        const requestId = FactoryRequestId.make(command.request_id);
-        const stepId = FactoryStepId.make(command.step_id);
-        const pending = yield* sql<HoldRow>`
-          SELECT hold_id, classification FROM factory_steering_holds
-          WHERE command_id = ${commandId} AND classification = 'pending'
-          ORDER BY hold_id
+        const rows = yield* sql<CommandRow>`
+          SELECT c.command_id, c.request_id, c.step_id, c.target_attempt_id, c.kind,
+                 c.payload_json, c.expected_intent_revision, c.verdict_json
+          FROM factory_steering_commands c
+          WHERE c.request_id = ${requestId}
+            AND EXISTS (
+              SELECT 1 FROM factory_steering_holds h
+              WHERE h.command_id = c.command_id AND h.classification = 'pending'
+            )
+          ORDER BY c.receipt_order
         `;
-        if (pending.length === 0) {
-          const [first] = yield* sql<HoldRow>`
-            SELECT hold_id, classification FROM factory_steering_holds
-            WHERE command_id = ${commandId} ORDER BY hold_id LIMIT 1
-          `;
-          const classification =
-            first?.classification === "immaterial" || first?.classification === "material"
-              ? first.classification
-              : "ambiguous";
-          return {
-            classification,
-            intentRevision: null,
-            staleRevision: false,
-            alreadyClassified: true,
-          } satisfies ClassificationOutcome;
-        }
-
-        const now = DateTime.formatIso(yield* DateTime.now);
-        const event = {
-          requestId,
-          stepId,
-          attemptId:
-            command.target_attempt_id === null
-              ? null
-              : FactoryAttemptId.make(command.target_attempt_id),
-        };
-        const setPending = (state: "held" | "released", classification: string) => sql`
-          UPDATE factory_steering_holds
-          SET state = ${state}, classification = ${classification}, classified_at = ${now}
-          WHERE command_id = ${commandId} AND classification = 'pending'
-        `;
-        const released = (classification: "immaterial" | "material", revision: number | null) =>
-          Effect.forEach(pending, (hold) =>
-            appendEvent({
-              ...event,
-              payload: {
-                type: "hold.released",
-                holdId: SteeringHoldId.make(hold.hold_id),
-                commandId,
-                classification,
-                intentRevision: revision === null ? null : FactoryIntentRevision.make(revision),
-              },
-            }),
+        const outcomes = new Map<string, ClassificationOutcome>();
+        let earlierUnclassified = false;
+        for (const row of rows) {
+          if (row.verdict_json === null) {
+            earlierUnclassified = true;
+            continue;
+          }
+          const verdict = decodeVerdictJson(row.verdict_json);
+          outcomes.set(
+            row.command_id,
+            verdict.classification === "material" && earlierUnclassified
+              ? outcome("material", { queuedBehindEarlier: true })
+              : yield* applyVerdict(row, verdict),
           );
-
-        if (verdict.classification === "ambiguous") {
-          yield* setPending("held", "ambiguous");
-          yield* Effect.forEach(pending, (hold) =>
-            appendEvent({
-              ...event,
-              payload: {
-                type: "hold.ambiguous",
-                holdId: SteeringHoldId.make(hold.hold_id),
-                commandId,
-              },
-            }),
-          );
-          return {
-            classification: "ambiguous",
-            intentRevision: null,
-            staleRevision: false,
-            alreadyClassified: false,
-          } satisfies ClassificationOutcome;
         }
-
-        if (verdict.classification === "immaterial") {
-          yield* setPending("released", "immaterial");
-          yield* released("immaterial", null);
-          return {
-            classification: "immaterial",
-            intentRevision: null,
-            staleRevision: false,
-            alreadyClassified: false,
-          } satisfies ClassificationOutcome;
-        }
-
-        const advanced = yield* coordinator
-          .advanceIntentRevision({
-            requestId,
-            expected: FactoryIntentRevision.make(command.expected_intent_revision),
-            commandId,
-          })
-          .pipe(Effect.catchTags({ SteeringStaleRevision: () => Effect.succeed(null) }));
-
-        if (advanced === null) {
-          // Ordered behind another material command: the author confirms before it executes.
-          const current = yield* coordinator.currentIntentRevision(requestId);
-          yield* setPending("held", "material");
-          yield* sql`
-            UPDATE factory_steering_commands
-            SET delivery_state = 'needs_confirmation', current_intent_revision = ${current}
-            WHERE command_id = ${commandId}
-              AND delivery_state NOT IN ('undeliverable', 'withdrawn', 'applied', 'verified')
-          `;
-          yield* appendEvent({
-            ...event,
-            payload: {
-              type: "steer.needs_confirmation",
-              commandId,
-              deliveryState: "needs_confirmation",
-              currentIntentRevision: current,
-            },
-          });
-          return {
-            classification: "material",
-            intentRevision: null,
-            staleRevision: true,
-            alreadyClassified: false,
-          } satisfies ClassificationOutcome;
-        }
-
-        const affected = verdict.affectedStepIds.length > 0 ? verdict.affectedStepIds : [stepId];
-        yield* sql`
-          INSERT INTO factory_steering_revisions (
-            request_id, intent_revision, command_id, affected_step_ids_json, constraints_json,
-            created_at
-          ) VALUES (
-            ${requestId}, ${advanced}, ${commandId}, ${encodeStepIdsJson(affected)},
-            ${encodeStringsJson(verdict.constraints)}, ${now}
-          )
-        `;
-        yield* setPending("released", "material");
-        yield* released("material", advanced);
-        return {
-          classification: "material",
-          intentRevision: advanced,
-          staleRevision: false,
-          alreadyClassified: false,
-        } satisfies ClassificationOutcome;
+        return outcomes;
       }),
     );
 
@@ -286,16 +319,26 @@ const make = Effect.gen(function* () {
     "SteeringClassification.classify",
   )(function* (commandId) {
     yield* Effect.annotateCurrentSpan({ commandId });
-    const [command] = yield* sql<CommandRow>`
-      SELECT request_id, step_id, target_attempt_id, kind, payload_json, expected_intent_revision
-      FROM factory_steering_commands WHERE command_id = ${commandId}
-    `.pipe(Effect.catchTags({ SqlError: storeError(commandId) }));
-    if (command === undefined) return yield* new SteeringCommandNotFound({ commandId });
-    // The model call runs outside the transaction so it never holds the write lock.
-    const verdict = yield* verdictFor(command);
-    return yield* apply(commandId, command, verdict).pipe(
-      Effect.catchTags({ SqlError: storeError(commandId) }),
-    );
+    const run = Effect.gen(function* () {
+      const [command] = yield* sql<CommandRow>`
+        SELECT command_id, request_id, step_id, target_attempt_id, kind, payload_json,
+               expected_intent_revision, verdict_json
+        FROM factory_steering_commands WHERE command_id = ${commandId}
+      `;
+      if (command === undefined) return yield* new SteeringCommandNotFound({ commandId });
+      if ((yield* pendingHolds(commandId)).length === 0) return yield* settledOutcome(commandId);
+      if (command.verdict_json === null) {
+        // The model call runs outside any transaction so it never holds the write lock.
+        const verdict = yield* verdictFor(command);
+        yield* sql`
+          UPDATE factory_steering_commands SET verdict_json = ${encodeVerdictJson(verdict)}
+          WHERE command_id = ${commandId} AND verdict_json IS NULL
+        `;
+      }
+      const outcomes = yield* drain(command.request_id);
+      return outcomes.get(commandId) ?? (yield* settledOutcome(commandId));
+    });
+    return yield* run.pipe(Effect.catchTags({ SqlError: storeError(commandId) }));
   });
 
   const start: SteeringClassification["Service"]["start"] = (commandId) =>

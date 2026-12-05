@@ -206,3 +206,86 @@ it.effect("classifies each pending hold once", () =>
     assert.deepStrictEqual(yield* eventTypes, ["steer.received", "hold.released"]);
   }).pipe(Effect.provide(returning(verdict("immaterial")))),
 );
+
+it.effect("applies material verdicts in receipt order even when a later one finishes first", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<SteeringClassifierVerdict>();
+    yield* Effect.gen(function* () {
+      const receipts = yield* SteeringReceipts.SteeringReceipts;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      const second = makeSend({ commandId: CommandId.make("command:b"), content: "second" });
+      yield* receipts.receive(makeSend({ content: "first" }));
+      yield* receipts.receive(second);
+      const first = yield* Effect.forkChild(classification.classify(CommandId.make("command:a")));
+
+      const early = yield* classification.classify(second.commandId);
+      assert.isTrue(early.queuedBehindEarlier);
+      assert.deepStrictEqual(yield* revisionRows, []);
+
+      yield* Deferred.succeed(gate, verdict("material"));
+      assert.strictEqual((yield* Fiber.join(first)).intentRevision, 1);
+      assert.deepStrictEqual(yield* revisionRows, [
+        { intent_revision: 1, command_id: "command:a" },
+      ]);
+      const b = Option.getOrThrow(yield* receipts.get(second.commandId));
+      assert.strictEqual(b.deliveryState, "needs_confirmation");
+    }).pipe(
+      Effect.provide(
+        testLayer((input) =>
+          input.content === "first" ? Deferred.await(gate) : Effect.succeed(verdict("material")),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("holds when the classifier port throws synchronously", () =>
+  Effect.gen(function* () {
+    const outcome = yield* receiveAndClassify();
+    assert.strictEqual(outcome.classification, "ambiguous");
+    assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+  }).pipe(
+    Effect.provide(
+      testLayer(() => {
+        throw new Error("port threw");
+      }),
+    ),
+  ),
+);
+
+it.effect("does not call the model again for a classified command", () => {
+  let calls = 0;
+  return Effect.gen(function* () {
+    yield* receiveAndClassify();
+    const classification = yield* SteeringClassification.SteeringClassification;
+    assert.isTrue((yield* classification.classify(CommandId.make("command:a"))).alreadyClassified);
+    assert.strictEqual(calls, 1);
+  }).pipe(
+    Effect.provide(
+      testLayer(() =>
+        Effect.sync(() => {
+          calls += 1;
+          return verdict("immaterial");
+        }),
+      ),
+    ),
+  );
+});
+
+it.effect("always counts the target step as affected by a material change", () =>
+  Effect.gen(function* () {
+    yield* receiveAndClassify();
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ readonly affected_step_ids_json: string }>`
+      SELECT affected_step_ids_json FROM factory_steering_revisions
+    `;
+    assert.deepStrictEqual(
+      rows.map((row) => JSON.parse(row.affected_step_ids_json)),
+      [["step:build", "step:other"]],
+    );
+  }).pipe(
+    Effect.provide(
+      returning({ ...verdict("material"), affectedStepIds: [FactoryStepId.make("step:other")] }),
+    ),
+  ),
+);
