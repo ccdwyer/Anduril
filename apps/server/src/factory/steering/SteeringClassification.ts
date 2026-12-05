@@ -259,6 +259,9 @@ const make = Effect.gen(function* () {
       const done = Deferred.makeUnsafe<void, SqlError.SqlError>();
       inFlight.set(key, done);
       return Effect.gen(function* () {
+        // A caller that read the stale verdict before the last judgment finished finds it here.
+        const [latest] = yield* latestClassification(command.command_id);
+        if (latest !== undefined && latest.evaluated_revision >= intentRevision) return;
         yield* record(command, yield* judge(command, intentRevision), intentRevision);
       }).pipe(
         Effect.onExit((exit) => Deferred.done(done, exit)),
