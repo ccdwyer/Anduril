@@ -107,6 +107,7 @@ const AMBIGUOUS: SteeringClassifierVerdict = {
 };
 
 interface CommandRow {
+  readonly receipt_order: number;
   readonly command_id: string;
   readonly request_id: string;
   readonly step_id: string;
@@ -150,8 +151,9 @@ const make = Effect.gen(function* () {
         content: decodeSendJson(command.payload_json).content,
       }),
     ).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(SteeringClassifierVerdict)),
       Effect.timeout(CLASSIFIER_TIMEOUT),
-      // An error, a defect or a timeout holds; it never releases.
+      // An error, a defect, an invalid verdict or a timeout holds; it never releases.
       Effect.catchCause(() => Effect.succeed(AMBIGUOUS)),
     );
     return verdict.classification !== "ambiguous" && verdict.confidence < MIN_CONFIDENCE
@@ -280,51 +282,77 @@ const make = Effect.gen(function* () {
     return outcome("material", { intentRevision: advanced });
   });
 
-  // Applies stored verdicts in receipt order. A material verdict waits while an earlier receipt
-  // has no verdict yet, so the revision follows receipt order; other verdicts apply at once.
-  const drain = (requestId: string) =>
+  const selectCommand = (commandId: string) => sql<CommandRow>`
+    SELECT receipt_order, command_id, request_id, step_id, target_attempt_id, kind, payload_json,
+           expected_intent_revision, verdict_json
+    FROM factory_steering_commands WHERE command_id = ${commandId}
+  `;
+
+  // One transaction per command, so a failure leaves earlier commits in place. A material
+  // verdict waits while any earlier receipt is still pending, so the revision follows receipt
+  // order; other verdicts apply at once.
+  const applyIfReady = (commandId: string) =>
     sql.withTransaction(
       Effect.gen(function* () {
-        const rows = yield* sql<CommandRow>`
-          SELECT c.command_id, c.request_id, c.step_id, c.target_attempt_id, c.kind,
-                 c.payload_json, c.expected_intent_revision, c.verdict_json
-          FROM factory_steering_commands c
-          WHERE c.request_id = ${requestId}
-            AND EXISTS (
-              SELECT 1 FROM factory_steering_holds h
-              WHERE h.command_id = c.command_id AND h.classification = 'pending'
-            )
-          ORDER BY c.receipt_order
-        `;
-        const outcomes = new Map<string, ClassificationOutcome>();
-        let earlierUnclassified = false;
-        for (const row of rows) {
-          if (row.verdict_json === null) {
-            earlierUnclassified = true;
-            continue;
-          }
-          const verdict = decodeVerdictJson(row.verdict_json);
-          outcomes.set(
-            row.command_id,
-            verdict.classification === "material" && earlierUnclassified
-              ? outcome("material", { queuedBehindEarlier: true })
-              : yield* applyVerdict(row, verdict),
-          );
+        const [command] = yield* selectCommand(commandId);
+        if (command === undefined || command.verdict_json === null) return undefined;
+        if ((yield* pendingHolds(CommandId.make(commandId))).length === 0) return undefined;
+        const verdict = decodeVerdictJson(command.verdict_json);
+        if (verdict.classification === "material") {
+          const [earlier] = yield* sql<{ readonly command_id: string }>`
+            SELECT c.command_id FROM factory_steering_commands c
+            WHERE c.request_id = ${command.request_id} AND c.receipt_order < ${command.receipt_order}
+              AND EXISTS (
+                SELECT 1 FROM factory_steering_holds h
+                WHERE h.command_id = c.command_id AND h.classification = 'pending'
+              )
+            LIMIT 1
+          `;
+          if (earlier !== undefined) return outcome("material", { queuedBehindEarlier: true });
         }
-        return outcomes;
+        return yield* applyVerdict(command, verdict);
       }),
     );
+
+  // Applies every stored verdict for the request in receipt order and returns this command's
+  // outcome. Another command's failure is logged; it stays pending and retries later.
+  const drain = Effect.fn("SteeringClassification.drain")(function* (
+    requestId: string,
+    commandId: CommandId,
+  ) {
+    const rows = yield* sql<{ readonly command_id: string }>`
+      SELECT c.command_id FROM factory_steering_commands c
+      WHERE c.request_id = ${requestId} AND c.verdict_json IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM factory_steering_holds h
+          WHERE h.command_id = c.command_id AND h.classification = 'pending'
+        )
+      ORDER BY c.receipt_order
+    `;
+    let mine: ClassificationOutcome | undefined;
+    for (const row of rows) {
+      if (row.command_id === commandId) {
+        mine = yield* applyIfReady(row.command_id);
+      } else {
+        yield* applyIfReady(row.command_id).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("factory.steering.classification-failed", {
+              commandId: row.command_id,
+              cause,
+            }),
+          ),
+        );
+      }
+    }
+    return mine;
+  });
 
   const classify: SteeringClassification["Service"]["classify"] = Effect.fn(
     "SteeringClassification.classify",
   )(function* (commandId) {
     yield* Effect.annotateCurrentSpan({ commandId });
     const run = Effect.gen(function* () {
-      const [command] = yield* sql<CommandRow>`
-        SELECT command_id, request_id, step_id, target_attempt_id, kind, payload_json,
-               expected_intent_revision, verdict_json
-        FROM factory_steering_commands WHERE command_id = ${commandId}
-      `;
+      const [command] = yield* selectCommand(commandId);
       if (command === undefined) return yield* new SteeringCommandNotFound({ commandId });
       if ((yield* pendingHolds(commandId)).length === 0) return yield* settledOutcome(commandId);
       if (command.verdict_json === null) {
@@ -335,8 +363,7 @@ const make = Effect.gen(function* () {
           WHERE command_id = ${commandId} AND verdict_json IS NULL
         `;
       }
-      const outcomes = yield* drain(command.request_id);
-      return outcomes.get(commandId) ?? (yield* settledOutcome(commandId));
+      return (yield* drain(command.request_id, commandId)) ?? (yield* settledOutcome(commandId));
     });
     return yield* run.pipe(Effect.catchTags({ SqlError: storeError(commandId) }));
   });

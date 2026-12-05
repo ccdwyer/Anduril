@@ -289,3 +289,37 @@ it.effect("always counts the target step as affected by a material change", () =
     ),
   ),
 );
+
+it.effect("holds when the classifier returns an invalid verdict", () =>
+  Effect.gen(function* () {
+    const outcome = yield* receiveAndClassify();
+    assert.strictEqual(outcome.classification, "ambiguous");
+    assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+  }).pipe(Effect.provide(returning(verdict("immaterial", 1.1)))),
+);
+
+it.effect("keeps an earlier commit when a later command in the same drain fails", () =>
+  Effect.gen(function* () {
+    const receipts = yield* SteeringReceipts.SteeringReceipts;
+    const classification = yield* SteeringClassification.SteeringClassification;
+    const second = makeSend({ commandId: CommandId.make("command:b"), content: "second" });
+    yield* receipts.receive(makeSend({ content: "first" }));
+    yield* receipts.receive(second);
+    assert.isTrue((yield* classification.classify(second.commandId)).queuedBehindEarlier);
+
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TRIGGER fail_needs_confirmation BEFORE INSERT ON fake_events
+      WHEN NEW.payload_json LIKE '%steer.needs_confirmation%'
+      BEGIN SELECT RAISE(ABORT, 'injected'); END
+    `;
+    const first = yield* classification.classify(CommandId.make("command:a"));
+    assert.strictEqual(first.intentRevision, 1);
+    assert.deepStrictEqual(yield* revisionRows, [{ intent_revision: 1, command_id: "command:a" }]);
+    const b = Option.getOrThrow(yield* receipts.get(second.commandId));
+    assert.deepStrictEqual(
+      b.holds.map((hold) => [hold.state, hold.classification]),
+      [["held", "pending"]],
+    );
+  }).pipe(Effect.provide(returning(verdict("material")))),
+);
