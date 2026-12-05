@@ -1,32 +1,45 @@
-# A-11 · Frozen targets and definitions (proposed, unsigned)
+# A-11 · Frozen targets and definitions (candidate for signature)
 
-**Status: proposed.** Nothing in this document is frozen until the technical lead and the reviewer
-both sign the [signoff packet](SIGNOFF.md). **The A gate is not opened. No scored qualification run
-or scored test was run for this document.** A-1 to A-10 are exploratory and unscored; they inform the
-values below and are not results.
+**Status: candidate.** This file records the decisions Fable has already issued, with their dates, but never
+the signature that binds this file, so its content and its git blob stay fixed while it is signed. That
+signature, and any condition on it, is recorded only in the receipt in [SIGNOFF.md](SIGNOFF.md), against this
+file's exact blob. Until that receipt records it, nothing here is frozen. **The A gate is not opened by this file. No scored qualification run or scored test was run for it.**
+A-1 to A-10 are exploratory and unscored; they inform the values below and are not results.
 
-**Version.** This closeout revision reads the evidence in `factory/integration` at `fcc9555558`. The first
-version, `3135e64b82`, was approved by Sol as a proposal; that approval does not carry over to this revision,
-which has its own review. The [signoff packet](SIGNOFF.md) binds the exact file content to be signed.
+**Version.** This revision reads the evidence in `factory/integration` at `a16938eb22`, which adds the A
+evidence commit `bd7ea7493f` to the base of the previous revision (`fcc9555558`, register closeout
+`d3427cbb48`). Sol's approvals of earlier revisions do not carry over; this revision has its own review.
 
-| Input               | Where                                                                                                                                | Standing                                                                                                                                                                                                                                        |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Engineering plan    | `software-factory-engineering-plan.md`, revision 2, next to the repository (sha256 `3593441330daa3ed…2b42e`)                         | Agreed plan. Section numbers below refer to it.                                                                                                                                                                                                 |
-| A-1 to A-5 runtime  | [../runtime/](../runtime/README.md), integrated in `a1dafda066`                                                                      | Integrated evidence, stock upstream pin `54702074a9`.                                                                                                                                                                                           |
-| A-2 queue follow-up | [../runtime/A-2-steering.md](../runtime/A-2-steering.md), integrated in `b96137d768`                                                 | Integrated evidence. 12 queue trials at idle and at end of turn, both adapters, with user hooks and personal MCP servers excluded.                                                                                                              |
-| A-6 to A-9 replay   | [../replay/](../replay/README.md) and `scripts/factory/baseline/replay/`, integrated in `594c745aa2`                                 | Integrated, but the values are **(provisional)**: fabricated fixtures, fewer than 30 observations, wall-clock timing, sanitization review pending.                                                                                              |
-| A-10 transfer       | [../transfer/](../transfer/README.md), integrated in `1198bbe29f`                                                                    | Integrated evidence.                                                                                                                                                                                                                            |
-| Contact ruling (S3) | T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`, "Runner Contact Loss Semantics", Claude Fable 5.2, 2026-12-05 19:22 UTC            | **Decided** under Chris's delegation of this class of engineering judgment, implemented in the replay player and verified. Not a gate signature.                                                                                                |
-| Fable's A-11 ruling | Same thread, 2026-12-05 19:42 UTC, on this register at `fcc9555558`                                                                  | **Decided** under the same delegation: D2 to D6 and D8 approved with conditions, the fixture deviation accepted, and the split between A signoff and later scoring. Written into the sections below. Not a gate signature.                      |
-| A evidence change   | Replay builder, T3 thread "Factory Activity Replay Baselines" (`4c4c7fb1-91ab-4b9d-b399-47b7faf5aa33`), started 2026-12-05 19:38 UTC | **In progress, not read here.** Under Fable's ruling its live samples feed the D5 amendment before B1 scoring; they do not block A signoff. If it is integrated before the signatures, this register is re-bound and the packet reissued first. |
+**Signer.** Chris appointed one delegate for every human signoff: Claude Fable 5.2 (Medium), "Fable handles
+all human sign off" (relayed in T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`, 2026-12-05 22:04 UTC). Fable
+signs in its own name for each role the plan and the earlier revisions gave to people: the A-6 second-person
+sanitization review, the technical lead, the reviewer, D7 and the D9 acknowledgement. Fable also made the D1 to
+D9 engineering rulings, so there is no second, independent signer; that is Chris's choice of delegation, recorded
+here, not a decision of this register. The freeze owner (author of this file) signs nothing.
+
+| Input                 | Where                                                                                                                     | Standing                                                                                                                                                                                                                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Engineering plan      | `software-factory-engineering-plan.md`, revision 2, next to the repository (sha256 `3593441330daa3ed…2b42e`)              | Agreed plan. Section numbers below refer to it.                                                                                                                                                                                                                                                                                       |
+| A-1 to A-5 runtime    | [../runtime/](../runtime/README.md), integrated in `a1dafda066`                                                           | Integrated evidence, stock upstream pin `54702074a9`.                                                                                                                                                                                                                                                                                 |
+| A-2 queue follow-up   | [../runtime/A-2-steering.md](../runtime/A-2-steering.md), integrated in `b96137d768`                                      | Integrated evidence. 12 queue trials at idle and at end of turn, both adapters, with user hooks and personal MCP servers excluded.                                                                                                                                                                                                    |
+| A-6 to A-9 replay     | [../replay/](../replay/README.md) and `scripts/factory/baseline/replay/`, integrated in `594c745aa2`                      | Integrated. Fabricated fixtures and the Claude A-8 capture.                                                                                                                                                                                                                                                                           |
+| A evidence            | [../replay/A-gate-evidence.md](../replay/A-gate-evidence.md), integrated in `bd7ea7493f`                                  | Integrated. Live worker captures of the four fixture classes and the verify-build loop on public templates, one Codex A-8 silence, live monotonic wait samples, and the twelve-file [sanitization manifest](../replay/sanitization-review.md).                                                                                        |
+| A-10 transfer         | [../transfer/](../transfer/README.md), integrated in `1198bbe29f`                                                         | Integrated evidence.                                                                                                                                                                                                                                                                                                                  |
+| Contact ruling (S3)   | T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`, "Runner Contact Loss Semantics", Claude Fable 5.2, 2026-12-05 19:22 UTC | **Decided** under Chris's delegation of this class of engineering judgment, implemented in the replay player and verified. Not a gate signature.                                                                                                                                                                                      |
+| Fable's A-11 ruling   | Same thread, 2026-12-05 19:42 UTC, on this register at `fcc9555558`                                                       | **Decided** under the same delegation: D2 to D6 and D8 approved with conditions, the fixture deviation accepted, and the split between A signoff and later scoring. Written into the sections below. Not a gate signature.                                                                                                            |
+| Signoff delegation    | Same thread, 2026-12-05 22:04 UTC                                                                                         | Chris's instruction as relayed there.                                                                                                                                                                                                                                                                                                 |
+| Fable's A exit ruling | Same thread, 2026-12-05 22:07 UTC, on the evidence at `a16938eb22`                                                        | **Decided and signed** by Fable: A-6 sanitization clean (12 of 12), D7 accepted, D9 accepted and narrowed, the three-probe rule amending D5 and D6, the A exit judgments, and the split between implementing and scoring. Written into the sections below. It withholds the register signature until it has checked this file's blob. |
 
 Status words used below:
 
 - **Ratified:** a number the roadmap and plan both carry. A-11 freezes it unchanged.
 - **New (plan):** a plan **(new)** item. A-11 freezes or replaces it.
 - **Proposed (A-11):** a value or rule this document adds, because the plan asks A-11 to choose it.
-- **(provisional)** marks a value from fabricated fixtures, fewer than 30 observations or wall-clock timing.
-  It is integrated evidence, but not yet good enough to be scored against.
+- **(provisional)** marks a value from fabricated fixtures, fewer than 30 observations, wall-clock timing, or
+  public-template workloads standing in for the pilot project. It is integrated evidence, but not yet good
+  enough to be scored against.
+- **B1 start** means implementing the B1 tickets. **B1 scoring** means any scored qualification run or scored
+  test. [§ 11](#11-outstanding-evidence) lists what each needs.
 
 ## 1. Target register: ratified numbers
 
@@ -62,7 +75,7 @@ Status words used below:
 | --- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | N1  | Continuation turn                            | A checkpointed continuation after a missed steer is a new turn in the same step and attempt                                                                                                                                                                                        | Freeze                                                                                                   | A-2 missed-turn case, Claude 3 of 4 at 0 ms; A-1 restart continuation reran the cut-off tool                                  |
 | N2  | Fencing rule                                 | Current only when lease token, emitter epoch and turn epoch are all current. Anything else is stored late, shown in the developer trace, and never advances state or authorizes an effect. A new turn starts only after the old turn is confirmed ended or its process is killed.  | Freeze                                                                                                   | A-2: stock moves a missed steer to a new run with no fencing                                                                  |
-| N3  | Enough observations                          | 30 per wait class                                                                                                                                                                                                                                                                  | Freeze                                                                                                   | A-9 (provisional): every class below 30                                                                                       |
+| N3  | Enough observations                          | 30 per wait class                                                                                                                                                                                                                                                                  | Freeze                                                                                                   | A-9 (provisional): every class below 30; the largest live class has 10                                                        |
 | N4  | Concurrency rule table                       | 3.4, eight rows                                                                                                                                                                                                                                                                    | Freeze unchanged                                                                                         | None run yet. B1-11 tests each row.                                                                                           |
 | N5  | Classifier                                   | `scope_change` material without a model call; error, timeout or low confidence yields ambiguous                                                                                                                                                                                    | Freeze                                                                                                   | A-4: no upstream module, all new                                                                                              |
 | N6  | Hold duration                                | p95 ≤ 10 s from receipt to classified                                                                                                                                                                                                                                              | Freeze, measured by [§ 5](#5-measurement-recipe)                                                         | None yet                                                                                                                      |
@@ -96,8 +109,10 @@ text or the replay diff.
 - **Replay player.** Integrated in `594c745aa2`. The player refreshes contact only on current-epoch
   check-ins, treats a check-in at or past 30 s as a recovery, and keeps each gap. `player.test.ts` covers the
   reset, the 30 s boundary, recovery and a stale epoch. The one extra Sol round Fable authorized for this change
-  approved it (replay review round 6). The player has no separate epoch-opening handshake event; that handshake
-  is built in B1-3 ([§ 11](#11-outstanding-evidence)).
+  approved it (replay review round 6). `bd7ea7493f` changes `player.ts` only to widen two parameter types so live
+  captures replay through it; the contact logic is unchanged ([A gate evidence](../replay/A-gate-evidence.md#d1-verification)).
+  The player has no separate epoch-opening handshake event; that handshake is built in B1-3
+  ([§ 11](#11-outstanding-evidence)).
 
 ### 3.2 Action age and clock tolerance
 
@@ -106,33 +121,44 @@ text or the replay diff.
   offsets from remote runners. Each current check-in measures the runner clock offset. When the latest measured offset is within ±2 s, action age is `now − observed_at` after
   correction. Otherwise, or with no measurement in the current epoch, the panel shows "age unknown" with the
   receive time.
-- Durations with both ends at the coordinator use its monotonic clock. The A-8 and A-9 timings were wall clock;
-  they may inform a value here but are never reported as a measured result.
+- Durations with both ends at the coordinator use its monotonic clock. The A-8 silences are wall clock; the
+  `bd7ea7493f` worker captures use the coordinator's monotonic clock, with runner offsets within ±5 ms. Both are
+  exploratory and unscored; they may inform a value here but are never reported as a measured result.
 
 ### 3.3 Waits: warnings, deadlines and stuck
 
 The warning rule is 2 × baseline p95 once a class has 30 observations (N3), and a conservative configured value
 before that. No class has 30 observations, so every class below is cold start.
 
-| Wait class                                                     | Input (provisional, A-9)                            | Proposed warning | Proposed deadline                                            | Why                                                                                                                          |
-| -------------------------------------------------------------- | --------------------------------------------------- | ---------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| Silence with no classified wait (`silence_before_file_change`) | live, n = 2, 53.2 s and 120.2 s; warn 90 s          | 240 s            | none                                                         | A healthy 120.2 s edit already crosses 90 s. 240 s is twice the largest live sample. A-9 advises no deadline for this class. |
-| `build_link`                                                   | synthetic, n = 1, 150 s; warn 180 s, deadline 600 s | 180 s            | 600 s                                                        | Cold-start values, approved by Fable (D5). Adjusted by the rule below.                                                       |
-| `test_run`                                                     | synthetic, n = 0; warn 45 s, deadline 60 s          | 45 s             | 60 s                                                         | As above.                                                                                                                    |
-| `lint`                                                         | synthetic, n = 0; warn 60 s, deadline 120 s         | 60 s             | 120 s                                                        | As above.                                                                                                                    |
-| Repeated-failure step (the `verify-build-loop` shape)          | fabricated fixture step deadline 90 s               | —                | Named and signed before the hang fixture hashes are recorded | Fable (D6): the fixture's 90 s is fabricated and is not frozen.                                                              |
-| Any class not listed                                           | none                                                | 240 s            | none                                                         | Same as unclassified silence. A class without a deadline can show "Longer than usual" but never "Appears stuck".             |
+| Wait class                                                     | Input (provisional, A-9 at `bd7ea7493f`)                                                                             | Proposed warning | Proposed deadline                                            | Why                                                                                                                                                                                         |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Silence with no classified wait (`silence_before_file_change`) | live Claude, n = 2, 53.2 s and 120.2 s, wall clock; live Codex, n = 1, 5,718.8 s before a shell command, wall clock  | 240 s            | none                                                         | A healthy 120.2 s edit already crosses 90 s. 240 s is twice the largest Claude sample. The Codex silence crosses any warning; with no deadline it shows "Longer than usual", never a stall. |
+| `build_link`                                                   | live template, n = 2, 37.5 s and 180.4 s, monotonic; synthetic, n = 1, 150 s                                         | 180 s            | 600 s                                                        | Cold-start values, approved by Fable (D5). Adjusted by the rule below. The from-source template build crosses the warning by 0.4 s.                                                         |
+| `test_run`                                                     | live template, n = 10, 0.2 to 0.7 s, monotonic; synthetic, n = 0                                                     | 45 s             | 60 s                                                         | As above.                                                                                                                                                                                   |
+| `lint`                                                         | live template, n = 5, 0.1 to 0.4 s, monotonic; synthetic, n = 0                                                      | 60 s             | 120 s                                                        | As above.                                                                                                                                                                                   |
+| Repeated-failure step (the `verify-build-loop` shape)          | fabricated fixture step deadline 90 s; the live capture used the same 90 s as capture configuration                  | —                | Named and signed before the hang fixture hashes are recorded | Fable (D6): the 90 s is fabricated and is not frozen.                                                                                                                                       |
+| Any class not listed                                           | live template `dependency_install` n = 8, `build_bundle` n = 9, `native_prebuild` n = 2 (capture configuration only) | 240 s            | none                                                         | Same as unclassified silence. A class without a deadline can show "Longer than usual" but never "Appears stuck".                                                                            |
 
-- **Adjustment rule (D5, signed at A).** For each of `build_link`, `test_run` and `lint`, one live monotonic sample from the pilot
-  project sets warning = max(proposed, 2 × largest live sample) and deadline = max(proposed, 3 × largest live
-  sample). It is applied without discretion, in an amendment both signers sign before B1 scoring.
+- **Adjustment rule (D5).** For each of `build_link`, `test_run` and `lint`, one live monotonic sample from the
+  pilot project sets warning = max(proposed, 2 × largest live sample) and deadline = max(proposed, 3 × largest
+  live sample). It is applied without discretion, in an amendment the signer signs before B1 scoring.
+- **Not applied at this revision.** The rule's input is a pilot-project sample. The `bd7ea7493f` samples are
+  public-template runs and do not count (Fable, 22:07 UTC; also
+  [finding 5](../replay/A-gate-evidence.md#findings-for-a-11-and-b1)). The cold-start values above stand
+  unamended.
 - **Longer than usual** is a warning only. It is never a stall and never a failure.
-- **Appears stuck** needs a breached deadline plus either a probe that reports no progress, or the same failure
-  signature **3 times** in a row. The count 3 is approved by Fable (D5). The failure-signature function is
+- **Appears stuck** needs a breached deadline plus either **three consecutive probes that report no progress**,
+  or the same failure signature **3 times** in a row. The three probes are the latest three, each taken at or
+  after the breached deadline. The signature count 3 is approved by Fable (D5); the three-probe rule is Fable's
+  amendment to D5 and D6 (22:07 UTC): a healthy 180.4 s build showed 3 isolated no-progress probes out of 18, so
+  one probe would cause false stalls, while the live hung worker reported no progress on every probe from 16 s on
+  ([findings 1 and 2](../replay/A-gate-evidence.md#findings-for-a-11-and-b1)). The failure-signature function is
   specified in the wait registry and covered by the fixture hashes. The A-6 fixtures and the replay player still
   use the 90 s warning; they move to the values above before the fixture hashes are recorded.
 - **Probe.** Each class with a deadline names its probe in the wait registry (B1-4): for a process wait, whether
   the process is alive and its output or CPU time has grown since the last probe.
+- **Probe limits (Fable, 22:07 UTC).** The B1-4 probe must not rest on live-process CPU alone. A hang that
+  keeps a process busy, such as a spinning loop, is outside "controlled detectable hang" until a probe can see it.
 
 ### 3.4 Controlled detectable hang and healthy quiet wait
 
@@ -140,8 +166,10 @@ Proposed (A-11); approved by Fable with the changes below (D6).
 
 - **Controlled detectable hang.** A scripted fixture opens a wait of a named class with a preregistered deadline.
   The runner keeps checking in on its current epoch, so contact is never lost. The waited-on work then makes no
-  progress: its probe reports no progress after the deadline, or the same failure signature repeats 3 times. The
-  hang lasts at least deadline + 120 s. A dead worker is not a hang; it is the Contact lost case.
+  progress: three consecutive probes at or after the deadline report no progress, or the same failure signature
+  repeats 3 times (Fable's amendment, 22:07 UTC). The hang lasts at least deadline + 120 s. A dead worker is not
+  a hang; it is the Contact lost case. A busy hang that a probe cannot see is outside this definition until a
+  probe can see it.
 - **Flagged.** The coordinator emits "Appears stuck" for that wait within 120 s of the breached deadline, both
   measured on the coordinator's monotonic clock. Display latency is measured separately (R3).
 - **Hang suite, per harness (20).** 5 `lint` waits with no progress, 5 `build_link` waits with no progress, 5
@@ -178,8 +206,8 @@ synthetic cold-start value. Until then the window stays in R10. Each excluded wi
 | --------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Outbound effect between `claimed` and `confirmed` or `ambiguous` (push, PR, build submission) | the dispatcher's effect timeout, not yet set      | 3.6                                                                                                                                                                       |
 | Native compile and link (`build_link`)                                                        | 600 s cold-start deadline; not yet a signed bound | A-9 (provisional); A-10 Release simulator build                                                                                                                           |
-| Dependency install (`pod install`, package manager install)                                   | not yet set; needs a live sample                  | A-10 fixture builds                                                                                                                                                       |
-| Simulator or emulator boot and app install                                                    | not yet set; needs a live sample                  | A-10 Expo run reached a simulator launch                                                                                                                                  |
+| Dependency install (`pod install`, package manager install)                                   | not yet set; needs a pilot sample                 | A-10 fixture builds; live template samples, monotonic, cold cache: npm 22.2 to 52.7 s (6), CocoaPods 60.6 and 165.8 s (2)                                                 |
+| Simulator or emulator boot and app install                                                    | not yet set; needs a monotonic live sample        | A-10 Expo run reached a simulator launch; A-10 timings, clock not stated: install 0.4 to 1.0 s, erase, boot and install 111.5 to 449.9 s                                  |
 | Provider context compaction, Claude only                                                      | not yet set; needs a live sample                  | A-2: a native maintenance command queues follow-ups; compaction not forced. Codex declares steering during compaction, so it has no entry unless a trial shows it blocks. |
 
 Consequence to note before signing: Claude delivers a mid-tool steer only after the tool returns
@@ -236,21 +264,22 @@ incorporation** runs from the committed receipt to the first Applied action.
 ## 4. A exit reconciliation (gate not opened)
 
 Each row is a plan A exit condition: an A gate item (section 4, **Gate**) or a ticket's done criterion. Rows that
-only block a later scored run are in [§ 11](#11-outstanding-evidence) instead. Gate evidence template from plan 3.8;
-nothing below is signed.
+only block a later scored run are in [§ 11](#11-outstanding-evidence) instead. Gate evidence template from plan 3.8.
+The judgments are Fable's (22:07 UTC, on the evidence at `a16938eb22`); the gate itself opens only with the receipt
+in [SIGNOFF.md](SIGNOFF.md).
 
-| Gate item or done criterion                                  | Target                                                                                              | Result at `fcc9555558`                                                                                                                                                                                                                          | Samples    | Misses (each linked) | Trace or artifact                                            | Date       | Signed by |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | -------------------- | ------------------------------------------------------------ | ---------- | --------- |
-| Gate: silence reproduced in the fork (A-8)                   | A trace with no PM-visible useful event                                                             | **Met.** 53.2 s and 120.2 s with no event, Claude, isolated stock runtime. Codex is not required here.                                                                                                                                          | 2          | —                    | [A-8](../replay/A-8-live-silence.md), `594c745aa2`           | 2026-12-05 | Pending   |
-| Gate: four fixtures captured (A-6)                           | Quiet work, dead worker, hung worker and GUI interaction, each with the PM view at 15, 30 and 120 s | **Not met as captures; deviation accepted (D9).** All four exist as fabricated fixtures with PM views. Fable accepted the deviation; Chris sees it before the signatures.                                                                       | 0 captured | —                    | [A-6](../replay/A-6-fixtures.md), `594c745aa2`               | 2026-12-05 | Pending   |
-| A-6: the long write silence and the 16-verify/17-build cycle | Authorized or sanitized traces                                                                      | **Not met as traces; deviation accepted (D9).** No private-branch trace was available. The write silence has the A-8 live capture; the 16/17 cycle is fabricated only.                                                                          | 0          | —                    | [A-6](../replay/A-6-fixtures.md)                             | 2026-12-05 | Pending   |
-| A-6: second-person sanitization                              | A second person confirms no secret or customer data remains                                         | **Not met.** All six fixtures are fabricated, so the check is that no label came from a real project (Fable).                                                                                                                                   | —          | —                    | —                                                            | —          | Pending   |
-| A-7: all A-6 traces replay                                   | Reconnect matches uninterrupted playback; a ten-minute-old buffered action shows as old             | **Met** at `fcc9555558`: `vp test run scripts/factory/baseline/replay/player.test.ts`, 7 of 7 passed, Node 25.2.1, 2026-12-05 19:44 UTC. Rerun if fixtures are added.                                                                           | 7 tests    | —                    | `scripts/factory/baseline/replay/player.test.ts`             | 2026-12-05 | Pending   |
-| Gate: wait distributions or cold-start limits (A-9)          | p50 and p95 per class, or a cold-start limit                                                        | **Met with cold-start limits (provisional).** Every class is below 30 observations; wall clock.                                                                                                                                                 | 3          | —                    | [A-9](../replay/A-9-wait-distributions.md), `594c745aa2`     | 2026-12-05 | Pending   |
-| Gate: deadlines preregistered before any scored run          | Signed deadlines                                                                                    | **Not met until signed.** The cold-start values and the D5 adjustment rule ([§ 3.3](#33-waits-warnings-deadlines-and-stuck)) are signed at A (Fable). Live samples and the amendment come before B1 scoring ([§ 11](#11-outstanding-evidence)). | —          | —                    | This document                                                | 2026-12-05 | Pending   |
-| Gate: verifier transfer findings published (A-10)            | Every blocker classed, with counts                                                                  | **Met.** 11 smoke-path blockers: configuration 2, code change 6, project assumption 3.                                                                                                                                                          | 9 runs     | —                    | [../transfer/README.md](../transfer/README.md), `1198bbe29f` | 2026-12-05 | Pending   |
-| A-1 to A-5 done criteria                                     | As in plan section 4                                                                                | **Met.** A-2 now also covers queue at idle and at end of turn (`b96137d768`).                                                                                                                                                                   | —          | —                    | [../runtime/](../runtime/README.md)                          | 2026-12-05 | Pending   |
-| A-11: lead and reviewer sign; B1 re-estimated                | Both signatures; a B1 estimate                                                                      | **Not met.** B1 is re-estimated ([§ 8](#8-b1-re-estimate)); both signatures pending.                                                                                                                                                            | —          | —                    | [SIGNOFF.md](SIGNOFF.md)                                     | 2026-12-05 | Pending   |
+| Gate item or done criterion                                  | Target                                                                                              | Result at `a16938eb22` (Fable's judgment, 22:07 UTC)                                                                                                                                                                                                                                | Samples          | Misses (each linked)                                                                                                          | Trace or artifact                                                                  | Date       | Signed by                             |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------- | ------------------------------------- |
+| Gate: silence reproduced in the fork (A-8)                   | A trace with no PM-visible useful event                                                             | **Met.** Claude 53.2 s and 120.2 s, Codex 5,718.8 s, each with no event, on an isolated stock runtime; wall clock.                                                                                                                                                                  | 3                | —                                                                                                                             | [A-8](../replay/A-8-live-silence.md), `594c745aa2`, `bd7ea7493f`                   | 2026-12-05 | Fable (judgment)                      |
+| Gate: four fixtures captured (A-6)                           | Quiet work, dead worker, hung worker and GUI interaction, each with the PM view at 15, 30 and 120 s | **Met by live captures, with the D9 residue.** All four classes captured live on public templates with fabricated tests; every preregistered 15, 30 and 120 s view held. The GUI capture is headless Chromium.                                                                      | 4 live captures  | One preregistration miss, kept and not edited: [`public-workloads-v1`](../replay/A-gate-evidence.md#one-preregistration-miss) | [A gate evidence](../replay/A-gate-evidence.md#live-worker-captures), `bd7ea7493f` | 2026-12-05 | Fable (judgment)                      |
+| A-6: the long write silence and the 16-verify/17-build cycle | Authorized or sanitized traces                                                                      | **Met by deviation D9.** The write silence is captured live (A-8); the 16/17 cycle exists only as the compressed public `verify-build-loop` capture and the fabricated fixture. No private-branch trace was used or sought.                                                         | 1 live loop      | —                                                                                                                             | [A-6](../replay/A-6-fixtures.md), [A gate evidence](../replay/A-gate-evidence.md)  | 2026-12-05 | Fable (D9)                            |
+| A-6: second-person sanitization                              | A second person confirms no secret or customer data remains                                         | **Met.** Clean, all twelve manifest files (#1 to #12), against the hashes in the manifest. Limits Fable states: "no label came from a real project" cannot be proven from the files; the raw outputs that were never exported were not seen, nor their deletion checked.            | 12 files         | —                                                                                                                             | [sanitization-review.md](../replay/sanitization-review.md), `bd7ea7493f`           | 2026-12-05 | Fable, A-6 second person (22:07 UTC)  |
+| A-7: all A-6 traces replay                                   | Reconnect matches uninterrupted playback; a ten-minute-old buffered action shows as old             | **Met.** `vp test run scripts/factory/baseline/replay/player.test.ts scripts/factory/baseline/replay/harness/capture.test.ts`, 17 of 17 in 2 files, Node 25.2.1, in this revision's worktree at `a16938eb22`, 2026-12-05 22:07 UTC. Fable ran the same 17 independently.            | 17 tests         | —                                                                                                                             | `player.test.ts`, `harness/capture.test.ts`                                        | 2026-12-05 | Fable (judgment)                      |
+| Gate: wait distributions or cold-start limits (A-9)          | p50 and p95 per class, or a cold-start limit                                                        | **Met with cold-start limits.** Every class is below 30 observations; six classes now have live monotonic samples, all from public templates, not the pilot project.                                                                                                                | largest class 10 | —                                                                                                                             | [A-9](../replay/A-9-wait-distributions.md), `bd7ea7493f`                           | 2026-12-05 | Fable (judgment)                      |
+| Gate: deadlines preregistered before any scored run          | Signed deadlines                                                                                    | **Open until the register is signed.** The cold-start values, the D5 adjustment rule and the three-probe rule ([§ 3.3](#33-waits-warnings-deadlines-and-stuck)) are what gets signed. Pilot samples and the D5 amendment come before B1 scoring ([§ 11](#11-outstanding-evidence)). | —                | —                                                                                                                             | This document                                                                      | 2026-12-05 | Receipt, [SIGNOFF.md](SIGNOFF.md)     |
+| Gate: verifier transfer findings published (A-10)            | Every blocker classed, with counts                                                                  | **Met as published.** 11 smoke-path blockers: configuration 2, code change 6, project assumption 3. Fable accepted the document as read and did not re-derive the counts.                                                                                                           | 9 runs           | —                                                                                                                             | [../transfer/README.md](../transfer/README.md), `1198bbe29f`                       | 2026-12-05 | Fable (judgment)                      |
+| A-1 to A-5 done criteria                                     | As in plan section 4                                                                                | **Met as published.** A-2 also covers queue at idle and at end of turn (`b96137d768`). Fable accepted the documents as read.                                                                                                                                                        | —                | —                                                                                                                             | [../runtime/](../runtime/README.md)                                                | 2026-12-05 | Fable (judgment)                      |
+| A-11: signatures; B1 re-estimated                            | Signatures; a B1 estimate                                                                           | **Re-estimate accepted** (D7, 21 to 32 working days). **Signature open** on this file's blob.                                                                                                                                                                                       | —                | —                                                                                                                             | [§ 8](#8-b1-re-estimate), [SIGNOFF.md](SIGNOFF.md)                                 | 2026-12-05 | Fable (D7); receipt for the signature |
 
 **B2 re-cut trigger.** A-10 shows configuration alone is not enough (6 code-change and 3 project-assumption
 blockers). Under the plan's handoff rule, B2's scope is re-cut at B1's exit. A-11 records that the trigger has
@@ -281,7 +310,7 @@ Plan 3.8, made concrete. Proposed (A-11) where marked.
 
 ## 6. Scoring rules
 
-- No scored run starts before both signatures in [§ 9](#9-decisions-and-signatures). The qualification run that
+- No scored run starts before the [SIGNOFF.md](SIGNOFF.md) receipt binds this file. The qualification run that
   contains the hang and quiet-wait suites also waits for their fixture hashes
   ([§ 3.4](#34-controlled-detectable-hang-and-healthy-quiet-wait)).
 - A value marked **(provisional)** must be replaced by better evidence, or signed explicitly as a cold-start
@@ -317,8 +346,8 @@ upstream would provide:
 - A-2 and A-1: the missed-turn fall-through and the restart continuation that reruns a cut-off tool both need
   the fenced continuation of B1-14.
 - A-8 (provisional): the stock build has no independent check-in, so B1-3 builds the check-in loop.
-- A-6 to A-9 (provisional): no Codex replay run, no live build, test or install wait, and about 30 long-edit
-  turns per adapter are still needed to reach N3.
+- A-6 to A-9 (provisional): one Codex silence of 95 min, no pilot-project build, test or install wait, and
+  about 30 long-edit turns per adapter are still needed to reach N3.
 
 | Tickets                                                                     | Days (low to high)                  |
 | --------------------------------------------------------------------------- | ----------------------------------- |
@@ -334,58 +363,87 @@ upstream would provide:
 | Weekly upstream updates (A-4: 0.0 conflict hours in the trial)              | 1                                   |
 | **Total**                                                                   | **21 to 31.5**, rounded to 21 to 32 |
 
-Fable made no ruling on D7. Fable notes that the D6 quiet-suite condition adds wall-clock time to the qualification
-runs; it falls inside the B1-19 and B1-20 range above.
+Fable noted (19:42 UTC) that the D6 quiet-suite condition adds wall-clock time to the qualification runs; it
+falls inside the B1-19 and B1-20 range above.
 
 **Proposal:** B1 runs **21 to 32 working days** for one engineer, ending between day 26 and day 37 instead of
-day 15, with no change of scope. Chris accepts or changes this (D7).
+day 15, with no change of scope. **Accepted** by Fable for Chris (D7, 22:07 UTC) as a planning range that
+allocates no people or budget. One risk is outside the range: if Codex long-edit silences repeat at anything like
+95 minutes, the ten-trial Codex quiet suite needs a re-estimate.
 
 ## 9. Decisions and signatures
 
-| #   | Decision                                                                                           | Proposal                                                       | Status                                                                                                                                                                      |
-| --- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | Which events prove contact (replay S3)                                                             | [§ 3.1](#31-contact)                                           | **Decided** by Claude Fable 5.2 under Chris's delegation, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. Implemented and verified in `594c745aa2`. Not a gate signature. |
-| D2  | Do the additional drills gate B1                                                                   | Yes, 2 of 2 per drill per harness                              | Approved with conditions by Fable (19:42 UTC); pending signature                                                                                                            |
-| D3  | Non-interruptible tool list                                                                        | [§ 3.5](#35-non-interruptible-tool-list)                       | Approved with conditions by Fable (19:42 UTC); pending signature                                                                                                            |
-| D4  | Clock tolerance                                                                                    | 2 s                                                            | Approved with conditions by Fable (19:42 UTC); pending signature                                                                                                            |
-| D5  | Cold-start warnings, deadlines, repeat count and the adjustment rule                               | [§ 3.3](#33-waits-warnings-deadlines-and-stuck)                | Approved with conditions by Fable (19:42 UTC); pending signature. Live samples and the amendment come before B1 scoring.                                                    |
-| D6  | Controlled hang, healthy quiet wait and suite composition                                          | [§ 3.4](#34-controlled-detectable-hang-and-healthy-quiet-wait) | Approved with conditions by Fable (19:42 UTC); pending signature                                                                                                            |
-| D7  | B1 duration                                                                                        | 21 to 32 working days                                          | Pending, Chris                                                                                                                                                              |
-| D8  | Receipt clock, offset preflight and hold escalation deadlines                                      | [§ 5](#5-measurement-recipe), [§ 3.7](#37-additional-drills)   | Approved with conditions by Fable (19:42 UTC); pending signature                                                                                                            |
-| D9  | Fixture deviation: synthetic fixtures in place of the captured and private-branch traces A-6 names | Accept, with second-person sanitization still required         | **Accepted** by Fable on engineering grounds (19:42 UTC): the silence is reproduced live and B1 scoring uses live runs. Chris sees it before the signatures: pending.       |
+| #   | Decision                                                                            | Proposal                                                       | Status                                                                                                                                                                                                                                                                            |
+| --- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Which events prove contact (replay S3)                                              | [§ 3.1](#31-contact)                                           | **Decided** by Claude Fable 5.2 under Chris's delegation (19:22 UTC). Implemented in `594c745aa2`; contact logic unchanged in `bd7ea7493f`.                                                                                                                                       |
+| D2  | Do the additional drills gate B1                                                    | Yes, 2 of 2 per drill per harness                              | Approved with conditions by Fable (19:42 UTC). Signed with the register.                                                                                                                                                                                                          |
+| D3  | Non-interruptible tool list                                                         | [§ 3.5](#35-non-interruptible-tool-list)                       | Approved with conditions by Fable (19:42 UTC). Signed with the register.                                                                                                                                                                                                          |
+| D4  | Clock tolerance                                                                     | 2 s                                                            | Approved with conditions by Fable (19:42 UTC). Signed with the register.                                                                                                                                                                                                          |
+| D5  | Cold-start warnings, deadlines, repeat count and the adjustment rule                | [§ 3.3](#33-waits-warnings-deadlines-and-stuck)                | Approved with conditions by Fable (19:42 UTC), amended by the three-probe rule (22:07 UTC). Signed with the register. Pilot samples and the amendment come before B1 scoring.                                                                                                     |
+| D6  | Controlled hang, healthy quiet wait and suite composition                           | [§ 3.4](#34-controlled-detectable-hang-and-healthy-quiet-wait) | Approved with conditions by Fable (19:42 UTC), amended by the three-probe rule and its two limits (22:07 UTC). Signed with the register.                                                                                                                                          |
+| D7  | B1 duration                                                                         | 21 to 32 working days                                          | **Accepted** by Fable for Chris (22:07 UTC): a planning range for one engineer, ending day 26 to 37; it allocates no people or budget. Risk outside the range: Codex long-edit silences near 95 min would need a re-estimate of the Codex quiet suite.                            |
+| D8  | Receipt clock, offset preflight and hold escalation deadlines                       | [§ 5](#5-measurement-recipe), [§ 3.7](#37-additional-drills)   | Approved with conditions by Fable (19:42 UTC). Signed with the register.                                                                                                                                                                                                          |
+| D9  | Fixture deviation: substitutes for the captured and private-branch traces A-6 names | Accept, with second-person sanitization still required         | **Accepted, narrower** by Fable for Chris (22:07 UTC). Live captures exist for all four classes and the verify-build loop. What remains: no private-branch trace was used or sought; the GUI capture is headless Chromium; the 16/17 cycle exists only in compressed public form. |
 
-| Signature      | Name    | Date    | Scope                                     |
-| -------------- | ------- | ------- | ----------------------------------------- |
-| Technical lead | Pending | Pending | [SIGNOFF.md](SIGNOFF.md), D2 to D6 and D8 |
-| Reviewer       | Pending | Pending | [SIGNOFF.md](SIGNOFF.md), D2 to D6 and D8 |
-| Chris          | Pending | Pending | D7, and acknowledging the D9 deviation    |
+**Signatures.** One signer holds every role. Chris's instruction, as relayed in thread
+`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`: "Fable handles all human sign off." There is no independent second
+review: the technical lead and the reviewer are the same signer, who also wrote the D2 to D6 and D8 rulings. Chris
+has not personally seen D9 unless he reads that thread.
+
+| Role                              | Signer                                          | Covers                         | State                                                                                                      |
+| --------------------------------- | ----------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| A-6 second person (sanitization)  | Claude Fable 5.2, an AI model, Chris's delegate | Manifest files #1 to #12       | **Signed** 2026-12-05 22:07 UTC, clean, with the limits in [§ 4](#4-a-exit-reconciliation-gate-not-opened) |
+| D7 (Chris's line)                 | Same                                            | B1 duration                    | **Signed** 2026-12-05 22:07 UTC, accepted                                                                  |
+| D9 acknowledgement (Chris's line) | Same                                            | Fixture deviation              | **Signed** 2026-12-05 22:07 UTC, accepted, narrower                                                        |
+| Technical lead and reviewer       | Same                                            | This register, D2 to D6 and D8 | Recorded only in the [SIGNOFF.md](SIGNOFF.md) receipt, against this file's blob                            |
 
 ## 10. Provenance
 
-Every input is now integrated in `factory/integration` at `fcc9555558`: runtime `a1dafda066` and `b96137d768`,
-replay `594c745aa2`, transfer `1198bbe29f`. The replay files are the ones hashed in the first version of this
-register (`3135e64b82`). A later evidence commit supersedes the rows that use it and requires a reissued packet.
+Every input is integrated in `factory/integration` at `a16938eb22`: runtime `a1dafda066` and `b96137d768`, replay
+`594c745aa2`, A evidence `bd7ea7493f`, transfer `1198bbe29f`. `bd7ea7493f` changed five replay files, so the
+hashes below replace those of `3135e64b82`. sha256, first 16 hex digits, at `a16938eb22`:
+
+| File                                                      | sha256             |
+| --------------------------------------------------------- | ------------------ |
+| `docs/factory/baseline/replay/README.md`                  | `0c076c7dc359cda9` |
+| `docs/factory/baseline/replay/A-6-fixtures.md`            | `c04de7e4b37d9ad4` |
+| `docs/factory/baseline/replay/A-7-fixture-player.md`      | `14f70bb0b3176f3f` |
+| `docs/factory/baseline/replay/A-8-live-silence.md`        | `c1dbc0defa9b8bbf` |
+| `docs/factory/baseline/replay/A-9-wait-distributions.md`  | `7a276a5a1a903309` |
+| `docs/factory/baseline/replay/A-gate-evidence.md`         | `f0c8a6a8676ab0b8` |
+| `docs/factory/baseline/replay/sanitization-review.md`     | `9a7f04b17f276956` |
+| `scripts/factory/baseline/replay/player.ts`               | `048a7fb079a43aa5` |
+| `scripts/factory/baseline/replay/player.test.ts`          | `715dfce3bbbc6fef` |
+| `scripts/factory/baseline/replay/harness/capture.test.ts` | `0d01a7bcbddb06f6` |
+| `docs/factory/baseline/runtime/A-2-steering.md`           | `9f916f72ac5781e0` |
+
+The twelve files under review are hashed in the [sanitization manifest](../replay/sanitization-review.md); every
+prefix there matches the file at `a16938eb22`. A later evidence commit supersedes the rows that use it and
+requires a reissued packet.
 
 ## 11. Outstanding evidence
 
-**A signoff.** Fable's prerequisites, then both signatures.
+**A signoff.** Fable's prerequisites (19:42 UTC), then the register signature.
 
-| Prerequisite                                                                                       | State                                                                  |
-| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Revise the register: integration state, § 7 narrowed, Fable's conditions, signed cold-start values | This revision                                                          |
-| Second-person A-6 sanitization review recorded                                                     | Open                                                                   |
-| Replay tests run on the integrated commit, output recorded                                         | Done ([§ 4](#4-a-exit-reconciliation-gate-not-opened), A-7 row)        |
-| Fixture deviation written into the gate rows; Chris sees it before the signatures                  | Written ([§ 4](#4-a-exit-reconciliation-gate-not-opened)); Chris: open |
-| Technical lead and reviewer sign D2 to D6 and D8; Chris's line for D7                              | Open                                                                   |
+| Prerequisite                                                                                       | State                                                                                                     |
+| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Revise the register: integration state, § 7 narrowed, Fable's conditions, signed cold-start values | Done: this revision, at `a16938eb22`                                                                      |
+| Second-person A-6 sanitization review recorded                                                     | Done: Fable, 22:07 UTC, clean 12 of 12 ([§ 9](#9-decisions-and-signatures))                               |
+| Replay tests run on the integrated commit, output recorded                                         | Done: 17 of 17 ([§ 4](#4-a-exit-reconciliation-gate-not-opened), A-7 row)                                 |
+| Fixture deviation written into the gate rows and acknowledged                                      | Done: D9 accepted, narrower, by Fable for Chris, 22:07 UTC                                                |
+| Register signature, D2 to D6 and D8; D7                                                            | D7 done (22:07 UTC). The register signature is open until the [SIGNOFF.md](SIGNOFF.md) receipt records it |
 
-**Before B1 scoring.** These do not block B1 start or the A gate.
+**B1 start versus B1 scoring.** Permission to implement B1 takes effect when the receipt binds this file's blob,
+and not before; it covers B1-1 to B1-19 and unscored exploratory runs (Fable, 22:07 UTC). A signoff does not grant
+permission to score. Each scored run waits for the items below that are listed against it; none of them blocks B1
+start or the A gate.
 
 | Item                                                                                                                                        | Blocks                                                         |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| One live monotonic sample per class with a deadline or a bound, then the D5 amendment signed by both                                        | Every scored run that uses those values                        |
+| One live monotonic pilot-project sample per class with a deadline or a bound, then the D5 amendment signed; template samples do not count   | Every scored run that uses those values                        |
 | The dispatcher effect timeout and every other D3 bound, signed                                                                              | Excluding that window from R10                                 |
 | The repeated-failure step deadline named and signed; fixtures and player moved off the 90 s warning; hang and quiet fixture hashes recorded | The run containing the R4 and R5 suites                        |
-| Codex silence runs                                                                                                                          | The Codex scored run                                           |
+| A second Codex long-edit turn                                                                                                               | The Codex scored run                                           |
 | A-2 paths in [§ 7](#7-a-2-follow-up)                                                                                                        | The B1 tests named there                                       |
 | Epoch-opening handshake                                                                                                                     | B1-3 tests                                                     |
 | A-5 real-credential probes and the Codex sandbox read scope                                                                                 | B1-16                                                          |
