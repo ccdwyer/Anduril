@@ -56,7 +56,10 @@ const testLayer = (
     Layer.provideMerge(
       Layer.succeed(
         SteeringClassifierModel.SteeringClassifierModel,
-        SteeringClassifierModel.SteeringClassifierModel.of({ classify }),
+        SteeringClassifierModel.SteeringClassifierModel.of({
+          classify,
+          version: { model: "test-model", promptTemplate: "classifier@1" },
+        }),
       ),
     ),
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
@@ -85,6 +88,24 @@ const revisionRows = Effect.gen(function* () {
   `;
 });
 
+const classificationRows = (commandId = "command:a") =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{
+      readonly attempt: number;
+      readonly evaluated_revision: number;
+      readonly classification: string;
+      readonly cause: string;
+      readonly model: string | null;
+      readonly prompt_template: string | null;
+    }>`
+      SELECT attempt, evaluated_revision, classification, cause, model, prompt_template
+      FROM factory_steering_classifications WHERE command_id = ${commandId} ORDER BY attempt
+    `;
+  });
+
+const causes = Effect.map(classificationRows(), (rows) => rows.map((row) => row.cause));
+
 const receiveAndClassify = (send = makeSend()) =>
   Effect.gen(function* () {
     const receipts = yield* SteeringReceipts.SteeringReceipts;
@@ -100,6 +121,16 @@ it.effect("releases an immaterial message's hold and leaves the revision alone",
     assert.deepStrictEqual(yield* holds, [["released", "immaterial"]]);
     assert.deepStrictEqual(yield* revisionRows, []);
     assert.deepStrictEqual(yield* eventTypes, ["steer.received", "hold.released"]);
+    assert.deepStrictEqual(yield* classificationRows(), [
+      {
+        attempt: 1,
+        evaluated_revision: 0,
+        classification: "immaterial",
+        cause: "model",
+        model: "test-model",
+        prompt_template: "classifier@1",
+      },
+    ]);
   }).pipe(Effect.provide(returning(verdict("immaterial")))),
 );
 
@@ -110,6 +141,8 @@ it.effect("treats scope_change as material without a model call and advances the
     assert.strictEqual(outcome.intentRevision, 1);
     assert.deepStrictEqual(yield* holds, [["released", "material"]]);
     assert.deepStrictEqual(yield* revisionRows, [{ intent_revision: 1, command_id: "command:a" }]);
+    const [row] = yield* classificationRows();
+    assert.deepStrictEqual([row?.cause, row?.model], ["scope_change", null]);
   }).pipe(Effect.provide(testLayer(() => Effect.die("the model must not be called")))),
 );
 
@@ -127,6 +160,7 @@ it.effect("holds on a classifier failure, never releases", () =>
     const outcome = yield* receiveAndClassify();
     assert.strictEqual(outcome.classification, "ambiguous");
     assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+    assert.deepStrictEqual(yield* causes, ["error"]);
   }).pipe(
     Effect.provide(
       testLayer(() => Effect.fail(new SteeringClassifierModel.SteeringClassifierModelError({}))),
@@ -138,6 +172,7 @@ it.effect("holds on low confidence", () =>
   Effect.gen(function* () {
     const outcome = yield* receiveAndClassify();
     assert.strictEqual(outcome.classification, "ambiguous");
+    assert.deepStrictEqual(yield* causes, ["low_confidence"]);
   }).pipe(Effect.provide(returning(verdict("immaterial", 0.5)))),
 );
 
@@ -148,6 +183,7 @@ it.effect("holds when the classifier times out", () =>
     const outcome = yield* Fiber.join(fiber);
     assert.strictEqual(outcome.classification, "ambiguous");
     assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+    assert.deepStrictEqual(yield* causes, ["timeout"]);
   }).pipe(Effect.provide(testLayer(() => Effect.never))),
 );
 
@@ -322,4 +358,177 @@ it.effect("keeps an earlier commit when a later command in the same drain fails"
       [["held", "pending"]],
     );
   }).pipe(Effect.provide(returning(verdict("material")))),
+);
+
+// Fable's Q1 ruling (2026-12-05 22:43 UTC): an immaterial verdict is valid only for the revision
+// it was evaluated against. Covered in both orders of classification finishing.
+type ModelInput = Parameters<
+  SteeringClassifierModel.SteeringClassifierModel["Service"]["classify"]
+>[0];
+
+const sendB = makeSend({ commandId: CommandId.make("command:b"), content: "second" });
+
+const receiveBoth = Effect.gen(function* () {
+  const receipts = yield* SteeringReceipts.SteeringReceipts;
+  yield* receipts.receive(makeSend({ content: "first" }));
+  yield* receipts.receive(sendB);
+});
+
+const holdsOf = (commandId: CommandId) =>
+  Effect.gen(function* () {
+    const receipts = yield* SteeringReceipts.SteeringReceipts;
+    const receipt = Option.getOrThrow(yield* receipts.get(commandId));
+    return receipt.holds.map((hold) => [hold.state, hold.classification]);
+  });
+
+const seenChanges = (calls: ReadonlyArray<ModelInput>) =>
+  calls
+    .filter((call) => call.content === "second")
+    .map((call) => [call.intentRevision, call.changesSinceSeen.map((change) => change.content)]);
+
+it.effect("re-checks a released immaterial Send when an earlier command turns material", () =>
+  Effect.gen(function* () {
+    const calls: Array<ModelInput> = [];
+    const gate = yield* Deferred.make<SteeringClassifierVerdict>();
+    yield* Effect.gen(function* () {
+      const classification = yield* SteeringClassification.SteeringClassification;
+      yield* receiveBoth;
+      const first = yield* Effect.forkChild(classification.classify(CommandId.make("command:a")));
+      assert.strictEqual(
+        (yield* classification.classify(sendB.commandId)).classification,
+        "immaterial",
+      );
+      assert.deepStrictEqual(yield* holdsOf(sendB.commandId), [["released", "immaterial"]]);
+
+      yield* Deferred.succeed(gate, verdict("material"));
+      assert.strictEqual((yield* Fiber.join(first)).intentRevision, 1);
+      yield* classification.classify(sendB.commandId);
+
+      assert.deepStrictEqual(yield* holdsOf(sendB.commandId), [["released", "immaterial"]]);
+      assert.deepStrictEqual(
+        (yield* classificationRows("command:b")).map((row) => row.evaluated_revision),
+        [0, 1],
+      );
+      assert.deepStrictEqual(seenChanges(calls).at(-1), [1, ["first"]]);
+      const types = yield* eventTypes;
+      assert.strictEqual(types.filter((type) => type === "hold.reopened").length, 1);
+    }).pipe(
+      Effect.provide(
+        testLayer((input) => {
+          calls.push(input);
+          return input.content === "first"
+            ? Deferred.await(gate)
+            : Effect.succeed(verdict("immaterial"));
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("sends a re-checked Send to confirmation when it is material in the new context", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<SteeringClassifierVerdict>();
+    yield* Effect.gen(function* () {
+      const classification = yield* SteeringClassification.SteeringClassification;
+      const receipts = yield* SteeringReceipts.SteeringReceipts;
+      yield* receiveBoth;
+      const first = yield* Effect.forkChild(classification.classify(CommandId.make("command:a")));
+      yield* classification.classify(sendB.commandId);
+      yield* Deferred.succeed(gate, verdict("material"));
+      yield* Fiber.join(first);
+      yield* classification.classify(sendB.commandId);
+
+      const b = Option.getOrThrow(yield* receipts.get(sendB.commandId));
+      assert.strictEqual(b.deliveryState, "needs_confirmation");
+      assert.deepStrictEqual(yield* holdsOf(sendB.commandId), [["held", "material"]]);
+    }).pipe(
+      Effect.provide(
+        testLayer((input) =>
+          input.content === "first"
+            ? Deferred.await(gate)
+            : Effect.succeed(
+                verdict(input.changesSinceSeen.length > 0 ? "material" : "immaterial"),
+              ),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("judges a later Send against an earlier material change that already applied", () => {
+  const calls: Array<ModelInput> = [];
+  return Effect.gen(function* () {
+    const classification = yield* SteeringClassification.SteeringClassification;
+    yield* receiveBoth;
+    yield* classification.classify(CommandId.make("command:a"));
+    yield* classification.classify(sendB.commandId);
+    assert.deepStrictEqual(yield* holdsOf(sendB.commandId), [["released", "immaterial"]]);
+    assert.deepStrictEqual(seenChanges(calls), [[1, ["first"]]]);
+    assert.notInclude(yield* eventTypes, "hold.reopened");
+  }).pipe(
+    Effect.provide(
+      testLayer((input) => {
+        calls.push(input);
+        return Effect.succeed(verdict(input.content === "first" ? "material" : "immaterial"));
+      }),
+    ),
+  );
+});
+
+it.effect("judges again when the revision moves while the verdict is in flight", () =>
+  Effect.gen(function* () {
+    const calls: Array<ModelInput> = [];
+    const gate = yield* Deferred.make<SteeringClassifierVerdict>();
+    const entered = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const classification = yield* SteeringClassification.SteeringClassification;
+      yield* receiveBoth;
+      const second = yield* Effect.forkChild(classification.classify(sendB.commandId));
+      yield* Deferred.await(entered);
+      yield* classification.classify(CommandId.make("command:a"));
+      yield* Deferred.succeed(gate, verdict("immaterial"));
+      assert.strictEqual((yield* Fiber.join(second)).classification, "immaterial");
+
+      assert.deepStrictEqual(seenChanges(calls), [
+        [0, []],
+        [1, ["first"]],
+      ]);
+      assert.notInclude(yield* eventTypes, "hold.reopened");
+    }).pipe(
+      Effect.provide(
+        testLayer((input) => {
+          calls.push(input);
+          if (input.content === "first") return Effect.succeed(verdict("material"));
+          return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(gate)));
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("leaves an Applied Send alone when an earlier command turns material", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<SteeringClassifierVerdict>();
+    yield* Effect.gen(function* () {
+      const classification = yield* SteeringClassification.SteeringClassification;
+      yield* receiveBoth;
+      const first = yield* Effect.forkChild(classification.classify(CommandId.make("command:a")));
+      yield* classification.classify(sendB.commandId);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        UPDATE factory_steering_commands SET delivery_state = 'applied'
+        WHERE command_id = ${sendB.commandId}
+      `;
+      yield* Deferred.succeed(gate, verdict("material"));
+      yield* Fiber.join(first);
+      assert.deepStrictEqual(yield* holdsOf(sendB.commandId), [["released", "immaterial"]]);
+      assert.notInclude(yield* eventTypes, "hold.reopened");
+    }).pipe(
+      Effect.provide(
+        testLayer((input) =>
+          input.content === "first" ? Deferred.await(gate) : Effect.succeed(verdict("immaterial")),
+        ),
+      ),
+    );
+  }),
 );

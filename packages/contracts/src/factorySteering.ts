@@ -107,6 +107,16 @@ export const SteeringClassifierVerdict = Schema.Struct({
 });
 export type SteeringClassifierVerdict = typeof SteeringClassifierVerdict.Type;
 
+/** Why a verdict came out as it did; ambiguous causes are reported beside N6. */
+export const SteeringClassificationCause = Schema.Literals([
+  "scope_change",
+  "model",
+  "low_confidence",
+  "timeout",
+  "error",
+]);
+export type SteeringClassificationCause = typeof SteeringClassificationCause.Type;
+
 /**
  * Payloads of the `steer` events steering appends to the coordinator envelope. Bounded: ids and
  * states only, never the instruction text.
@@ -148,6 +158,13 @@ export const SteeringEventPayload = Schema.Union([
     type: Schema.Literal("hold.ambiguous"),
     holdId: SteeringHoldId,
     commandId: CommandId,
+  }),
+  /** An immaterial verdict went stale: an earlier command changed the intent before Applied. */
+  Schema.Struct({
+    type: Schema.Literal("hold.reopened"),
+    holdId: SteeringHoldId,
+    commandId: CommandId,
+    intentRevision: FactoryIntentRevision,
   }),
 ]);
 export type SteeringEventPayload = typeof SteeringEventPayload.Type;

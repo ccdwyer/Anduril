@@ -72,8 +72,24 @@ const migration0002 = Effect.gen(function* () {
     ) WITHOUT ROWID
   `;
   yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN classified_at TEXT`;
-  // The stored verdict lets material commands apply in receipt order without a second model call.
-  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN verdict_json TEXT`;
+  // Every verdict, including re-classifications. A verdict is valid only for the intent revision
+  // it was evaluated against; storing it lets material commands apply in receipt order.
+  yield* sql`
+    CREATE TABLE factory_steering_classifications (
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      attempt INTEGER NOT NULL,
+      evaluated_revision INTEGER NOT NULL,
+      classification TEXT NOT NULL,
+      cause TEXT NOT NULL,
+      confidence REAL NOT NULL,
+      affected_step_ids_json TEXT NOT NULL,
+      constraints_json TEXT NOT NULL,
+      model TEXT,
+      prompt_template TEXT,
+      classified_at TEXT NOT NULL,
+      PRIMARY KEY (command_id, attempt)
+    ) WITHOUT ROWID
+  `;
 });
 
 const loader = Migrator.fromRecord({

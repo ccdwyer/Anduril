@@ -1,4 +1,5 @@
 import type {
+  FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
   SteeringClassifierVerdict,
@@ -21,11 +22,20 @@ export class SteeringClassifierModelError extends Schema.TaggedError<SteeringCla
 export class SteeringClassifierModel extends Context.Service<
   SteeringClassifierModel,
   {
+    /** Recorded with every classification this port produces. */
+    readonly version: { readonly model: string; readonly promptTemplate: string };
     readonly classify: (input: {
       readonly requestId: FactoryRequestId;
       readonly stepId: FactoryStepId;
       readonly kind: SteeringSendKind;
       readonly content: string;
+      /** The revision this verdict is evaluated against. */
+      readonly intentRevision: FactoryIntentRevision;
+      /** Material changes after the revision the author saw, in order: the context to judge in. */
+      readonly changesSinceSeen: ReadonlyArray<{
+        readonly intentRevision: FactoryIntentRevision;
+        readonly content: string;
+      }>;
     }) => Effect.Effect<SteeringClassifierVerdict, SteeringClassifierModelError>;
   }
 >()("t3/factory/steering/SteeringClassifierModel") {}
