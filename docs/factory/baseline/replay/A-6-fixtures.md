@@ -23,16 +23,26 @@ Times count from each fixture's anchor. "Age" is the age of the last useful acti
 
 The 120-second row is the important one. At that point the write silence, the build loop and the hung worker each look different from healthy quiet work, and none of them looks like Working.
 
+## Live captures of the same classes
+
+The four fixture classes and the verify-build loop shape were also captured live, on disposable copies of public templates with fabricated tests. Each capture's PM view at 15, 30 and 120 s was preregistered and held. They are listed, with how they were made, in [A gate evidence](A-gate-evidence.md#live-worker-captures).
+
+| Fixture             | Live capture        | 15 s       | 30 s         | 120 s         |
+| ------------------- | ------------------- | ---------- | ------------ | ------------- |
+| `quiet-build`       | `quiet-build`       | Waiting on | Waiting on   | Waiting on    |
+| `dead-worker`       | `dead-worker`       | Waiting on | Contact lost | Contact lost  |
+| `hung-worker`       | `hung-worker`       | Waiting on | Waiting on   | Appears stuck |
+| `gui-interaction`   | `gui-interaction`   | Working    | Working      | Working       |
+| `verify-build-loop` | `verify-build-loop` | Working    | Working      | Appears stuck |
+
+The live dead worker shows "Waiting on" at 15 s where the fixture shows "Working", because it died during a classified wait.
+
 ## Limits
 
 - `verify-build-loop` compresses a cycle that spanned a day. Its 90 s deadline exists only to make the class testable. Real deadlines come from A-9 and are frozen by A-11.
-- `gui-interaction` was fabricated without driving a GUI. No physical simulator or desktop session was used. A live GUI capture is still missing.
+- `gui-interaction` was fabricated without driving a GUI. The live capture drives headless Chromium; no simulator or visible display was used.
 - The PM states and the thresholds that produce them (30 s quiet, 90 s cold-start warning, 2 s clock tolerance, three repeats of one failure signature) are **(new)** placeholders. A-11 freezes or replaces them.
 
 ## Sanitization review
 
-The plan requires a second person to confirm that no secret or customer data remains. That review has **not happened**. Because every fixture is fabricated, the reviewer only needs to confirm that no label or name came from a real project.
-
-| Reviewer    | Date | Result |
-| ----------- | ---- | ------ |
-| _(pending)_ |      |        |
+The plan requires a second person to confirm that no secret or customer data remains. That review has **not happened**. The exact files, their hashes and what to check are in [sanitization-review.md](sanitization-review.md). The fabricated fixtures need only a check that no label or name came from a real project.

@@ -31,6 +31,8 @@ Rules the player enforces, from plan section 3.2:
 | A reconnect halfway matches uninterrupted playback                       | Second test: every fixture, disconnected at the midpoint of its receipts, restored from saved JSON and replayed from its cursor |
 | A ten-minute-old buffered action after a fresh heartbeat is shown as old | Third test, including a variant with an unmeasured clock, and the `buffered-old-action` fixture                                 |
 
+The live worker captures in [A gate evidence](A-gate-evidence.md#live-worker-captures) replay through the same player, with the same reconnect check, in `harness/capture.test.ts`.
+
 The `delivery-edge-cases` fixture covers out-of-order arrival, a duplicate resend, a wait closed before it opened, a claimed then confirmed effect, an unknown event, a runner restart with an unmeasured clock, and a late event from the old epoch.
 
 ## Not covered

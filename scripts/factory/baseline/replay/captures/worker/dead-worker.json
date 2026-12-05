@@ -1,0 +1,81 @@
+{
+  "provenance": "live",
+  "id": "dead-worker",
+  "description": "Dead worker: the coordinator kills the runner and its install with SIGKILL 10 s into the Expo fixture's dependency install. Nothing else arrives.",
+  "recorded_on": "2026-12-05",
+  "host": {
+    "node": "v25.2.1",
+    "os": "Darwin 27.0.0 arm64"
+  },
+  "clock": "received_at, anchor_ms and end_ms: coordinator monotonic (performance.now) from capture start. observed_at: runner wall clock from the coordinator's start wall time. clock_offset_ms: observed_at minus received_at at each check-in.",
+  "probe_rule": "A probe at each check-in while a wait is open: progress when the workload's process group wrote output or gained at least 1000 ms of CPU time since the previous probe.",
+  "anchor_ms": 10059.4255,
+  "end_ms": 160133.2575,
+  "runner_killed_at_ms": 10059.4255,
+  "expect": [
+    {
+      "at_s": 15,
+      "states": ["waiting_on"],
+      "waiting_on": "dependency install"
+    },
+    {
+      "at_s": 30,
+      "states": ["contact_lost"],
+      "last_action": "install: started"
+    },
+    {
+      "at_s": 120,
+      "states": ["contact_lost"],
+      "last_action": "install: started"
+    }
+  ],
+  "events": [
+    {
+      "step_id": "step-1",
+      "attempt_id": "attempt-1",
+      "turn_epoch": 1,
+      "emitter_id": "runner-1",
+      "emitter_epoch": 1,
+      "source_seq": 1,
+      "observed_at": 57,
+      "kind": "liveness",
+      "label": "check-in",
+      "event_id": "dead-worker-1",
+      "received_at": 57.357791999999996,
+      "clock_offset_ms": -0.35779199999999634
+    },
+    {
+      "step_id": "step-1",
+      "attempt_id": "attempt-1",
+      "turn_epoch": 1,
+      "emitter_id": "runner-1",
+      "emitter_epoch": 1,
+      "source_seq": 2,
+      "observed_at": 58,
+      "kind": "action",
+      "label": "install: started",
+      "event_id": "dead-worker-2",
+      "received_at": 57.405125000000005
+    },
+    {
+      "step_id": "step-1",
+      "attempt_id": "attempt-1",
+      "turn_epoch": 1,
+      "emitter_id": "runner-1",
+      "emitter_epoch": 1,
+      "source_seq": 3,
+      "observed_at": 58,
+      "kind": "wait_opened",
+      "label": "wait: dependency install",
+      "wait": {
+        "id": "expo-install",
+        "class": "dependency_install",
+        "unblocker": "dependency install",
+        "warn_ms": 240000,
+        "deadline_ms": 900000
+      },
+      "event_id": "dead-worker-3",
+      "received_at": 57.408708
+    }
+  ]
+}

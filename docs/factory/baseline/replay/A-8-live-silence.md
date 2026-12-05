@@ -1,6 +1,6 @@
 # A-8 · The in-phase silence, reproduced
 
-Engineering plan ticket A-8. Result: **reproduced twice** on an isolated stock runtime with a real long edit. The trace shows a 53.2 s and a 120.2 s period with no PM-visible event of any kind.
+Engineering plan ticket A-8. Result: **reproduced on Claude twice and on Codex once** on an isolated stock runtime with a real long edit. The traces show silences of 53.2 s and 120.2 s (Claude) and 5,718.8 s (Codex) with no PM-visible event of any kind.
 
 ## Setup
 
@@ -53,7 +53,25 @@ node scripts/factory/baseline/replay/report.ts
 
 The exporter keeps only structural fields: event type, relative time, item type, an opaque item ordinal, status and text length. Titles, message, reasoning and file content, ids, paths and provider metadata stay in the database. The committed capture was checked for user names, paths, thread and message ids and MCP server names, and contains none.
 
+## Codex
+
+A follow-up run on December 5, 2026 repeated turn 1 on Codex. Source: [`captures/a8-codex-long-edit.json`](../../../../scripts/factory/baseline/replay/captures/a8-codex-long-edit.json).
+
+| Item     | Value                                                                                                                                                                                                                                        |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Code     | Integration `fcc9555558`. Its product code is unchanged since `54702074a9`.                                                                                                                                                                  |
+| Runtime  | As above, on its own base directory, port 47392, under `env -i` with only `HOME`, `USER`, `LANG` and `PATH`. Stopped after the capture.                                                                                                      |
+| Provider | Codex CLI 0.173.0 app-server, model `gpt-6-luna`, with the A-2 isolation flags: hooks, plugins, apps, memories and notify off, and every configured MCP server disabled (`codex mcp list`: 9 listed, 0 enabled). Codex used its own sign-in. |
+| Turn     | Turn 1's request: one 450-line file of fabricated sentences in a throwaway git repository. The file was written with 450 lines.                                                                                                              |
+
+| Turn                 | Last event before the silence              | Silence                     | Writer starts | Writer completes | Turn completes |
+| -------------------- | ------------------------------------------ | --------------------------- | ------------- | ---------------- | -------------- |
+| 1 (450 lines, 43 KB) | A short assistant message completes at 6.4 | **5,718.8 s** (95 min 19 s) | 5,725.2       | 5,725.2          | 5,726.6        |
+
+Codex wrote the file with one shell command that ran for 51 ms, although the prompt asked it not to run commands. Nothing was persisted between the short message and that command. The player shows "Working" at +15 s and **"Contact lost"** at +30 s and +120 s, as for Claude. The trace cannot tell model generation time from provider-side delay or retries; that is the silence this ticket is about. One turn took 95 minutes, so the 800-line turn was not run on Codex.
+
 ## Observations outside A-8
 
 - The isolated runtime still read the operator's Claude Code configuration from the home directory: its turns reported which of the operator's MCP servers needed a sign-in. State isolation through `--base-dir` does not isolate provider configuration. This belongs to the A-5 permission audit.
-- Only Claude was measured. Codex and the other adapters were not run.
+- Claude and Codex were measured. The other adapters were not run.
+- The Codex silence ended with a generic command item. A-9 computes its live silence class from file-change items only, because a structural export cannot tell an editing command from any other command; both captures also hold an app-level command item at their start.
