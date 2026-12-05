@@ -83,8 +83,9 @@ const encodeSendJson = Schema.encodeSync(Schema.fromJsonString(SteeringSend));
 const decodeHold = Schema.decodeUnknownSync(SteeringHold);
 const decodeReceipt = Schema.decodeUnknownSync(SteeringReceipt);
 
+// JSON keeps the pair unambiguous: both ids may contain the separator characters.
 const holdIdFor = (commandId: CommandId, stepId: FactoryStepId) =>
-  SteeringHoldId.make(`hold:${commandId}:${stepId}`);
+  SteeringHoldId.make(`hold:${JSON.stringify([commandId, stepId])}`);
 
 interface CommandRow {
   readonly receipt_order: number;

@@ -98,6 +98,25 @@ it.effect("commits the receipt with a pending hold, and a resend is a no-op", ()
   }).pipe(Effect.provide(steeringLayer(":memory:", active()))),
 );
 
+it.effect("keeps hold ids distinct when command and step ids contain separators", () =>
+  Effect.gen(function* () {
+    const receipts = yield* SteeringReceipts.SteeringReceipts;
+    yield* receipts.receive(
+      makeSend({
+        commandId: CommandId.make("x:y"),
+        target: { stepId: FactoryStepId.make("z"), seenAttemptId: attempt1 },
+      }),
+    );
+    yield* receipts.receive(
+      makeSend({
+        commandId: CommandId.make("x"),
+        target: { stepId: FactoryStepId.make("y:z"), seenAttemptId: attempt1 },
+      }),
+    );
+    assert.deepStrictEqual(yield* countRows, { commands: 2, holds: 2 });
+  }).pipe(Effect.provide(steeringLayer(":memory:", active()))),
+);
+
 it.effect("holds a stale expectation for confirmation instead of delivering it", () =>
   Effect.gen(function* () {
     const receipts = yield* SteeringReceipts.SteeringReceipts;
@@ -127,6 +146,16 @@ it.effect("never sends to another child when the step has ended", () =>
     assert.isNull(receipt.targetAttemptId);
     assert.deepStrictEqual(receipt.holds, []);
   }).pipe(Effect.provide(steeringLayer(":memory:", { revision: 0, step: { _tag: "Ended" } }))),
+);
+
+it.effect("treats a step the coordinator does not know as undeliverable", () =>
+  Effect.gen(function* () {
+    const receipts = yield* SteeringReceipts.SteeringReceipts;
+    const { receipt } = yield* receipts.receive(makeSend());
+    assert.strictEqual(receipt.undeliverableReason, "unknown_step");
+    assert.isNull(receipt.targetAttemptId);
+    assert.deepStrictEqual(receipt.holds, []);
+  }).pipe(Effect.provide(steeringLayer(":memory:", { revision: 0, step: { _tag: "Unknown" } }))),
 );
 
 it.effect("refuses an expectation newer than the current revision and stores nothing", () =>

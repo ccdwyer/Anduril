@@ -54,24 +54,3 @@ export const decideReceiptRouting = (input: {
   }
   return { _tag: "Route", attemptId: step.currentAttemptId, retargetedFromAttemptId };
 };
-
-export type HoldEscalation = "none" | "author" | "owner";
-
-/** Frozen defaults (register 3.7, D8): author at 10 min, project owner at 30 min from receipt. */
-const DEFAULT_HOLD_ESCALATION = {
-  authorAfterMs: 10 * 60 * 1000,
-  ownerAfterMs: 30 * 60 * 1000,
-} as const;
-
-/** An unresolved hold escalates by age and is never released by time. */
-export const holdEscalation = (input: {
-  readonly receivedAtMs: number;
-  readonly nowMs: number;
-  readonly config?: { readonly authorAfterMs: number; readonly ownerAfterMs: number };
-}): HoldEscalation => {
-  const config = input.config ?? DEFAULT_HOLD_ESCALATION;
-  const age = input.nowMs - input.receivedAtMs;
-  if (age >= config.ownerAfterMs) return "owner";
-  if (age >= config.authorAfterMs) return "author";
-  return "none";
-};
