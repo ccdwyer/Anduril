@@ -133,11 +133,27 @@ const migration0004 = Effect.gen(function* () {
   `;
 });
 
+const migration0005 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-8: the prompt template versions each run used. One version per template per run.
+  yield* sql`
+    CREATE TABLE factory_steering_template_uses (
+      run_id TEXT NOT NULL,
+      template_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      content_hash TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      PRIMARY KEY (run_id, template_id)
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
   "3_SteeringResolution": migration0003,
   "4_SteeringDecisionsAndStop": migration0004,
+  "5_SteeringTemplateUses": migration0005,
 });
 
 const run = Migrator.make({});
