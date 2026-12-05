@@ -92,9 +92,20 @@ const migration0002 = Effect.gen(function* () {
   `;
 });
 
+const migration0003 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Highest escalation reached by a held hold: null, 'author' or 'owner'. Never releases.
+  yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN escalation_level TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN confirmed_by TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN confirmed_at TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN withdrawn_by TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN withdrawn_at TEXT`;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
+  "3_SteeringResolution": migration0003,
 });
 
 const run = Migrator.make({});

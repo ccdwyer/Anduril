@@ -2,6 +2,7 @@ import {
   FactoryIntentRevision,
   SteeringEventPayload,
   type FactoryRequestId,
+  type SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,6 +15,7 @@ import * as SteeringCoordinatorPort from "../SteeringCoordinatorPort.ts";
 /** Mutable step views the test drives; revisions and events live in SQL so they roll back. */
 export interface FakeCoordinatorState {
   step: StepTargetView;
+  owner?: SteeringAuthorId | null;
 }
 
 const encodePayload = Schema.encodeSync(Schema.fromJsonString(SteeringEventPayload));
@@ -52,6 +54,7 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
         currentIntentRevision: (requestId) =>
           revisionOf(requestId).pipe(Effect.mapError(fail("currentIntentRevision"))),
         stepTarget: () => Effect.sync(() => state.step),
+        projectOwner: () => Effect.sync(() => state.owner ?? null),
         advanceIntentRevision: ({ requestId, expected, commandId }) =>
           Effect.gen(function* () {
             const current = yield* revisionOf(requestId).pipe(

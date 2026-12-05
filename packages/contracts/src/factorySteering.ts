@@ -114,6 +114,8 @@ export const SteeringClassificationCause = Schema.Literals([
   "low_confidence",
   "timeout",
   "error",
+  /** The author or project owner clarified an ambiguous hold. */
+  "author",
 ]);
 export type SteeringClassificationCause = typeof SteeringClassificationCause.Type;
 
@@ -158,6 +160,28 @@ export const SteeringEventPayload = Schema.Union([
     type: Schema.Literal("hold.ambiguous"),
     holdId: SteeringHoldId,
     commandId: CommandId,
+  }),
+  /** The author confirmed against the current revision, having seen the intervening change. */
+  Schema.Struct({
+    type: Schema.Literal("steer.confirmed"),
+    commandId: CommandId,
+    intentRevision: FactoryIntentRevision,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steer.withdrawn"),
+    commandId: CommandId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("hold.withdrawn"),
+    holdId: SteeringHoldId,
+    commandId: CommandId,
+  }),
+  /** A hold with no outcome by its deadline. Never a release; a later level replaces this one. */
+  Schema.Struct({
+    type: Schema.Literal("hold.escalated"),
+    holdId: SteeringHoldId,
+    commandId: CommandId,
+    level: Schema.Literals(["author", "owner"]),
   }),
   /** An immaterial verdict went stale: an earlier command changed the intent before Applied. */
   Schema.Struct({

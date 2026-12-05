@@ -277,7 +277,7 @@ const make = Effect.gen(function* () {
 
   const pendingHolds = (commandId: CommandId) => sql<HoldRow>`
     SELECT hold_id, classification FROM factory_steering_holds
-    WHERE command_id = ${commandId} AND classification = 'pending'
+    WHERE command_id = ${commandId} AND state = 'held' AND classification = 'pending'
     ORDER BY hold_id
   `;
 
@@ -361,7 +361,7 @@ const make = Effect.gen(function* () {
     const setPending = (state: "held" | "released", classification: string) => sql`
       UPDATE factory_steering_holds
       SET state = ${state}, classification = ${classification}, classified_at = ${now}
-      WHERE command_id = ${commandId} AND classification = 'pending'
+      WHERE command_id = ${commandId} AND state = 'held' AND classification = 'pending'
     `;
     const released = (classification: "immaterial" | "material", revision: number | null) =>
       Effect.forEach(pending, (hold) =>
@@ -482,7 +482,7 @@ const make = Effect.gen(function* () {
             WHERE c.request_id = ${command.request_id} AND c.receipt_order < ${command.receipt_order}
               AND EXISTS (
                 SELECT 1 FROM factory_steering_holds h
-                WHERE h.command_id = c.command_id AND h.classification = 'pending'
+                WHERE h.command_id = c.command_id AND h.state = 'held' AND h.classification = 'pending'
               )
             LIMIT 1
           `;
@@ -512,7 +512,7 @@ const make = Effect.gen(function* () {
         )
         AND EXISTS (
           SELECT 1 FROM factory_steering_holds h
-          WHERE h.command_id = c.command_id AND h.classification = 'pending'
+          WHERE h.command_id = c.command_id AND h.state = 'held' AND h.classification = 'pending'
         )
       ORDER BY c.receipt_order
     `;
@@ -576,7 +576,8 @@ const make = Effect.gen(function* () {
   const classifyPending: SteeringClassification["Service"]["classifyPending"] = Effect.gen(
     function* () {
       const rows = yield* sql<{ readonly command_id: string }>`
-        SELECT DISTINCT command_id FROM factory_steering_holds WHERE classification = 'pending'
+        SELECT DISTINCT command_id FROM factory_steering_holds
+        WHERE state = 'held' AND classification = 'pending'
       `.pipe(Effect.catchTags({ SqlError: storeError(CommandId.make("pending")) }));
       yield* Effect.forEach(rows, (row) => classify(CommandId.make(row.command_id)), {
         discard: true,

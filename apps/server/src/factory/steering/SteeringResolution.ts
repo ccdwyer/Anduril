@@ -1,0 +1,367 @@
+import {
+  CommandId,
+  FactoryAttemptId,
+  FactoryRequestId,
+  FactoryStepId,
+  SteeringHoldId,
+  type SteeringAuthorId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
+
+import * as SteeringClassification from "./SteeringClassification.ts";
+import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
+import { makeAppendSteeringEvent } from "./steeringEvents.ts";
+
+/** Register D8: from receipt, 10 min to the author, then 30 min to the project owner. */
+export interface EscalationDeadlines {
+  readonly author: Duration.Duration;
+  readonly owner: Duration.Duration;
+}
+
+export const DEFAULT_ESCALATION_DEADLINES: EscalationDeadlines = {
+  author: Duration.minutes(10),
+  owner: Duration.minutes(30),
+};
+
+export class SteeringResolutionRefused extends Schema.TaggedError<SteeringResolutionRefused>()(
+  "SteeringResolutionRefused",
+  {
+    commandId: CommandId,
+    reason: Schema.Literals(["not_found", "not_permitted", "wrong_state"]),
+  },
+) {
+  override get message(): string {
+    return `Steering command ${this.commandId} cannot be resolved (${this.reason}).`;
+  }
+}
+
+export class SteeringResolutionStoreError extends Schema.TaggedError<SteeringResolutionStoreError>()(
+  "SteeringResolutionStoreError",
+  { operation: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Steering resolution store failed (${this.operation}).`;
+  }
+}
+
+type ResolveError =
+  | SteeringResolutionRefused
+  | SteeringResolutionStoreError
+  | SteeringCoordinatorPort.SteeringCoordinatorError;
+
+interface Resolution {
+  readonly commandId: CommandId;
+  /** The actor is the command's author or the request's project owner. */
+  readonly actor: SteeringAuthorId;
+}
+
+export interface ResolveResult {
+  /** The same resolution was already recorded; nothing changed. */
+  readonly alreadyDone: boolean;
+}
+
+/**
+ * B1-11: how a held Send is resolved. A hold is never released by time; it escalates. The author
+ * or the project owner confirms, withdraws or clarifies, and classification then runs again.
+ */
+export class SteeringResolution extends Context.Service<
+  SteeringResolution,
+  {
+    /** Confirms a `needs_confirmation` Send against the current revision. */
+    readonly confirm: (input: Resolution) => Effect.Effect<ResolveResult, ResolveError>;
+    readonly withdraw: (input: Resolution) => Effect.Effect<ResolveResult, ResolveError>;
+    /** Settles an ambiguous hold with the actor's own classification. */
+    readonly clarify: (
+      input: Resolution & { readonly classification: "immaterial" | "material" },
+    ) => Effect.Effect<ResolveResult, ResolveError>;
+    /** Escalates every held hold past a deadline; returns how many changed level. */
+    readonly escalateDue: Effect.Effect<number, ResolveError>;
+  }
+>()("t3/factory/steering/SteeringResolution") {}
+
+const encodeStepIdsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(FactoryStepId)));
+
+interface CommandRow {
+  readonly command_id: string;
+  readonly request_id: string;
+  readonly author: string;
+  readonly step_id: string;
+  readonly target_attempt_id: string | null;
+  readonly delivery_state: string;
+  readonly confirmed_at: string | null;
+}
+
+interface HoldRow {
+  readonly hold_id: string;
+  readonly step_id: string;
+}
+
+const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: EscalationDeadlines) {
+  const sql = yield* SqlClient.SqlClient;
+  const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
+  const classification = yield* SteeringClassification.SteeringClassification;
+  const appendEvent = yield* makeAppendSteeringEvent;
+
+  const storeError = (operation: string) => (cause: SqlError.SqlError) =>
+    new SteeringResolutionStoreError({ operation, cause });
+
+  const refuse = (commandId: CommandId, reason: SteeringResolutionRefused["reason"]) =>
+    new SteeringResolutionRefused({ commandId, reason });
+
+  // Reads the command and checks the actor, inside the caller's transaction.
+  const permitted = Effect.fn("SteeringResolution.permitted")(function* (input: Resolution) {
+    const [command] = yield* sql<CommandRow>`
+        SELECT command_id, request_id, author, step_id, target_attempt_id, delivery_state,
+               confirmed_at
+        FROM factory_steering_commands WHERE command_id = ${input.commandId}
+      `;
+    if (command === undefined) return yield* refuse(input.commandId, "not_found");
+    if (command.author !== input.actor) {
+      const owner = yield* coordinator.projectOwner(FactoryRequestId.make(command.request_id));
+      if (owner !== input.actor) return yield* refuse(input.commandId, "not_permitted");
+    }
+    return command;
+  });
+
+  const eventBase = (command: CommandRow, stepId: string) => ({
+    requestId: FactoryRequestId.make(command.request_id),
+    stepId: FactoryStepId.make(stepId),
+    attemptId:
+      command.target_attempt_id === null ? null : FactoryAttemptId.make(command.target_attempt_id),
+  });
+
+  // Classification runs after the commit, in the background, as for a new receipt.
+  const thenClassify = (commandId: CommandId) => (result: ResolveResult) =>
+    result.alreadyDone
+      ? Effect.succeed(result)
+      : classification.start(commandId).pipe(Effect.as(result));
+
+  const confirm: SteeringResolution["Service"]["confirm"] = Effect.fn("SteeringResolution.confirm")(
+    function* (input) {
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const command = yield* permitted(input);
+            if (command.delivery_state !== "needs_confirmation") {
+              if (command.confirmed_at !== null) return { alreadyDone: true };
+              return yield* refuse(input.commandId, "wrong_state");
+            }
+            const current = yield* coordinator.currentIntentRevision(
+              FactoryRequestId.make(command.request_id),
+            );
+            const now = DateTime.formatIso(yield* DateTime.now);
+            // The author has now seen the revision: the Send is judged afresh against it, and a
+            // material verdict advances from it as a new change.
+            yield* sql`
+              UPDATE factory_steering_commands
+              SET delivery_state = 'received', expected_intent_revision = ${current},
+                  current_intent_revision = NULL, confirmed_by = ${input.actor},
+                  confirmed_at = ${now}
+              WHERE command_id = ${input.commandId}
+            `;
+            const released = yield* sql<HoldRow>`
+              SELECT hold_id, step_id FROM factory_steering_holds
+              WHERE command_id = ${input.commandId} AND state = 'released'
+                AND classification = 'immaterial'
+              ORDER BY hold_id
+            `;
+            yield* sql`
+              UPDATE factory_steering_holds
+              SET state = 'held', classification = 'pending', classified_at = NULL
+              WHERE command_id = ${input.commandId}
+                AND ((state = 'held' AND classification = 'material')
+                  OR (state = 'released' AND classification = 'immaterial'))
+            `;
+            yield* appendEvent({
+              ...eventBase(command, command.step_id),
+              payload: {
+                type: "steer.confirmed",
+                commandId: input.commandId,
+                intentRevision: current,
+              },
+            });
+            yield* Effect.forEach(released, (hold) =>
+              appendEvent({
+                ...eventBase(command, hold.step_id),
+                payload: {
+                  type: "hold.reopened",
+                  holdId: SteeringHoldId.make(hold.hold_id),
+                  commandId: input.commandId,
+                  intentRevision: current,
+                },
+              }),
+            );
+            return { alreadyDone: false };
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: storeError("confirm") }));
+      return yield* thenClassify(input.commandId)(result);
+    },
+  );
+
+  const withdraw: SteeringResolution["Service"]["withdraw"] = Effect.fn(
+    "SteeringResolution.withdraw",
+  )(function* (input) {
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const command = yield* permitted(input);
+          if (command.delivery_state === "withdrawn") return { alreadyDone: true };
+          if (["applied", "verified", "undeliverable"].includes(command.delivery_state)) {
+            return yield* refuse(input.commandId, "wrong_state");
+          }
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const held = yield* sql<HoldRow>`
+              SELECT hold_id, step_id FROM factory_steering_holds
+              WHERE command_id = ${input.commandId} AND state = 'held' ORDER BY hold_id
+            `;
+          yield* sql`
+              UPDATE factory_steering_holds SET state = 'withdrawn'
+              WHERE command_id = ${input.commandId} AND state = 'held'
+            `;
+          yield* sql`
+              UPDATE factory_steering_commands
+              SET delivery_state = 'withdrawn', withdrawn_by = ${input.actor}, withdrawn_at = ${now}
+              WHERE command_id = ${input.commandId}
+            `;
+          yield* Effect.forEach(held, (hold) =>
+            appendEvent({
+              ...eventBase(command, hold.step_id),
+              payload: {
+                type: "hold.withdrawn",
+                holdId: SteeringHoldId.make(hold.hold_id),
+                commandId: input.commandId,
+              },
+            }),
+          );
+          yield* appendEvent({
+            ...eventBase(command, command.step_id),
+            payload: { type: "steer.withdrawn", commandId: input.commandId },
+          });
+          return { alreadyDone: false };
+        }),
+      )
+      .pipe(Effect.catchTags({ SqlError: storeError("withdraw") }));
+  });
+
+  const clarify: SteeringResolution["Service"]["clarify"] = Effect.fn("SteeringResolution.clarify")(
+    function* (input) {
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const command = yield* permitted(input);
+            const ambiguous = yield* sql<HoldRow>`
+              SELECT hold_id, step_id FROM factory_steering_holds
+              WHERE command_id = ${input.commandId} AND state = 'held'
+                AND classification = 'ambiguous'
+            `;
+            if (ambiguous.length === 0) {
+              const [latest] = yield* sql<{
+                readonly classification: string;
+                readonly cause: string;
+              }>`
+                SELECT classification, cause FROM factory_steering_classifications
+                WHERE command_id = ${input.commandId} ORDER BY attempt DESC LIMIT 1
+              `;
+              if (latest?.cause === "author" && latest.classification === input.classification) {
+                return { alreadyDone: true };
+              }
+              return yield* refuse(input.commandId, "wrong_state");
+            }
+            const current = yield* coordinator.currentIntentRevision(
+              FactoryRequestId.make(command.request_id),
+            );
+            const now = DateTime.formatIso(yield* DateTime.now);
+            yield* sql`
+              INSERT INTO factory_steering_classifications (
+                command_id, attempt, evaluated_revision, classification, cause, confidence,
+                affected_step_ids_json, constraints_json, model, prompt_template, classified_at
+              )
+              SELECT
+                ${input.commandId},
+                (SELECT COALESCE(MAX(attempt), 0) + 1 FROM factory_steering_classifications
+                 WHERE command_id = ${input.commandId}),
+                ${current}, ${input.classification}, 'author', 1,
+                ${encodeStepIdsJson([FactoryStepId.make(command.step_id)])}, '[]', NULL, NULL,
+                ${now}
+            `;
+            yield* sql`
+              UPDATE factory_steering_holds
+              SET classification = 'pending', classified_at = NULL
+              WHERE command_id = ${input.commandId} AND state = 'held'
+                AND classification = 'ambiguous'
+            `;
+            return { alreadyDone: false };
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: storeError("clarify") }));
+      return yield* thenClassify(input.commandId)(result);
+    },
+  );
+
+  const escalateDue: SteeringResolution["Service"]["escalateDue"] = Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const authorCutoff = DateTime.formatIso(DateTime.subtractDuration(now, deadlines.author));
+    const ownerCutoff = DateTime.formatIso(DateTime.subtractDuration(now, deadlines.owner));
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const due = yield* sql<{
+          readonly hold_id: string;
+          readonly command_id: string;
+          readonly request_id: string;
+          readonly step_id: string;
+          readonly target_attempt_id: string | null;
+          readonly level: "author" | "owner";
+        }>`
+            SELECT h.hold_id, h.command_id, h.request_id, h.step_id, c.target_attempt_id,
+                   CASE WHEN h.created_at <= ${ownerCutoff} THEN 'owner' ELSE 'author' END AS level
+            FROM factory_steering_holds h
+            JOIN factory_steering_commands c ON c.command_id = h.command_id
+            WHERE h.state = 'held' AND (
+              (h.created_at <= ${ownerCutoff} AND COALESCE(h.escalation_level, '') <> 'owner')
+              OR (h.created_at <= ${authorCutoff} AND h.escalation_level IS NULL)
+            )
+            ORDER BY h.created_at, h.hold_id
+          `;
+        yield* Effect.forEach(due, (hold) =>
+          Effect.gen(function* () {
+            yield* sql`
+                UPDATE factory_steering_holds SET escalation_level = ${hold.level}
+                WHERE hold_id = ${hold.hold_id}
+              `;
+            yield* appendEvent({
+              requestId: FactoryRequestId.make(hold.request_id),
+              stepId: FactoryStepId.make(hold.step_id),
+              attemptId:
+                hold.target_attempt_id === null
+                  ? null
+                  : FactoryAttemptId.make(hold.target_attempt_id),
+              payload: {
+                type: "hold.escalated",
+                holdId: SteeringHoldId.make(hold.hold_id),
+                commandId: CommandId.make(hold.command_id),
+                level: hold.level,
+              },
+            });
+          }),
+        );
+        return due.length;
+      }),
+    );
+  }).pipe(
+    Effect.catchTags({ SqlError: storeError("escalateDue") }),
+    Effect.withSpan("SteeringResolution.escalateDue"),
+  );
+
+  return SteeringResolution.of({ confirm, withdraw, clarify, escalateDue });
+});
+
+export const layerWith = (deadlines: EscalationDeadlines) =>
+  Layer.effect(SteeringResolution, makeWith(deadlines));

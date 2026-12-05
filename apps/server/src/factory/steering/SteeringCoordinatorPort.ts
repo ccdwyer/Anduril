@@ -4,6 +4,7 @@ import type {
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
+  SteeringAuthorId,
   SteeringEventPayload,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -48,6 +49,10 @@ export class SteeringCoordinatorPort extends Context.Service<
       readonly requestId: FactoryRequestId;
       readonly stepId: FactoryStepId;
     }) => Effect.Effect<StepTargetView, SteeringCoordinatorError>;
+    /** Who may act on any command in the request besides its author; null when none is set. */
+    readonly projectOwner: (
+      requestId: FactoryRequestId,
+    ) => Effect.Effect<SteeringAuthorId | null, SteeringCoordinatorError>;
     readonly advanceIntentRevision: (input: {
       readonly requestId: FactoryRequestId;
       readonly expected: FactoryIntentRevision;
