@@ -10,6 +10,7 @@ export interface WaitObservation {
   readonly provenance: Provenance;
   readonly source: string;
   readonly class: string;
+  readonly wait_id?: string;
   /** Coordinator receive time of close minus open. */
   readonly duration_ms: number;
 }
@@ -34,6 +35,7 @@ export function waitObservations(
         provenance,
         source,
         class: opened.class,
+        wait_id: event.wait_id,
         duration_ms: event.received_at - opened.at,
       });
     }

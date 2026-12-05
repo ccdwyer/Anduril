@@ -83,17 +83,22 @@ describe("factory baseline fixture player", () => {
     assert.strictEqual(playUntil(calibratedLater, 10_000).state, "working");
   });
 
-  it("replays the live A-8 capture with a silence no PM-visible event breaks", () => {
-    const [capture] = loadCaptures();
-    assert.isDefined(capture);
-    const windows = silences(capture.trace, 30_000);
-    assert.isNotEmpty(windows);
-    const records = ingest(liveToEnvelope(capture.trace));
-    for (const window of windows) {
-      const now = window.from_ms + 30_000;
-      const view = viewAt(fold(records.filter((r) => r.event.received_at <= now)), now);
-      // Stock T3 sends no check-in, so a busy provider looks exactly like a dead one.
-      assert.strictEqual(view.state, "contact_lost");
+  it("replays each live A-8 capture with a silence no PM-visible event breaks", () => {
+    const captures = loadCaptures();
+    assert.deepStrictEqual(
+      captures.map(({ name }) => name),
+      ["a8-codex-long-edit", "a8-long-edit"],
+    );
+    for (const capture of captures) {
+      const windows = silences(capture.trace, 30_000);
+      assert.isNotEmpty(windows, capture.name);
+      const records = ingest(liveToEnvelope(capture.trace));
+      for (const window of windows) {
+        const now = window.from_ms + 30_000;
+        const view = viewAt(fold(records.filter((r) => r.event.received_at <= now)), now);
+        // Stock T3 sends no check-in, so a busy provider looks exactly like a dead one.
+        assert.strictEqual(view.state, "contact_lost", capture.name);
+      }
     }
   });
 

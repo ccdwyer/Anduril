@@ -9,8 +9,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { FIXTURES } from "./fixtures.ts";
+import type { WorkerCapture } from "./harness/capture.ts";
+import { SCENARIOS } from "./harness/scenarios.ts";
 import { type LiveTrace, liveToEnvelope, liveWaitObservations, silences } from "./live.ts";
-import { fold, ingest, UNKNOWN_WAIT_WARN_MS, viewAt } from "./player.ts";
+import { fold, ingest, playUntil, UNKNOWN_WAIT_WARN_MS, viewAt } from "./player.ts";
 import { summarizeWaits, waitObservations } from "./waits.ts";
 
 const capturesDir = NodePath.join(import.meta.dirname, "captures");
@@ -23,6 +25,32 @@ export function loadCaptures(): Array<{ readonly name: string; readonly trace: L
       name: file.replace(/\.json$/, ""),
       trace: JSON.parse(NodeFS.readFileSync(NodePath.join(capturesDir, file), "utf8")) as LiveTrace,
     }));
+}
+
+const workerDir = NodePath.join(capturesDir, "worker");
+
+/** Live worker captures from harness/capture.ts. */
+export function loadWorkerCaptures(): WorkerCapture[] {
+  return NodeFS.readdirSync(workerDir)
+    .filter((file) => file.endsWith(".json"))
+    .toSorted()
+    .map(
+      (file) =>
+        JSON.parse(NodeFS.readFileSync(NodePath.join(workerDir, file), "utf8")) as WorkerCapture,
+    );
+}
+
+/** Wait samples from a worker capture. A wait its scenario stops on purpose is a hang, not a sample. */
+export function workerWaitObservations(capture: WorkerCapture) {
+  const steps = SCENARIOS.find((scenario) => scenario.id === capture.id)?.steps ?? [];
+  const stopped = new Set(
+    steps.flatMap((step) =>
+      step.kind === "wait" && step.stop_after_ms !== undefined ? [step.id] : [],
+    ),
+  );
+  return waitObservations(capture.events, "live", capture.id).filter(
+    (observation) => !stopped.has(observation.wait_id ?? ""),
+  );
 }
 
 const seconds = (ms: number | null) => (ms === null ? "—" : (ms / 1000).toFixed(1));
@@ -48,17 +76,38 @@ function main() {
   }
   console.log(lines.join("\n"));
 
+  const workers = loadWorkerCaptures();
+  console.log(
+    [
+      "",
+      "| Worker capture | Anchor (s) | End (s) | +15 s | +30 s | +120 s | Preregistered |",
+      "|---|---|---|---|---|---|---|",
+      ...workers.map((capture) => {
+        const states = [15, 30, 120].map(
+          (offset) => playUntil(capture, capture.anchor_ms + offset * 1000).state,
+        );
+        const expected = capture.expect.map((e) => e.states.join(" or ")).join(" / ");
+        return `| ${capture.id} | ${seconds(capture.anchor_ms)} | ${seconds(capture.end_ms)} | ${states.join(" | ")} | ${expected} |`;
+      }),
+    ].join("\n"),
+  );
+
   const observed = summarizeWaits([
     ...FIXTURES.flatMap((fixture) => waitObservations(fixture.events, "synthetic", fixture.id)),
     ...captures.flatMap(({ name, trace }) => liveWaitObservations(trace, name)),
+    ...workers.flatMap(workerWaitObservations),
   ]);
-  // Cold-start limits: each fixture wait's configured warning and deadline, and for live silence
-  // with no classified wait the player's configured warning.
+  // Cold-start limits: each wait's configured warning and deadline, and for live silence with no
+  // classified wait the player's configured warning.
   const limits = new Map<string, string>();
-  for (const event of FIXTURES.flatMap((fixture) => fixture.events)) {
+  const waitEvents = [
+    ...FIXTURES.flatMap((fixture) => fixture.events.map((event) => ["synthetic", event] as const)),
+    ...workers.flatMap((capture) => capture.events.map((event) => ["live", event] as const)),
+  ];
+  for (const [provenance, event] of waitEvents) {
     if (event.wait === undefined) continue;
     limits.set(
-      `synthetic\u0000${event.wait.class}`,
+      `${provenance}\u0000${event.wait.class}`,
       `warn ${seconds(event.wait.warn_ms)} s, deadline ${seconds(event.wait.deadline_ms)} s`,
     );
   }
@@ -67,7 +116,10 @@ function main() {
     ...observed,
     ...[...limits.keys()]
       .filter((key) => !observed.some((row) => `${row.provenance}\u0000${row.class}` === key))
-      .map((key) => ({ provenance: "synthetic", class: key.split("\u0000")[1], n: 0 }) as const),
+      .map((key) => {
+        const [provenance, waitClass] = key.split("\u0000");
+        return { provenance, class: waitClass, n: 0 } as const;
+      }),
   ];
   console.log(
     [
@@ -85,9 +137,8 @@ function main() {
               ]
             : ["cold start", "cold start", "—", "—"];
         const limit =
-          row.provenance === "live"
-            ? unclassified
-            : (limits.get(`${row.provenance}\u0000${row.class}`) ?? "none configured");
+          limits.get(`${row.provenance}\u0000${row.class}`) ??
+          (row.provenance === "live" ? unclassified : "none configured");
         return `| ${row.provenance} | ${row.class} | ${row.n} | ${stats.join(" | ")} | ${limit} |`;
       }),
     ].join("\n"),

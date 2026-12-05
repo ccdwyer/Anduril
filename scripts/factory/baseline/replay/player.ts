@@ -409,8 +409,11 @@ export function viewAt(
   return { state: "waiting_unknown", ...lastAction };
 }
 
+/** What the player needs from a trace: a synthetic fixture or a live worker capture. */
+export type Replayable = Pick<Fixture, "events" | "step_deadlines">;
+
 /** Everything a client connected throughout would show at `now`. */
-export function playUntil(fixture: Fixture, now: number): PmView {
+export function playUntil(fixture: Replayable, now: number): PmView {
   const records = ingest(fixture.events).filter((record) => record.event.received_at <= now);
   return viewAt(fold(records), now, fixture.step_deadlines);
 }
@@ -419,7 +422,7 @@ export function playUntil(fixture: Fixture, now: number): PmView {
  * A client that disconnects at `disconnectAt`, keeps its projection as JSON, and reconnects at
  * `now` replaying from its cursor.
  */
-export function playWithReconnect(fixture: Fixture, disconnectAt: number, now: number): PmView {
+export function playWithReconnect(fixture: Replayable, disconnectAt: number, now: number): PmView {
   const records = ingest(fixture.events).filter((record) => record.event.received_at <= now);
   const before = fold(records.filter((record) => record.event.received_at <= disconnectAt));
   const restored = JSON.parse(JSON.stringify(before)) as Projection;

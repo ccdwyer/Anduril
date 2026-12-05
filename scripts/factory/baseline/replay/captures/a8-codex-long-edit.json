@@ -1,0 +1,261 @@
+{
+  "provenance": "live",
+  "note": "Live capture, 2026-12-05. Stock T3 Code at fcc9555558 (product code unchanged since 54702074a9), isolated --base-dir runtime, Codex CLI 0.173.0 app-server with hooks, plugins, apps, memories, notify and every configured MCP server disabled, model gpt-6-luna. One turn asking for a 450-line file of fabricated sentences in a throwaway git repository; Codex wrote it with one shell command. Structural fields only.",
+  "events": [
+    {
+      "seq": 2,
+      "t_ms": 0,
+      "type": "thread.created"
+    },
+    {
+      "seq": 3,
+      "t_ms": 2,
+      "type": "thread.metadata-updated"
+    },
+    {
+      "seq": 4,
+      "t_ms": 3,
+      "type": "provider-thread.updated"
+    },
+    {
+      "seq": 5,
+      "t_ms": 3,
+      "type": "run.created"
+    },
+    {
+      "seq": 6,
+      "t_ms": 3,
+      "type": "run-attempt.created"
+    },
+    {
+      "seq": 7,
+      "t_ms": 3,
+      "type": "node.updated"
+    },
+    {
+      "seq": 8,
+      "t_ms": 3,
+      "type": "message.updated",
+      "text_length": 334,
+      "streaming": false
+    },
+    {
+      "seq": 9,
+      "t_ms": 3,
+      "type": "turn-item.updated",
+      "item_type": "user_message",
+      "item_ref": 1,
+      "item_status": "completed",
+      "text_length": 334
+    },
+    {
+      "seq": 10,
+      "t_ms": 3,
+      "type": "turn-item.updated",
+      "item_type": "command_execution",
+      "item_ref": 2,
+      "item_status": "running"
+    },
+    {
+      "seq": 11,
+      "t_ms": 31,
+      "type": "thread.metadata-updated"
+    },
+    {
+      "seq": 12,
+      "t_ms": 37,
+      "type": "checkpoint-scope.created"
+    },
+    {
+      "seq": 13,
+      "t_ms": 37,
+      "type": "node.updated"
+    },
+    {
+      "seq": 14,
+      "t_ms": 37,
+      "type": "turn-item.updated",
+      "item_type": "command_execution",
+      "item_ref": 2,
+      "item_status": "completed"
+    },
+    {
+      "seq": 15,
+      "t_ms": 37,
+      "type": "run.updated"
+    },
+    {
+      "seq": 16,
+      "t_ms": 211,
+      "type": "provider-session.attached"
+    },
+    {
+      "seq": 17,
+      "t_ms": 2165,
+      "type": "provider-session.updated"
+    },
+    {
+      "seq": 18,
+      "t_ms": 2169,
+      "type": "provider-session.updated"
+    },
+    {
+      "seq": 19,
+      "t_ms": 2169,
+      "type": "provider-thread.updated"
+    },
+    {
+      "seq": 20,
+      "t_ms": 2169,
+      "type": "run.updated"
+    },
+    {
+      "seq": 21,
+      "t_ms": 2169,
+      "type": "run-attempt.updated"
+    },
+    {
+      "seq": 22,
+      "t_ms": 2169,
+      "type": "node.updated"
+    },
+    {
+      "seq": 23,
+      "t_ms": 2183,
+      "type": "provider-session.updated"
+    },
+    {
+      "seq": 24,
+      "t_ms": 2344,
+      "type": "provider-turn.updated"
+    },
+    {
+      "seq": 25,
+      "t_ms": 6431,
+      "type": "node.updated"
+    },
+    {
+      "seq": 26,
+      "t_ms": 6432,
+      "type": "message.updated",
+      "text_length": 91,
+      "streaming": false
+    },
+    {
+      "seq": 27,
+      "t_ms": 6435,
+      "type": "turn-item.updated",
+      "item_type": "assistant_message",
+      "item_ref": 3,
+      "item_status": "completed",
+      "text_length": 91,
+      "streaming": false
+    },
+    {
+      "seq": 28,
+      "t_ms": 5725220,
+      "type": "node.updated"
+    },
+    {
+      "seq": 29,
+      "t_ms": 5725228,
+      "type": "turn-item.updated",
+      "item_type": "command_execution",
+      "item_ref": 4,
+      "item_status": "running"
+    },
+    {
+      "seq": 30,
+      "t_ms": 5725243,
+      "type": "node.updated"
+    },
+    {
+      "seq": 31,
+      "t_ms": 5725243,
+      "type": "turn-item.updated",
+      "item_type": "command_execution",
+      "item_ref": 4,
+      "item_status": "completed"
+    },
+    {
+      "seq": 32,
+      "t_ms": 5725257,
+      "type": "provider-turn.updated"
+    },
+    {
+      "seq": 33,
+      "t_ms": 5726567,
+      "type": "node.updated"
+    },
+    {
+      "seq": 34,
+      "t_ms": 5726568,
+      "type": "message.updated",
+      "text_length": 51,
+      "streaming": false
+    },
+    {
+      "seq": 35,
+      "t_ms": 5726572,
+      "type": "turn-item.updated",
+      "item_type": "assistant_message",
+      "item_ref": 5,
+      "item_status": "completed",
+      "text_length": 51,
+      "streaming": false
+    },
+    {
+      "seq": 36,
+      "t_ms": 5726574,
+      "type": "provider-turn.updated"
+    },
+    {
+      "seq": 37,
+      "t_ms": 5726593,
+      "type": "provider-turn.updated"
+    },
+    {
+      "seq": 38,
+      "t_ms": 5726597,
+      "type": "run-attempt.updated"
+    },
+    {
+      "seq": 39,
+      "t_ms": 5726597,
+      "type": "run.updated"
+    },
+    {
+      "seq": 40,
+      "t_ms": 5726597,
+      "type": "node.updated"
+    },
+    {
+      "seq": 41,
+      "t_ms": 5726597,
+      "type": "provider-thread.updated"
+    },
+    {
+      "seq": 42,
+      "t_ms": 5726639,
+      "type": "checkpoint.captured"
+    },
+    {
+      "seq": 43,
+      "t_ms": 5726639,
+      "type": "checkpoint.captured"
+    },
+    {
+      "seq": 44,
+      "t_ms": 5726639,
+      "type": "turn-item.updated",
+      "item_type": "checkpoint",
+      "item_ref": 6,
+      "item_status": "completed"
+    },
+    {
+      "seq": 45,
+      "t_ms": 5726639,
+      "type": "run.updated"
+    }
+  ]
+}
