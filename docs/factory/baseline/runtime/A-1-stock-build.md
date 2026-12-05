@@ -70,12 +70,13 @@ experiment used `~/.t3`.
 
 - The first A-1 Claude run started before hooks were turned off. It used the real `~/.claude`,
   so the user's hooks probably fired once for that turn. Every later Claude run had hooks off.
-- User-level MCP servers still load in every Claude run; `disableAllHooks` does not cover
+- User-level MCP servers loaded in every Claude run of A-1 and of the first A-2 session
+  (the later A-2 idle and end-of-turn queue trials excluded them); `disableAllHooks` does not cover
   them. One of them wrote its own state folder into each disposable project, and three others
   posted a "needs a sign-in" notice into every turn. The evidence extracts leave those
   notices out.
 - Codex's configured notify hook may have run at the end of each Codex turn; this was not
-  checked. No trust entry for the scratch paths was added to `~/.codex/config.toml`
+  checked. The later A-2 idle and end-of-turn queue trials ran with notify, hooks and MCP servers off. No trust entry for the scratch paths was added to `~/.codex/config.toml`
   (checked read-only after the runs).
 - The Claude CLI warned that its sign-in will expire soon. Later reruns may need a new sign-in.
 

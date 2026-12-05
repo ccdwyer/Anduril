@@ -1,19 +1,25 @@
 # A-2 · Native steer and queue, Claude Code and Codex
 
 Pin: `54702074a9988eb42ce3fec55e03feed78bfe23d`. Unmodified build (see [A-1](A-1-stock-build.md)).
-Trials ran on 2026-12-05 between 18:24 and 18:31 UTC against one disposable server
-(`a2-home`, port 47312, loopback only). User hooks were turned off for Claude, see
-[A-1 § Isolation](A-1-stock-build.md#isolation).
+The steer trials and the mid-tool queue trials ran on 2026-12-05 between 18:24 and 18:31 UTC
+against one disposable server (`a2-home`, port 47312, loopback only). User hooks were turned
+off for Claude, see [A-1 § Isolation](A-1-stock-build.md#isolation).
 
-| Adapter             | Instance      | Model              | Trials |
-| ------------------- | ------------- | ------------------ | ------ |
-| Claude Code 2.1.337 | `claudeAgent` | `claude-haiku-5-5` | 15     |
-| Codex CLI 0.173.0   | `codex`       | `gpt-6-luna`       | 9      |
+The queue trials at idle and at end of turn ran later, between 19:26 and 19:29 UTC, on a
+second disposable server (`q-home`, port 47320) built from the same source. That server ran
+both adapters with user hooks and personal MCP servers excluded; see
+[Isolation of the queue trials](#isolation-of-the-queue-trials).
+
+| Adapter             | Instance      | Model              | Steer and mid-tool trials | Idle and end-of-turn queue trials |
+| ------------------- | ------------- | ------------------ | ------------------------- | --------------------------------- |
+| Claude Code 2.1.337 | `claudeAgent` | `claude-haiku-5-5` | 15                        | 6                                 |
+| Codex CLI 0.173.0   | `codex`       | `gpt-6-luna`       | 9                         | 6                                 |
 
 Each trial is one fresh thread driven through T3's own MCP tools, the way an agent drives
 another thread: `t3_thread_launch`, then `t3_thread_send` with `mode: "steer"` or
 `mode: "queue"`. Results come from the server's own database, opened read-only.
-The per-trial one-liners are in [evidence/a2/summary.txt](evidence/a2/summary.txt). The
+The per-trial one-liners are in [evidence/a2/summary.txt](evidence/a2/summary.txt), and for the
+idle and end-of-turn queue trials in [evidence/a2/queue-summary.txt](evidence/a2/queue-summary.txt). The
 full extracts are in [evidence/a2/](evidence/a2/): runs, turn items with tool start and end
 times, outbox effects, and the item and run event timeline with each event's command id.
 In the summary, `req` and `resp` are the times the send was issued and returned.
@@ -31,8 +37,11 @@ python3 -I $R/summarize.py out/claude-midtool
 `run-trial.sh` fills in the project and model, runs [`mcp-driver.ts`](scripts/mcp-driver.ts) and
 then [`extract.py`](scripts/extract.py). The scenarios are in [scripts/scenarios/](scripts/scenarios/).
 The end-of-turn scenario takes the delay after the first assistant text as its last argument.
-The 10 ms poll variant used for the last three Codex trials is the same file with
-`"pollMs":50` changed to `"pollMs":10`.
+The 10 ms poll variant used for the last three Codex steer trials is the same file with
+`"pollMs":50` changed to `"pollMs":10`. The end-of-turn queue scenario
+([a2-endturn-queue.jsonl](scripts/scenarios/a2-endturn-queue.jsonl)) polls at 10 ms for both
+adapters and was run at 0 ms. The idle queue scenario is
+[a2-idle-queue.jsonl](scripts/scenarios/a2-idle-queue.jsonl).
 
 ## Results per adapter
 
@@ -50,6 +59,8 @@ Acknowledgment column names the native signal that moves the steer item from `pe
 | Mid-tool queue                      | 2      | `queued`                                | new run after the turn ended (`claude-a2-midtool-queue2`; the first trial queued 0.58 s **before** the tool started, see below) | none beyond the new run starting                                |
 | End of turn, 0 ms after first text  | 4      | 3 × `steered`, 1 × refused              | the 3 `steered` sends went to a **new run 2**, not the turn they targeted                                                       | see [the missed-turn case](#missed-turn-case)                   |
 | End of turn, 100 to 1500 ms         | 7      | refused                                 | not sent                                                                                                                        | none                                                            |
+| Idle queue                          | 2      | 1 × `started`, 1 × `queued`             | new run 2 at once, reply TWO                                                                                                    | none beyond the new run starting                                |
+| End-of-turn queue, 0 ms             | 4      | `queued`                                | new run 2, reply FOXTROT; each send was issued 16 to 53 ms before run 1 completed                                               | none beyond the new run starting                                |
 
 The first Claude queue trial does not count as mid-tool. The driver's wait matched T3's own
 workspace-preparation item, which is also a `command_execution`. The driver now skips that
@@ -61,13 +72,15 @@ refused before it is offered ([ClaudeAdapterV2.ts L15714][claude-declined]).
 
 ### Codex
 
-| Point                               | Trials | `t3_thread_send` returned                | Where it was delivered                                                                            | Acknowledgment                                             |
-| ----------------------------------- | ------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Idle (turn finished)                | 1      | refused: no running turn                 | not sent                                                                                          | none                                                       |
-| Mid-tool steer (`sleep 20` running) | 1      | `steered` 2.1 s after the tool started   | same turn; Codex recorded the message 7 ms after the send, with the tool still running for 17.8 s | Codex recorded a `userMessage` item carrying our client id |
-| Mid-tool queue                      | 1      | `queued`                                 | new run after the turn ended                                                                      | none beyond the new run starting                           |
-| End of turn, 50 ms poll             | 3      | refused                                  | not sent                                                                                          | none                                                       |
-| End of turn, 10 ms poll             | 3      | 1 × `queued`, 1 × refused, 1 × `steered` | `queued`: new run 2. `steered`: same turn, reply FOXTROT                                          | as above                                                   |
+| Point                               | Trials | `t3_thread_send` returned                | Where it was delivered                                                                              | Acknowledgment                                             |
+| ----------------------------------- | ------ | ---------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Idle (turn finished)                | 1      | refused: no running turn                 | not sent                                                                                            | none                                                       |
+| Mid-tool steer (`sleep 20` running) | 1      | `steered` 2.1 s after the tool started   | same turn; Codex recorded the message 7 ms after the send, with the tool still running for 17.8 s   | Codex recorded a `userMessage` item carrying our client id |
+| Mid-tool queue                      | 1      | `queued`                                 | new run after the turn ended                                                                        | none beyond the new run starting                           |
+| End of turn, 50 ms poll             | 3      | refused                                  | not sent                                                                                            | none                                                       |
+| End of turn, 10 ms poll             | 3      | 1 × `queued`, 1 × refused, 1 × `steered` | `queued`: new run 2. `steered`: same turn, reply FOXTROT                                            | as above                                                   |
+| Idle queue                          | 2      | `started`                                | new run 2 at once, reply TWO                                                                        | none beyond the new run starting                           |
+| End-of-turn queue, 0 ms, 10 ms poll | 4      | `queued`                                 | new run 2, reply FOXTROT; two sends were issued 15 ms before run 1 completed, two 2 and 18 ms after | none beyond the new run starting                           |
 
 Codex takes a steer as JSON-RPC `turn/steer` with `expectedTurnId`
 ([CodexAdapterV2.ts L9180][codex-steer]) and confirms it when the recorded `userMessage`
@@ -75,13 +88,40 @@ item comes back ([L2730][codex-recorded], called at L6104 and L6288). In the Cod
 end-of-turn trials, the last assistant text and the end of the turn were about 47 ms apart,
 which is why the 50 ms poll never landed a steer.
 
+### Queue at idle and at end of turn
+
+In all 12 trials the queued message ran as its own run 2, and run 2 replied with the word the
+message asked for (TWO or FOXTROT). Run 1's reply never contained it, and the message's item
+was written against run 2 from the start. A queued message never joined the turn it arrived
+during, even when it arrived before that turn completed.
+
+The answer `started` or `queued` depended on one ordering, the same in all 12 trials: whether
+run 2 was created before or after the event for run 1's checkpoint item was committed. Run 1
+completes, then its checkpoint capture is recorded as a separate effect.
+
+- Created **after** the checkpoint event: run 2 starts at once (`starting`) and the send
+  answers `started` (3 idle trials).
+- Created **before** it: run 2 is created `queued` and the send answers `queued` (all 8
+  end-of-turn trials, and Claude idle trial `b`). Run 2 was running 33 to 387 ms after the
+  send returned.
+
+Claude idle trial `b` shows that the window lasts past the run's completion. `waitIdle` saw
+the thread idle and the send was issued 68 ms after run 1 completed. Run 2 was created
+`queued` at sequence 200. Run 1's checkpoint events followed at sequences 207 and 208, and
+run 2 started at 211. For a queue send, `started` and `queued` lead to the same place: a new
+run. The answer says how the message was dispatched, as a turn start or as a queued turn. It
+is not a check of the run's live state: in the three `started` trials run 2 reached `running`
+5 to 8 ms after the send returned.
+
 ## What `delivery` tells the caller
 
 `t3_thread_send` reads its answer from the projection right after the dispatch
 ([ThreadManagementService.ts L1023-1031][delivery]):
 
+- `started` means the message was dispatched as a turn start.
 - `steered` means the message was attached to the running turn when the projection was read back.
-- `queued` means it sits in a queued turn at that moment.
+- `queued` means it was dispatched as a queued turn, or its item was not yet in the projection.
+  The answer is `queued` even if that turn has been promoted by the time it is read back.
 
 It is a snapshot, not a delivery receipt.
 
@@ -146,8 +186,8 @@ Times are seconds past 18:27, from `claude-endturn-0`: the send times come from
 `items`, and the rest from the extract's `events`, whose `command_id` names the follow-up
 command.
 
-Every send that was accepted (`steered` or `queued`, 10 of 24 trials) was followed by a
-reply carrying the word that send asked for (BRAVO, CHARLIE or FOXTROT). In that sense no
+Every send that was accepted (`started`, `steered` or `queued`, 22 of 36 trials) was
+followed by a reply carrying the word that send asked for (BRAVO, CHARLIE, FOXTROT or TWO). In that sense no
 accepted message was lost. Refused sends were never stored. In the missed-turn case, what
 the caller was told was wrong: it
 heard `steered` and the message ran as a separate later turn, with its own model call and
@@ -167,14 +207,41 @@ Codex race that reached the dispatch went down path 2 above (`queued`), not path
 - **Steer during compaction.** Codex declares `activeSteeringDuringCompaction`. A run whose
   message is a native maintenance command (compaction, sign-out) queues follow-ups instead of
   steering ([CommandPolicy.ts L130-145][policy]). Compaction was not forced.
-- **Native queue at idle and at end of turn** (`mode: "queue"`) was not trialled on either
-  adapter. Queue was exercised mid-tool only. Codex f1 _sent_ `mode: "steer"` and was
-  answered `queued`; it is not a queue trial.
+- **End-of-turn queue after a delay.** Queue at end of turn was sent at 0 ms only.
 - **Restart mode** (`mode: "restart"`) and **auto mode** were not trialled.
 - **A steer while a provider process is dead.** The code sends such a steer as the next turn
   (comment at ClaudeAdapterV2.ts L10614-10616). Not trialled.
 - **Skill-named steer refusal on Claude**: read from source only.
 - One model per adapter, one machine, one day. The rates above are counts, not probabilities.
+
+## Isolation of the queue trials
+
+The 12 idle and end-of-turn queue trials ran with these provider instance launch arguments:
+
+- **Claude:** `--settings <file holding {"disableAllHooks": true}> --strict-mcp-config`. No
+  `managed-mcp.json` exists on this machine, so the CLI accepts `--strict-mcp-config`
+  ([ClaudeHome.ts L93][claude-managed-mcp]).
+- **Codex:** `--disable hooks --disable plugins --disable apps --disable memories -c notify=[]`,
+  plus `-c mcp_servers.<name>.enabled=false` for each server in the user's Codex config. With
+  these arguments `codex mcp list` reports 0 of 9 servers enabled; without them, 10 of 12.
+  Codex still used the real `CODEX_HOME`, which holds its sign-in. Nothing was copied out of it.
+
+Before the trials, one canary thread per adapter ran a short tool call. Isolation was checked
+on those canaries and throughout the trials
+([queue-isolation.txt](evidence/a2/queue-isolation.txt)):
+
+- A process watcher sampled the server's descendants every 50 ms. It saw each canary's
+  one-second tool command (the positive control) and no MCP server process, user hook program
+  or Codex notify program. A process shorter than one sample could be missed; the launch flags
+  seen on the provider processes and the checks below corroborate it.
+- The 14 threads on `q-home` hold no MCP sign-in notice. The `a2-home` database, from the runs
+  with personal MCP servers loaded, holds 87 across 26 threads.
+- No MCP server state folder appeared in the project, and the project hook canary never fired.
+
+Personal configuration that still applied is listed in the evidence file: the login shell
+profile used by both shell tools, one read-only plugin-marketplace fetch by the Claude CLI,
+and each CLI's own user instructions. The steer and mid-tool queue trials above ran with
+personal MCP servers loaded on Claude and the real Codex configuration, as A-1 discloses.
 
 ## Capability flags at the pin
 
@@ -202,4 +269,5 @@ From [orchestrationV2.ts L368-385][flags] and the adapters:
 [orchestrator-unread]: https://github.com/pingdotgg/t3code/blob/54702074a9988eb42ce3fec55e03feed78bfe23d/apps/server/src/orchestration-v2/Orchestrator.ts#L3851
 [effect-worker]: https://github.com/pingdotgg/t3code/blob/54702074a9988eb42ce3fec55e03feed78bfe23d/apps/server/src/orchestration-v2/EffectWorker.ts#L398-L470
 [policy]: https://github.com/pingdotgg/t3code/blob/54702074a9988eb42ce3fec55e03feed78bfe23d/apps/server/src/orchestration-v2/CommandPolicy.ts#L130-L145
+[claude-managed-mcp]: https://github.com/pingdotgg/t3code/blob/54702074a9988eb42ce3fec55e03feed78bfe23d/apps/server/src/provider/Drivers/ClaudeHome.ts#L93
 [flags]: https://github.com/pingdotgg/t3code/blob/54702074a9988eb42ce3fec55e03feed78bfe23d/packages/contracts/src/orchestrationV2.ts#L368-L385
