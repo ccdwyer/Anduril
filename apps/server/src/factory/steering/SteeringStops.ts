@@ -82,15 +82,17 @@ const make = Effect.gen(function* () {
             const [existing] = yield* sql<{
               readonly payload_json: string;
               readonly attempt_id: string;
+              readonly turn_epoch: number | null;
               readonly state: string;
             }>`
-              SELECT payload_json, attempt_id, state FROM factory_steering_stops
+              SELECT payload_json, attempt_id, turn_epoch, state FROM factory_steering_stops
               WHERE command_id = ${command.commandId}
             `;
             if (existing !== undefined) {
               if (existing.payload_json !== payloadJson) return yield* refuse("command_id_reused");
               return {
                 attemptId: FactoryAttemptId.make(existing.attempt_id),
+                turnEpoch: existing.turn_epoch,
                 delivered: existing.state === "delivered",
               };
             }
@@ -104,13 +106,14 @@ const make = Effect.gen(function* () {
               stepId: command.stepId,
             });
             if (step._tag !== "Active") return yield* refuse("step_not_active");
+            const turnEpoch = yield* coordinator.openTurnEpoch(step.currentAttemptId);
             const now = DateTime.formatIso(yield* DateTime.now);
             yield* sql`
               INSERT INTO factory_steering_stops (
-                command_id, payload_json, request_id, attempt_id, state, received_at
+                command_id, payload_json, request_id, attempt_id, turn_epoch, state, received_at
               ) VALUES (
                 ${command.commandId}, ${payloadJson}, ${command.requestId},
-                ${step.currentAttemptId}, 'received', ${now}
+                ${step.currentAttemptId}, ${turnEpoch}, 'received', ${now}
               )
             `;
             yield* appendEvent({
@@ -122,24 +125,36 @@ const make = Effect.gen(function* () {
                 attemptId: step.currentAttemptId,
               },
             });
-            return { attemptId: step.currentAttemptId, delivered: false };
+            return { attemptId: step.currentAttemptId, turnEpoch, delivered: false };
           }),
         )
         .pipe(Effect.catchTags({ SqlError: storeError }));
       if (receipt.delivered) return { state: "delivered", duplicate: true } satisfies StopResult;
 
-      const interrupted = yield* Effect.exit(
-        turns.interrupt({ ...event, attemptId: receipt.attemptId }),
-      );
-      const state = Exit.isSuccess(interrupted) ? "delivered" : "failed";
-      yield* sql
+      // No open turn at receipt: there is nothing to end, so the Stop is delivered as is.
+      const turnEpoch = receipt.turnEpoch;
+      const interrupted =
+        turnEpoch === null
+          ? Exit.void
+          : yield* Effect.exit(
+              turns.interrupt({ ...event, attemptId: receipt.attemptId, turnEpoch }),
+            );
+      const attempted = Exit.isSuccess(interrupted) ? "delivered" : "failed";
+      return yield* sql
         .withTransaction(
           Effect.gen(function* () {
             const now = DateTime.formatIso(yield* DateTime.now);
-            yield* sql`
-              UPDATE factory_steering_stops SET state = ${state}, finished_at = ${now}
+            // Only a committed transition is reported: a concurrent resend that already
+            // delivered wins, and this call reports that instead of its own outcome.
+            const changed = yield* sql<{ readonly state: "delivered" | "failed" }>`
+              UPDATE factory_steering_stops SET state = ${attempted}, finished_at = ${now}
               WHERE command_id = ${command.commandId} AND state <> 'delivered'
+              RETURNING state
             `;
+            if (changed.length === 0) {
+              return { state: "delivered", duplicate: true } satisfies StopResult;
+            }
+            const state = attempted;
             yield* appendEvent({
               ...event,
               attemptId: receipt.attemptId,
@@ -148,10 +163,10 @@ const make = Effect.gen(function* () {
                 commandId: command.commandId,
               },
             });
+            return { state, duplicate: false } satisfies StopResult;
           }),
         )
         .pipe(Effect.catchTags({ SqlError: storeError }));
-      return { state, duplicate: false } satisfies StopResult;
     },
   );
 

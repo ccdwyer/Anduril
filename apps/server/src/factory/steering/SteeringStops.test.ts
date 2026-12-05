@@ -9,7 +9,9 @@ import {
   type SteeringStop,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
@@ -37,6 +39,7 @@ const stopCommand = (overrides: Partial<SteeringStop> = {}): SteeringStop => ({
 const testLayer = (
   interrupt: SteeringTurnControl.SteeringTurnControl["Service"]["interrupt"],
   step: StepTargetView = { _tag: "Active", currentAttemptId: attempt1 },
+  turnEpoch: number | null = 7,
 ) =>
   Layer.mergeAll(SteeringStops.layer, SteeringReceipts.layer).pipe(
     Layer.provideMerge(
@@ -46,7 +49,7 @@ const testLayer = (
       ),
     ),
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
-    Layer.provideMerge(FakeSteeringCoordinator.layer({ step, pm, owner })),
+    Layer.provideMerge(FakeSteeringCoordinator.layer({ step, pm, owner, turnEpoch })),
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   );
 
@@ -76,12 +79,12 @@ it.effect("Stop interrupts the step's current attempt and leaves existing holds 
 
     const result = yield* stops.stop(stopCommand());
     assert.deepStrictEqual(result, { state: "delivered", duplicate: false });
-    assert.deepStrictEqual(interrupted, ["attempt:1"]);
+    assert.deepStrictEqual(interrupted, ["attempt:1@7"]);
     assert.deepStrictEqual(yield* stops.stop(stopCommand()), {
       state: "delivered",
       duplicate: true,
     });
-    assert.deepStrictEqual(interrupted, ["attempt:1"]);
+    assert.deepStrictEqual(interrupted, ["attempt:1@7"]);
 
     const send = Option.getOrThrow(yield* receipts.get(CommandId.make("command:send")));
     assert.deepStrictEqual(
@@ -95,7 +98,9 @@ it.effect("Stop interrupts the step's current attempt and leaves existing holds 
     ]);
   }).pipe(
     Effect.provide(
-      testLayer(({ attemptId }) => Effect.sync(() => void interrupted.push(attemptId))),
+      testLayer(({ attemptId, turnEpoch }) =>
+        Effect.sync(() => void interrupted.push(`${attemptId}@${turnEpoch}`)),
+      ),
     ),
   );
 });
@@ -151,4 +156,69 @@ it.effect("reusing a Stop command id for a different step is refused", () =>
     );
     assert.strictEqual(reasonOf(reused), "command_id_reused");
   }).pipe(Effect.provide(testLayer(() => Effect.void))),
+);
+
+it.effect("a retry interrupts only the turn that was open at receipt", () => {
+  const epochs: Array<number> = [];
+  let attempts = 0;
+  return Effect.gen(function* () {
+    const stops = yield* SteeringStops.SteeringStops;
+    yield* stops.stop(stopCommand());
+    yield* stops.stop(stopCommand());
+    assert.deepStrictEqual(epochs, [7, 7]);
+  }).pipe(
+    Effect.provide(
+      testLayer(({ turnEpoch }) =>
+        Effect.suspend(() => {
+          epochs.push(turnEpoch);
+          return ++attempts === 1
+            ? Effect.fail(new SteeringTurnControl.SteeringTurnControlError({}))
+            : Effect.void;
+        }),
+      ),
+    ),
+  );
+});
+
+it.effect("Stop with no open turn is delivered without an interrupt", () =>
+  Effect.gen(function* () {
+    const stops = yield* SteeringStops.SteeringStops;
+    assert.deepStrictEqual(yield* stops.stop(stopCommand()), {
+      state: "delivered",
+      duplicate: false,
+    });
+  }).pipe(Effect.provide(testLayer(() => Effect.die("no turn to interrupt"), undefined, null))),
+);
+
+it.effect("a resend that delivers first wins over a slower failing dispatch", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let calls = 0;
+    yield* Effect.gen(function* () {
+      const stops = yield* SteeringStops.SteeringStops;
+      const slow = yield* Effect.forkChild(stops.stop(stopCommand()));
+      yield* Deferred.await(entered);
+      assert.deepStrictEqual(yield* stops.stop(stopCommand()), {
+        state: "delivered",
+        duplicate: false,
+      });
+      yield* Deferred.succeed(release, undefined);
+      assert.deepStrictEqual(yield* Fiber.join(slow), { state: "delivered", duplicate: true });
+      assert.deepStrictEqual(yield* eventTypes, ["stop.received", "stop.delivered"]);
+    }).pipe(
+      Effect.provide(
+        testLayer(() =>
+          Effect.suspend(() =>
+            ++calls === 1
+              ? Deferred.succeed(entered, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.andThen(Effect.fail(new SteeringTurnControl.SteeringTurnControlError({}))),
+                )
+              : Effect.void,
+          ),
+        ),
+      ),
+    );
+  }),
 );

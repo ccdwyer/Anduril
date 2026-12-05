@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { CommandId, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CommandId, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   FactoryAttemptId,
   FactoryIntentRevision,
@@ -140,6 +140,8 @@ export const SteeringDecisionCard = Schema.Struct({
   requestId: FactoryRequestId,
   projectId: TrimmedNonEmptyString,
   stepId: FactoryStepId,
+  /** The thread the decision came from: the request's own, or a child step's. */
+  sourceThreadId: ThreadId,
   title: TrimmedNonEmptyString,
   owner: SteeringAuthorId,
   permittedActions: Schema.NonEmptyArray(SteeringDecisionAction),

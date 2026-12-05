@@ -158,13 +158,8 @@ const make = Effect.gen(function* () {
             }
             const now = DateTime.formatIso(yield* DateTime.now);
             yield* sql`
-              INSERT INTO factory_steering_decisions (
-                decision_id, card_json, request_id, project_id, owner, intent_revision, state,
-                opened_at
-              ) VALUES (
-                ${card.decisionId}, ${json}, ${card.requestId}, ${card.projectId}, ${card.owner},
-                ${card.binding.intentRevision}, 'open', ${now}
-              )
+              INSERT INTO factory_steering_decisions (decision_id, card_json, state, opened_at)
+              VALUES (${card.decisionId}, ${json}, 'open', ${now})
             `;
             const event = { requestId: card.requestId, stepId: card.stepId, attemptId: null };
             if (card.supersedes !== null) {
@@ -178,8 +173,11 @@ const make = Effect.gen(function* () {
                   WHERE decision_id = ${card.supersedes}
                 `;
                 if (older.state === "open") {
+                  const olderCard = decodeCardJson(older.card_json);
                   yield* appendEvent({
-                    ...event,
+                    requestId: olderCard.requestId,
+                    stepId: olderCard.stepId,
+                    attemptId: null,
                     payload: {
                       type: "decision.closed",
                       decisionId: card.supersedes,

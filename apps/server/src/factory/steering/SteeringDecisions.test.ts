@@ -6,6 +6,7 @@ import {
   FactoryStepId,
   SteeringAuthorId,
   SteeringDecisionId,
+  ThreadId,
   type SteeringDecide,
   type SteeringDecisionCard,
 } from "@t3tools/contracts";
@@ -30,6 +31,7 @@ const card = (overrides: Partial<SteeringDecisionCard> = {}): SteeringDecisionCa
   requestId,
   projectId: "project:1",
   stepId: build,
+  sourceThreadId: ThreadId.make("thread:child-build"),
   title: "Publish build 42?",
   owner: alice,
   permittedActions: ["approve", "reject"],
@@ -113,6 +115,7 @@ it.effect("an approval from the owner stores the decision record and stays valid
     const record = Option.getOrThrow(yield* decisions.get(decisionA));
     assert.strictEqual(record.action, "approve");
     assert.strictEqual(record.card.projectId, "project:1");
+    assert.strictEqual(record.card.sourceThreadId, "thread:child-build");
     assert.strictEqual(record.decide?.rationale, "Matches the brief.");
     assert.deepStrictEqual(record.decide?.alternativesConsidered, ["Wait for the docs step"]);
     assert.isTrue(yield* validNow(decisions));
@@ -197,6 +200,25 @@ it.effect("a superseding card closes the open one and points the record at its r
       ["closed", "superseded", decisionB],
     );
     assert.strictEqual(reasonOf(yield* Effect.flip(decisions.decide(decideA()))), "not_open");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a replacement on another step closes the old card under the old card's step", () =>
+  Effect.gen(function* () {
+    const decisions = yield* SteeringDecisions.SteeringDecisions;
+    yield* decisions.open(card());
+    yield* decisions.open(
+      card({
+        decisionId: SteeringDecisionId.make("decision:b"),
+        stepId: docs,
+        supersedes: decisionA,
+      }),
+    );
+    assert.deepStrictEqual(yield* FakeSteeringCoordinator.eventSteps, [
+      ["decision.opened", "step:build"],
+      ["decision.closed", "step:build"],
+      ["decision.opened", "step:docs"],
+    ]);
   }).pipe(Effect.provide(testLayer)),
 );
 

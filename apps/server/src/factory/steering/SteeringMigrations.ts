@@ -109,10 +109,6 @@ const migration0004 = Effect.gen(function* () {
     CREATE TABLE factory_steering_decisions (
       decision_id TEXT PRIMARY KEY NOT NULL,
       card_json TEXT NOT NULL,
-      request_id TEXT NOT NULL,
-      project_id TEXT NOT NULL,
-      owner TEXT NOT NULL,
-      intent_revision INTEGER NOT NULL,
       state TEXT NOT NULL,
       opened_at TEXT NOT NULL,
       action TEXT,
@@ -128,6 +124,8 @@ const migration0004 = Effect.gen(function* () {
       payload_json TEXT NOT NULL,
       request_id TEXT NOT NULL,
       attempt_id TEXT NOT NULL,
+      -- The turn open at receipt; null when none was. A retry never interrupts a later turn.
+      turn_epoch INTEGER,
       state TEXT NOT NULL,
       received_at TEXT NOT NULL,
       finished_at TEXT

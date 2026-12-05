@@ -12,7 +12,10 @@ export class SteeringTurnControlError extends Schema.TaggedError<SteeringTurnCon
   }
 }
 
-/** Ends an attempt's current turn; the adapter routes it to the provider's interrupt. */
+/**
+ * Ends one turn of an attempt; the adapter routes it to the provider's interrupt. It must touch
+ * only that turn: if the turn already ended, it succeeds without interrupting a later one.
+ */
 export class SteeringTurnControl extends Context.Service<
   SteeringTurnControl,
   {
@@ -20,6 +23,7 @@ export class SteeringTurnControl extends Context.Service<
       readonly requestId: FactoryRequestId;
       readonly stepId: FactoryStepId;
       readonly attemptId: FactoryAttemptId;
+      readonly turnEpoch: number;
     }) => Effect.Effect<void, SteeringTurnControlError>;
   }
 >()("t3/factory/steering/SteeringTurnControl") {}

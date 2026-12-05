@@ -57,6 +57,10 @@ export class SteeringCoordinatorPort extends Context.Service<
     readonly requestPm: (
       requestId: FactoryRequestId,
     ) => Effect.Effect<SteeringAuthorId | null, SteeringCoordinatorError>;
+    /** The epoch of the attempt's open turn; null when no turn is open. */
+    readonly openTurnEpoch: (
+      attemptId: FactoryAttemptId,
+    ) => Effect.Effect<number | null, SteeringCoordinatorError>;
     readonly advanceIntentRevision: (input: {
       readonly requestId: FactoryRequestId;
       readonly expected: FactoryIntentRevision;

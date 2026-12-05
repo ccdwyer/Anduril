@@ -17,6 +17,8 @@ export interface FakeCoordinatorState {
   step: StepTargetView;
   owner?: SteeringAuthorId | null;
   pm?: SteeringAuthorId | null;
+  /** Defaults to an open turn with epoch 1. */
+  turnEpoch?: number | null;
 }
 
 const encodePayload = Schema.encodeSync(Schema.fromJsonString(SteeringEventPayload));
@@ -34,7 +36,8 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
       `;
       yield* sql`
         CREATE TABLE IF NOT EXISTS fake_events (
-          request_id TEXT NOT NULL, source_seq INTEGER NOT NULL, payload_json TEXT NOT NULL,
+          request_id TEXT NOT NULL, source_seq INTEGER NOT NULL, step_id TEXT,
+          payload_json TEXT NOT NULL,
           UNIQUE (request_id, source_seq)
         )
       `;
@@ -57,6 +60,8 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
         stepTarget: () => Effect.sync(() => state.step),
         projectOwner: () => Effect.sync(() => state.owner ?? null),
         requestPm: () => Effect.sync(() => state.pm ?? null),
+        openTurnEpoch: () =>
+          Effect.sync(() => (state.turnEpoch === undefined ? 1 : state.turnEpoch)),
         advanceIntentRevision: ({ requestId, expected, commandId }) =>
           Effect.gen(function* () {
             const current = yield* revisionOf(requestId).pipe(
@@ -70,10 +75,10 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
             `.pipe(Effect.mapError(fail("advanceIntentRevision")));
             return FactoryIntentRevision.make(current + 1);
           }),
-        appendSteeringEvent: ({ requestId, sourceSeq, payload }) =>
+        appendSteeringEvent: ({ requestId, stepId, sourceSeq, payload }) =>
           sql`
-            INSERT INTO fake_events (request_id, source_seq, payload_json)
-            VALUES (${requestId}, ${sourceSeq}, ${encodePayload(payload)})
+            INSERT INTO fake_events (request_id, source_seq, step_id, payload_json)
+            VALUES (${requestId}, ${sourceSeq}, ${stepId}, ${encodePayload(payload)})
           `.pipe(Effect.asVoid, Effect.mapError(fail("appendSteeringEvent"))),
       });
     }),
@@ -86,4 +91,13 @@ export const events = Effect.gen(function* () {
     SELECT payload_json FROM fake_events ORDER BY rowid
   `;
   return rows.map((row) => decodePayload(row.payload_json));
+});
+
+/** Event types with the step each was attributed to, in append order. */
+export const eventSteps = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly payload_json: string; readonly step_id: string | null }>`
+    SELECT payload_json, step_id FROM fake_events ORDER BY rowid
+  `;
+  return rows.map((row) => [decodePayload(row.payload_json).type, row.step_id] as const);
 });
