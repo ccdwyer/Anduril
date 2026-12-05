@@ -1,0 +1,197 @@
+{
+  "runs": [
+    {
+      "run_id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "ordinal": 1,
+      "status": "completed",
+      "requested_at": "2026-12-05T18:27:10.755Z",
+      "completed_at": "2026-12-05T18:27:12.460Z",
+      "userMessageId": "mcp:7844e8dd-7a66-4967-b299-ae0fa13a2bc9",
+      "startedAt": "2026-12-05T18:27:10.782Z"
+    }
+  ],
+  "providerTurns": [
+    {
+      "provider_turn_id": "provider-turn:provider:claudeAgent:native-turn:turn%3Arun-attempt%3Arun%3Arun%253Athread%253Amcp%25253A7844e8dd-7a66-4967-b299-ae0fa13a2bc9%253Aordinal%253A1%3Aattempt%3A1",
+      "run_attempt_id": "run-attempt:run:run%3Athread%3Amcp%253A7844e8dd-7a66-4967-b299-ae0fa13a2bc9%3Aordinal%3A1:attempt:1",
+      "ordinal": 1,
+      "status": "completed",
+      "started_at": "2026-12-05T18:27:10.845Z",
+      "completed_at": "2026-12-05T18:27:12.451Z"
+    }
+  ],
+  "userMessages": [
+    {
+      "messageId": "mcp:7844e8dd-7a66-4967-b299-ae0fa13a2bc9",
+      "runId": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "status": "completed",
+      "text": "Reply with exactly the word ECHO and nothing else.",
+      "history": [
+        {
+          "seq": 355,
+          "at": "2026-12-05T18:27:10.755Z",
+          "status": "completed",
+          "runId": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1"
+        }
+      ]
+    }
+  ],
+  "effects": [
+    {
+      "effect_type": "provider-turn.start",
+      "status": "succeeded",
+      "attempt_count": 1,
+      "created_at": "2026-12-05T18:27:10.774Z",
+      "completed_at": "2026-12-05T18:27:11.194Z",
+      "messageId": null,
+      "error": ""
+    }
+  ],
+  "lastReplyByRun": {
+    "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1": "ECHO"
+  },
+  "items": [
+    {
+      "ordinal": 1000001,
+      "run_id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "type": "user_message",
+      "status": "completed",
+      "updated_at": "2026-12-05T18:27:10.755Z",
+      "title": "",
+      "text": "Reply with exactly the word ECHO and nothing else."
+    },
+    {
+      "ordinal": 1000002,
+      "run_id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "type": "command_execution",
+      "status": "completed",
+      "updated_at": "2026-12-05T18:27:10.771Z",
+      "title": "Workspace ready",
+      "text": "",
+      "input": "Preparing workspace",
+      "output": "Workspace preparation completed.",
+      "startedAt": "2026-12-05T18:27:10.755Z",
+      "completedAt": "2026-12-05T18:27:10.771Z"
+    },
+    {
+      "ordinal": 1000003,
+      "run_id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "type": "assistant_message",
+      "status": "completed",
+      "updated_at": "2026-12-05T18:27:12.411Z",
+      "title": "",
+      "text": "ECHO"
+    },
+    {
+      "ordinal": 1000007,
+      "run_id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "type": "checkpoint",
+      "status": "completed",
+      "updated_at": "2026-12-05T18:27:12.467Z",
+      "title": "",
+      "text": ""
+    }
+  ],
+  "events": [
+    {
+      "sequence": 351,
+      "occurred_at": "2026-12-05T18:27:10.755Z",
+      "event_type": "run.created",
+      "command_id": "mcp:7844e8dd-7a66-4967-b299-ae0fa13a2bc9",
+      "item_type": null,
+      "status": "preparing",
+      "run_id": null,
+      "id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1"
+    },
+    {
+      "sequence": 355,
+      "occurred_at": "2026-12-05T18:27:10.755Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:7844e8dd-7a66-4967-b299-ae0fa13a2bc9",
+      "item_type": "user_message",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "id": "turn-item:message:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9"
+    },
+    {
+      "sequence": 356,
+      "occurred_at": "2026-12-05T18:27:10.755Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:7844e8dd-7a66-4967-b299-ae0fa13a2bc9",
+      "item_type": "command_execution",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "id": "turn-item:provider:claudeAgent:native-item:workspace-preparation%3Arun%3Athread%3Amcp%253A7844e8dd-7a66-4967-b299-ae0fa13a2bc9%3Aordinal%3A1"
+    },
+    {
+      "sequence": 360,
+      "occurred_at": "2026-12-05T18:27:10.771Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:7844e8dd-7a66-4967-b299-ae0fa13a2bc9:release",
+      "item_type": "command_execution",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "id": "turn-item:provider:claudeAgent:native-item:workspace-preparation%3Arun%3Athread%3Amcp%253A7844e8dd-7a66-4967-b299-ae0fa13a2bc9%3Aordinal%3A1"
+    },
+    {
+      "sequence": 361,
+      "occurred_at": "2026-12-05T18:27:10.771Z",
+      "event_type": "run.updated",
+      "command_id": "mcp:7844e8dd-7a66-4967-b299-ae0fa13a2bc9:release",
+      "item_type": null,
+      "status": "starting",
+      "run_id": null,
+      "id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1"
+    },
+    {
+      "sequence": 365,
+      "occurred_at": "2026-12-05T18:27:10.782Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "running",
+      "run_id": null,
+      "id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1"
+    },
+    {
+      "sequence": 378,
+      "occurred_at": "2026-12-05T18:27:12.427Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "id": "turn-item:provider:claudeAgent:native-item:msg_011Chj3tbS4mNTmpsGHn7j3B%3Atext%3A0"
+    },
+    {
+      "sequence": 386,
+      "occurred_at": "2026-12-05T18:27:12.460Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "completed",
+      "run_id": null,
+      "id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1"
+    },
+    {
+      "sequence": 391,
+      "occurred_at": "2026-12-05T18:27:12.467Z",
+      "event_type": "turn-item.updated",
+      "command_id": "command:effect:checkpoint.capture:run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "item_type": "checkpoint",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "id": "turn-item:provider:claudeAgent:native-item:checkpoint%3Acheckpoint%3Ascope%3Acheckpoint-scope%253Athread%253Amcp%25253A7844e8dd-7a66-4967-b299-ae0fa13a2bc9%253Aname%253Aroot%3Aname%3A1"
+    },
+    {
+      "sequence": 392,
+      "occurred_at": "2026-12-05T18:27:12.467Z",
+      "event_type": "run.updated",
+      "command_id": "command:effect:checkpoint.capture:run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1",
+      "item_type": null,
+      "status": "completed",
+      "run_id": null,
+      "id": "run:thread:mcp%3A7844e8dd-7a66-4967-b299-ae0fa13a2bc9:ordinal:1"
+    }
+  ]
+}

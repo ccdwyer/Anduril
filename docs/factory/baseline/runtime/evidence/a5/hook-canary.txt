@@ -1,0 +1,16 @@
+Hook canary (A-5). Paths shortened: $SCRATCH is the session scratch directory.
+
+Canary: $SCRATCH/a2-project/.claude/settings.json (the disposable project)
+  SessionStart and UserPromptSubmit hooks, each: touch $SCRATCH/hook-canary-fired
+
+Instance setting in the disposable home ($SCRATCH/a2-home/userdata/settings.json):
+  providerInstances.claudeAgent.config.launchArgs = "--settings $SCRATCH/claude-nohooks.json"
+  claude-nohooks.json = {"disableAllHooks": true}
+
+Timeline (UTC):
+  18:23:21.3-18:23:23.4  T3 thread mcp:710300c1-... on claudeAgent, hooks off: run completed,
+                         canary file absent afterwards (see hooks-off-thread.extract.json)
+  18:23:32               positive control, outside T3: claude -p --setting-sources project
+                         in the same project -> canary file created
+  18:24:37-18:40:16      every later A-1/A-2 Claude trial on this home, hooks off
+  after the trials       canary mtime still 2026-12-05T13:23:32-0500 (unchanged; touch would update it)

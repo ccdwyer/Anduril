@@ -1,0 +1,11 @@
+-- workflow_steps
+run_id | name | status | attempts | started_at | ended_at | result_json
+66a8c3e80716c53c14f0ba546d97678f | a | completed | 1 | 2026-12-05T18:35:48.523Z | 2026-12-05T18:35:48.523Z | "A"
+66a8c3e80716c53c14f0ba546d97678f | b | completed | 1 | 2026-12-05T18:35:48.555Z | 2026-12-05T18:35:49.558Z | "B"
+6e0bd707c82dbbc27a70960c6d773124 | a | completed | 1 | 2026-12-05T18:33:49.331Z | 2026-12-05T18:33:49.331Z | "A"
+6e0bd707c82dbbc27a70960c6d773124 | b | completed | 2 | 2026-12-05T18:34:09.042Z | 2026-12-05T18:35:39.047Z | "B"
+
+-- workflow_runs
+run_id | workflow | version | engine_tag | idempotency_key | status | started_at | ended_at | result_json
+6e0bd707c82dbbc27a70960c6d773124 | two | 1 | two@1 | k1 | completed | 2026-12-05T18:33:49.318Z | 2026-12-05T18:35:39.050Z | {"a":"A","b":"B"}
+66a8c3e80716c53c14f0ba546d97678f | two | 2 | two@2 | k2 | completed | 2026-12-05T18:35:48.516Z | 2026-12-05T18:35:49.563Z | {"a":"A","b":"B"}

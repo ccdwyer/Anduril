@@ -1,0 +1,37 @@
+{
+  "readAt": "2026-12-05T18:22:08.382Z",
+  "note": "fresh MCP client session after the SIGTERM restart (server listening 18:22:03 UTC)",
+  "tool": "t3_thread_read",
+  "args": {
+    "threadId": "mcp:a093122e-c24d-4c26-9e2d-ef74f40a9890",
+    "view": "messages"
+  },
+  "thread": {
+    "threadId": "mcp:a093122e-c24d-4c26-9e2d-ef74f40a9890",
+    "status": "completed",
+    "latestRunId": "run:thread:mcp%3Aa093122e-c24d-4c26-9e2d-ef74f40a9890:ordinal:1",
+    "activeRunId": null,
+    "title": "A-1 tool probe"
+  },
+  "recentRuns": [
+    {
+      "runId": "run:thread:mcp%3Aa093122e-c24d-4c26-9e2d-ef74f40a9890:ordinal:1",
+      "status": "completed",
+      "completedAt": "2026-12-05T18:21:01.805Z"
+    }
+  ],
+  "messages": [
+    {
+      "type": "user_message",
+      "role": null,
+      "status": "completed",
+      "text": "Run this exact shell command with your shell tool and then reply with its output verbatim and nothing else: printenv FACTORY_DUMMY_CANARY"
+    },
+    {
+      "type": "assistant_message",
+      "role": null,
+      "status": "completed",
+      "text": "a5-dummy-value-not-a-credential"
+    }
+  ]
+}

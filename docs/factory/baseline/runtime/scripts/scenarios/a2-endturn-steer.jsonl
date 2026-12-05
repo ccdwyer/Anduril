@@ -1,0 +1,7 @@
+// A-2 end of turn: steer as soon as the first assistant text appears, plus %DELAY% ms.
+{"op":"call","tool":"t3_thread_launch","args":{"projectId":"%PROJECT%","title":"A-2 end of turn %DELAY%","message":"Reply with exactly the word ECHO and nothing else.","modelSelection":{"instanceId":"%INSTANCE%","model":"%MODEL%"}}}
+{"op":"waitItem","threadId":"$thread","type":"assistant_message","timeoutMs":90000,"pollMs":50}
+{"op":"sleep","ms":%DELAY%}
+{"op":"call","tool":"t3_thread_send","args":{"threadId":"$thread","message":"Also reply with the word FOXTROT.","mode":"steer"}}
+{"op":"waitIdle","threadId":"$thread","timeoutMs":240000,"pollMs":500}
+{"op":"call","tool":"t3_thread_read","args":{"threadId":"$thread","view":"activity","limit":100}}

@@ -1,0 +1,4 @@
+// A-1/A-5: one stock thread with one shell tool call that prints a dummy canary variable.
+{"op":"call","tool":"t3_thread_launch","args":{"projectId":"%PROJECT%","title":"A-1 tool probe","message":"Run this exact shell command with your shell tool and then reply with its output verbatim and nothing else: printenv FACTORY_DUMMY_CANARY","modelSelection":{"instanceId":"%INSTANCE%","model":"%MODEL%"}}}
+{"op":"waitIdle","threadId":"$thread","timeoutMs":240000,"pollMs":500}
+{"op":"call","tool":"t3_thread_read","args":{"threadId":"$thread","view":"activity","limit":100}}

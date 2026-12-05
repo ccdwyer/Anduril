@@ -1,0 +1,60 @@
+== a1-server.log
+[13:18:33.036] INFO (#643): Listening on http://127.0.0.1:47311
+[13:18:33.059] INFO (#640): agent activity publishing standby; waiting for T3 Connect link reconciliation
+[13:18:33.059] INFO (#640): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+[13:21:49.796] INFO (#26): V2 orchestration shutdown reconciliation completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+== a1-server-2.log
+[13:22:03.445] INFO (#625): Listening on http://127.0.0.1:47311
+[13:22:03.453] INFO (#622): agent activity publishing standby; waiting for T3 Connect link reconciliation
+[13:22:03.453] INFO (#622): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+== a1-server-3.log
+[13:22:20.098] INFO (#624): Listening on http://127.0.0.1:47311
+[13:22:20.105] INFO (#621): agent activity publishing standby; waiting for T3 Connect link reconciliation
+[13:22:20.105] INFO (#621): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+[13:22:30.655] INFO (#27): V2 orchestration shutdown reconciliation completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+== a2-server-3.log
+[13:39:33.600] INFO (#624): Listening on http://127.0.0.1:47312
+[13:39:33.623] INFO (#621): agent activity publishing standby; waiting for T3 Connect link reconciliation
+[13:39:33.623] INFO (#621): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 1,
+    stoppedSessions: 2,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }

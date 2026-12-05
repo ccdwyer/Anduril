@@ -1,0 +1,237 @@
+{
+  "runs": [
+    {
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "ordinal": 1,
+      "status": "completed",
+      "requested_at": "2026-12-05T18:28:59.839Z",
+      "completed_at": "2026-12-05T18:29:04.263Z",
+      "userMessageId": "mcp:c34fbe63-6159-44cb-b9e3-c8e1c777abb0",
+      "startedAt": "2026-12-05T18:29:00.698Z"
+    }
+  ],
+  "providerTurns": [
+    {
+      "provider_turn_id": "provider-turn:provider:codex:native-turn:01a24777-7541-7833-b9a9-565a27f08809",
+      "run_attempt_id": "run-attempt:run:run%3Athread%3Amcp%253Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0%3Aordinal%3A1:attempt:1",
+      "ordinal": 1,
+      "status": "completed",
+      "started_at": "2026-12-05T18:29:00.894Z",
+      "completed_at": "2026-12-05T18:29:04.000Z"
+    }
+  ],
+  "userMessages": [
+    {
+      "messageId": "mcp:c34fbe63-6159-44cb-b9e3-c8e1c777abb0",
+      "runId": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "status": "completed",
+      "text": "Reply with exactly the word ONE.",
+      "history": [
+        {
+          "seq": 955,
+          "at": "2026-12-05T18:28:59.839Z",
+          "status": "completed",
+          "runId": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1"
+        }
+      ]
+    }
+  ],
+  "effects": [
+    {
+      "effect_type": "provider-turn.start",
+      "status": "succeeded",
+      "attempt_count": 1,
+      "created_at": "2026-12-05T18:28:59.871Z",
+      "completed_at": "2026-12-05T18:29:00.894Z",
+      "messageId": null,
+      "error": ""
+    }
+  ],
+  "lastReplyByRun": {
+    "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1": "ONE"
+  },
+  "items": [
+    {
+      "ordinal": 1000001,
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "type": "user_message",
+      "status": "completed",
+      "updated_at": "2026-12-05T18:28:59.839Z",
+      "title": "",
+      "text": "Reply with exactly the word ONE."
+    },
+    {
+      "ordinal": 1000002,
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "type": "command_execution",
+      "status": "completed",
+      "updated_at": "2026-12-05T18:28:59.870Z",
+      "title": "Workspace ready",
+      "text": "",
+      "input": "Preparing workspace",
+      "output": "Workspace preparation completed.",
+      "startedAt": "2026-12-05T18:28:59.839Z",
+      "completedAt": "2026-12-05T18:28:59.870Z"
+    },
+    {
+      "ordinal": 1000007,
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "type": "assistant_message",
+      "status": "completed",
+      "updated_at": "2026-12-05T18:29:04.234Z",
+      "title": "",
+      "text": "ONE"
+    },
+    {
+      "ordinal": 1000008,
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "type": "checkpoint",
+      "status": "completed",
+      "updated_at": "2026-12-05T18:29:04.269Z",
+      "title": "",
+      "text": ""
+    }
+  ],
+  "events": [
+    {
+      "sequence": 951,
+      "occurred_at": "2026-12-05T18:28:59.839Z",
+      "event_type": "run.created",
+      "command_id": "mcp:c34fbe63-6159-44cb-b9e3-c8e1c777abb0",
+      "item_type": null,
+      "status": "preparing",
+      "run_id": null,
+      "id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1"
+    },
+    {
+      "sequence": 955,
+      "occurred_at": "2026-12-05T18:28:59.839Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:c34fbe63-6159-44cb-b9e3-c8e1c777abb0",
+      "item_type": "user_message",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "id": "turn-item:message:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0"
+    },
+    {
+      "sequence": 956,
+      "occurred_at": "2026-12-05T18:28:59.839Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:c34fbe63-6159-44cb-b9e3-c8e1c777abb0",
+      "item_type": "command_execution",
+      "status": "running",
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Amcp%253Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0%3Aordinal%3A1"
+    },
+    {
+      "sequence": 960,
+      "occurred_at": "2026-12-05T18:28:59.870Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:c34fbe63-6159-44cb-b9e3-c8e1c777abb0:release",
+      "item_type": "command_execution",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Amcp%253Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0%3Aordinal%3A1"
+    },
+    {
+      "sequence": 961,
+      "occurred_at": "2026-12-05T18:28:59.870Z",
+      "event_type": "run.updated",
+      "command_id": "mcp:c34fbe63-6159-44cb-b9e3-c8e1c777abb0:release",
+      "item_type": null,
+      "status": "starting",
+      "run_id": null,
+      "id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1"
+    },
+    {
+      "sequence": 966,
+      "occurred_at": "2026-12-05T18:29:00.698Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "running",
+      "run_id": null,
+      "id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1"
+    },
+    {
+      "sequence": 971,
+      "occurred_at": "2026-12-05T18:29:00.899Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "system_notice",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:mcp-startup-failed%3Aprovider-turn%3Aprovider%3Acodex%3Anative-turn%3A01a24777-7541-7833-b9a9-565a27f08809%3Aexpo"
+    },
+    {
+      "sequence": 972,
+      "occurred_at": "2026-12-05T18:29:00.961Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "system_notice",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:mcp-startup-failed%3Aprovider-turn%3Aprovider%3Acodex%3Anative-turn%3A01a24777-7541-7833-b9a9-565a27f08809%3Ablender"
+    },
+    {
+      "sequence": 973,
+      "occurred_at": "2026-12-05T18:29:01.029Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "system_notice",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:mcp-startup-failed%3Aprovider-turn%3Aprovider%3Acodex%3Anative-turn%3A01a24777-7541-7833-b9a9-565a27f08809%3Aclairvoyance_extensions"
+    },
+    {
+      "sequence": 974,
+      "occurred_at": "2026-12-05T18:29:01.154Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "system_notice",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:mcp-startup-failed%3Aprovider-turn%3Aprovider%3Acodex%3Anative-turn%3A01a24777-7541-7833-b9a9-565a27f08809%3Aclairvoyance_terminal"
+    },
+    {
+      "sequence": 977,
+      "occurred_at": "2026-12-05T18:29:04.237Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:msg_003deec625477138016b1457effa0487d19766dea0b1cf0629"
+    },
+    {
+      "sequence": 981,
+      "occurred_at": "2026-12-05T18:29:04.263Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "completed",
+      "run_id": null,
+      "id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1"
+    },
+    {
+      "sequence": 986,
+      "occurred_at": "2026-12-05T18:29:04.269Z",
+      "event_type": "turn-item.updated",
+      "command_id": "command:effect:checkpoint.capture:run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "item_type": "checkpoint",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:checkpoint%3Acheckpoint%3Ascope%3Acheckpoint-scope%253Athread%253Amcp%25253Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0%253Aname%253Aroot%3Aname%3A1"
+    },
+    {
+      "sequence": 987,
+      "occurred_at": "2026-12-05T18:29:04.269Z",
+      "event_type": "run.updated",
+      "command_id": "command:effect:checkpoint.capture:run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1",
+      "item_type": null,
+      "status": "completed",
+      "run_id": null,
+      "id": "run:thread:mcp%3Ac34fbe63-6159-44cb-b9e3-c8e1c777abb0:ordinal:1"
+    }
+  ]
+}
