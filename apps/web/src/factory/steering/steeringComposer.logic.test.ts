@@ -48,7 +48,6 @@ describe("resolveSteeringComposer", () => {
       kind: "ready",
       target: ios,
       seenAttemptId: ios.attemptId,
-      attemptChanged: false,
     });
     expect(send(state)?.target).toEqual({ stepId: ios.stepId, seenAttemptId: ios.attemptId });
   });
@@ -76,7 +75,7 @@ describe("resolveSteeringComposer", () => {
       targets: [ios, restarted],
       selection: selectSteeringTarget(android),
     });
-    expect(state).toMatchObject({ kind: "ready", target: restarted, attemptChanged: true });
+    expect(state).toMatchObject({ kind: "ready", target: restarted });
     expect(send(state)?.target).toEqual({
       stepId: android.stepId,
       seenAttemptId: android.attemptId,

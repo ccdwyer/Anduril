@@ -27,7 +27,6 @@ export type SteeringComposerState =
       readonly target: SteeringComposerTarget;
       /** The attempt the author saw. The server re-targets a replaced attempt of the same step. */
       readonly seenAttemptId: FactoryAttemptId;
-      readonly attemptChanged: boolean;
     }
   | {
       readonly kind: "pick";
@@ -44,17 +43,12 @@ export const resolveSteeringComposer = (input: {
   if (selection !== null) {
     const target = targets.find((candidate) => candidate.stepId === selection.stepId);
     if (target === undefined) return { kind: "pick", options: targets, ended: selection };
-    return {
-      kind: "ready",
-      target,
-      seenAttemptId: selection.attemptId,
-      attemptChanged: target.attemptId !== selection.attemptId,
-    };
+    return { kind: "ready", target, seenAttemptId: selection.attemptId };
   }
   const [only, ...others] = targets;
   if (only === undefined) return { kind: "idle" };
   if (others.length > 0) return { kind: "pick", options: targets, ended: null };
-  return { kind: "ready", target: only, seenAttemptId: only.attemptId, attemptChanged: false };
+  return { kind: "ready", target: only, seenAttemptId: only.attemptId };
 };
 
 export const selectSteeringTarget = (
