@@ -51,3 +51,7 @@ until that decision names the blob above.
 | Role                        | Signer | Date and time (UTC) | Commit checked | Blob confirmed | Decision | Conditions | Source message |
 | --------------------------- | ------ | ------------------- | -------------- | -------------- | -------- | ---------- | -------------- |
 | Technical lead and reviewer | —      | —                   | —              | —              | —        | —          | —              |
+
+**Superseded candidate.** Fable signed the earlier candidate blob `d0c429a74e3bda1b11f1ed1e0790fe9f8815c74e`
+(commit `a6f0c7b9b1`) at 2026-12-05 22:13 UTC. Sol review round 1 then changed the register, and Fable's
+condition 1 says a changed blob needs a new check and signature. That signature does not carry to the blob above.
