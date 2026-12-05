@@ -1,0 +1,5 @@
+verify: timing setup 0.0 s
+verify: timing argent 1.9 s
+verify: timing control 231.4 s
+verify: fixture none: RuntimeError
+verify: timing scenario 1 attempt 1 1.0 s (clean): reset 0.7 s, install 0.4 s, user 0.0 s

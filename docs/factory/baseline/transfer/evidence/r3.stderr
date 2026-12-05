@@ -1,0 +1,5 @@
+verify: timing setup 0.0 s
+verify: timing argent 1.5 s
+verify: timing control 449.9 s
+verify: scenario 1 attempt 1 (mint): dev API 0: POST /auth/token: URLError
+verify: timing scenario 1 attempt 1 15.2 s (clean): reset 0.8 s, install 0.4 s, user 14.0 s

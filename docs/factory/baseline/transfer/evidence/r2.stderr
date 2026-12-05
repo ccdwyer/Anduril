@@ -1,0 +1,1 @@
+verify: smoke run failed: Failed: the dev backend is not configured: the board has no dev_backend block with base_url and hosts

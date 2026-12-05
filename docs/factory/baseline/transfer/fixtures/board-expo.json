@@ -1,0 +1,68 @@
+{
+  "name": "A10 Expo fixture (sandbox)",
+  "sandbox": true,
+  "engineer_asana_gids": [],
+  "reviewer_github_logins": [],
+  "asana": {
+    "workspace_gid": "0",
+    "project_gid": "0",
+    "sections": {},
+    "custom_fields": {
+      "pm": "0"
+    },
+    "story_prefix": "-"
+  },
+  "repo": {
+    "project": "expo-fixture",
+    "github": "example/expo-fixture-sandbox",
+    "base_branch": "main",
+    "branch_prefix": "factory/"
+  },
+  "paths": {
+    "hard_blocked": [],
+    "sensitive": [],
+    "sensitive_imports": [],
+    "sensitive_package_json_keys": [],
+    "sensitive_on_runtime_change": false
+  },
+  "budgets_usd": {
+    "builder_session": 1,
+    "verifier_session": 3,
+    "respond_session": 1,
+    "review_session": 1,
+    "per_ticket": 5,
+    "daily": 5
+  },
+  "limits": {
+    "codex_rounds": 1,
+    "build_verify_cycles_per_ticket": 1,
+    "verifier_error_attempts": 1,
+    "respond_debounce_seconds": 180,
+    "scenario_video_max_seconds": 60,
+    "spec_review_rounds": 1,
+    "question_detours_per_ticket": 1,
+    "max_blob_bytes": 26214400,
+    "max_scanned_bytes": 314572800
+  },
+  "verifier_tools": [
+    "launch-app",
+    "restart-app",
+    "screenshot",
+    "screen-recording-start",
+    "screen-recording-stop",
+    "gesture-tap",
+    "gesture-swipe",
+    "button",
+    "keyboard",
+    "describe",
+    "await-ui-element",
+    "await-screen-idle",
+    "open-url"
+  ],
+  "verifier": {
+    "udid": "SIMULATOR_UDID",
+    "device": "iPhone 17",
+    "os": "26.5",
+    "app_link_schemes": ["a10fixture"]
+  }
+}

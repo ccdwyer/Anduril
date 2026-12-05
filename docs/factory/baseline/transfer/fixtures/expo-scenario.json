@@ -1,0 +1,16 @@
+{
+  "number": 1,
+  "title": "The home screen shows its greeting",
+  "account": "free",
+  "setup": "",
+  "start": "The app opens on its first screen.",
+  "steps": [
+    {
+      "number": 1,
+      "action": "Look at the first screen.",
+      "expects": ["The text \"Open up App.tsx to start working on your app!\" shows."],
+      "literals": ["Open up App.tsx to start working on your app!"],
+      "design_matches": []
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+verify: smoke run failed: ValueError: dev_mode requires home owned by the current user

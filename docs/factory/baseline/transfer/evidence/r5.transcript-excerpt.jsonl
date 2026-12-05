@@ -1,0 +1,6 @@
+{"file": "verify-6ad394221eab8b78c917085c301cab88.jsonl", "type": "system", "subtype": "init", "model": "claude-opus-5-5", "apiKeySource": "none", "claude_code_version": "2.1.322", "permissionMode": "dontAsk"}
+{"file": "verify-6ad394221eab8b78c917085c301cab88.jsonl", "type": "assistant", "text": ["Not logged in \u00b7 Please run /login"]}
+{"file": "verify-6ad394221eab8b78c917085c301cab88.jsonl", "type": "result", "subtype": "success", "is_error": true, "terminal_reason": "api_error", "total_cost_usd": 0}
+{"file": "verify-cb5dcb76c47c16ced9e4bd3fc540ef73.jsonl", "type": "system", "subtype": "init", "model": "claude-opus-5-5", "apiKeySource": "none", "claude_code_version": "2.1.322", "permissionMode": "dontAsk"}
+{"file": "verify-cb5dcb76c47c16ced9e4bd3fc540ef73.jsonl", "type": "assistant", "text": ["Not logged in \u00b7 Please run /login"]}
+{"file": "verify-cb5dcb76c47c16ced9e4bd3fc540ef73.jsonl", "type": "result", "subtype": "success", "is_error": true, "terminal_reason": "api_error", "total_cost_usd": 0}

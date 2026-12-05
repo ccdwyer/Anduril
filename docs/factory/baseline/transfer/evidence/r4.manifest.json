@@ -1,0 +1,46 @@
+{
+  "ac_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "attempts": [
+    {
+      "attempt": 1,
+      "detail": "The setup script `none` failed.",
+      "dir": "$WORK/runs/r4/proof/0-a1/scenario-1-a1",
+      "kind": "infra",
+      "scenario": 1,
+      "timing": {
+        "install": 0.4,
+        "reset": 0.7,
+        "reset_kind": "clean",
+        "total": 1.0,
+        "user": 0.0
+      }
+    }
+  ],
+  "candidate": "manual smoke build",
+  "control": "none",
+  "design_diffs": [],
+  "device": "iPhone 17",
+  "ended": "2026-12-05T18:38:14Z",
+  "fixtures": {
+    "1": "none"
+  },
+  "flaky": false,
+  "notes": [],
+  "os": "26.5",
+  "outcome": "verifier_error",
+  "plan_shas": {},
+  "review_marks": [],
+  "runtime_version": "manual",
+  "sha": "0000000000000000000000000000000000000000",
+  "started": "2026-12-05T18:34:19Z",
+  "timing": {
+    "argent": 1.9,
+    "control": 231.4,
+    "setup": 0.0,
+    "total": 234.5,
+    "unit": "s"
+  },
+  "update_group": "manual",
+  "update_id": "manual",
+  "usd": 0.0
+}

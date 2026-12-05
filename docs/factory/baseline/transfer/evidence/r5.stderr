@@ -1,0 +1,5 @@
+verify: timing setup 0.0 s
+verify: timing argent 1.9 s
+verify: timing control 111.5 s
+verify: timing scenario 1 attempt 1 3.1 s (clean): reset 0.8 s, install 0.4 s, user 0.0 s, launch 0.1 s, session 0.9 s, evidence 0.0 s
+verify: timing scenario 1 attempt 2 72.6 s (erase): reset 69.7 s, install 1.0 s, user 0.0 s, launch 0.1 s, session 1.0 s, evidence 0.0 s
