@@ -1,0 +1,61 @@
+import * as Effect from "effect/Effect";
+import * as Migrator from "effect/sql/Migrator";
+import * as SqlClient from "effect/sql/SqlClient";
+
+// Own tracking table: the upstream migrator runs only ids above the highest recorded one, so
+// factory ids in its list (or interleaved with the coordinator's) would be skipped.
+const MIGRATIONS_TABLE = "factory_steering_sql_migrations";
+
+const migration0001 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Coordinator ids (request, step, attempt) are plain TEXT: no FKs across migrators.
+  yield* sql`
+    CREATE TABLE factory_steering_commands (
+      receipt_order INTEGER PRIMARY KEY AUTOINCREMENT,
+      command_id TEXT NOT NULL UNIQUE,
+      payload_json TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      author TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      seen_attempt_id TEXT NOT NULL,
+      expected_intent_revision INTEGER NOT NULL,
+      received_at TEXT NOT NULL,
+      delivery_state TEXT NOT NULL,
+      target_attempt_id TEXT,
+      retargeted_from_attempt_id TEXT,
+      current_intent_revision INTEGER,
+      undeliverable_reason TEXT
+    )
+  `;
+  yield* sql`
+    CREATE INDEX factory_steering_commands_request
+    ON factory_steering_commands (request_id, receipt_order)
+  `;
+  yield* sql`
+    CREATE TABLE factory_steering_holds (
+      hold_id TEXT PRIMARY KEY NOT NULL,
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      request_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      state TEXT NOT NULL,
+      classification TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE (command_id, step_id)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE INDEX factory_steering_holds_active
+    ON factory_steering_holds (request_id, step_id) WHERE state = 'held'
+  `;
+});
+
+const loader = Migrator.fromRecord({
+  "1_SteeringReceiptsAndHolds": migration0001,
+});
+
+const run = Migrator.make({});
+
+export const runFactorySteeringMigrations = Effect.fn("runFactorySteeringMigrations")(function* () {
+  return yield* run({ loader, table: MIGRATIONS_TABLE });
+});

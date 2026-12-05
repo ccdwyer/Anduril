@@ -1,0 +1,97 @@
+import * as Schema from "effect/Schema";
+import { CommandId, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryStepId,
+} from "./factorySteeringIdentityShim.ts";
+
+export const SteeringAuthorId = TrimmedNonEmptyString.pipe(Schema.brand("SteeringAuthorId"));
+export type SteeringAuthorId = typeof SteeringAuthorId.Type;
+
+export const SteeringHoldId = TrimmedNonEmptyString.pipe(Schema.brand("SteeringHoldId"));
+export type SteeringHoldId = typeof SteeringHoldId.Type;
+
+/**
+ * A Send: text that reaches the agent and is held for publication until classified. Approve and
+ * Stop are separate commands with their own schemas, so text can never become an approval.
+ */
+export const SteeringSendKind = Schema.Literals(["steer", "queue", "scope_change"]);
+export type SteeringSendKind = typeof SteeringSendKind.Type;
+
+/** The logical step and the attempt the author saw when they sent. */
+export const SteeringTarget = Schema.Struct({
+  stepId: FactoryStepId,
+  seenAttemptId: FactoryAttemptId,
+});
+export type SteeringTarget = typeof SteeringTarget.Type;
+
+export const SteeringSend = Schema.Struct({
+  commandId: CommandId,
+  author: SteeringAuthorId,
+  requestId: FactoryRequestId,
+  target: SteeringTarget,
+  expectedIntentRevision: FactoryIntentRevision,
+  kind: SteeringSendKind,
+  content: Schema.String,
+});
+export type SteeringSend = typeof SteeringSend.Type;
+
+/** Delivery track (plan 3.4). `needs_confirmation` counts as routed for the route metric. */
+export const SteeringDeliveryState = Schema.Literals([
+  "received",
+  "routed",
+  "needs_confirmation",
+  "delivered",
+  "waiting_on_tool",
+  "blocked",
+  "undeliverable",
+  "applied",
+  "verified",
+  "withdrawn",
+]);
+export type SteeringDeliveryState = typeof SteeringDeliveryState.Type;
+
+/** Publication track (plan 3.5). An ambiguous hold stays `held`; time never releases a hold. */
+export const SteeringHoldState = Schema.Literals(["held", "released", "withdrawn"]);
+export type SteeringHoldState = typeof SteeringHoldState.Type;
+
+export const SteeringClassification = Schema.Literals([
+  "pending",
+  "immaterial",
+  "material",
+  "ambiguous",
+]);
+export type SteeringClassification = typeof SteeringClassification.Type;
+
+export const SteeringHold = Schema.Struct({
+  holdId: SteeringHoldId,
+  commandId: CommandId,
+  stepId: FactoryStepId,
+  state: SteeringHoldState,
+  classification: SteeringClassification,
+});
+export type SteeringHold = typeof SteeringHold.Type;
+
+export const SteeringUndeliverableReason = Schema.Literals(["step_ended", "unknown_step"]);
+export type SteeringUndeliverableReason = typeof SteeringUndeliverableReason.Type;
+
+/** What the author sees once the receipt is durable, and again on reconnect. */
+export const SteeringReceipt = Schema.Struct({
+  commandId: CommandId,
+  requestId: FactoryRequestId,
+  kind: SteeringSendKind,
+  /** Commit order of steering receipts; the coordinator `seq` is stamped on the event. */
+  receiptOrder: NonNegativeInt,
+  deliveryState: SteeringDeliveryState,
+  /** The attempt the Send was routed to; null when undeliverable. */
+  targetAttemptId: Schema.NullOr(FactoryAttemptId),
+  /** Set when the author's seen attempt was replaced by a newer attempt of the same step. */
+  retargetedFromAttemptId: Schema.NullOr(FactoryAttemptId),
+  /** Set when the expected revision was stale; the author must confirm before delivery. */
+  currentIntentRevision: Schema.NullOr(FactoryIntentRevision),
+  undeliverableReason: Schema.NullOr(SteeringUndeliverableReason),
+  holds: Schema.Array(SteeringHold),
+});
+export type SteeringReceipt = typeof SteeringReceipt.Type;

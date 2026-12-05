@@ -1,0 +1,259 @@
+import {
+  CommandId,
+  FactoryIntentRevision,
+  SteeringHold,
+  SteeringHoldId,
+  SteeringReceipt,
+  SteeringSend,
+  type FactoryStepId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
+
+import { decideReceiptRouting } from "./conflictRules.ts";
+import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
+
+export class SteeringCommandIdReused extends Schema.TaggedError<SteeringCommandIdReused>()(
+  "SteeringCommandIdReused",
+  { commandId: CommandId },
+) {
+  override get message(): string {
+    return `Command id ${this.commandId} was already used for a different Send.`;
+  }
+}
+
+export class SteeringFutureRevision extends Schema.TaggedError<SteeringFutureRevision>()(
+  "SteeringFutureRevision",
+  { commandId: CommandId, currentIntentRevision: FactoryIntentRevision },
+) {
+  override get message(): string {
+    return `Send ${this.commandId} expects an intent revision newer than the current one.`;
+  }
+}
+
+export class SteeringReceiptStoreError extends Schema.TaggedError<SteeringReceiptStoreError>()(
+  "SteeringReceiptStoreError",
+  {
+    operation: Schema.String,
+    commandId: CommandId,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Steering receipt store failed (${this.operation}) for ${this.commandId}.`;
+  }
+}
+
+export interface ReceiveResult {
+  readonly receipt: SteeringReceipt;
+  /** True when this command id already had a receipt: the resend changed nothing. */
+  readonly duplicate: boolean;
+}
+
+/**
+ * B1-9: the durable receipt and its publication holds commit in one transaction, keyed by the
+ * client's command id, so a resend after a crash or reconnect is a no-op.
+ */
+export class SteeringReceipts extends Context.Service<
+  SteeringReceipts,
+  {
+    readonly receive: (
+      send: SteeringSend,
+    ) => Effect.Effect<
+      ReceiveResult,
+      | SteeringCommandIdReused
+      | SteeringFutureRevision
+      | SteeringReceiptStoreError
+      | SteeringCoordinatorPort.SteeringCoordinatorReadError
+    >;
+    readonly get: (
+      commandId: CommandId,
+    ) => Effect.Effect<Option.Option<SteeringReceipt>, SteeringReceiptStoreError>;
+  }
+>()("t3/factory/steering/SteeringReceipts") {}
+
+const encodeSendJson = Schema.encodeSync(Schema.fromJsonString(SteeringSend));
+// Rows are written only by this module; a row that fails to decode is a defect.
+const decodeHold = Schema.decodeUnknownSync(SteeringHold);
+const decodeReceipt = Schema.decodeUnknownSync(SteeringReceipt);
+
+const holdIdFor = (commandId: CommandId, stepId: FactoryStepId) =>
+  SteeringHoldId.make(`hold:${commandId}:${stepId}`);
+
+interface CommandRow {
+  readonly receipt_order: number;
+  readonly command_id: string;
+  readonly payload_json: string;
+  readonly request_id: string;
+  readonly kind: string;
+  readonly delivery_state: string;
+  readonly target_attempt_id: string | null;
+  readonly retargeted_from_attempt_id: string | null;
+  readonly current_intent_revision: number | null;
+  readonly undeliverable_reason: string | null;
+}
+
+interface HoldRow {
+  readonly hold_id: string;
+  readonly command_id: string;
+  readonly step_id: string;
+  readonly state: string;
+  readonly classification: string;
+}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
+
+  const storeError = (operation: string, commandId: CommandId) => (cause: SqlError.SqlError) =>
+    new SteeringReceiptStoreError({ operation, commandId, cause });
+
+  const readReceipt = Effect.fn("SteeringReceipts.readReceipt")(function* (
+    commandId: CommandId,
+  ): Effect.fn.Return<
+    Option.Option<{ readonly row: CommandRow; readonly receipt: SteeringReceipt }>,
+    SqlError.SqlError
+  > {
+    const rows = yield* sql<CommandRow>`
+        SELECT receipt_order, command_id, payload_json, request_id, kind, delivery_state,
+               target_attempt_id, retargeted_from_attempt_id, current_intent_revision,
+               undeliverable_reason
+        FROM factory_steering_commands
+        WHERE command_id = ${commandId}
+      `;
+    const row = rows[0];
+    if (row === undefined) return Option.none();
+    const holds = yield* sql<HoldRow>`
+        SELECT hold_id, command_id, step_id, state, classification
+        FROM factory_steering_holds
+        WHERE command_id = ${commandId}
+        ORDER BY step_id
+      `;
+    return Option.some({
+      row,
+      receipt: decodeReceipt({
+        commandId: row.command_id,
+        requestId: row.request_id,
+        kind: row.kind,
+        receiptOrder: row.receipt_order,
+        deliveryState: row.delivery_state,
+        targetAttemptId: row.target_attempt_id,
+        retargetedFromAttemptId: row.retargeted_from_attempt_id,
+        currentIntentRevision: row.current_intent_revision,
+        undeliverableReason: row.undeliverable_reason,
+        holds: holds.map((hold) =>
+          decodeHold({
+            holdId: hold.hold_id,
+            commandId: hold.command_id,
+            stepId: hold.step_id,
+            state: hold.state,
+            classification: hold.classification,
+          }),
+        ),
+      }),
+    });
+  });
+
+  const receive: SteeringReceipts["Service"]["receive"] = Effect.fn("SteeringReceipts.receive")(
+    function* (send) {
+      yield* Effect.annotateCurrentSpan({ commandId: send.commandId, kind: send.kind });
+      const payloadJson = encodeSendJson(send);
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const existing = yield* readReceipt(send.commandId);
+            if (Option.isSome(existing)) {
+              if (existing.value.row.payload_json !== payloadJson) {
+                return yield* new SteeringCommandIdReused({ commandId: send.commandId });
+              }
+              return { receipt: existing.value.receipt, duplicate: true };
+            }
+
+            const currentIntentRevision = yield* coordinator.currentIntentRevision(send.requestId);
+            const step = yield* coordinator.stepTarget({
+              requestId: send.requestId,
+              stepId: send.target.stepId,
+            });
+            const routing = decideReceiptRouting({ send, currentIntentRevision, step });
+            if (routing._tag === "FutureRevision") {
+              return yield* new SteeringFutureRevision({
+                commandId: send.commandId,
+                currentIntentRevision: routing.currentIntentRevision,
+              });
+            }
+
+            const receivedAt = DateTime.formatIso(yield* DateTime.now);
+            const columns =
+              routing._tag === "Undeliverable"
+                ? {
+                    deliveryState: "undeliverable",
+                    targetAttemptId: null,
+                    retargetedFrom: null,
+                    currentIntentRevision: null,
+                    undeliverableReason: routing.reason,
+                  }
+                : {
+                    deliveryState: routing._tag === "Route" ? "received" : "needs_confirmation",
+                    targetAttemptId: routing.attemptId,
+                    retargetedFrom: routing.retargetedFromAttemptId,
+                    currentIntentRevision:
+                      routing._tag === "NeedsConfirmation" ? routing.currentIntentRevision : null,
+                    undeliverableReason: null,
+                  };
+
+            yield* sql`
+              INSERT INTO factory_steering_commands (
+                command_id, payload_json, request_id, author, kind, step_id, seen_attempt_id,
+                expected_intent_revision, received_at, delivery_state, target_attempt_id,
+                retargeted_from_attempt_id, current_intent_revision, undeliverable_reason
+              ) VALUES (
+                ${send.commandId}, ${payloadJson}, ${send.requestId}, ${send.author},
+                ${send.kind}, ${send.target.stepId}, ${send.target.seenAttemptId},
+                ${send.expectedIntentRevision}, ${receivedAt}, ${columns.deliveryState},
+                ${columns.targetAttemptId}, ${columns.retargetedFrom},
+                ${columns.currentIntentRevision}, ${columns.undeliverableReason}
+              )
+            `;
+            // An undeliverable Send reaches no agent, so there is nothing to hold; the author
+            // picks a new target with a new command.
+            if (routing._tag !== "Undeliverable") {
+              yield* sql`
+                INSERT INTO factory_steering_holds (
+                  hold_id, command_id, request_id, step_id, state, classification, created_at
+                ) VALUES (
+                  ${holdIdFor(send.commandId, send.target.stepId)}, ${send.commandId},
+                  ${send.requestId}, ${send.target.stepId}, 'held', 'pending', ${receivedAt}
+                )
+              `;
+            }
+
+            const written = yield* readReceipt(send.commandId);
+            if (Option.isNone(written)) {
+              return yield* Effect.die("Steering receipt vanished inside its own transaction.");
+            }
+            return { receipt: written.value.receipt, duplicate: false };
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: storeError("receive", send.commandId) }));
+    },
+  );
+
+  const get: SteeringReceipts["Service"]["get"] = Effect.fn("SteeringReceipts.get")(
+    function* (commandId) {
+      const found = yield* readReceipt(commandId).pipe(
+        Effect.catchTags({ SqlError: storeError("get", commandId) }),
+      );
+      return Option.map(found, (value) => value.receipt);
+    },
+  );
+
+  return SteeringReceipts.of({ receive, get });
+});
+
+export const layer = Layer.effect(SteeringReceipts, make);
