@@ -10,6 +10,7 @@ import {
   type SteeringSend,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -107,6 +108,9 @@ const receiveAndClassify = (send: SteeringSend) =>
     return yield* classification.classify(send.commandId);
   });
 
+// Lets the background classification that a resolution started run to completion.
+const settle = Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
+
 // Two material commands; the second (bob's) loses the revision and waits for confirmation.
 const competingMaterial = Effect.gen(function* () {
   yield* receiveAndClassify(makeSend({ kind: "scope_change" }));
@@ -119,13 +123,17 @@ it.effect("confirm advances a stale material command from the current revision",
   Effect.gen(function* () {
     yield* competingMaterial;
     const resolution = yield* SteeringResolution.SteeringResolution;
-    const classification = yield* SteeringClassification.SteeringClassification;
     const commandB = CommandId.make("command:b");
+    const seenIntentRevision = FactoryIntentRevision.make(1);
     assert.strictEqual((yield* receipt(commandB)).deliveryState, "needs_confirmation");
 
-    const result = yield* resolution.confirm({ commandId: commandB, actor: bob });
+    const result = yield* resolution.confirm({
+      commandId: commandB,
+      actor: bob,
+      seenIntentRevision,
+    });
     assert.isFalse(result.alreadyDone);
-    yield* classification.classify(commandB);
+    yield* settle;
 
     assert.strictEqual((yield* receipt(commandB)).deliveryState, "received");
     assert.deepStrictEqual(yield* holdStates(commandB), [["released", "material"]]);
@@ -134,7 +142,10 @@ it.effect("confirm advances a stale material command from the current revision",
       { intent_revision: 2, command_id: "command:b" },
     ]);
     assert.include(yield* eventTypes, "steer.confirmed");
-    assert.isTrue((yield* resolution.confirm({ commandId: commandB, actor: bob })).alreadyDone);
+    assert.isTrue(
+      (yield* resolution.confirm({ commandId: commandB, actor: bob, seenIntentRevision }))
+        .alreadyDone,
+    );
   }).pipe(Effect.provide(testLayer("immaterial"))),
 );
 
@@ -143,13 +154,19 @@ it.effect("only the author or the project owner may resolve a command", () =>
     yield* competingMaterial;
     const resolution = yield* SteeringResolution.SteeringResolution;
     const commandB = CommandId.make("command:b");
-    const refused = yield* Effect.flip(resolution.confirm({ commandId: commandB, actor: alice }));
+    const seenIntentRevision = FactoryIntentRevision.make(1);
+    const refused = yield* Effect.flip(
+      resolution.confirm({ commandId: commandB, actor: alice, seenIntentRevision }),
+    );
     assert.strictEqual(refused._tag, "SteeringResolutionRefused");
     assert.strictEqual(
       refused._tag === "SteeringResolutionRefused" && refused.reason,
       "not_permitted",
     );
-    assert.isFalse((yield* resolution.confirm({ commandId: commandB, actor: owner })).alreadyDone);
+    assert.isFalse(
+      (yield* resolution.confirm({ commandId: commandB, actor: owner, seenIntentRevision }))
+        .alreadyDone,
+    );
   }).pipe(Effect.provide(testLayer("immaterial"))),
 );
 
@@ -157,7 +174,13 @@ it.effect("confirm is refused unless the command waits for confirmation", () =>
   Effect.gen(function* () {
     yield* receiveAndClassify(makeSend());
     const resolution = yield* SteeringResolution.SteeringResolution;
-    const refused = yield* Effect.flip(resolution.confirm({ commandId: commandA, actor: alice }));
+    const refused = yield* Effect.flip(
+      resolution.confirm({
+        commandId: commandA,
+        actor: alice,
+        seenIntentRevision: FactoryIntentRevision.make(0),
+      }),
+    );
     assert.strictEqual(
       refused._tag === "SteeringResolutionRefused" && refused.reason,
       "wrong_state",
@@ -190,10 +213,9 @@ it.effect("clarify settles an ambiguous hold with the actor's classification", (
     yield* receiveAndClassify(makeSend());
     assert.deepStrictEqual(yield* holdStates(), [["held", "ambiguous"]]);
     const resolution = yield* SteeringResolution.SteeringResolution;
-    const classification = yield* SteeringClassification.SteeringClassification;
 
     yield* resolution.clarify({ commandId: commandA, actor: alice, classification: "material" });
-    yield* classification.classify(commandA);
+    yield* settle;
     assert.deepStrictEqual(yield* holdStates(), [["released", "material"]]);
     assert.deepStrictEqual(yield* revisionRows, [{ intent_revision: 1, command_id: "command:a" }]);
     assert.isTrue(
@@ -239,4 +261,91 @@ it.effect("drill deadlines come from the layer", () =>
       testLayer("ambiguous", { author: Duration.seconds(2), owner: Duration.seconds(4) }),
     ),
   ),
+);
+
+it.effect("confirm is refused when the intent moved after the actor saw it", () =>
+  Effect.gen(function* () {
+    yield* competingMaterial;
+    yield* receiveAndClassify(
+      makeSend({
+        commandId: CommandId.make("command:c"),
+        kind: "scope_change",
+        expectedIntentRevision: FactoryIntentRevision.make(1),
+      }),
+    );
+    const resolution = yield* SteeringResolution.SteeringResolution;
+    const commandB = CommandId.make("command:b");
+    const refused = yield* Effect.flip(
+      resolution.confirm({
+        commandId: commandB,
+        actor: bob,
+        seenIntentRevision: FactoryIntentRevision.make(1),
+      }),
+    );
+    assert.strictEqual(
+      refused._tag === "SteeringResolutionRefused" && refused.reason,
+      "revision_moved",
+    );
+    assert.strictEqual((yield* receipt(commandB)).deliveryState, "needs_confirmation");
+  }).pipe(Effect.provide(testLayer("immaterial"))),
+);
+
+it.effect("a late first sweep escalates to the author, then the owner", () =>
+  Effect.gen(function* () {
+    yield* receiveAndClassify(makeSend());
+    const resolution = yield* SteeringResolution.SteeringResolution;
+    yield* TestClock.adjust("31 minutes");
+    assert.strictEqual(yield* resolution.escalateDue, 1);
+    const levels = Effect.map(FakeSteeringCoordinator.events, (events) =>
+      events.flatMap((event) => (event.type === "hold.escalated" ? [event.level] : [])),
+    );
+    assert.deepStrictEqual(yield* levels, ["author", "owner"]);
+    assert.strictEqual(yield* resolution.escalateDue, 0);
+  }).pipe(Effect.provide(testLayer("ambiguous"))),
+);
+
+it.effect("withdrawing an earlier pending Send lets a queued material Send apply", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<SteeringClassifierVerdict>();
+    yield* Effect.gen(function* () {
+      const receipts = yield* SteeringReceipts.SteeringReceipts;
+      const resolution = yield* SteeringResolution.SteeringResolution;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      const commandB = CommandId.make("command:b");
+      yield* receipts.receive(makeSend({ content: "first" }));
+      yield* receipts.receive(makeSend({ commandId: commandB, author: bob, kind: "scope_change" }));
+      yield* classification.start(commandA);
+      assert.isTrue((yield* classification.classify(commandB)).queuedBehindEarlier);
+
+      yield* resolution.withdraw({ commandId: commandA, actor: alice });
+      yield* settle;
+      assert.deepStrictEqual(yield* holdStates(commandB), [["released", "material"]]);
+      assert.deepStrictEqual(yield* revisionRows, [
+        { intent_revision: 1, command_id: "command:b" },
+      ]);
+    }).pipe(
+      Effect.provide(
+        SteeringResolution.layerWith(SteeringResolution.DEFAULT_ESCALATION_DEADLINES).pipe(
+          Layer.provideMerge(Layer.mergeAll(SteeringClassification.layer, SteeringReceipts.layer)),
+          Layer.provideMerge(
+            Layer.succeed(
+              SteeringClassifierModel.SteeringClassifierModel,
+              SteeringClassifierModel.SteeringClassifierModel.of({
+                classify: () => Deferred.await(gate),
+                version: { model: "test-model", promptTemplate: "classifier@1" },
+              }),
+            ),
+          ),
+          Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+          Layer.provideMerge(
+            FakeSteeringCoordinator.layer({
+              step: { _tag: "Active", currentAttemptId: attempt1 },
+              owner,
+            }),
+          ),
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        ),
+      ),
+    );
+  }),
 );

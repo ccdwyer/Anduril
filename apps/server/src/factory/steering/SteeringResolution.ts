@@ -2,6 +2,7 @@ import {
   CommandId,
   FactoryAttemptId,
   FactoryRequestId,
+  type FactoryIntentRevision,
   FactoryStepId,
   SteeringHoldId,
   type SteeringAuthorId,
@@ -34,7 +35,8 @@ export class SteeringResolutionRefused extends Schema.TaggedError<SteeringResolu
   "SteeringResolutionRefused",
   {
     commandId: CommandId,
-    reason: Schema.Literals(["not_found", "not_permitted", "wrong_state"]),
+    /** `revision_moved`: the intent changed after the actor saw it; they must look again. */
+    reason: Schema.Literals(["not_found", "not_permitted", "wrong_state", "revision_moved"]),
   },
 ) {
   override get message(): string {
@@ -74,8 +76,10 @@ export interface ResolveResult {
 export class SteeringResolution extends Context.Service<
   SteeringResolution,
   {
-    /** Confirms a `needs_confirmation` Send against the current revision. */
-    readonly confirm: (input: Resolution) => Effect.Effect<ResolveResult, ResolveError>;
+    /** Confirms a `needs_confirmation` Send against the revision the actor was shown. */
+    readonly confirm: (
+      input: Resolution & { readonly seenIntentRevision: FactoryIntentRevision },
+    ) => Effect.Effect<ResolveResult, ResolveError>;
     readonly withdraw: (input: Resolution) => Effect.Effect<ResolveResult, ResolveError>;
     /** Settles an ambiguous hold with the actor's own classification. */
     readonly clarify: (
@@ -156,6 +160,10 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
             const current = yield* coordinator.currentIntentRevision(
               FactoryRequestId.make(command.request_id),
             );
+            // A confirmation covers only the change the actor was shown; it stays pending otherwise.
+            if (current !== input.seenIntentRevision) {
+              return yield* refuse(input.commandId, "revision_moved");
+            }
             const now = DateTime.formatIso(yield* DateTime.now);
             // The author has now seen the revision: the Send is judged afresh against it, and a
             // material verdict advances from it as a new change.
@@ -209,11 +217,11 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
   const withdraw: SteeringResolution["Service"]["withdraw"] = Effect.fn(
     "SteeringResolution.withdraw",
   )(function* (input) {
-    return yield* sql
+    const result = yield* sql
       .withTransaction(
         Effect.gen(function* () {
           const command = yield* permitted(input);
-          if (command.delivery_state === "withdrawn") return { alreadyDone: true };
+          if (command.delivery_state === "withdrawn") return { alreadyDone: true, later: [] };
           if (["applied", "verified", "undeliverable"].includes(command.delivery_state)) {
             return yield* refuse(input.commandId, "wrong_state");
           }
@@ -245,10 +253,29 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
             ...eventBase(command, command.step_id),
             payload: { type: "steer.withdrawn", commandId: input.commandId },
           });
-          return { alreadyDone: false };
+          // A withdrawn earlier receipt no longer orders later material verdicts: let them apply.
+          const later = yield* sql<{ readonly command_id: string }>`
+            SELECT c.command_id FROM factory_steering_commands c
+            WHERE c.request_id = ${command.request_id}
+              AND c.receipt_order > (
+                SELECT receipt_order FROM factory_steering_commands
+                WHERE command_id = ${input.commandId}
+              )
+              AND EXISTS (
+                SELECT 1 FROM factory_steering_holds h
+                WHERE h.command_id = c.command_id AND h.state = 'held'
+                  AND h.classification = 'pending'
+              )
+            ORDER BY c.receipt_order
+          `;
+          return { alreadyDone: false, later: later.map((row) => row.command_id) };
         }),
       )
       .pipe(Effect.catchTags({ SqlError: storeError("withdraw") }));
+    yield* Effect.forEach(result.later, (id) => classification.start(CommandId.make(id)), {
+      discard: true,
+    });
+    return { alreadyDone: result.alreadyDone };
   });
 
   const clarify: SteeringResolution["Service"]["clarify"] = Effect.fn("SteeringResolution.clarify")(
@@ -318,9 +345,11 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
           readonly request_id: string;
           readonly step_id: string;
           readonly target_attempt_id: string | null;
+          readonly escalation_level: string | null;
           readonly level: "author" | "owner";
         }>`
             SELECT h.hold_id, h.command_id, h.request_id, h.step_id, c.target_attempt_id,
+                   h.escalation_level,
                    CASE WHEN h.created_at <= ${ownerCutoff} THEN 'owner' ELSE 'author' END AS level
             FROM factory_steering_holds h
             JOIN factory_steering_commands c ON c.command_id = h.command_id
@@ -336,20 +365,27 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
                 UPDATE factory_steering_holds SET escalation_level = ${hold.level}
                 WHERE hold_id = ${hold.hold_id}
               `;
-            yield* appendEvent({
-              requestId: FactoryRequestId.make(hold.request_id),
-              stepId: FactoryStepId.make(hold.step_id),
-              attemptId:
-                hold.target_attempt_id === null
-                  ? null
-                  : FactoryAttemptId.make(hold.target_attempt_id),
-              payload: {
-                type: "hold.escalated",
-                holdId: SteeringHoldId.make(hold.hold_id),
-                commandId: CommandId.make(hold.command_id),
-                level: hold.level,
-              },
-            });
+            // A late sweep still tells the author before the owner.
+            const levels: ReadonlyArray<"author" | "owner"> =
+              hold.escalation_level === null && hold.level === "owner"
+                ? ["author", "owner"]
+                : [hold.level];
+            yield* Effect.forEach(levels, (level) =>
+              appendEvent({
+                requestId: FactoryRequestId.make(hold.request_id),
+                stepId: FactoryStepId.make(hold.step_id),
+                attemptId:
+                  hold.target_attempt_id === null
+                    ? null
+                    : FactoryAttemptId.make(hold.target_attempt_id),
+                payload: {
+                  type: "hold.escalated",
+                  holdId: SteeringHoldId.make(hold.hold_id),
+                  commandId: CommandId.make(hold.command_id),
+                  level,
+                },
+              }),
+            );
           }),
         );
         return due.length;
