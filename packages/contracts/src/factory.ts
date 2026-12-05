@@ -288,6 +288,11 @@ export const FactoryActivityProjection = Schema.Struct({
 });
 export type FactoryActivityProjection = typeof FactoryActivityProjection.Type;
 
+/** B1 live progress RPC methods. */
+export const FACTORY_WS_METHODS = {
+  subscribeActivity: "factory.subscribeActivity",
+} as const;
+
 export const FactorySubscribeActivityInput = Schema.Struct({
   requestId: FactoryRequestId,
   /** The client's cursor. Omitted, or older than the replay window, gets a snapshot first. */

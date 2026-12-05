@@ -439,6 +439,8 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 );
 
 export const layer = Layer.mergeAll(
+  // B1 live progress: the same layer reference as the ingestor and monitor, so one coordinator.
+  FactoryCoordinator.layer,
   layerCommandOutputHubProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
