@@ -104,11 +104,18 @@ const Migration0002 = Effect.gen(function* () {
   `;
 });
 
+const Migration0003 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-3: the provider session behind a thread's runner emitter, for liveness check-ins.
+  yield* sql`ALTER TABLE factory_threads ADD COLUMN provider_session_id TEXT`;
+});
+
 const migrations = {
   "1_FactoryCoordinator": Migration0001,
   "2_FactoryIngestor": Migration0002,
+  "3_FactoryMonitor": Migration0003,
 };
-const LATEST_FACTORY_MIGRATION_ID = 2;
+const LATEST_FACTORY_MIGRATION_ID = 3;
 
 const run = Migrator.make({});
 

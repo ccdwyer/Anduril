@@ -235,12 +235,14 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         const place = yield* placement(op.threadId);
         const emitterId = sessionEmitter(op.sessionId, op.threadId);
         yield* sql`
-          INSERT INTO factory_threads (thread_id, request_id, step_id, parent_step_id, label, emitter_id)
-          VALUES (
+          INSERT INTO factory_threads (
+            thread_id, request_id, step_id, parent_step_id, label, emitter_id, provider_session_id
+          ) VALUES (
             ${op.threadId}, ${place.requestId}, ${place.stepId}, ${place.parentStepId},
-            ${place.label}, ${emitterId}
+            ${place.label}, ${emitterId}, ${op.sessionId}
           )
-          ON CONFLICT (thread_id) DO UPDATE SET emitter_id = excluded.emitter_id
+          ON CONFLICT (thread_id) DO UPDATE SET
+            emitter_id = excluded.emitter_id, provider_session_id = excluded.provider_session_id
         `;
         const target = yield* activeTarget(place);
         if (target !== undefined) yield* handshake(place, emitterId, target.attemptId);
