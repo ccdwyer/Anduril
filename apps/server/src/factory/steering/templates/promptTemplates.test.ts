@@ -27,7 +27,15 @@ const testLayer = SteeringTemplateUses.layer.pipe(
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
 );
 
+const released = (ref: string) => {
+  const template = PROMPT_TEMPLATES.find((candidate) => templateRef(candidate) === ref);
+  if (template === undefined) throw new Error(`No released template ${ref}.`);
+  return template;
+};
+
 it("pins the body of every released template version", () => {
+  const refs = PROMPT_TEMPLATES.map(templateRef);
+  assert.strictEqual(new Set(refs).size, refs.length);
   const actual = Object.fromEntries(
     PROMPT_TEMPLATES.map((template) => [templateRef(template), contentHash(template)]),
   );
@@ -48,7 +56,7 @@ it("refuses to render with a missing or unexpected variable", () =>
     );
     assert.deepStrictEqual([...error.missing], ["task"]);
     assert.deepStrictEqual([...error.unexpected], ["extra"]);
-    assert.strictEqual(error.template, "builder@1");
+    assert.strictEqual(error.template, templateRef(builder));
   }).pipe(Effect.runPromise));
 
 it("keeps `$` sequences in values literal", () =>
@@ -65,7 +73,8 @@ it("keeps `$` sequences in values literal", () =>
 it("renders the bad-precedent fixture with the precedent rules in the builder prompt", () =>
   Effect.gen(function* () {
     assert.include(BAD_PRECEDENT_FILES["src/billing/split.js"] ?? "", "Math.round(totalCents");
-    const prompt = yield* renderTemplate(latestTemplate("builder"), {
+    // The version the exploratory builder run declined the precedent with.
+    const prompt = yield* renderTemplate(released("builder@1"), {
       requestId: "request:fixture",
       stepId: "step:build",
       intentRevision: "3",
@@ -86,8 +95,12 @@ it.effect("records the template versions a run used, idempotently", () =>
     yield* uses.record({ runId: "run:1", template: classifier });
     yield* uses.record({ runId: "run:1", template: builder });
     assert.deepStrictEqual(yield* uses.usedBy("run:1"), [
-      { templateId: "builder", version: 1, contentHash: contentHash(builder) },
-      { templateId: "steering-classifier", version: 1, contentHash: contentHash(classifier) },
+      { templateId: "builder", version: builder.version, contentHash: contentHash(builder) },
+      {
+        templateId: "steering-classifier",
+        version: classifier.version,
+        contentHash: contentHash(classifier),
+      },
     ]);
     assert.deepStrictEqual(yield* uses.usedBy("run:2"), []);
   }).pipe(Effect.provide(testLayer)),
@@ -99,11 +112,14 @@ it.effect("refuses a second version of a template within one run", () =>
     const builder = latestTemplate("builder");
     yield* uses.record({ runId: "run:1", template: builder });
     const error = yield* Effect.flip(
-      uses.record({ runId: "run:1", template: { ...builder, version: 2, body: "changed" } }),
+      uses.record({
+        runId: "run:1",
+        template: { ...builder, version: builder.version + 1, body: "changed" },
+      }),
     );
     assert.strictEqual(error._tag, "SteeringTemplateUseConflict");
     assert.deepStrictEqual(yield* uses.usedBy("run:1"), [
-      { templateId: "builder", version: 1, contentHash: contentHash(builder) },
+      { templateId: "builder", version: builder.version, contentHash: contentHash(builder) },
     ]);
   }).pipe(Effect.provide(testLayer)),
 );
