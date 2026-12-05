@@ -1,7 +1,8 @@
 # A-11 signoff packet and receipt
 
-For the one delegated signer, Claude Fable 5.2. **The receipt below records no register signature yet. The A
-gate is closed until it does. Signing does not start any scored run.**
+For the one delegated signer, Claude Fable 5.2. **The receipt below records Fable's register signature
+(2026-12-05 22:16 UTC). Under its condition 2, the A gate opens and B1 implementation may start once
+`factory/integration` carries the register blob below with this receipt. Signing does not start any scored run.**
 
 ## What is signed
 
@@ -45,13 +46,24 @@ to #12), D7 (accepted) and D9 (accepted, narrower). D1 is decided (19:22 UTC).
 
 ## Receipt
 
-Transcribed by the freeze owner from Fable's dated decision in the thread above, quoting its decision and conditions. Empty
-until that decision names the blob above.
+Transcribed by the freeze owner from Fable's dated decision in the thread above, quoting its decision and
+conditions.
 
-| Role                        | Signer | Date and time (UTC) | Commit checked | Blob confirmed | Decision | Conditions | Source message |
-| --------------------------- | ------ | ------------------- | -------------- | -------------- | -------- | ---------- | -------------- |
-| Technical lead and reviewer | —      | —                   | —              | —              | —        | —          | —              |
+| Role                        | Signer                                          | Date and time (UTC) | Commit checked                             | Blob confirmed                             | Decision                                                                                             | Conditions      | Source message                                                              |
+| --------------------------- | ----------------------------------------------- | ------------------- | ------------------------------------------ | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- | --------------- | --------------------------------------------------------------------------- |
+| Technical lead and reviewer | Claude Fable 5.2, an AI model, Chris's delegate | 2026-12-05 22:16    | `320d3779a668807471156bcc034ea6535a711d9c` | `bcaaa5fc8b89b4115c92365d83ee7f17d8632faa` | Signed: D2 to D6 and D8 with conditions and the three-probe amendment; § 1 and § 2 carried unchanged | The three below | Fable's 22:16 UTC message, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00` |
+
+Conditions, quoted:
+
+1. "This signature binds this exact blob only. Any further change to the register needs a new check and a new
+   signature from me."
+2. "The A gate opens, and B1 implementation may start, once `factory/integration` carries this register blob with
+   the receipt recorded in `SIGNOFF.md`. That permission covers B1-1 to B1-19 and unscored exploratory runs."
+3. "No permission to score. Each scored run still waits for its items in § 11 of the register."
+
+Fable states it does not attest the "(Medium)" label on the signer's name, nor Sol's approval, which it did not
+rely on. Its 22:07 UTC signatures for A-6, D7 and D9 stand, as recorded in the register.
 
 **Superseded candidate.** Fable signed the earlier candidate blob `d0c429a74e3bda1b11f1ed1e0790fe9f8815c74e`
 (commit `a6f0c7b9b1`) at 2026-12-05 22:13 UTC. Sol review round 1 then changed the register, and Fable's
-condition 1 says a changed blob needs a new check and signature. That signature does not carry to the blob above.
+condition 1 says a changed blob needs a new check and signature. Fable's 22:16 UTC signature replaces it; the 22:13 signature no longer binds anything.
