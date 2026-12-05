@@ -40,6 +40,7 @@ const testLayer = (
   interrupt: SteeringTurnControl.SteeringTurnControl["Service"]["interrupt"],
   step: StepTargetView = { _tag: "Active", currentAttemptId: attempt1 },
   turnEpoch: number | null = 7,
+  state: FakeSteeringCoordinator.FakeCoordinatorState = { step, pm, owner, turnEpoch },
 ) =>
   Layer.mergeAll(SteeringStops.layer, SteeringReceipts.layer).pipe(
     Layer.provideMerge(
@@ -49,7 +50,7 @@ const testLayer = (
       ),
     ),
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
-    Layer.provideMerge(FakeSteeringCoordinator.layer({ step, pm, owner, turnEpoch })),
+    Layer.provideMerge(FakeSteeringCoordinator.layer(state)),
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   );
 
@@ -161,20 +162,32 @@ it.effect("reusing a Stop command id for a different step is refused", () =>
 it.effect("a retry interrupts only the turn that was open at receipt", () => {
   const epochs: Array<number> = [];
   let attempts = 0;
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    pm,
+    owner,
+    turnEpoch: 7,
+  };
   return Effect.gen(function* () {
     const stops = yield* SteeringStops.SteeringStops;
     yield* stops.stop(stopCommand());
+    // Turn 7 ended and turn 8 began before the resend.
+    state.turnEpoch = 8;
     yield* stops.stop(stopCommand());
     assert.deepStrictEqual(epochs, [7, 7]);
   }).pipe(
     Effect.provide(
-      testLayer(({ turnEpoch }) =>
-        Effect.suspend(() => {
-          epochs.push(turnEpoch);
-          return ++attempts === 1
-            ? Effect.fail(new SteeringTurnControl.SteeringTurnControlError({}))
-            : Effect.void;
-        }),
+      testLayer(
+        ({ turnEpoch }) =>
+          Effect.suspend(() => {
+            epochs.push(turnEpoch);
+            return ++attempts === 1
+              ? Effect.fail(new SteeringTurnControl.SteeringTurnControlError({}))
+              : Effect.void;
+          }),
+        undefined,
+        undefined,
+        state,
       ),
     ),
   );
