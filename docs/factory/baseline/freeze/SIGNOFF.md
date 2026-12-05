@@ -7,7 +7,7 @@ gate is closed until it does. Signing does not start any scored run.**
 
 | Item                | Value                                                                                                                                             |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Register            | [README.md](README.md), git blob `d0c429a74e3bda1b11f1ed1e0790fe9f8815c74e`                                                                       |
+| Register            | [README.md](README.md), git blob `d8efafb3769ef1dcc5cf3e416d18ef34fe9b92be`                                                                       |
 | Evidence read       | `factory/integration` at `a16938eb22`: runtime `a1dafda066` and `b96137d768`, replay `594c745aa2`, A evidence `bd7ea7493f`, transfer `1198bbe29f` |
 | Engineering rulings | Claude Fable 5.2, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`: S3 (19:22 UTC), A-11 (19:42 UTC), A exit (22:07 UTC)                          |
 | Plan                | `software-factory-engineering-plan.md`, revision 2, sha256 `3593441330daa3ed…2b42e`                                                               |
