@@ -50,8 +50,33 @@ const migration0001 = Effect.gen(function* () {
   `;
 });
 
+const migration0002 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Per-request source sequence for the `coordinator:steering:<requestId>` emitter.
+  yield* sql`
+    CREATE TABLE factory_steering_emitters (
+      request_id TEXT PRIMARY KEY NOT NULL,
+      last_source_seq INTEGER NOT NULL
+    ) WITHOUT ROWID
+  `;
+  // Which command moved the revision, and what it affects; the counter is the coordinator's.
+  yield* sql`
+    CREATE TABLE factory_steering_revisions (
+      request_id TEXT NOT NULL,
+      intent_revision INTEGER NOT NULL,
+      command_id TEXT NOT NULL UNIQUE REFERENCES factory_steering_commands(command_id),
+      affected_step_ids_json TEXT NOT NULL,
+      constraints_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (request_id, intent_revision)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN classified_at TEXT`;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
+  "2_SteeringClassification": migration0002,
 });
 
 const run = Migrator.make({});

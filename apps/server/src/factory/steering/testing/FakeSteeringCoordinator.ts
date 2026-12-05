@@ -1,0 +1,84 @@
+import {
+  FactoryIntentRevision,
+  SteeringEventPayload,
+  type FactoryRequestId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import type { StepTargetView } from "../conflictRules.ts";
+import * as SteeringCoordinatorPort from "../SteeringCoordinatorPort.ts";
+
+/** Mutable step views the test drives; revisions and events live in SQL so they roll back. */
+export interface FakeCoordinatorState {
+  step: StepTargetView;
+}
+
+const encodePayload = Schema.encodeSync(Schema.fromJsonString(SteeringEventPayload));
+const decodePayload = Schema.decodeSync(Schema.fromJsonString(SteeringEventPayload));
+
+export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
+  Layer.effect(
+    SteeringCoordinatorPort.SteeringCoordinatorPort,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS fake_requests (
+          request_id TEXT PRIMARY KEY NOT NULL, revision INTEGER NOT NULL
+        )
+      `;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS fake_events (
+          request_id TEXT NOT NULL, source_seq INTEGER NOT NULL, payload_json TEXT NOT NULL,
+          UNIQUE (request_id, source_seq)
+        )
+      `;
+      const fail = (operation: string) => (cause: unknown) =>
+        new SteeringCoordinatorPort.SteeringCoordinatorError({ operation, cause });
+      const revisionOf = (requestId: FactoryRequestId) =>
+        Effect.gen(function* () {
+          yield* sql`
+            INSERT INTO fake_requests (request_id, revision) VALUES (${requestId}, ${initialRevision})
+            ON CONFLICT (request_id) DO NOTHING
+          `;
+          const [row] = yield* sql<{ readonly revision: number }>`
+            SELECT revision FROM fake_requests WHERE request_id = ${requestId}
+          `;
+          return FactoryIntentRevision.make(row?.revision ?? 0);
+        });
+      return SteeringCoordinatorPort.SteeringCoordinatorPort.of({
+        currentIntentRevision: (requestId) =>
+          revisionOf(requestId).pipe(Effect.mapError(fail("currentIntentRevision"))),
+        stepTarget: () => Effect.sync(() => state.step),
+        advanceIntentRevision: ({ requestId, expected, commandId }) =>
+          Effect.gen(function* () {
+            const current = yield* revisionOf(requestId).pipe(
+              Effect.mapError(fail("advanceIntentRevision")),
+            );
+            if (current !== expected) {
+              return yield* new SteeringCoordinatorPort.SteeringStaleRevision({ commandId });
+            }
+            yield* sql`
+              UPDATE fake_requests SET revision = revision + 1 WHERE request_id = ${requestId}
+            `.pipe(Effect.mapError(fail("advanceIntentRevision")));
+            return FactoryIntentRevision.make(current + 1);
+          }),
+        appendSteeringEvent: ({ requestId, sourceSeq, payload }) =>
+          sql`
+            INSERT INTO fake_events (request_id, source_seq, payload_json)
+            VALUES (${requestId}, ${sourceSeq}, ${encodePayload(payload)})
+          `.pipe(Effect.asVoid, Effect.mapError(fail("appendSteeringEvent"))),
+      });
+    }),
+  );
+
+/** Event payloads in append order, for assertions. */
+export const events = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly payload_json: string }>`
+    SELECT payload_json FROM fake_events ORDER BY rowid
+  `;
+  return rows.map((row) => decodePayload(row.payload_json));
+});

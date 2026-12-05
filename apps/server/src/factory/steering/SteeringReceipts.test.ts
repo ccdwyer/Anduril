@@ -18,9 +18,9 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { StepTargetView } from "./conflictRules.ts";
-import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
+import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
 
 const requestId = FactoryRequestId.make("request:1");
 const stepId = FactoryStepId.make("step:build");
@@ -43,19 +43,10 @@ interface CoordinatorState {
   step: StepTargetView;
 }
 
-const coordinatorLayer = (state: CoordinatorState) =>
-  Layer.succeed(
-    SteeringCoordinatorPort.SteeringCoordinatorPort,
-    SteeringCoordinatorPort.SteeringCoordinatorPort.of({
-      currentIntentRevision: () => Effect.sync(() => FactoryIntentRevision.make(state.revision)),
-      stepTarget: () => Effect.sync(() => state.step),
-    }),
-  );
-
 const steeringLayer = (filename: string, state: CoordinatorState) =>
   SteeringReceipts.layer.pipe(
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
-    Layer.provideMerge(coordinatorLayer(state)),
+    Layer.provideMerge(FakeSteeringCoordinator.layer(state, state.revision)),
     Layer.provideMerge(NodeSqliteClient.layer({ filename })),
   );
 
@@ -63,6 +54,10 @@ const active = (currentAttemptId = attempt1): CoordinatorState => ({
   revision: 0,
   step: { _tag: "Active", currentAttemptId },
 });
+
+const eventTypes = Effect.map(FakeSteeringCoordinator.events, (events) =>
+  events.map((event) => event.type),
+);
 
 const countRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -87,10 +82,13 @@ it.effect("commits the receipt with a pending hold, and a resend is a no-op", ()
       [["held", "pending"]],
     );
 
+    assert.deepStrictEqual(yield* eventTypes, ["steer.received"]);
+
     const again = yield* receipts.receive(makeSend());
     assert.isTrue(again.duplicate);
     assert.deepStrictEqual(again.receipt, first.receipt);
     assert.deepStrictEqual(yield* countRows, { commands: 1, holds: 1 });
+    assert.deepStrictEqual(yield* eventTypes, ["steer.received"]);
 
     const reused = yield* Effect.flip(receipts.receive(makeSend({ content: "Something else." })));
     assert.strictEqual(reused._tag, "SteeringCommandIdReused");
@@ -124,6 +122,7 @@ it.effect("holds a stale expectation for confirmation instead of delivering it",
     assert.strictEqual(receipt.deliveryState, "needs_confirmation");
     assert.strictEqual(receipt.currentIntentRevision, 2);
     assert.strictEqual(receipt.holds.length, 1);
+    assert.deepStrictEqual(yield* eventTypes, ["steer.needs_confirmation"]);
   }).pipe(Effect.provide(steeringLayer(":memory:", { ...active(), revision: 2 }))),
 );
 
@@ -134,6 +133,7 @@ it.effect("re-targets a replaced attempt of the same active step and says so", (
     assert.strictEqual(receipt.deliveryState, "received");
     assert.strictEqual(receipt.targetAttemptId, attempt2);
     assert.strictEqual(receipt.retargetedFromAttemptId, attempt1);
+    assert.deepStrictEqual(yield* eventTypes, ["steer.retargeted", "steer.received"]);
   }).pipe(Effect.provide(steeringLayer(":memory:", active(attempt2)))),
 );
 
@@ -145,6 +145,7 @@ it.effect("never sends to another child when the step has ended", () =>
     assert.strictEqual(receipt.undeliverableReason, "step_ended");
     assert.isNull(receipt.targetAttemptId);
     assert.deepStrictEqual(receipt.holds, []);
+    assert.deepStrictEqual(yield* eventTypes, ["steer.undeliverable"]);
   }).pipe(Effect.provide(steeringLayer(":memory:", { revision: 0, step: { _tag: "Ended" } }))),
 );
 
@@ -180,6 +181,7 @@ it.effect("rolls the receipt back when its hold cannot be written", () =>
     const error = yield* Effect.flip(receipts.receive(makeSend()));
     assert.strictEqual(error._tag, "SteeringReceiptStoreError");
     assert.deepStrictEqual(yield* countRows, { commands: 0, holds: 0 });
+    assert.deepStrictEqual(yield* eventTypes, []);
     assert.isTrue(Option.isNone(yield* receipts.get(CommandId.make("command:a"))));
   }).pipe(Effect.provide(steeringLayer(":memory:", active()))),
 );

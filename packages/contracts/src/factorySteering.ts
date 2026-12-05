@@ -95,3 +95,59 @@ export const SteeringReceipt = Schema.Struct({
   holds: Schema.Array(SteeringHold),
 });
 export type SteeringReceipt = typeof SteeringReceipt.Type;
+
+/** The typed result of the coordinator-side classification call (plan 3.5). */
+export const SteeringClassifierVerdict = Schema.Struct({
+  classification: Schema.Literals(["immaterial", "material", "ambiguous"]),
+  confidence: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  /** Steps whose proof and approvals a material change affects. */
+  affectedStepIds: Schema.Array(FactoryStepId),
+  /** Checkable constraints, such as "no Android files", for the Applied check. */
+  constraints: Schema.Array(Schema.String),
+});
+export type SteeringClassifierVerdict = typeof SteeringClassifierVerdict.Type;
+
+/**
+ * Payloads of the `steer` events steering appends to the coordinator envelope. Bounded: ids and
+ * states only, never the instruction text.
+ */
+export const SteeringEventPayload = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("steer.received"),
+    commandId: CommandId,
+    kind: SteeringSendKind,
+    deliveryState: SteeringDeliveryState,
+    targetAttemptId: FactoryAttemptId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steer.needs_confirmation"),
+    commandId: CommandId,
+    deliveryState: SteeringDeliveryState,
+    currentIntentRevision: FactoryIntentRevision,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steer.undeliverable"),
+    commandId: CommandId,
+    deliveryState: SteeringDeliveryState,
+    reason: SteeringUndeliverableReason,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steer.retargeted"),
+    commandId: CommandId,
+    fromAttemptId: FactoryAttemptId,
+    toAttemptId: FactoryAttemptId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("hold.released"),
+    holdId: SteeringHoldId,
+    commandId: CommandId,
+    classification: Schema.Literals(["immaterial", "material"]),
+    intentRevision: Schema.NullOr(FactoryIntentRevision),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("hold.ambiguous"),
+    holdId: SteeringHoldId,
+    commandId: CommandId,
+  }),
+]);
+export type SteeringEventPayload = typeof SteeringEventPayload.Type;

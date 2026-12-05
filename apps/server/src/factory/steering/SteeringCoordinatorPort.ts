@@ -1,35 +1,68 @@
-import type { FactoryIntentRevision, FactoryRequestId, FactoryStepId } from "@t3tools/contracts";
+import type {
+  CommandId,
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryStepId,
+  SteeringEventPayload,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { StepTargetView } from "./conflictRules.ts";
 
-export class SteeringCoordinatorReadError extends Schema.TaggedError<SteeringCoordinatorReadError>()(
-  "SteeringCoordinatorReadError",
+export class SteeringCoordinatorError extends Schema.TaggedError<SteeringCoordinatorError>()(
+  "SteeringCoordinatorError",
   {
     operation: Schema.String,
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
-    return `Failed to read coordinator state for steering (${this.operation}).`;
+    return `Coordinator call from steering failed (${this.operation}).`;
+  }
+}
+
+/** The compare-and-set lost: another material command advanced the revision first. */
+export class SteeringStaleRevision extends Schema.TaggedError<SteeringStaleRevision>()(
+  "SteeringStaleRevision",
+  { commandId: Schema.String },
+) {
+  override get message(): string {
+    return `Intent revision moved before command ${this.commandId} could advance it.`;
   }
 }
 
 /**
- * What steering reads from the coordinator (owned by the Live Progress module). Every read runs
- * on the caller's SQL client, so inside a receipt transaction it sees the same snapshot.
+ * What steering needs from the coordinator (owned by the Live Progress module). Every call runs
+ * on the caller's SQL client, so inside a steering transaction it joins that transaction.
  */
 export class SteeringCoordinatorPort extends Context.Service<
   SteeringCoordinatorPort,
   {
     readonly currentIntentRevision: (
       requestId: FactoryRequestId,
-    ) => Effect.Effect<FactoryIntentRevision, SteeringCoordinatorReadError>;
+    ) => Effect.Effect<FactoryIntentRevision, SteeringCoordinatorError>;
     readonly stepTarget: (input: {
       readonly requestId: FactoryRequestId;
       readonly stepId: FactoryStepId;
-    }) => Effect.Effect<StepTargetView, SteeringCoordinatorReadError>;
+    }) => Effect.Effect<StepTargetView, SteeringCoordinatorError>;
+    readonly advanceIntentRevision: (input: {
+      readonly requestId: FactoryRequestId;
+      readonly expected: FactoryIntentRevision;
+      readonly commandId: CommandId;
+    }) => Effect.Effect<FactoryIntentRevision, SteeringStaleRevision | SteeringCoordinatorError>;
+    /**
+     * A `steer` event from emitter `coordinator:steering:<requestId>`, epoch 1. `sourceSeq` is
+     * steering's per-request counter, assigned in the same transaction.
+     */
+    readonly appendSteeringEvent: (input: {
+      readonly requestId: FactoryRequestId;
+      readonly stepId: FactoryStepId | null;
+      readonly attemptId: FactoryAttemptId | null;
+      readonly sourceSeq: number;
+      readonly payload: SteeringEventPayload;
+    }) => Effect.Effect<void, SteeringCoordinatorError>;
   }
 >()("t3/factory/steering/SteeringCoordinatorPort") {}

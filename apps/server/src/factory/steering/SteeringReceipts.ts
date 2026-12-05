@@ -18,6 +18,7 @@ import type * as SqlError from "effect/sql/SqlError";
 
 import { decideReceiptRouting } from "./conflictRules.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
+import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 
 export class SteeringCommandIdReused extends Schema.TaggedError<SteeringCommandIdReused>()(
   "SteeringCommandIdReused",
@@ -70,7 +71,7 @@ export class SteeringReceipts extends Context.Service<
       | SteeringCommandIdReused
       | SteeringFutureRevision
       | SteeringReceiptStoreError
-      | SteeringCoordinatorPort.SteeringCoordinatorReadError
+      | SteeringCoordinatorPort.SteeringCoordinatorError
     >;
     readonly get: (
       commandId: CommandId,
@@ -111,6 +112,7 @@ interface HoldRow {
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
+  const appendEvent = yield* makeAppendSteeringEvent;
 
   const storeError = (operation: string, commandId: CommandId) => (cause: SqlError.SqlError) =>
     new SteeringReceiptStoreError({ operation, commandId, cause });
@@ -232,6 +234,51 @@ const make = Effect.gen(function* () {
                   ${send.requestId}, ${send.target.stepId}, 'held', 'pending', ${receivedAt}
                 )
               `;
+            }
+
+            const event = { requestId: send.requestId, stepId: send.target.stepId };
+            if (routing._tag === "Undeliverable") {
+              yield* appendEvent({
+                ...event,
+                attemptId: null,
+                payload: {
+                  type: "steer.undeliverable",
+                  commandId: send.commandId,
+                  deliveryState: "undeliverable",
+                  reason: routing.reason,
+                },
+              });
+            } else {
+              const attempt = { ...event, attemptId: routing.attemptId };
+              if (routing.retargetedFromAttemptId !== null) {
+                yield* appendEvent({
+                  ...attempt,
+                  payload: {
+                    type: "steer.retargeted",
+                    commandId: send.commandId,
+                    fromAttemptId: routing.retargetedFromAttemptId,
+                    toAttemptId: routing.attemptId,
+                  },
+                });
+              }
+              yield* appendEvent({
+                ...attempt,
+                payload:
+                  routing._tag === "Route"
+                    ? {
+                        type: "steer.received",
+                        commandId: send.commandId,
+                        kind: send.kind,
+                        deliveryState: "received",
+                        targetAttemptId: routing.attemptId,
+                      }
+                    : {
+                        type: "steer.needs_confirmation",
+                        commandId: send.commandId,
+                        deliveryState: "needs_confirmation",
+                        currentIntentRevision: routing.currentIntentRevision,
+                      },
+              });
             }
 
             const written = yield* readReceipt(send.commandId);
