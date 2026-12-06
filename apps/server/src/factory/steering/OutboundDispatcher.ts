@@ -65,9 +65,8 @@ export interface OutboundEffectRequest {
   readonly effectType: string;
   readonly requestId: FactoryRequestId;
   readonly stepId: FactoryStepId;
+  /** Must run `requestId`/`stepId`; its intent revision comes from the coordinator. */
   readonly attemptId: FactoryAttemptId;
-  /** The intent revision the work was built under. */
-  readonly intentRevision: FactoryIntentRevision;
   /** The lease, emitter and turn the request came from. */
   readonly fence: OutboundFence;
   readonly payload: string;
@@ -76,12 +75,16 @@ export interface OutboundEffectRequest {
 export type OutboundClaimOutcome =
   | { readonly _tag: "Claimed" }
   | { readonly _tag: "Duplicate"; readonly state: SteeringEffectState }
+  /** The key is already claimed for a different request, step, type or payload. */
+  | { readonly _tag: "KeyConflict" }
   | { readonly _tag: "Refused"; readonly reason: SteeringEffectRefusal };
 
 export type OutboundDispatchOutcome =
   | { readonly _tag: "Confirmed"; readonly remoteRef: string }
   | { readonly _tag: "Rejected" }
   | { readonly _tag: "Ambiguous" }
+  /** A hold or intent change arrived after the claim; settled as not sent. */
+  | { readonly _tag: "Refused"; readonly reason: SteeringEffectRefusal }
   /** Not a claimed effect that has never been sent. */
   | { readonly _tag: "NotDispatchable"; readonly state: SteeringEffectState | null };
 
@@ -106,6 +109,7 @@ export class OutboundDispatcher extends Context.Service<
     readonly claim: (
       request: OutboundEffectRequest,
     ) => Effect.Effect<OutboundClaimOutcome, DispatchError>;
+    /** Outside any transaction, so the send always follows a committed claim. */
     readonly dispatch: (
       effectKey: SteeringEffectKey,
     ) => Effect.Effect<OutboundDispatchOutcome, DispatchError>;
@@ -134,6 +138,7 @@ interface EffectRow {
   readonly payload_json: string;
   readonly state: SteeringEffectState;
   readonly claim: number;
+  readonly idempotent_retry: "pending" | "rejected" | null;
 }
 
 const fenceJson = Schema.fromJsonString(OutboundFence);
@@ -163,7 +168,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   const readEffect = (effectKey: string) =>
     sql<EffectRow>`
       SELECT effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
-             fence_json, payload_json, state, claim
+             fence_json, payload_json, state, claim, idempotent_retry
       FROM factory_steering_effects WHERE effect_key = ${effectKey}
     `.pipe(Effect.map(([row]) => row));
 
@@ -181,32 +186,71 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     payload: row.payload_json,
   });
 
-  // The four claim checks less the key, run inside the claiming transaction.
+  // The claim checks less the key. The attempt must run the named target; the intent revision
+  // is the stored one on a retry, else the attempt's. `fence: null` skips check 3 (send time).
   const refusalFor = Effect.fn("OutboundDispatcher.refusalFor")(function* (input: {
     readonly requestId: FactoryRequestId;
     readonly stepId: FactoryStepId;
     readonly attemptId: FactoryAttemptId;
-    readonly intentRevision: number;
-    readonly fence: OutboundFence;
+    readonly intentRevision: number | null;
+    readonly fence: OutboundFence | null;
   }) {
+    const binding = yield* coordinator.attemptBinding(input.attemptId);
+    if (
+      binding === null ||
+      binding.requestId !== input.requestId ||
+      binding.stepId !== input.stepId
+    ) {
+      return { refusal: "attempt_mismatch", intentRevision: 0 } as const;
+    }
+    const intentRevision = input.intentRevision ?? binding.intentRevision;
     const held = yield* sql`
       SELECT 1 AS held FROM factory_steering_holds
       WHERE request_id = ${input.requestId} AND step_id = ${input.stepId} AND state = 'held'
       LIMIT 1
     `;
-    if (held.length > 0) return "hold_active" as const;
+    if (held.length > 0) return { refusal: "hold_active", intentRevision } as const;
     const intentCurrent = yield* revisionsLeaveSteps({
       requestId: input.requestId,
-      from: input.intentRevision,
+      from: intentRevision,
       stepIds: [input.stepId],
     });
-    if (!intentCurrent) return "stale_intent" as const;
-    const fenceCurrent = yield* coordinator.fenceCurrent({
-      attemptId: input.attemptId,
-      ...input.fence,
+    if (!intentCurrent) return { refusal: "stale_intent", intentRevision } as const;
+    if (input.fence !== null) {
+      const fenceCurrent = yield* coordinator.fenceCurrent({
+        attemptId: input.attemptId,
+        ...input.fence,
+      });
+      if (!fenceCurrent) return { refusal: "stale_fence", intentRevision } as const;
+    }
+    return { refusal: null, intentRevision } as const;
+  });
+
+  const duplicateOf = (row: EffectRow, request: OutboundEffectRequest) =>
+    row.request_id === request.requestId &&
+    row.step_id === request.stepId &&
+    row.effect_type === request.effectType &&
+    row.payload_json === request.payload
+      ? ({ _tag: "Duplicate", state: row.state } as const)
+      : ({ _tag: "KeyConflict" } as const);
+
+  // A send whose result is unknown; a retry on idempotency alone keeps its marker.
+  const markAmbiguous = Effect.fn("OutboundDispatcher.markAmbiguous")(function* (
+    row: EffectRow,
+    idempotentRetry: EffectRow["idempotent_retry"],
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const changed = yield* sql`
+      UPDATE factory_steering_effects
+      SET state = 'ambiguous', finished_at = ${now}, idempotent_retry = ${idempotentRetry}
+      WHERE effect_key = ${row.effect_key} AND state = 'claimed' AND claim = ${row.claim}
+      RETURNING effect_key
+    `;
+    if (changed.length === 0) return;
+    yield* appendEvent({
+      ...eventFor(row),
+      payload: { type: "effect.ambiguous", effectKey: SteeringEffectKey.make(row.effect_key) },
     });
-    if (!fenceCurrent) return "stale_fence" as const;
-    return null;
   });
 
   const blockedEvent = (
@@ -218,7 +262,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   const settleEvent = (
     row: EffectRow,
     outcome: "sent" | "not_sent",
-    settledBy: "readback" | "remote_rejected" | "person",
+    settledBy: "readback" | "remote_rejected" | "person" | "send_check",
   ) =>
     appendEvent({
       ...eventFor(row),
@@ -235,7 +279,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     row: EffectRow,
     from: SteeringEffectState,
     outcome: "sent" | "not_sent",
-    settledBy: "readback" | "remote_rejected" | "person",
+    settledBy: "readback" | "remote_rejected" | "person" | "send_check",
     remoteRef: string | null,
   ) {
     const now = DateTime.formatIso(yield* DateTime.now);
@@ -257,10 +301,12 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
         sql.withTransaction(
           Effect.gen(function* () {
             const existing = yield* readEffect(request.effectKey);
-            if (existing !== undefined)
-              return { _tag: "Duplicate", state: existing.state } as const;
+            if (existing !== undefined) return duplicateOf(existing, request);
             const row = { request_id: request.requestId, step_id: request.stepId };
-            const refusal = yield* refusalFor(request);
+            const { refusal, intentRevision } = yield* refusalFor({
+              ...request,
+              intentRevision: null,
+            });
             if (refusal !== null) {
               yield* blockedEvent(row, request.effectKey, refusal);
               return { _tag: "Refused", reason: refusal } as const;
@@ -272,7 +318,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
                 fence_json, payload_json, state, claim, claimed_at
               ) VALUES (
                 ${request.effectKey}, ${request.effectType}, ${request.requestId},
-                ${request.stepId}, ${request.attemptId}, ${request.intentRevision},
+                ${request.stepId}, ${request.attemptId}, ${intentRevision},
                 ${encodeFenceJson(request.fence)}, ${request.payload}, 'claimed', 1, ${now}
               )
               ON CONFLICT (effect_key) DO NOTHING
@@ -280,7 +326,9 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
             `;
             if (inserted.length === 0) {
               const raced = yield* readEffect(request.effectKey);
-              return { _tag: "Duplicate", state: raced?.state ?? "claimed" } as const;
+              return raced === undefined
+                ? ({ _tag: "Duplicate", state: "claimed" } as const)
+                : duplicateOf(raced, request);
             }
             yield* appendEvent({
               ...eventFor(row),
@@ -288,7 +336,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
                 type: "effect.claimed",
                 effectKey: request.effectKey,
                 effectType: request.effectType,
-                intentRevision: request.intentRevision,
+                intentRevision: FactoryIntentRevision.make(intentRevision),
                 claim: 1,
               },
             });
@@ -310,18 +358,29 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
             UPDATE factory_steering_effects SET send_started_at = ${now}
             WHERE effect_key = ${effectKey} AND state = 'claimed' AND send_started_at IS NULL
             RETURNING effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
-                      fence_json, payload_json, state, claim
+                      fence_json, payload_json, state, claim, idempotent_retry
           `;
-          if (row !== undefined) return row;
-          const current = yield* readEffect(effectKey);
-          return current?.state ?? null;
+          if (row === undefined) {
+            const current = yield* readEffect(effectKey);
+            return { _tag: "NotDispatchable", state: current?.state ?? null } as const;
+          }
+          // A hold or intent change since the claim stops a send that has not begun.
+          const { refusal } = yield* refusalFor({
+            requestId: FactoryRequestId.make(row.request_id),
+            stepId: FactoryStepId.make(row.step_id),
+            attemptId: FactoryAttemptId.make(row.attempt_id),
+            intentRevision: row.intent_revision,
+            fence: null,
+          });
+          if (refusal === null) return { _tag: "Send", row } as const;
+          yield* settle(row, "claimed", "not_sent", "send_check", null);
+          yield* blockedEvent(row, effectKey, refusal);
+          return { _tag: "Refused", reason: refusal } as const;
         }),
       ),
     );
-    if (started === null || typeof started === "string") {
-      return { _tag: "NotDispatchable", state: started } as const;
-    }
-    const row = started;
+    if (started._tag !== "Send") return started;
+    const row = started.row;
 
     const result = yield* sender.send(effectOf(row)).pipe(
       Effect.timeoutOption(Duration.millis(options.sendTimeoutMs)),
@@ -329,6 +388,10 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
       Effect.catchTags({
         OutboundSendError: () => Effect.succeed({ _tag: "Unanswered" } as const),
       }),
+      // Interrupted or crashed once the send began: ambiguous now, not left claimed.
+      Effect.onError(() =>
+        store(sql.withTransaction(markAmbiguous(row, row.idempotent_retry))).pipe(Effect.ignore),
+      ),
     );
 
     return yield* store(
@@ -352,22 +415,16 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
               return { _tag: "Confirmed", remoteRef: result.remoteRef } as const;
             }
             case "Rejected":
+              // Refusing a resend says nothing about the earlier send it repeats.
+              if (row.idempotent_retry !== null) {
+                yield* markAmbiguous(row, "rejected");
+                return { _tag: "Ambiguous" } as const;
+              }
               yield* settle(row, "claimed", "not_sent", "remote_rejected", null);
               return { _tag: "Rejected" } as const;
-            case "Unanswered": {
-              const changed = yield* sql`
-                UPDATE factory_steering_effects SET state = 'ambiguous', finished_at = ${now}
-                WHERE effect_key = ${effectKey} AND state = 'claimed' AND claim = ${row.claim}
-                RETURNING effect_key
-              `;
-              if (changed.length > 0) {
-                yield* appendEvent({
-                  ...eventFor(row),
-                  payload: { type: "effect.ambiguous", effectKey },
-                });
-              }
+            case "Unanswered":
+              yield* markAmbiguous(row, row.idempotent_retry);
               return { _tag: "Ambiguous" } as const;
-            }
           }
         }),
       ),
@@ -404,12 +461,13 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
       );
     });
 
-  // Nothing was sent: claim the same key again only if the checks still pass now.
-  const reclaim = (row: EffectRow, settleIfRefused: boolean) =>
+  // Claim the same key again only if the checks still pass now. A readback proved nothing was
+  // sent; idempotency alone did not, so that resend stays marked.
+  const reclaim = (row: EffectRow, via: "readback" | "idempotency") =>
     store(
       sql.withTransaction(
         Effect.gen(function* () {
-          const refusal = yield* refusalFor({
+          const { refusal } = yield* refusalFor({
             requestId: FactoryRequestId.make(row.request_id),
             stepId: FactoryStepId.make(row.step_id),
             attemptId: FactoryAttemptId.make(row.attempt_id),
@@ -418,7 +476,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
           });
           const effectKey = SteeringEffectKey.make(row.effect_key);
           if (refusal !== null) {
-            if (!settleIfRefused) return { _tag: "NeedsPerson", refusal } as const;
+            if (via === "idempotency") return { _tag: "NeedsPerson", refusal } as const;
             if (!(yield* settle(row, "ambiguous", "not_sent", "readback", null))) {
               return { _tag: "StillAmbiguous" } as const;
             }
@@ -427,7 +485,8 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
           }
           const changed = yield* sql`
             UPDATE factory_steering_effects
-            SET state = 'claimed', claim = claim + 1, send_started_at = NULL, finished_at = NULL
+            SET state = 'claimed', claim = claim + 1, send_started_at = NULL, finished_at = NULL,
+                idempotent_retry = ${via === "idempotency" ? "pending" : null}
             WHERE effect_key = ${row.effect_key} AND state = 'ambiguous' AND claim = ${row.claim}
             RETURNING effect_key
           `;
@@ -471,10 +530,12 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
             ? ({ _tag: "Reconciled", outcome: "sent" } as const)
             : ({ _tag: "StillAmbiguous" } as const);
         case "NotSent":
-          return yield* reclaim(row, true);
+          return yield* reclaim(row, "readback");
       }
     }
-    if (capabilities?.idempotent === true) return yield* reclaim(row, false);
+    if (capabilities?.idempotent === true && row.idempotent_retry !== "rejected") {
+      return yield* reclaim(row, "idempotency");
+    }
     return { _tag: "NeedsPerson", refusal: null } as const;
   });
 

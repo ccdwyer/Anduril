@@ -42,10 +42,9 @@ export class OutboundEffectSender extends Context.Service<
       { readonly _tag: "Confirmed"; readonly remoteRef: string } | { readonly _tag: "Rejected" },
       OutboundSendError
     >;
-    readonly readback: (
-      effect: OutboundEffect,
-    ) => Effect.Effect<
+    readonly readback: (effect: OutboundEffect) => Effect.Effect<
       | { readonly _tag: "Sent"; readonly remoteRef: string }
+      /** Only when the original send can no longer take effect; mere absence is Unknown. */
       | { readonly _tag: "NotSent" }
       | { readonly _tag: "Unknown" },
       OutboundSendError

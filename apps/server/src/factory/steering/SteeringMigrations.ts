@@ -183,7 +183,9 @@ const migration0007 = Effect.gen(function* () {
       finished_at TEXT,
       remote_ref TEXT,
       outcome TEXT,
-      settled_by TEXT
+      settled_by TEXT,
+      -- A resend on idempotency alone: 'pending', or 'rejected' once the remote refused it.
+      idempotent_retry TEXT
     ) WITHOUT ROWID
   `;
 });

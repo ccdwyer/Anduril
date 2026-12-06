@@ -218,11 +218,15 @@ export const SteeringEffectState = Schema.Literals([
 ]);
 export type SteeringEffectState = typeof SteeringEffectState.Type;
 
-/** Which of the claim's checks failed: hold, intent revision, or lease/emitter/turn fence. */
+/**
+ * Which check failed: hold, intent revision, lease/emitter/turn fence, or the attempt does not
+ * run the named request and step.
+ */
 export const SteeringEffectRefusal = Schema.Literals([
   "hold_active",
   "stale_intent",
   "stale_fence",
+  "attempt_mismatch",
 ]);
 export type SteeringEffectRefusal = typeof SteeringEffectRefusal.Type;
 
@@ -302,7 +306,8 @@ export const SteeringEventPayload = Schema.Union([
     type: Schema.Literal("effect.reconciled"),
     effectKey: SteeringEffectKey,
     outcome: Schema.Literals(["sent", "not_sent"]),
-    settledBy: Schema.Literals(["readback", "remote_rejected", "person"]),
+    /** `send_check`: a hold or intent change arrived after the claim, before any send. */
+    settledBy: Schema.Literals(["readback", "remote_rejected", "person", "send_check"]),
   }),
   Schema.Struct({
     type: Schema.Literal("effect.blocked"),

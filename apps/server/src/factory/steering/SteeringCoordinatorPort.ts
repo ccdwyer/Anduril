@@ -74,6 +74,18 @@ export class SteeringCoordinatorPort extends Context.Service<
       } | null,
       SteeringCoordinatorError
     >;
+    /**
+     * The request and step the attempt runs, and the intent revision its work is under: the
+     * revision it started at, advanced by steers it has applied. Null for an unknown attempt.
+     */
+    readonly attemptBinding: (attemptId: FactoryAttemptId) => Effect.Effect<
+      {
+        readonly requestId: FactoryRequestId;
+        readonly stepId: FactoryStepId;
+        readonly intentRevision: FactoryIntentRevision;
+      } | null,
+      SteeringCoordinatorError
+    >;
     /** Plan 3.6 check 3: the lease, emitter epoch and an open turn epoch are all current. */
     readonly fenceCurrent: (input: {
       readonly attemptId: FactoryAttemptId;

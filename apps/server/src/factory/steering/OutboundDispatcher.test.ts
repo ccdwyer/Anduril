@@ -39,7 +39,6 @@ const request = (
   requestId,
   stepId,
   attemptId: attempt1,
-  intentRevision: FactoryIntentRevision.make(0),
   fence: {
     leaseFence: FactoryLeaseFence.make(1),
     emitterId: FactoryEmitterId.make("runner:1"),
@@ -75,13 +74,16 @@ const fakeSender = (overrides: Partial<FakeSender> = {}): FakeSender => ({
   ...overrides,
 });
 
-const testLayer = (
-  sender: FakeSender,
-  state: FakeSteeringCoordinator.FakeCoordinatorState = {
-    step: { _tag: "Active", currentAttemptId: attempt1 },
-    pm,
-  },
-) =>
+const coordinatorState = (
+  overrides: Partial<FakeSteeringCoordinator.FakeCoordinatorState> = {},
+): FakeSteeringCoordinator.FakeCoordinatorState => ({
+  step: { _tag: "Active", currentAttemptId: attempt1 },
+  pm,
+  attempt: { requestId, stepId, intentRevision: FactoryIntentRevision.make(0) },
+  ...overrides,
+});
+
+const testLayer = (sender: FakeSender, state = coordinatorState()) =>
   Layer.mergeAll(
     OutboundDispatcher.layerWith({ sendTimeoutMs: OutboundDispatcher.DEFAULT_SEND_TIMEOUT_MS }),
     SteeringReceipts.layer,
@@ -281,15 +283,63 @@ it.effect("refuses a claim whose lease, emitter or turn is no longer current", (
       _tag: "Refused",
       reason: "stale_fence",
     });
+  }).pipe(Effect.provide(testLayer(sender, coordinatorState({ fenceCurrent: false }))));
+});
+
+it.effect("refuses a claim from an attempt that runs a different step", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    assert.deepStrictEqual(yield* dispatcher.claim(request()), {
+      _tag: "Refused",
+      reason: "attempt_mismatch",
+    });
+    assert.isUndefined(yield* effectState);
   }).pipe(
     Effect.provide(
-      testLayer(sender, {
-        step: { _tag: "Active", currentAttemptId: attempt1 },
-        pm,
-        fenceCurrent: false,
-      }),
+      testLayer(
+        sender,
+        coordinatorState({
+          attempt: {
+            requestId,
+            stepId: FactoryStepId.make("step:other"),
+            intentRevision: FactoryIntentRevision.make(0),
+          },
+        }),
+      ),
     ),
   );
+});
+
+it.effect("refuses a key already claimed for a different effect", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    assert.deepStrictEqual(yield* dispatcher.claim(request({ payload: '{"ref":"main"}' })), {
+      _tag: "KeyConflict",
+    });
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("does not send a claimed effect when a hold arrives before the send starts", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    yield* holdTheStep;
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), {
+      _tag: "Refused",
+      reason: "hold_active",
+    });
+    assert.strictEqual(sender.sent, 0);
+    assert.deepStrictEqual(yield* effectState, {
+      state: "reconciled",
+      claim: 1,
+      outcome: "not_sent",
+      settled_by: "send_check",
+    });
+  }).pipe(Effect.provide(testLayer(sender)));
 });
 
 it.effect("stops visibly on an ambiguous send and never retries it blindly", () => {
@@ -471,15 +521,52 @@ it.effect("resends an idempotent effect only while the checks pass", () =>
   }),
 );
 
-it.effect("marks a send that a crash interrupted as ambiguous at startup", () => {
-  const sender = fakeSender({ sends: ["hang", { _tag: "Confirmed", remoteRef: "abc123" }] });
+it.effect("marks a send as ambiguous when its dispatch is interrupted mid-send", () => {
+  const sender = fakeSender({ sends: ["hang"] });
   return Effect.gen(function* () {
     const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
     yield* dispatcher.claim(request());
-    yield* dispatcher.claim(request({ effectKey: SteeringEffectKey.make("push:never-sent") }));
     const fiber = yield* dispatcher.dispatch(effectKey).pipe(Effect.forkChild);
     yield* Effect.yieldNow;
     yield* Fiber.interrupt(fiber);
+    assert.strictEqual(sender.sent, 1);
+    assert.strictEqual((yield* effectState)?.state, "ambiguous");
+    assert.deepStrictEqual(yield* effectTypes, ["effect.claimed", "effect.ambiguous"]);
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("keeps an effect ambiguous when the remote rejects its idempotent resend", () => {
+  const sender = fakeSender({
+    sends: ["error", { _tag: "Rejected" }],
+    capabilities: { idempotent: true, readback: false },
+  });
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    yield* dispatcher.dispatch(effectKey);
+    assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), { _tag: "Reclaimed" });
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), { _tag: "Ambiguous" });
+    assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), {
+      _tag: "NeedsPerson",
+      refusal: null,
+    });
+    assert.strictEqual(sender.sent, 2);
+    assert.strictEqual((yield* effectState)?.state, "ambiguous");
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("marks a send that a crash interrupted as ambiguous at startup", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    const sql = yield* SqlClient.SqlClient;
+    yield* dispatcher.claim(request());
+    yield* dispatcher.claim(request({ effectKey: SteeringEffectKey.make("push:never-sent") }));
+    // The process died after the send-start marker committed.
+    yield* sql`
+      UPDATE factory_steering_effects SET send_started_at = '1970-01-01T00:00:00.000Z'
+      WHERE effect_key = ${effectKey}
+    `;
     assert.strictEqual(yield* dispatcher.markInterruptedAmbiguous(), 1);
     assert.strictEqual((yield* effectState)?.state, "ambiguous");
     assert.deepStrictEqual(yield* dispatcher.dispatch(SteeringEffectKey.make("push:never-sent")), {
