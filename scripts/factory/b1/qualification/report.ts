@@ -587,6 +587,23 @@ function displayLines(analyses: ReadonlyArray<TrialAnalysis>): ReadonlyArray<str
   ];
 }
 
+/** One harness's probe counts for `key`, summed over its trials, as "cause count, …". */
+function causes(
+  analyses: ReadonlyArray<TrialAnalysis>,
+  key: "unknownByCause" | "cpuUnknownByCause",
+): string {
+  const totals: Record<string, number> = {};
+  for (const analysis of analyses) {
+    for (const [cause, count] of Object.entries(analysis.probes[key])) {
+      totals[cause] = (totals[cause] ?? 0) + count;
+    }
+  }
+  const entries = Object.entries(totals);
+  return entries.length === 0
+    ? "none"
+    : entries.map(([cause, count]) => `${cause} ${count}`).join(", ");
+}
+
 /** A Markdown summary per harness: R4 and R5 counts over valid trials, then one row per trial. */
 export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
   const lines = ["# B1-20 qualification report (unscored)", ""];
@@ -596,13 +613,6 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
     const r5 = counted(mine.filter((analysis) => analysis.suite === "R5"));
     const invalid = mine.filter((analysis) => analysis.invalid.length > 0);
     const settings = new Set(mine.map((analysis) => analysis.harnessSettings));
-    const unknown = countBy(
-      mine.flatMap((analysis) =>
-        Object.entries(analysis.probes.unknownByCause).flatMap(([cause, count]) =>
-          Array.from({ length: count }, () => cause),
-        ),
-      ),
-    );
     const reruns = mine.filter((analysis) => analysis.rerunNeeded).length;
     lines.push(
       `## ${harness}`,
@@ -625,13 +635,9 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
       }.`,
       ...displayLines(mine),
       `- R1: largest check-in interval ${seconds(Math.max(0, ...mine.map((analysis) => analysis.checkIns.maxIntervalMs ?? 0)))}; R2: ${mine.reduce((sum, analysis) => sum + analysis.contactLost.length, 0)} Contact lost spans.`,
-      `- Unknown probes by cause: ${
-        Object.keys(unknown).length === 0
-          ? "none"
-          : Object.entries(unknown)
-              .map(([cause, count]) => `${cause} ${count}`)
-              .join(", ")
-      }.`,
+      `- Unknown probes by cause: ${causes(mine, "unknownByCause")}.`,
+      // § 11: a probe can reach a verdict from output growth while its CPU reading is unknown.
+      `- Probes with CPU unknown, by cause: ${causes(mine, "cpuUnknownByCause")}.`,
       "",
       "| Trial | Status | Model | Node | Settings | Registration gap | Deadline to flag | False stalls | Probes after deadline | Longest silence |",
       "| ----- | ------ | ----- | ---- | -------- | ---------------- | ---------------- | ------------ | --------------------- | --------------- |",
