@@ -22671,6 +22671,19 @@
   "19add2c04e8809aa": "Suas correções",
   "84442e4f5cce55d9": ["Na fila para ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Para ", ["label"], ": ", ["content"]],
+  "28d20595976d4097": "O que mudou desde que você escreveu isto:",
+  "a8d5f650c4492265": "o proprietário do ambiente",
+  "d0aa95ecf7811f0c": ["(", ["author"], ", ", ["time"], ")"],
+  "ccba30d71e939125": [
+    [
+      "omittedCount",
+      "plural",
+      {
+        "one": ["e mais ", ["omittedCount"], " alteração sem registro"],
+        "other": ["e mais ", ["omittedCount"], " alterações sem registro"]
+      }
+    ]
+  ],
   "2c0df42e0b40009b": "A publicação fica retida enquanto a factory verifica se isso muda o plano",
   "7ddbaccad28a71a4": "Publicação retida: não está claro se isso muda o plano. O proprietário do projeto foi consultado",
   "12c40e7487dc6330": "Publicação retida: não está claro se isso muda o plano. Diga à factory qual é o caso",

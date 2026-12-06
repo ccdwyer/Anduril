@@ -22766,6 +22766,19 @@
   "19add2c04e8809aa": "Vos corrections",
   "84442e4f5cce55d9": ["En file pour ", ["label"], " : ", ["content"]],
   "b22b5b3a48c7447d": ["À ", ["label"], " : ", ["content"]],
+  "28d20595976d4097": "Ce qui a changé depuis que vous avez écrit ceci :",
+  "a8d5f650c4492265": "le propriétaire de l’environnement",
+  "d0aa95ecf7811f0c": ["(", ["author"], ", ", ["time"], ")"],
+  "ccba30d71e939125": [
+    [
+      "omittedCount",
+      "plural",
+      {
+        "one": ["et ", ["omittedCount"], " autre modification non enregistrée"],
+        "other": ["et ", ["omittedCount"], " autres modifications non enregistrées"]
+      }
+    ]
+  ],
   "2c0df42e0b40009b": "La publication est suspendue pendant que la factory vérifie si cela change le plan",
   "7ddbaccad28a71a4": "Publication suspendue : on ne sait pas si cela change le plan. Le propriétaire du projet a été sollicité",
   "12c40e7487dc6330": "Publication suspendue : on ne sait pas si cela change le plan. Indiquez à la factory ce qu’il en est",

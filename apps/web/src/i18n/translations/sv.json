@@ -22509,6 +22509,19 @@
   "19add2c04e8809aa": "Dina korrigeringar",
   "84442e4f5cce55d9": ["Köad till ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Till ", ["label"], ": ", ["content"]],
+  "28d20595976d4097": "Vad som har ändrats sedan du skrev detta:",
+  "a8d5f650c4492265": "miljöns ägare",
+  "d0aa95ecf7811f0c": ["(", ["author"], ", ", ["time"], ")"],
+  "ccba30d71e939125": [
+    [
+      "omittedCount",
+      "plural",
+      {
+        "one": ["och ", ["omittedCount"], " ändring till utan registrering"],
+        "other": ["och ", ["omittedCount"], " ändringar till utan registrering"]
+      }
+    ]
+  ],
   "2c0df42e0b40009b": "Publiceringen hålls tillbaka medan factoryn kontrollerar om detta ändrar planen",
   "7ddbaccad28a71a4": "Publiceringen hålls tillbaka: oklart om detta ändrar planen. Projektägaren har tillfrågats",
   "12c40e7487dc6330": "Publiceringen hålls tillbaka: oklart om detta ändrar planen. Berätta för factoryn vilket det är",

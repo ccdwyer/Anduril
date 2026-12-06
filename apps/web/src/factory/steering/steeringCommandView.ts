@@ -3,6 +3,7 @@ import type {
   FactoryAttemptId,
   FactoryIntentRevision,
   SteeringBlockedReason,
+  SteeringConfirmation,
   SteeringDeliveryLevel,
   SteeringNotAppliedCause,
   SteeringReceipt,
@@ -36,6 +37,8 @@ export interface SteeringCommandStatus {
 export interface SteeringCommandRecord {
   readonly receipt: SteeringReceipt;
   readonly status: SteeringCommandStatus;
+  /** S5: what changed since the Send was written; set only while it needs confirmation. */
+  readonly confirmation: SteeringConfirmation | null;
 }
 
 /** Why the server refused a Send outright. No receipt exists and nothing reached the agent. */
@@ -66,7 +69,9 @@ export type SteeringCommandHeadline =
   | {
       readonly kind: "needs_confirmation";
       readonly seenIntentRevision: FactoryIntentRevision;
+      /** The revision Confirm binds to: the one whose changes are shown. */
       readonly currentIntentRevision: FactoryIntentRevision | null;
+      readonly confirmation: SteeringConfirmation | null;
     }
   | { readonly kind: "delivered"; readonly level: SteeringDeliveryLevel | null }
   | {
@@ -152,7 +157,9 @@ const headlineFor = (entry: SteeringOutboxEntry): SteeringCommandHeadline => {
       return {
         kind: "needs_confirmation",
         seenIntentRevision: entry.send.expectedIntentRevision,
-        currentIntentRevision: receipt.currentIntentRevision,
+        currentIntentRevision:
+          record.confirmation?.currentRevision ?? receipt.currentIntentRevision,
+        confirmation: record.confirmation,
       };
     case "delivered":
       return { kind: "delivered", level: status.deliveryLevel };

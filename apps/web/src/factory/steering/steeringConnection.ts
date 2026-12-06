@@ -37,7 +37,12 @@ export const composerSnapshot = (state: SteeringComposerState): FactoryComposerS
     controlMode: state.controlMode,
     targets,
     rootNotRunning,
-    records: state.receipts.map(({ status, send, ...receipt }) => ({ receipt, status, send })),
+    records: state.receipts.map(({ status, send, confirmation, ...receipt }) => ({
+      receipt,
+      status,
+      send,
+      confirmation,
+    })),
   };
   snapshots.set(state, snapshot);
   return snapshot;
@@ -71,7 +76,10 @@ export const sendOutcome = (
   result: AtomCommandResult<SteeringReceipt, unknown>,
 ): SteeringSendOutcome => {
   if (result._tag === "Success") {
-    return { type: "received", record: { receipt: result.value, status: NO_STATUS } };
+    return {
+      type: "received",
+      record: { receipt: result.value, status: NO_STATUS, confirmation: null },
+    };
   }
   const error = typedFailure(result);
   switch (tagOf(error)) {

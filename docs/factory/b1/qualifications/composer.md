@@ -55,14 +55,19 @@ One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
 - A Send refused as `not_permitted` keeps its stored copy, so a session that may not steer never deletes a PM's Send
   from the browser. It goes again the next time the app loads in that browser.
 
+## S5: what changed before Confirm
+
+- **S5 (scoring prerequisite, done here).** A Send that needs confirmation lists the changes between the revision
+  it was written against and the current one (`confirmation` on the composer receipt, Steering `2f92442c97`). Each
+  change shows its text, its author and the time. The environment's own session reads as "the environment owner";
+  any other author id is shown as it is. Changes the factory has no record of show as "and N other changes with no
+  record".
+- Confirm binds to `confirmation.currentRevision`, the revision whose changes are shown. If that moves before the
+  click, the server refuses with `revision_moved` and the composer says so.
+
 ## Not done
 
-**S5 is a scoring prerequisite.** The needs-confirmation view does not yet show what changed between the revision
-the Send was written against and the current one. Confirm is already bound to the revision shown. Steering has built
-the change description (`confirmation` on the composer receipt); the composer displays it once that reaches
-integration (Q1).
-
-Also open, not scoring prerequisites unless a later ruling says so:
+Open, not scoring prerequisites unless a later ruling says so:
 
 - Escalation has no command yet. Claude targets cannot take an in-flight correction.
 - Sends kept for retry live in one browser's storage. Another browser or device does not retry them.

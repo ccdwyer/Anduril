@@ -10,6 +10,7 @@ import {
   FactoryStepId,
   SteeringAuthorId,
   type SteeringComposerState,
+  type SteeringConfirmation,
   type SteeringReceipt,
   type SteeringSend,
   ThreadId,
@@ -57,6 +58,20 @@ const receipt: SteeringReceipt = {
   holds: [],
 };
 
+const confirmation: SteeringConfirmation = {
+  seenRevision: FactoryIntentRevision.make(0),
+  currentRevision: FactoryIntentRevision.make(1),
+  changes: [
+    {
+      revision: FactoryIntentRevision.make(1),
+      summary: "Ship Android first.",
+      author: SteeringAuthorId.make("environment-owner"),
+      atMs: 10,
+    },
+  ],
+  omittedCount: 0,
+};
+
 const failure = <A>(error: unknown): AsyncResult.Failure<A, unknown> =>
   AsyncResult.failure(Cause.fail(error));
 
@@ -91,12 +106,15 @@ describe("composer state from the server", () => {
           unavailable: null,
         },
       ],
-      receipts: [{ ...receipt, status: sendOutcomeStatus(), send: send() }],
+      receipts: [{ ...receipt, status: sendOutcomeStatus(), send: send(), confirmation }],
     };
     const snapshot = composerSnapshot(state);
     expect(snapshot.rootNotRunning).toBe(true);
     expect(snapshot.targets.map((target) => target.label)).toEqual(["iOS builder"]);
-    expect(snapshot.records).toEqual([{ receipt, status: sendOutcomeStatus(), send: send() }]);
+    // S5: the confirmation travels on the record, beside the receipt rather than inside it.
+    expect(snapshot.records).toEqual([
+      { receipt, status: sendOutcomeStatus(), send: send(), confirmation },
+    ]);
     // The same answer gives the same records, so folding them never loops.
     expect(composerSnapshot(state).records).toBe(snapshot.records);
   });
@@ -254,7 +272,7 @@ describe("Sends with no receipt (S4)", () => {
     });
     const transport = vi.fn(async () => ({
       type: "received" as const,
-      record: { receipt, status: sendOutcomeStatus() },
+      record: { receipt, status: sendOutcomeStatus(), confirmation: null },
     }));
     resendUnsentSteering(transport);
     expect(transport).toHaveBeenCalledWith(environmentId, send(), expect.any(AbortSignal));

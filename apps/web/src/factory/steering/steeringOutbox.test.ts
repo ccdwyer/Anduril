@@ -78,6 +78,7 @@ const record = (
 ): SteeringCommandRecord => ({
   receipt: receipt(receiptOverrides),
   status: { ...noStatus, ...status },
+  confirmation: null,
 });
 
 const queued = (): SteeringOutbox =>
@@ -220,8 +221,32 @@ describe("presentSteeringCommand", () => {
       kind: "needs_confirmation",
       seenIntentRevision: FactoryIntentRevision.make(2),
       currentIntentRevision: FactoryIntentRevision.make(3),
+      confirmation: null,
     });
     expect(view.actions).toEqual(["confirm", "withdraw"]);
+  });
+
+  // S5: Confirm binds to the revision whose changes are shown, not to the receipt's older one.
+  it("binds Confirm to the revision of the changes shown", () => {
+    const confirmation = {
+      seenRevision: FactoryIntentRevision.make(2),
+      currentRevision: FactoryIntentRevision.make(5),
+      changes: [],
+      omittedCount: 3,
+    };
+    const view = presentOnly(
+      settleSteeringSend(queued(), commandId, {
+        type: "received",
+        record: {
+          ...record({
+            deliveryState: "needs_confirmation",
+            currentIntentRevision: FactoryIntentRevision.make(3),
+          }),
+          confirmation,
+        },
+      }),
+    );
+    expect(view.headline).toMatchObject({ currentIntentRevision: 5, confirmation });
   });
 
   it("keeps an ambiguous hold visible and asks the author to clarify", () => {

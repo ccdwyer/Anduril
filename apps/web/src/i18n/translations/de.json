@@ -22725,6 +22725,19 @@
   "19add2c04e8809aa": "Deine Korrekturen",
   "84442e4f5cce55d9": ["Eingereiht für ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["An ", ["label"], ": ", ["content"]],
+  "28d20595976d4097": "Was sich geändert hat, seit du das geschrieben hast:",
+  "a8d5f650c4492265": "der Umgebungsinhaber",
+  "d0aa95ecf7811f0c": ["(", ["author"], ", ", ["time"], ")"],
+  "ccba30d71e939125": [
+    [
+      "omittedCount",
+      "plural",
+      {
+        "one": ["und ", ["omittedCount"], " weitere Änderung ohne Eintrag"],
+        "other": ["und ", ["omittedCount"], " weitere Änderungen ohne Eintrag"]
+      }
+    ]
+  ],
   "2c0df42e0b40009b": "Die Veröffentlichung ist angehalten, während die Factory prüft, ob dies den Plan ändert",
   "7ddbaccad28a71a4": "Veröffentlichung angehalten: Unklar, ob dies den Plan ändert. Der Projektinhaber wurde gefragt",
   "12c40e7487dc6330": "Veröffentlichung angehalten: Unklar, ob dies den Plan ändert. Teile der Factory mit, was zutrifft",

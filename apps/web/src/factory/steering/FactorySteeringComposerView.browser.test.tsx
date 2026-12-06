@@ -7,6 +7,7 @@ import {
   SteeringAuthorId,
   SteeringHoldId,
   ThreadId,
+  type SteeringConfirmation,
   type SteeringReceipt,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -83,6 +84,7 @@ const entry = (
   receipt: Partial<SteeringReceipt> | null,
   status: Partial<NonNullable<SteeringOutboxEntry["record"]>["status"]> = {},
   transport: SteeringOutboxEntry["transport"] = receipt === null ? "unsent" : "received",
+  confirmation: SteeringConfirmation | null = null,
 ): SteeringOutboxEntry => ({
   send: {
     commandId,
@@ -133,6 +135,7 @@ const entry = (
             escalation: null,
             ...status,
           },
+          confirmation,
         },
 });
 
@@ -310,6 +313,53 @@ describe("FactorySteeringComposerView", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(onConfirm).toHaveBeenCalledWith(commandId, FactoryIntentRevision.make(3));
+  });
+
+  // S5 (Fable Q1): the author sees what changed before confirming, and Confirm binds to the
+  // revision whose changes are shown.
+  it("shows what changed since the Send was written and confirms against that revision", async () => {
+    const onConfirm = vi.fn();
+    const change = (revision: number, summary: string, author: string, atMs: number) => ({
+      revision: FactoryIntentRevision.make(revision),
+      summary,
+      author: SteeringAuthorId.make(author),
+      atMs,
+    });
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          onConfirm,
+          formatServerTime: (ms) => `t${ms}`,
+          entries: [
+            entry(
+              {
+                deliveryState: "needs_confirmation",
+                currentIntentRevision: FactoryIntentRevision.make(3),
+              },
+              {},
+              "received",
+              {
+                seenRevision: FactoryIntentRevision.make(2),
+                currentRevision: FactoryIntentRevision.make(5),
+                changes: [
+                  change(3, "Ship Android first.", "environment-owner", 10),
+                  change(5, "Drop the tablet layout.", "pm:bob", 20),
+                ],
+                omittedCount: 1,
+              },
+            ),
+          ],
+        })}
+      />,
+    );
+    const changes = screen.getByTestId("factory-confirmation-changes");
+    await expect.element(changes).toBeVisible();
+    const text = changes.element().textContent;
+    expect(text).toContain("Ship Android first. (the environment owner, t10)");
+    expect(text).toContain("Drop the tablet layout. (pm:bob, t20)");
+    expect(text).toContain("and 1 other change with no record");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(onConfirm).toHaveBeenCalledWith(commandId, FactoryIntentRevision.make(5));
   });
 
   it("asks the author to clarify an ambiguous hold", async () => {

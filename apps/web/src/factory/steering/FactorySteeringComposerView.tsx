@@ -3,6 +3,7 @@ import type {
   FactoryControlMode,
   FactoryIntentRevision,
   FactoryStepId,
+  SteeringConfirmation,
   SteeringNotAppliedCause,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
@@ -249,6 +250,12 @@ function CommandList(
             <p className="font-medium" data-testid="factory-command-status">
               {headlineText(view.headline, props.formatServerTime, gt)}
             </p>
+            {view.headline.kind === "needs_confirmation" && view.headline.confirmation !== null ? (
+              <ConfirmationChanges
+                confirmation={view.headline.confirmation}
+                formatServerTime={props.formatServerTime}
+              />
+            ) : null}
             <HoldText hold={view.hold} />
             {view.continued ? (
               <p className="text-muted-foreground">
@@ -354,6 +361,51 @@ function notAppliedText(cause: SteeringNotAppliedCause, gt: Translate): string {
     case "contradicted":
       return gt`Not applied: the agent's next action contradicts it`;
   }
+}
+
+/** The server's author id for the environment's own session; any other id is shown as it is. */
+const ENVIRONMENT_OWNER = "environment-owner";
+
+/**
+ * S5 (Fable Q1): the changes between the revision the Send was written against and the one
+ * Confirm binds to, so the author decides with them in view.
+ */
+function ConfirmationChanges(props: {
+  readonly confirmation: SteeringConfirmation;
+  readonly formatServerTime: (serverMs: number) => string;
+}) {
+  const gt = useGT();
+  const { changes, omittedCount } = props.confirmation;
+  return (
+    <div className="mt-1 text-muted-foreground" data-testid="factory-confirmation-changes">
+      <p>{gt`What changed since you wrote this:`}</p>
+      {/* Sol C1/C2: never capped, so it scrolls within the composer, and long paths wrap. */}
+      <ul className="max-h-[30vh] list-disc overflow-y-auto ps-4 wrap-anywhere">
+        {changes.map((change) => {
+          const author =
+            change.author === ENVIRONMENT_OWNER ? gt`the environment owner` : change.author;
+          const time = props.formatServerTime(change.atMs);
+          return (
+            <li key={change.revision}>
+              <span className="text-foreground">{change.summary}</span>{" "}
+              {gt`(${{ author }}, ${{ time }})`}
+            </li>
+          );
+        })}
+      </ul>
+      {omittedCount > 0 ? (
+        <p>
+          {gt`${plural(
+            { omittedCount },
+            {
+              one: part`and ${{ omittedCount }} other change with no record`,
+              other: part`and ${{ omittedCount }} other changes with no record`,
+            },
+          )}`}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 function HoldText({ hold }: { readonly hold: SteeringHoldLine }) {

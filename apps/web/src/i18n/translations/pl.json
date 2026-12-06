@@ -24294,6 +24294,21 @@
   "19add2c04e8809aa": "Twoje korekty",
   "84442e4f5cce55d9": ["W kolejce dla ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Do ", ["label"], ": ", ["content"]],
+  "28d20595976d4097": "Co się zmieniło, odkąd to napisano:",
+  "a8d5f650c4492265": "właściciel środowiska",
+  "d0aa95ecf7811f0c": ["(", ["author"], ", ", ["time"], ")"],
+  "ccba30d71e939125": [
+    [
+      "omittedCount",
+      "plural",
+      {
+        "one": ["i ", ["omittedCount"], " inna zmiana bez zapisu"],
+        "few": ["i ", ["omittedCount"], " inne zmiany bez zapisu"],
+        "many": ["i ", ["omittedCount"], " innych zmian bez zapisu"],
+        "other": ["i ", ["omittedCount"], " innej zmiany bez zapisu"]
+      }
+    ]
+  ],
   "2c0df42e0b40009b": "Publikacja jest wstrzymana, dopóki factory sprawdza, czy to zmienia plan",
   "7ddbaccad28a71a4": "Publikacja wstrzymana: nie wiadomo, czy to zmienia plan. Zapytano właściciela projektu",
   "12c40e7487dc6330": "Publikacja wstrzymana: nie wiadomo, czy to zmienia plan. Powiedz factory, jak jest",
