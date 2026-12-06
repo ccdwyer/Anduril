@@ -166,10 +166,15 @@ async function runTrial(
       if (!ready) await sleep(500);
     }
     if (!ready) throw new Error(`${fixture.id}: the server never listened on ${port}`);
-    const added = await pilotAsync(
-      'pilot_t3 "$0" project add "$0/workload" --title "Qualification fixture"',
-      [home],
-    );
+    // The guard can race the server's own files here too, so `project add` gets three tries.
+    let added = { code: null as number | null };
+    for (let tries = 1; tries <= 3 && added.code !== 0; tries += 1) {
+      if (tries > 1) await sleep(1_000);
+      added = await pilotAsync(
+        'pilot_t3 "$0" project add "$0/workload" --title "Qualification fixture"',
+        [home],
+      );
+    }
     if (added.code !== 0) throw new Error(`${fixture.id}: project add exited ${added.code}`);
     // A pairing link made for this test inside the pilot home (Fable 16:59); never logged.
     const origin = `http://127.0.0.1:${port}`;
