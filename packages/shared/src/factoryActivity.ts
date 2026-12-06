@@ -132,7 +132,7 @@ const takenAt = (
 const stepKey = (stepId: string | null) => stepId ?? "";
 const turnKey = (event: FactoryEvent) => event.attemptId ?? event.emitterId;
 const streakPrefix = (stepId: string | null) => `${stepKey(stepId)}\u0000`;
-const streakKey = (stepId: string | null, label: string) => `${streakPrefix(stepId)}${label}`;
+const streakKey = (stepId: string | null, work: string) => `${streakPrefix(stepId)}${work}`;
 
 const withoutStepStreaks = (
   streaks: FactoryActivityProjection["failureStreaks"],
@@ -503,6 +503,7 @@ export function applyFactoryEvent(
     case "wait_opened": {
       const waitId = payloadString(event, "waitId");
       if (waitId === undefined) break;
+      const commandKey = payloadString(event, "commandKey");
       if (result.closedWaits.includes(waitId)) {
         result = { ...result, closedWaits: result.closedWaits.filter((id) => id !== waitId) };
         break;
@@ -515,6 +516,7 @@ export function applyFactoryEvent(
             waitClass: payload["waitClass"] as FactoryWaitClass,
             unblocker: String(payload["unblocker"] ?? ""),
             label: event.label,
+            ...(commandKey === undefined ? {} : { commandKey }),
             emitterId: event.emitterId,
             attemptId: event.attemptId,
             stepId: event.stepId,
@@ -530,15 +532,17 @@ export function applyFactoryEvent(
     case "wait_closed": {
       const waitId = payloadString(event, "waitId");
       if (waitId === undefined) break;
-      // The work is the wait's label: a retry of the same command shares it.
-      const work = result.openWaits[waitId]?.label ?? event.label;
+      // The work is the command (Fable 15:55): its key, or the label for a wait without one.
+      const opened = result.openWaits[waitId];
+      const work = opened?.label ?? event.label;
+      const command = payloadString(event, "commandKey") ?? opened?.commandKey ?? work;
       result =
         waitId in result.openWaits
           ? { ...result, openWaits: withoutKey(result.openWaits, waitId) }
           : { ...result, closedWaits: [...result.closedWaits, waitId].slice(-64) };
-      // D5, per command label (Fable 15:38): the same signature in a row for this label. Any other
-      // outcome of this label ends its streak; other labels' outcomes leave it alone.
-      const key = streakKey(event.stepId, work);
+      // D5, per command (Fable 15:38, 15:55): the same signature in a row for this command. Any
+      // other outcome of it ends its streak; other commands' outcomes leave it alone.
+      const key = streakKey(event.stepId, command);
       const signature = payloadString(event, "failureSignature");
       const streak = result.failureStreaks[key];
       result = {
@@ -732,7 +736,8 @@ function activityStateAt(projection: FactoryActivityProjection, now: number): Fa
     const stuck = waits.find((wait) => {
       if (wait.deadlineMs === null || now - wait.openedAt < wait.deadlineMs) return false;
       // Repetition counts only for the same work whose deadline is breached (A-11 3.4).
-      const streak = projection.failureStreaks[streakKey(wait.stepId, wait.label)];
+      const streak =
+        projection.failureStreaks[streakKey(wait.stepId, wait.commandKey ?? wait.label)];
       return (
         (streak !== undefined && streak.count >= FACTORY_REPEATED_SIGNATURE_COUNT) ||
         (wait.probesAfterDeadline.length >= FACTORY_STUCK_PROBE_COUNT &&

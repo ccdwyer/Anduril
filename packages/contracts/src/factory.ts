@@ -102,6 +102,8 @@ export const FactoryWaitOpenedPayload = Schema.Struct({
   warnMs: PositiveInt,
   /** Null: the class has no preregistered deadline, so it can never read "Appears stuck". */
   deadlineMs: Schema.NullOr(PositiveInt),
+  /** A command's key: an HMAC of its trimmed text under the request's secret. Never shown. */
+  commandKey: Schema.optional(TrimmedNonEmptyString),
 });
 
 export const FactoryWaitClosedPayload = Schema.Struct({
@@ -110,6 +112,8 @@ export const FactoryWaitClosedPayload = Schema.Struct({
   outcome: Schema.Literals(["completed", "failed", "cancelled"]),
   /** A normalized failure signature; three equal ones in a row count as repeated (A-11 3.3). */
   failureSignature: Schema.optional(TrimmedNonEmptyString),
+  /** As on the opening: repeated failures are counted per command key (Fable 15:55). */
+  commandKey: Schema.optional(TrimmedNonEmptyString),
 });
 
 /** The epoch-opening handshake, a current-epoch check-in, or a probe of an open wait. */
@@ -286,6 +290,8 @@ export const FactoryActivityProjection = Schema.Struct({
       unblocker: Schema.String,
       /** What is being waited on, e.g. the command. */
       label: Schema.String,
+      /** The command's key, when the wait is a command. Never shown. */
+      commandKey: Schema.optional(Schema.String),
       emitterId: FactoryEmitterId,
       attemptId: Schema.NullOr(FactoryAttemptId),
       stepId: Schema.NullOr(FactoryStepId),
@@ -300,8 +306,9 @@ export const FactoryActivityProjection = Schema.Struct({
   ),
   closedWaits: Schema.Array(Schema.String),
   /**
-   * Per step id and command label, within the step's current attempt: consecutive equal failure
-   * signatures at that label's tail (Fable, 2026-12-06 15:38 UTC).
+   * Per step id and command, within the step's current attempt: consecutive equal failure
+   * signatures at that command's tail (Fable 15:38, keyed by command key per 15:55; a wait with no
+   * key falls back to its label). The value's label is the coarse one shown.
    */
   failureStreaks: Schema.Record(
     Schema.String,

@@ -222,3 +222,47 @@ ruled how it works:
 Built in the shared fold (`FACTORY_STEP_DEADLINE_MS`, the projection's `stepAttempts`) with Fable's six tests in
 `packages/shared/src/factoryActivity.test.ts`. It goes into the register amendment, which needs Fable's
 signature. It does not give permission to score.
+
+## Clock start, command keys and long-hang trials (Fable, 2026-12-06 15:55 UTC)
+
+Fable ruled from the manager's summary. Fable did not read `7abfabf8c6`, Sol's findings or the trial figures, and
+no second reviewer checked them. These rulings give no permission to score. The command-key rule and the
+harness-settings rule go into the register amendment, which needs Fable's signature on the new blob before B1
+scoring.
+
+**Sol's disputed S1 (when the step clock starts): option A.** The clock starts at the attempt's first event.
+`7abfabf8c6` is merged locally into `factory/integration` as `5ef65f0751`. Conditions:
+
+1. Scored measurements use the attempt's first event as the start, so the definition and the measurement agree.
+2. Every qualification report shows the gap between registration and first event for each trial. If a gap is
+   ever more than a few seconds, Sol's fix goes back to Fable.
+3. Sol's S3 (old step-keyed streaks after the upgrade) stays in the ledger as a deferred follow-up.
+
+**Repeated failures are counted per command, not per coarse label: option B.**
+
+- The streak is keyed on an HMAC of the trimmed command string, under a random secret made for each request.
+  The key is never displayed or exported. It must not appear in the panel, in captures, in fixtures or in any
+  report.
+- The displayed label stays coarse.
+- Commands match exactly after trimming, so the same script with different arguments is a different command.
+- The same key decides resets. A success of the same command resets its streak; a success of another command
+  does not. This replaces "label" in the 15:38 ruling. The signature rule is unchanged.
+- At least one of the five R4 repeated-failure loops per harness uses script names outside the allowlist that
+  share one coarse label, for example `npm run build:link` and `npm run verify`.
+
+**750 s hang trials: accepted, with three conditions on harness settings.**
+
+1. Every scored run records the harness settings next to the model.
+2. The hang suite (R4) and the quiet suite (R5) use the same harness settings.
+3. The B1 report says that the Claude trials ran with raised Bash timeouts (1,200,000 ms) and what Claude's
+   default would have done.
+
+The trial itself (unscored, 2026-12-06 15:38–15:52 UTC, a 750 s silent `npm run build:link` that then exits 0):
+
+| Harness | Settings                                                                                         | Result                                              | Appears stuck at                                                                       |
+| ------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Claude  | claude-haiku-5-5; `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` = 1,200,000 (`--settings`) | Ran in the foreground for 750 s and reported exit 0 | 633.0 s after the wait opened (first probe after the deadline saw npm's header output) |
+| Codex   | gpt-6-luna; no change                                                                            | No command timeout fired; reported exit 0           | 621.5 s after the wait opened                                                          |
+
+Registration to first event: 1 ms for Claude and 0 ms for Codex (the handshake goes out with the registration).
+Probes ran every 10 s from the deadline with no unknown result.
