@@ -11,6 +11,10 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
 import { hasPendingFactoryMigrations, runFactoryMigrations } from "../factory/FactoryMigrations.ts";
+import {
+  hasPendingFactorySteeringMigrations,
+  runFactorySteeringMigrations,
+} from "../factory/steering/SteeringMigrations.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -353,7 +357,7 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
   const row = rows[0];
   if ((row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0) return true;
   // Factory tables keep their own ledger; pending ones also need the ownership lock.
-  return yield* hasPendingFactoryMigrations();
+  return (yield* hasPendingFactoryMigrations()) || (yield* hasPendingFactorySteeringMigrations());
 });
 
 const run = Migrator.make({});
@@ -438,6 +442,9 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  if (toMigrationInclusive === undefined) yield* runFactoryMigrations();
+  if (toMigrationInclusive === undefined) {
+    yield* runFactoryMigrations();
+    if (yield* hasPendingFactorySteeringMigrations()) yield* runFactorySteeringMigrations();
+  }
   return executedMigrations;
 });

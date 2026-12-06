@@ -332,7 +332,24 @@ const loader = Migrator.fromRecord({
   "12_SteeringFreezeHolds": migration0012,
 });
 
+const LATEST_STEERING_MIGRATION_ID = 12;
+
 const run = Migrator.make({});
+
+/** Read-only, so a current database never takes the write lock (CLI startup runs it too). */
+export const hasPendingFactorySteeringMigrations = Effect.fn("hasPendingFactorySteeringMigrations")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const ledger = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${MIGRATIONS_TABLE}
+  `;
+    if (ledger.length === 0) return true;
+    const [latest] = yield* sql<{ readonly id: number | null }>`
+    SELECT MAX(migration_id) AS id FROM factory_steering_sql_migrations
+  `;
+    return (latest?.id ?? 0) < LATEST_STEERING_MIGRATION_ID;
+  },
+);
 
 export const runFactorySteeringMigrations = Effect.fn("runFactorySteeringMigrations")(function* () {
   return yield* run({ loader, table: MIGRATIONS_TABLE });

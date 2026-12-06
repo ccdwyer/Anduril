@@ -1,0 +1,260 @@
+import {
+  FactoryAttemptId,
+  type FactoryEmitterEpoch,
+  type FactoryEmitterId,
+  type FactoryEventId,
+  type FactoryEventInput,
+  type FactoryEventKind,
+  FactoryRequestId,
+  FactorySteeringPayload,
+  SteeringEventPayload,
+} from "@t3tools/contracts";
+import { FACTORY_COORDINATOR_EMITTER_PREFIX } from "@t3tools/shared/factoryActivity";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import {
+  SteeringCoordinatorError,
+  SteeringCoordinatorPort,
+  SteeringStaleRevision,
+} from "./SteeringCoordinatorPort.ts";
+
+// Through JSON, so the envelope gets the plain bounded payload the coordinator stores.
+const encodeSteering = Schema.encodeEffect(Schema.fromJsonString(SteeringEventPayload));
+const decodeEnvelopePayload = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(FactorySteeringPayload),
+);
+
+/** Waits a person resolves are not tool waits: a steer goes in while you are being asked. */
+const PERSON_WAIT_CLASSES: ReadonlySet<string> = new Set(["approval", "user_input"]);
+
+/** The envelope's label bound; a long `reason` must not fail the append and its control change. */
+const MAX_LABEL = 160;
+const bounded = (label: string) =>
+  label.length <= MAX_LABEL ? label : `${label.slice(0, MAX_LABEL - 1)}…`;
+
+const kindOf = (type: SteeringEventPayload["type"]): FactoryEventKind =>
+  type.startsWith("effect.") ? "effect" : type.startsWith("decision.") ? "decision" : "steer";
+
+/** What the PM reads in the activity rows; ids and states only, never the instruction text. */
+const labelOf = (payload: SteeringEventPayload): string => {
+  switch (payload.type) {
+    case "steer.received":
+      return "Correction received";
+    case "steer.needs_confirmation":
+      return "Correction needs your confirmation: the plan changed since you wrote it";
+    case "steer.confirmed":
+      return "Correction confirmed";
+    case "steer.withdrawn":
+      return "Correction withdrawn";
+    case "steer.retargeted":
+      return "Correction moved to the step's current attempt";
+    case "steer.undeliverable":
+      return `Correction not delivered: ${payload.reason.replaceAll("_", " ")}`;
+    case "steer.routed":
+      // Routing only; "reached the agent" waits for the provider's own receipt.
+      return "Sending the correction to the agent";
+    case "steer.waiting_on_tool":
+      return "Correction waits for the running tool";
+    case "steer.blocked":
+      // Not a failed delivery: the agent was never sent it (Fable, S11 ruling).
+      return payload.reason === "adapter_cannot_deliver"
+        ? "Correction not sent: this agent can't take corrections during a run yet"
+        : payload.reason === "no_open_turn"
+          ? "Correction not sent: the agent had no turn open to take it"
+          : payload.reason === "no_next_turn"
+            ? "Correction not sent: agents can't carry a correction into their next turn yet"
+            : `Correction blocked: ${payload.reason.replaceAll("_", " ")}`;
+    case "steer.delivered":
+      return "Correction reached the agent";
+    case "steer.continued":
+      return "Correction carried into the next turn";
+    case "steer.applied":
+      return "Correction applied";
+    case "steer.not_applied":
+      return `Correction not applied: ${payload.cause}`;
+    case "steer.verified":
+      return payload.passed ? "Check passed" : `Check failed: ${payload.checkRef}`;
+    case "stop.received":
+      return "Stop requested";
+    case "stop.delivered":
+      return "Stopped";
+    case "stop.failed":
+      return "Stop failed";
+    case "hold.ambiguous":
+      return "Publication held: the classifier is unsure";
+    case "hold.escalated":
+      return "Publication held: needs your decision";
+    case "hold.released":
+      return "Publication released";
+    case "hold.withdrawn":
+      return "Publication hold withdrawn";
+    case "hold.reopened":
+      return "Re-checking a held publication against the new plan";
+    case "hold.frozen":
+      return "Held: the factory is frozen";
+    case "decision.opened":
+      return "Decision needed";
+    case "decision.closed":
+      return "Decision made";
+    case "effect.claimed":
+      return "Publishing";
+    case "effect.confirmed":
+      return "Published";
+    case "effect.reconciled":
+      return `Publication checked: ${payload.outcome.replaceAll("_", " ")}`;
+    case "effect.ambiguous":
+      return "Publication outcome unknown: needs a check";
+    case "effect.blocked":
+      return `Publication refused: ${payload.reason.replaceAll("_", " ")}`;
+    case "control.changed":
+      return payload.mode === "open"
+        ? `Factory reopened by ${payload.setBy}: ${payload.reason}`
+        : `Factory ${payload.mode === "freeze" ? "frozen" : "draining"} by ${payload.setBy}: ${payload.reason}`;
+  }
+};
+
+/** Steering's port onto the Live Progress coordinator and its tables. */
+export const layer = Layer.effect(
+  SteeringCoordinatorPort,
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+    const fail = (operation: string) => (cause: unknown) =>
+      new SteeringCoordinatorError({ operation, cause });
+    const wrap =
+      (operation: string) =>
+      <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(Effect.mapError(fail(operation)));
+
+    return SteeringCoordinatorPort.of({
+      currentIntentRevision: Effect.fn("SteeringCoordinatorAdapter.currentIntentRevision")(
+        (requestId) => coordinator.currentIntentRevision(requestId),
+        Effect.mapError(fail("currentIntentRevision")),
+      ),
+      stepTarget: Effect.fn("SteeringCoordinatorAdapter.stepTarget")(({ requestId, stepId }) =>
+        sql<{ readonly attempt_id: string; readonly active: number }>`
+          SELECT attempt_id, active FROM factory_attempts
+          WHERE request_id = ${requestId} AND step_id = ${stepId}
+          ORDER BY active DESC, lease_fence DESC LIMIT 1
+        `.pipe(
+          Effect.map(([row]) =>
+            row === undefined
+              ? ({ _tag: "Unknown" } as const)
+              : row.active === 1
+                ? ({
+                    _tag: "Active",
+                    currentAttemptId: FactoryAttemptId.make(row.attempt_id),
+                  } as const)
+                : ({ _tag: "Ended" } as const),
+          ),
+          wrap("stepTarget"),
+        ),
+      ),
+      // Who owns the project and which PM a request is wait for builder identity (Fable Q7).
+      projectOwner: Effect.fn("SteeringCoordinatorAdapter.projectOwner")(() =>
+        Effect.succeed(null),
+      ),
+      requestPm: Effect.fn("SteeringCoordinatorAdapter.requestPm")(() => Effect.succeed(null)),
+      openTurnEpoch: Effect.fn("SteeringCoordinatorAdapter.openTurnEpoch")((attemptId) =>
+        sql<{ readonly turn_epoch: number | null; readonly turn_open: number }>`
+          SELECT turn_epoch, turn_open FROM factory_attempts
+          WHERE attempt_id = ${attemptId} AND active = 1
+        `.pipe(
+          Effect.map(([row]) => (row?.turn_open === 1 ? row.turn_epoch : null)),
+          wrap("openTurnEpoch"),
+        ),
+      ),
+      // Agreed with Live Progress: the attempt's tool and command waits from the projection; of
+      // several, the latest deadline (no frozen deadline counts as latest), so it waits for all.
+      openToolWait: Effect.fn("SteeringCoordinatorAdapter.openToolWait")(
+        function* (attemptId) {
+          const [row] = yield* sql<{ readonly request_id: string }>`
+            SELECT request_id FROM factory_attempts WHERE attempt_id = ${attemptId}
+          `;
+          if (row === undefined) return null;
+          const projection = yield* coordinator.readProjection(
+            FactoryRequestId.make(row.request_id),
+          );
+          const waits = Object.entries(projection.openWaits)
+            .filter(
+              ([, wait]) =>
+                wait.attemptId === attemptId && !PERSON_WAIT_CLASSES.has(wait.waitClass),
+            )
+            .map(([waitId, wait]) => ({
+              waitId,
+              waitClass: wait.waitClass,
+              label: wait.label,
+              deadlineAtMs: wait.deadlineMs === null ? null : wait.openedAt + wait.deadlineMs,
+            }))
+            .toSorted(
+              (left, right) =>
+                (right.deadlineAtMs ?? Infinity) - (left.deadlineAtMs ?? Infinity) ||
+                left.waitId.localeCompare(right.waitId),
+            );
+          return waits[0] ?? null;
+        },
+        Effect.mapError(fail("openToolWait")),
+      ),
+      attemptBinding: Effect.fn("SteeringCoordinatorAdapter.attemptBinding")(
+        (attemptId) => coordinator.attemptBinding(attemptId),
+        Effect.mapError(fail("attemptBinding")),
+      ),
+      fenceCurrent: Effect.fn("SteeringCoordinatorAdapter.fenceCurrent")(
+        (input) => coordinator.isCurrent(input),
+        Effect.mapError(fail("fenceCurrent")),
+      ),
+      advanceIntentRevision: Effect.fn("SteeringCoordinatorAdapter.advanceIntentRevision")(
+        (input) =>
+          coordinator.advanceIntentRevision(input).pipe(
+            Effect.catchTags({
+              FactoryStaleRevision: () =>
+                Effect.fail(new SteeringStaleRevision({ commandId: input.commandId })),
+              FactoryCoordinatorError: (cause) => Effect.fail(fail("advanceIntentRevision")(cause)),
+            }),
+          ),
+      ),
+      activeRequests: Effect.fn("SteeringCoordinatorAdapter.activeRequests")(() =>
+        sql<{ readonly request_id: string; readonly attempt_id: string }>`
+          SELECT request_id, MIN(attempt_id) AS attempt_id FROM factory_attempts
+          WHERE active = 1 GROUP BY request_id ORDER BY request_id
+        `.pipe(
+          Effect.map((rows) =>
+            rows.map((entry) => ({
+              requestId: FactoryRequestId.make(entry.request_id),
+              attemptId: FactoryAttemptId.make(entry.attempt_id),
+            })),
+          ),
+          wrap("activeRequests"),
+        ),
+      ),
+      appendSteeringEvent: Effect.fn("SteeringCoordinatorAdapter.appendSteeringEvent")(
+        function* ({ requestId, stepId, attemptId, sourceSeq, payload }) {
+          const emitterId =
+            `${FACTORY_COORDINATOR_EMITTER_PREFIX}steering:${requestId}` as FactoryEmitterId;
+          yield* coordinator.appendEvent({
+            eventId: `steering:${requestId}:${sourceSeq}` as FactoryEventId,
+            requestId,
+            runId: null,
+            stepId,
+            attemptId,
+            turnEpoch: null,
+            leaseFence: null,
+            emitterId,
+            emitterEpoch: 1 as FactoryEmitterEpoch,
+            sourceSeq: sourceSeq as FactoryEventInput["sourceSeq"],
+            observedAt: yield* coordinator.now,
+            replayed: false,
+            kind: kindOf(payload.type),
+            label: bounded(labelOf(payload)),
+            payload: yield* encodeSteering(payload).pipe(Effect.flatMap(decodeEnvelopePayload)),
+          });
+        },
+        Effect.mapError(fail("appendSteeringEvent")),
+      ),
+    });
+  }),
+);
