@@ -127,8 +127,9 @@ One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
 - Review: Sol (gpt-6.2-sol, medium), 3 rounds. Fixed: B1 (a refused re-send counted as the replacement), B2 (the
   duplicate warning left the list once the check passed), B3 (Send again and Queue offered on another author's
   correction). C1 (rows called a re-send sent before its receipt) was fixed with Sol's suggested change after the
-  3-round budget was spent, and committed under Fable's 20:41 UTC ruling without a confirm round. Declined nit, to
-  follow up: B4, the `target_kept_changing` copy still says to send it again once it has been.
+  3-round budget was spent, and committed under Fable's 20:41 UTC ruling without a confirm round. B4, a nit declined
+  then, was fixed in a follow-up: `target_kept_changing` now reads "Blocked, not sent: the step kept restarting" and
+  leaves Send again to the button, which is gone once the correction has been sent again.
 
 ## Command ids: client side of Fable's 19:48 and 19:55 UTC rules
 

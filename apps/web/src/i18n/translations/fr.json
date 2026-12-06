@@ -22820,7 +22820,7 @@
   "c2252d7e3414dcb2": "Bloqué, non envoyé : l’agent n’avait aucun tour ouvert pour la recevoir",
   "6768847eacebd5e9": "Bloqué, non envoyé : elle ne peut pas encore être reportée au prochain tour de l’agent",
   "9d69dd1155783103": "Bloqué, non envoyé : le tour de l’agent ne l’a pas acceptée",
-  "2982412df18a7fe0": "Bloqué, non envoyé : l’étape redémarrait sans cesse. Renvoyez-le pour atteindre son exécution en cours",
+  "ec2c839adfe87cad": "Bloqué, non envoyé : l’étape redémarrait sans cesse",
   "78aa0d5c7c670aee": [
     "Bloqué, non envoyé : le délai d’attente de ",
     ["waitClass"],

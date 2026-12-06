@@ -24350,7 +24350,7 @@
   "c2252d7e3414dcb2": "Zablokowano, nie wysłano: agent nie miał otwartej tury, by ją przyjąć",
   "6768847eacebd5e9": "Zablokowano, nie wysłano: nie można jej jeszcze przenieść do następnej tury agenta",
   "9d69dd1155783103": "Zablokowano, nie wysłano: tura agenta jej nie przyjęła",
-  "2982412df18a7fe0": "Zablokowano, nie wysłano: krok ciągle się restartował. Wyślij ponownie, aby dotrzeć do jego bieżącego uruchomienia",
+  "ec2c839adfe87cad": "Zablokowano, nie wysłano: krok ciągle się restartował",
   "78aa0d5c7c670aee": [
     "Zablokowano, nie wysłano: przekroczono termin oczekiwania na ",
     ["waitClass"]

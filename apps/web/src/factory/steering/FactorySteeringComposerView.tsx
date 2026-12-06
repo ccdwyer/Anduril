@@ -394,7 +394,8 @@ function blockedText(
     case "adapter_refused":
       return gt`Blocked, not sent: the agent's turn would not take it`;
     case "target_kept_changing":
-      return gt`Blocked, not sent: the step kept restarting. Send it again to reach its current run`;
+      // Sol B4: Send again, when offered, reaches the current run; the copy never asks for it.
+      return gt`Blocked, not sent: the step kept restarting`;
     case "tool_wait_deadline": {
       const waitClass = headline.waitClass ?? "";
       return gt`Blocked, not sent: waited past the deadline for ${{ waitClass }}`;

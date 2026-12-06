@@ -22730,7 +22730,7 @@
   "c2252d7e3414dcb2": "Bloqueado, não enviado: o agente não tinha um turno aberto para recebê-la",
   "6768847eacebd5e9": "Bloqueado, não enviado: ainda não é possível levá-la para o próximo turno do agente",
   "9d69dd1155783103": "Bloqueado, não enviado: o turno do agente não a aceitou",
-  "2982412df18a7fe0": "Bloqueado, não enviado: a etapa reiniciava sem parar. Envie novamente para chegar à execução atual",
+  "ec2c839adfe87cad": "Bloqueado, não enviado: a etapa reiniciava sem parar",
   "78aa0d5c7c670aee": [
     "Bloqueado, não enviado: o prazo de espera por ",
     ["waitClass"],

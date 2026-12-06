@@ -553,6 +553,26 @@ describe("FactorySteeringComposerView", () => {
       .toHaveTextContent("Blocked: loading the reason");
   });
 
+  // Sol B4: once it was sent again the button is gone, so the copy must not ask for it.
+  it("does not ask to send a restarted step's correction again after it was", async () => {
+    const blocked = entry({ deliveryState: "blocked" }, { blockedReason: "target_kept_changing" });
+    const newer: SteeringOutboxEntry = {
+      ...entry({ deliveryState: "received", commandId: CommandId.make("command:2") }),
+      send: { ...blocked.send, commandId: CommandId.make("command:2"), resendOf: commandId },
+    };
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({ entries: [blocked], resentAsFor: (id) => (id === commandId ? newer : null) })}
+      />,
+    );
+    const status = screen.getByTestId("factory-command-status");
+    await expect.element(status).toBeVisible();
+    expect(status.element().textContent).toBe("Blocked, not sent: the step kept restarting");
+    await expect
+      .element(screen.getByRole("button", { name: "Send again" }))
+      .not.toBeInTheDocument();
+  });
+
   it("offers Send again when the agent had no turn open", async () => {
     const onResend = vi.fn();
     await using screen = await render(

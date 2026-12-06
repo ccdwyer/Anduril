@@ -22708,7 +22708,7 @@
   "c2252d7e3414dcb2": "Bloqueado, no enviado: el agente no tenía ningún turno abierto para recibirla",
   "6768847eacebd5e9": "Bloqueado, no enviado: todavía no se puede trasladar al siguiente turno del agente",
   "9d69dd1155783103": "Bloqueado, no enviado: el turno del agente no la aceptó",
-  "2982412df18a7fe0": "Bloqueado, no enviado: el paso se reiniciaba una y otra vez. Envíalo de nuevo para llegar a su ejecución actual",
+  "ec2c839adfe87cad": "Bloqueado, no enviado: el paso se reiniciaba una y otra vez",
   "78aa0d5c7c670aee": ["Bloqueado, no enviado: se superó el plazo de espera de ", ["waitClass"]],
   "31b29bb90d8463c9": "Bloqueado, no enviado: la entrega al agente no se completó",
   "71a83306c3cf6ab8": "Bloqueado: cargando el motivo",
