@@ -44,6 +44,8 @@ export const SteeringSend = Schema.Struct({
   expectedIntentRevision: FactoryIntentRevision,
   kind: SteeringSendKind,
   content: Schema.String,
+  /** Send again (Fable Q8, 18:08 UTC): the Blocked command, in the same request, this replaces. */
+  resendOf: Schema.optional(CommandId),
 });
 export type SteeringSend = typeof SteeringSend.Type;
 

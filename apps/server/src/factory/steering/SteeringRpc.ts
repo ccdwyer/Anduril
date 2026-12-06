@@ -116,6 +116,8 @@ interface CommandRow {
   readonly checks: number;
   readonly failed_checks: number;
   readonly escalation: number | null;
+  readonly resend_of: string | null;
+  readonly duplicate_at: string | null;
 }
 
 const statusOf = (row: CommandRow): SteeringReceiptStatus =>
@@ -134,6 +136,7 @@ const statusOf = (row: CommandRow): SteeringReceiptStatus =>
     notApplied: row.not_applied,
     verified: row.checks === 0 ? null : { passed: row.failed_checks === 0 },
     escalation: row.escalation === 2 ? "owner" : row.escalation === 1 ? "author" : null,
+    duplicateAtMs: row.duplicate_at === null ? null : epochMillis(row.duplicate_at),
   });
 
 const epochMillis = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
@@ -254,7 +257,8 @@ const make = Effect.gen(function* () {
     const commandRows = yield* sql<CommandRow>`
         SELECT c.command_id, c.payload_json, c.delivery_state, c.expected_intent_revision,
                c.blocked_reason, c.wait_class,
-               c.wait_deadline_ms, c.delivery_level, c.continued_from_epoch,
+               c.wait_deadline_ms, c.delivery_level, c.continued_from_epoch, c.resend_of,
+               c.duplicate_at,
                (SELECT a.cause FROM factory_steering_applications a
                 WHERE a.command_id = c.command_id AND a.delivery_id = c.delivery_id
                   AND a.verdict = 'not_applied') AS not_applied,
@@ -315,6 +319,7 @@ const make = Effect.gen(function* () {
           ...(confirmation === null ? {} : { currentIntentRevision: confirmation.currentRevision }),
           status: statusOf(row),
           send: decodeSend(row.payload_json),
+          resendOf: row.resend_of === null ? null : CommandId.make(row.resend_of),
           confirmation,
         });
       }),
@@ -386,6 +391,14 @@ const make = Effect.gen(function* () {
         Effect.catchTags({
           SteeringCommandIdReused: () => Effect.fail(refuse("command_id_reused")),
           SteeringFutureRevision: () => Effect.fail(refuse("future_revision")),
+          SteeringResendRefused: (refused) =>
+            Effect.fail(
+              new FactorySteeringSendRefused({
+                commandId: input.commandId,
+                reason: refused.reason,
+                ...(refused.resentAs === undefined ? {} : { resentAs: refused.resentAs }),
+              }),
+            ),
           SteeringReceiptStoreError: () => Effect.fail(refuse("store")),
           SteeringCoordinatorError: () => Effect.fail(refuse("store")),
         }),

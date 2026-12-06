@@ -52,6 +52,8 @@ export const SteeringSendRequest = Schema.Struct({
   expectedIntentRevision: FactoryIntentRevision,
   kind: SteeringSendKind,
   content: Schema.String,
+  /** Send again: the Blocked command this new one replaces, linked on record. */
+  resendOf: Schema.optional(SteeringCommandId),
 });
 export type SteeringSendRequest = typeof SteeringSendRequest.Type;
 
@@ -89,6 +91,11 @@ export const SteeringReceiptStatus = Schema.Struct({
   notApplied: Schema.NullOr(SteeringNotAppliedCause),
   verified: Schema.NullOr(Schema.Struct({ passed: Schema.Boolean })),
   escalation: Schema.NullOr(Schema.Literals(["author", "owner"])),
+  /**
+   * When this command reached the agent after it was sent again: a duplicate application
+   * (Fable Q8, 18:08 UTC). Null while it has not.
+   */
+  duplicateAtMs: Schema.NullOr(NonNegativeInt),
 });
 export type SteeringReceiptStatus = typeof SteeringReceiptStatus.Type;
 
@@ -119,6 +126,8 @@ export const SteeringComposerReceipt = Schema.Struct({
   status: SteeringReceiptStatus,
   /** The Send as received. Its target may name a step that has since ended. */
   send: SteeringSend,
+  /** The Blocked command this one was sent again for. */
+  resendOf: Schema.NullOr(CommandId),
   /** Set only while the Send needs confirmation. */
   confirmation: Schema.NullOr(SteeringConfirmation),
 });
@@ -179,7 +188,19 @@ export class FactorySteeringSendRefused extends Schema.TaggedError<FactorySteeri
   "FactorySteeringSendRefused",
   {
     commandId: CommandId,
-    reason: Schema.Literals(["command_id_reused", "future_revision", "not_permitted", "store"]),
+    reason: Schema.Literals([
+      "command_id_reused",
+      "future_revision",
+      "not_permitted",
+      "store",
+      // Send again: the old command is not Blocked, or not in this request.
+      "resend_not_blocked",
+      // Send again: its Blocked reason allows only Stop and escalate.
+      "resend_not_allowed",
+      // Send again: the old command was already sent again, as `resentAs`.
+      "resend_exists",
+    ]),
+    resentAs: Schema.optional(CommandId),
   },
 ) {}
 
