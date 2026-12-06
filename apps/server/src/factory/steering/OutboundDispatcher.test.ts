@@ -555,6 +555,29 @@ it.effect("keeps an effect ambiguous when the remote rejects its idempotent rese
   }).pipe(Effect.provide(testLayer(sender)));
 });
 
+it.effect("keeps an idempotent resend ambiguous when a hold stops it before it starts", () => {
+  const sender = fakeSender({
+    sends: ["error"],
+    capabilities: { idempotent: true, readback: false },
+  });
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    yield* dispatcher.dispatch(effectKey);
+    assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), { _tag: "Reclaimed" });
+    yield* holdTheStep;
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), {
+      _tag: "Refused",
+      reason: "hold_active",
+    });
+    assert.strictEqual(sender.sent, 1);
+    assert.strictEqual((yield* effectState)?.state, "ambiguous");
+    assert.deepStrictEqual(yield* dispatcher.resolve({ effectKey, outcome: "sent", actor: pm }), {
+      resolved: true,
+    });
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
 it.effect("marks a send that a crash interrupted as ambiguous at startup", () => {
   const sender = fakeSender();
   return Effect.gen(function* () {

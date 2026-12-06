@@ -373,7 +373,12 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
             fence: null,
           });
           if (refusal === null) return { _tag: "Send", row } as const;
-          yield* settle(row, "claimed", "not_sent", "send_check", null);
+          // A stopped resend leaves the earlier send's outcome as unknown as it was.
+          if (row.idempotent_retry === null) {
+            yield* settle(row, "claimed", "not_sent", "send_check", null);
+          } else {
+            yield* markAmbiguous(row, row.idempotent_retry);
+          }
           yield* blockedEvent(row, effectKey, refusal);
           return { _tag: "Refused", reason: refusal } as const;
         }),
@@ -382,51 +387,54 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     if (started._tag !== "Send") return started;
     const row = started.row;
 
-    const result = yield* sender.send(effectOf(row)).pipe(
-      Effect.timeoutOption(Duration.millis(options.sendTimeoutMs)),
-      Effect.map(Option.getOrElse(() => ({ _tag: "Unanswered" }) as const)),
-      Effect.catchTags({
-        OutboundSendError: () => Effect.succeed({ _tag: "Unanswered" } as const),
-      }),
-      // Interrupted or crashed once the send began: ambiguous now, not left claimed.
-      Effect.onError(() =>
-        store(sql.withTransaction(markAmbiguous(row, row.idempotent_retry))).pipe(Effect.ignore),
-      ),
-    );
+    return yield* Effect.gen(function* () {
+      const result = yield* sender.send(effectOf(row)).pipe(
+        Effect.timeoutOption(Duration.millis(options.sendTimeoutMs)),
+        Effect.map(Option.getOrElse(() => ({ _tag: "Unanswered" }) as const)),
+        Effect.catchTags({
+          OutboundSendError: () => Effect.succeed({ _tag: "Unanswered" } as const),
+        }),
+      );
 
-    return yield* store(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          switch (result._tag) {
-            case "Confirmed": {
-              const changed = yield* sql`
+      return yield* store(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const now = DateTime.formatIso(yield* DateTime.now);
+            switch (result._tag) {
+              case "Confirmed": {
+                const changed = yield* sql`
                 UPDATE factory_steering_effects
                 SET state = 'confirmed', remote_ref = ${result.remoteRef}, finished_at = ${now}
                 WHERE effect_key = ${effectKey} AND state = 'claimed' AND claim = ${row.claim}
                 RETURNING effect_key
               `;
-              if (changed.length > 0) {
-                yield* appendEvent({
-                  ...eventFor(row),
-                  payload: { type: "effect.confirmed", effectKey, remoteRef: result.remoteRef },
-                });
+                if (changed.length > 0) {
+                  yield* appendEvent({
+                    ...eventFor(row),
+                    payload: { type: "effect.confirmed", effectKey, remoteRef: result.remoteRef },
+                  });
+                }
+                return { _tag: "Confirmed", remoteRef: result.remoteRef } as const;
               }
-              return { _tag: "Confirmed", remoteRef: result.remoteRef } as const;
-            }
-            case "Rejected":
-              // Refusing a resend says nothing about the earlier send it repeats.
-              if (row.idempotent_retry !== null) {
-                yield* markAmbiguous(row, "rejected");
+              case "Rejected":
+                // Refusing a resend says nothing about the earlier send it repeats.
+                if (row.idempotent_retry !== null) {
+                  yield* markAmbiguous(row, "rejected");
+                  return { _tag: "Ambiguous" } as const;
+                }
+                yield* settle(row, "claimed", "not_sent", "remote_rejected", null);
+                return { _tag: "Rejected" } as const;
+              case "Unanswered":
+                yield* markAmbiguous(row, row.idempotent_retry);
                 return { _tag: "Ambiguous" } as const;
-              }
-              yield* settle(row, "claimed", "not_sent", "remote_rejected", null);
-              return { _tag: "Rejected" } as const;
-            case "Unanswered":
-              yield* markAmbiguous(row, row.idempotent_retry);
-              return { _tag: "Ambiguous" } as const;
-          }
-        }),
+            }
+          }),
+        ),
+      );
+    }).pipe(
+      // Interrupted or failed once the send began, before its result is stored: ambiguous now.
+      Effect.onError(() =>
+        store(sql.withTransaction(markAmbiguous(row, row.idempotent_retry))).pipe(Effect.ignore),
       ),
     );
   });
