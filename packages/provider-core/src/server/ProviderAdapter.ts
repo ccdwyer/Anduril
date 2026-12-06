@@ -171,6 +171,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     status: Schema.Literals(["pending", "completed", "cancelled"]),
     /** Acceptance arrived before the provider emitted the reply to the steer. */
     atPromptStart: Schema.optional(Schema.Literal(true)),
+    /** The provider's own record that it took the steer; a completion without it is expected only. */
+    nativeReceipt: Schema.optional(Schema.Literal(true)),
   }),
   // Start before the root terminal; clear only after the final covered projection.
   // Consumer lifetime cannot depend on a producer probe that runs ahead of its queue.
@@ -801,6 +803,14 @@ export interface ProviderAdapterV2SessionRuntime {
    * must keep Waiting.
    */
   readonly backgroundTasksEndWithProcess?: true;
+  /**
+   * The local process that runs a thread's tool commands (the factory's CPU probe reads its
+   * descendants). `sharedAcrossThreads` when other threads' commands run under the same process.
+   * Undefined when no such process is running now.
+   */
+  readonly harnessProcess?: (
+    threadId: ThreadId,
+  ) => Effect.Effect<{ readonly pid: number; readonly sharedAcrossThreads: boolean } | undefined>;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,

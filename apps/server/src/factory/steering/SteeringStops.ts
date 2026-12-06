@@ -9,6 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
+import { recordTransition } from "./SteeringAttribution.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 import * as SteeringTurnControl from "./SteeringTurnControl.ts";
 
@@ -116,6 +117,7 @@ const make = Effect.gen(function* () {
                 ${step.currentAttemptId}, ${turnEpoch}, 'received', ${now}
               )
             `;
+            yield* recordTransition(sql, command.commandId, "stop", command.actor);
             yield* appendEvent({
               ...event,
               attemptId: step.currentAttemptId,
@@ -155,6 +157,13 @@ const make = Effect.gen(function* () {
               return { state: "delivered", duplicate: true } satisfies StopResult;
             }
             const state = attempted;
+            // A retry from another session commits this outcome: it is attributed here too.
+            yield* recordTransition(
+              sql,
+              command.commandId,
+              state === "delivered" ? "stop_delivered" : "stop_failed",
+              command.actor,
+            );
             yield* appendEvent({
               ...event,
               attemptId: receipt.attemptId,

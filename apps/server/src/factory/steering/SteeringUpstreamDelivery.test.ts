@@ -1,0 +1,479 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  FactoryTurnEpoch,
+  MessageId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  SteeringAuthorId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+
+import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+
+import { FactoryTurnHooks } from "../FactoryTurnHooks.ts";
+import { SteeringDeliveryAdapter } from "./SteeringDeliveryAdapter.ts";
+import { factorySteerDelivery, factorySteerMessageId } from "./SteeringMessageIds.ts";
+import { SteeringRouting } from "./SteeringRouting.ts";
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
+import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
+import * as SteeringReceipts from "./SteeringReceipts.ts";
+import * as SteeringRoutingModule from "./SteeringRouting.ts";
+import * as SteeringRuntime from "./SteeringRuntime.ts";
+import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
+import * as SteeringSignals from "./SteeringSignals.ts";
+import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
+
+const target = { threadId: ThreadId.make("thread:child"), runId: RunId.make("run:1") };
+const base = {
+  requestId: FactoryRequestId.make("request:1"),
+  stepId: FactoryStepId.make("step:thread:child"),
+  attemptId: FactoryAttemptId.make("attempt:1"),
+};
+
+const fakeRouting = (calls: Array<unknown>, onAcknowledge: Effect.Effect<void> = Effect.void) => {
+  const unused = () => Effect.die("unused");
+  return Layer.succeed(
+    SteeringRouting,
+    SteeringRouting.of({
+      route: unused,
+      acknowledge: (input) =>
+        Effect.sync(() => calls.push(input)).pipe(
+          Effect.andThen(onAcknowledge),
+          Effect.as({ recorded: true }),
+        ),
+      expireToolWaits: unused,
+      turnEnded: (input) =>
+        Effect.sync(() => calls.push({ turnEnded: input })).pipe(Effect.as({ continued: 0 })),
+      resumeContinuations: unused,
+      releaseFrozen: unused,
+      routeToCurrent: unused,
+    }),
+  );
+};
+
+const adapter = (driver: string | null, steer: "steered" | "refused" = "steered") => {
+  const steered: Array<{
+    readonly providerTurnId: string;
+    readonly deliveryId: string;
+    readonly content: string;
+  }> = [];
+  return {
+    steered,
+    service: SteeringUpstreamDelivery.make({
+      target: () => Effect.succeed(target),
+      driverOf: () => Effect.succeed(driver),
+      providerTurnOf: (_attemptId, turnEpoch) =>
+        Effect.succeed(turnEpoch === 7 ? "provider-turn:7" : null),
+      steer: (input) =>
+        Effect.sync(() => {
+          steered.push({
+            providerTurnId: input.providerTurnId,
+            deliveryId: input.deliveryId,
+            content: input.content,
+          });
+          return steer;
+        }),
+    }),
+  };
+};
+
+const deliver = (turnEpoch: number | null) => ({
+  ...base,
+  turnEpoch,
+  commandId: CommandId.make("command:a"),
+  deliveryId: "command:a#1",
+  content: "Use the new icon.",
+});
+
+it.effect("gives each supported harness its A-2 capabilities, and no other a guess", () =>
+  Effect.gen(function* () {
+    // Claude can run a queued prompt after the turn ends, so it is not offered one (Sol S11).
+    assert.deepEqual(yield* adapter("claudeAgent").service.capabilities(base), {
+      sameTurn: false,
+      nextTurn: false,
+      waitsForTools: true,
+    });
+    assert.deepEqual(yield* adapter("codex").service.capabilities(base), {
+      sameTurn: true,
+      nextTurn: false,
+      waitsForTools: false,
+    });
+    assert.isNull(yield* adapter("opencode").service.capabilities(base));
+    assert.isNull(yield* adapter(null).service.capabilities(base));
+  }),
+);
+
+it.effect("hands a steer to the open turn as Pending, and refuses what upstream refuses", () =>
+  Effect.gen(function* () {
+    const open = adapter("codex");
+    assert.deepEqual(yield* open.service.deliver(deliver(7)), { _tag: "Pending" });
+    assert.deepEqual(open.steered, [
+      {
+        providerTurnId: "provider-turn:7",
+        deliveryId: "command:a#1",
+        content: "Use the new icon.",
+      },
+    ]);
+    // Never handed to Claude, even with a turn open.
+    const claude = adapter("claudeAgent");
+    assert.deepEqual(yield* claude.service.deliver(deliver(7)), { _tag: "Refused" });
+    assert.deepEqual(claude.steered, []);
+    const nextTurn = adapter("codex");
+    assert.deepEqual(yield* nextTurn.service.deliver(deliver(null)), { _tag: "Refused" });
+    // An epoch with no provider turn behind it is refused, never sent to whatever runs now.
+    assert.deepEqual(yield* nextTurn.service.deliver(deliver(8)), { _tag: "Refused" });
+    assert.deepEqual(nextTurn.steered, []);
+    assert.deepEqual(yield* adapter("codex", "refused").service.deliver(deliver(7)), {
+      _tag: "Refused",
+    });
+  }),
+);
+
+it("maps a hand-off and its provider turn to an upstream message and back", () => {
+  const messageId = factorySteerMessageId({
+    providerTurnId: "turn/a#b",
+    deliveryId: "command:a#2",
+  });
+  assert.deepEqual(factorySteerDelivery(messageId), {
+    providerTurnId: "turn/a#b",
+    commandId: CommandId.make("command:a"),
+    deliveryId: "command:a#2",
+  });
+  assert.isNull(factorySteerDelivery("message:stock"));
+  assert.isNull(
+    factorySteerDelivery(factorySteerMessageId({ providerTurnId: "t", deliveryId: "no-sequence" })),
+  );
+  assert.isNull(factorySteerDelivery("factory-steer:t/a/b"));
+});
+
+it.effect("acknowledges only a native receipt, at the level each harness proves", () =>
+  Effect.gen(function* () {
+    const acknowledged: Array<unknown> = [];
+    const bothAcknowledged = yield* Deferred.make<void>();
+    const routing = fakeRouting(
+      acknowledged,
+      Effect.suspend(() =>
+        acknowledged.length === 2 ? Deferred.succeed(bothAcknowledged, undefined) : Effect.void,
+      ).pipe(Effect.asVoid),
+    );
+    const messageId = factorySteerMessageId({ providerTurnId: "t", deliveryId: "command:a#1" });
+    yield* Effect.gen(function* () {
+      const signals = yield* SteeringSignals.FactorySteerSignals;
+      const update = (driver: string, status: "pending" | "completed", nativeReceipt?: true) =>
+        signals.steerUpdated({
+          driver: ProviderDriverKind.make(driver),
+          messageId,
+          status,
+          ...(nativeReceipt === undefined ? {} : { nativeReceipt }),
+        });
+      // Claude's turn-end completion and Codex's failed-steer completion are expectations.
+      yield* update("claudeAgent", "completed");
+      yield* update("codex", "completed");
+      yield* update("codex", "pending");
+      yield* update("opencode", "completed", true);
+      yield* signals.steerUpdated({
+        driver: ProviderDriverKind.make("codex"),
+        messageId: MessageId.make("message:stock"),
+        status: "completed",
+        nativeReceipt: true,
+      });
+      yield* update("codex", "completed", true);
+      // Claude's result echo: a receipt, though too late to mark where the reply starts.
+      yield* update("claudeAgent", "completed", true);
+      // The acknowledger takes receipts in queue order, so only these two were queued.
+      yield* Deferred.await(bothAcknowledged);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(SteeringSignals.layer, SteeringSignals.layerAcknowledger).pipe(
+          Layer.provide(Layer.merge(SteeringSignals.layerReceipts, routing)),
+        ),
+      ),
+    );
+    const delivery = { commandId: CommandId.make("command:a"), deliveryId: "command:a#1" };
+    assert.deepEqual(acknowledged, [
+      { ...delivery, level: "recorded" },
+      { ...delivery, level: "accepted" },
+    ]);
+  }),
+);
+
+it.effect("dispatches into the named turn on the run's own selection", () =>
+  Effect.gen(function* () {
+    const dispatched: Array<unknown> = [];
+    const runSelection = { instanceId: ProviderInstanceId.make("codex"), model: "run-model" };
+    const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadRecords: () =>
+        Effect.succeed({
+          runs: [{ id: target.runId, providerInstanceId: "codex", modelSelection: runSelection }],
+        } as never),
+      dispatch: (command) =>
+        Effect.sync(() => void dispatched.push(command)).pipe(Effect.as({} as never)),
+    });
+    const instances = Layer.mock(ProviderInstanceRegistry)({
+      getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
+    });
+    yield* Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const delivery = yield* SteeringDeliveryAdapter;
+      yield* coordinator.registerAttempt({
+        requestId: base.requestId,
+        runId: FactoryRunId.make(target.runId),
+        stepId: base.stepId,
+        parentStepId: null,
+        attemptId: base.attemptId,
+        label: "Child",
+      });
+      const epoch = yield* coordinator.beginTurn(base.attemptId, "provider-turn:live");
+      assert.deepEqual(yield* delivery.deliver(deliver(epoch)), { _tag: "Pending" });
+    }).pipe(
+      Effect.provide(
+        SteeringUpstreamDelivery.layer.pipe(
+          Layer.provideMerge(FactoryCoordinator.layer),
+          Layer.provideMerge(Sqlite.layerMemory),
+          Layer.provide(Layer.merge(threads, instances)),
+        ),
+      ),
+    );
+    assert.deepInclude(dispatched[0] as object, {
+      threadId: target.threadId,
+      messageId: factorySteerMessageId({
+        providerTurnId: "provider-turn:live",
+        deliveryId: "command:a#1",
+      }),
+      modelSelection: runSelection,
+      dispatchMode: { type: "steer_active", targetRunId: target.runId },
+    });
+  }),
+);
+
+// The turn-end hook on a real factory_turns row, with signals, receipts and a fake routing.
+const withTurnHook = <A, E>(
+  routing: Layer.Layer<SteeringRouting>,
+  body: (input: {
+    readonly receipt: (providerTurnId: string, deliveryId: string) => Effect.Effect<void>;
+    readonly endTurn: (providerTurnId: string) => Effect.Effect<FactoryTurnEpoch>;
+  }) => Effect.Effect<A, E, never>,
+  acknowledger = false,
+) =>
+  Effect.gen(function* () {
+    const signals = yield* SteeringSignals.FactorySteerSignals;
+    const hooks = yield* FactoryTurnHooks;
+    const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+    yield* coordinator.registerAttempt({
+      requestId: base.requestId,
+      runId: FactoryRunId.make(target.runId),
+      stepId: base.stepId,
+      parentStepId: null,
+      attemptId: base.attemptId,
+      label: "Child",
+    });
+    return yield* body({
+      receipt: (providerTurnId, deliveryId) =>
+        signals.steerUpdated({
+          driver: ProviderDriverKind.make("codex"),
+          messageId: factorySteerMessageId({ providerTurnId, deliveryId }),
+          status: "completed",
+          nativeReceipt: true,
+        }),
+      endTurn: (providerTurnId) =>
+        Effect.gen(function* () {
+          const turnEpoch = yield* coordinator.beginTurn(base.attemptId, providerTurnId);
+          const ended = { attemptId: base.attemptId, turnEpoch, reason: "completed" } as const;
+          yield* coordinator.endTurn(ended);
+          yield* hooks.turnEnded(ended);
+          return turnEpoch;
+        }).pipe(Effect.orDie),
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        SteeringSignals.layer,
+        SteeringRuntime.layerTurnHooksOnRouting,
+        acknowledger ? SteeringSignals.layerAcknowledger : Layer.empty,
+      ).pipe(
+        Layer.provide(Layer.merge(SteeringSignals.layerReceipts, routing)),
+        Layer.provideMerge(FactoryCoordinator.layer),
+        Layer.provideMerge(Sqlite.layerMemory),
+      ),
+    ),
+  );
+
+it.effect("applies the turn's receipt seen just before it ends ahead of that turn end", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const epoch = yield* withTurnHook(fakeRouting(calls), ({ receipt, endTurn }) =>
+      Effect.gen(function* () {
+        yield* receipt("provider-turn:live", "command:a#1");
+        return yield* endTurn("provider-turn:live");
+      }),
+    );
+    assert.deepEqual(calls, [
+      { commandId: CommandId.make("command:a"), deliveryId: "command:a#1", level: "recorded" },
+      { turnEnded: { attemptId: base.attemptId, turnEpoch: epoch } },
+    ]);
+  }),
+);
+
+it.effect("leaves another turn's failing receipt to the worker, never this turn's end", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const unused = () => Effect.die("unused");
+    const routing = Layer.succeed(
+      SteeringRouting,
+      SteeringRouting.of({
+        route: unused,
+        acknowledge: (input) =>
+          input.deliveryId === "command:other#1"
+            ? Effect.die("write failed")
+            : Effect.sync(() => calls.push(input.deliveryId)).pipe(Effect.as({ recorded: true })),
+        expireToolWaits: unused,
+        turnEnded: (input) =>
+          Effect.sync(() => calls.push(`ended:${input.turnEpoch}`)).pipe(
+            Effect.as({ continued: 0 }),
+          ),
+        resumeContinuations: unused,
+        releaseFrozen: unused,
+        routeToCurrent: unused,
+      }),
+    );
+    const epoch = yield* withTurnHook(routing, ({ receipt, endTurn }) =>
+      Effect.gen(function* () {
+        yield* receipt("provider-turn:other", "command:other#1");
+        yield* receipt("provider-turn:live", "command:a#1");
+        return yield* endTurn("provider-turn:live");
+      }),
+    );
+    assert.deepEqual(calls, ["command:a#1", `ended:${epoch}`]);
+  }),
+);
+
+it.effect("keeps a receipt whose write failed, so its turn end applies it", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const failedOnce = yield* Deferred.make<void>();
+    const secondHandedOver = yield* Deferred.make<void>();
+    const unused = () => Effect.die("unused");
+    const routing = Layer.succeed(
+      SteeringRouting,
+      SteeringRouting.of({
+        route: unused,
+        acknowledge: (input) =>
+          Effect.gen(function* () {
+            calls.push(input.deliveryId);
+            if (calls.length === 1) {
+              yield* Deferred.succeed(failedOnce, undefined);
+              return yield* Effect.die("write failed");
+            }
+            if (input.deliveryId === "command:b#1") {
+              yield* Deferred.succeed(secondHandedOver, undefined);
+            }
+            return { recorded: true };
+          }),
+        expireToolWaits: unused,
+        turnEnded: (input) =>
+          Effect.sync(() => calls.push(`ended:${input.turnEpoch}`)).pipe(
+            Effect.as({ continued: 0 }),
+          ),
+        resumeContinuations: unused,
+        releaseFrozen: unused,
+        routeToCurrent: unused,
+      }),
+    );
+    const epoch = yield* withTurnHook(
+      routing,
+      ({ receipt, endTurn }) =>
+        Effect.gen(function* () {
+          yield* receipt("provider-turn:live", "command:a#1");
+          yield* Deferred.await(failedOnce);
+          // A later wake runs after the failed hand-over finished.
+          yield* receipt("provider-turn:live", "command:b#1");
+          yield* Deferred.await(secondHandedOver);
+          return yield* endTurn("provider-turn:live");
+        }),
+      true,
+    );
+    // a#1 failed in the worker, then the worker or the turn end retried it before the end.
+    const ended = calls.indexOf(`ended:${epoch}`);
+    assert.equal(ended, calls.length - 1);
+    assert.isAtLeast(calls.slice(1, ended).filter((call) => call === "command:a#1").length, 1);
+  }),
+);
+
+// Real routing on the real adapter: what each harness is offered when a turn is open.
+const routeThroughAdapter = (
+  driver: string,
+  turnEpoch: number | null = 7,
+  kind: "steer" | "queue" = "steer",
+) => {
+  const upstream = adapter(driver);
+  const send = {
+    commandId: CommandId.make("command:a"),
+    author: SteeringAuthorId.make("pm:alice"),
+    requestId: base.requestId,
+    target: { stepId: base.stepId, seenAttemptId: base.attemptId },
+    expectedIntentRevision: FactoryIntentRevision.make(0),
+    kind,
+    content: "Use the new icon.",
+  };
+  return Effect.gen(function* () {
+    const receipts = yield* SteeringReceipts.SteeringReceipts;
+    const routing = yield* SteeringRouting;
+    yield* receipts.receive(send);
+    return { outcome: yield* routing.route(send.commandId), steered: upstream.steered };
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        SteeringRoutingModule.layerWith({
+          toolWaitBoundMs: SteeringRoutingModule.DEFAULT_TOOL_WAIT_BOUND_MS,
+        }),
+        SteeringReceipts.layer,
+      ).pipe(
+        Layer.provideMerge(Layer.succeed(SteeringDeliveryAdapter, upstream.service)),
+        Layer.provideMerge(FactoryDrainControl.layer),
+        Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+        Layer.provideMerge(
+          FakeSteeringCoordinator.layer({
+            step: { _tag: "Active", currentAttemptId: base.attemptId },
+            turnEpoch,
+          }),
+        ),
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
+    ),
+  );
+};
+
+it.effect("never offers Claude a factory steer, and shows it as not sent; Codex gets it", () =>
+  Effect.gen(function* () {
+    const claude = yield* routeThroughAdapter("claudeAgent");
+    assert.deepEqual(claude.outcome, { _tag: "Blocked", reason: "adapter_cannot_deliver" });
+    assert.deepEqual(claude.steered, []);
+    const codex = yield* routeThroughAdapter("codex");
+    assert.equal(codex.outcome._tag, "Offered");
+    assert.equal(codex.steered.length, 1);
+    // Codex can take one in a run; with no turn open it is not sent, for that reason (Sol S12).
+    const between = yield* routeThroughAdapter("codex", null);
+    assert.deepEqual(between.outcome, { _tag: "Blocked", reason: "no_open_turn" });
+    assert.deepEqual(between.steered, []);
+    // A queued Send needs the next turn, even with a Codex turn open (Sol S13).
+    const queued = yield* routeThroughAdapter("codex", 7, "queue");
+    assert.deepEqual(queued.outcome, { _tag: "Blocked", reason: "no_next_turn" });
+    assert.deepEqual(queued.steered, []);
+    const unknown = yield* routeThroughAdapter("opencode");
+    assert.deepEqual(unknown.outcome, { _tag: "Blocked", reason: "adapter_cannot_deliver" });
+  }),
+);

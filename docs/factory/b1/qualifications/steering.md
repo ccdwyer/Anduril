@@ -5,7 +5,7 @@ change the signed register in [`baseline/freeze/README.md`](../../baseline/freez
 into the register amendment that comes before B1 scoring, and that amendment needs Fable's signature on the new
 blob. Live-progress rulings are in [`live-progress.md`](live-progress.md).
 
-All four rulings were made by Claude Fable 5.2, an AI model, as Chris's single delegate in T3 thread
+All rulings were made by Claude Fable 5.2, an AI model, as Chris's single delegate in T3 thread
 `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. Fable ruled from the builder's description, plan 3.4 and 3.5 and the signed
 register, without reading the branch. There is no independent second reviewer. Each ruling permits
 implementation, not scoring.
@@ -137,6 +137,42 @@ credential files". Conditions for the uid step: reads are attempted from the bui
 files at the usual locations; the user is unprivileged; sudoers allows running only as that user; worktrees are
 not readable across projects; the commands to add and remove it are documented.
 
+## Q8. Claude corrections during a run (2026-12-06 05:57 UTC)
+
+**Ruling (option B).** Claude is never handed a factory steer for now. Its stock queue can run a steer after the
+turn has ended, outside the turn it was bound to. Codex takes a steer into the exact open provider turn only.
+
+- A test proves the Claude adapter is never offered a factory steer.
+- The Blocked reason is accurate. `adapter_cannot_deliver` reads "this agent can't take corrections during a run
+  yet". It does not read as a failed delivery. Stop and escalate stay available.
+- Stock Claude steering is unchanged byte for byte. `ClaudeAdapterV2.ts` and its tests have no diff, and those stock steer tests pass.
+- **Claude prompt binding is a prerequisite for B1 scoring on Claude.** A Claude steer must be bound to the provider
+  turn it joins before Claude trials can score. The design goes back to Fable if it changes what "delivered"
+  means or touches the plan 3.4 table.
+- Sol ledger: S11 was raised in round 5, fixed after the budget ran out, and reviewed in one scoped extra round.
+
+## Q9. Who acts in steering (2026-12-06 06:20 UTC)
+
+**Ruling (option A).** In B1 every session with `orchestration:operate` acts as one principal, `environment-owner`.
+That principal is the author of its Sends and the project owner and PM of every factory request. The author, PM
+and owner rules stay in code behind one replaceable lookup, `SteeringIdentity`.
+
+- Agent and MCP sessions never act as the principal. A table-driven test covers every steering RPC.
+- An agent's own message to a thread of an active factory request is refused or recorded as agent-authored, never
+  as `environment-owner`. This is a scoring prerequisite, next to the stock-Send refusal (composer ruling,
+  condition 1).
+- Read-only sessions cannot Send, Stop, confirm, withdraw or clarify.
+- Each accepted write records the principal and the session subject in `factory_steering_actors`.
+- The project owner's powers from earlier rulings fall to this principal: lifting drain or freeze, and receiving
+  escalations.
+- For scoring, a test with two principals injected at the lookup and run through the real RPC handlers is enough.
+  The race row "two material commands from different people" runs with two separate sessions. The B1 report must
+  say that separation of author, PM and owner between real people was not exercised, and that everyone with an
+  operate session held every power.
+- Per-person identity comes first for any use in which two people are meant to have different rights.
+- The boundary also rests on Q6: a builder running as the same macOS user can read the desktop session's
+  credentials.
+
 ## Where the code stands
 
 The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
@@ -231,3 +267,14 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q6 wiring: apply `builderEnvironment` and `builderLaunch` where builder provider processes start, and
   `builderMcpCapabilities` where their MCP session is issued. This needs a way to tell a builder thread
   apart when its session starts.
+- Q8: Claude prompt binding is not built, so B1 cannot score on Claude yet. Codex steers reach only the exact
+  open provider turn.
+- Q9: the agent-authored rule for thread-tool sends and the stock-Send refusal are not built. Both are scoring
+  prerequisites.
+- Escalate on a Blocked delivery has no command; Fable has not ruled. The composer shows Stop only.
+- No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
+- A confirmed Send whose step changed attempt before each of its three claims is Blocked with
+  `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. Re-routing it automatically
+  belongs in the sweep slice with the escalation sweep and resume after lift. Until then the author re-sends.
+- Q1: Confirm cannot yet show the author what changed in between, because the composer contract carries no
+  change description (Fable, 2026-12-06 07:36 UTC, composer S5). It is a scoring prerequisite.

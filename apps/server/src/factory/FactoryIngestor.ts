@@ -7,6 +7,7 @@ import type {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  FactoryTurnEpoch,
   OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
 import {
@@ -127,6 +128,20 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
   const activeTarget = Effect.fn("FactoryIngestor.activeTarget")(function* (place: Placement) {
     const targets = yield* coordinator.currentTargets(place.requestId);
     return targets.find((target) => target.stepId === place.stepId);
+  });
+
+  /** A turn still open when its attempt ends or is superseded ends here, steering's hook included. */
+  const endOpenTurn = Effect.fn("FactoryIngestor.endOpenTurn")(function* (
+    attemptId: FactoryAttemptId,
+  ) {
+    const [open] = yield* sql<{ readonly turn_epoch: FactoryTurnEpoch }>`
+      SELECT turn_epoch FROM factory_attempts
+      WHERE attempt_id = ${attemptId} AND active = 1 AND turn_open = 1 AND turn_epoch IS NOT NULL
+    `;
+    if (open === undefined) return;
+    const ended = { attemptId, turnEpoch: open.turn_epoch, reason: "interrupted" } as const;
+    yield* coordinator.endTurn(ended);
+    yield* turnHooks.turnEnded(ended);
   });
 
   /** The runner's opening handshake for the attempt it now serves (a re-lease is a new epoch). */
@@ -261,14 +276,24 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         const attemptId = op.attemptId as FactoryAttemptId;
         // Neither needs a placement, so neither may ask admission (an unknown attempt ends as a no-op).
         if (op.phase === "ended") {
+          // Recovery can cancel the attempt before its turn.
+          yield* endOpenTurn(attemptId);
           yield* coordinator.endAttempt(attemptId);
           return;
         }
         if (op.phase === "queued") return;
         const place = yield* placement(op.threadId);
         if (place === null) return;
-        const known = (yield* activeTarget(place))?.attemptId === attemptId;
-        if (known) return;
+        const current = yield* activeTarget(place);
+        if (current?.attemptId === attemptId) return;
+        // A new attempt supersedes the current one, whose turn's own end is ignored later. A
+        // replayed, already registered attempt supersedes nothing.
+        const registered = yield* sql`
+          SELECT attempt_id FROM factory_attempts WHERE attempt_id = ${attemptId}
+        `;
+        if (current !== undefined && registered.length === 0) {
+          yield* endOpenTurn(current.attemptId);
+        }
         yield* coordinator.registerAttempt({
           requestId: place.requestId,
           runId: op.runId as FactoryRunId,

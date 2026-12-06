@@ -18,6 +18,7 @@ import type * as SqlError from "effect/sql/SqlError";
 
 import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
+import { recordTransition } from "./SteeringAttribution.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 
 /** Register D8: from receipt, 10 min to the author, then 30 min to the project owner. */
@@ -174,6 +175,7 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
                   confirmed_at = ${now}
               WHERE command_id = ${input.commandId}
             `;
+            yield* recordTransition(sql, input.commandId, "confirm", input.actor);
             const released = yield* sql<HoldRow>`
               SELECT hold_id, step_id FROM factory_steering_holds
               WHERE command_id = ${input.commandId} AND state = 'released'
@@ -239,6 +241,7 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
               SET delivery_state = 'withdrawn', withdrawn_by = ${input.actor}, withdrawn_at = ${now}
               WHERE command_id = ${input.commandId}
             `;
+          yield* recordTransition(sql, input.commandId, "withdraw", input.actor);
           yield* Effect.forEach(held, (hold) =>
             appendEvent({
               ...eventBase(command, hold.step_id),
@@ -325,6 +328,7 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
               WHERE command_id = ${input.commandId} AND state = 'held'
                 AND classification = 'ambiguous'
             `;
+            yield* recordTransition(sql, input.commandId, "clarify", input.actor);
             return { alreadyDone: false };
           }),
         )

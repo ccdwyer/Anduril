@@ -1,0 +1,112 @@
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { forkParked } from "../../serverActivation.ts";
+import { FactoryAdmission, FactoryAdmissionError } from "../FactoryAdmission.ts";
+import { FactoryTurnHookError, FactoryTurnHooks } from "../FactoryTurnHooks.ts";
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
+import * as SteeringClassification from "./SteeringClassification.ts";
+import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
+import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
+import * as SteeringReceipts from "./SteeringReceipts.ts";
+import * as SteeringResolution from "./SteeringResolution.ts";
+import * as SteeringRouting from "./SteeringRouting.ts";
+import * as SteeringRpc from "./SteeringRpc.ts";
+import * as SteeringSignals from "./SteeringSignals.ts";
+import * as SteeringStops from "./SteeringStops.ts";
+import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
+import * as SteeringUpstreamTurnControl from "./SteeringUpstreamTurnControl.ts";
+
+/** Routing on the real coordinator and harnesses. One reference, so every user shares it. */
+const layerRouting = SteeringRouting.layerWith({
+  toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
+}).pipe(
+  Layer.provideMerge(SteeringUpstreamDelivery.layer),
+  Layer.provideMerge(FactoryDrainControl.layer),
+  Layer.provideMerge(SteeringCoordinatorAdapter.layer),
+);
+
+/**
+ * B1-14: LP's ingestor calls this inside its transaction, right after the turn's end. That turn's
+ * receipts seen before the end go first, so a steer the agent got is not blocked as unanswered.
+ */
+export const layerTurnHooksOnRouting = Layer.effect(
+  FactoryTurnHooks,
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const acknowledgePending = yield* SteeringSignals.pendingAcknowledger;
+    return {
+      turnEnded: Effect.fn("SteeringRuntime.turnEnded")(
+        function* ({ attemptId, turnEpoch }) {
+          const [turn] = yield* sql<{ readonly native_turn_ref: string }>`
+            SELECT native_turn_ref FROM factory_turns
+            WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+          `;
+          if (turn !== undefined) yield* acknowledgePending(turn.native_turn_ref);
+          yield* routing.turnEnded({ attemptId, turnEpoch });
+        },
+        Effect.mapError((cause) => new FactoryTurnHookError({ hook: "turnEnded", cause })),
+      ),
+    };
+  }),
+);
+
+export const layerTurnHooks = layerTurnHooksOnRouting.pipe(
+  Layer.provide(Layer.merge(layerRouting, SteeringSignals.layerReceipts)),
+);
+
+/** B1-18: a failed read is an error to retry, never a refusal (which would keep a thread stock). */
+export const layerAdmission = Layer.effect(
+  FactoryAdmission,
+  Effect.gen(function* () {
+    const control = yield* FactoryDrainControl.FactoryDrainControl;
+    return {
+      admitsNewRequest: control.admitsNewRequest.pipe(
+        Effect.mapError((cause) => new FactoryAdmissionError({ cause })),
+      ),
+    };
+  }),
+).pipe(Layer.provide(layerRouting));
+
+const TOOL_WAIT_SWEEP = "10 seconds";
+
+/** Off unless T3CODE_FACTORY=1, like the ingestor. */
+export const layerWorkers = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
+    if (!enabled) return;
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* SteeringSignals.startAcknowledger;
+    const logFailure = (task: string) =>
+      Effect.catchCause((cause: unknown) =>
+        Effect.logWarning("factory.steering.worker-failed", { task, cause }),
+      );
+    // Continuations a crash left between claim and start.
+    yield* forkParked(routing.resumeContinuations().pipe(logFailure("resumeContinuations")));
+    yield* forkParked(
+      routing
+        .expireToolWaits()
+        .pipe(logFailure("expireToolWaits"), Effect.repeat(Schedule.spaced(TOOL_WAIT_SWEEP))),
+    );
+  }),
+).pipe(Layer.provide(Layer.merge(layerRouting, SteeringSignals.layerReceipts)));
+
+/** B1-12: the composer's calls, on the same routing as delivery. */
+export const layerRpc = SteeringRpc.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      SteeringReceipts.layer,
+      SteeringStops.layer,
+      SteeringResolution.layerWith(SteeringResolution.DEFAULT_ESCALATION_DEADLINES),
+    ).pipe(
+      Layer.provideMerge(SteeringClassification.layer),
+      Layer.provideMerge(SteeringClassifierModel.layerUnconfigured),
+      Layer.provideMerge(SteeringUpstreamTurnControl.layer),
+      Layer.provideMerge(layerRouting),
+    ),
+  ),
+);

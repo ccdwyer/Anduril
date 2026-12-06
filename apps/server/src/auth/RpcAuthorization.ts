@@ -30,6 +30,7 @@ import {
   AuthTerminalReadScope,
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
+  FACTORY_STEERING_WS_METHODS,
   FACTORY_WS_METHODS,
   RpcScopeAuthorization,
   WS_METHODS,
@@ -268,6 +269,13 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
   // B1 live progress
   [FACTORY_WS_METHODS.subscribeActivity]: AuthOrchestrationReadScope,
+  // B1 steering
+  [FACTORY_STEERING_WS_METHODS.getComposerState]: AuthOrchestrationReadScope,
+  [FACTORY_STEERING_WS_METHODS.send]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.confirm]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.withdraw]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.clarify]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.stop]: AuthOrchestrationOperateScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

@@ -317,6 +317,22 @@ const migration0012 = Effect.gen(function* () {
   `;
 });
 
+const migration0013 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable's identity ruling, condition 4: who made each committed transition, as principal and
+  // session. One row per transition, so a second confirmation keeps its own.
+  yield* sql`
+    CREATE TABLE factory_steering_actors (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      command_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      principal TEXT NOT NULL,
+      session_subject TEXT NOT NULL,
+      recorded_at TEXT NOT NULL
+    )
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -330,9 +346,27 @@ const loader = Migrator.fromRecord({
   "10_SteeringContinuation": migration0010,
   "11_SteeringDrainControl": migration0011,
   "12_SteeringFreezeHolds": migration0012,
+  "13_SteeringActors": migration0013,
 });
 
+const LATEST_STEERING_MIGRATION_ID = 13;
+
 const run = Migrator.make({});
+
+/** Read-only, so a current database never takes the write lock (CLI startup runs it too). */
+export const hasPendingFactorySteeringMigrations = Effect.fn("hasPendingFactorySteeringMigrations")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const ledger = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${MIGRATIONS_TABLE}
+  `;
+    if (ledger.length === 0) return true;
+    const [latest] = yield* sql<{ readonly id: number | null }>`
+    SELECT MAX(migration_id) AS id FROM factory_steering_sql_migrations
+  `;
+    return (latest?.id ?? 0) < LATEST_STEERING_MIGRATION_ID;
+  },
+);
 
 export const runFactorySteeringMigrations = Effect.fn("runFactorySteeringMigrations")(function* () {
   return yield* run({ loader, table: MIGRATIONS_TABLE });

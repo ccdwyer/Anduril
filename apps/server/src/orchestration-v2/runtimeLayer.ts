@@ -1,9 +1,10 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
-import * as FactoryAdmission from "../factory/FactoryAdmission.ts";
 import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
 import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
 import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
-import * as FactoryTurnHooks from "../factory/FactoryTurnHooks.ts";
+import * as SteeringRuntime from "../factory/steering/SteeringRuntime.ts";
+import * as SteeringIdentity from "../factory/steering/SteeringIdentity.ts";
+import * as SteeringSignals from "../factory/steering/SteeringSignals.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -138,6 +139,8 @@ const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
       ProjectionStore.layer,
       ThreadCommandExecutor.layer,
       GitVcsDriver.layer,
+      // B1 Steering: native steer receipts, queued for SteeringRuntime's acknowledger.
+      SteeringSignals.layer.pipe(Layer.provide(SteeringSignals.layerReceipts)),
     ),
   ),
 );
@@ -456,20 +459,28 @@ export const layer = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
 );
 
+const layerSteeringDependencies = Layer.mergeAll(
+  FactoryCoordinator.layer,
+  layerThreadManagementProvided,
+  SteeringIdentity.layer,
+);
+
 export const layerProduction = Layer.mergeAll(
   // B1 live progress: off unless T3CODE_FACTORY=1. Both share one coordinator (layers memoize by
   // reference), so live delivery sees every append.
-  // B1 Steering replaces the no-op turn hooks and admit-all admission in its wiring slice.
   FactoryIngestor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         FactoryCoordinator.layer,
-        FactoryTurnHooks.layerNoop,
-        FactoryAdmission.layerAdmitAll,
+        SteeringRuntime.layerTurnHooks.pipe(Layer.provide(layerSteeringDependencies)),
+        SteeringRuntime.layerAdmission.pipe(Layer.provide(layerSteeringDependencies)),
         layerEventSink,
       ),
     ),
   ),
+  // B1 Steering: routing, acknowledgments and its startup work, on the same coordinator.
+  SteeringRuntime.layerWorkers.pipe(Layer.provide(layerSteeringDependencies)),
+  SteeringRuntime.layerRpc.pipe(Layer.provide(layerSteeringDependencies)),
   FactoryMonitor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

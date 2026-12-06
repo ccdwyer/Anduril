@@ -179,6 +179,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { isFactorySteerMessage } from "../../factory/steering/SteeringMessageIds.ts";
 import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
@@ -1721,6 +1722,10 @@ export interface CodexAppServerClientFactoryShape {
     ProviderAdapter.ProviderAdapterOpenSessionError,
     Scope.Scope
   >;
+  /** The app-server's pid for a client this factory opened; the factory's CPU probe reads it. */
+  readonly processIdOf?: (
+    client: CodexClient.CodexAppServerClient["Service"],
+  ) => number | undefined;
 }
 
 export class CodexAppServerClientFactory extends Context.Service<
@@ -2103,8 +2108,10 @@ export const layerAppServerClientFactory: Layer.Layer<
     const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
     const agentScope = yield* AgentScope;
     const portDiscovery = yield* PortScanner.PortDiscovery;
+    const processIds = new WeakMap<CodexClient.CodexAppServerClient["Service"], number>();
 
     return CodexAppServerClientFactory.of({
+      processIdOf: (client) => processIds.get(client),
       open: Effect.fn("CodexAdapterV2.open")(function* (input) {
         const scope = yield* Scope.Scope;
         const environment = {
@@ -2154,9 +2161,11 @@ export const layerAppServerClientFactory: Layer.Layer<
                 logger: protocolLogger,
               };
         const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
-        return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+        const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
           Effect.provide(context),
         );
+        processIds.set(client, handle.pid);
+        return client;
       }),
     });
   }),
@@ -2734,7 +2743,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const steer = clientId == null ? undefined : context.pendingSteers?.get(clientId);
           if (clientId == null || steer === undefined) return Effect.void;
           context.pendingSteers?.delete(clientId);
-          return emitProviderEvent({ ...steer, status: "completed", atPromptStart: true });
+          return emitProviderEvent({
+            ...steer,
+            status: "completed",
+            atPromptStart: true,
+            nativeReceipt: true,
+          });
         };
 
         // Every Codex thread shares this session, so a phase names the one thread it describes.
@@ -8835,6 +8849,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
           backgroundTasksEndWithProcess: true,
+          // One app-server runs every thread's commands on this session.
+          harnessProcess: () =>
+            Effect.sync(() => {
+              const pid = clientFactory.processIdOf?.(client);
+              return pid === undefined ? undefined : { pid, sharedAcrossThreads: true };
+            }),
           // Idle release can beat delayed subagent resumes: Codex reports them completed between turns with no resume-expected signal.
           hasPendingBackgroundWork: Effect.gen(function* () {
             for (const items of (yield* Ref.get(runningCommandItemsByTurn)).values()) {
@@ -9149,6 +9169,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               while (activeTurn?.capacityRetryPending !== undefined) {
                 activeTurn = yield* Deferred.await(activeTurn.capacityRetryPending);
               }
+              // B1 Steering: a factory steer joins the turn it names, never a later one.
+              if (
+                isFactorySteerMessage(turnInput.message.messageId) &&
+                activeTurn?.providerTurnId !== turnInput.providerTurnId
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver: CODEX_PROVIDER,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              }
               if (activeTurn === undefined) {
                 return yield* toProtocolError(
                   `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
@@ -9215,14 +9246,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             },
             (effect, turnInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterSteerRunError({
-                      driver: CODEX_PROVIDER,
-                      providerThreadId: turnInput.providerThread.id,
-                      providerTurnId: turnInput.providerTurnId,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterSteerRunError({
+                        driver: CODEX_PROVIDER,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId: turnInput.providerTurnId,
+                        cause,
+                      }),
                 ),
               ),
           ),

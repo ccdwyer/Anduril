@@ -238,6 +238,10 @@ import {
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  factorySteerDelivery,
+  isFactorySteerMessage,
+} from "../factory/steering/SteeringMessageIds.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -3790,7 +3794,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const unread = turnItems.filter(
       (item) =>
         item.type === "user_message" &&
-        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+        // B1 Steering: routing owns an unread factory steer's fallback.
+        !isFactorySteerMessage(item.messageId),
     );
     if (unread.length === 0) return;
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
@@ -7139,6 +7145,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         forceRestart: input.forceRestart || selectionMustApplyNow || attachmentsNeedRestart,
       }),
     );
+    // B1 Steering: a factory steer joins the provider turn it names as a steer, or is refused.
+    const factorySteer = factorySteerDelivery(input.messageId);
+    if (
+      isFactorySteerMessage(input.messageId) &&
+      (steeringPolicy !== "active_steering" || providerTurn.id !== factorySteer?.providerTurnId)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: input.command.commandId,
+        commandType: input.command.type,
+        cause: "The turn this factory steer names is no longer open.",
+      });
+    }
 
     if (steeringPolicy === "active_steering") {
       yield* refuseAboveDispatchModeLimit(
@@ -7150,7 +7168,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
       // Only a user's steer carries the picker's selection; the adapter applies it to the live turn.
       const steerCarriesSelection =
-        input.delegatedCompletion === undefined && input.notification === undefined;
+        input.delegatedCompletion === undefined &&
+        input.notification === undefined &&
+        factorySteer === null;
       if (
         steerCarriesSelection &&
         (instanceChanged ||
@@ -8458,6 +8478,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           dispatchMode = { type: "queue_after_active" };
         }
       }
+    }
+    // B1 Steering: a factory steer goes into the run it names, as sent, or is refused.
+    if (
+      isFactorySteerMessage(command.messageId) &&
+      (command.dispatchMode.type !== "steer_active" ||
+        dispatchMode.type !== "steer_active" ||
+        dispatchMode.targetRunId !== command.dispatchMode.targetRunId)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The turn this factory steer names is no longer open.",
+      });
     }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);

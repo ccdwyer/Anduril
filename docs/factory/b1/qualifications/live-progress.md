@@ -71,4 +71,55 @@ A probe that can see CPU time is a § 11 prerequisite for:
   "output-only probe" run, `none` for a run with no probe measurement, and `with_cpu` once any probe in the run
   measured CPU. A run record copies it at the end of the run. A projection stored before this change only
   counts probes taken after the upgrade.
-- **Not done (scoring prerequisite).** No runner-side helper measures process-tree CPU, on either harness.
+- **Built, unscored (Fable, 2026-12-06 02:58 UTC).** On macOS, a small C helper (`apps/server/scripts/factory-cpu-helper`)
+  reads `proc_pid_rusage` v2 (own CPU plus reaped-children CPU) for each live descendant of the harness
+  process. It is built locally and not bundled; the server takes its path from `T3CODE_FACTORY_CPU_HELPER` and
+  logs its sha256 at start. CPU is summed per top-level command subtree: a new subtree counts in full and a fall
+  counts as zero. The floor is 0.10 s of CPU per 10 s probe. Each probe records `cpuDeltaMs`, or `null` with
+  `cpuUnknownCause` (`harness_pid_unknown`, `process_table_failed`, `cpu_helper_unavailable`, `no_baseline`,
+  `process_changed`, `shared_harness_busy`).
+  - Claude Code runs one CLI process per thread. Codex runs one app-server per provider session, shared by
+    several threads, so its CPU counts for a thread only when no other thread's command on that session ran
+    during the interval; otherwise the cause is `shared_harness_busy`.
+  - Fable's three checks, with the real helper and sampler on the pilot Mac (three 10 s probes each, in ms):
+    short sequential children 9979, 9971, 9950; idle sibling 16, 17, 17; reaped child 1496, 0, 0 (counted once).
+  - An unscored Codex trial in a pilot home, with a silent 100 s CPU-bound test, recorded four
+    "Still using CPU" probes (10006, 10005, 9884, 8187 ms) before the command finished.
+- **Not done (scoring prerequisites).** Fable's signature on the floor and method in the register amendment;
+  the three checks re-run with the helper running as the builder user (Q6); the § 11 items; unknown probes
+  reported by cause and per harness.
+
+### CPU test notes
+
+Fable asked for these two scripts in the branch notes (02:58 UTC). `shortkids.sh` is a silent parent that runs
+many short busy children; `rusage.py` reads one pid's own and reaped-children CPU, which the helper replaced.
+
+```sh
+#!/bin/sh
+# Silent parent that runs many sequential busy children, each ~0.3 s.
+i=0
+while [ $i -lt 200 ]; do
+  node -e 'const u=Date.now()+300;while(Date.now()<u){}'
+  i=$((i+1))
+done
+```
+
+```python
+import ctypes, sys
+# rusage_info_v2 layout (libproc.h): uuid[16], then uint64 fields.
+FIELDS = ["user_time","system_time","pkg_idle_wkups","interrupt_wkups","pageins","wired_size",
+  "resident_size","phys_footprint","proc_start_abstime","proc_exit_abstime","child_user_time",
+  "child_system_time","child_pkg_idle_wkups","child_interrupt_wkups","child_pageins","child_elapsed_abstime",
+  "diskio_bytesread","diskio_byteswritten"]
+class RU(ctypes.Structure):
+    _fields_ = [("uuid", ctypes.c_uint8*16)] + [(f, ctypes.c_uint64) for f in FIELDS]
+lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+tb = ctypes.CDLL("/usr/lib/libSystem.dylib")
+class TB(ctypes.Structure): _fields_=[("numer",ctypes.c_uint32),("denom",ctypes.c_uint32)]
+t = TB(); tb.mach_timebase_info(ctypes.byref(t))
+pid = int(sys.argv[1]); ru = RU()
+r = lib.proc_pid_rusage(pid, 2, ctypes.byref(ru))
+if r != 0: print("err", r, ctypes.get_errno()); sys.exit(1)
+ns = lambda v: v * t.numer / t.denom / 1e9
+print("self=%.2fs children=%.2fs" % (ns(ru.user_time+ru.system_time), ns(ru.child_user_time+ru.child_system_time)))
+```

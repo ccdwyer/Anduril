@@ -126,6 +126,19 @@ export const FactoryLivenessPayload = Schema.Struct({
   measuredSignals: Schema.optional(Schema.Array(FactoryProbeSignal)),
   /** The measured signals that grew since the last probe. */
   grewSignals: Schema.optional(Schema.Array(FactoryProbeSignal)),
+  /** Probe only, where the CPU signal applies: CPU used since the last sample; null if unknown. */
+  cpuDeltaMs: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  /** Probe only, where the CPU signal applies and could not be measured: why (reported per harness). */
+  cpuUnknownCause: Schema.optional(
+    Schema.Literals([
+      "harness_pid_unknown",
+      "process_table_failed",
+      "cpu_helper_unavailable",
+      "no_baseline",
+      "process_changed",
+      "shared_harness_busy",
+    ]),
+  ),
 });
 
 export const FactoryEvidencePayload = Schema.Struct({
