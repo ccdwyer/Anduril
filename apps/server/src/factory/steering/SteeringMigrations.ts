@@ -300,9 +300,11 @@ const migration0012 = Effect.gen(function* () {
   // Set while a releasing verdict waits for the freeze to lift; the hold says why it is held.
   yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN frozen_at TEXT`;
   // An effect request refused under freeze, kept to be checked and claimed again on lift.
+  // `released` = 1 once a lift claimed it; the row goes when that claim is dispatched.
   yield* sql`
     CREATE TABLE factory_steering_frozen_effects (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      released INTEGER NOT NULL DEFAULT 0,
       effect_key TEXT NOT NULL UNIQUE,
       effect_type TEXT NOT NULL,
       request_id TEXT NOT NULL,

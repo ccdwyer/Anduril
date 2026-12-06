@@ -684,8 +684,10 @@ it.effect(
         { effectKey, outcome: { _tag: "Claimed" } },
         { effectKey: second, outcome: { _tag: "Claimed" } },
       ]);
-      assert.deepStrictEqual(yield* keptKeys, []);
+      // Released claims stay listed until their dispatch begins.
+      assert.deepStrictEqual(yield* keptKeys, [effectKey, second]);
       assert.strictEqual((yield* dispatcher.dispatch(effectKey))._tag, "Confirmed");
+      assert.deepStrictEqual(yield* keptKeys, [second]);
       assert.deepStrictEqual(
         (yield* FakeSteeringCoordinator.events).filter((event) => event.type === "effect.blocked"),
         [
@@ -796,3 +798,51 @@ it.effect("reconciles under freeze by readback only, and claims again only after
     }).pipe(Effect.provide(testLayer(sent)));
   }),
 );
+
+it.effect("offers a released claim again until it is dispatched, frozen again or not", () => {
+  const sender = fakeSender();
+  const second = SteeringEffectKey.make("push:request:1:step:build:def456");
+  const claimed = { _tag: "Claimed" } as const;
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* setControl("freeze");
+    yield* dispatcher.claim(request());
+    yield* dispatcher.claim(request({ effectKey: second, payload: '{"head":"def456"}' }));
+    yield* setControl("open");
+    yield* dispatcher.releaseFrozen();
+    // The caller stopped before dispatching either: the next release offers both again.
+    assert.deepStrictEqual(yield* dispatcher.releaseFrozen(), [
+      { effectKey, outcome: claimed },
+      { effectKey: second, outcome: claimed },
+    ]);
+    yield* dispatcher.dispatch(effectKey);
+    yield* setControl("freeze");
+    assert.deepStrictEqual(yield* dispatcher.releaseFrozen(), [
+      { effectKey: second, outcome: claimed },
+    ]);
+    assert.strictEqual((yield* dispatcher.dispatch(second))._tag, "Confirmed");
+    assert.deepStrictEqual(yield* dispatcher.releaseFrozen(), []);
+    assert.deepStrictEqual(yield* keptKeys, []);
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("keeps a queued key for releaseFrozen when it is claimed again after the lift", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* setControl("freeze");
+    yield* dispatcher.claim(request());
+    yield* setControl("open");
+    assert.deepStrictEqual(yield* dispatcher.claim(request({ payload: '{"head":"other"}' })), {
+      _tag: "KeyConflict",
+    });
+    assert.deepStrictEqual(yield* dispatcher.claim(request()), {
+      _tag: "Refused",
+      reason: "frozen",
+    });
+    assert.isUndefined(yield* effectState);
+    assert.deepStrictEqual(yield* dispatcher.releaseFrozen(), [
+      { effectKey, outcome: { _tag: "Claimed" } },
+    ]);
+  }).pipe(Effect.provide(testLayer(sender)));
+});

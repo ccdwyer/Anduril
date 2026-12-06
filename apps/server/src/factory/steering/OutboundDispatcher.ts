@@ -124,7 +124,8 @@ export class OutboundDispatcher extends Context.Service<
     ) => Effect.Effect<OutboundReconcileOutcome, DispatchError>;
     /**
      * B1-18, after a lift: each request refused under freeze, in arrival order, claimed again
-     * with every check run afresh. The caller dispatches the ones `Claimed`.
+     * with every check run afresh. The caller dispatches the ones `Claimed`. Claims an earlier
+     * call made but nobody dispatched come first, again, in any mode.
      */
     readonly releaseFrozen: () => Effect.Effect<
       ReadonlyArray<{
@@ -377,7 +378,14 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   ) {
     const existing = yield* readEffect(request.effectKey);
     if (existing !== undefined) return duplicateOf(existing, request);
-    if (!(yield* control.admitsNewWork)) return yield* keepFrozen(request);
+    // A key still kept from the freeze waits for releaseFrozen, in any mode.
+    const [queued] = yield* sql<{ readonly seq: number }>`
+      SELECT seq FROM factory_steering_frozen_effects
+      WHERE effect_key = ${request.effectKey} AND released = 0
+    `;
+    if (queued !== undefined || !(yield* control.admitsNewWork)) {
+      return yield* keepFrozen(request);
+    }
     const row = { request_id: request.requestId, step_id: request.stepId };
     const { refusal, intentRevision } = yield* refusalFor({
       ...request,
@@ -428,13 +436,33 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   const releaseFrozen: OutboundDispatcher["Service"]["releaseFrozen"] = Effect.fn(
     "OutboundDispatcher.releaseFrozen",
   )(function* () {
-    const kept = yield* store(sql<FrozenRow>`
-      SELECT * FROM factory_steering_frozen_effects ORDER BY seq
-    `);
+    // Claimed by an earlier release but never dispatched: a crash, or a failure later in that run.
+    const undispatched = yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+            DELETE FROM factory_steering_frozen_effects
+            WHERE released = 1 AND effect_key NOT IN (
+              SELECT effect_key FROM factory_steering_effects
+              WHERE state = 'claimed' AND send_started_at IS NULL
+            )
+          `;
+          return yield* sql<{ readonly effect_key: string }>`
+            SELECT effect_key FROM factory_steering_frozen_effects WHERE released = 1 ORDER BY seq
+          `;
+        }),
+      ),
+    );
     const released: Array<{
       readonly effectKey: SteeringEffectKey;
       readonly outcome: OutboundClaimOutcome;
-    }> = [];
+    }> = undispatched.map((row) => ({
+      effectKey: SteeringEffectKey.make(row.effect_key),
+      outcome: { _tag: "Claimed" },
+    }));
+    const kept = yield* store(sql<FrozenRow>`
+      SELECT * FROM factory_steering_frozen_effects WHERE released = 0 ORDER BY seq
+    `);
     for (const held of kept) {
       // Frozen again mid-way: the rest stay kept, in order, for the next lift.
       const outcome = yield* store(
@@ -442,11 +470,16 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
           Effect.gen(function* () {
             if (!(yield* control.admitsNewWork)) return "frozen" as const;
             const taken = yield* sql`
-              DELETE FROM factory_steering_frozen_effects WHERE seq = ${held.seq}
+              UPDATE factory_steering_frozen_effects SET released = 1
+              WHERE seq = ${held.seq} AND released = 0
               RETURNING seq
             `;
             if (taken.length === 0) return null;
-            return yield* claimInTransaction(requestOf(held));
+            const claimed = yield* claimInTransaction(requestOf(held));
+            if (claimed._tag !== "Claimed") {
+              yield* sql`DELETE FROM factory_steering_frozen_effects WHERE seq = ${held.seq}`;
+            }
+            return claimed;
           }),
         ),
       );
@@ -469,6 +502,11 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
           sql.withTransaction(
             Effect.gen(function* () {
               const now = DateTime.formatIso(yield* DateTime.now);
+              // A released claim is handed over once its dispatch begins.
+              yield* sql`
+                DELETE FROM factory_steering_frozen_effects
+                WHERE effect_key = ${effectKey} AND released = 1
+              `;
               const [row] = yield* sql<EffectRow>`
             UPDATE factory_steering_effects SET send_started_at = ${now}
             WHERE effect_key = ${effectKey} AND state = 'claimed' AND send_started_at IS NULL
