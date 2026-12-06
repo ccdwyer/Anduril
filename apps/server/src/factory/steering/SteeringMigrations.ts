@@ -245,6 +245,8 @@ const migration0010 = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // B1-14. The open turn a hand-off was bound to; NULL for the attempt's next turn.
   yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_turn_epoch INTEGER`;
+  // The ended turn whose continuation carries this hand-off.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN continued_from_epoch INTEGER`;
   // A turn the coordinator confirmed ended. A hand-off is never bound to it afterwards, and its
   // unread hand-offs move to one continuation turn.
   yield* sql`
@@ -252,6 +254,8 @@ const migration0010 = Effect.gen(function* () {
       attempt_id TEXT NOT NULL,
       turn_epoch INTEGER NOT NULL,
       ended_at TEXT NOT NULL,
+      -- NULL when nothing was continued; 'pending' until the adapter call has returned.
+      continuation TEXT,
       PRIMARY KEY (attempt_id, turn_epoch)
     ) WITHOUT ROWID
   `;

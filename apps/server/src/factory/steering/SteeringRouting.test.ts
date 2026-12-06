@@ -60,7 +60,8 @@ interface FakeAdapter {
   /** Runs inside the hand-off, before the ack is returned. */
   onDeliver?: (input: DeliverInput) => Effect.Effect<void>;
   delivered: Array<DeliverInput>;
-  continueAck: SteeringDeliveryAdapter.SteeringDeliveryAck | "error";
+  /** "die" stands in for the process exiting during the call. */
+  continueAck: SteeringDeliveryAdapter.SteeringDeliveryAck | "error" | "die";
   continued: Array<ContinueInput>;
 }
 
@@ -107,6 +108,7 @@ const testLayer = (
               Effect.gen(function* () {
                 adapter.continued.push(input);
                 if (adapter.continueAck === "error") return yield* fail("continueTurn");
+                if (adapter.continueAck === "die") return yield* Effect.die("process exited");
                 return adapter.continueAck;
               }),
           });
@@ -775,4 +777,66 @@ it.effect("keeps no late receipt for a hand-off that was never issued", () => {
     yield* routing.acknowledge({ commandId, deliveryId: `${commandId}#01`, level: "accepted" });
     assert.deepStrictEqual(yield* sql`SELECT * FROM factory_steering_late_receipts`, []);
   }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("resumes a continuation the process never finished starting", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    assert.strictEqual((yield* commandState)?.delivery_state, "routed");
+    // Replaying the turn end finds nothing to move; the recorded continuation is what resumes.
+    assert.deepStrictEqual(yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 }), {
+      continued: 0,
+    });
+    adapter.continueAck = { _tag: "Acknowledged", level: "turn_started" };
+    assert.strictEqual(yield* routing.resumeContinuations(), 1);
+    assert.strictEqual(adapter.continued.length, 2);
+    assert.strictEqual(adapter.continued[1]?.fromTurnEpoch, 7);
+    assert.strictEqual(adapter.continued[1]?.deliveries[0]?.deliveryId, secondDelivery);
+    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+    // Once started, nothing resumes it again.
+    assert.strictEqual(yield* routing.resumeContinuations(), 0);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("drops the old tool wait from a continued hand-off", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: { _tag: "Refused" },
+  });
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+    toolWait: { waitId: "wait:tool", waitClass: "tool", label: "sleep 900", deadlineAtMs: null },
+  };
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const sql = yield* SqlClient.SqlClient;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    assert.deepStrictEqual(
+      yield* sql`
+        SELECT delivery_state, blocked_reason, wait_id, wait_class, wait_started_ms
+        FROM factory_steering_commands
+      `,
+      [
+        {
+          delivery_state: "blocked",
+          blocked_reason: "adapter_refused",
+          wait_id: null,
+          wait_class: null,
+          wait_started_ms: null,
+        },
+      ],
+    );
+  }).pipe(Effect.provide(testLayer(adapter, state)));
 });
