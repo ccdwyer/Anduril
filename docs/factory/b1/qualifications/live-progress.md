@@ -419,8 +419,7 @@ invalid-trial rules and the new fixture hashes go into the register amendment.
   - the command carries under 90 % of the file's lines verbatim;
   - the file was last modified outside the command's run (±1 s).
 
-  The 0.9–1.5 band and the 90 % are this builder's reading of "close". Both lengths are recorded, so Fable can
-  revisit them.
+  The 0.9–1.5 band and the 90 % were this builder's reading of "close". Fable signed them at 19:53 UTC (below).
 
 - **Report.**
   - The R4 contact-lost check uses the fixed window [deadline, deadline + 120 s], never the flag time (rule 4(1)).
@@ -515,8 +514,8 @@ lines it wrote the file both times, after 151.8 s and 272 s of silence.
   - another command ran within 1 s of that last modification;
   - a command or tool opened before the silence was still open when the silence began.
 
-  A command before the silence that had ended no longer voids the trial. The 90 % is this builder's reading of
-  "account for the file".
+  A command before the silence that had ended no longer voids the trial. The 90 % was this builder's reading of
+  "account for the file"; Fable signed it at 19:53 UTC (below).
 
 - **The request is unchanged.** It still asks for one write with the file-writing tool and no command first. The
   18:23 rule decides what counts, not what is asked.
@@ -634,3 +633,26 @@ ce928294453deb2652aa5292bd663967ded64cad46418218c0732d966c4b976d  both  r5-build
 9c32e0365d3a6b4126f7ac96ecf8c1c9beaea14bbc51e837ab03c1143e1434e6  both  r5-build-9
 a9e3f7f0bc2ba08a03dfd24696f7dfff89cb09c36d77ae900d909ccca2154b6a  both  r5-build-10
 ```
+
+## Manifest item 1, long-edit numbers and D3 bounds (Fable, 2026-12-06 19:53 UTC)
+
+Fable ruled as Chris's single delegate, answering three questions from this builder. Fable did not review the
+amendment draft itself, and there is no second reviewer. Item 1 is a signature; items 2 and 3 are rulings for the
+register amendment. None gives permission to score.
+
+1. **A-6 sanitization, item 1, `fixtures.ts` at `2ee9ce0e6ce8393d`: clean.** The 22:07 UTC signature was bound to
+   `9062b1808dfe4601` and does not cover the hash that `54825e4f13` produced. Fable checked the new hash at
+   `d9257eee5c` and signed it. The sanitization packet is reissued with the new hash for item 1
+   ([sanitization-review.md](../../baseline/replay/sanitization-review.md)). Fable needs no further review of it,
+   provided nothing else in the manifest changes. The 22:07 UTC limits still apply.
+2. **The long-edit validity numbers are signed as the driver set them:**
+   - (a) the write carries at least 90 % of the file's lines, or passes the single-hunk creation check;
+   - (b) a command's length is 0.9 to 1.5 times the file's size;
+   - (c) every time match has 1 s of slack.
+3. **D3 bounds.** `build_link`, dependency install, and simulator boot and app install are held until Chris names
+   the pilot project. The outbound-effect bound also needs a real push or PR to the pilot's host and the Q6 builder
+   user. Public-project figures for these four may be taken as rehearsal and never count. **Claude compaction may
+   be sampled now and counted:** it depends on the model and the context size, not on the project. Sample it on
+   the Claude model the pilot uses, record the context size at each compaction, and Fable will sign a bound from
+   those samples. Until a bound is signed, a scored delivery sample inside one of these tools counts against R10 in
+   full, so the amendment must say whether scored steering trials avoid those tools or the delivery row waits.
