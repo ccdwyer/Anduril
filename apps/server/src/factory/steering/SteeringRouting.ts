@@ -260,6 +260,16 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
 
   // Delivery is recorded once per hand-off, whatever state a verdict has set. A tool wait that
   // overran its deadline still shows Blocked before the late delivery.
+  // Fable Q8 (18:08 UTC): a command that still reaches the agent after it was sent again is a
+  // duplicate application, recorded once on the old command.
+  const markDuplicate = (commandId: string, at: DateTime.Utc) => sql`
+    UPDATE factory_steering_commands SET duplicate_at = ${DateTime.formatIso(at)}
+    WHERE command_id = ${commandId} AND duplicate_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM factory_steering_commands resent WHERE resent.resend_of = ${commandId}
+      )
+  `;
+
   const recordDelivered = (commandId: string, deliveryId: string, level: SteeringDeliveryLevel) =>
     store(
       sql.withTransaction(
@@ -312,6 +322,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             RETURNING delivery_state
           `;
           if (updated === undefined || row.target_attempt_id === null) return false;
+          yield* markDuplicate(commandId, now);
           yield* appendEvent({
             ...eventFor(row),
             payload: {
@@ -590,7 +601,9 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         Effect.gen(function* () {
           const row = yield* readCommand(commandId);
           if (row === undefined) return false;
-          const atMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const now = yield* DateTime.now;
+          // The old steer ran, whatever state a later verdict has put it in since (Sol S1).
+          if (reason === "ran_after_turn") yield* markDuplicate(commandId, now);
           const changed = yield* sql`
             UPDATE factory_steering_commands
             SET delivery_state = 'blocked', blocked_reason = ${reason}
@@ -602,7 +615,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             RETURNING command_id
           `;
           if (changed.length === 0) return false;
-          yield* blockEvent(row, reason, atMs);
+          yield* blockEvent(row, reason, DateTime.toEpochMillis(now));
           return true;
         }),
       ),

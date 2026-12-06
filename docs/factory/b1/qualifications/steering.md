@@ -264,8 +264,21 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
     replaces a `tool_wait_deadline` block.
   - The composer reads the same live proof as routing.
   - Tests cover race cases 1 to 5, 7 and 8 against a scripted stream. Case 6, the live trial, is before scoring.
-- Still to do: slice 2b, Send again after `session_ended_unrun` (the link and the duplicate mark), and the real-
-  Claude check of resume replay.
+- **Send again (built, slice 2b).** A Send may name `resendOf`, the command it replaces. The link is recorded on the
+  new command and shown on its composer receipt. The server checks it with the new receipt, in one transaction:
+  - the old command must be Blocked and in the same request, or the Send is refused `resend_not_blocked`;
+  - only its author may send it again (`not_permitted`);
+  - `queued_after_turn` and `ran_after_turn` allow only Stop and escalate, so the Send is refused
+    `resend_not_allowed`. `session_ended_unrun` and every other Blocked reason may be sent again;
+  - a command is sent again at most once. A second one is refused `resend_exists`, naming the first in `resentAs`.
+    A unique index backs this. A retry of the same Send again is the same command and changes nothing.
+  - If the old command still reaches the agent afterwards (`ran_after_turn`, or a late acknowledgment of its
+    hand-off), it is marked once as a duplicate application (`duplicate_at`, shown as `duplicateAtMs`). Reports
+    count it from that column. The mark does not depend on the old command's state: a stale material verdict can
+    still send it back to its author after Send again, and it is marked if it then runs or is confirmed and
+    delivered.
+  - `resendOf` takes a steering command id, and the contracts test covers it.
+- Still to do: the real-Claude check of resume replay, which says whether a duplicate can occur at all.
 
 ## Q9. Who acts in steering (2026-12-06 06:20 UTC)
 
@@ -497,8 +510,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q6 wiring: apply `builderEnvironment` and `builderLaunch` where builder provider processes start, and
   `builderMcpCapabilities` where their MCP session is issued. This needs a way to tell a builder thread
   apart when its session starts.
-- Q8: Claude prompt binding is built (slice 2a), but B1 cannot score on Claude yet: slice 2b and the live
-  trial on real Claude come first. Codex steers reach only the exact open provider turn.
+- Q8: Claude prompt binding (slice 2a) and Send again (slice 2b) are built, but B1 cannot score on Claude yet:
+  the live trial on real Claude comes first. Codex steers reach only the exact open provider turn.
 - Q10: agent sends are built. Still to do: freeze must refuse `delegated_task.request`. It is on the freeze slice's
   list, and B1-18 must show it before scoring (Fable, 16:05 UTC).
 - Q10: the agent-message consistency check is a service read. Showing it to the PM and counting it in reports goes
@@ -541,7 +554,7 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with
   `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. Re-routing it automatically
-  belongs in the sweep slice with the escalation sweep and resume after lift. Until then the author re-sends.
+  belongs in the sweep slice with the escalation sweep and resume after lift. Until then the author re-sends. That sweep must skip a command already sent again, or it delivers the correction twice.
 - Q1: the composer state now carries each held Send's `confirmation`: the changes since the revision it was
   written against, oldest first, with their author and time. Showing it before Confirm is the composer's part
   (Fable, 2026-12-06 07:36 UTC, composer S5). It is a scoring prerequisite.
