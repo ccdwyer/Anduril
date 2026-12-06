@@ -192,13 +192,45 @@ only.
   dispatch; the command's upstream receipt shows whether the answer was accepted.
 - **Running includes a queued run**, which starts before the Send is decided.
 
-**Agents.** An agent in the request may send only to its own descendants, and each send is recorded as
-agent-authored. Sends up or across the tree, and every send from outside the request, are refused. Membership and
-ancestry come from a synchronous source, never `factory_threads`. An agent send is never a PM command. Its record
-holds the sender thread, target step, command id and the sender's intent revision, marked stale when behind. A
-consistency check reports a landed agent message with no record. Refusals are recorded, with a clear error. Under
-freeze agent sends are refused; under drain they are allowed. The down-the-tree rule goes into the register
-amendment before B1 scoring.
+**Agents.** `FactoryAgentSendGate` runs inside upstream's thread dispatch, which every MCP send passes through. It
+checks MCP calls only; the sender is the calling thread the server attached to the MCP request.
+
+- **In a running request** an agent may send to its own subagents, at any depth, and to its own thread (16:05 UTC).
+  A send to its parent, the root or a sibling is refused. So is a send from an agent outside the request, or from an
+  MCP caller with no thread, such as an outside client or a linked environment.
+- **Queued items:** an agent may edit, start or promote only a queued message it sent itself, never one a person or
+  the server queued (16:05 UTC). It may cancel its own queued messages, and any queued item on its subagents'
+  threads, which keeps `task_cancel` whole (16:20 UTC). Each cancel records the item's author.
+- **Factory steers never sit in a queue.** A steer whose turn has ended is refused and starts no run, so no agent
+  cancel can remove a PM's steering command. `SteeringUpstreamWiring.integration.test.ts`, "refuses a factory steer
+  whose turn has ended; a stock one becomes a new turn", shows it.
+- **Answers:** an agent answering another thread's question or permission request is an agent send (16:20 UTC). The
+  record says which kind it was and keeps the `async-answer:` message id. Upstream marks that message as a person's;
+  the record shows an agent wrote it. A parent may approve its subagent's ordinary permission request (16:20 UTC),
+  but stock T3's MCP tool (`t3_pending_request`) only answers questions, so today no agent can send an approval. If
+  one arrives, the gate treats it as a send and records it as an approval.
+- **Why an approval cannot release an effect or a credential (condition 2.3, met by construction, 16:25 UTC).** An
+  outbound effect leaves only through the B1-15 dispatcher's claim, and the dispatcher never reads runtime answers. A
+  secret card is a turn item that its own command records; it is not a runtime request, so the runtime answer path
+  cannot find it. Two tests in `FactoryAgentAnswers.test.ts` pin this through the real orchestrator: "an agent's
+  approval neither claims nor releases an outbound effect" and "an agent cannot answer a secret card through the
+  runtime-request path".
+- **Interrupting a queued run** cancels it through the same gate.
+- **Freeze** refuses every agent send into a factory request, running or idle; drain allows them. A cancel starts no
+  work, so only the author rule applies to it.
+- **Membership and ancestry** come from upstream lineage (`requestMembership.ts`), the same lookup the client gate
+  uses. A request follows the subagent parent chain, not `rootThreadId`, so a fork's subagent belongs to the fork.
+  The Q7 role table does not exist yet; when it lands it becomes the membership source, on the same chain.
+- **Only an agent's own message counts as its send.** A message that a person or the server wrote, such as a
+  scheduled task's prompt, passes even when an agent triggers it.
+- **Every agent send into a factory request is recorded** before dispatch in `factory_steering_agent_sends`, whether
+  allowed or refused. The record holds the sender thread, the target thread and step, the command and message ids,
+  and the refusal. It also holds the revision the sender's current attempt started under and the request's current
+  one. It is marked stale when the sender's revision is older, or unknown. Stale is a mark only; it refuses nothing.
+- **An agent send is never a PM command.** It goes to the agent as an ordinary message and never through steering's
+  intent revision, holds or Applied.
+- **Consistency check:** `unrecordedAgentMessages` lists agent messages sent through MCP into a factory request (by
+  lineage) with no allowed send on record. A delegation's first prompt is not such a send.
 
 ## Where the code stands
 
@@ -296,7 +328,20 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   apart when its session starts.
 - Q8: Claude prompt binding is not built, so B1 cannot score on Claude yet. Codex steers reach only the exact
   open provider turn.
-- Q10: the agent-send rule is not built. It is a scoring prerequisite. The stock-Send refusal for clients is built.
+- Q10: agent sends are built. Still to do: freeze must refuse `delegated_task.request`. It is on the freeze slice's
+  list, and B1-18 must show it before scoring (Fable, 16:05 UTC).
+- Q10: the agent-message consistency check is a service read. Showing it to the PM and counting it in reports goes
+  with the unheld-Send slice. That slice must not count an agent's answer (upstream marks it a person's) as an unheld
+  Send; the gate's record tells them apart (Fable, 16:20 UTC).
+- Q10: agents may approve their subagents' ordinary permission requests. This goes in the B1 report, which counts
+  agent approvals from the record's `answer_kind` (Fable, 16:25 UTC). Stock MCP sends answers only, so the count is
+  zero until an approval path exists.
+- Q7: when the role mapping constant goes to Fable, it must say which `pm` threads run an agent with shell access
+  (Fable, 16:25 UTC).
+- Q10: a root the drain refused counts as a factory request for agent sends until the ingest records it as stock. That
+  errs toward refusing and recording.
+- Q10: a person who acts through an outside MCP client or a linked environment is refused as outside the request. In
+  B1, a person steers a factory run only through the factory composer. This is a pilot limit for the B1 report.
 - Q10: a root the drain refuses is refused stock Sends until the ingest records it stock (it fails closed).
 - Q10 (Fable, 2026-12-06 15:52 UTC, accepted exception): the refusal is checked just before queueing, and a run
   started by another actor in the few milliseconds after that check is not seen.

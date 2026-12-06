@@ -2,6 +2,7 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
 import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
 import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
+import * as FactoryAgentSendGate from "../factory/steering/FactoryAgentSendGate.ts";
 import * as FactoryStockSendGate from "../factory/steering/FactoryStockSendGate.ts";
 import * as SteeringRuntime from "../factory/steering/SteeringRuntime.ts";
 import * as SteeringIdentity from "../factory/steering/SteeringIdentity.ts";
@@ -302,6 +303,8 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
 const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImporter.pipe(
   Layer.provide(
     Layer.mergeAll(
+      // B1 Steering: refuses agent sends up or across a running factory request (Fable Q10).
+      FactoryAgentSendGate.layer,
       layerOrchestratorProvided,
       layerLegacyV1ThreadImporterProvided,
       layerCommandReceiptStoreProvided,

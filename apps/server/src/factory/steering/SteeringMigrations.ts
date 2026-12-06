@@ -352,6 +352,37 @@ const migration0014 = Effect.gen(function* () {
   `;
 });
 
+const migration0015 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable, 2026-12-06 15:29 UTC: every agent send into a factory request, allowed or refused.
+  // Written before dispatch, keyed by command; the upstream receipt says whether it landed.
+  yield* sql`
+    CREATE TABLE factory_steering_agent_sends (
+      command_id TEXT PRIMARY KEY NOT NULL,
+      command_type TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      target_thread_id TEXT NOT NULL,
+      target_step_id TEXT,
+      message_id TEXT,
+      sender_thread_id TEXT,
+      outcome TEXT NOT NULL,
+      refusal TEXT,
+      -- A queue change: who wrote the queued item (an agent's thread, else upstream's createdBy).
+      item_author TEXT,
+      -- An answer: 'approval' or 'question'.
+      answer_kind TEXT,
+      sender_intent_revision INTEGER,
+      current_intent_revision INTEGER NOT NULL,
+      stale INTEGER NOT NULL,
+      recorded_at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE INDEX factory_steering_agent_sends_message
+    ON factory_steering_agent_sends (message_id) WHERE message_id IS NOT NULL
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -367,9 +398,10 @@ const loader = Migrator.fromRecord({
   "12_SteeringFreezeHolds": migration0012,
   "13_SteeringActors": migration0013,
   "14_SteeringAnswers": migration0014,
+  "15_SteeringAgentSends": migration0015,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 14;
+const LATEST_STEERING_MIGRATION_ID = 15;
 
 const run = Migrator.make({});
 
