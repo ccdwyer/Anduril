@@ -65,6 +65,10 @@ A probe that can see CPU time is a § 11 prerequisite for:
 - **Done.** Each probe records `measuredSignals` and `grewSignals`. Today every probe that can judge measures
   `output` only. A run is an "output-only probe" run when at least one of its probes lists `output` and none
   lists `cpu`. A run with no measured probes made no probe measurement at all, and its record says so.
-- **Not done.** Nothing derives the label from the event stream yet. Until it does, the run record must carry
-  the label by hand.
+- **Done.** The activity fold derives the label from the event stream, per run: one request can hold several
+  runs, such as a queued follow-up. The projection keeps, for each run id, every signal any probe in that run
+  measured (`probeSignals`). `factoryProbeCoverage(projection, runId)` returns `output_only` for an
+  "output-only probe" run, `none` for a run with no probe measurement, and `with_cpu` once any probe in the run
+  measured CPU. A run record copies it at the end of the run. A projection stored before this change only
+  counts probes taken after the upgrade.
 - **Not done (scoring prerequisite).** No runner-side helper measures process-tree CPU, on either harness.

@@ -312,6 +312,13 @@ export const FactoryActivityProjection = Schema.Struct({
   controlMode: Schema.Literals(["open", "drain", "freeze"]).pipe(
     Schema.withDecodingDefault(Effect.succeed("open" as const)),
   ),
+  /**
+   * B1-4: per run id, every signal any probe in that run could see, sorted. Output without CPU
+   * marks an "output-only probe" run (Fable's B1-4 ruling). Older projections decode as none seen.
+   */
+  probeSignals: Schema.Record(Schema.String, Schema.Array(FactoryProbeSignal)).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   lateCount: NonNegativeInt,
   unknownCount: NonNegativeInt,
 });

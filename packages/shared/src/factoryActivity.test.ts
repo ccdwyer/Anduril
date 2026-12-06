@@ -12,6 +12,7 @@ import {
   type FactoryActivityView,
   emptyFactoryActivityProjection,
   factoryActivityViewAt,
+  factoryProbeCoverage,
   foldFactoryEvents,
 } from "./factoryActivity.ts";
 
@@ -403,6 +404,39 @@ describe("factoryActivity waits (B1-4)", () => {
     assert.strictEqual(view(events, T0 + 10_000).state, "working");
     assert.strictEqual(view(events, T0 + 60_000).state, "waiting_unknown");
     assert.strictEqual(view(events, T0 + FACTORY_UNCLASSIFIED_WARN_MS).state, "longer_than_usual");
+  });
+
+  it("labels each run from the signals its probes measured (Fable's B1-4 ruling)", () => {
+    const measured = (at: number, runId: string, measuredSignals: ReadonlyArray<string>) =>
+      ev({
+        kind: "liveness",
+        receivedAt: at,
+        runId,
+        payload: { type: "probe", waitId: "w1", probe: "unknown", measuredSignals },
+      });
+    const base = [handshake(T0), turnStarted(T0), openTest(T0)];
+    assert.strictEqual(factoryProbeCoverage(foldFactoryEvents(base), "run"), "none");
+    // A probe that could see nothing measured nothing; it leaves the run unlabelled.
+    const blind = [...base, measured(T0 + 10_000, "run", [])];
+    assert.strictEqual(factoryProbeCoverage(foldFactoryEvents(blind), "run"), "none");
+    // Probes before the deadline still count: the label is about what the run could see.
+    const outputOnly = [...blind, measured(T0 + 20_000, "run", ["output"])];
+    assert.strictEqual(factoryProbeCoverage(foldFactoryEvents(outputOnly), "run"), "output_only");
+    // A queued follow-up is its own run on the same request, with its own label.
+    const followUp = [...outputOnly, measured(T0 + 30_000, "run-2", [])];
+    assert.strictEqual(factoryProbeCoverage(foldFactoryEvents(followUp), "run-2"), "none");
+    const withCpu = [...followUp, measured(T0 + 40_000, "run-2", ["output", "cpu"])];
+    const projection = foldFactoryEvents(withCpu);
+    assert.deepStrictEqual(projection.probeSignals, {
+      run: ["output"],
+      "run-2": ["cpu", "output"],
+    });
+    assert.strictEqual(factoryProbeCoverage(projection, "run"), "output_only");
+    assert.strictEqual(factoryProbeCoverage(projection, "run-2"), "with_cpu");
+    // A run id that names an inherited property is still just a run id.
+    assert.strictEqual(factoryProbeCoverage(projection, "constructor"), "none");
+    const named = foldFactoryEvents([...base, measured(T0 + 20_000, "constructor", ["output"])]);
+    assert.strictEqual(factoryProbeCoverage(named, "constructor"), "output_only");
   });
 });
 

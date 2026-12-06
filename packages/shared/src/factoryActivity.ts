@@ -71,6 +71,7 @@ export const emptyFactoryActivityProjection: FactoryActivityProjection = {
   blocked: {},
   corrections: {},
   controlMode: "open",
+  probeSignals: {},
   lateCount: 0,
   unknownCount: 0,
 };
@@ -294,6 +295,45 @@ function applyContact(
   return result;
 }
 
+// Own keys only: a run id such as "constructor" must not read an inherited property.
+const probeSignalsOf = (projection: FactoryActivityProjection, runId: string) =>
+  Object.hasOwn(projection.probeSignals, runId) ? projection.probeSignals[runId]! : [];
+
+/** Any probe counts toward its run's label, whether or not its wait is still open or past due. */
+function recordProbeSignals(
+  projection: FactoryActivityProjection,
+  event: FactoryEvent,
+): FactoryActivityProjection {
+  const measured = (event.payload as Readonly<Record<string, unknown>>)["measuredSignals"];
+  if (event.runId === null || !Array.isArray(measured)) return projection;
+  const seen = probeSignalsOf(projection, event.runId);
+  const added = measured.filter(
+    (signal): signal is "output" | "cpu" =>
+      (signal === "output" || signal === "cpu") && !seen.includes(signal),
+  );
+  if (added.length === 0) return projection;
+  return {
+    ...projection,
+    probeSignals: {
+      ...projection.probeSignals,
+      [event.runId]: [...new Set([...seen, ...added])].sort(),
+    },
+  };
+}
+
+/**
+ * B1-4 run label (Fable's ruling) for one run on this request: "output_only" when some probe
+ * measured output and none measured CPU, "none" when no probe measured anything, else "with_cpu".
+ */
+export function factoryProbeCoverage(
+  projection: FactoryActivityProjection,
+  runId: string,
+): "none" | "output_only" | "with_cpu" {
+  const signals = probeSignalsOf(projection, runId);
+  if (signals.includes("cpu")) return "with_cpu";
+  return signals.includes("output") ? "output_only" : "none";
+}
+
 function applyProbe(
   projection: FactoryActivityProjection,
   event: FactoryEvent,
@@ -401,7 +441,7 @@ export function applyFactoryEvent(
   switch (event.kind) {
     case "liveness": {
       const type = payloadType(event);
-      if (type === "probe") result = applyProbe(result, event);
+      if (type === "probe") result = applyProbe(recordProbeSignals(result, event), event);
       else if (type === "handshake" || type === "check_in") {
         result = applyContact(result, event, type === "handshake");
       }
