@@ -1077,3 +1077,36 @@ it.effect("counts only continuations the adapter accepted", () => {
     assert.strictEqual(adapter.continued.length, 1);
   }).pipe(Effect.provide(testLayer(adapter)));
 });
+
+it.effect("orders resumed continuations by the Sends they still carry", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const attempt0 = FactoryAttemptId.make("attempt:0");
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+  };
+  const second = CommandId.make("command:b");
+  const third = CommandId.make("command:c");
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    state.step = { _tag: "Active", currentAttemptId: attempt0 };
+    yield* receive(makeSend({ commandId: second, target: { stepId, seenAttemptId: attempt0 } }));
+    yield* routing.route(second);
+    state.step = { _tag: "Active", currentAttemptId: attempt1 };
+    yield* receive(makeSend({ commandId: third }));
+    yield* routing.route(third);
+    yield* setControl("freeze");
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* routing.turnEnded({ attemptId: attempt0, turnEpoch: 7 });
+    // The earliest Send is withdrawn during the freeze; attempt 1 now carries only the third.
+    yield* setState("withdrawn");
+    yield* setControl("open");
+    yield* routing.resumeContinuations();
+    assert.deepStrictEqual(
+      adapter.continued.map((input) => input.attemptId),
+      [attempt0, attempt1],
+    );
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});

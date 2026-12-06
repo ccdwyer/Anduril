@@ -674,6 +674,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       ORDER BY (
         SELECT MIN(c.receipt_order) FROM factory_steering_commands c
         WHERE c.target_attempt_id = t.attempt_id AND c.continued_from_epoch = t.turn_epoch
+          AND c.delivery_state = 'routed' AND c.delivered_at IS NULL
       )
     `);
     let started = 0;
