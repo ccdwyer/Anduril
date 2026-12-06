@@ -31,6 +31,8 @@ export interface TrialRecord {
   /** The harness launch settings, with configured server names redacted. */
   readonly harnessSettings: string;
   readonly nodeVersion: string;
+  /** Claude runs: `claude --version` on the pilot's PATH (Fable 20:42 UTC); null when unread. */
+  readonly claudeCodeVersion?: string | null;
   /** The attempt's registration time (coordinator clock), as first read by the driver. */
   readonly registeredAt: number | null;
   /** The thread's final status from `thread start --wait`. */
@@ -160,6 +162,7 @@ export interface TrialAnalysis {
   readonly model: string;
   readonly harnessSettings: string;
   readonly nodeVersion: string;
+  readonly claudeCodeVersion: string | null;
   readonly status: string;
   /** Why the trial does not count; such a trial is rerun, not scored. Empty when it counts. */
   readonly invalid: ReadonlyArray<string>;
@@ -609,6 +612,7 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
     model: record.model,
     harnessSettings: record.harnessSettings,
     nodeVersion: record.nodeVersion,
+    claudeCodeVersion: record.claudeCodeVersion ?? null,
     status: record.status,
     invalid,
     registrationGapMs:
@@ -867,6 +871,19 @@ const sum = (
 ) => analyses.reduce((total, analysis) => total + (analysis.steering?.[key] ?? 0), 0);
 
 /** A Markdown summary per harness: R4 and R5 counts over valid trials, then one row per trial. */
+/** Fable 20:42 UTC: Steering's Trial B resume-replay check was run on this Claude Code. */
+export const CHECKED_CLAUDE_CODE_VERSION = "2.1.337";
+
+/** The Claude Code versions of a harness's runs; a missing or different one is called out. */
+export function claudeCodeVersionLine(versions: ReadonlyArray<string | null>): string {
+  const missing = versions.filter((version) => version === null).length;
+  const seen = [...new Set(versions.filter((version): version is string => version !== null))];
+  const other = seen.filter(
+    (version) => /\d+\.\d+\.\d+/.exec(version)?.[0] !== CHECKED_CLAUDE_CODE_VERSION,
+  );
+  return `Claude Code version: ${seen.join(", ") || "—"}, recorded with every run (Fable 20:42 UTC)${missing > 0 ? `; **not recorded for ${missing} ${missing === 1 ? "trial" : "trials"}**` : ""}${other.length > 0 ? `; **${other.join(", ")} is not ${CHECKED_CLAUDE_CODE_VERSION}, so Steering's Trial B resume-replay check must be repeated**` : ""}.`;
+}
+
 export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
   const lines = ["# B1-20 qualification report (unscored)", ""];
   for (const harness of new Set(analyses.map((analysis) => analysis.harness))) {
@@ -889,7 +906,12 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
     lines.push(
       `## ${harness}`,
       "",
-      ...(harness === "claudeAgent" ? [`- ${claudeTimeoutNote()}`] : []),
+      ...(harness === "claudeAgent"
+        ? [
+            `- ${claudeTimeoutNote()}`,
+            `- ${claudeCodeVersionLine(mine.map((analysis) => analysis.claudeCodeVersion))}`,
+          ]
+        : []),
       // Fable 18:23 and 19:23: each harness's long-edit band, with the reason, the cause and the model
       // it holds for.
       `- Long-edit band: ${band.lines[0]} to ${band.lines[1]} lines for ${band.model}, ten trials spread across it. The 60 s floor needs a different amount of text from models of different speed (Fable 18:23).${band.cause === undefined ? "" : ` ${band.cause}`} The band holds for ${band.model} only (Fable 19:23)${otherModels.length === 0 ? "." : `; **not checked for ${otherModels.join(", ")}**, whose long edits need the band re-checked first.`}`,
