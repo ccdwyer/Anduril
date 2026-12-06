@@ -83,11 +83,47 @@ A probe that can see CPU time is a § 11 prerequisite for:
     during the interval; otherwise the cause is `shared_harness_busy`.
   - Fable's three checks, with the real helper and sampler on the pilot Mac (three 10 s probes each, in ms):
     short sequential children 9979, 9971, 9950; idle sibling 16, 17, 17; reaped child 1496, 0, 0 (counted once).
-  - An unscored Codex trial in a pilot home, with a silent 100 s CPU-bound test, recorded four
-    "Still using CPU" probes (10006, 10005, 9884, 8187 ms) before the command finished.
+    That first run stopped at the sampler. Fable's 06:38 UTC notes asked for two more facts, below.
+  - **Check 2 end to end.** A scratch test (real clock and processes, kept out of the repository) ran the real
+    helper and sampler through `monitorTick` and the activity fold: a hung `sleep 120` beside an idle
+    `while :; do sleep 1; done` sibling, on a `test_run` wait past its deadline. Output progress was scripted
+    as none; CPU was real.
+    - The first end-to-end run did not flag the hang. Its probes were no_baseline, no_progress (17 ms),
+      process_changed, no_baseline. The sibling forks a `sleep` every second; when one exits between `ps`
+      and the helper, the read is unusable (6 of 120 and 8 of 120 reads in a separate count), and each such
+      read cost two unknown probes. Unknown is the safe direction, but it delayed the flag.
+    - Fix: one immediate re-read in the same tick when a read is unusable. Sol approved it in one round.
+    - With the fix, 3 of 3 runs showed "Appears stuck": probes no_baseline, then no_progress with 20, 22, 18 /
+      19, 18, 18 / 15, 16, 17 ms.
+  - **Check 3 expected figure.** The busy child (a 2.5 s busy loop) reports its own `process.cpuUsage()` at exit,
+    and `ps -o time=` reads it at the baseline sample. Expected first delta = own total − `ps` at baseline;
+    a double count would add about 1 s more.
+
+    | Run | Own total | `ps` at baseline | Expected | Measured deltas |
+    | --- | --------- | ---------------- | -------- | --------------- |
+    | 1   | 2439 ms   | 1.14 s           | 1299 ms  | 1300, 0, 0      |
+    | 2   | 2520 ms   | 1.04 s           | 1480 ms  | 1496, 0, 0      |
+    | 3   | 2515 ms   | 1.05 s           | 1465 ms  | 1472, 0, 0      |
+    | 4   | 2522 ms   | 1.03 s           | 1492 ms  | 1494, 0, 0      |
+
+    Every measured delta is within 16 ms of the expected figure (`ps` reads in 10 ms steps), so the first run's
+    1496 ms was the child's remaining CPU, start-up included, not a partial double count.
+
+  - Unscored trials in guarded pilot homes, each with a silent 100 s CPU-bound test (`slow.test.mjs`) added
+    only to the throwaway workload, and the prompt "run `npm test` once":
+    - Codex (gpt-6-luna), on the uncommitted monitor before Sol R2's shared-harness fix: probes at +64.6, +74.6, +84.7, +94.7 s
+      after the wait opened, all "Still using CPU", progress, cpuDeltaMs 10006, 10005, 9884, 8187. Then
+      "Ran npm test". Reply: 3 tests passed.
+    - Claude (claude-haiku-5-5), at `a403aeed90`: probes at +61.3, +71.4, +81.4, +91.4 s, all progress:
+      "Output is still growing" (output and CPU, 9961 ms), then "Still using CPU" three times (9996, 9560,
+      9248 ms). No unknown probe. Then "Ran npm", "Turn finished", "Attempt ended". Reply: 3 tests passed,
+      the soak test took 100,054 ms. The home was removed afterwards.
 - **Not done (scoring prerequisites).** Fable's signature on the floor and method in the register amendment;
-  the three checks re-run with the helper running as the builder user (Q6); the § 11 items; unknown probes
-  reported by cause and per harness.
+  the three checks re-run with the helper running as the builder user (Q6, waits on Steering's builder-user
+  setup); the § 11 items; unknown probes reported by cause and per harness (each probe records its cause; no
+  report counts them yet).
+- **Follow-up (Sol nit).** The re-read unit test covers an unusable read on the first tick; a variant with an
+  existing baseline would match the end-to-end case more closely.
 
 ### CPU test notes
 
