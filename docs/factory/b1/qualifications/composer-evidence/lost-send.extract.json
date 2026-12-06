@@ -1,0 +1,65 @@
+{
+  "sources": {
+    "setup": "operator record",
+    "client": "page-local frame log in the browser",
+    "commandRows, applications, turnEnds, factoryEvents, transcriptItemsCarryingSteerText": "pilot home statev2.sqlite, read-only, at factory/integration 51c25a5204",
+    "agentReply": "live, read in the browser"
+  },
+  "setup": {
+    "record": "operator",
+    "base": "factory/integration 51c25a5204",
+    "env": "T3CODE_FACTORY=1 via pilot_serve",
+    "home": "pilot_setup, loopback port 47463, built web app",
+    "agent": "Claude Code, claude-haiku-5-5",
+    "request": "run BUILD_SECONDS=240 npm run build in the foreground",
+    "cleanup": "pilot_stop, pilot_clean, workload transcripts deleted"
+  },
+  "client": {
+    "frameSentAndSocketClosedMs": 1796597543015,
+    "retryFrameSameIdMs": 1796597543257,
+    "framesForCommand": 2,
+    "note": "page-local WebSocket.send patch closed the socket right after the first factory.steering.send frame"
+  },
+  "commandRows": [
+    {
+      "command_id": "0a007ccc-538f-479e-b419-ffa4e1ce5899",
+      "received_at": "2026-12-06T22:52:23.038Z",
+      "routed_at": "2026-12-06T22:52:23.043Z",
+      "delivered_at": "2026-12-06T22:55:29.290Z",
+      "delivery_state": "delivered",
+      "delivery_level": "accepted",
+      "delivery_id": "0a007ccc-538f-479e-b419-ffa4e1ce5899#1",
+      "wait_class": "build_link",
+      "wait_label": "command",
+      "resend_of": null,
+      "duplicate_at": null
+    }
+  ],
+  "applications": [
+    {
+      "command_id": "0a007ccc-538f-479e-b419-ffa4e1ce5899",
+      "delivery_id": "0a007ccc-538f-479e-b419-ffa4e1ce5899#1",
+      "state": "decided",
+      "verdict": "not_applied",
+      "cause": "ignored",
+      "blind_source": null,
+      "decided_at": "2026-12-06T22:55:33.311Z"
+    }
+  ],
+  "turnEnds": [
+    {
+      "turn_epoch": 1,
+      "ended_at": "2026-12-06T22:55:31.222Z"
+    }
+  ],
+  "factoryEvents": [
+    "steer.received",
+    "steer.routed",
+    "steer.waiting_on_tool",
+    "hold.ambiguous",
+    "steer.delivered",
+    "steer.not_applied"
+  ],
+  "transcriptItemsCarryingSteerText": 1,
+  "agentReply": "Acting on 0a007ccc-538f-479e-b419-ffa4e1ce5899 ... The build passed ... Lantern."
+}

@@ -147,6 +147,43 @@ composer's side:
   delivered steer. Until the turn ends the row reads "Delivered to the agent".
 - One browser test covers both labels.
 
+## Lost Send: live check (unscored)
+
+This is live evidence for the zero-lost-corrections row. Steering's small fixes (`c8bb8b3719`) let a Send that reached
+the server finish after its socket closes. The composer's outbox resends anything with no reply under the same id.
+The check covers both together. It was one trial, unscored, on 2026-12-06 between 22:51 and 22:56 UTC.
+
+**Setup** (operator record; the extract repeats it under `setup`).
+
+- The server ran at `factory/integration` `51c25a5204` with `T3CODE_FACTORY=1`, in a home made by `pilot_setup` on
+  loopback port 47463, with the built web app. The browser was paired to that home; the pairing token is not
+  recorded.
+- The agent was Claude Code with `claude-haiku-5-5`. The request asked it to run `BUILD_SECONDS=240 npm run build` in
+  the foreground, so a turn stayed open during the Send.
+- A page-local patch to `WebSocket.send` closed the socket right after the first `factory.steering.send` frame
+  left. Steer was pressed in the factory composer.
+- Afterwards the server was stopped by its PID and the home removed with `pilot_clean`. Claude's transcripts of the
+  workload were deleted.
+- Extract: [lost-send.extract.json](composer-evidence/lost-send.extract.json).
+
+**Result.**
+
+- At 22:52:23.015 UTC the frame left and the socket closed (client log). The server's recorded receipt time is
+  23 ms later (`received_at` 22:52:23.038), and it routed the command at 22:52:23.043 (extract).
+- The composer sent the same command id again at 22:52:23.257, on the new socket (extract, client log). The server
+  kept one command row and wrote one `steer.received` (extract).
+- The row read "Delivers after command, or is blocked at 6:01 PM" while the build ran (live). Its events ran
+  `steer.waiting_on_tool`, then `steer.delivered` once, at 22:55:29.290 (`delivery_level` `accepted`). There was one `steer.delivered`, and
+  one transcript item carries the steer text (extract).
+- The agent replied "Acting on <id>", reported the build result, and said the requested word (live).
+
+**What else it showed.**
+
+- The action scan recorded the command as `not_applied`, cause `ignored`, although the agent cited it. The hold was
+  `ambiguous`, so the command was never classified. Fable's 22:50 UTC ruling makes this case `not_determined` with
+  blind source `unclassified`. Steering is building it, and the composer's label follows in its own slice.
+- The tool-wait label was "command" for a Bash `npm run build`. It was raised with Steering.
+
 ## Command ids: client side of Fable's 19:48 and 19:55 UTC rules
 
 Fable made two checks scoring prerequisites (19:48 UTC): a malformed `commandId` is refused at receipt, and a repeat
