@@ -151,6 +151,58 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
   means or touches the plan 3.4 table.
 - Sol ledger: S11 was raised in round 5, fixed after the budget ran out, and reviewed in one scoped extra round.
 
+**Binding design (Fable, 17:46, 17:48 and 17:50 UTC).**
+
+- **Delivered**, for Claude, means the SDK lists the steer's prompt uuid in the native Claude turn that was running,
+  no later than that turn's final result: the same kind of receipt Codex gives. The unit is the native turn.
+- **An observer** wraps the SDK query runner, and only on factory steers. ClaudeAdapterV2.ts stays stock.
+  - Its one action: it refuses an offer when no native turn is open. The SDK publishes no withdraw, so it cannot
+    recall a queued steer.
+  - If the final result comes first, the steer is Blocked at once, never re-routed or re-sent. Three wordings
+    follow what is known: queued behind the finished turn, observed running as new work, or not run before the
+    session ended. Such a steer is never Applied, and counts as a miss in scoring.
+  - Reasons (Fable, 18:08 UTC): `queued_after_turn`, `ran_after_turn`, `session_ended_unrun`. Each offers Stop and
+    escalate. The reason moves forward only: queued to either of the others, and `session_ended_unrun` to
+    `ran_after_turn` if the old steer is later seen running.
+  - For `session_ended_unrun` only, the author may Send again, as a new command with its own receipt, linked to
+    the old one on record. If the old steer runs after that, it is recorded and counted as a duplicate
+    application. Before scoring, a trial on real Claude checks whether a resumed session replays queued input,
+    and the answer goes here; if it never does, the duplicate cannot occur.
+- **The tie is the command id in the delivered steer's header.** It is never matched by text. A tie that is not
+  unique marks nothing delivered.
+- **The header (built, slice 1).** Every delivered steer, for every harness, starts with one line:
+  `[Factory correction <commandId> · intent revision <n>]`.
+  - The suffix states only what is bound: `· intent revision <n>` for a material command, nothing for an immaterial
+    verdict, and `· revision pending` while classification is open.
+  - The person's text follows, unchanged. The receipt and the composer show that text, never the header. The stock
+    thread transcript shows the delivered message as the server's, header included.
+  - Command ids are chosen by the client and are unique in the store. An id outside `[\w:.#-]` is URI-encoded in
+    the header, so it reads back whole.
+  - `SteeringDeliveredText.ts`. Routing writes the header on delivery and on continuation.
+- **Only steering writes the header.** On any thread of a factory request, running or idle, the server refuses a
+  command with any line that could pass for a header, from any of these sources:
+  - a client: Send, edit or answer, through `FactoryStockSendGate`;
+  - an agent: send, answer or delegated task, through `FactoryAgentSendGate`. A send or answer is recorded as
+    refused with `forged_header`, like any other agent send. A task is checked against its parent's request.
+  - "Could pass for" is loose: after NFKC, with Unicode default-ignorable characters dropped and common Cyrillic
+    and Greek lookalike letters folded, a line that starts `[factory correction` in any case or spacing. Every
+    string in the command is checked, so a title that starts that way is refused too. An agent cannot forward a
+    delivered correction verbatim to a subagent.
+- **Before Claude scoring.** Race tests against a scripted SDK stream:
+  1. echo before result;
+  2. offer after the turn ended;
+  3. result before echo;
+  4. a session that has not shown echoes;
+  5. the tie;
+  6. a live trial on real Claude;
+  7. a message with the same text from another source, or an agent's header-like line;
+  8. the session ending with the steer queued.
+
+  A session qualifies only from echoes of messages it sends anyway, never a probe.
+
+- Still to do: slice 2, the observer and its header parser, with its receipts, the three Blocked wordings and the
+  race tests.
+
 ## Q9. Who acts in steering (2026-12-06 06:20 UTC)
 
 **Ruling (option A).** In B1 every session with `orchestration:operate` acts as one principal, `environment-owner`.
@@ -274,7 +326,7 @@ starts in the next few milliseconds is not seen. `FactoryUnheldSends` finds such
   threads, and `detectionGaps`: the request's gaps, and the factory-wide ones that end after its first thread began
   (null `threadId`), each with `startMs` (null: from the start of the factory's records), `endMs` and
   `detectedAtMs`. The Composer builder shows all three, gaps worded as periods the check could not see (contract
-  agreed with Composer, 2026-12-06).
+  agreed with Composer, 2026-12-06; landed on `factory/integration` at `1b3b1546bf`).
 - **Limit, provenance (raised with Fable):** a person's message is recognised by the `creationSource` and
   `scheduledTaskId` upstream stores, and a client command may set both. A hand-built command marked `server`, `mcp`
   or with a schedule would not be counted. The stock-Send gate still holds such a command by its type; only the
@@ -397,8 +449,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q10: a root the drain refuses is refused stock Sends until the ingest records it stock (it fails closed).
 - Q10 (Fable, 2026-12-06 15:52 UTC, accepted exception): the refusal is checked just before queueing, and a run
   started by another actor in the few milliseconds after that check is not seen.
-- Q10 unheld Sends (a scoring prerequisite): detected, recorded and in the composer state. Still to do: the
-  composer's display (Composer slice; the contract lands with it), and the report count and voiding (owners below).
+- Q10 unheld Sends (a scoring prerequisite): detected, recorded, in the composer state and shown (`1b3b1546bf`).
+  Still to do: the report count and voiding (owners below).
 - Q10 unheld Sends, limits for the B1 report (Fable, 16:53 UTC, option A):
   - detection starts at the factory's first scan; earlier messages are not counted;
   - membership is read at scan time, from current lineage;
@@ -411,7 +463,14 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q10 unheld Sends, owners of what is not built (Fable, 16:53 UTC): steering reads `FactoryUnheldSends.all` in its
   drill evidence and voids any scored steering trial with a non-zero count or an overlapping gap; Live Progress shows the count and the
   voiding rule in the B1-20 report once this lands on `factory/integration`.
-- Escalate on a Blocked delivery has no command; Fable has not ruled. The composer shows Stop only.
+- Escalate on a Blocked delivery (Fable, 06:16 UTC, restated 18:08 UTC; a B1-13 scoring prerequisite, not built):
+  `factory.steering.escalate`. It only records and shows, with the blocked reason and the recipient; it applies to
+  every Blocked reason; the author or the project owner may use it; one per command, a repeat returning the
+  existing record; the owner sees it where hold escalations appear; never automatic; works under drain and
+  freeze; survives a restart. Under Q9 one principal holds every role, and the report says so.
+- Q5(b) (Fable, 18:08 UTC): the PM sees the current mode, its reason and when it was set; `setBy` is not shown in
+  B1, and `previousMode` stays in the event log. Still to do: the composer state carries `controlReason` and
+  `controlSetAtMs`, with `frozen` per Send and `holdFrozen`, in the Q5 wiring slice.
 - No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with
   `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. Re-routing it automatically
