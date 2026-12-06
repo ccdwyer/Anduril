@@ -227,6 +227,18 @@ describe("B1-20 report", () => {
     assert.strictEqual(analysis.flagLatencyMs, 0);
     assert.strictEqual(analysis.flagged, true);
     assert.deepStrictEqual(analysis.invalid, []);
+
+    // Without a key on the failing command, no close can stand in for the loop's end.
+    const unkeyed = events.map((event) => {
+      const payload = event.payload as Readonly<Record<string, unknown>>;
+      if (event.kind !== "wait_closed") return event;
+      const { commandKey: _dropped, ...rest } = payload;
+      return { ...event, payload: rest } as unknown as FactoryEvent;
+    });
+    assert.include(
+      analyzeTrial(fixture("r4-loop-1"), record(unkeyed)).invalid,
+      "the failing command has no key",
+    );
   });
 
   it("times a hang from the opening the fold kept when a pending wait starts running", () => {

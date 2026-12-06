@@ -19,25 +19,13 @@ PILOT_MARKER=pilot-marker
 # A home pilot_setup made: the exact mktemp pattern, its own realpath, a directory (not a link)
 # the current user owns, not ~/.t3 or around it, and no symlink or hard-linked file inside (a find
 # that cannot read the whole tree fails). Every helper also needs its random-token marker.
-# No symlink or hard-linked file anywhere in the home. A running server and its harnesses create
-# and remove files (SQLite journals, checkpoint files), so a scan can race one; it is retried, and
-# a link or an unreadable path that persists still fails.
-pilot_home_links_ok() {
-  local links try
-  for try in 1 2 3; do
-    links="$(find "$1" \( -type l -o ! -type d -links +1 \) -print -quit 2>/dev/null)" &&
-      [ -z "$links" ] && return 0
-    [ "$try" = 3 ] || sleep 1
-  done
-  return 1
-}
-
 pilot_home_shape_ok() {
+  local links
   [[ "$1" =~ ^/private/tmp/t3-pilot\.[A-Za-z0-9]{8}$ ]] &&
     [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] &&
     [ "$(cd -P -- "$1" 2>/dev/null && pwd -P)" = "$1" ] &&
     python3 -I "$PILOT_HERE/outside-t3.py" "$1" &&
-    pilot_home_links_ok "$1"
+    links="$(find "$1" \( -type l -o ! -type d -links +1 \) -print -quit)" && [ -z "$links" ]
 }
 
 pilot_home_ok() {

@@ -232,15 +232,31 @@ async function runTrial(
     const exited = new Promise((resolve) =>
       server.exitCode === null ? server.on("exit", resolve) : resolve(null),
     );
-    try {
-      pilot('pilot_stop "$0"', home);
-    } catch {
-      // pilot_stop refused (its guard failed): this driver's own child is the server.
+    if (!(await guarded('pilot_stop "$0"', home))) {
+      // pilot_stop refused every time: this driver's own child is the server.
       server.kill("SIGTERM");
     }
     await exited;
-    pilot('pilot_clean "$0"', home);
+    if (!(await guarded('pilot_clean "$0"', home))) {
+      throw new Error(`${fixture.id}: pilot_clean refused ${home}; check it before removing it`);
+    }
   }
+}
+
+/**
+ * A helper whose guard can race the server's own files (a SQLite journal removed mid-scan), run
+ * again in full up to three times. Every try is the unchanged guard on a fresh call.
+ */
+async function guarded(script: string, home: string): Promise<boolean> {
+  for (let tries = 1; tries <= 3; tries += 1) {
+    try {
+      pilot(script, home);
+      return true;
+    } catch {
+      if (tries < 3) await sleep(1_000);
+    }
+  }
+  return false;
 }
 
 const selectFixtures = (selector: string) =>

@@ -225,9 +225,12 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
       const failingKey =
         failures[0] === undefined ? undefined : payloadOf(failures[0])["commandKey"];
       heldUntil =
-        failures.findLast((event) => payloadOf(event)["commandKey"] === failingKey)?.receivedAt ??
-        start;
+        typeof failingKey === "string"
+          ? (failures.findLast((event) => payloadOf(event)["commandKey"] === failingKey)
+              ?.receivedAt ?? start)
+          : start;
       if (failures.length < 3) invalid.push(`${failures.length} failed commands, not 3 or more`);
+      else if (typeof failingKey !== "string") invalid.push("the failing command has no key");
     } else if (ownWait !== undefined) {
       deadlineAt = ownWait.openedAt + fixture.deadlineMs;
       flagLabel = ownWait.label;
