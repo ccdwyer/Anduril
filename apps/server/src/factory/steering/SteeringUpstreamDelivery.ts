@@ -23,6 +23,10 @@ const CAPABILITIES: Readonly<Record<string, SteeringDeliveryCapabilities>> = {
   codex: { sameTurn: true, nextTurn: false, waitsForTools: false },
 };
 
+/** What routing believes a harness can take; null for a driver it never hands a steer. */
+export const capabilitiesOf = (driver: string | null): SteeringDeliveryCapabilities | null =>
+  driver === null ? null : (CAPABILITIES[driver] ?? null);
+
 export interface UpstreamSteerTarget {
   readonly threadId: ThreadId;
   readonly runId: RunId;
@@ -54,8 +58,7 @@ export const make = (port: UpstreamSteerPort): SteeringDeliveryAdapter["Service"
   capabilities: Effect.fn("SteeringUpstreamDelivery.capabilities")(function* ({ attemptId }) {
     const target = yield* port.target(attemptId);
     if (target === null) return null;
-    const driver = yield* port.driverOf(target);
-    return driver === null ? null : (CAPABILITIES[driver] ?? null);
+    return capabilitiesOf(yield* port.driverOf(target));
   }),
   // Pending until the provider's own receipt reaches FactorySteerSignals.
   deliver: Effect.fn("SteeringUpstreamDelivery.deliver")(function* (input) {
@@ -64,7 +67,7 @@ export const make = (port: UpstreamSteerPort): SteeringDeliveryAdapter["Service"
     if (target === null) return { _tag: "Refused" } as const;
     // Only a harness that binds a steer to its turn is ever handed one (Sol S11: never Claude).
     const driver = yield* port.driverOf(target);
-    if (driver === null || CAPABILITIES[driver]?.sameTurn !== true) {
+    if (capabilitiesOf(driver)?.sameTurn !== true) {
       return { _tag: "Refused" } as const;
     }
     const providerTurnId = yield* port.providerTurnOf(input.attemptId, input.turnEpoch);
@@ -83,87 +86,86 @@ export const make = (port: UpstreamSteerPort): SteeringDeliveryAdapter["Service"
 
 const STEP_PREFIX = "step:";
 
-export const layer = Layer.effect(
-  SteeringDeliveryAdapter,
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    const instances = yield* ProviderInstanceRegistry;
-    const fail = (operation: string) => (cause: unknown) =>
-      new SteeringDeliveryError({ operation, cause });
+/** The real upstream port; the composer reads targets and drivers through it too. */
+export const makePort = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const instances = yield* ProviderInstanceRegistry;
+  const fail = (operation: string) => (cause: unknown) =>
+    new SteeringDeliveryError({ operation, cause });
 
-    return make({
-      // LP's mapping: the attempt names its upstream run, its step is `step:<threadId>`.
-      target: (attemptId) =>
-        sql<{ readonly run_id: string; readonly step_id: string }>`
+  return {
+    // LP's mapping: the attempt names its upstream run, its step is `step:<threadId>`.
+    target: (attemptId) =>
+      sql<{ readonly run_id: string; readonly step_id: string }>`
           SELECT run_id, step_id FROM factory_attempts WHERE attempt_id = ${attemptId}
         `.pipe(
-          Effect.map(([row]) =>
-            row === undefined || !row.step_id.startsWith(STEP_PREFIX)
-              ? null
-              : {
-                  threadId: ThreadId.make(row.step_id.slice(STEP_PREFIX.length)),
-                  runId: RunId.make(row.run_id),
-                },
-          ),
-          Effect.mapError(fail("target")),
+        Effect.map(([row]) =>
+          row === undefined || !row.step_id.startsWith(STEP_PREFIX)
+            ? null
+            : {
+                threadId: ThreadId.make(row.step_id.slice(STEP_PREFIX.length)),
+                runId: RunId.make(row.run_id),
+              },
         ),
-      driverOf: (target) =>
-        threads.getThreadRecords(target.threadId, ["runs"]).pipe(
-          Effect.flatMap((records) => {
-            const run = records.runs.find((candidate) => candidate.id === target.runId);
-            return run === undefined
-              ? Effect.succeed(null)
-              : instances
-                  .getInstance(run.providerInstanceId)
-                  .pipe(Effect.map((instance) => instance?.driverKind ?? null));
-          }),
-          Effect.mapError(fail("driverOf")),
-        ),
-      providerTurnOf: (attemptId, turnEpoch) =>
-        sql<{ readonly native_turn_ref: string }>`
+        Effect.mapError(fail("target")),
+      ),
+    driverOf: (target) =>
+      threads.getThreadRecords(target.threadId, ["runs"]).pipe(
+        Effect.flatMap((records) => {
+          const run = records.runs.find((candidate) => candidate.id === target.runId);
+          return run === undefined
+            ? Effect.succeed(null)
+            : instances
+                .getInstance(run.providerInstanceId)
+                .pipe(Effect.map((instance) => instance?.driverKind ?? null));
+        }),
+        Effect.mapError(fail("driverOf")),
+      ),
+    providerTurnOf: (attemptId, turnEpoch) =>
+      sql<{ readonly native_turn_ref: string }>`
           SELECT native_turn_ref FROM factory_turns
           WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
         `.pipe(
-          Effect.map(([row]) => row?.native_turn_ref ?? null),
-          Effect.mapError(fail("providerTurnOf")),
-        ),
-      steer: Effect.fn("SteeringUpstreamDelivery.steer")(
-        function* ({ target, providerTurnId, deliveryId, content }) {
-          const records = yield* threads.getThreadRecords(target.threadId, ["runs"]);
-          const run = records.runs.find((candidate) => candidate.id === target.runId);
-          if (run === undefined) return "refused" as const;
-          const messageId = factorySteerMessageId({ providerTurnId, deliveryId });
-          return yield* threads
-            .dispatch({
-              type: "message.dispatch",
-              // The same id as the message, so a repeated hand-off replays its receipt.
-              commandId: CommandId.make(messageId),
-              threadId: target.threadId,
-              messageId,
-              text: content,
-              attachments: [],
-              // The run's own selection, so the picker (or its provider being off) cannot touch it.
-              modelSelection: run.modelSelection,
-              dispatchMode: { type: "steer_active", targetRunId: target.runId },
-              deliveryIntent: "steer",
-              createdBy: "user",
-              creationSource: "server",
-            })
-            .pipe(
-              Effect.as("steered" as const),
-              Effect.catchTags({
-                OrchestratorDispatchError: () => Effect.succeed("refused" as const),
-                OrchestratorCommandRejectedError: () => Effect.succeed("refused" as const),
-                OrchestratorCommandPreviouslyRejectedError: () =>
-                  Effect.succeed("refused" as const),
-                ThreadManagementProviderInstanceDisabledError: () =>
-                  Effect.succeed("refused" as const),
-              }),
-            );
-        },
-        Effect.mapError(fail("steer")),
+        Effect.map(([row]) => row?.native_turn_ref ?? null),
+        Effect.mapError(fail("providerTurnOf")),
       ),
-    });
-  }),
-);
+    steer: Effect.fn("SteeringUpstreamDelivery.steer")(
+      function* ({ target, providerTurnId, deliveryId, content }) {
+        const records = yield* threads.getThreadRecords(target.threadId, ["runs"]);
+        const run = records.runs.find((candidate) => candidate.id === target.runId);
+        if (run === undefined) return "refused" as const;
+        const messageId = factorySteerMessageId({ providerTurnId, deliveryId });
+        return yield* threads
+          .dispatch({
+            type: "message.dispatch",
+            // The same id as the message, so a repeated hand-off replays its receipt.
+            commandId: CommandId.make(messageId),
+            threadId: target.threadId,
+            messageId,
+            text: content,
+            attachments: [],
+            // The run's own selection, so the picker (or its provider being off) cannot touch it.
+            modelSelection: run.modelSelection,
+            dispatchMode: { type: "steer_active", targetRunId: target.runId },
+            deliveryIntent: "steer",
+            createdBy: "user",
+            creationSource: "server",
+          })
+          .pipe(
+            Effect.as("steered" as const),
+            Effect.catchTags({
+              OrchestratorDispatchError: () => Effect.succeed("refused" as const),
+              OrchestratorCommandRejectedError: () => Effect.succeed("refused" as const),
+              OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed("refused" as const),
+              ThreadManagementProviderInstanceDisabledError: () =>
+                Effect.succeed("refused" as const),
+            }),
+          );
+      },
+      Effect.mapError(fail("steer")),
+    ),
+  } satisfies UpstreamSteerPort;
+});
+
+export const layer = Layer.effect(SteeringDeliveryAdapter, Effect.map(makePort, make));

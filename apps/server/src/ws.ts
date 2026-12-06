@@ -70,6 +70,7 @@ import {
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
   OrchestrationGetTurnDiffError,
+  FACTORY_STEERING_WS_METHODS,
   FACTORY_WS_METHODS,
   FactoryActivityError,
   ORCHESTRATION_V2_WS_METHODS,
@@ -140,6 +141,7 @@ import * as ThreadManagementService from "./orchestration-v2/ThreadManagementSer
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as FactoryCoordinator from "./factory/FactoryCoordinator.ts";
+import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -1603,6 +1605,7 @@ export const layerWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const factoryCoordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const steeringRpc = yield* SteeringRpc.SteeringRpc;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
@@ -2544,6 +2547,17 @@ export const layerWsRpc = (
           factoryCoordinator
             .subscribeActivity(input)
             .pipe(Stream.mapError((cause) => new FactoryActivityError({ message: cause.message }))),
+        // B1 steering: the actor is always the authenticated session, never the payload.
+        [FACTORY_STEERING_WS_METHODS.getComposerState]: (input) =>
+          steeringRpc.getComposerState(input, currentSession),
+        [FACTORY_STEERING_WS_METHODS.send]: (input) => steeringRpc.send(input, currentSession),
+        [FACTORY_STEERING_WS_METHODS.confirm]: (input) =>
+          steeringRpc.confirm(input, currentSession),
+        [FACTORY_STEERING_WS_METHODS.withdraw]: (input) =>
+          steeringRpc.withdraw(input, currentSession),
+        [FACTORY_STEERING_WS_METHODS.clarify]: (input) =>
+          steeringRpc.clarify(input, currentSession),
+        [FACTORY_STEERING_WS_METHODS.stop]: (input) => steeringRpc.stop(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

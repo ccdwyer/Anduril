@@ -3,6 +3,7 @@ import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
 import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
 import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
 import * as SteeringRuntime from "../factory/steering/SteeringRuntime.ts";
+import * as SteeringIdentity from "../factory/steering/SteeringIdentity.ts";
 import * as SteeringSignals from "../factory/steering/SteeringSignals.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
@@ -458,9 +459,10 @@ export const layer = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
 );
 
-const layerSteeringDependencies = Layer.merge(
+const layerSteeringDependencies = Layer.mergeAll(
   FactoryCoordinator.layer,
   layerThreadManagementProvided,
+  SteeringIdentity.layer,
 );
 
 export const layerProduction = Layer.mergeAll(
@@ -478,6 +480,7 @@ export const layerProduction = Layer.mergeAll(
   ),
   // B1 Steering: routing, acknowledgments and its startup work, on the same coordinator.
   SteeringRuntime.layerWorkers.pipe(Layer.provide(layerSteeringDependencies)),
+  SteeringRuntime.layerRpc.pipe(Layer.provide(layerSteeringDependencies)),
   FactoryMonitor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

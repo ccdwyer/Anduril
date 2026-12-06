@@ -21,6 +21,7 @@ import {
   SteeringCoordinatorPort,
   SteeringStaleRevision,
 } from "./SteeringCoordinatorPort.ts";
+import * as SteeringIdentity from "./SteeringIdentity.ts";
 
 // Through JSON, so the envelope gets the plain bounded payload the coordinator stores.
 const encodeSteering = Schema.encodeEffect(Schema.fromJsonString(SteeringEventPayload));
@@ -123,6 +124,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+    const identity = yield* SteeringIdentity.SteeringIdentity;
     const fail = (operation: string) => (cause: unknown) =>
       new SteeringCoordinatorError({ operation, cause });
     const wrap =
@@ -154,11 +156,12 @@ export const layer = Layer.effect(
           wrap("stepTarget"),
         ),
       ),
-      // Who owns the project and which PM a request is wait for builder identity (Fable Q7).
-      projectOwner: Effect.fn("SteeringCoordinatorAdapter.projectOwner")(() =>
-        Effect.succeed(null),
+      projectOwner: Effect.fn("SteeringCoordinatorAdapter.projectOwner")((requestId) =>
+        Effect.succeed(identity.projectOwner(requestId)),
       ),
-      requestPm: Effect.fn("SteeringCoordinatorAdapter.requestPm")(() => Effect.succeed(null)),
+      requestPm: Effect.fn("SteeringCoordinatorAdapter.requestPm")((requestId) =>
+        Effect.succeed(identity.requestPm(requestId)),
+      ),
       openTurnEpoch: Effect.fn("SteeringCoordinatorAdapter.openTurnEpoch")((attemptId) =>
         sql<{ readonly turn_epoch: number | null; readonly turn_open: number }>`
           SELECT turn_epoch, turn_open FROM factory_attempts

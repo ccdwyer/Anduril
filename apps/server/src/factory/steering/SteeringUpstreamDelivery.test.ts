@@ -60,6 +60,7 @@ const fakeRouting = (calls: Array<unknown>, onAcknowledge: Effect.Effect<void> =
         Effect.sync(() => calls.push({ turnEnded: input })).pipe(Effect.as({ continued: 0 })),
       resumeContinuations: unused,
       releaseFrozen: unused,
+      routeToCurrent: unused,
     }),
   );
 };
@@ -346,6 +347,7 @@ it.effect("leaves another turn's failing receipt to the worker, never this turn'
           ),
         resumeContinuations: unused,
         releaseFrozen: unused,
+        routeToCurrent: unused,
       }),
     );
     const epoch = yield* withTurnHook(routing, ({ receipt, endTurn }) =>
@@ -388,6 +390,7 @@ it.effect("keeps a receipt whose write failed, so its turn end applies it", () =
           ),
         resumeContinuations: unused,
         releaseFrozen: unused,
+        routeToCurrent: unused,
       }),
     );
     const epoch = yield* withTurnHook(

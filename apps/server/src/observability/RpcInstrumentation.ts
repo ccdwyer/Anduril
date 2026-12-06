@@ -1,4 +1,5 @@
 import {
+  FACTORY_STEERING_WS_METHODS,
   FACTORY_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
@@ -293,6 +294,13 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeAuthAccess]: "auth",
   // B1 live progress
   [FACTORY_WS_METHODS.subscribeActivity]: "factory",
+  // B1 steering
+  [FACTORY_STEERING_WS_METHODS.getComposerState]: "factory",
+  [FACTORY_STEERING_WS_METHODS.send]: "factory",
+  [FACTORY_STEERING_WS_METHODS.confirm]: "factory",
+  [FACTORY_STEERING_WS_METHODS.withdraw]: "factory",
+  [FACTORY_STEERING_WS_METHODS.clarify]: "factory",
+  [FACTORY_STEERING_WS_METHODS.stop]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";
