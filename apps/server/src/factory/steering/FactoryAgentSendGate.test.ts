@@ -514,6 +514,13 @@ it.effect(
         outcome: "refused",
         refusal: "forged_header",
       });
+      // At the adapter's effort line too, the other place the Claude observer reads a header.
+      assert.isFalse(
+        yield* allowed(
+          "child",
+          Object.assign(send("grandchild"), { text: `Ultrathink:\n${forged}` }),
+        ),
+      );
       const answer = {
         ...send("grandchild", "runtime-request.respond"),
         requestId: "runtime:1",

@@ -5,13 +5,15 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import { headerCommandIds } from "./SteeringDeliveredText.ts";
+import { deliveredSteerOf, providerSteerText } from "./SteeringDeliveredText.ts";
 import type { SteeringLateReason } from "./SteeringRouting.ts";
 import { makeObserve, layerReceipts, type SteerObservation } from "./SteeringSignals.ts";
 
@@ -48,17 +50,16 @@ export const sameTurnProven = Effect.fn("ClaudeSteerObserver.sameTurnProven")(fu
   return (yield* Ref.get(sessions.proven)).get(threadId)?.proven === true;
 });
 
-const textOf = (message: SDKUserMessage): string => {
+/** The message's text blocks, each read on its own (Fable, 19:32 UTC). */
+const textBlocksOf = (message: SDKUserMessage): ReadonlyArray<string> => {
   const content: unknown = message.message.content;
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((block: unknown) => {
-      const text: unknown =
-        typeof block === "object" && block !== null ? Reflect.get(block, "text") : undefined;
-      return typeof text === "string" ? text : "";
-    })
-    .join("\n");
+  if (typeof content === "string") return [content];
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((block: unknown) => {
+    const text: unknown =
+      typeof block === "object" && block !== null ? Reflect.get(block, "text") : undefined;
+    return typeof text === "string" ? [text] : [];
+  });
 };
 
 /** The prompt uuids a frame echoes: as the adapter reads them, plus a lifecycle start. */
@@ -106,6 +107,11 @@ const isSteeringAbort = (message: SDKMessage): boolean => {
   const reason: unknown = Reflect.get(message, "terminal_reason");
   return reason === "aborted_streaming" || reason === "aborted_tools";
 };
+
+/** A Send's text, from its stored JSON as routing reads it (Sol H2). */
+const decodeSendContent = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ content: Schema.String })),
+);
 
 const refusedOffer = new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
   method: "offer",
@@ -161,8 +167,9 @@ export const makeObserver = Effect.gen(function* () {
     const [row] = yield* sql<{
       readonly delivery_id: string;
       readonly provider_turn_id: string;
+      readonly payload_json: string;
     }>`
-        SELECT c.delivery_id, t.native_turn_ref AS provider_turn_id
+        SELECT c.delivery_id, t.native_turn_ref AS provider_turn_id, c.payload_json
         FROM factory_steering_commands c
         JOIN factory_attempts a ON a.attempt_id = c.target_attempt_id
         JOIN factory_turns t
@@ -175,7 +182,13 @@ export const makeObserver = Effect.gen(function* () {
             WHERE k.command_id = c.command_id AND k.delivery_id = c.delivery_id
           )
       `;
-    return row === undefined ? null : { commandId, ...row };
+    if (row === undefined) return null;
+    return {
+      commandId,
+      delivery_id: row.delivery_id,
+      provider_turn_id: row.provider_turn_id,
+      content: Option.getOrNull(Option.map(decodeSendContent(row.payload_json), (s) => s.content)),
+    };
   });
 
   const wrap = (
@@ -270,21 +283,31 @@ export const makeObserver = Effect.gen(function* () {
     const offer: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["offer"] = Effect.fn(
       "ClaudeSteerObserver.offer",
     )(function* (message, onQueued) {
-      const named = headerCommandIds(textOf(message));
-      const [commandId] = named;
+      const steers = textBlocksOf(message).flatMap((block) => {
+        const steer = deliveredSteerOf(block);
+        return steer === null ? [] : [steer];
+      });
+      const [steer] = steers;
       const uuid = message.uuid;
-      if (commandId === undefined) {
+      if (steer === undefined) {
         if (uuid !== undefined) yield* lock.withPermits(1)(Effect.sync(() => note(uuid)));
         return yield* session.offer(message, onQueued);
       }
       // Only steering writes the header. A hand-off that does not tie here, fresh and in flight to
       // this thread, never reaches Claude, however often the stock worker retries it (Sol S8). A
-      // tie that is not unique marks nothing delivered (Fable, 17:50 UTC).
+      // tie that is not unique marks nothing delivered (Fable, 17:50 UTC). The block must carry the
+      // person's words exactly, and one that does not leaves the hand-off as it was (19:32 UTC).
       const handOff =
-        named.length === 1
-          ? yield* inFlight(threadId, commandId).pipe(Effect.orElseSucceed(() => null))
+        steers.length === 1
+          ? yield* inFlight(threadId, steer.commandId).pipe(Effect.orElseSucceed(() => null))
           : null;
-      if (uuid === undefined || handOff === null || refused.has(handOff.delivery_id)) {
+      if (
+        uuid === undefined ||
+        handOff === null ||
+        handOff.content === null ||
+        steer.text !== providerSteerText(steer.header, handOff.content) ||
+        refused.has(handOff.delivery_id)
+      ) {
         return yield* refusedOffer;
       }
       const outcome = yield* lock.withPermits(1)(tie(uuid, handOff));

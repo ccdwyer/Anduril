@@ -196,7 +196,8 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
     1. The refusal is best effort. A header in a script the list does not cover, or text stored in a queue before
        the gate could see it (factory off, or queued before the thread joined a request) and later started,
        promoted or retried, can reach an agent.
-    2. Such text cannot mark a steer delivered or Applied: those need a command id in flight on that thread.
+    2. Header-like text cannot mark a steer delivered unless it sits at the start of a block and carries the whole
+       delivered text of a command in flight on that thread (Fable, 19:32 UTC, replacing her 18:18 wording).
     3. An agent cannot tell a real header from a convincing copy. What protects it is who may send to it.
   - No nonce. The lookalike list is not extended without Fable.
   - Cost is bounded (Fable, 18:26 UTC): marks and invisible characters are dropped first, then only the first 2,048
@@ -222,10 +223,17 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
   With the factory off, the runner is the stock one.
   - Routing hands a Claude session a factory steer only once that session has echoed a prompt it sent anyway.
     Until then the steer is Blocked as before (`adapter_cannot_deliver`). A new session starts unproven.
-  - On offer, the observer reads the exact header. It ties the prompt uuid only when the text names exactly one
-    command that is in flight to this thread and not tied yet. Any other offer with the header is refused, and
-    so is a retry of a hand-off it refused: the stock worker retries a failed steer while the adapter holds
-    its turn, and only steering writes the header.
+  - On offer, the observer reads the header only where the factory writes it: the whole first line of a text
+    block, after at most the adapter's `Ultrathink:` line. App context comes in blocks of its own. It ties the
+    prompt uuid only when exactly one block opens that way, its command is in flight to this thread and not tied
+    yet, and the block equals the text the turn path hands Claude for that header and the person's words: references and citations expanded as for any server message, then trimmed (Sol H1). Any
+    other offer with such a block is refused and leaves the hand-off as it was, so the real steer still ties.
+    A retry of a hand-off the observer refused for a closed turn is refused too: the stock worker retries a
+    failed steer while the adapter holds its turn.
+  - Why the whole text (Fable, 19:32 UTC): command ids are not secret (they are chosen by the client, the server
+    does not require them random, and an agent on this Mac can read the factory's records, Q6). The only message
+    that can tie carries the person's correction word for word, so Accepted is then true in substance. The gate
+    refuses every block the observer would read, from an agent or a client (tested).
   - With no native turn open, it refuses the offer and the steer is Blocked `adapter_refused`. The adapter's
     stock offer-failure path drops its pending steer; the session goes on.
   - An echo before the turn's result counts as received, at Accepted. A result first gives

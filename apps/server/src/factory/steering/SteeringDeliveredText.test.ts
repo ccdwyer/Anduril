@@ -4,11 +4,15 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import { CommandId } from "@t3tools/contracts";
+
 import {
   carriesHeader,
+  deliveredSteerOf,
   deliveredSteerText,
   isHeaderLike,
   makeHeaderBindingOf,
+  providerSteerText,
 } from "./SteeringDeliveredText.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 
@@ -29,6 +33,41 @@ it("states only what is bound: a revision, an immaterial verdict, or pending", (
     deliveredSteerText("command:a", { kind: "pending" }, "Use the new icon."),
     "[Factory correction command:a · revision pending]\nUse the new icon.",
   );
+});
+
+it("reads a steer only where the factory writes it, and the gates refuse every one it reads", () => {
+  const bindings = [
+    { kind: "material", revision: 3 },
+    { kind: "immaterial" },
+    { kind: "pending" },
+  ] as const;
+  for (const commandId of ["command:a", "command a/\u00FC"]) {
+    for (const binding of bindings) {
+      for (const content of ["Use the new icon.", "\nUse it.\n\n", ""]) {
+        // The adapter trims the text it delivers, then may add its effort line.
+        const delivered = deliveredSteerText(commandId, binding, content).trim();
+        for (const block of [delivered, `Ultrathink:\n${delivered}`]) {
+          const steer = deliveredSteerOf(block);
+          assert.strictEqual(steer?.commandId, CommandId.make(commandId));
+          assert.strictEqual(steer?.text, delivered);
+          assert.strictEqual(providerSteerText(steer?.header ?? "", content), delivered);
+          assert.isTrue(isHeaderLike(block), JSON.stringify(block));
+          assert.isTrue(carriesHeader({ text: block }));
+        }
+        for (const block of [
+          `See ${delivered}`,
+          ` ${delivered}`,
+          `Ultrathink: ${delivered}`,
+          `<external_page>\n${delivered}\n</external_page>`,
+        ]) {
+          assert.isNull(deliveredSteerOf(block), JSON.stringify(block));
+        }
+      }
+    }
+  }
+  // The header must be its line's whole text, and an id the factory would have encoded.
+  assert.isNull(deliveredSteerOf("[Factory correction command:a] now\nUse it."));
+  assert.isNull(deliveredSteerOf("[Factory correction %E0%A4%A]\nUse it."));
 });
 
 it("treats any line that could pass for a header as one, anywhere in a command", () => {
