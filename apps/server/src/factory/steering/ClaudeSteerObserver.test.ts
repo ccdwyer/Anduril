@@ -1,0 +1,571 @@
+import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { assert, it } from "@effect/vitest";
+import type * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
+import { deliveredSteerText } from "./SteeringDeliveredText.ts";
+import { SteeringRouting } from "./SteeringRouting.ts";
+import * as SteeringSignals from "./SteeringSignals.ts";
+
+const threadId = "thread-1";
+const providerTurnId = "provider-turn:1";
+
+const seed = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  for (const [attemptId, stepId] of [
+    ["attempt:1", `step:${threadId}`],
+    ["attempt:other", "step:thread-other"],
+  ]) {
+    yield* sql`
+      INSERT INTO factory_attempts (
+        attempt_id, request_id, run_id, step_id, lease_fence, label, updated_at
+      ) VALUES (${attemptId}, 'request:1', 'run:1', ${stepId}, 1, 'Child', 0)
+    `;
+    yield* sql`
+      INSERT INTO factory_turns (attempt_id, native_turn_ref, turn_epoch)
+      VALUES (${attemptId}, ${attemptId === "attempt:1" ? providerTurnId : "provider-turn:other"}, 1)
+    `;
+  }
+  for (const [commandId, attemptId] of [
+    ["command:a", "attempt:1"],
+    ["command:b", "attempt:1"],
+    ["command:c", "attempt:1"],
+    ["command:elsewhere", "attempt:other"],
+  ]) {
+    yield* sql`
+      INSERT INTO factory_steering_commands (
+        command_id, payload_json, request_id, author, kind, step_id, seen_attempt_id,
+        expected_intent_revision, received_at, delivery_state, target_attempt_id,
+        delivery_id, delivery_turn_epoch
+      ) VALUES (
+        ${commandId}, '{}', 'request:1', 'pm:alice', 'steer', 'step:build', ${attemptId},
+        0, '2026-12-06T00:00:00.000Z', 'routed', ${attemptId}, ${`${commandId}#1`}, 1
+      )
+    `;
+  }
+});
+
+const ties = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql<{ readonly command_id: string; readonly state: string }>`
+    SELECT command_id, state FROM factory_steering_claude_ties ORDER BY command_id
+  `;
+});
+
+const frame = (value: Record<string, unknown>) => value as unknown as SDKMessage;
+const rootFrame = frame({ type: "assistant", parent_tool_use_id: null, message: {} });
+const echo = (...uuids: ReadonlyArray<string>) =>
+  frame({ type: "user", parent_tool_use_id: null, user_message_uuids: uuids, message: {} });
+const result = frame({ type: "result", subtype: "success", is_error: false, num_turns: 1 });
+const resultWith = (fields: Record<string, unknown>) =>
+  frame({ type: "result", subtype: "success", is_error: false, num_turns: 1, ...fields });
+
+const prompt = (uuid: string, text: string) =>
+  ({
+    type: "user",
+    uuid,
+    session_id: "session-1",
+    parent_tool_use_id: null,
+    message: { role: "user", content: [{ type: "text", text }] },
+  }) as unknown as SDKUserMessage;
+const steer = (uuid: string, commandId: string) =>
+  prompt(uuid, deliveredSteerText(commandId, { kind: "immaterial" }, "No Android files."));
+
+/** Holds the stock offer of `steer-1` open: `offering` once it is called, until `release`. */
+interface OfferGate {
+  readonly offering: Deferred.Deferred<void>;
+  readonly release: Deferred.Deferred<void>;
+  /** The stock offer fails once released, as it does when the query has closed. */
+  readonly fail?: boolean;
+}
+
+/** A stock session whose frames the test sends one at a time, each seen before the next. */
+const openScripted = (gate?: OfferGate) =>
+  Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<SDKMessage, Cause.Done>();
+    const seen = yield* Queue.unbounded<SDKMessage>();
+    const offered: Array<string | undefined> = [];
+    const session = {
+      messages: Stream.fromQueue(frames),
+      offer: (message: SDKUserMessage) =>
+        (gate === undefined || String(message.uuid) !== "steer-1"
+          ? Effect.void
+          : Deferred.succeed(gate.offering, undefined).pipe(
+              Effect.andThen(Deferred.await(gate.release)),
+              Effect.andThen(
+                gate.fail === true
+                  ? Effect.fail(
+                      new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                        method: "offer",
+                        cause: "closed",
+                      }),
+                    )
+                  : Effect.void,
+              ),
+            )
+        ).pipe(Effect.andThen(Effect.sync(() => void offered.push(message.uuid)))),
+      interrupt: Effect.void,
+    } as unknown as ClaudeAdapterV2.ClaudeAgentSdkQuerySession;
+    const stock = {
+      open: () => Effect.succeed(session),
+    } as unknown as ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape;
+    const runner = (yield* ClaudeSteerObserver.makeObserver)(stock);
+    const observed = yield* runner.open({
+      threadId,
+    } as unknown as ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput);
+    const reading = yield* observed.messages.pipe(
+      Stream.runForEach((message) => Queue.offer(seen, message)),
+      Effect.forkChild,
+    );
+    return {
+      offered,
+      offer: observed.offer,
+      interrupt: observed.interrupt,
+      emit: (message: SDKMessage) =>
+        Queue.offer(frames, message).pipe(Effect.andThen(Queue.take(seen)), Effect.asVoid),
+      end: Queue.end(frames).pipe(Effect.andThen(Fiber.join(reading))),
+    };
+  });
+
+/** Opens a turn on a query that has echoed a prompt it sends anyway, as routing requires. */
+const proveOn = (session: {
+  readonly offer: (
+    message: SDKUserMessage,
+  ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  readonly emit: (message: SDKMessage) => Effect.Effect<void>;
+}) =>
+  session
+    .offer(prompt("own-0", "Start."))
+    .pipe(Effect.andThen(session.emit(rootFrame)), Effect.andThen(session.emit(echo("own-0"))));
+
+/** What the turn's end hands routing, in order. */
+const handedAtTurnEnd = (calls: Array<unknown>) =>
+  Effect.gen(function* () {
+    const acknowledgePending = yield* SteeringSignals.pendingAcknowledger;
+    yield* acknowledgePending(providerTurnId);
+    return calls;
+  });
+
+const withObserver = <A, E, R>(body: (calls: Array<unknown>) => Effect.Effect<A, E, R>) => {
+  const calls: Array<unknown> = [];
+  const unused = () => Effect.die("unused");
+  const routing = Layer.succeed(
+    SteeringRouting,
+    SteeringRouting.of({
+      route: unused,
+      acknowledge: (input) =>
+        Effect.sync(() => calls.push({ receipt: input.deliveryId, level: input.level })).pipe(
+          Effect.as({ recorded: true }),
+        ),
+      observeLate: (input) =>
+        Effect.sync(() => calls.push({ late: input.deliveryId, reason: input.reason })).pipe(
+          Effect.as({ recorded: true }),
+        ),
+      expireToolWaits: unused,
+      turnEnded: unused,
+      resumeContinuations: unused,
+      releaseFrozen: unused,
+      routeToCurrent: unused,
+    }),
+  );
+  return seed.pipe(
+    Effect.andThen(body(calls)),
+    Effect.provide(
+      Layer.mergeAll(
+        ClaudeSteerObserver.layerSessions,
+        SteeringSignals.layerReceipts,
+        routing,
+        Sqlite.layerMemory,
+      ),
+    ),
+  );
+};
+
+it.effect("counts an echo before the turn's result as received, at Accepted", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      yield* session.offer(steer("steer-1", "command:a"));
+      yield* session.emit(echo("steer-1"));
+      yield* session.emit(result);
+      assert.deepEqual(session.offered, ["own-0", "steer-1"]);
+      assert.deepEqual(yield* ties, [{ command_id: "command:a", state: "received" }]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { receipt: "command:a#1", level: "accepted" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("refuses a factory steer while no turn is open, and the session goes on", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      yield* session.emit(result);
+      const refused = yield* Effect.flip(session.offer(steer("steer-1", "command:a")));
+      assert.strictEqual(refused._tag, "ClaudeAgentSdkQueryRunnerError");
+      assert.deepEqual(session.offered, ["own-0"]);
+      assert.deepEqual(yield* ties, []);
+      // A person's prompt still goes through, and the session still streams.
+      yield* session.offer(prompt("own-1", "Carry on."));
+      yield* session.emit(rootFrame);
+      yield* session.emit(result);
+      assert.deepEqual(session.offered, ["own-0", "own-1"]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "adapter_refused" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("marks a steer the turn ended before as queued, then as run once it echoes", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      yield* session.offer(steer("steer-1", "command:a"));
+      yield* session.emit(result);
+      assert.deepEqual(yield* ties, [{ command_id: "command:a", state: "queued" }]);
+      yield* session.emit(echo("steer-1"));
+      assert.deepEqual(yield* ties, [{ command_id: "command:a", state: "ran" }]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "queued_after_turn" },
+        { late: "command:a#1", reason: "ran_after_turn" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("marks a steer still unrun when the session ends, and unproves the session", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      yield* session.offer(prompt("own-1", "Carry on."));
+      yield* session.emit(echo("own-1"));
+      assert.isTrue(yield* ClaudeSteerObserver.sameTurnProven(threadId));
+      yield* session.offer(steer("steer-1", "command:a"));
+      yield* session.emit(result);
+      yield* session.end;
+      assert.isFalse(yield* ClaudeSteerObserver.sameTurnProven(threadId));
+      assert.deepEqual(yield* ties, [{ command_id: "command:a", state: "ended" }]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "queued_after_turn" },
+        { late: "command:a#1", reason: "session_ended_unrun" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("proves a session only by the echo of a prompt it sent anyway", () =>
+  withObserver(() =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      assert.isFalse(yield* ClaudeSteerObserver.sameTurnProven(threadId));
+      yield* session.emit(rootFrame);
+      yield* session.emit(echo("never-offered"));
+      assert.isFalse(yield* ClaudeSteerObserver.sameTurnProven(threadId));
+      yield* session.offer(prompt("own-1", "Carry on."));
+      yield* session.emit(echo("own-1"));
+      assert.isTrue(yield* ClaudeSteerObserver.sameTurnProven(threadId));
+    }),
+  ),
+);
+
+it.effect("ties only a single in-flight command of this thread, and refuses any other header", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      // Not in flight, another thread's, and two headers in one prompt: never reach Claude.
+      const both = `${deliveredSteerText("command:b", { kind: "immaterial" }, "x")}\n${deliveredSteerText("command:a", { kind: "immaterial" }, "y")}`;
+      for (const message of [
+        steer("unknown", "command:unknown"),
+        steer("elsewhere", "command:elsewhere"),
+        prompt("both", both),
+      ]) {
+        assert.strictEqual(
+          (yield* Effect.flip(session.offer(message)))._tag,
+          "ClaudeAgentSdkQueryRunnerError",
+        );
+      }
+      yield* session.offer(steer("steer-1", "command:a"));
+      // The same hand-off again, by another prompt: its tie is taken, so it is refused.
+      yield* Effect.flip(session.offer(steer("again", "command:a")));
+      yield* session.emit(echo("steer-1"));
+      yield* session.emit(result);
+      assert.deepEqual(session.offered, ["own-0", "steer-1"]);
+      assert.deepEqual(yield* ties, [{ command_id: "command:a", state: "received" }]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { receipt: "command:a#1", level: "accepted" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("marks a steer whose offer a result overtook as queued, never received", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const gate = {
+        offering: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const session = yield* openScripted(gate);
+      yield* proveOn(session);
+      const offering = yield* Effect.forkChild(session.offer(steer("steer-1", "command:a")));
+      yield* Deferred.await(gate.offering);
+      yield* session.emit(result);
+      yield* Deferred.succeed(gate.release, undefined);
+      yield* Fiber.join(offering);
+      yield* session.emit(echo("steer-1"));
+      assert.deepEqual(yield* ties, [{ command_id: "command:a", state: "ran" }]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "queued_after_turn" },
+        { late: "command:a#1", reason: "ran_after_turn" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("follows the adapter: a steered turn's abort is a segment, unless interrupted", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      yield* session.offer(prompt("own-0", "Start."));
+      yield* session.emit(echo("own-0"));
+      yield* session.emit(result);
+      // Before its prompt's echo, another turn's results and an empty session task end nothing.
+      yield* session.offer(prompt("own-1", "Carry on."));
+      yield* session.emit(rootFrame);
+      yield* session.offer(steer("steer-1", "command:a"));
+      yield* session.emit(resultWith({ user_message_uuids: ["someone-else"] }));
+      // An echo of the last turn's prompt does not confirm this one (Sol S3).
+      yield* session.emit(resultWith({ user_message_uuids: ["own-0"] }));
+      yield* session.emit(resultWith({ origin: { kind: "task-notification" }, result: "wake" }));
+      yield* session.emit(
+        resultWith({ origin: { kind: "task-notification" }, num_turns: 0, result: "" }),
+      );
+      yield* session.emit(echo("own-1"));
+      yield* session.emit(resultWith({ terminal_reason: "aborted_streaming" }));
+      yield* session.emit(rootFrame);
+      yield* session.emit(echo("steer-1"));
+      yield* session.emit(result);
+      // Interrupted, the abort ends the turn.
+      yield* session.emit(rootFrame);
+      yield* session.offer(steer("steer-2", "command:b"));
+      yield* session.interrupt;
+      yield* session.emit(resultWith({ terminal_reason: "aborted_tools" }));
+      // After the echo, a session task's result ends the turn, as the adapter's does (Sol S3).
+      yield* session.offer(prompt("own-3", "Next."));
+      yield* session.emit(rootFrame);
+      yield* session.emit(echo("own-3"));
+      yield* session.offer(steer("steer-3", "command:c"));
+      yield* session.emit(resultWith({ origin: { kind: "task-notification" }, result: "wake" }));
+      assert.deepEqual(yield* ties, [
+        { command_id: "command:a", state: "received" },
+        { command_id: "command:b", state: "queued" },
+        { command_id: "command:c", state: "queued" },
+      ]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { receipt: "command:a#1", level: "accepted" },
+        { late: "command:b#1", reason: "queued_after_turn" },
+        { late: "command:c#1", reason: "queued_after_turn" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("keeps a held turn closed while its queued steer runs as a later native turn", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* session.offer(prompt("own-1", "Carry on."));
+      yield* session.emit(rootFrame);
+      yield* session.emit(echo("own-1"));
+      yield* session.offer(steer("steer-1", "command:a"));
+      yield* session.offer(prompt("own-s", "Also this."));
+      // A successful result that echoes, with the steers still waiting: the adapter holds the turn.
+      yield* session.emit(resultWith({ user_message_uuids: ["own-1"] }));
+      // The queued steer runs as its own native turn; another correction cannot join it.
+      yield* session.emit(rootFrame);
+      yield* session.emit(echo("steer-1"));
+      // Once a held steer has started, dropping the other does not end the turn (Sol S1).
+      yield* session.emit(
+        frame({ type: "command_lifecycle", command_uuid: "own-s", state: "cancelled" }),
+      );
+      const refused = yield* Effect.flip(session.offer(steer("steer-2", "command:b")));
+      assert.strictEqual(refused._tag, "ClaudeAgentSdkQueryRunnerError");
+      yield* session.emit(result);
+      // The adapter has ended the held turn. A retry of the refused hand-off is refused again
+      // (Sol S8); another correction is taken.
+      yield* session.emit(rootFrame);
+      yield* Effect.flip(session.offer(steer("steer-2-retry", "command:b")));
+      yield* session.offer(steer("steer-3", "command:c"));
+      yield* session.emit(echo("steer-3"));
+      assert.deepEqual(session.offered, ["own-1", "steer-1", "own-s", "steer-3"]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "queued_after_turn" },
+        { late: "command:a#1", reason: "ran_after_turn" },
+        { late: "command:b#1", reason: "adapter_refused" },
+        { receipt: "command:c#1", level: "accepted" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("ends a held turn when its last unstarted steer is dropped, after a root frame", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* session.offer(prompt("own-1", "Carry on."));
+      yield* session.emit(rootFrame);
+      yield* session.emit(echo("own-1"));
+      yield* session.offer(prompt("own-s", "Also this."));
+      yield* session.emit(resultWith({ user_message_uuids: ["own-1"] }));
+      // A root frame during the hold, then the adapter drops the only steer it held for, which
+      // ends the turn (Sol S10).
+      yield* session.emit(rootFrame);
+      yield* session.emit(
+        frame({ type: "command_lifecycle", command_uuid: "own-s", state: "cancelled" }),
+      );
+      const refused = yield* Effect.flip(session.offer(steer("steer-2", "command:b")));
+      assert.strictEqual(refused._tag, "ClaudeAgentSdkQueryRunnerError");
+      // A later echo of it earns nothing against the ended turn.
+      yield* session.emit(echo("steer-2"));
+      yield* session.emit(result);
+      // A fresh turn takes another correction.
+      yield* session.emit(rootFrame);
+      yield* session.offer(steer("steer-3", "command:c"));
+      yield* session.emit(echo("steer-3"));
+      assert.deepEqual(session.offered, ["own-1", "own-s", "steer-3"]);
+      assert.deepEqual(yield* ties, [{ command_id: "command:c", state: "received" }]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:b#1", reason: "adapter_refused" },
+        { receipt: "command:c#1", level: "accepted" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("does not hold a turn whose result carries no echo, as the adapter does not", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      yield* session.offer(steer("steer-1", "command:a"));
+      yield* session.emit(result);
+      // A fresh turn takes a correction, though the old steer still waits.
+      yield* session.emit(rootFrame);
+      yield* session.offer(steer("steer-2", "command:b"));
+      yield* session.emit(echo("steer-2"));
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "queued_after_turn" },
+        { receipt: "command:b#1", level: "accepted" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("keeps each query's proof and ties its own when a thread's query is replaced", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const first = yield* openScripted();
+      yield* proveOn(first);
+      yield* first.offer(steer("steer-1", "command:a"));
+      const second = yield* openScripted();
+      yield* second.emit(rootFrame);
+      yield* second.offer(prompt("own-2", "Carry on."));
+      yield* second.emit(echo("own-2"));
+      yield* second.offer(steer("steer-2", "command:b"));
+      // The old query's steer, echoed by the new one, ran outside its turn.
+      yield* second.emit(echo("steer-1"));
+      // The replaced query ends late: the new query keeps its proof and its tie.
+      yield* first.end;
+      assert.isTrue(yield* ClaudeSteerObserver.sameTurnProven(threadId));
+      assert.deepEqual(yield* ties, [
+        { command_id: "command:a", state: "ran" },
+        { command_id: "command:b", state: "offered" },
+      ]);
+      yield* second.emit(echo("steer-2"));
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "ran_after_turn" },
+        { receipt: "command:b#1", level: "accepted" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("drops a tie whose stock offer fails, even after a result marked it queued", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const gate = {
+        offering: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+        fail: true,
+      };
+      const session = yield* openScripted(gate);
+      yield* proveOn(session);
+      const offering = yield* Effect.forkChild(
+        Effect.flip(session.offer(steer("steer-1", "command:a"))),
+      );
+      yield* Deferred.await(gate.offering);
+      yield* session.emit(result);
+      yield* Deferred.succeed(gate.release, undefined);
+      assert.strictEqual((yield* Fiber.join(offering))._tag, "ClaudeAgentSdkQueryRunnerError");
+      assert.deepEqual(yield* ties, [{ command_id: "command:a", state: "dropped" }]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "queued_after_turn" },
+        { late: "command:a#1", reason: "adapter_refused" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("ties nothing on a query that has not echoed a prompt it sends anyway", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      // Routing saw an earlier query's proof; the query that receives the steer has none (Sol S9).
+      const session = yield* openScripted();
+      yield* session.emit(rootFrame);
+      const refused = yield* Effect.flip(session.offer(steer("steer-1", "command:a")));
+      assert.strictEqual(refused._tag, "ClaudeAgentSdkQueryRunnerError");
+      assert.deepEqual(yield* ties, []);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "adapter_refused" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("confirms a turn only by its own prompt's echo, never a steer's", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      yield* session.emit(result);
+      yield* session.offer(prompt("own-1", "Carry on."));
+      yield* session.emit(rootFrame);
+      yield* session.offer(steer("steer-1", "command:a"));
+      yield* session.offer(prompt("own-s", "Also this."));
+      // A steer echoes before the turn's prompt: another turn's result still ends nothing (Sol S3).
+      yield* session.emit(echo("own-s"));
+      yield* session.emit(resultWith({ user_message_uuids: ["someone-else"] }));
+      yield* session.emit(echo("own-1", "steer-1"));
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { receipt: "command:a#1", level: "accepted" },
+      ]);
+    }),
+  ),
+);

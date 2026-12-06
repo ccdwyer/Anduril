@@ -462,6 +462,26 @@ export const backfillUnheldGapPeriods = Effect.gen(function* () {
   `;
 });
 
+const migration0018 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Q8 (Fable, 17:46 UTC): a factory steer offered to Claude, tied by its header's command id.
+  // Kept past the session, so a resumed session that runs it is still seen (18:08, condition 1).
+  yield* sql`
+    CREATE TABLE factory_steering_claude_ties (
+      prompt_uuid TEXT PRIMARY KEY NOT NULL,
+      thread_id TEXT NOT NULL,
+      command_id TEXT NOT NULL,
+      delivery_id TEXT NOT NULL,
+      provider_turn_id TEXT NOT NULL,
+      -- 'offered' until its echo ('received') or the turn's result ('queued'); a session end
+      -- leaves 'ended', a later echo 'ran', a dropped command 'dropped'.
+      state TEXT NOT NULL,
+      tied_at TEXT NOT NULL,
+      UNIQUE (command_id, delivery_id)
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -480,9 +500,10 @@ const loader = Migrator.fromRecord({
   "15_SteeringAgentSends": migration0015,
   "16_SteeringUnheldSends": migration0016,
   "17_SteeringUnheldGapPeriods": migration0017,
+  "18_SteeringClaudeTies": migration0018,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 17;
+const LATEST_STEERING_MIGRATION_ID = 18;
 
 const run = Migrator.make({});
 

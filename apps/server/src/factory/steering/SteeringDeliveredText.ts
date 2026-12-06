@@ -1,3 +1,4 @@
+import { CommandId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -34,6 +35,22 @@ export const deliveredSteerText = (
   binding: HeaderBinding,
   content: string,
 ): string => `${steerHeader(commandId, binding)}\n${content}`;
+
+/** The exact header, anywhere: app context or an effort prefix may come before it. */
+const HEADER = /\[Factory correction ([^\s\]]+)(?: · (?:intent revision \d+|revision pending))?\]/g;
+
+/** The command ids exact headers in this text name; the Claude observer ties only a single one. */
+export const headerCommandIds = (text: string): ReadonlyArray<CommandId> => {
+  const ids = new Set<string>();
+  for (const match of text.matchAll(HEADER)) {
+    try {
+      ids.add(decodeURIComponent(match[1] ?? ""));
+    } catch {
+      // Not one the factory wrote: it encodes every id it cannot write as is.
+    }
+  }
+  return [...ids].filter((id) => id.length > 0).map((id) => CommandId.make(id));
+};
 
 /** Marks and characters that render as nothing, so they could hide a header from a plain check. */
 const INVISIBLE = /[\p{M}\p{Default_Ignorable_Code_Point}]/gu;

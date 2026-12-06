@@ -5,6 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapterV2 from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as ClaudeSteerObserver from "../factory/steering/ClaudeSteerObserver.ts";
 import * as ProviderProcesses from "../process/providerProcesses.ts";
 import type * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
 import * as CursorAgentSdkProcessRunner from "@t3tools/provider-cursor/server/CursorAgentSdkProcessRunner";
@@ -60,7 +61,8 @@ const resolveCursorWorkerLaunch = Effect.gen(function* () {
 
 /** Reuse the continuation worker's exact layer reference so memoization shares one queue. */
 export const layer = Layer.mergeAll(
-  ClaudeAdapterV2.layerQueryRunner,
+  // B1 Steering (Q8): the stock Claude runner, observed for factory steers when the factory is on.
+  ClaudeSteerObserver.layerQueryRunner,
   CodexAdapterV2.layerAppServerClientFactory,
   Layer.unwrap(
     Effect.gen(function* () {

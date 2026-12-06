@@ -1,0 +1,457 @@
+import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { CommandId } from "@t3tools/contracts";
+import * as Config from "effect/Config";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { headerCommandIds } from "./SteeringDeliveredText.ts";
+import type { SteeringLateReason } from "./SteeringRouting.ts";
+import { makeObserve, layerReceipts, type SteerObservation } from "./SteeringSignals.ts";
+
+/**
+ * Fable Q8 (17:46, 17:48, 17:50 and 18:08 UTC). Claude counts a factory steer delivered only when
+ * the SDK echoes its prompt uuid no later than the native turn's result. This observer wraps the
+ * stock query runner; ClaudeAdapterV2 is unchanged. Its one action is refusing an offer while no
+ * native turn is open. It never re-sends: a steer the turn ended before is Blocked, then followed.
+ */
+
+/** Which query owns a thread's proof, so a replaced query's end cannot clear its successor's. */
+interface SessionProof {
+  readonly owner: object;
+  readonly proven: boolean;
+}
+
+/** Per thread: whether its live query has echoed a prompt it sends anyway (never a probe). */
+export class ClaudeSteerSessions extends Context.Service<
+  ClaudeSteerSessions,
+  { readonly proven: Ref.Ref<ReadonlyMap<string, SessionProof>> }
+>()("t3/factory/steering/ClaudeSteerObserver/ClaudeSteerSessions") {}
+
+/** One state for the runner and routing: layers memoize by reference. */
+export const layerSessions = Layer.effect(
+  ClaudeSteerSessions,
+  Effect.map(Ref.make<ReadonlyMap<string, SessionProof>>(new Map()), (proven) => ({ proven })),
+);
+
+/** Whether routing may hand this thread's Claude session a factory steer. */
+export const sameTurnProven = Effect.fn("ClaudeSteerObserver.sameTurnProven")(function* (
+  threadId: string,
+) {
+  const sessions = yield* ClaudeSteerSessions;
+  return (yield* Ref.get(sessions.proven)).get(threadId)?.proven === true;
+});
+
+const textOf = (message: SDKUserMessage): string => {
+  const content: unknown = message.message.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((block: unknown) => {
+      const text: unknown =
+        typeof block === "object" && block !== null ? Reflect.get(block, "text") : undefined;
+      return typeof text === "string" ? text : "";
+    })
+    .join("\n");
+};
+
+/** The prompt uuids a frame echoes: as the adapter reads them, plus a lifecycle start. */
+const echoesOf = (message: SDKMessage): ReadonlyArray<string> => {
+  const many: unknown = Reflect.get(message, "user_message_uuids");
+  const one: unknown = Reflect.get(message, "user_message_uuid");
+  const echoed = Array.isArray(many)
+    ? many.filter((uuid): uuid is string => typeof uuid === "string")
+    : typeof one === "string"
+      ? [one]
+      : [];
+  const lifecycle = lifecycleOf(message);
+  return lifecycle?.state === "started" ? [...echoed, lifecycle.uuid] : echoed;
+};
+
+const lifecycleOf = (message: SDKMessage) => {
+  const type: unknown = Reflect.get(message, "type");
+  if (type !== "command_lifecycle") return null;
+  const uuid: unknown = Reflect.get(message, "command_uuid");
+  const state: unknown = Reflect.get(message, "state");
+  return typeof uuid === "string" && typeof state === "string" ? { uuid, state } : null;
+};
+
+/** A root frame of a running native turn, as the adapter judges one. */
+const isRootFrame = (message: SDKMessage): boolean =>
+  (message.type === "system" && Reflect.get(message, "subtype") === "init") ||
+  ((message.type === "user" || message.type === "assistant" || message.type === "stream_event") &&
+    Reflect.get(message, "parent_tool_use_id") == null);
+
+const originKindOf = (message: SDKMessage): unknown => {
+  const origin: unknown = Reflect.get(message, "origin");
+  return typeof origin === "object" && origin !== null ? Reflect.get(origin, "kind") : undefined;
+};
+
+/** A session-task result that ends no turn (the adapter's rule). */
+const endsNoTurn = (message: SDKMessage): boolean =>
+  message.type !== "result" ||
+  (originKindOf(message) === "task-notification" &&
+    message.subtype === "success" &&
+    !message.is_error &&
+    message.num_turns === 0);
+
+/** The adapter's rule: in a steered turn that was not interrupted, this result is a segment. */
+const isSteeringAbort = (message: SDKMessage): boolean => {
+  const reason: unknown = Reflect.get(message, "terminal_reason");
+  return reason === "aborted_streaming" || reason === "aborted_tools";
+};
+
+const refusedOffer = new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+  method: "offer",
+  cause: "No native Claude turn is open to take this factory correction.",
+});
+
+interface Tie {
+  readonly prompt_uuid: string;
+  readonly command_id: string;
+  readonly delivery_id: string;
+  readonly provider_turn_id: string;
+  readonly state: string;
+}
+
+export const makeObserver = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const sessions = yield* ClaudeSteerSessions;
+  const observe = yield* makeObserve;
+
+  const report = (tie: Tie, observation: { kind: "receipt" } | { reason: SteeringLateReason }) =>
+    observe({
+      providerTurnId: tie.provider_turn_id,
+      commandId: CommandId.make(tie.command_id),
+      deliveryId: tie.delivery_id,
+      ...("kind" in observation
+        ? { kind: "receipt", level: "accepted" }
+        : { kind: "late", reason: observation.reason }),
+    } satisfies SteerObservation);
+
+  // Moves a tie on only from the state it expects, so each finding is reported once.
+  const advance = (uuid: string, from: ReadonlyArray<string>, to: string) =>
+    sql<Tie>`
+      UPDATE factory_steering_claude_ties SET state = ${to}
+      WHERE prompt_uuid = ${uuid} AND state IN ${sql.in(from)}
+      RETURNING prompt_uuid, command_id, delivery_id, provider_turn_id, state
+    `.pipe(Effect.map(([tie]) => tie));
+
+  /** Moves this query's ties on, all at once. */
+  const advanceAll = (uuids: ReadonlySet<string>, from: ReadonlyArray<string>, to: string) =>
+    uuids.size === 0
+      ? Effect.succeed([] as ReadonlyArray<Tie>)
+      : sql<Tie>`
+          UPDATE factory_steering_claude_ties SET state = ${to}
+          WHERE prompt_uuid IN ${sql.in([...uuids])} AND state IN ${sql.in(from)}
+          RETURNING prompt_uuid, command_id, delivery_id, provider_turn_id, state
+        `;
+
+  /** The factory hand-off a command names, if it is in flight to this thread and untied. */
+  const inFlight = Effect.fn("ClaudeSteerObserver.inFlight")(function* (
+    threadId: string,
+    commandId: CommandId,
+  ) {
+    const [row] = yield* sql<{
+      readonly delivery_id: string;
+      readonly provider_turn_id: string;
+    }>`
+        SELECT c.delivery_id, t.native_turn_ref AS provider_turn_id
+        FROM factory_steering_commands c
+        JOIN factory_attempts a ON a.attempt_id = c.target_attempt_id
+        JOIN factory_turns t
+          ON t.attempt_id = c.target_attempt_id AND t.turn_epoch = c.delivery_turn_epoch
+        WHERE c.command_id = ${commandId} AND c.delivered_at IS NULL
+          AND c.delivery_state IN ('routed', 'waiting_on_tool')
+          AND a.step_id = ${`step:${threadId}`}
+          AND NOT EXISTS (
+            SELECT 1 FROM factory_steering_claude_ties k
+            WHERE k.command_id = c.command_id AND k.delivery_id = c.delivery_id
+          )
+      `;
+    return row === undefined ? null : { commandId, ...row };
+  });
+
+  const wrap = (
+    threadId: string,
+    owner: object,
+    session: ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
+  ): ClaudeAdapterV2.ClaudeAgentSdkQuerySession => {
+    // Offers, frames and the session's end take turns, so no result lands between a turn check
+    // and the tie it allows (Sol S2).
+    const lock = Semaphore.makeUnsafe(1);
+    const offered = new Set<string>();
+    // Offered and not yet echoed or dropped.
+    const waiting = new Set<string>();
+    // Offered since the adapter last ended a turn: the turn's prompt and its steers (Sol S3).
+    let current = new Set<string>();
+    // The steers a held turn waits for; dropping the last of them, before one starts, ends it.
+    const heldFor = new Set<string>();
+    // Once a held steer starts, the adapter runs the turn on until that steer's result (Sol S1).
+    let heldStarted = false;
+    // Hand-offs refused here: a retry of one is refused too (Sol S8).
+    const refused = new Set<string>();
+    // This query's ties; a tie from another query is never received here (Sol S5).
+    const tied = new Set<string>();
+    let echoes = false;
+    let turnOpen = false;
+    // The adapter holds a turn whose result came while a prompt still waited; that prompt runs
+    // as a later native turn, never the one the steer was bound to (Sol S1).
+    let held = false;
+    let steered = false;
+    let interrupted = false;
+    // The prompt that started this turn, and whether it has echoed. Until then a result may be
+    // another turn's, as the adapter judges it; a steer's echo does not confirm the turn (Sol S3).
+    let turnPrompt: string | null = null;
+    let confirmed = false;
+
+    const setProof = (proof: SessionProof | null) =>
+      Ref.update(sessions.proven, (proven) => {
+        if (proven.get(threadId)?.owner !== owner) return proven;
+        const next = new Map(proven);
+        if (proof === null) next.delete(threadId);
+        else next.set(threadId, proof);
+        return next;
+      });
+
+    const note = (uuid: string) => {
+      offered.add(uuid);
+      waiting.add(uuid);
+      current.add(uuid);
+      if (turnOpen) steered = true;
+      else if (!held && turnPrompt === null) turnPrompt = uuid;
+    };
+
+    const observed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      lock
+        .withPermits(1)(effect)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("factory.steering.claude-observer-failed", { threadId, cause }),
+          ),
+        );
+
+    const tie = Effect.fn("ClaudeSteerObserver.tie")(function* (
+      uuid: string,
+      handOff: {
+        readonly commandId: CommandId;
+        readonly delivery_id: string;
+        readonly provider_turn_id: string;
+      },
+    ) {
+      // Only a query that has itself echoed a prompt it sends anyway (Sol S9).
+      if (!turnOpen || held || !echoes) return "closed" as const;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      // Only while that hand-off is still in flight: routing may have moved it since (Sol S7).
+      const inserted = yield* sql`
+        INSERT INTO factory_steering_claude_ties (
+          prompt_uuid, thread_id, command_id, delivery_id, provider_turn_id, state, tied_at
+        )
+        SELECT ${uuid}, ${threadId}, c.command_id, c.delivery_id, ${handOff.provider_turn_id},
+          'offered', ${now}
+        FROM factory_steering_commands c
+        WHERE c.command_id = ${handOff.commandId} AND c.delivery_id = ${handOff.delivery_id}
+          AND c.delivered_at IS NULL AND c.delivery_state IN ('routed', 'waiting_on_tool')
+        ON CONFLICT DO NOTHING
+        RETURNING prompt_uuid
+      `.pipe(Effect.orElseSucceed(() => []));
+      if (inserted.length === 0) return "untied" as const;
+      tied.add(uuid);
+      note(uuid);
+      return "tied" as const;
+    });
+
+    const offer: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["offer"] = Effect.fn(
+      "ClaudeSteerObserver.offer",
+    )(function* (message, onQueued) {
+      const named = headerCommandIds(textOf(message));
+      const [commandId] = named;
+      const uuid = message.uuid;
+      if (commandId === undefined) {
+        if (uuid !== undefined) yield* lock.withPermits(1)(Effect.sync(() => note(uuid)));
+        return yield* session.offer(message, onQueued);
+      }
+      // Only steering writes the header. A hand-off that does not tie here, fresh and in flight to
+      // this thread, never reaches Claude, however often the stock worker retries it (Sol S8). A
+      // tie that is not unique marks nothing delivered (Fable, 17:50 UTC).
+      const handOff =
+        named.length === 1
+          ? yield* inFlight(threadId, commandId).pipe(Effect.orElseSucceed(() => null))
+          : null;
+      if (uuid === undefined || handOff === null || refused.has(handOff.delivery_id)) {
+        return yield* refusedOffer;
+      }
+      const outcome = yield* lock.withPermits(1)(tie(uuid, handOff));
+      if (outcome === "untied") return yield* refusedOffer;
+      if (outcome === "closed") {
+        refused.add(handOff.delivery_id);
+        yield* report(
+          { ...handOff, prompt_uuid: uuid, command_id: handOff.commandId, state: "refused" },
+          { reason: "adapter_refused" },
+        );
+        return yield* refusedOffer;
+      }
+      // A result that lands from here on finds the tie and marks it queued, never received.
+      return yield* session.offer(message, onQueued).pipe(
+        Effect.tapError(() =>
+          observed(
+            Effect.gen(function* () {
+              waiting.delete(uuid);
+              // Never queued, even if a result marked it so meanwhile (Sol S2).
+              const dropped = yield* advance(uuid, ["offered", "queued"], "dropped");
+              if (dropped !== undefined) yield* report(dropped, { reason: "adapter_refused" });
+            }),
+          ),
+        ),
+      );
+    });
+
+    const seen = (message: SDKMessage) =>
+      observed(
+        Effect.gen(function* () {
+          for (const uuid of echoesOf(message)) {
+            waiting.delete(uuid);
+            if (heldFor.delete(uuid)) heldStarted = true;
+            if (uuid === turnPrompt) confirmed = true;
+            const received = tied.has(uuid)
+              ? yield* advance(uuid, ["offered"], "received")
+              : undefined;
+            if (received !== undefined) {
+              yield* report(received, { kind: "receipt" });
+              continue;
+            }
+            // Seen running after its turn ended, here or in a later query (condition 1).
+            const late = yield* advance(
+              uuid,
+              tied.has(uuid) ? ["queued", "ended"] : ["offered", "queued", "ended"],
+              "ran",
+            );
+            if (late !== undefined) {
+              yield* report(late, { reason: "ran_after_turn" });
+            } else if (offered.has(uuid)) {
+              // An echo of a prompt it sends anyway qualifies the session (17:48 UTC).
+              echoes = true;
+              yield* setProof({ owner, proven: true });
+            }
+          }
+          const lifecycle = lifecycleOf(message);
+          if (
+            lifecycle !== null &&
+            ["cancelled", "discarded", "refused"].includes(lifecycle.state)
+          ) {
+            waiting.delete(lifecycle.uuid);
+            heldFor.delete(lifecycle.uuid);
+            const dropped = yield* advance(lifecycle.uuid, ["offered"], "dropped");
+            if (dropped !== undefined) yield* report(dropped, { reason: "adapter_refused" });
+            // The adapter ends a held turn once the last steer it waits for is dropped, even
+            // after a root frame of it was seen (Sol S10).
+            if (held && !heldStarted && heldFor.size === 0) {
+              held = false;
+              turnOpen = false;
+              steered = false;
+              interrupted = false;
+              current = new Set();
+              turnPrompt = null;
+              confirmed = false;
+            }
+          }
+          if (isRootFrame(message)) turnOpen = true;
+          if (endsNoTurn(message)) return;
+          // The adapter's rules for a result that ends another turn, before this one's echo.
+          const echoed = echoesOf(message);
+          const origin = originKindOf(message);
+          if (
+            turnPrompt !== null &&
+            !confirmed &&
+            (echoed.length > 0
+              ? !echoed.some((uuid) => current.has(uuid))
+              : echoes && origin !== undefined && origin !== "human")
+          )
+            return;
+          if (steered && !interrupted && isSteeringAbort(message)) return;
+          turnOpen = false;
+          // A stopped turn's queued prompts are dropped unread (the adapter's note at
+          // finalizeActiveTurn). A successful result that echoes, with a steer still waiting, is
+          // held by the adapter for that steer, which runs as a later native turn (Sol S1).
+          if (interrupted) waiting.clear();
+          const pending = [...current].filter((uuid) => waiting.has(uuid));
+          held =
+            !interrupted &&
+            message.type === "result" &&
+            message.subtype === "success" &&
+            !message.is_error &&
+            echoed.length > 0 &&
+            pending.length > 0;
+          heldFor.clear();
+          heldStarted = false;
+          for (const uuid of pending) if (held) heldFor.add(uuid);
+          steered = false;
+          interrupted = false;
+          // A held turn goes on as the same turn; any other ends it.
+          if (!held) {
+            current = new Set();
+            turnPrompt = null;
+            confirmed = false;
+          }
+          const queued = yield* advanceAll(tied, ["offered"], "queued");
+          for (const late of queued) yield* report(late, { reason: "queued_after_turn" });
+        }),
+      );
+
+    const ended = observed(
+      Effect.gen(function* () {
+        const unrun = yield* advanceAll(tied, ["offered", "queued"], "ended");
+        for (const late of unrun) yield* report(late, { reason: "session_ended_unrun" });
+        yield* setProof(null);
+      }),
+    );
+
+    return {
+      ...session,
+      offer,
+      interrupt: Effect.sync(() => {
+        interrupted = true;
+      }).pipe(Effect.andThen(session.interrupt)),
+      messages: session.messages.pipe(Stream.tap(seen), Stream.ensuring(ended)),
+    };
+  };
+
+  return (stock: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape) =>
+    ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.of({
+      ...stock,
+      open: Effect.fn("ClaudeSteerObserver.open")(function* (input) {
+        const session = yield* stock.open(input);
+        const owner = {};
+        yield* Ref.update(sessions.proven, (proven) =>
+          new Map(proven).set(input.threadId, { owner, proven: false }),
+        );
+        return wrap(input.threadId, owner, session);
+      }),
+    });
+});
+
+/**
+ * The runner the provider layers use: the stock one, observed when the factory is on. Off, it is
+ * the stock runner itself, so stock Claude is unchanged.
+ */
+export const layerQueryRunner = Layer.effect(
+  ClaudeAdapterV2.ClaudeAgentSdkQueryRunner,
+  Effect.gen(function* () {
+    const stock = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
+    // A malformed switch fails loudly, as it does for the factory's other layers.
+    const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(
+      Config.withDefault(false),
+      Effect.orDie,
+    );
+    if (!enabled) return stock;
+    return (yield* makeObserver)(stock);
+  }),
+).pipe(
+  Layer.provide(Layer.mergeAll(ClaudeAdapterV2.layerQueryRunner, layerSessions, layerReceipts)),
+);

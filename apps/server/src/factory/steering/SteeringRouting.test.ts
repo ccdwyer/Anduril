@@ -711,6 +711,74 @@ it.effect("leaves a steer the agent acknowledged in its turn where it is", () =>
   }).pipe(Effect.provide(testLayer(adapter)));
 });
 
+it.effect("blocks a Claude hand-off seen after its turn, moving its reason only forward", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    const late = (reason: SteeringRouting.SteeringLateReason, deliveryId = firstDelivery) =>
+      Effect.map(routing.observeLate({ commandId, deliveryId, reason }), (r) => r.recorded);
+    assert.isFalse(yield* late("queued_after_turn", secondDelivery));
+    assert.isTrue(yield* late("queued_after_turn"));
+    assert.isFalse(yield* late("queued_after_turn"));
+    assert.isTrue(yield* late("session_ended_unrun"));
+    assert.isFalse(yield* late("queued_after_turn"));
+    // A resumed session can still run it: shown, never counted delivered (Fable, 18:08 UTC).
+    assert.isTrue(yield* late("ran_after_turn"));
+    assert.isFalse(yield* late("session_ended_unrun"));
+    assert.isFalse(yield* late("adapter_refused"));
+    assert.deepStrictEqual(
+      yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" }),
+      { recorded: false },
+    );
+    assert.deepStrictEqual(yield* commandState, {
+      delivery_state: "blocked",
+      delivered_at: null,
+      blocked_reason: "ran_after_turn",
+    });
+    assert.deepStrictEqual(
+      (yield* deliveryEvents).map((event) => event.type),
+      ["steer.routed", "steer.blocked", "steer.blocked", "steer.blocked"],
+    );
+    assert.deepStrictEqual(yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 }), {
+      continued: 0,
+    });
+    assert.strictEqual(adapter.continued.length, 0);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("lets what Claude did with an offered steer replace its tool-wait deadline", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      sql`
+        UPDATE factory_steering_commands
+        SET delivery_state = 'blocked', blocked_reason = 'tool_wait_deadline'
+        WHERE command_id = ${commandId}
+      `.pipe(Effect.orDie),
+    );
+    const late = yield* routing.observeLate({
+      commandId,
+      deliveryId: firstDelivery,
+      reason: "queued_after_turn",
+    });
+    assert.isTrue(late.recorded);
+    assert.strictEqual((yield* commandState)?.blocked_reason, "queued_after_turn");
+    // An offer that failed after the turn's result was never queued (Sol S2).
+    const refused = yield* routing.observeLate({
+      commandId,
+      deliveryId: firstDelivery,
+      reason: "adapter_refused",
+    });
+    assert.isTrue(refused.recorded);
+    assert.strictEqual((yield* commandState)?.blocked_reason, "adapter_refused");
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
 it.effect("binds a steer that races the turn end to the next turn, not the ended one", () => {
   const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
   return Effect.gen(function* () {

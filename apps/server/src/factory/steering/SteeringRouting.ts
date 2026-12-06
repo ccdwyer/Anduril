@@ -60,6 +60,31 @@ export type SteeringRouteOutcome =
  * runs beside classification; every write is guarded on the state it expects, so a verdict that
  * moves the command to `needs_confirmation` is never overwritten. Nothing is retried blindly.
  */
+/** The Blocked reasons the Claude observer reports; it refuses an offer with no turn open. */
+export type SteeringLateReason = Extract<
+  SteeringBlockedReason,
+  "queued_after_turn" | "ran_after_turn" | "session_ended_unrun" | "adapter_refused"
+>;
+
+const AFTER_TURN: ReadonlyArray<SteeringLateReason> = [
+  "queued_after_turn",
+  "ran_after_turn",
+  "session_ended_unrun",
+];
+
+/**
+ * Which Blocked reason each may replace; a hand-off still in flight may take any of them. A tool
+ * wait's deadline gives way to what Claude did with the steer it was already offered (Sol S4).
+ */
+const LATE_FROM: Record<SteeringLateReason, ReadonlyArray<SteeringBlockedReason>> = {
+  // An offer that failed after its turn's result was never queued (Sol S2).
+  adapter_refused: ["queued_after_turn"],
+  queued_after_turn: ["tool_wait_deadline"],
+  // A resumed session might still run it (Fable, 18:08 UTC, condition 1).
+  ran_after_turn: ["tool_wait_deadline", "queued_after_turn", "session_ended_unrun"],
+  session_ended_unrun: ["tool_wait_deadline", "queued_after_turn"],
+};
+
 export class SteeringRouting extends Context.Service<
   SteeringRouting,
   {
@@ -69,6 +94,16 @@ export class SteeringRouting extends Context.Service<
       readonly commandId: CommandId;
       readonly deliveryId: string;
       readonly level: SteeringDeliveryLevel;
+    }) => Effect.Effect<{ readonly recorded: boolean }, RoutingError>;
+    /**
+     * Claude (Fable Q8, 18:08 UTC): what the observer saw of a hand-off after its native turn
+     * ended. Blocked, never delivered; the reason only moves forward. Same turn-end path as a
+     * receipt, so it lands before the turn's end can continue the hand-off.
+     */
+    readonly observeLate: (input: {
+      readonly commandId: CommandId;
+      readonly deliveryId: string;
+      readonly reason: SteeringLateReason;
     }) => Effect.Effect<{ readonly recorded: boolean }, RoutingError>;
     /** Blocks tool waits past their deadline, offering Stop and escalation. Returns the count. */
     readonly expireToolWaits: () => Effect.Effect<number, RoutingError>;
@@ -272,6 +307,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 END
             WHERE command_id = ${commandId} AND delivery_id = ${deliveryId}
               AND delivered_at IS NULL
+              -- Seen after its Claude turn: shown, never counted delivered (Fable, 18:08 UTC).
+              AND NOT (delivery_state = 'blocked' AND blocked_reason IN ${sql.in(AFTER_TURN)})
             RETURNING delivery_state
           `;
           if (updated === undefined || row.target_attempt_id === null) return false;
@@ -542,6 +579,35 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     "SteeringRouting.acknowledge",
   )(function* ({ commandId, deliveryId, level }) {
     return { recorded: yield* recordDelivered(commandId, deliveryId, level) };
+  });
+
+  const observeLate: SteeringRouting["Service"]["observeLate"] = Effect.fn(
+    "SteeringRouting.observeLate",
+  )(function* ({ commandId, deliveryId, reason }) {
+    const from = LATE_FROM[reason];
+    const recorded = yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const row = yield* readCommand(commandId);
+          if (row === undefined) return false;
+          const atMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const changed = yield* sql`
+            UPDATE factory_steering_commands
+            SET delivery_state = 'blocked', blocked_reason = ${reason}
+            WHERE command_id = ${commandId} AND delivery_id = ${deliveryId}
+              AND delivered_at IS NULL
+              AND (delivery_state IN ('routed', 'waiting_on_tool') OR (
+                delivery_state = 'blocked' AND blocked_reason IN ${sql.in(from)}
+              ))
+            RETURNING command_id
+          `;
+          if (changed.length === 0) return false;
+          yield* blockEvent(row, reason, atMs);
+          return true;
+        }),
+      ),
+    );
+    return { recorded };
   });
 
   const expireToolWaits: SteeringRouting["Service"]["expireToolWaits"] = Effect.fn(
@@ -845,6 +911,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     acknowledge,
     expireToolWaits,
     turnEnded,
+    observeLate,
     resumeContinuations,
     releaseFrozen,
   });

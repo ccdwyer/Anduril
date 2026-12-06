@@ -1,10 +1,12 @@
 import { CommandId, RunId, ThreadId, type FactoryAttemptId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import {
   SteeringDeliveryAdapter,
   SteeringDeliveryError,
@@ -14,9 +16,9 @@ import { factorySteerMessageId } from "./SteeringMessageIds.ts";
 
 /**
  * A-2, per harness. Codex records a steer into the open turn it names or refuses it. Claude keeps
- * a queued prompt past the turn's end and may run it on a later native turn, so routing blocks a
- * Claude steer until the prompt can be bound to its turn. No next turn inside one attempt: a new
- * turn is a new run. A steer that needs one is Blocked by routing.
+ * a queued prompt past the turn's end, so a Claude steer goes only to a session the observer has
+ * seen echo its own prompts (Fable Q8, 17:48 UTC); the observer binds it to its native turn. No
+ * next turn inside one attempt: a new turn is a new run. A steer that needs one is Blocked.
  */
 const CAPABILITIES: Readonly<Record<string, SteeringDeliveryCapabilities>> = {
   claudeAgent: { sameTurn: false, nextTurn: false, waitsForTools: true },
@@ -24,8 +26,14 @@ const CAPABILITIES: Readonly<Record<string, SteeringDeliveryCapabilities>> = {
 };
 
 /** What routing believes a harness can take; null for a driver it never hands a steer. */
-export const capabilitiesOf = (driver: string | null): SteeringDeliveryCapabilities | null =>
-  driver === null ? null : (CAPABILITIES[driver] ?? null);
+export const capabilitiesOf = (
+  driver: string | null,
+  claudeProven = false,
+): SteeringDeliveryCapabilities | null => {
+  const capabilities = driver === null ? undefined : CAPABILITIES[driver];
+  if (capabilities === undefined) return null;
+  return driver === "claudeAgent" ? { ...capabilities, sameTurn: claudeProven } : capabilities;
+};
 
 export interface UpstreamSteerTarget {
   readonly threadId: ThreadId;
@@ -40,6 +48,8 @@ export interface UpstreamSteerPort {
   readonly driverOf: (
     target: UpstreamSteerTarget,
   ) => Effect.Effect<string | null, SteeringDeliveryError>;
+  /** Whether the target's Claude session has echoed a prompt it sent anyway. */
+  readonly claudeProven: (target: UpstreamSteerTarget) => Effect.Effect<boolean>;
   /** The provider turn a factory turn epoch is, so upstream joins that turn or none. */
   readonly providerTurnOf: (
     attemptId: FactoryAttemptId,
@@ -58,16 +68,16 @@ export const make = (port: UpstreamSteerPort): SteeringDeliveryAdapter["Service"
   capabilities: Effect.fn("SteeringUpstreamDelivery.capabilities")(function* ({ attemptId }) {
     const target = yield* port.target(attemptId);
     if (target === null) return null;
-    return capabilitiesOf(yield* port.driverOf(target));
+    return capabilitiesOf(yield* port.driverOf(target), yield* port.claudeProven(target));
   }),
   // Pending until the provider's own receipt reaches FactorySteerSignals.
   deliver: Effect.fn("SteeringUpstreamDelivery.deliver")(function* (input) {
     if (input.turnEpoch === null) return { _tag: "Refused" } as const;
     const target = yield* port.target(input.attemptId);
     if (target === null) return { _tag: "Refused" } as const;
-    // Only a harness that binds a steer to its turn is ever handed one (Sol S11: never Claude).
+    // Only a harness that binds a steer to its turn is ever handed one (Sol S11).
     const driver = yield* port.driverOf(target);
-    if (capabilitiesOf(driver)?.sameTurn !== true) {
+    if (capabilitiesOf(driver, yield* port.claudeProven(target))?.sameTurn !== true) {
       return { _tag: "Refused" } as const;
     }
     const providerTurnId = yield* port.providerTurnOf(input.attemptId, input.turnEpoch);
@@ -91,6 +101,8 @@ export const makePort = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const instances = yield* ProviderInstanceRegistry;
+  // Absent (a CLI or test layer without the runner), no Claude session counts as proven.
+  const sessions = yield* Effect.serviceOption(ClaudeSteerObserver.ClaudeSteerSessions);
   const fail = (operation: string) => (cause: unknown) =>
     new SteeringDeliveryError({ operation, cause });
 
@@ -122,6 +134,12 @@ export const makePort = Effect.gen(function* () {
         }),
         Effect.mapError(fail("driverOf")),
       ),
+    claudeProven: (target) =>
+      Option.isNone(sessions)
+        ? Effect.succeed(false)
+        : ClaudeSteerObserver.sameTurnProven(target.threadId).pipe(
+            Effect.provideService(ClaudeSteerObserver.ClaudeSteerSessions, sessions.value),
+          ),
     providerTurnOf: (attemptId, turnEpoch) =>
       sql<{ readonly native_turn_ref: string }>`
           SELECT native_turn_ref FROM factory_turns
