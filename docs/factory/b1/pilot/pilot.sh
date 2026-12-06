@@ -19,13 +19,25 @@ PILOT_MARKER=pilot-marker
 # A home pilot_setup made: the exact mktemp pattern, its own realpath, a directory (not a link)
 # the current user owns, not ~/.t3 or around it, and no symlink or hard-linked file inside (a find
 # that cannot read the whole tree fails). Every helper also needs its random-token marker.
+# No symlink or hard-linked file anywhere in the home. A running server and its harnesses create
+# and remove files (SQLite journals, checkpoint files), so a scan can race one; it is retried, and
+# a link or an unreadable path that persists still fails.
+pilot_home_links_ok() {
+  local links try
+  for try in 1 2 3; do
+    links="$(find "$1" \( -type l -o ! -type d -links +1 \) -print -quit 2>/dev/null)" &&
+      [ -z "$links" ] && return 0
+    [ "$try" = 3 ] || sleep 1
+  done
+  return 1
+}
+
 pilot_home_shape_ok() {
-  local links
   [[ "$1" =~ ^/private/tmp/t3-pilot\.[A-Za-z0-9]{8}$ ]] &&
     [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] &&
     [ "$(cd -P -- "$1" 2>/dev/null && pwd -P)" = "$1" ] &&
     python3 -I "$PILOT_HERE/outside-t3.py" "$1" &&
-    links="$(find "$1" \( -type l -o ! -type d -links +1 \) -print -quit)" && [ -z "$links" ]
+    pilot_home_links_ok "$1"
 }
 
 pilot_home_ok() {
@@ -50,7 +62,10 @@ pilot_setup() {
     echo "pilot_setup: CPU helper not built; CPU probes will be unknown" >&2
   # A-2 isolation: no user hooks, no personal MCP servers, no Codex plugins, apps, memories or
   # notify. Codex server names are read at setup time and never written to the repository.
-  printf '{"disableAllHooks": true}\n' >"$home/claude-nohooks.json" || return 1
+  # B1-20 (Fable, 15:55 UTC): R4 and R5 run with one harness setting. Claude's Bash tool allows
+  # 20 min per command, so a 750 s silent build_link hang runs to the end in the foreground.
+  printf '{"disableAllHooks": true, "env": {"BASH_DEFAULT_TIMEOUT_MS": "1200000", "BASH_MAX_TIMEOUT_MS": "1200000"}}\n' \
+    >"$home/claude-nohooks.json" || return 1
   # Listed with the same flags the server passes: with plugins off, plugin-provided servers are
   # gone, and naming one in `-c mcp_servers.<name>.enabled=false` makes an entry with no transport.
   local codex_flags="--disable hooks --disable plugins --disable apps --disable memories"
