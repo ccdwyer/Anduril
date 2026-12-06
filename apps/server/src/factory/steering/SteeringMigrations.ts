@@ -383,6 +383,56 @@ const migration0015 = Effect.gen(function* () {
   `;
 });
 
+const migration0016 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable, 2026-12-06 15:52 UTC: a person's stock Send that committed while another run of its
+  // request was active, which the stock-Send gate cannot see.
+  yield* sql`
+    CREATE TABLE factory_steering_unheld_sends (
+      message_id TEXT PRIMARY KEY NOT NULL,
+      thread_id TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      -- Upstream's event sequence of the commit, and its time.
+      sequence INTEGER NOT NULL,
+      committed_at TEXT NOT NULL,
+      active_run_id TEXT NOT NULL,
+      detected_at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  // The last upstream event sequence the scan has read.
+  yield* sql`
+    CREATE TABLE factory_steering_unheld_scan (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      scanned_through INTEGER NOT NULL
+    )
+  `;
+  // The scan's own state, since upstream prunes old events: runs active at the cursor, and every
+  // person's client message seen, so a later edit is never taken for a first commit.
+  yield* sql`
+    CREATE TABLE factory_steering_unheld_runs (
+      run_id TEXT PRIMARY KEY NOT NULL,
+      thread_id TEXT NOT NULL,
+      user_message_id TEXT
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_steering_unheld_runs_thread ON factory_steering_unheld_runs (thread_id)`;
+  yield* sql`
+    CREATE TABLE factory_steering_unheld_seen (message_id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID
+  `;
+  // Events pruned before the scan read them: a deleted thread's, in its request, or (NULL) all.
+  yield* sql`
+    CREATE TABLE factory_steering_unheld_gaps (
+      gap_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cause TEXT NOT NULL,
+      thread_id TEXT,
+      request_id TEXT,
+      after_sequence INTEGER NOT NULL,
+      through_sequence INTEGER NOT NULL,
+      detected_at TEXT NOT NULL
+    )
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -399,9 +449,10 @@ const loader = Migrator.fromRecord({
   "13_SteeringActors": migration0013,
   "14_SteeringAnswers": migration0014,
   "15_SteeringAgentSends": migration0015,
+  "16_SteeringUnheldSends": migration0016,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 15;
+const LATEST_STEERING_MIGRATION_ID = 16;
 
 const run = Migrator.make({});
 

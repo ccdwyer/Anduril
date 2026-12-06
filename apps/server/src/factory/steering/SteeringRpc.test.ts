@@ -9,9 +9,11 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   SteeringAuthorId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -290,6 +292,37 @@ it.effect(
     }).pipe(Effect.provide(layerWith(SteeringIdentity.layer, upstream)));
   },
 );
+
+it.effect("shows the PM the unheld Sends on the request's own threads", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    for (const [sequence, messageId, threadId] of [
+      [1, "message:unheld", child.thread],
+      [2, "message:elsewhere", "thread-other"],
+    ] as const) {
+      yield* sql`
+        INSERT INTO factory_steering_unheld_sends (
+          message_id, thread_id, request_id, sequence, committed_at, active_run_id, detected_at
+        ) VALUES (
+          ${messageId}, ${threadId}, ${threadId}, ${sequence}, '2026-12-06T10:00:06.000Z',
+          'run:wake', '2026-12-06T10:00:07.000Z'
+        )
+      `;
+    }
+    const state = yield* rpc.getComposerState({ requestId }, alice);
+    assert.deepEqual(state.unheldSends, [
+      {
+        threadId: ThreadId.make(child.thread),
+        messageId: MessageId.make("message:unheld"),
+        atMs: Date.parse("2026-12-06T10:00:06.000Z"),
+      },
+    ]);
+    assert.deepEqual(state.unrecordedAgentMessages, []);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
 
 it.effect("with the factory off, nobody sends", () => {
   const { upstream } = harness();

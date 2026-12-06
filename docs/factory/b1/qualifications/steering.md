@@ -232,6 +232,48 @@ checks MCP calls only; the sender is the calling thread the server attached to t
 - **Consistency check:** `unrecordedAgentMessages` lists agent messages sent through MCP into a factory request (by
   lineage) with no allowed send on record. A delegation's first prompt is not such a send.
 
+**Unheld Sends (Fable, 15:52 UTC).** The stock-Send gate checks just before queueing, so a run that another actor
+starts in the next few milliseconds is not seen. `FactoryUnheldSends` finds such Sends afterwards.
+
+- **What counts:** a person's message from a client (web or mobile) whose first commit came while another run of its
+  request was active (queued, preparing, starting, running or waiting). The run the message itself started does not
+  count, nor does a later edit of a message. Factory steers, answers (a person's or an agent's) and agent messages
+  carry another source, so they are never counted. An agent's answer is marked as a person's by upstream, but the
+  server writes it, and the agent-send record shows an agent wrote it. A scheduled task's prompt keeps the source its
+  author used, so a message with a schedule is not counted either.
+- **Read in upstream's event order**, not by timestamps: a message is stamped before it commits, so only the event
+  sequence shows which runs were active at its commit. The scan reads the events after its cursor every 5 s and
+  before every composer read. Membership comes from upstream lineage, the same lookup the gate uses.
+- **The scan keeps its own state.** Upstream prunes old events, including a run's end and a message's first
+  commit. So the scan records the active runs and every client message it has seen, page by page in one transaction
+  with its cursor. Its first run seeds both from upstream's projection. Once caught up, the cursor moves to the
+  event head, so routine pruning of events it has passed never overtakes it.
+- **When pruning outruns the scan** (the factory off for more than a day, say), upstream's published prune boundary
+  passes the cursor. The scan then takes a fresh snapshot of the projection, moves past the pruned range and records
+  it as a gap (`FactoryUnheldSends.gaps`). Detection was blind there, so a scored trial that overlaps a gap is void,
+  like one with an unheld Send.
+- **A deleted thread:** upstream purges its events at once, all but the deletion, without moving the boundary. So
+  before each page the scan looks for unread `thread.deleted` events, however far ahead. For each one it drops that
+  thread's runs, ignores its surviving running events, and records a gap for its request from the current cursor:
+  a run's end or a Send there may be gone. The purge can turn a later head event into a second marker, so the gap
+  runs to the last one: one gap per deletion. A stock thread's deletion records none; one upstream no longer knows
+  leaves every request blind. Limit: a thread that a re-import restores after its deletion stays out of the scan's
+  run state (raised with Fable).
+- **Gap rule (Fable, 17:17 UTC, signed):** a scored steering trial that overlaps a gap for its request is void and
+  rerun; a gap with no request voids every trial it overlaps. Each gap records its cause (`pruned` or
+  `thread-deleted`), its sequence range and its request or null. Scored trial drivers never delete a thread of their
+  request, and the factory stays on for the whole session, so any gap in a scored session is also an anomaly.
+  Still to do: gaps counted in every qualification report beside unheld Sends (report generator, no owner yet), and
+  shown to the PM where unheld Sends are, worded as "the check could not see this period" (a contract field to agree
+  with Composer).
+- **Recorded** in `factory_steering_unheld_sends` with the thread, the message, the request, the commit time and the
+  run that was active.
+- **Shown:** the composer state carries `unheldSends`, and `unrecordedAgentMessages` beside it, for the request's
+  threads. The Composer builder shows both (contract agreed with Composer, 2026-12-06).
+- **Test:** `FactoryUnheldSends.test.ts`, "records a person's Send that committed just after another run started",
+  injects the interleaving through the real stock-Send gate. The gate finds the request idle, a run starts, then
+  the Send commits behind it.
+
 ## Where the code stands
 
 The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
@@ -345,9 +387,20 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q10: a root the drain refuses is refused stock Sends until the ingest records it stock (it fails closed).
 - Q10 (Fable, 2026-12-06 15:52 UTC, accepted exception): the refusal is checked just before queueing, and a run
   started by another actor in the few milliseconds after that check is not seen.
-- Q10 follow-up, a scoring prerequisite: detect afterwards any client message committed to a thread while its
-  request had an active run, record it as an unheld Send (thread, message, time), show it to the PM and count it in
-  every qualification report. Any unheld Send voids a scored trial. Its test injects the interleaving. Not built.
+- Q10 unheld Sends (a scoring prerequisite): detected, recorded and in the composer state. Still to do: the
+  composer's display (Composer slice; the contract lands with it), and the report count and voiding (owners below).
+- Q10 unheld Sends, limits for the B1 report (Fable, 16:53 UTC, option A):
+  - detection starts at the factory's first scan; earlier messages are not counted;
+  - membership is read at scan time, from current lineage;
+  - the scan resumes after a restart from its stored cursor, the last upstream event sequence it read;
+  - a stock launch retry that slips through the window is not detected. It adds no new text;
+  - an edit, start or promote of a queued item cannot slip through: upstream changes only a run that is still
+    queued, so the gate always sees the request as active. `FactoryStockSendGate.test.ts`, "refuses every edit,
+    start or promote of a queued item: the item itself is active", shows it;
+  - scored trials issue none of these queue actions, and the B1 report says so (Fable, 16:53 UTC).
+- Q10 unheld Sends, owners of what is not built (Fable, 16:53 UTC): steering reads `FactoryUnheldSends.all` in its
+  drill evidence and voids any scored steering trial with a non-zero count or an overlapping gap; Live Progress shows the count and the
+  voiding rule in the B1-20 report once this lands on `factory/integration`.
 - Escalate on a Blocked delivery has no command; Fable has not ruled. The composer shows Stop only.
 - No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with

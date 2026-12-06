@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
-import { CommandId, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  CommandId,
+  MessageId,
+  NonNegativeInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   FactoryAttemptId,
   FactoryIntentRevision,
@@ -110,6 +116,15 @@ export type SteeringComposerReceipt = typeof SteeringComposerReceipt.Type;
 
 export const SteeringComposerStateInput = Schema.Struct({ requestId: FactoryRequestId });
 
+/** A message that reached the request outside steering: no receipt, no hold. */
+export const SteeringUnheldMessage = Schema.Struct({
+  threadId: ThreadId,
+  messageId: MessageId,
+  /** When upstream committed it. */
+  atMs: NonNegativeInt,
+});
+export type SteeringUnheldMessage = typeof SteeringUnheldMessage.Type;
+
 export const SteeringComposerState = Schema.Struct({
   /** The request has an active factory run: the factory composer replaces the stock one. */
   active: Schema.Boolean,
@@ -119,6 +134,10 @@ export const SteeringComposerState = Schema.Struct({
   controlMode: FactoryControlMode,
   targets: Schema.Array(SteeringComposerTargetView),
   receipts: Schema.Array(SteeringComposerReceipt),
+  /** Person's stock Sends that went in while the request ran (Fable Q10, 15:52 UTC). Oldest first. */
+  unheldSends: Schema.Array(SteeringUnheldMessage),
+  /** Agent messages with no send on record (Q10 agent rule). Oldest first; empty when the gate held. */
+  unrecordedAgentMessages: Schema.Array(SteeringUnheldMessage),
 });
 export type SteeringComposerState = typeof SteeringComposerState.Type;
 

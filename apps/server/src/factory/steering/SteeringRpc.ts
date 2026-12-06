@@ -4,6 +4,7 @@ import {
   FactoryIntentRevision,
   type FactoryRequestId,
   FactoryStepId,
+  MessageId,
   FactorySteeringResolutionRefused,
   FactorySteeringSendRefused,
   FactorySteeringStateError,
@@ -22,6 +23,7 @@ import {
   SteeringSend,
   type SteeringSendRequest,
   type SteeringStopInput,
+  type SteeringUnheldMessage,
   type SteeringWithdrawInput,
   ThreadId,
   TrimmedNonEmptyString,
@@ -36,7 +38,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
+import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
+import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
 import { SteeringSessionSubject } from "./SteeringAttribution.ts";
 import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
@@ -131,6 +135,16 @@ const statusOf = (row: CommandRow): SteeringReceiptStatus =>
     escalation: row.escalation === 2 ? "owner" : row.escalation === 1 ? "author" : null,
   });
 
+const unheldMessage = (
+  threadId: string,
+  messageId: string,
+  committedAt: string,
+): SteeringUnheldMessage => ({
+  threadId: ThreadId.make(threadId),
+  messageId: MessageId.make(messageId),
+  atMs: DateTime.toEpochMillis(DateTime.makeUnsafe(committedAt)),
+});
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
@@ -143,6 +157,8 @@ const make = Effect.gen(function* () {
   const control = yield* FactoryDrainControl.FactoryDrainControl;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
   const port = yield* SteeringUpstreamDelivery.makePort;
+  const unheld = yield* FactoryUnheldSends.FactoryUnheldSends;
+  const agentSends = yield* FactoryAgentSendGate.FactoryAgentSendGate;
 
   // With the factory off nobody acts, so no stray receipt is written for a request that is not.
   const actorOf = (session: SteeringRpcSession): SteeringAuthorId | null =>
@@ -195,6 +211,7 @@ const make = Effect.gen(function* () {
     "SteeringRpc.getComposerState",
   )(
     function* ({ requestId }, session) {
+      yield* unheld.scan;
       // One read snapshot, so a receipt and its folded status always agree.
       return yield* sql.withTransaction(readState(requestId, session));
     },
@@ -295,6 +312,18 @@ const make = Effect.gen(function* () {
         });
       }),
     );
+    // Fable Q10: what reached the request's threads outside steering, for the PM to see.
+    const threadIds = new Set(targetRows.map((row) => row.thread_id));
+    const unheldSends = (yield* unheld.all).flatMap((row) =>
+      threadIds.has(row.threadId)
+        ? [unheldMessage(row.threadId, row.messageId, row.committedAt)]
+        : [],
+    );
+    const unrecordedAgentMessages = (yield* agentSends.unrecordedAgentMessages).flatMap((row) =>
+      threadIds.has(row.threadId)
+        ? [unheldMessage(row.threadId, row.messageId, row.createdAt)]
+        : [],
+    );
     return {
       // With the factory off its composer never shows: nobody could act in it.
       active: enabled && activeRow?.active === 1,
@@ -303,6 +332,8 @@ const make = Effect.gen(function* () {
       controlMode: yield* control.mode,
       targets,
       receipts: entries.flatMap((entry) => (Option.isSome(entry) ? [entry.value] : [])),
+      unheldSends,
+      unrecordedAgentMessages,
     } satisfies SteeringComposerState;
   });
 
