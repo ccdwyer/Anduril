@@ -14,7 +14,7 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import * as FactoryStockSendGate from "./FactoryStockSendGate.ts";
 import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
-import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
+import { backfillUnheldGapPeriods, runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 
 const layerWith = (factory = true) =>
@@ -364,8 +364,15 @@ it.effect("takes a fresh snapshot and records a gap when pruning outran the curs
     yield* projectedMessage("message:queued", "root");
     assert.deepEqual(yield* scanned, []);
     assert.deepEqual(
-      (yield* unheld.gaps).map((gap) => [gap.cause, gap.threadId, gap.requestId]),
-      [["pruned", null, null]],
+      (yield* unheld.gaps).map((gap) => [
+        gap.cause,
+        gap.threadId,
+        gap.requestId,
+        gap.startAt,
+        gap.endAt,
+      ]),
+      // Nothing was read before it; its last event was pruned, so it ends at the detection.
+      [["pruned", null, null, null, "1970-01-01T00:00:00.000Z"]],
     );
     // The snapshot knows the run ended and the message was seen.
     yield* messageEvent("message:fresh", "root", at(5));
@@ -428,8 +435,15 @@ it.effect("drops a deleted thread's runs and records a gap for its request", () 
     yield* pruned("message.updated", "message:child");
     assert.deepEqual(yield* scanned, []);
     assert.deepEqual(
-      (yield* unheld.gaps).map((gap) => [gap.cause, gap.threadId, gap.requestId]),
-      [["thread-deleted", "child", "root"]],
+      (yield* unheld.gaps).map((gap) => [
+        gap.cause,
+        gap.threadId,
+        gap.requestId,
+        gap.startAt,
+        gap.endAt,
+      ]),
+      // From the last event the scan read to the deletion's last marker.
+      [["thread-deleted", "child", "root", at(1), at(5)]],
     );
     // The child's run no longer holds up the root.
     yield* messageEvent("message:fresh", "root", at(6));
@@ -457,6 +471,31 @@ it.effect("starts a deleted thread's gap before its purged events, pages away", 
     assert.deepEqual(
       (yield* unheld.gaps).map((gap) => gap.afterSequence),
       [cursor?.scanned_through],
+    );
+  }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect("gives a gap recorded before migration 17 its period", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const unheld = yield* FactoryUnheldSends.FactoryUnheldSends;
+    yield* messageEvent("message:before", "root", at(1));
+    yield* messageEvent("message:end", "root", at(4));
+    yield* sql`
+      INSERT INTO factory_steering_unheld_gaps (
+        cause, thread_id, request_id, after_sequence, through_sequence, detected_at
+      ) VALUES
+        ('pruned', NULL, NULL, 1, 2, ${at(9)}),
+        ('pruned', NULL, NULL, 0, 99, ${at(9)})
+    `;
+    yield* backfillUnheldGapPeriods;
+    assert.deepEqual(
+      (yield* unheld.gaps).map((gap) => [gap.startAt, gap.endAt]),
+      [
+        [at(1), at(4)],
+        // Nothing survives before it, and its last event is gone: it ends at its detection.
+        [null, at(9)],
+      ],
     );
   }).pipe(Effect.provide(layerWith())),
 );

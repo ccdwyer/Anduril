@@ -125,6 +125,23 @@ export const SteeringUnheldMessage = Schema.Struct({
 });
 export type SteeringUnheldMessage = typeof SteeringUnheldMessage.Type;
 
+/** A period the unheld-Send check could not see (Fable, 17:17 UTC): not a fault in the run. */
+export const SteeringDetectionGap = Schema.Struct({
+  /** Upstream pruned events before the check read them, or purged a deleted thread's. */
+  cause: Schema.Literals(["pruned", "thread-deleted"]),
+  /** The request's deleted thread; null when the gap is factory-wide. */
+  threadId: Schema.NullOr(ThreadId),
+  /**
+   * The period, on the server clock, approximate to seconds; never crossing. A null start means
+   * from the start of the factory's records. A trial is voided by the exact event range.
+   */
+  startMs: Schema.NullOr(NonNegativeInt),
+  endMs: NonNegativeInt,
+  /** When the server found it, on the server clock. */
+  detectedAtMs: NonNegativeInt,
+});
+export type SteeringDetectionGap = typeof SteeringDetectionGap.Type;
+
 export const SteeringComposerState = Schema.Struct({
   /** The request has an active factory run: the factory composer replaces the stock one. */
   active: Schema.Boolean,
@@ -138,6 +155,8 @@ export const SteeringComposerState = Schema.Struct({
   unheldSends: Schema.Array(SteeringUnheldMessage),
   /** Agent messages with no send on record (Q10 agent rule). Oldest first; empty when the gate held. */
   unrecordedAgentMessages: Schema.Array(SteeringUnheldMessage),
+  /** Periods the check could not see that concern this request; permanent. Oldest first. */
+  detectionGaps: Schema.Array(SteeringDetectionGap),
 });
 export type SteeringComposerState = typeof SteeringComposerState.Type;
 

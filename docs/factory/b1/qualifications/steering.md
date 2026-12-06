@@ -257,19 +257,29 @@ starts in the next few milliseconds is not seen. `FactoryUnheldSends` finds such
   thread's runs, ignores its surviving running events, and records a gap for its request from the current cursor:
   a run's end or a Send there may be gone. The purge can turn a later head event into a second marker, so the gap
   runs to the last one: one gap per deletion. A stock thread's deletion records none; one upstream no longer knows
-  leaves every request blind. Limit: a thread that a re-import restores after its deletion stays out of the scan's
-  run state (raised with Fable).
+  leaves every request blind. Limit (Fable, 17:24 UTC, accepted): after a thread of a request has been deleted and
+  then restored, the check cannot see that thread's runs, so an unheld Send to another thread of that request during
+  such a run is not detected. This applies to pilot use, not to scored trials.
 - **Gap rule (Fable, 17:17 UTC, signed):** a scored steering trial that overlaps a gap for its request is void and
   rerun; a gap with no request voids every trial it overlaps. Each gap records its cause (`pruned` or
-  `thread-deleted`), its sequence range and its request or null. Scored trial drivers never delete a thread of their
-  request, and the factory stays on for the whole session, so any gap in a scored session is also an anomaly.
-  Still to do: gaps counted in every qualification report beside unheld Sends (report generator, no owner yet), and
-  shown to the PM where unheld Sends are, worded as "the check could not see this period" (a contract field to agree
-  with Composer).
+  `thread-deleted`), its request or null, and its start and end twice: the exact event-sequence range, which decides
+  the voiding, and upstream's stamps for the period the PM sees (Fable, 17:24 UTC). The stamps are approximate to
+  seconds, since a message is stamped before it commits. Scored trial drivers never delete, restore or re-import a
+  thread of their request, and the factory stays on for the whole session, so any gap in a scored session is also
+  an anomaly.
+  Still to do: gaps counted in every qualification report beside unheld Sends (report generator, no owner yet).
 - **Recorded** in `factory_steering_unheld_sends` with the thread, the message, the request, the commit time and the
   run that was active.
 - **Shown:** the composer state carries `unheldSends`, and `unrecordedAgentMessages` beside it, for the request's
-  threads. The Composer builder shows both (contract agreed with Composer, 2026-12-06).
+  threads, and `detectionGaps`: the request's gaps, and the factory-wide ones that end after its first thread began
+  (null `threadId`), each with `startMs` (null: from the start of the factory's records), `endMs` and
+  `detectedAtMs`. The Composer builder shows all three, gaps worded as periods the check could not see (contract
+  agreed with Composer, 2026-12-06).
+- **Limit, provenance (raised with Fable):** a person's message is recognised by the `creationSource` and
+  `scheduledTaskId` upstream stores, and a client command may set both. A hand-built command marked `server`, `mcp`
+  or with a schedule would not be counted. The stock-Send gate still holds such a command by its type; only the
+  race this check exists for goes unseen. Server-set provenance would need a factory record of each client
+  session's message at the gate.
 - **Test:** `FactoryUnheldSends.test.ts`, "records a person's Send that committed just after another run started",
   injects the interleaving through the real stock-Send gate. The gate finds the request idle, a run starts, then
   the Send commits behind it.

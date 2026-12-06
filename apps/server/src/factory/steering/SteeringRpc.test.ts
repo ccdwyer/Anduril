@@ -324,6 +324,67 @@ it.effect("shows the PM the unheld Sends on the request's own threads", () => {
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
 
+it.effect("shows the PM the periods the check could not see that concern the request", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    // The request began at sequence 10; upstream keeps every thread's creation event.
+    yield* sql`
+      INSERT INTO orchestration_events (
+        sequence, event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+        actor_kind, payload_json, metadata_json, application_event_version
+      ) VALUES (
+        10, 'event:root-created', 'thread', ${root.thread}, 0, 'thread.created',
+        '2026-12-06T10:00:00.000Z', 'server', '{}', '{}', 2
+      )
+    `;
+    // The third gap's start was stamped after its end: a message stamped before it committed.
+    for (const [second, cause, threadId, gapRequest, through, start] of [
+      [1, "pruned", null, null, 5, null],
+      [2, "pruned", null, null, 20, null],
+      [3, "thread-deleted", child.thread, root.thread, 30, "2026-12-06T10:00:04.000Z"],
+      [4, "thread-deleted", "thread-other", "thread-other", 35, null],
+      [5, "thread-deleted", "thread-gone", null, 40, "2026-12-06T09:59:00.000Z"],
+    ] as const) {
+      const stamp = `2026-12-06T10:00:0${second}.000Z`;
+      yield* sql`
+        INSERT INTO factory_steering_unheld_gaps (
+          cause, thread_id, request_id, after_sequence, through_sequence, start_at, end_at,
+          detected_at
+        ) VALUES (${cause}, ${threadId}, ${gapRequest}, 0, ${through}, ${start}, ${stamp}, ${stamp})
+      `;
+    }
+    const state = yield* rpc.getComposerState({ requestId }, alice);
+    // The gap that ended before the request began and another request's gap stay out; a gap
+    // whose request upstream lost is factory-wide.
+    assert.deepEqual(state.detectionGaps, [
+      {
+        cause: "pruned",
+        threadId: null,
+        startMs: null,
+        endMs: Date.parse("2026-12-06T10:00:02.000Z"),
+        detectedAtMs: Date.parse("2026-12-06T10:00:02.000Z"),
+      },
+      {
+        cause: "thread-deleted",
+        threadId: ThreadId.make(child.thread),
+        startMs: Date.parse("2026-12-06T10:00:03.000Z"),
+        endMs: Date.parse("2026-12-06T10:00:03.000Z"),
+        detectedAtMs: Date.parse("2026-12-06T10:00:03.000Z"),
+      },
+      {
+        cause: "thread-deleted",
+        threadId: null,
+        startMs: Date.parse("2026-12-06T09:59:00.000Z"),
+        endMs: Date.parse("2026-12-06T10:00:05.000Z"),
+        detectedAtMs: Date.parse("2026-12-06T10:00:05.000Z"),
+      },
+    ]);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
 it.effect("with the factory off, nobody sends", () => {
   const { upstream } = harness();
   return Effect.gen(function* () {

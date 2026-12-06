@@ -34,8 +34,13 @@ export interface UnheldSendGap {
   readonly threadId: string | null;
   /** The deleted thread's request; null when every request was blind. */
   readonly requestId: string | null;
+  /** Blind after this event and through that one: the exact range a trial is voided by. */
   readonly afterSequence: number;
   readonly throughSequence: number;
+  /** The last time the scan is known to have seen; null when no earlier event survives. */
+  readonly startAt: string | null;
+  /** When the blind period ended: the last event in it, or the detection when none is left. */
+  readonly endAt: string;
   readonly detectedAt: string;
 }
 
@@ -146,6 +151,16 @@ export const layer = Layer.effect(
       }),
     );
 
+    // A gap's period, from upstream's stamps: the last surviving event at or before its start,
+    // and its last event, or the detection when the pruner took that one too.
+    const startOf = (after: number) => sql`(
+      SELECT occurred_at FROM orchestration_events WHERE sequence <= ${after}
+      ORDER BY sequence DESC LIMIT 1
+    )`;
+    const endOf = (through: number, now: string) => sql`COALESCE(
+      (SELECT occurred_at FROM orchestration_events WHERE sequence = ${through}), ${now}
+    )`;
+
     /** Reads one page; false once caught up. Its state and cursor commit together. */
     const scanPage = sql.withTransaction(
       Effect.gen(function* () {
@@ -163,8 +178,11 @@ export const layer = Layer.effect(
           const head = Math.max(yield* seed, pruned.last_sequence);
           yield* sql`
             INSERT INTO factory_steering_unheld_gaps (
-              cause, thread_id, after_sequence, through_sequence, detected_at
-            ) VALUES ('pruned', NULL, ${cursor.scanned_through}, ${head}, ${now})
+              cause, thread_id, after_sequence, through_sequence, start_at, end_at, detected_at
+            ) VALUES (
+              'pruned', NULL, ${cursor.scanned_through}, ${head},
+              ${startOf(cursor.scanned_through)}, ${endOf(head, now)}, ${now}
+            )
           `;
           yield* sql`UPDATE factory_steering_unheld_scan SET scanned_through = ${head} WHERE id = 1`;
           return true;
@@ -199,10 +217,12 @@ export const layer = Layer.effect(
           }
           yield* sql`
             INSERT INTO factory_steering_unheld_gaps (
-              cause, thread_id, request_id, after_sequence, through_sequence, detected_at
+              cause, thread_id, request_id, after_sequence, through_sequence, start_at, end_at,
+              detected_at
             ) VALUES (
-              'thread-deleted', ${deletion.thread_id}, ${request?.requestId ?? null}, ${cursor.scanned_through},
-              ${deletion.sequence}, ${now}
+              'thread-deleted', ${deletion.thread_id}, ${request?.requestId ?? null},
+              ${cursor.scanned_through}, ${deletion.sequence}, ${startOf(cursor.scanned_through)},
+              ${endOf(deletion.sequence, now)}, ${now}
             )
           `;
         }
@@ -273,9 +293,12 @@ export const layer = Layer.effect(
         readonly request_id: string | null;
         readonly after_sequence: number;
         readonly through_sequence: number;
+        readonly start_at: string | null;
+        readonly end_at: string;
         readonly detected_at: string;
       }>`
-        SELECT cause, thread_id, request_id, after_sequence, through_sequence, detected_at
+        SELECT cause, thread_id, request_id, after_sequence, through_sequence, start_at, end_at,
+          detected_at
         FROM factory_steering_unheld_gaps ORDER BY gap_id
       `.pipe(
         Effect.map((rows) =>
@@ -285,6 +308,8 @@ export const layer = Layer.effect(
             requestId: row.request_id,
             afterSequence: row.after_sequence,
             throughSequence: row.through_sequence,
+            startAt: row.start_at,
+            endAt: row.end_at,
             detectedAt: row.detected_at,
           })),
         ),

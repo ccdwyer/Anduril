@@ -433,6 +433,35 @@ const migration0016 = Effect.gen(function* () {
   `;
 });
 
+// Fable 17:24: each gap shows the period it covers. Upstream stamps, for display; the voiding
+// rule decides on the exact sequence range.
+const migration0017 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_steering_unheld_gaps ADD COLUMN start_at TEXT`;
+  yield* sql`ALTER TABLE factory_steering_unheld_gaps ADD COLUMN end_at TEXT`;
+  yield* backfillUnheldGapPeriods;
+});
+
+/** Gaps recorded before migration 17 get the period the scan records now, ending at worst at detection. */
+export const backfillUnheldGapPeriods = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Only a database with gaps has upstream's event log; steering alone runs without it.
+  const unset = yield* sql`SELECT 1 FROM factory_steering_unheld_gaps WHERE end_at IS NULL LIMIT 1`;
+  if (unset.length === 0) return;
+  yield* sql`
+    UPDATE factory_steering_unheld_gaps SET
+      start_at = (
+        SELECT occurred_at FROM orchestration_events e WHERE e.sequence <= after_sequence
+        ORDER BY e.sequence DESC LIMIT 1
+      ),
+      end_at = COALESCE(
+        (SELECT occurred_at FROM orchestration_events e WHERE e.sequence = through_sequence),
+        detected_at
+      )
+    WHERE end_at IS NULL
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -450,9 +479,10 @@ const loader = Migrator.fromRecord({
   "14_SteeringAnswers": migration0014,
   "15_SteeringAgentSends": migration0015,
   "16_SteeringUnheldSends": migration0016,
+  "17_SteeringUnheldGapPeriods": migration0017,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 16;
+const LATEST_STEERING_MIGRATION_ID = 17;
 
 const run = Migrator.make({});
 

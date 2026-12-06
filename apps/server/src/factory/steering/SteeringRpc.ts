@@ -23,6 +23,7 @@ import {
   SteeringSend,
   type SteeringSendRequest,
   type SteeringStopInput,
+  type SteeringDetectionGap,
   type SteeringUnheldMessage,
   type SteeringWithdrawInput,
   ThreadId,
@@ -135,6 +136,8 @@ const statusOf = (row: CommandRow): SteeringReceiptStatus =>
     escalation: row.escalation === 2 ? "owner" : row.escalation === 1 ? "author" : null,
   });
 
+const epochMillis = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
+
 const unheldMessage = (
   threadId: string,
   messageId: string,
@@ -142,7 +145,7 @@ const unheldMessage = (
 ): SteeringUnheldMessage => ({
   threadId: ThreadId.make(threadId),
   messageId: MessageId.make(messageId),
-  atMs: DateTime.toEpochMillis(DateTime.makeUnsafe(committedAt)),
+  atMs: epochMillis(committedAt),
 });
 
 const make = Effect.gen(function* () {
@@ -324,6 +327,36 @@ const make = Effect.gen(function* () {
         ? [unheldMessage(row.threadId, row.messageId, row.createdAt)]
         : [],
     );
+    // Fable 17:17 condition 3. A factory-wide gap concerns this request only if it ends after the
+    // request's first thread began; upstream keeps every thread's creation event.
+    const [first] =
+      threadIds.size === 0
+        ? []
+        : yield* sql<{ readonly sequence: number | null }>`
+            SELECT MIN(sequence) AS sequence FROM orchestration_events
+            WHERE aggregate_kind = 'thread' AND event_type = 'thread.created'
+              AND stream_id IN ${sql.in([...threadIds])}
+          `;
+    const startedAt = first?.sequence ?? null;
+    const detectionGaps = (yield* unheld.gaps).flatMap((gap): Array<SteeringDetectionGap> => {
+      const concerns =
+        gap.requestId === null
+          ? startedAt === null || gap.throughSequence >= startedAt
+          : threadIds.has(gap.requestId) || (gap.threadId !== null && threadIds.has(gap.threadId));
+      if (!concerns) return [];
+      const endMs = epochMillis(gap.endAt);
+      return [
+        {
+          cause: gap.cause,
+          threadId:
+            gap.requestId === null || gap.threadId === null ? null : ThreadId.make(gap.threadId),
+          // Upstream stamps a message before it commits, so the two can cross by seconds.
+          startMs: gap.startAt === null ? null : Math.min(epochMillis(gap.startAt), endMs),
+          endMs,
+          detectedAtMs: epochMillis(gap.detectedAt),
+        },
+      ];
+    });
     return {
       // With the factory off its composer never shows: nobody could act in it.
       active: enabled && activeRow?.active === 1,
@@ -334,6 +367,7 @@ const make = Effect.gen(function* () {
       receipts: entries.flatMap((entry) => (Option.isSome(entry) ? [entry.value] : [])),
       unheldSends,
       unrecordedAgentMessages,
+      detectionGaps,
     } satisfies SteeringComposerState;
   });
 
