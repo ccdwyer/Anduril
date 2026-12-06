@@ -20,6 +20,8 @@ export interface FakeCoordinatorState {
   /** Defaults to an open turn with epoch 1; "fail" makes the lookup fail. */
   turnEpoch?: number | null | "fail";
   toolWait?: { waitId: string; label: string; deadlineAtMs: number | null } | null;
+  /** Defaults to true. */
+  fenceCurrent?: boolean;
 }
 
 const encodePayload = Schema.encodeSync(Schema.fromJsonString(SteeringEventPayload));
@@ -68,6 +70,7 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
                 state.turnEpoch === undefined ? 1 : (state.turnEpoch as number | null),
               ),
         openToolWait: () => Effect.sync(() => state.toolWait ?? null),
+        fenceCurrent: () => Effect.sync(() => state.fenceCurrent ?? true),
         advanceIntentRevision: ({ requestId, expected, commandId }) =>
           Effect.gen(function* () {
             const current = yield* revisionOf(requestId).pipe(

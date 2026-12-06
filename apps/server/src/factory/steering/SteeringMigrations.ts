@@ -162,6 +162,32 @@ const migration0006 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN blocked_reason TEXT`;
 });
 
+const migration0007 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-15: one row per logical effect key; the primary key is the at-most-one-claim guarantee.
+  yield* sql`
+    CREATE TABLE factory_steering_effects (
+      effect_key TEXT PRIMARY KEY NOT NULL,
+      effect_type TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      attempt_id TEXT NOT NULL,
+      intent_revision INTEGER NOT NULL,
+      fence_json TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      state TEXT NOT NULL,
+      claim INTEGER NOT NULL,
+      claimed_at TEXT NOT NULL,
+      -- Set when a send starts; a claimed row with it set and no result was interrupted.
+      send_started_at TEXT,
+      finished_at TEXT,
+      remote_ref TEXT,
+      outcome TEXT,
+      settled_by TEXT
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -169,6 +195,7 @@ const loader = Migrator.fromRecord({
   "4_SteeringDecisionsAndStop": migration0004,
   "5_SteeringTemplateUses": migration0005,
   "6_SteeringDelivery": migration0006,
+  "7_SteeringOutboundEffects": migration0007,
 });
 
 const run = Migrator.make({});

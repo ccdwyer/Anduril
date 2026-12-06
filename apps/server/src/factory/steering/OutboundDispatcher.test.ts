@@ -1,0 +1,490 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryIntentRevision,
+  FactoryLeaseFence,
+  FactoryRequestId,
+  FactoryStepId,
+  FactoryTurnEpoch,
+  SteeringAuthorId,
+  SteeringEffectKey,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as OutboundDispatcher from "./OutboundDispatcher.ts";
+import * as OutboundEffectSender from "./OutboundEffectSender.ts";
+import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
+import * as SteeringReceipts from "./SteeringReceipts.ts";
+import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
+
+const requestId = FactoryRequestId.make("request:1");
+const stepId = FactoryStepId.make("step:build");
+const attempt1 = FactoryAttemptId.make("attempt:1");
+const effectKey = SteeringEffectKey.make("push:request:1:step:build:abc123");
+const pm = SteeringAuthorId.make("pm:alice");
+
+const request = (
+  overrides: Partial<OutboundDispatcher.OutboundEffectRequest> = {},
+): OutboundDispatcher.OutboundEffectRequest => ({
+  effectKey,
+  effectType: "git_push",
+  requestId,
+  stepId,
+  attemptId: attempt1,
+  intentRevision: FactoryIntentRevision.make(0),
+  fence: {
+    leaseFence: FactoryLeaseFence.make(1),
+    emitterId: FactoryEmitterId.make("runner:1"),
+    emitterEpoch: FactoryEmitterEpoch.make(1),
+    turnEpoch: FactoryTurnEpoch.make(1),
+  },
+  payload: '{"ref":"refs/heads/factory/step-build","head":"abc123"}',
+  ...overrides,
+});
+
+type SendResult =
+  | { readonly _tag: "Confirmed"; readonly remoteRef: string }
+  | { readonly _tag: "Rejected" }
+  | "error"
+  | "hang";
+type ReadbackResult =
+  | { readonly _tag: "Sent"; readonly remoteRef: string }
+  | { readonly _tag: "NotSent" }
+  | { readonly _tag: "Unknown" };
+
+interface FakeSender {
+  capabilities: OutboundEffectSender.OutboundEffectCapabilities | null;
+  sends: Array<SendResult>;
+  readback: ReadbackResult;
+  sent: number;
+}
+
+const fakeSender = (overrides: Partial<FakeSender> = {}): FakeSender => ({
+  capabilities: null,
+  sends: [{ _tag: "Confirmed", remoteRef: "abc123" }],
+  readback: { _tag: "Unknown" },
+  sent: 0,
+  ...overrides,
+});
+
+const testLayer = (
+  sender: FakeSender,
+  state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    pm,
+  },
+) =>
+  Layer.mergeAll(
+    OutboundDispatcher.layerWith({ sendTimeoutMs: OutboundDispatcher.DEFAULT_SEND_TIMEOUT_MS }),
+    SteeringReceipts.layer,
+  ).pipe(
+    Layer.provideMerge(
+      Layer.succeed(
+        OutboundEffectSender.OutboundEffectSender,
+        OutboundEffectSender.OutboundEffectSender.of({
+          capabilities: () => sender.capabilities,
+          send: () =>
+            Effect.suspend(() => {
+              const result = sender.sends[Math.min(sender.sent, sender.sends.length - 1)];
+              sender.sent += 1;
+              if (result === "hang") return Effect.never;
+              if (result === "error" || result === undefined) {
+                return Effect.fail(
+                  new OutboundEffectSender.OutboundSendError({ operation: "send" }),
+                );
+              }
+              return Effect.succeed(result);
+            }),
+          readback: () => Effect.sync(() => sender.readback),
+        }),
+      ),
+    ),
+    Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+    Layer.provideMerge(FakeSteeringCoordinator.layer(state)),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
+
+const effectTypes = Effect.map(FakeSteeringCoordinator.events, (events) =>
+  events.map((event) => event.type),
+);
+
+const effectState = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{
+    readonly state: string;
+    readonly claim: number;
+    readonly outcome: string | null;
+    readonly settled_by: string | null;
+  }>`
+    SELECT state, claim, outcome, settled_by FROM factory_steering_effects
+    WHERE effect_key = ${effectKey}
+  `;
+  return row;
+});
+
+// A Send to the step commits a held hold in the receipt transaction.
+const holdTheStep = Effect.flatMap(SteeringReceipts.SteeringReceipts, (receipts) =>
+  receipts.receive({
+    commandId: CommandId.make("command:hold"),
+    author: pm,
+    requestId,
+    target: { stepId, seenAttemptId: attempt1 },
+    expectedIntentRevision: FactoryIntentRevision.make(0),
+    kind: "steer",
+    content: "Not the old icon.",
+  }),
+);
+
+// A material change recorded by steering: revision n affects the given steps.
+const materialChange = (revision: number, affected: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const commandId = `command:material:${revision}`;
+    yield* sql`
+      INSERT INTO factory_steering_commands (
+        command_id, payload_json, request_id, author, kind, step_id, seen_attempt_id,
+        expected_intent_revision, received_at, delivery_state
+      ) VALUES (
+        ${commandId}, '{}', ${requestId}, 'pm:bob', 'scope_change', ${affected[0]}, 'attempt:1',
+        ${revision - 1}, '1970-01-01T00:00:00.000Z', 'received'
+      )
+    `;
+    yield* sql`
+      INSERT INTO factory_steering_revisions (
+        request_id, intent_revision, command_id, affected_step_ids_json, constraints_json,
+        created_at
+      ) VALUES (
+        ${requestId}, ${revision}, ${commandId}, ${JSON.stringify(affected)}, '[]',
+        '1970-01-01T00:00:00.000Z'
+      )
+    `;
+    yield* sql`
+      INSERT INTO fake_requests (request_id, revision) VALUES (${requestId}, ${revision})
+      ON CONFLICT (request_id) DO UPDATE SET revision = excluded.revision
+    `;
+  });
+
+it.effect("claims a key once and dispatches it to a confirmed effect", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    assert.deepStrictEqual(yield* dispatcher.claim(request()), { _tag: "Claimed" });
+    assert.deepStrictEqual(yield* dispatcher.claim(request()), {
+      _tag: "Duplicate",
+      state: "claimed",
+    });
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), {
+      _tag: "Confirmed",
+      remoteRef: "abc123",
+    });
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), {
+      _tag: "NotDispatchable",
+      state: "confirmed",
+    });
+    assert.strictEqual(sender.sent, 1);
+    assert.deepStrictEqual(yield* effectTypes, ["effect.claimed", "effect.confirmed"]);
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("produces one claim and one send when two dispatchers race on a key", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    const claims = yield* Effect.all([dispatcher.claim(request()), dispatcher.claim(request())], {
+      concurrency: "unbounded",
+    });
+    assert.deepStrictEqual(claims.map((outcome) => outcome._tag).sort(), ["Claimed", "Duplicate"]);
+    const sends = yield* Effect.all(
+      [dispatcher.dispatch(effectKey), dispatcher.dispatch(effectKey)],
+      {
+        concurrency: "unbounded",
+      },
+    );
+    assert.deepStrictEqual(sends.map((outcome) => outcome._tag).sort(), [
+      "Confirmed",
+      "NotDispatchable",
+    ]);
+    assert.strictEqual(sender.sent, 1);
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("refuses a claim while a hold is active on the step, and writes no claim", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* holdTheStep;
+    assert.deepStrictEqual(yield* dispatcher.claim(request()), {
+      _tag: "Refused",
+      reason: "hold_active",
+    });
+    assert.isUndefined(yield* effectState);
+    assert.strictEqual((yield* effectTypes).at(-1), "effect.blocked");
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("authorizes no stale publication when a hold and a claim race", () =>
+  Effect.gen(function* () {
+    for (let trial = 0; trial < 20; trial += 1) {
+      const sender = fakeSender();
+      const types = yield* Effect.gen(function* () {
+        const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+        const racers = [
+          holdTheStep.pipe(Effect.asVoid),
+          dispatcher.claim(request()).pipe(Effect.asVoid),
+        ];
+        yield* Effect.all(trial % 2 === 0 ? racers : racers.reverse(), {
+          concurrency: "unbounded",
+        });
+        return yield* effectTypes;
+      }).pipe(Effect.provide(testLayer(sender)));
+      // The claim transaction is the linearization point: a claim either committed before the
+      // hold (previously authorized) or was refused after it.
+      const hold = types.indexOf("steer.received");
+      const claimed = types.indexOf("effect.claimed");
+      const refused = types.indexOf("effect.blocked");
+      assert.isTrue(
+        (claimed !== -1 && claimed < hold && refused === -1) ||
+          (refused !== -1 && hold < refused && claimed === -1),
+        `trial ${trial}: ${types.join(", ")}`,
+      );
+    }
+  }),
+);
+
+it.effect("refuses a claim built under an intent revision a later change made stale", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* materialChange(1, ["step:other"]);
+    assert.deepStrictEqual(yield* dispatcher.claim(request()), { _tag: "Claimed" });
+    yield* materialChange(2, [stepId]);
+    assert.deepStrictEqual(
+      yield* dispatcher.claim(request({ effectKey: SteeringEffectKey.make("push:second") })),
+      { _tag: "Refused", reason: "stale_intent" },
+    );
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("refuses a claim whose lease, emitter or turn is no longer current", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    assert.deepStrictEqual(yield* dispatcher.claim(request()), {
+      _tag: "Refused",
+      reason: "stale_fence",
+    });
+  }).pipe(
+    Effect.provide(
+      testLayer(sender, {
+        step: { _tag: "Active", currentAttemptId: attempt1 },
+        pm,
+        fenceCurrent: false,
+      }),
+    ),
+  );
+});
+
+it.effect("stops visibly on an ambiguous send and never retries it blindly", () => {
+  const sender = fakeSender({ sends: ["error"] });
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), { _tag: "Ambiguous" });
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), {
+      _tag: "NotDispatchable",
+      state: "ambiguous",
+    });
+    // No readback and no idempotency for this type: a person decides.
+    assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), {
+      _tag: "NeedsPerson",
+      refusal: null,
+    });
+    assert.strictEqual(sender.sent, 1);
+    assert.strictEqual((yield* effectState)?.state, "ambiguous");
+    assert.deepStrictEqual(yield* effectTypes, ["effect.claimed", "effect.ambiguous"]);
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("treats a send with no answer by the timeout as ambiguous", () => {
+  const sender = fakeSender({ sends: ["hang"] });
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    const fiber = yield* dispatcher.dispatch(effectKey).pipe(Effect.forkChild);
+    yield* TestClock.adjust(OutboundDispatcher.DEFAULT_SEND_TIMEOUT_MS);
+    assert.deepStrictEqual(yield* Fiber.join(fiber), { _tag: "Ambiguous" });
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("settles a definite remote rejection as reconciled, not sent", () => {
+  const sender = fakeSender({ sends: [{ _tag: "Rejected" }] });
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), { _tag: "Rejected" });
+    assert.deepStrictEqual(yield* effectState, {
+      state: "reconciled",
+      claim: 1,
+      outcome: "not_sent",
+      settled_by: "remote_rejected",
+    });
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("lets the request's PM settle an ambiguous effect, and no one else", () => {
+  const sender = fakeSender({ sends: ["error"] });
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    yield* dispatcher.dispatch(effectKey);
+    const refused = yield* Effect.flip(
+      dispatcher.resolve({
+        effectKey,
+        outcome: "sent",
+        actor: SteeringAuthorId.make("pm:mallory"),
+      }),
+    );
+    assert.strictEqual(
+      refused._tag === "OutboundResolveRefused" && refused.reason,
+      "not_permitted",
+    );
+    assert.deepStrictEqual(yield* dispatcher.resolve({ effectKey, outcome: "sent", actor: pm }), {
+      resolved: true,
+    });
+    assert.deepStrictEqual(yield* dispatcher.resolve({ effectKey, outcome: "sent", actor: pm }), {
+      resolved: false,
+    });
+    assert.deepStrictEqual(yield* effectState, {
+      state: "reconciled",
+      claim: 1,
+      outcome: "sent",
+      settled_by: "person",
+    });
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("settles an ambiguous effect from a readback that shows it was sent", () => {
+  const sender = fakeSender({
+    sends: ["error"],
+    capabilities: { idempotent: false, readback: true },
+    readback: { _tag: "Sent", remoteRef: "abc123" },
+  });
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    yield* dispatcher.dispatch(effectKey);
+    assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), {
+      _tag: "Reconciled",
+      outcome: "sent",
+    });
+    assert.strictEqual(sender.sent, 1);
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("claims again after a readback shows nothing was sent, if the checks still pass", () => {
+  const sender = fakeSender({
+    sends: ["error", { _tag: "Confirmed", remoteRef: "abc123" }],
+    capabilities: { idempotent: false, readback: true },
+    readback: { _tag: "NotSent" },
+  });
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    yield* dispatcher.dispatch(effectKey);
+    assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), { _tag: "Reclaimed" });
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), {
+      _tag: "Confirmed",
+      remoteRef: "abc123",
+    });
+    assert.strictEqual((yield* effectState)?.claim, 2);
+    assert.deepStrictEqual(yield* effectTypes, [
+      "effect.claimed",
+      "effect.ambiguous",
+      "effect.claimed",
+      "effect.confirmed",
+    ]);
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("does not send again after a readback when a hold has arrived since", () => {
+  const sender = fakeSender({
+    sends: ["error"],
+    capabilities: { idempotent: false, readback: true },
+    readback: { _tag: "NotSent" },
+  });
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    yield* dispatcher.dispatch(effectKey);
+    yield* holdTheStep;
+    assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), {
+      _tag: "Reconciled",
+      outcome: "not_sent",
+    });
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), {
+      _tag: "NotDispatchable",
+      state: "reconciled",
+    });
+    assert.strictEqual(sender.sent, 1);
+    assert.deepStrictEqual((yield* effectTypes).slice(-2), ["effect.reconciled", "effect.blocked"]);
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("resends an idempotent effect only while the checks pass", () =>
+  Effect.gen(function* () {
+    const passing = fakeSender({
+      sends: ["error", { _tag: "Confirmed", remoteRef: "abc123" }],
+      capabilities: { idempotent: true, readback: false },
+    });
+    yield* Effect.gen(function* () {
+      const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+      yield* dispatcher.claim(request());
+      yield* dispatcher.dispatch(effectKey);
+      assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), { _tag: "Reclaimed" });
+      assert.strictEqual((yield* dispatcher.dispatch(effectKey))._tag, "Confirmed");
+    }).pipe(Effect.provide(testLayer(passing)));
+
+    const held = fakeSender({
+      sends: ["error"],
+      capabilities: { idempotent: true, readback: false },
+    });
+    yield* Effect.gen(function* () {
+      const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+      yield* dispatcher.claim(request());
+      yield* dispatcher.dispatch(effectKey);
+      yield* holdTheStep;
+      assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), {
+        _tag: "NeedsPerson",
+        refusal: "hold_active",
+      });
+      assert.strictEqual((yield* effectState)?.state, "ambiguous");
+      assert.strictEqual(held.sent, 1);
+    }).pipe(Effect.provide(testLayer(held)));
+  }),
+);
+
+it.effect("marks a send that a crash interrupted as ambiguous at startup", () => {
+  const sender = fakeSender({ sends: ["hang", { _tag: "Confirmed", remoteRef: "abc123" }] });
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    yield* dispatcher.claim(request({ effectKey: SteeringEffectKey.make("push:never-sent") }));
+    const fiber = yield* dispatcher.dispatch(effectKey).pipe(Effect.forkChild);
+    yield* Effect.yieldNow;
+    yield* Fiber.interrupt(fiber);
+    assert.strictEqual(yield* dispatcher.markInterruptedAmbiguous(), 1);
+    assert.strictEqual((yield* effectState)?.state, "ambiguous");
+    assert.deepStrictEqual(yield* dispatcher.dispatch(SteeringEffectKey.make("push:never-sent")), {
+      _tag: "Confirmed",
+      remoteRef: "abc123",
+    });
+  }).pipe(Effect.provide(testLayer(sender)));
+});

@@ -1,6 +1,10 @@
 import type {
   CommandId,
   FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryLeaseFence,
+  FactoryTurnEpoch,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
@@ -70,6 +74,14 @@ export class SteeringCoordinatorPort extends Context.Service<
       } | null,
       SteeringCoordinatorError
     >;
+    /** Plan 3.6 check 3: the lease, emitter epoch and an open turn epoch are all current. */
+    readonly fenceCurrent: (input: {
+      readonly attemptId: FactoryAttemptId;
+      readonly leaseFence: FactoryLeaseFence;
+      readonly emitterId: FactoryEmitterId;
+      readonly emitterEpoch: FactoryEmitterEpoch;
+      readonly turnEpoch: FactoryTurnEpoch;
+    }) => Effect.Effect<boolean, SteeringCoordinatorError>;
     readonly advanceIntentRevision: (input: {
       readonly requestId: FactoryRequestId;
       readonly expected: FactoryIntentRevision;

@@ -1,5 +1,4 @@
 import {
-  FactoryStepId,
   SteeringDecide,
   SteeringDecisionCard,
   SteeringDecisionId,
@@ -14,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import { makeRevisionsLeaveSteps } from "./revisionScope.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 
@@ -94,7 +94,6 @@ const decodeCardJson = Schema.decodeSync(cardJson);
 const decideJson = Schema.fromJsonString(SteeringDecide);
 const encodeDecideJson = Schema.encodeSync(decideJson);
 const decodeDecideJson = Schema.decodeSync(decideJson);
-const decodeStepIdsJson = Schema.decodeSync(Schema.fromJsonString(Schema.Array(FactoryStepId)));
 
 interface DecisionRow {
   readonly card_json: string;
@@ -109,7 +108,6 @@ const sameBinding = (a: SteeringDecisionBinding, b: SteeringDecisionBinding) =>
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
   const appendEvent = yield* makeAppendSteeringEvent;
 
   const storeError = (decisionId: SteeringDecisionId) => (cause: SqlError.SqlError) =>
@@ -122,26 +120,13 @@ const make = Effect.gen(function* () {
     FROM factory_steering_decisions WHERE decision_id = ${decisionId}
   `;
 
-  // Every revision after the binding must be in the revision log and leave the card's scope
-  // alone; a revision steering cannot account for makes the binding stale.
-  const bindingCurrent = Effect.fn("SteeringDecisions.bindingCurrent")(function* (
-    card: SteeringDecisionCard,
-  ) {
-    const current = yield* coordinator.currentIntentRevision(card.requestId);
-    const bound = card.binding.intentRevision;
-    if (current === bound) return true;
-    if (current < bound) return false;
-    const later = yield* sql<{ readonly affected_step_ids_json: string }>`
-      SELECT affected_step_ids_json FROM factory_steering_revisions
-      WHERE request_id = ${card.requestId}
-        AND intent_revision > ${bound} AND intent_revision <= ${current}
-    `;
-    if (later.length !== current - bound) return false;
-    const scope = new Set<string>(card.scopeStepIds);
-    return later.every((row) =>
-      decodeStepIdsJson(row.affected_step_ids_json).every((stepId) => !scope.has(stepId)),
-    );
-  });
+  const revisionsLeaveSteps = yield* makeRevisionsLeaveSteps;
+  const bindingCurrent = (card: SteeringDecisionCard) =>
+    revisionsLeaveSteps({
+      requestId: card.requestId,
+      from: card.binding.intentRevision,
+      stepIds: card.scopeStepIds,
+    });
 
   const open: SteeringDecisions["Service"]["open"] = Effect.fn("SteeringDecisions.open")(
     function* (card) {

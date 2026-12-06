@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
-import { CommandId, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  CommandId,
+  NonNegativeInt,
+  PositiveInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   FactoryAttemptId,
   FactoryIntentRevision,
@@ -200,6 +206,26 @@ export const SteeringBlockedReason = Schema.Literals([
 ]);
 export type SteeringBlockedReason = typeof SteeringBlockedReason.Type;
 
+/** A remote effect's logical key: at most one claim per key (plan 3.6). */
+export const SteeringEffectKey = TrimmedNonEmptyString.pipe(Schema.brand("SteeringEffectKey"));
+export type SteeringEffectKey = typeof SteeringEffectKey.Type;
+
+export const SteeringEffectState = Schema.Literals([
+  "claimed",
+  "confirmed",
+  "ambiguous",
+  "reconciled",
+]);
+export type SteeringEffectState = typeof SteeringEffectState.Type;
+
+/** Which of the claim's checks failed: hold, intent revision, or lease/emitter/turn fence. */
+export const SteeringEffectRefusal = Schema.Literals([
+  "hold_active",
+  "stale_intent",
+  "stale_fence",
+]);
+export type SteeringEffectRefusal = typeof SteeringEffectRefusal.Type;
+
 export const SteeringEventPayload = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("steer.received"),
@@ -254,6 +280,34 @@ export const SteeringEventPayload = Schema.Union([
     commandId: CommandId,
     deliveryState: SteeringDeliveryState,
     reason: SteeringBlockedReason,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("effect.claimed"),
+    effectKey: SteeringEffectKey,
+    effectType: TrimmedNonEmptyString,
+    intentRevision: FactoryIntentRevision,
+    /** 1 for the first claim; higher after a readback showed nothing was sent. */
+    claim: PositiveInt,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("effect.confirmed"),
+    effectKey: SteeringEffectKey,
+    remoteRef: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("effect.ambiguous"),
+    effectKey: SteeringEffectKey,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("effect.reconciled"),
+    effectKey: SteeringEffectKey,
+    outcome: Schema.Literals(["sent", "not_sent"]),
+    settledBy: Schema.Literals(["readback", "remote_rejected", "person"]),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("effect.blocked"),
+    effectKey: SteeringEffectKey,
+    reason: SteeringEffectRefusal,
   }),
   Schema.Struct({
     type: Schema.Literal("steer.retargeted"),
