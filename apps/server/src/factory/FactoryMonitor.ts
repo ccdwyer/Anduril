@@ -260,7 +260,7 @@ const cpuUnknown = (
  * by absolute path with no shell and a timeout. A sample counts only against the same thread's
  * previous one, taken within one and a half intervals under the same harness process.
  */
-const makeCpuSampler = Effect.fn("FactoryMonitor.makeCpuSampler")(function* (
+export const makeCpuSampler = Effect.fn("FactoryMonitor.makeCpuSampler")(function* (
   helperPath: string | undefined,
 ) {
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -284,51 +284,60 @@ const makeCpuSampler = Effect.fn("FactoryMonitor.makeCpuSampler")(function* (
       };
       if (targets.length === 0) return samples;
       if (helperPath === undefined) return all("cpu_helper_unavailable");
-      const table = yield* run("/bin/ps", ["-A", "-o", "pid=,ppid="]);
-      const rows = table === undefined ? undefined : parseProcessTable(table);
-      if (rows === undefined) return all("process_table_failed");
-      const plans: Array<{
+      let plans: Array<{
         readonly threadId: string;
         readonly harnessPid: number;
         readonly subtrees: ReadonlyMap<number, ReadonlyArray<number>>;
         readonly sharedAcrossThreads: boolean;
       }> = [];
-      const pids = new Set<number>();
-      for (const target of targets) {
-        const harness =
-          sessions.harnessProcess === undefined
-            ? undefined
-            : yield* sessions.harnessProcess(
-                target.providerSessionId as ProviderSessionId,
-                target.threadId as ThreadId,
-              );
-        if (harness === undefined) {
-          samples.set(target.threadId, cpuUnknown("harness_pid_unknown"));
-          continue;
+      let readings: ReturnType<typeof parseHelperOutput>;
+      // A process that exits between `ps` and the helper spoils the read (about 1 in 20 reads beside
+      // a loop that forks every second); one immediate re-read makes a spoiled probe rare.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const table = yield* run("/bin/ps", ["-A", "-o", "pid=,ppid="]);
+        const rows = table === undefined ? undefined : parseProcessTable(table);
+        if (rows === undefined) return all("process_table_failed");
+        plans = [];
+        const pids = new Set<number>();
+        for (const target of targets) {
+          const harness =
+            sessions.harnessProcess === undefined
+              ? undefined
+              : yield* sessions.harnessProcess(
+                  target.providerSessionId as ProviderSessionId,
+                  target.threadId as ThreadId,
+                );
+          if (harness === undefined) {
+            samples.set(target.threadId, cpuUnknown("harness_pid_unknown"));
+            continue;
+          }
+          const subtrees = commandSubtrees(rows, harness.pid);
+          plans.push({
+            threadId: target.threadId,
+            harnessPid: harness.pid,
+            subtrees,
+            sharedAcrossThreads: harness.sharedAcrossThreads,
+          });
+          pids.add(harness.pid);
+          for (const members of subtrees.values()) for (const pid of members) pids.add(pid);
         }
-        const subtrees = commandSubtrees(rows, harness.pid);
-        plans.push({
-          threadId: target.threadId,
-          harnessPid: harness.pid,
-          subtrees,
-          sharedAcrossThreads: harness.sharedAcrossThreads,
-        });
-        pids.add(harness.pid);
-        for (const members of subtrees.values()) for (const pid of members) pids.add(pid);
-      }
-      if (plans.length === 0) return samples;
-      const asked = [...pids];
-      const output = yield* run(helperPath, asked.map(String));
-      const readings = output === undefined ? undefined : parseHelperOutput(output, asked);
-      if (readings === undefined) {
-        for (const plan of plans) {
-          samples.set(
-            plan.threadId,
-            cpuUnknown("cpu_helper_unavailable", plan.sharedAcrossThreads),
-          );
+        if (plans.length === 0) return samples;
+        const asked = [...pids];
+        const output = yield* run(helperPath, asked.map(String));
+        readings = output === undefined ? undefined : parseHelperOutput(output, asked);
+        if (readings === undefined) {
+          for (const plan of plans) {
+            samples.set(
+              plan.threadId,
+              cpuUnknown("cpu_helper_unavailable", plan.sharedAcrossThreads),
+            );
+          }
+          return samples;
         }
-        return samples;
+        const read = readings;
+        if (plans.every((plan) => subtreesReadable(plan.subtrees, read))) break;
       }
+      if (readings === undefined) return samples;
       const at = yield* Clock.currentTimeMillis;
       for (const plan of plans) {
         const head = readings.get(plan.harnessPid);
