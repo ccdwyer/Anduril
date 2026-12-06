@@ -99,6 +99,33 @@ that is not read-only decides. The outcomes are:
 6. Reports give not-applied counts by cause, and the number of read-only actions skipped per trial, beside the
    applied rate.
 
+**Wiring rulings (Fable, 2026-12-06 20:45 UTC).**
+
+- **A citation is text.** An action cites command X when the agent's own message names X's id after X reached that
+  attempt and before the action began. For a material command, the same message also names the intent revision,
+  after the revision reached the agent. Positional citation (any action after delivery) was refused: it would
+  report Applied for an agent that only kept working.
+- **One fixed factory line follows the person's words** in every delivered steer, from one builder on both sides:
+  `When you act on this correction, first say "Acting on <id>".`, with ` at intent revision <n>` for a material
+  command. This revises Fable's 17:50 ruling, which put the instruction in a standing template. The person's words
+  stay verbatim. The receipt and the composer show only what they wrote, never the line.
+- **What Applied proves.** In B1, that the agent named the command and broke no checkable constraint. With no
+  checkable constraints yet, that is an acknowledgement, not proof the correction was carried out. The report, and
+  wherever the PM reads Applied, says so.
+- **The "mid-step corrections, 10 of 10" row is not scored from Applied alone.** Each scored correction needs an
+  outcome the trial driver can verify in the fabricated workload; a trial counts only when Applied and that check
+  both hold.
+- **A bound revision reaches the agent by one follow-up** (slice 4b, not built). When a delivered command is
+  classified material, steering sends into the same attempt the header and a fixed line binding it to the
+  revision, which also tells the agent how to cite it. Ties are per delivery: the original and at most one
+  follow-up, each by its whole text. An immaterial result sends nothing; an ambiguous one nothing until resolved.
+  If the follow-up cannot be delivered, the command is not Applied and the receipt says the revision did not reach
+  the agent. The follow-up continues under drain and freeze, as steers do.
+- **Every constraint is `uncheckable` for now.** So `contradicted` cannot occur yet. The first checkable form goes
+  to Fable with the classifier and the Q2 calibration.
+- **A period the action scan cannot see gives "not determined", never Ignored**, and the report counts them.
+  Touched paths are project data: they may sit in the factory's local record, never in exported evidence.
+
 ## Q5. What freeze stops (2026-12-06 00:49 UTC)
 
 **Ruling.** The modes stand as proposed: `open`; `drain` (no new factory request starts); `freeze` (drain, and no new
@@ -304,8 +331,16 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
       `ran_after_turn` and no duplicate mark.
     - So in this version a Send again after `session_ended_unrun` does not run the correction twice through a
       replay. It is one observation, not a guarantee.
-  - Not covered: Send again end to end on real Claude (slice 2b is covered by tests), and Stop with the silent
-    second Claude run seen in the A-5 audit.
+  - **Fable, 20:42 UTC: both trials satisfy their conditions** (17:46 R3 and 18:08 condition 4). Trial B's
+    limits: it is one observation, on Claude Code 2.1.337, through a server stop; the duplicate-application mark
+    stays in force; every scored Claude run records the Claude Code version, and the check is repeated if it
+    changes.
+  - Not covered: Send again end to end on real Claude (slice 2b is covered by tests).
+  - **Stop and a second Claude run** (Fable 20:42 UTC; live check by Composer, `2fb6b3da23`, one trial each way,
+    unscored). With a factory steer queued in Claude, `factory.steering.stop` interrupted run 1, Claude dequeued
+    the steer, and a second run started and sat idle about 4 minutes until a second Stop; nothing showed the step
+    as stopped. With no steer queued, no second run followed. Fable's pre-approved Stop-hold guard therefore
+    applies; it is not built yet.
 
 ## Q9. Who acts in steering (2026-12-06 06:20 UTC)
 
@@ -466,6 +501,43 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - for a material command, actions are speculative until its bound revision has reached the agent;
   - `steer.applied` and `steer.not_applied` carry the count of read-only actions skipped;
   - Verified is a separate fact recorded by `recordVerification` and never implied by Applied.
+- Q4 wiring, slice 4a (Fable, 20:45 UTC):
+  - `SteeringDeliveredText.ts` adds the fixed citation line to every delivered steer; the Claude observer's
+    whole-block check reads it from the header, so both sides agree. `citationOf` finds a command's id in an
+    agent message as a whole token, with every `intent revision <n>` the message names.
+  - `SteeringActionScan.ts` reads upstream's turn items in commit order, never past the factory ingestor, with its
+    own cursor. It only records: each action's first sighting (its attempt, native turn, start and kind), and, for
+    each agent message, when an update first named a command handed to its attempt and each revision named with
+    it. A name the message stops carrying, such as a partial id that grew into another, is dropped.
+  - Verdicts are decided at the turn's end, never before (Sol, round 1). Steering's turn hook records a close
+    inside the ingestor's step for the event that ends the turn, after that turn's receipts and before routing's
+    continuation. Once the scan has read through that event, it feeds the turn's actions to `observeAction` in the
+    order they began, then closes the window. Only actions first seen in that native turn and by that event count,
+    so late output after the end and an earlier turn's late action decide nothing. The scan decides each turn at
+    its ending event's place in commit order, so a message update committed after the end changes nothing for it. Applied therefore shows at the
+    turn's end; until then the receipt reads delivered.
+  - Delivery time is when the receipt was seen (the Codex record or the Claude echo), carried to routing, not
+    when the acknowledger wrote it.
+  - A citation counts only when made after the command reached the attempt and no later than the action's start;
+    for a material command, it must also name the bound revision after that revision reached the agent. A
+    streamed message cites from the update that first carried the name, not from the message's start.
+  - Blind periods: when upstream pruned past the scan's cursor, every open hand-off delivered by the time the prune
+    ran is "not determined" (Fable, 21:21 UTC, option A). Upstream stamps its "pruned through" marker with the
+    pass's start and writes it before deleting anything (`ProjectionMaintenance.pruneEventStore`), so every pruned
+    event committed before that time. A marker in whole seconds or tenths covers the rest of its unit; a marker
+    time the scan cannot read falls back to the scan's own clock, never to an event's `occurred_at`, which need
+    not follow commit order. This over-covers on purpose: a hand-off delivered after the last pruned event but
+    before the prune ran is "not determined" even when its evidence was kept, and it is never upgraded. For a deleted thread, those of its request delivered by
+    the deletion, also when the deletion is still ahead of the ingestor. Everything before the scan's first run is
+    a blind period too. Blind periods are kept (`factory_steering_blind_periods`) and checked again when a turn is
+    decided, so a receipt written later but seen within the period is still not determined. A period only
+    extends. Each "not determined" verdict records its source (`blind_source`: `start`, `prune` or `deletion`),
+    so over-coverage from pruning is counted apart (Fable condition 4). The delivery record carries no upstream
+    sequence, only its time; recording one is not part of this slice. The unheld-Send scan
+    already records the same periods in the shared gap record; the verdict's cause (`not_determined`) is the action
+    scan's own record.
+  - `SteeringConstraintChecker.layerUncheckable` answers `uncheckable` for every constraint.
+  - Touched paths (`file_change.fileName`) go to the checker only; the scan never stores them.
 
   The read-only list (condition 2) is closed, in `readOnlyActions.ts`:
 
@@ -518,11 +590,13 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q3 condition 4: the coordinator adapter must take deadlines from the activity projection, so that D5
   adjustments carry over. The adapter is not yet wired.
 - Q3 condition 5: the pilot's distribution of steer waits by class is B1-20 reporting.
-- Q4 wiring:
-  - feed upstream turn items, with their start time, citations and touched paths, into `observeAction`;
-  - call `closeWindow` at turn and attempt end;
-  - deliver the bound revision to the agent and call `recordRevisionDelivered`;
-  - provide a constraint checker.
+- Q4 wiring (slice 4a built: feed, close, checker; see Q4 wiring below). Still to do:
+  - slice 4b: the revision follow-up and `recordRevisionDelivered`. Until then a material command's actions stay
+    Speculative, and its window ends Ignored;
+  - the composer and report wording of what Applied proves (Composer);
+  - the trial driver's work-product check for the "10 of 10" row (the qualification driver);
+  - an attempt that ends with no turn open closes no window. Routing delivers only into an open turn or a
+    continuation's new one, so no hand-off should be delivered then.
 - Q4 condition 6: counts by cause and read-only skips per trial are B1-20 reporting. Steering records both.
 - Q5 wiring:
   - provide `FactoryAdmission` from the control;

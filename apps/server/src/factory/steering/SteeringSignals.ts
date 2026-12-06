@@ -4,6 +4,7 @@ import type {
   ProviderDriverKind,
   SteeringDeliveryLevel,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -43,6 +44,12 @@ export type SteerObservation =
   | (ObservedHandOff & { readonly kind: "late"; readonly reason: SteeringLateReason });
 
 /**
+ * When it was seen, before the agent's reply to it: the hand-off reached the agent then, however
+ * late the acknowledger writes it (Q4: the Applied window opens at that time).
+ */
+type Observed = SteerObservation & { readonly observedAtMs: number };
+
+/**
  * The ingestor sits under routing's own dependencies, so it only records a receipt; the
  * acknowledger hands it to routing. One store: provide this same layer to every user.
  */
@@ -50,7 +57,7 @@ class SteerReceipts extends Context.Service<
   SteerReceipts,
   {
     // Kept until the acknowledger has handed them over, so a turn end can apply them first.
-    readonly pending: Ref.Ref<ReadonlyArray<SteerObservation>>;
+    readonly pending: Ref.Ref<ReadonlyArray<Observed>>;
     readonly wake: Queue.Queue<void>;
   }
 >()("t3/factory/steering/SteeringSignals/SteerReceipts") {}
@@ -58,7 +65,7 @@ class SteerReceipts extends Context.Service<
 export const layerReceipts = Layer.effect(
   SteerReceipts,
   Effect.all({
-    pending: Ref.make<ReadonlyArray<SteerObservation>>([]),
+    pending: Ref.make<ReadonlyArray<Observed>>([]),
     wake: Queue.unbounded<void>(),
   }),
 );
@@ -91,10 +98,14 @@ export const layer = Layer.effect(
   }),
 );
 
-const record = (receipts: SteerReceipts["Service"], observation: SteerObservation) =>
-  Ref.update(receipts.pending, (pending) => [...pending, observation]).pipe(
-    Effect.andThen(Queue.offer(receipts.wake, undefined)),
-  );
+const record = Effect.fn("SteeringSignals.record")(function* (
+  receipts: SteerReceipts["Service"],
+  observation: SteerObservation,
+) {
+  const observedAtMs = yield* Clock.currentTimeMillis;
+  yield* Ref.update(receipts.pending, (pending) => [...pending, { ...observation, observedAtMs }]);
+  yield* Queue.offer(receipts.wake, undefined);
+});
 
 /** For the Claude observer, which sits in the provider layers beside the ingestor. */
 export const makeObserve = Effect.gen(function* () {
@@ -102,12 +113,13 @@ export const makeObserve = Effect.gen(function* () {
   return (observation: SteerObservation) => record(receipts, observation);
 });
 
-const handTo = (routing: SteeringRouting["Service"], observation: SteerObservation) =>
+const handTo = (routing: SteeringRouting["Service"], observation: Observed) =>
   observation.kind === "receipt"
     ? routing.acknowledge({
         commandId: observation.commandId,
         deliveryId: observation.deliveryId,
         level: observation.level,
+        observedAtMs: observation.observedAtMs,
       })
     : routing.observeLate({
         commandId: observation.commandId,
@@ -137,7 +149,7 @@ export const startAcknowledger = Effect.gen(function* () {
   const routing = yield* SteeringRouting;
   // A receipt whose write failed stays pending for the next wake or the turn end to retry.
   const handOver = Effect.gen(function* () {
-    const handed: Array<SteerObservation> = [];
+    const handed: Array<Observed> = [];
     for (const receipt of yield* Ref.get(receipts.pending)) {
       yield* handTo(routing, receipt).pipe(
         Effect.andThen(Effect.sync(() => handed.push(receipt))),

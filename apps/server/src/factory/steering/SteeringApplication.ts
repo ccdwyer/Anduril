@@ -38,9 +38,12 @@ export interface SteeringObservedAction extends SteeringActionKind {
   readonly actionId: string;
   /** When the action started, on the coordinator clock; it orders the action against delivery. */
   readonly startedAtMs: number;
+  /** The agent's own messages that named a command, each with the revisions it named. */
   readonly citations: ReadonlyArray<{
     readonly commandId: CommandId;
-    readonly intentRevision: number | null;
+    readonly revisions: ReadonlyArray<number>;
+    /** When the citing message started; a citation counts only after its delivery. */
+    readonly citedAtMs: number;
   }>;
   readonly touchedPaths: ReadonlyArray<string>;
 }
@@ -57,6 +60,9 @@ export type SteeringActionEffect =
  * action after delivery that is not read-only. No later action upgrades a verdict. Verified is a
  * separate, later fact that Applied never implies.
  */
+/** Why the scan was blind: before its first run, a pruned event log, or a deleted thread. */
+export type SteeringBlindSource = "start" | "prune" | "deletion";
+
 export class SteeringApplication extends Context.Service<
   SteeringApplication,
   {
@@ -70,8 +76,24 @@ export class SteeringApplication extends Context.Service<
       ReadonlyArray<{ readonly commandId: CommandId; readonly effect: SteeringActionEffect }>,
       ApplicationError
     >;
-    /** The turn or attempt ended: every open hand-off with no deciding action is ignored. */
-    readonly closeWindow: (attemptId: FactoryAttemptId) => Effect.Effect<number, ApplicationError>;
+    /**
+     * The turn or attempt ended: every hand-off delivered to it by then with no deciding action is
+     * ignored. A hand-off delivered later belongs to a later turn and stays open.
+     */
+    readonly closeWindow: (input: {
+      readonly attemptId: FactoryAttemptId;
+      readonly closedAtMs: number;
+    }) => Effect.Effect<number, ApplicationError>;
+    /**
+     * Fable Q4, 20:45 UTC: the action scan was blind for a period, so open hand-offs it could have
+     * decided get "not determined", never Ignored. Null request: every request was blind.
+     */
+    readonly markUndetermined: (input: {
+      readonly requestId: FactoryRequestId | null;
+      readonly throughMs: number;
+      /** Recorded on each verdict it decides, so each source is counted apart (Fable, 21:21). */
+      readonly source: SteeringBlindSource;
+    }) => Effect.Effect<number, ApplicationError>;
     /** The bound revision of a material command reached the agent; from now on it can decide. */
     readonly recordRevisionDelivered: (input: {
       readonly commandId: CommandId;
@@ -251,9 +273,22 @@ const make = Effect.gen(function* () {
         checker.check({ constraint, touchedPaths: action.touchedPaths }) === "violated",
     );
     if (contradicted) return { applied: false, cause: "contradicted" } as const;
-    const citation = action.citations.find((cited) => cited.commandId === row.command_id);
-    if (citation === undefined) return { applied: false, cause: "ignored" } as const;
-    if (binding.kind === "material" && citation.intentRevision !== binding.revision) {
+    // Named by the agent after the correction reached it, and before this action began.
+    const cited = action.citations.filter(
+      (citation) =>
+        citation.commandId === row.command_id &&
+        citation.citedAtMs >= Date.parse(row.delivered_at) &&
+        citation.citedAtMs <= action.startedAtMs,
+    );
+    if (cited.length === 0) return { applied: false, cause: "ignored" } as const;
+    if (
+      binding.kind === "material" &&
+      !cited.some(
+        (citation) =>
+          citation.revisions.includes(binding.revision) &&
+          citation.citedAtMs >= (row.revision_delivered_ms ?? Number.POSITIVE_INFINITY),
+      )
+    ) {
       return { applied: false, cause: "speculative" } as const;
     }
     return {
@@ -330,14 +365,47 @@ const make = Effect.gen(function* () {
 
   const closeWindow: SteeringApplication["Service"]["closeWindow"] = Effect.fn(
     "SteeringApplication.closeWindow",
-  )(function* (attemptId) {
+  )(function* ({ attemptId, closedAtMs }) {
     return yield* store(
       sql.withTransaction(
         Effect.gen(function* () {
           let count = 0;
           for (const row of yield* candidates(attemptId)) {
+            if (Date.parse(row.delivered_at) > closedAtMs) continue;
             yield* openRow(row);
             if (yield* decide(row, { applied: false, cause: "ignored" }, null)) count += 1;
+          }
+          return count;
+        }),
+      ),
+    );
+  });
+
+  const markUndetermined: SteeringApplication["Service"]["markUndetermined"] = Effect.fn(
+    "SteeringApplication.markUndetermined",
+  )(function* ({ requestId, throughMs, source }) {
+    return yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const attempts = yield* sql<{ readonly target_attempt_id: string }>`
+            SELECT DISTINCT target_attempt_id FROM factory_steering_commands
+            WHERE delivery_state = 'delivered' AND target_attempt_id IS NOT NULL
+              AND (${requestId} IS NULL OR request_id = ${requestId})
+          `;
+          let count = 0;
+          for (const attempt of attempts) {
+            for (const row of yield* candidates(attempt.target_attempt_id)) {
+              // Delivered after the blind period: the scan sees all of its window.
+              if (Date.parse(row.delivered_at) > throughMs) continue;
+              yield* openRow(row);
+              if (!(yield* decide(row, { applied: false, cause: "not_determined" }, null)))
+                continue;
+              yield* sql`
+                UPDATE factory_steering_applications SET blind_source = ${source}
+                WHERE command_id = ${row.command_id} AND delivery_id = ${row.delivery_id}
+              `;
+              count += 1;
+            }
           }
           return count;
         }),
@@ -426,6 +494,7 @@ const make = Effect.gen(function* () {
   return SteeringApplication.of({
     observeAction,
     closeWindow,
+    markUndetermined,
     recordRevisionDelivered,
     recordVerification,
   });

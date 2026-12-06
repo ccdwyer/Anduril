@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
 
 /**
  * Plan 3.4: where classification produced a checkable constraint (such as "no Android files"),
@@ -13,3 +14,12 @@ export class SteeringConstraintChecker extends Context.Service<
     }) => "violated" | "satisfied" | "uncheckable";
   }
 >()("t3/factory/steering/SteeringConstraintChecker") {}
+
+/**
+ * Fable Q4, 20:45 UTC: no constraint is checkable yet, so none contradicts. The first checkable
+ * form comes with the classifier and the Q2 calibration.
+ */
+export const layerUncheckable = Layer.succeed(
+  SteeringConstraintChecker,
+  SteeringConstraintChecker.of({ check: () => "uncheckable" }),
+);

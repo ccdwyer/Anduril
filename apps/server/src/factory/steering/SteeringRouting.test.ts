@@ -194,7 +194,7 @@ it.effect("delivers into the open turn and records the acknowledgment level", ()
     // The agent reads the factory header first, then the person's text unchanged (17:50 UTC).
     assert.strictEqual(
       adapter.delivered[0]?.content,
-      "[Factory correction command:a · revision pending]\nUse the new icon.",
+      '[Factory correction command:a · revision pending]\nUse the new icon.\n\nWhen you act on this correction, first say "Acting on command:a".',
     );
     assert.deepStrictEqual(yield* deliveryEvents, [
       {
@@ -261,14 +261,22 @@ it.effect("waits on a running tool, then delivers when the adapter acknowledges"
     });
     assert.strictEqual((yield* commandState)?.delivery_state, "waiting_on_tool");
     assert.deepStrictEqual(
-      yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" }),
+      yield* routing.acknowledge({
+        commandId,
+        deliveryId: firstDelivery,
+        level: "accepted",
+        observedAtMs: 7,
+      }),
       { recorded: true },
     );
     assert.deepStrictEqual(
       yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" }),
       { recorded: false },
     );
-    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+    // Delivered when the receipt was seen, however late the acknowledger wrote it.
+    const row = yield* commandState;
+    assert.strictEqual(row?.delivery_state, "delivered");
+    assert.strictEqual(row?.delivered_at, "1970-01-01T00:00:00.007Z");
     assert.deepStrictEqual(
       (yield* deliveryEvents).map((event) => event.type),
       ["steer.routed", "steer.waiting_on_tool", "steer.delivered"],
@@ -651,7 +659,8 @@ it.effect("moves a steer the turn never read to one continuation in the same att
           {
             commandId,
             deliveryId: secondDelivery,
-            content: "[Factory correction command:a · revision pending]\nUse the new icon.",
+            content:
+              '[Factory correction command:a · revision pending]\nUse the new icon.\n\nWhen you act on this correction, first say "Acting on command:a".',
           },
         ],
       },

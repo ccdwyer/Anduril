@@ -94,6 +94,8 @@ export class SteeringRouting extends Context.Service<
       readonly commandId: CommandId;
       readonly deliveryId: string;
       readonly level: SteeringDeliveryLevel;
+      /** When the receipt was seen; the delivery time. Defaults to now. */
+      readonly observedAtMs?: number | undefined;
     }) => Effect.Effect<{ readonly recorded: boolean }, RoutingError>;
     /**
      * Claude (Fable Q8, 18:08 UTC): what the observer saw of a hand-off after its native turn
@@ -270,7 +272,13 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       )
   `;
 
-  const recordDelivered = (commandId: string, deliveryId: string, level: SteeringDeliveryLevel) =>
+  const recordDelivered = (
+    commandId: string,
+    deliveryId: string,
+    level: SteeringDeliveryLevel,
+    // When an asynchronous receipt was seen; a synchronous one is now.
+    observedAtMs?: number,
+  ) =>
     store(
       sql.withTransaction(
         Effect.gen(function* () {
@@ -310,7 +318,9 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           }
           const [updated] = yield* sql<{ readonly delivery_state: SteeringDeliveryState }>`
             UPDATE factory_steering_commands
-            SET delivered_at = ${DateTime.formatIso(now)}, delivery_level = ${level},
+            SET delivered_at = ${DateTime.formatIso(
+              observedAtMs === undefined ? now : DateTime.makeUnsafe(observedAtMs),
+            )}, delivery_level = ${level},
                 delivery_state = CASE
                   WHEN delivery_state IN ('routed', 'waiting_on_tool', 'blocked') THEN 'delivered'
                   ELSE delivery_state
@@ -588,8 +598,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
 
   const acknowledge: SteeringRouting["Service"]["acknowledge"] = Effect.fn(
     "SteeringRouting.acknowledge",
-  )(function* ({ commandId, deliveryId, level }) {
-    return { recorded: yield* recordDelivered(commandId, deliveryId, level) };
+  )(function* ({ commandId, deliveryId, level, observedAtMs }) {
+    return { recorded: yield* recordDelivered(commandId, deliveryId, level, observedAtMs) };
   });
 
   const observeLate: SteeringRouting["Service"]["observeLate"] = Effect.fn(

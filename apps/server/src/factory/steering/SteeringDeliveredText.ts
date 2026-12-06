@@ -30,12 +30,25 @@ const steerHeader = (commandId: string, binding: HeaderBinding): string =>
         : ""
   }]`;
 
-/** The header, then the person's text unchanged. */
+/**
+ * Fable Q4, 20:45 UTC: one fixed factory line after the person's words asks the agent to cite the
+ * command (and a bound revision) before acting on it. The receipt and composer never show it.
+ */
+const citationLine = (token: string, revision: number | null): string =>
+  `When you act on this correction, first say "Acting on ${token}${
+    revision === null ? "" : ` at intent revision ${revision}`
+  }".`;
+
+/** The header, the person's text unchanged, then the citation line. */
 export const deliveredSteerText = (
   commandId: string,
   binding: HeaderBinding,
   content: string,
-): string => `${steerHeader(commandId, binding)}\n${content}`;
+): string =>
+  `${steerHeader(commandId, binding)}\n${content}\n\n${citationLine(
+    tokenOf(commandId),
+    binding.kind === "material" ? binding.revision : null,
+  )}`;
 
 /**
  * The header only where the factory writes it: the whole first line of a text block, after at
@@ -72,12 +85,40 @@ export const deliveredSteerOf = (
 };
 
 /**
+ * Fable Q4, 20:45 UTC: an agent's own message cites a command when it names the command's id as a
+ * whole token, the one its header shows; for a material command, the same message also names the
+ * intent revision. Returns null when the message does not name the command.
+ */
+export const citationOf = (
+  text: string,
+  commandId: string,
+): { readonly revisions: ReadonlyArray<number> } | null => {
+  const token = tokenOf(commandId).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // A whole id: not inside a longer one, though a sentence may end after it.
+  if (!new RegExp(`(?<![\\w:.#%-])${token}(?![\\w:#%-]|\\.[\\w:#%-])`).test(text)) return null;
+  return {
+    revisions: [...text.matchAll(/intent revision (\d+)(?!\w|\.\d)/g)].map((match) =>
+      Number(match[1]),
+    ),
+  };
+};
+
+/** The id token and any bound revision a header carries. */
+const HEADER_PARTS = /^\[Factory correction ([^\s\]]+)(?: · intent revision (\d+))?/;
+
+/**
  * What Claude is handed for a steer delivered with this header and the person's words: the turn
  * path expands references and citations as for any server message (ProviderTurnControlService),
  * and the adapter trims the text before its effort line.
  */
-export const providerSteerText = (header: string, content: string): string =>
-  projectComposerContextForProvider({ text: `${header}\n${content}`, records: [] }).trim();
+export const providerSteerText = (header: string, content: string): string => {
+  const [, token = "", revision] = HEADER_PARTS.exec(header) ?? [];
+  const line = citationLine(token, revision === undefined ? null : Number(revision));
+  return projectComposerContextForProvider({
+    text: `${header}\n${content}\n\n${line}`,
+    records: [],
+  }).trim();
+};
 
 /** Marks and characters that render as nothing, so they could hide a header from a plain check. */
 const INVISIBLE = /[\p{M}\p{Default_Ignorable_Code_Point}]/gu;
