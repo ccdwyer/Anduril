@@ -208,6 +208,8 @@ export const SteeringBlockedReason = Schema.Literals([
   "adapter_refused",
   "adapter_error",
   "tool_wait_deadline",
+  // A confirmed Send found its step on yet another attempt at every try; handed to none.
+  "target_kept_changing",
 ]);
 export type SteeringBlockedReason = typeof SteeringBlockedReason.Type;
 

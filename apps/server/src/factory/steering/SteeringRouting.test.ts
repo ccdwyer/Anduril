@@ -1116,3 +1116,96 @@ it.effect("orders resumed continuations by the Sends they still carry", () => {
     );
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
+
+it.effect(
+  "routes a confirmed Send to the attempt that replaced its target before the claim",
+  () => {
+    const attempt2 = FactoryAttemptId.make("attempt:2");
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: 7,
+    };
+    let moved = false;
+    const adapter = fakeAdapter({
+      // The step changes attempt after the re-resolve has committed, before the claim.
+      onCapabilities: Effect.sync(() => {
+        if (moved) return;
+        moved = true;
+        state.step = { _tag: "Active", currentAttemptId: attempt2 };
+      }),
+    });
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      assert.deepStrictEqual(yield* routing.routeToCurrent(commandId), {
+        _tag: "Delivered",
+        level: "recorded",
+      });
+      assert.deepStrictEqual(
+        adapter.delivered.map((input) => input.attemptId),
+        [attempt2],
+      );
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect("blocks a confirmed Send on its step when the attempt changes before every claim", () => {
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+  };
+  let replacements = 0;
+  const adapter = fakeAdapter({
+    // Each try re-resolves, then finds the step on a newer attempt before its claim.
+    onCapabilities: Effect.sync(() => {
+      replacements += 1;
+      state.step = {
+        _tag: "Active",
+        currentAttemptId: FactoryAttemptId.make(`attempt:${replacements + 1}`),
+      };
+    }),
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.routeToCurrent(commandId), {
+      _tag: "Blocked",
+      reason: "target_kept_changing",
+    });
+    assert.strictEqual(adapter.delivered.length, 0);
+    assert.strictEqual((yield* commandState)?.blocked_reason, "target_kept_changing");
+    // Attributed to the step, not to any of the attempts it passed through.
+    assert.deepStrictEqual(
+      (yield* FakeSteeringCoordinator.eventAttempts).filter(([type]) => type === "steer.blocked"),
+      [["steer.blocked", null]],
+    );
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("blocks a Send whose retries run out even when freeze starts during the last try", () => {
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+  };
+  let replacements = 0;
+  const adapter = fakeAdapter({
+    onCapabilities: Effect.gen(function* () {
+      replacements += 1;
+      state.step = {
+        _tag: "Active",
+        currentAttemptId: FactoryAttemptId.make(`attempt:${replacements + 1}`),
+      };
+      if (replacements === 3) yield* setControl("freeze").pipe(Effect.orDie);
+    }),
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.routeToCurrent(commandId), {
+      _tag: "Blocked",
+      reason: "target_kept_changing",
+    });
+    assert.strictEqual(adapter.delivered.length, 0);
+    assert.strictEqual((yield* commandState)?.delivery_state, "blocked");
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});

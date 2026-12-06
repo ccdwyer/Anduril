@@ -1,0 +1,384 @@
+import { assert, it } from "@effect/vitest";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  CommandId,
+  FACTORY_STEERING_WS_METHODS,
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  ProjectId,
+  ProviderInstanceId,
+  SteeringAuthorId,
+} from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import * as SteeringIdentity from "./SteeringIdentity.ts";
+import * as SteeringRpc from "./SteeringRpc.ts";
+import * as SteeringRuntime from "./SteeringRuntime.ts";
+
+const requestId = FactoryRequestId.make("request:rpc");
+const root = {
+  thread: "thread-root",
+  run: "run-root",
+  attempt: FactoryAttemptId.make("attempt:root"),
+};
+const child = {
+  thread: "thread-child",
+  run: "run-child",
+  attempt: FactoryAttemptId.make("attempt:child"),
+};
+const stepOf = (thread: string) => FactoryStepId.make(`step:${thread}`);
+
+const operate = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+const alice = { subject: "alice-device", scopes: operate };
+const bob = { subject: "bob-device", scopes: operate };
+const olga = { subject: "olga-device", scopes: operate };
+
+/** Two people at the lookup (Fable's identity ruling, scoring condition 1): Alice is the PM. */
+const twoPrincipals = Layer.succeed(
+  SteeringIdentity.SteeringIdentity,
+  SteeringIdentity.SteeringIdentity.of({
+    actorOf: (session) =>
+      ({
+        "alice-device": SteeringAuthorId.make("pm:alice"),
+        "alice-laptop": SteeringAuthorId.make("pm:alice"),
+        "bob-device": SteeringAuthorId.make("pm:bob"),
+        "olga-device": SteeringAuthorId.make("owner:olga"),
+      })[session.subject] ?? null,
+    projectOwner: () => SteeringAuthorId.make("owner:olga"),
+    requestPm: () => SteeringAuthorId.make("pm:alice"),
+  }),
+);
+
+const harness = (failingInterrupts = 0) => {
+  const dispatched: Array<unknown> = [];
+  const interrupted: Array<unknown> = [];
+  let failuresLeft = failingInterrupts;
+  // The root runs on Claude, the child on Codex.
+  const runOf = (threadId: string) =>
+    threadId === root.thread
+      ? { id: root.run, providerInstanceId: "claude", modelSelection: {} }
+      : { id: child.run, providerInstanceId: "codex", modelSelection: {} };
+  const runsOf = (threadId: string) =>
+    threadId === child.thread
+      ? [runOf(threadId), { id: "run-child-2", providerInstanceId: "codex", modelSelection: {} }]
+      : [runOf(threadId)];
+  const upstream = Layer.merge(
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadRecords: (threadId) => Effect.succeed({ runs: runsOf(threadId) } as never),
+      getThreadShell: () => Effect.succeed({ projectId: ProjectId.make("project") } as never),
+      dispatch: (command) =>
+        Effect.sync(() => void dispatched.push(command)).pipe(Effect.as({} as never)),
+      interruptThread: (input) =>
+        failuresLeft-- > 0
+          ? Effect.die("interrupt failed")
+          : Effect.sync(() => void interrupted.push(input)).pipe(Effect.as({} as never)),
+    }),
+    Layer.mock(ProviderInstanceRegistry)({
+      getInstance: (id) =>
+        Effect.succeed({
+          driverKind: id === ProviderInstanceId.make("claude") ? "claudeAgent" : "codex",
+        } as never),
+    }),
+  );
+  return { dispatched, interrupted, upstream };
+};
+
+const layerWith = (
+  identity: Layer.Layer<SteeringIdentity.SteeringIdentity>,
+  upstream: Layer.Layer<ThreadManagement.ThreadManagementService | ProviderInstanceRegistry>,
+  factory = true,
+) =>
+  SteeringRuntime.layerRpc.pipe(
+    Layer.provideMerge(FactoryCoordinator.layer),
+    Layer.provideMerge(Sqlite.layerMemory),
+    Layer.provide(Layer.mergeAll(identity, upstream)),
+    Layer.provide(
+      Layer.succeed(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown(factory ? { T3CODE_FACTORY: true } : {}),
+      ),
+    ),
+  );
+
+/** The ingestor's rows for a root on Claude and a running Codex child with its turn open. */
+const seed = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+  for (const [thread, parent, label] of [
+    [root.thread, null, "Root"],
+    [child.thread, stepOf(root.thread), "Icons"],
+    ["thread-idle", stepOf(root.thread), "Idle child"],
+  ] as const) {
+    yield* sql`
+      INSERT INTO factory_threads (thread_id, request_id, step_id, parent_step_id, label)
+      VALUES (${thread}, ${requestId}, ${stepOf(thread)}, ${parent}, ${label})
+    `;
+  }
+  for (const [target, parent] of [
+    [root, null],
+    [child, stepOf(root.thread)],
+  ] as const) {
+    yield* coordinator.registerAttempt({
+      requestId,
+      runId: FactoryRunId.make(target.run),
+      stepId: stepOf(target.thread),
+      parentStepId: parent,
+      attemptId: target.attempt,
+      label: target.thread,
+    });
+  }
+  yield* coordinator.beginTurn(child.attempt, "provider-turn:child");
+});
+
+const sendTo = (commandId: string) => ({
+  commandId: CommandId.make(commandId),
+  requestId,
+  target: { stepId: stepOf(child.thread), seenAttemptId: child.attempt },
+  expectedIntentRevision: FactoryIntentRevision.make(0),
+  kind: "steer" as const,
+  content: "Use the new icon.",
+});
+
+it.effect("lists the root and running children with the harness's own capabilities", () => {
+  const { upstream, dispatched } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    yield* seed;
+    yield* rpc.send(sendTo("command:state"), alice);
+    const state = yield* rpc.getComposerState({ requestId }, alice);
+    assert.isTrue(state.active);
+    assert.equal(state.author, SteeringAuthorId.make("pm:alice"));
+    assert.equal(state.controlMode, "open");
+    assert.deepEqual(
+      state.targets.map((target) => [
+        target.role,
+        target.threadId,
+        target.harness,
+        target.capabilities,
+        target.unavailable,
+      ]),
+      [
+        [
+          "root",
+          root.thread,
+          "claudeAgent",
+          { sameTurn: false, nextTurn: false },
+          "harness_cannot_take_corrections",
+        ],
+        ["child", child.thread, "codex", { sameTurn: true, nextTurn: false }, null],
+      ],
+    );
+    const [entry] = state.receipts;
+    assert.equal(entry?.send.content, "Use the new icon.");
+    assert.equal(entry?.send.author, SteeringAuthorId.make("pm:alice"));
+    assert.equal(entry?.deliveryState, "routed");
+    assert.equal(entry?.status.blockedReason, null);
+    assert.equal(dispatched.length, 1);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect(
+  "a non-author non-owner cannot resolve and a non-PM cannot Stop; the owner and PM can",
+  () => {
+    const { upstream, interrupted } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed;
+      const commandId = CommandId.make("command:alice");
+      yield* rpc.send(sendTo(commandId), alice);
+      for (const refused of [
+        rpc.confirm({ commandId, seenIntentRevision: FactoryIntentRevision.make(0) }, bob),
+        rpc.withdraw({ commandId }, bob),
+        rpc.clarify({ commandId, classification: "immaterial" }, bob),
+      ]) {
+        const error = yield* Effect.flip(refused);
+        assert.equal(error.reason, "not_permitted");
+      }
+      const stop = { commandId: CommandId.make("stop:1"), requestId, stepId: stepOf(child.thread) };
+      assert.equal((yield* Effect.flip(rpc.stop(stop, bob))).reason, "not_permitted");
+      assert.deepEqual(interrupted, []);
+
+      assert.deepEqual(yield* rpc.withdraw({ commandId }, olga), { alreadyDone: false });
+      assert.deepEqual(yield* rpc.stop(stop, alice), { state: "delivered", duplicate: false });
+      assert.equal(interrupted.length, 1);
+      // Every accepted write names the principal and the session it came from.
+      assert.deepEqual(
+        yield* sql`SELECT command_id, action, principal, session_subject FROM factory_steering_actors ORDER BY seq`,
+        [
+          {
+            command_id: commandId,
+            action: "send",
+            principal: "pm:alice",
+            session_subject: "alice-device",
+          },
+          {
+            command_id: commandId,
+            action: "withdraw",
+            principal: "owner:olga",
+            session_subject: "olga-device",
+          },
+          {
+            command_id: "stop:1",
+            action: "stop",
+            principal: "pm:alice",
+            session_subject: "alice-device",
+          },
+          {
+            command_id: "stop:1",
+            action: "stop_delivered",
+            principal: "pm:alice",
+            session_subject: "alice-device",
+          },
+        ],
+      );
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);
+
+type Session = SteeringRpc.SteeringRpcSession;
+type Write = (
+  rpc: SteeringRpc.SteeringRpc["Service"],
+  session: Session,
+) => Effect.Effect<object, { readonly reason: string }>;
+const x = CommandId.make("command:x");
+
+/** Every steering method must appear here, so a new one cannot skip the check (Fable, condition 1). */
+const writes = {
+  getComposerState: null,
+  send: (rpc, session) => rpc.send(sendTo(x), session),
+  confirm: (rpc, session) =>
+    rpc.confirm({ commandId: x, seenIntentRevision: FactoryIntentRevision.make(0) }, session),
+  withdraw: (rpc, session) => rpc.withdraw({ commandId: x }, session),
+  clarify: (rpc, session) => rpc.clarify({ commandId: x, classification: "material" }, session),
+  stop: (rpc, session) =>
+    rpc.stop(
+      { commandId: CommandId.make("stop:x"), requestId, stepId: stepOf(child.thread) },
+      session,
+    ),
+} satisfies Record<keyof typeof FACTORY_STEERING_WS_METHODS, Write | null>;
+const mcp: Session = { subject: "mcp-client", scopes: operate };
+const readOnly: Session = { subject: "desktop", scopes: [AuthOrchestrationReadScope] };
+
+it.effect(
+  "an agent's MCP session and a read-only session never act, on every steering method",
+  () => {
+    const { upstream, dispatched } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      yield* seed;
+      for (const session of [mcp, readOnly]) {
+        assert.equal((yield* rpc.getComposerState({ requestId }, session)).author, null);
+        for (const [method, call] of Object.entries(writes)) {
+          if (call === null) continue;
+          const error = yield* Effect.flip((call as Write)(rpc, session));
+          assert.equal(error.reason, "not_permitted", method);
+        }
+      }
+      assert.deepEqual(dispatched, []);
+    }).pipe(Effect.provide(layerWith(SteeringIdentity.layer, upstream)));
+  },
+);
+
+it.effect("with the factory off, nobody sends", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    yield* seed;
+    const error = yield* Effect.flip(rpc.send(sendTo("command:off"), alice));
+    assert.equal(error.reason, "not_permitted");
+    // Persisted active attempts do not bring back a composer nobody can act in (Sol S4).
+    assert.isFalse((yield* rpc.getComposerState({ requestId }, alice)).active);
+  }).pipe(Effect.provide(layerWith(SteeringIdentity.layer, upstream, false)));
+});
+
+it.effect(
+  "a confirmed Send goes to the step's current attempt, not the one it was held for",
+  () => {
+    const { upstream, dispatched } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      yield* seed;
+      yield* coordinator.advanceIntentRevision({
+        requestId,
+        expected: FactoryIntentRevision.make(0),
+        commandId: "plan-change",
+      });
+      const commandId = CommandId.make("command:stale");
+      const held = yield* rpc.send(sendTo(commandId), alice);
+      assert.equal(held.deliveryState, "needs_confirmation");
+      // The child's attempt is replaced while Alice reads the change.
+      const replacement = FactoryAttemptId.make("attempt:child-2");
+      yield* coordinator.endAttempt(child.attempt);
+      yield* coordinator.registerAttempt({
+        requestId,
+        runId: FactoryRunId.make("run-child-2"),
+        stepId: stepOf(child.thread),
+        parentStepId: stepOf(root.thread),
+        attemptId: replacement,
+        label: child.thread,
+      });
+      yield* coordinator.beginTurn(replacement, "provider-turn:child-2");
+      yield* rpc.confirm({ commandId, seenIntentRevision: FactoryIntentRevision.make(1) }, alice);
+      const [entry] = (yield* rpc.getComposerState({ requestId }, alice)).receipts;
+      assert.equal(entry?.targetAttemptId, replacement);
+      assert.equal(entry?.deliveryState, "routed");
+      assert.deepEqual(
+        dispatched.map((command) => (command as { dispatchMode: unknown }).dispatchMode),
+        [{ type: "steer_active", targetRunId: "run-child-2" }],
+      );
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);
+
+it.effect("a resend from another session changes nothing, its attribution included", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    yield* rpc.send(sendTo("command:twice"), alice);
+    yield* rpc.send(sendTo("command:twice"), bob).pipe(Effect.ignore);
+    assert.deepEqual(
+      yield* sql`SELECT principal, session_subject FROM factory_steering_actors WHERE command_id = 'command:twice'`,
+      [{ principal: "pm:alice", session_subject: "alice-device" }],
+    );
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect("a Stop retried from another session records who committed its outcome", () => {
+  const { upstream } = harness(1);
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    const stop = {
+      commandId: CommandId.make("stop:retry"),
+      requestId,
+      stepId: stepOf(child.thread),
+    };
+    assert.equal((yield* rpc.stop(stop, alice)).state, "failed");
+    const laptop = { subject: "alice-laptop", scopes: operate };
+    assert.deepEqual(yield* rpc.stop(stop, laptop), { state: "delivered", duplicate: false });
+    assert.deepEqual(
+      yield* sql`SELECT action, session_subject FROM factory_steering_actors ORDER BY seq`,
+      [
+        { action: "stop", session_subject: "alice-device" },
+        { action: "stop_failed", session_subject: "alice-device" },
+        { action: "stop_delivered", session_subject: "alice-laptop" },
+      ],
+    );
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});

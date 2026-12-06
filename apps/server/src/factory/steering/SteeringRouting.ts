@@ -88,6 +88,13 @@ export class SteeringRouting extends Context.Service<
     readonly resumeContinuations: () => Effect.Effect<number, RoutingError>;
     /** After a freeze lifts: routes the Sends it held, in receipt order. Returns the count. */
     readonly releaseFrozen: () => Effect.Effect<number, RoutingError>;
+    /**
+     * Plan 3.4 again before routing: the step may have changed attempt since the receipt. Checks
+     * the attempt is still current where it claims or blocks; Blocked if it never settles.
+     */
+    readonly routeToCurrent: (
+      commandId: CommandId,
+    ) => Effect.Effect<SteeringRouteOutcome, RoutingError>;
   }
 >()("t3/factory/steering/SteeringRouting") {}
 
@@ -108,6 +115,9 @@ interface CommandRow {
 }
 
 const decodeSendJson = Schema.decodeSync(Schema.fromJsonString(SteeringSend));
+
+/** routeToCurrent: how many times to re-resolve when the attempt moves before the claim. */
+const CURRENT_ATTEMPT_TRIES = 3;
 
 const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   readonly toolWaitBoundMs: number;
@@ -177,10 +187,13 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     deliveryId: string | null,
     reason: SteeringBlockedReason,
     unlessFrozen = false,
+    stillCurrent?: Effect.Effect<boolean, SteeringCoordinatorPort.SteeringCoordinatorError>,
   ) =>
     store(
       sql.withTransaction(
         Effect.gen(function* () {
+          // routeToCurrent: never block a Send on an attempt its step has since replaced.
+          if (stillCurrent !== undefined && !(yield* stillCurrent)) return false;
           const atMs = DateTime.toEpochMillis(yield* DateTime.now);
           const changed = yield* sql`
             UPDATE factory_steering_commands
@@ -285,63 +298,74 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
 
   const blocked = (reason: SteeringBlockedReason) => ({ _tag: "Blocked", reason }) as const;
 
-  const route: SteeringRouting["Service"]["route"] = Effect.fn("SteeringRouting.route")(
-    function* (commandId) {
-      const row = yield* store(readCommand(commandId));
-      if (
-        row === undefined ||
-        row.delivery_state !== "received" ||
-        row.target_attempt_id === null
-      ) {
-        return { _tag: "NotRoutable", deliveryState: row?.delivery_state ?? null } as const;
-      }
-      const target = {
-        requestId: FactoryRequestId.make(row.request_id),
-        stepId: FactoryStepId.make(row.step_id),
-        attemptId: FactoryAttemptId.make(row.target_attempt_id),
-      };
-      const notRoutable = Effect.gen(function* () {
-        const now = yield* store(readCommand(commandId));
-        return { _tag: "NotRoutable", deliveryState: now?.delivery_state ?? null } as const;
-      });
+  const routeOnce = Effect.fn("SteeringRouting.route")(function* (
+    commandId: CommandId,
+    guardCurrent: boolean,
+  ) {
+    const row = yield* store(readCommand(commandId));
+    if (row === undefined || row.delivery_state !== "received" || row.target_attempt_id === null) {
+      return { _tag: "NotRoutable", deliveryState: row?.delivery_state ?? null } as const;
+    }
+    const target = {
+      requestId: FactoryRequestId.make(row.request_id),
+      stepId: FactoryStepId.make(row.step_id),
+      attemptId: FactoryAttemptId.make(row.target_attempt_id),
+    };
+    const notRoutable = Effect.gen(function* () {
+      const now = yield* store(readCommand(commandId));
+      return { _tag: "NotRoutable", deliveryState: now?.delivery_state ?? null } as const;
+    });
+    // Checked inside each transaction that claims or blocks the Send (routeToCurrent only).
+    const isCurrent = coordinator
+      .stepTarget({ requestId: target.requestId, stepId: target.stepId })
+      .pipe(
+        Effect.map((step) => step._tag === "Active" && step.currentAttemptId === target.attemptId),
+      );
+    const guard = guardCurrent ? isCurrent : undefined;
+    const stale = Effect.gen(function* () {
+      return guardCurrent && !(yield* isCurrent);
+    });
 
-      const capabilities = yield* adapter
-        .capabilities(target)
-        .pipe(Effect.catchTags({ SteeringDeliveryError: () => Effect.succeed("error" as const) }));
-      if (capabilities === "error") {
-        return (yield* block(row, "received", null, "adapter_error"))
-          ? blocked("adapter_error")
-          : yield* notRoutable;
+    const capabilities = yield* adapter
+      .capabilities(target)
+      .pipe(Effect.catchTags({ SteeringDeliveryError: () => Effect.succeed("error" as const) }));
+    if (capabilities === "error") {
+      if (yield* block(row, "received", null, "adapter_error", false, guard)) {
+        return blocked("adapter_error");
       }
-      // A queued Send always waits for the next turn; a steer uses the open turn when it can.
-      const openTurnEpoch =
-        row.kind !== "queue" && capabilities?.sameTurn === true
-          ? yield* coordinator.openTurnEpoch(target.attemptId)
-          : null;
-      if (openTurnEpoch === null && capabilities?.nextTurn !== true) {
-        const reason = cannotDeliverReason(row.kind, capabilities);
-        if (yield* block(row, "received", null, reason, true)) {
-          return blocked(reason);
-        }
-        const now = yield* store(readCommand(commandId));
-        if (now?.delivery_state === "received" && !(yield* control.admitsNewWork)) {
-          return { _tag: "Frozen" } as const;
-        }
-        return yield* notRoutable;
+      return (yield* stale) ? ({ _tag: "Stale" } as const) : yield* notRoutable;
+    }
+    // A queued Send always waits for the next turn; a steer uses the open turn when it can.
+    const openTurnEpoch =
+      row.kind !== "queue" && capabilities?.sameTurn === true
+        ? yield* coordinator.openTurnEpoch(target.attemptId)
+        : null;
+    if (openTurnEpoch === null && capabilities?.nextTurn !== true) {
+      const reason = cannotDeliverReason(row.kind, capabilities);
+      if (yield* block(row, "received", null, reason, true, guard)) {
+        return blocked(reason);
       }
+      if (yield* stale) return { _tag: "Stale" } as const;
+      const now = yield* store(readCommand(commandId));
+      if (now?.delivery_state === "received" && !(yield* control.admitsNewWork)) {
+        return { _tag: "Frozen" } as const;
+      }
+      return yield* notRoutable;
+    }
 
-      // Each claim is a new numbered hand-off: a Send confirmed after a speculative delivery goes
-      // again, as executable. The earlier delivery stays in the event log.
-      // B1-14: a turn already recorded as ended is never bound, checked in the claim itself, so
-      // a Send racing the turn end goes to the next turn instead of a turn nobody will read.
-      const claim = yield* store(
-        sql.withTransaction(
-          Effect.gen(function* () {
-            const now = DateTime.formatIso(yield* DateTime.now);
-            const [claimed] = yield* sql<{
-              readonly delivery_id: string;
-              readonly delivery_turn_epoch: number | null;
-            }>`
+    // Each claim is a new numbered hand-off: a Send confirmed after a speculative delivery goes
+    // again, as executable. The earlier delivery stays in the event log.
+    // B1-14: a turn already recorded as ended is never bound, checked in the claim itself, so
+    // a Send racing the turn end goes to the next turn instead of a turn nobody will read.
+    const claim = yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          if (guard !== undefined && !(yield* guard)) return "stale" as const;
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const [claimed] = yield* sql<{
+            readonly delivery_id: string;
+            readonly delivery_turn_epoch: number | null;
+          }>`
               UPDATE factory_steering_commands
               SET delivery_state = 'routed', routed_at = ${now},
                   delivery_seq = delivery_seq + 1,
@@ -369,81 +393,82 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 ))
               RETURNING delivery_id, delivery_turn_epoch
             `;
-            if (claimed === undefined) return null;
-            yield* appendEvent({
-              ...eventFor(row),
-              payload: {
-                type: "steer.routed",
-                commandId,
-                deliveryState: "routed",
-                attemptId: target.attemptId,
-                deliveryId: claimed.delivery_id,
-                nextTurn: claimed.delivery_turn_epoch === null,
-              },
-            });
-            return claimed;
-          }),
-        ),
-      );
-      if (claim === null) {
-        const now = yield* store(readCommand(commandId));
-        if (now?.delivery_state === "received" && !(yield* control.admitsNewWork)) {
-          return { _tag: "Frozen" } as const;
-        }
-        return yield* notRoutable;
+          if (claimed === undefined) return null;
+          yield* appendEvent({
+            ...eventFor(row),
+            payload: {
+              type: "steer.routed",
+              commandId,
+              deliveryState: "routed",
+              attemptId: target.attemptId,
+              deliveryId: claimed.delivery_id,
+              nextTurn: claimed.delivery_turn_epoch === null,
+            },
+          });
+          return claimed;
+        }),
+      ),
+    );
+    if (claim === "stale") return { _tag: "Stale" } as const;
+    if (claim === null) {
+      const now = yield* store(readCommand(commandId));
+      if (now?.delivery_state === "received" && !(yield* control.admitsNewWork)) {
+        return { _tag: "Frozen" } as const;
       }
-      const deliveryId = claim.delivery_id;
-      const turnEpoch = claim.delivery_turn_epoch;
-      const sameTurn = turnEpoch !== null;
-      if (!sameTurn && capabilities?.nextTurn !== true) {
-        const reason = cannotDeliverReason(row.kind, capabilities);
+      return yield* notRoutable;
+    }
+    const deliveryId = claim.delivery_id;
+    const turnEpoch = claim.delivery_turn_epoch;
+    const sameTurn = turnEpoch !== null;
+    if (!sameTurn && capabilities?.nextTurn !== true) {
+      const reason = cannotDeliverReason(row.kind, capabilities);
+      return (yield* block(row, "routed", deliveryId, reason))
+        ? blocked(reason)
+        : yield* settled(commandId, deliveryId);
+    }
+
+    const ack = yield* adapter
+      .deliver({
+        ...target,
+        turnEpoch,
+        commandId,
+        deliveryId,
+        content: decodeSendJson(row.payload_json).content,
+      })
+      .pipe(
+        Effect.catchTags({
+          SteeringDeliveryError: () => Effect.succeed({ _tag: "Error" } as const),
+        }),
+      );
+
+    switch (ack._tag) {
+      case "Acknowledged":
+        yield* recordDelivered(commandId, deliveryId, ack.level);
+        return yield* settled(commandId, deliveryId);
+      case "Error":
+      case "Refused": {
+        const reason = ack._tag === "Error" ? "adapter_error" : "adapter_refused";
         return (yield* block(row, "routed", deliveryId, reason))
           ? blocked(reason)
           : yield* settled(commandId, deliveryId);
       }
+      case "Pending":
+        break;
+    }
 
-      const ack = yield* adapter
-        .deliver({
-          ...target,
-          turnEpoch,
-          commandId,
-          deliveryId,
-          content: decodeSendJson(row.payload_json).content,
-        })
-        .pipe(
-          Effect.catchTags({
-            SteeringDeliveryError: () => Effect.succeed({ _tag: "Error" } as const),
-          }),
-        );
-
-      switch (ack._tag) {
-        case "Acknowledged":
-          yield* recordDelivered(commandId, deliveryId, ack.level);
-          return yield* settled(commandId, deliveryId);
-        case "Error":
-        case "Refused": {
-          const reason = ack._tag === "Error" ? "adapter_error" : "adapter_refused";
-          return (yield* block(row, "routed", deliveryId, reason))
-            ? blocked(reason)
-            : yield* settled(commandId, deliveryId);
-        }
-        case "Pending":
-          break;
-      }
-
-      const wait =
-        sameTurn && capabilities?.waitsForTools === true
-          ? yield* coordinator.openToolWait(target.attemptId)
-          : null;
-      if (wait !== null) {
-        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const deadlineAtMs = wait.deadlineAtMs ?? nowMs + options.toolWaitBoundMs;
-        // Only a frozen deadline can already be past: the steer is Blocked at once.
-        const breached = deadlineAtMs <= nowMs;
-        const waiting = yield* store(
-          sql.withTransaction(
-            Effect.gen(function* () {
-              const changed = yield* sql`
+    const wait =
+      sameTurn && capabilities?.waitsForTools === true
+        ? yield* coordinator.openToolWait(target.attemptId)
+        : null;
+    if (wait !== null) {
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const deadlineAtMs = wait.deadlineAtMs ?? nowMs + options.toolWaitBoundMs;
+      // Only a frozen deadline can already be past: the steer is Blocked at once.
+      const breached = deadlineAtMs <= nowMs;
+      const waiting = yield* store(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const changed = yield* sql`
                 UPDATE factory_steering_commands
                 SET delivery_state = ${breached ? "blocked" : "waiting_on_tool"},
                     blocked_reason = ${breached ? "tool_wait_deadline" : null},
@@ -453,46 +478,55 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                   AND delivery_id = ${deliveryId}
                 RETURNING command_id
               `;
-              if (changed.length === 0) return "moved" as const;
-              if (breached) {
-                yield* blockEvent(
-                  { ...row, wait_class: wait.waitClass, wait_started_ms: nowMs },
-                  "tool_wait_deadline",
-                  nowMs,
-                );
-                return "blocked" as const;
-              }
-              yield* appendEvent({
-                ...eventFor(row),
-                payload: {
-                  type: "steer.waiting_on_tool",
-                  commandId,
-                  deliveryState: "waiting_on_tool",
-                  attemptId: target.attemptId,
-                  deliveryId,
-                  waitId: wait.waitId,
-                  waitClass: wait.waitClass,
-                  label: wait.label,
-                  deadlineAtMs,
-                },
-              });
-              return "waiting" as const;
-            }),
-          ),
-        );
-        if (waiting === "blocked") return blocked("tool_wait_deadline");
-        if (waiting === "waiting") {
-          return { _tag: "WaitingOnTool", waitId: wait.waitId, deadlineAtMs } as const;
-        }
-        return yield* settled(commandId, deliveryId);
-      }
-      const now = yield* store(readCommand(commandId));
-      if (now?.delivery_state === "routed" && now.delivery_id === deliveryId) {
-        return { _tag: "Offered", nextTurn: !sameTurn } as const;
+            if (changed.length === 0) return "moved" as const;
+            if (breached) {
+              yield* blockEvent(
+                { ...row, wait_class: wait.waitClass, wait_started_ms: nowMs },
+                "tool_wait_deadline",
+                nowMs,
+              );
+              return "blocked" as const;
+            }
+            yield* appendEvent({
+              ...eventFor(row),
+              payload: {
+                type: "steer.waiting_on_tool",
+                commandId,
+                deliveryState: "waiting_on_tool",
+                attemptId: target.attemptId,
+                deliveryId,
+                waitId: wait.waitId,
+                waitClass: wait.waitClass,
+                label: wait.label,
+                deadlineAtMs,
+              },
+            });
+            return "waiting" as const;
+          }),
+        ),
+      );
+      if (waiting === "blocked") return blocked("tool_wait_deadline");
+      if (waiting === "waiting") {
+        return { _tag: "WaitingOnTool", waitId: wait.waitId, deadlineAtMs } as const;
       }
       return yield* settled(commandId, deliveryId);
-    },
-  );
+    }
+    const now = yield* store(readCommand(commandId));
+    if (now?.delivery_state === "routed" && now.delivery_id === deliveryId) {
+      return { _tag: "Offered", nextTurn: !sameTurn } as const;
+    }
+    return yield* settled(commandId, deliveryId);
+  });
+
+  // Unguarded, routing never reports Stale.
+  const route: SteeringRouting["Service"]["route"] = (commandId) =>
+    routeOnce(commandId, false).pipe(
+      Effect.map((outcome) =>
+        outcome._tag === "Stale"
+          ? ({ _tag: "NotRoutable", deliveryState: "received" } as const)
+          : outcome,
+      ),
+    );
 
   const acknowledge: SteeringRouting["Service"]["acknowledge"] = Effect.fn(
     "SteeringRouting.acknowledge",
@@ -761,8 +795,41 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     return released;
   });
 
+  const routeToCurrent: SteeringRouting["Service"]["routeToCurrent"] = Effect.fn(
+    "SteeringRouting.routeToCurrent",
+  )(function* (commandId) {
+    // The step can change attempt again between the re-resolve and the claim: resolve again.
+    for (let tries = 0; tries < CURRENT_ATTEMPT_TRIES; tries += 1) {
+      // Not held for routing now (say, still awaiting confirmation): a later re-resolve routes it.
+      if (!(yield* retargetHeld(commandId))) {
+        const now = yield* store(readCommand(commandId));
+        return { _tag: "NotRoutable", deliveryState: now?.delivery_state ?? null } as const;
+      }
+      const outcome = yield* routeOnce(commandId, true);
+      if (outcome._tag !== "Stale") return outcome;
+    }
+    // The step changed attempt before every claim (Fable, 2026-12-06): hand it to no attempt,
+    // show Blocked on the step so the author can re-send.
+    const row = yield* store(readCommand(commandId));
+    if (
+      row !== undefined &&
+      (yield* block(
+        { ...row, target_attempt_id: null },
+        "received",
+        null,
+        "target_kept_changing",
+        // In every control mode: it starts no work, and a frozen Send has no lift path yet.
+        false,
+      ))
+    ) {
+      return blocked("target_kept_changing");
+    }
+    return { _tag: "NotRoutable", deliveryState: row?.delivery_state ?? null } as const;
+  });
+
   return SteeringRouting.of({
     route,
+    routeToCurrent,
     acknowledge,
     expireToolWaits,
     turnEnded,

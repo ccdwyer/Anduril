@@ -1,0 +1,157 @@
+import * as Schema from "effect/Schema";
+import { CommandId, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryStepId,
+} from "./factory.ts";
+import {
+  FactoryControlMode,
+  SteeringAuthorId,
+  SteeringBlockedReason,
+  SteeringDeliveryLevel,
+  SteeringNotAppliedCause,
+  SteeringReceipt,
+  SteeringSend,
+  SteeringSendKind,
+  SteeringTarget,
+} from "./factorySteering.ts";
+
+/** The PM composer's calls (B1-12). The server takes every actor from the authenticated session. */
+export const FACTORY_STEERING_WS_METHODS = {
+  getComposerState: "factory.steering.getComposerState",
+  send: "factory.steering.send",
+  confirm: "factory.steering.confirm",
+  withdraw: "factory.steering.withdraw",
+  clarify: "factory.steering.clarify",
+  stop: "factory.steering.stop",
+} as const;
+
+/** A Send as the client writes it: the server stamps the author. */
+export const SteeringSendRequest = Schema.Struct({
+  commandId: CommandId,
+  requestId: FactoryRequestId,
+  target: SteeringTarget,
+  expectedIntentRevision: FactoryIntentRevision,
+  kind: SteeringSendKind,
+  content: Schema.String,
+});
+export type SteeringSendRequest = typeof SteeringSendRequest.Type;
+
+export const SteeringComposerUnavailable = Schema.Literals([
+  "harness_cannot_take_corrections",
+  "not_running",
+]);
+export type SteeringComposerUnavailable = typeof SteeringComposerUnavailable.Type;
+
+/** One thread of the request the PM may name: the root always, a child while it runs. */
+export const SteeringComposerTargetView = Schema.Struct({
+  stepId: FactoryStepId,
+  /** Null only for a root with no active run. */
+  attemptId: Schema.NullOr(FactoryAttemptId),
+  parentStepId: Schema.NullOr(FactoryStepId),
+  label: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  role: Schema.Literals(["root", "child"]),
+  /** The provider driver, such as "claudeAgent" or "codex"; null when not running. */
+  harness: Schema.NullOr(Schema.String),
+  /** From routing; the composer offers Steer and Queue from these, never per harness. */
+  capabilities: Schema.Struct({ sameTurn: Schema.Boolean, nextTurn: Schema.Boolean }),
+  unavailable: Schema.NullOr(SteeringComposerUnavailable),
+});
+export type SteeringComposerTargetView = typeof SteeringComposerTargetView.Type;
+
+/** The server's fold of a command's steer events, so a reload shows the same state. */
+export const SteeringReceiptStatus = Schema.Struct({
+  blockedReason: Schema.NullOr(SteeringBlockedReason),
+  toolWait: Schema.NullOr(
+    Schema.Struct({ label: Schema.String, waitClass: Schema.String, deadlineAtMs: NonNegativeInt }),
+  ),
+  deliveryLevel: Schema.NullOr(SteeringDeliveryLevel),
+  continued: Schema.Boolean,
+  notApplied: Schema.NullOr(SteeringNotAppliedCause),
+  verified: Schema.NullOr(Schema.Struct({ passed: Schema.Boolean })),
+  escalation: Schema.NullOr(Schema.Literals(["author", "owner"])),
+});
+export type SteeringReceiptStatus = typeof SteeringReceiptStatus.Type;
+
+export const SteeringComposerReceipt = Schema.Struct({
+  ...SteeringReceipt.fields,
+  status: SteeringReceiptStatus,
+  /** The Send as received. Its target may name a step that has since ended. */
+  send: SteeringSend,
+});
+export type SteeringComposerReceipt = typeof SteeringComposerReceipt.Type;
+
+export const SteeringComposerStateInput = Schema.Struct({ requestId: FactoryRequestId });
+
+export const SteeringComposerState = Schema.Struct({
+  /** The request has an active factory run: the factory composer replaces the stock one. */
+  active: Schema.Boolean,
+  /** The author the server stamps on this caller's Sends; null when it may not send. */
+  author: Schema.NullOr(SteeringAuthorId),
+  intentRevision: FactoryIntentRevision,
+  controlMode: FactoryControlMode,
+  targets: Schema.Array(SteeringComposerTargetView),
+  receipts: Schema.Array(SteeringComposerReceipt),
+});
+export type SteeringComposerState = typeof SteeringComposerState.Type;
+
+export class FactorySteeringStateError extends Schema.TaggedError<FactorySteeringStateError>()(
+  "FactorySteeringStateError",
+  { message: Schema.String },
+) {}
+
+export class FactorySteeringSendRefused extends Schema.TaggedError<FactorySteeringSendRefused>()(
+  "FactorySteeringSendRefused",
+  {
+    commandId: CommandId,
+    reason: Schema.Literals(["command_id_reused", "future_revision", "not_permitted", "store"]),
+  },
+) {}
+
+export const SteeringConfirmInput = Schema.Struct({
+  commandId: CommandId,
+  /** The revision the actor was shown; a confirmation covers only that change. */
+  seenIntentRevision: FactoryIntentRevision,
+});
+export const SteeringWithdrawInput = Schema.Struct({ commandId: CommandId });
+export const SteeringClarifyInput = Schema.Struct({
+  commandId: CommandId,
+  classification: Schema.Literals(["immaterial", "material"]),
+});
+export const SteeringResolveResult = Schema.Struct({ alreadyDone: Schema.Boolean });
+
+export class FactorySteeringResolutionRefused extends Schema.TaggedError<FactorySteeringResolutionRefused>()(
+  "FactorySteeringResolutionRefused",
+  {
+    commandId: CommandId,
+    reason: Schema.Literals([
+      "not_found",
+      "not_permitted",
+      "wrong_state",
+      "revision_moved",
+      "store",
+    ]),
+  },
+) {}
+
+export const SteeringStopInput = Schema.Struct({
+  commandId: CommandId,
+  requestId: FactoryRequestId,
+  stepId: FactoryStepId,
+});
+export const SteeringStopResult = Schema.Struct({
+  state: Schema.Literals(["delivered", "failed"]),
+  /** This command id was already delivered: the resend changed nothing. */
+  duplicate: Schema.Boolean,
+});
+
+export class FactorySteeringStopRefused extends Schema.TaggedError<FactorySteeringStopRefused>()(
+  "FactorySteeringStopRefused",
+  {
+    commandId: CommandId,
+    reason: Schema.Literals(["not_permitted", "step_not_active", "command_id_reused", "store"]),
+  },
+) {}

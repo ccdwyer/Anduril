@@ -317,6 +317,22 @@ const migration0012 = Effect.gen(function* () {
   `;
 });
 
+const migration0013 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable's identity ruling, condition 4: who made each committed transition, as principal and
+  // session. One row per transition, so a second confirmation keeps its own.
+  yield* sql`
+    CREATE TABLE factory_steering_actors (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      command_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      principal TEXT NOT NULL,
+      session_subject TEXT NOT NULL,
+      recorded_at TEXT NOT NULL
+    )
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -330,9 +346,10 @@ const loader = Migrator.fromRecord({
   "10_SteeringContinuation": migration0010,
   "11_SteeringDrainControl": migration0011,
   "12_SteeringFreezeHolds": migration0012,
+  "13_SteeringActors": migration0013,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 12;
+const LATEST_STEERING_MIGRATION_ID = 13;
 
 const run = Migrator.make({});
 

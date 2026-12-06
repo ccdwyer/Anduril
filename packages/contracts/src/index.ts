@@ -81,3 +81,4 @@ export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 export * from "./factory.ts";
 export * from "./factorySteering.ts";
+export * from "./factorySteeringRpc.ts";

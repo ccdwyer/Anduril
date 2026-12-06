@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
+import * as SteeringIdentity from "./SteeringIdentity.ts";
 import { SteeringCoordinatorPort } from "./SteeringCoordinatorPort.ts";
 
 const requestId = FactoryRequestId.make("thread-pm");
@@ -30,6 +31,7 @@ const attempt2 = FactoryAttemptId.make("attempt-2");
 
 // The memory database runs every migrator, steering's included.
 const layer = SteeringCoordinatorAdapter.layer.pipe(
+  Layer.provideMerge(SteeringIdentity.layer),
   Layer.provideMerge(FactoryCoordinator.layer),
   Layer.provideMerge(Sqlite.layerMemory),
 );

@@ -8,10 +8,17 @@ import { forkParked } from "../../serverActivation.ts";
 import { FactoryAdmission, FactoryAdmissionError } from "../FactoryAdmission.ts";
 import { FactoryTurnHookError, FactoryTurnHooks } from "../FactoryTurnHooks.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
+import * as SteeringClassification from "./SteeringClassification.ts";
+import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
 import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
+import * as SteeringReceipts from "./SteeringReceipts.ts";
+import * as SteeringResolution from "./SteeringResolution.ts";
 import * as SteeringRouting from "./SteeringRouting.ts";
+import * as SteeringRpc from "./SteeringRpc.ts";
 import * as SteeringSignals from "./SteeringSignals.ts";
+import * as SteeringStops from "./SteeringStops.ts";
 import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
+import * as SteeringUpstreamTurnControl from "./SteeringUpstreamTurnControl.ts";
 
 /** Routing on the real coordinator and harnesses. One reference, so every user shares it. */
 const layerRouting = SteeringRouting.layerWith({
@@ -87,3 +94,19 @@ export const layerWorkers = Layer.effectDiscard(
     );
   }),
 ).pipe(Layer.provide(Layer.merge(layerRouting, SteeringSignals.layerReceipts)));
+
+/** B1-12: the composer's calls, on the same routing as delivery. */
+export const layerRpc = SteeringRpc.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      SteeringReceipts.layer,
+      SteeringStops.layer,
+      SteeringResolution.layerWith(SteeringResolution.DEFAULT_ESCALATION_DEADLINES),
+    ).pipe(
+      Layer.provideMerge(SteeringClassification.layer),
+      Layer.provideMerge(SteeringClassifierModel.layerUnconfigured),
+      Layer.provideMerge(SteeringUpstreamTurnControl.layer),
+      Layer.provideMerge(layerRouting),
+    ),
+  ),
+);

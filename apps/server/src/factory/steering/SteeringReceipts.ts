@@ -18,6 +18,7 @@ import type * as SqlError from "effect/sql/SqlError";
 
 import { decideReceiptRouting } from "./conflictRules.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
+import { recordTransition } from "./SteeringAttribution.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 
 export class SteeringCommandIdReused extends Schema.TaggedError<SteeringCommandIdReused>()(
@@ -223,6 +224,7 @@ const make = Effect.gen(function* () {
                 ${columns.currentIntentRevision}, ${columns.undeliverableReason}
               )
             `;
+            yield* recordTransition(sql, send.commandId, "send", send.author);
             // An undeliverable Send reaches no agent, so there is nothing to hold; the author
             // picks a new target with a new command.
             if (routing._tag !== "Undeliverable") {

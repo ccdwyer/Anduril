@@ -6,7 +6,8 @@ import type {
   SteeringSendKind,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 export class SteeringClassifierModelError extends Schema.TaggedError<SteeringClassifierModelError>()(
@@ -39,3 +40,17 @@ export class SteeringClassifierModel extends Context.Service<
     }) => Effect.Effect<SteeringClassifierVerdict, SteeringClassifierModelError>;
   }
 >()("t3/factory/steering/SteeringClassifierModel") {}
+
+/**
+ * No classifier model is configured yet. Every verdict errors, so each hold stays held as
+ * ambiguous until its author or the project owner clarifies it (Fable Q2).
+ */
+export const layerUnconfigured = Layer.succeed(
+  SteeringClassifierModel,
+  SteeringClassifierModel.of({
+    version: { model: "unconfigured", promptTemplate: "none" },
+    classify: Effect.fn("SteeringClassifierModel.classify")(() =>
+      Effect.fail(new SteeringClassifierModelError({})),
+    ),
+  }),
+);
