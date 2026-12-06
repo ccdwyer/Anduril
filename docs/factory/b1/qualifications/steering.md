@@ -276,5 +276,6 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with
   `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. Re-routing it automatically
   belongs in the sweep slice with the escalation sweep and resume after lift. Until then the author re-sends.
-- Q1: Confirm cannot yet show the author what changed in between, because the composer contract carries no
-  change description (Fable, 2026-12-06 07:36 UTC, composer S5). It is a scoring prerequisite.
+- Q1: the composer state now carries each held Send's `confirmation`: the changes since the revision it was
+  written against, oldest first, with their author and time. Showing it before Confirm is the composer's part
+  (Fable, 2026-12-06 07:36 UTC, composer S5). It is a scoring prerequisite.
