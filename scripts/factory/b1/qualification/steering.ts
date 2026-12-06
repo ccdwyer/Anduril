@@ -39,6 +39,10 @@ FROM factory_steering_effects
 WHERE request_id = ? AND state IN ('claimed', 'ambiguous')
 ORDER BY claimed_at`;
 
+export const R8_TARGET_MS = 2_000;
+/** D8 (Fable): a session starts only at ≤ 250 ms uncertainty; an offset shift over 250 ms voids it. */
+export const MAX_OFFSET_UNCERTAINTY_MS = 250;
+export const MAX_OFFSET_SHIFT_MS = 250;
 export const R10_TARGET_MS = 30_000;
 export const R9_TARGET_MS = 5_000;
 export const N6_TARGET_MS = 10_000;
@@ -126,6 +130,14 @@ export function snapshotWaits(openWaits: unknown): ReadonlyArray<SnapshotWait> {
     .toSorted((a, b) => a.openedAt - b.openedAt || a.id.localeCompare(b.id));
 }
 
+/** The client-to-server offset: server time ≈ client time + offsetMs, ± uncertaintyMs. */
+export interface Calibration {
+  readonly offsetMs: number;
+  readonly uncertaintyMs: number;
+  /** Client clock of the chosen round. */
+  readonly at: number;
+}
+
 /** One scripted Send as logged (Steering's spec, item 2). Never the steer's text. */
 export interface SendRecord {
   readonly commandId: string;
@@ -135,6 +147,8 @@ export interface SendRecord {
   /** Host wall clock, the server's own machine: when the snapshot was read and the Send made. */
   readonly checkAtMs: number;
   readonly sentAtMs: number;
+  /** R8: the client's send time on its monotonic clock (epoch ms). */
+  readonly sentAtClientMs?: number;
   readonly snapshot: SendSnapshot;
   readonly decision: SendDecision;
   /** The receipt's delivery state as the Send call answered it, or the refusal. */
@@ -158,6 +172,11 @@ export interface SteerTrialRecord {
   /** Claude runs: `claude --version` on the pilot's PATH (Fable 20:42 UTC); null when unread. */
   readonly claudeCodeVersion?: string | null;
   readonly status: string;
+  /** R8: the session offset at start and end; null when it could not be measured. */
+  readonly calibration?: {
+    readonly start: Calibration | null;
+    readonly end: Calibration | null;
+  };
   /** The drain ended before every Send's endpoints were seen (Sol B14 S4). */
   readonly drainCutShort?: boolean;
   /** Set when collection failed after Sends were made; the Sends are still recorded. */
@@ -358,6 +377,11 @@ export interface SteerSummary {
     readonly delivered: Metric;
     readonly blocked: Metric & { readonly reasons: Readonly<Record<string, number>> };
   };
+  /**
+   * R8: client send, mapped with the session offset, to the committed receipt, plus the offset's
+   * uncertainty. Sessions refused at preflight or voided by an offset shift are counted, not scored.
+   */
+  readonly r8: Metric & { readonly refusedTrials: number; readonly voidedTrials: number };
   /** Every receipt, to hand-off or needs_confirmation. */
   readonly r9: Metric;
   /** Every receipt that made a hold, to classified. */
@@ -434,6 +458,7 @@ export function summarizeSteering(
         ),
       },
     },
+    r8: r8Metric(own),
     r9: metric(
       received.map((sample) => ({
         commandId: sample.commandId,
@@ -471,6 +496,39 @@ export function summarizeSteering(
   };
 }
 
+/** R8 per register § 5 and D8; a trial without a usable calibration adds no samples. */
+function r8Metric(records: ReadonlyArray<SteerTrialRecord>) {
+  let refusedTrials = 0;
+  let voidedTrials = 0;
+  const rows: Array<Row> = [];
+  for (const record of records) {
+    const start = record.calibration?.start ?? null;
+    const end = record.calibration?.end ?? null;
+    if (start === null || start.uncertaintyMs > MAX_OFFSET_UNCERTAINTY_MS) {
+      refusedTrials += 1;
+      continue;
+    }
+    if (end === null || Math.abs(end.offsetMs - start.offsetMs) > MAX_OFFSET_SHIFT_MS) {
+      voidedTrials += 1;
+      continue;
+    }
+    for (const sample of steerSamples(record)) {
+      const send = record.sends.find((each) => each.commandId === sample.commandId)!;
+      if (send.sentAtClientMs === undefined) continue;
+      rows.push({
+        commandId: sample.commandId,
+        ms:
+          sample.receivedAt === null
+            ? null
+            : sample.receivedAt - (send.sentAtClientMs + start.offsetMs) + start.uncertaintyMs,
+        missing: "no committed receipt",
+        trace: sample.trace,
+      });
+    }
+  }
+  return { ...metric(rows, R8_TARGET_MS), refusedTrials, voidedTrials };
+}
+
 const ms = (value: Latency | null) =>
   value === null ? "—" : value === "unreached" ? "never" : `${(value / 1000).toFixed(2)} s`;
 const counts = (record: Readonly<Record<string, number>>) =>
@@ -485,7 +543,7 @@ const duration = (window: CompactionWindow) =>
   window.completedAt === null ? "unfinished" : ms(window.completedAt - window.startedAt);
 
 export function renderSteeringReport(summaries: ReadonlyArray<SteerSummary>): string {
-  const lines = ["## R10, R9 and N6 scripted Sends (unscored driver output)", ""];
+  const lines = ["## R8, R9, R10 and N6 scripted Sends (unscored driver output)", ""];
   for (const summary of summaries) {
     const { r10, r9, n6, compactions } = summary;
     const first = compactions.firstWithSteerPending;
@@ -508,6 +566,8 @@ export function renderSteeringReport(summaries: ReadonlyArray<SteerSummary>): st
       `- R10 unscored at Send, outside the ${SAMPLES_NEEDED}: ${summary.unscoredSends} Sends (causes: ${counts(summary.unscoredCauses)}).`,
       `- Outbound-effect anomalies (expected 0): ${summary.effectAnomalies.length === 0 ? "none" : summary.effectAnomalies.join("; ")}.`,
       ...missLines("R10", r10),
+      `- R8: ${summary.r8.n} samples; p95 ${ms(summary.r8.p95Ms)}, max ${ms(summary.r8.maxMs)}, target ${ms(R8_TARGET_MS)}, offset uncertainty added. Trials refused at preflight: ${summary.r8.refusedTrials}; voided by an offset shift: ${summary.r8.voidedTrials}.`,
+      ...missLines("R8", summary.r8),
       `- R9: ${r9.n} samples; p95 ${ms(r9.p95Ms)}, max ${ms(r9.maxMs)}, target ${ms(R9_TARGET_MS)}.`,
       ...missLines("R9", r9),
       `- N6: ${n6.n} samples; p95 ${ms(n6.p95Ms)}, max ${ms(n6.maxMs)}, target ${ms(N6_TARGET_MS)}.`,

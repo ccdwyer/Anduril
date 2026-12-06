@@ -1,9 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off globalDate:off globalFetch:off - A host-side trial driver; plain Node keeps it small.
 /**
- * B1-20: runs R4/R5 fixtures as unscored live trials, one guarded pilot home and server per trial,
- * and writes TrialRecords whose command keys are per-trial ordinals. Usage: `run <out> <harness>
- * <model> <ids|R4|R5|all> [--concurrency N] [--base-port P] [--display]`, `hashes`, `report <out>`;
- * R10 scripted Sends: `steer <out> <harness> <model> [--trials N] [--base-port P]`, `steer-report <out>`.
+ * B1-20 live trials, unscored, one guarded pilot home per trial. Commands: `run` (R4/R5), `steer`
+ * (R8/R9/R10/N6 Sends), `race` (§ 3.6 classes), `hashes`, and `report`, `steer-report` and
+ * `race-report <out>`. Run without arguments for each command's usage.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -25,10 +24,28 @@ import {
   qualificationFixtures,
   WORKLOAD_FILES,
 } from "./fixtures.ts";
+import {
+  CHECK_FILE,
+  checkWorkload,
+  correctionText,
+  DUPLICATE_GAP_MS,
+  MID_TOOL_SEND_AFTER_MS,
+  RACE_CLASSES,
+  RACE_REQUEST,
+  RACE_TRIALS_PER_CLASS,
+  RACE_WORKLOAD_FILES,
+  type RaceAnswer,
+  type RaceClass,
+  type RaceTrialRecord,
+  RECONNECT_AWAY_MS,
+  renderRaceReport,
+} from "./races.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 import {
+  type Calibration,
   type CompactionWindow,
   decideSend,
+  MAX_OFFSET_UNCERTAINTY_MS,
   R10_TARGET_MS,
   renderSteeringReport,
   SEND_OFFSETS_MS,
@@ -568,7 +585,23 @@ async function stopPilot(id: string, home: string, server: NodeChildProcess.Chil
   if (!(await guarded('pilot_clean "$0"', home))) {
     throw new Error(`${id}: pilot_clean refused ${home}; check it before removing it`);
   }
+  removeClaudeTranscripts(home);
 }
+
+/**
+ * The synthetic transcript folder Claude Code keeps for the trial's workload, named after its path
+ * with `/` and `.` as `-`. Only that one folder, only a real directory, only for a pilot home.
+ */
+export function removeClaudeTranscripts(home: string, projects = claudeProjectsDir()) {
+  const name = NodePath.join(home, "workload").replace(/[/.]/g, "-");
+  if (!/^-private-tmp-t3-pilot-[A-Za-z0-9]+-workload$/.test(name)) return;
+  const folder = NodePath.join(projects, name);
+  const stat = NodeFS.lstatSync(folder, { throwIfNoEntry: false });
+  if (stat?.isDirectory() === true) NodeFS.rmSync(folder, { recursive: true });
+}
+
+const claudeProjectsDir = () =>
+  NodePath.join(process.env["HOME"] ?? "/nonexistent", ".claude", "projects");
 
 /** The steer workload's hash, recorded with each steer trial. */
 export const steerWorkloadHash = () =>
@@ -621,21 +654,45 @@ async function steeringClient(origin: string, token: string) {
     }
   });
   let next = 0;
+  const call = (tag: string, payload: unknown) =>
+    new Promise<{ _tag: string; value?: unknown; cause?: unknown }>((resolve, reject) => {
+      next += 1;
+      const id = String(next);
+      const timer = setTimeout(() => reject(new Error(`${tag} timed out`)), 30_000);
+      pending.set(id, (exit) => {
+        clearTimeout(timer);
+        resolve(exit);
+      });
+      socket.send(JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }));
+    });
   return {
-    call: (tag: string, payload: unknown) =>
-      new Promise<{ _tag: string; value?: unknown; cause?: unknown }>((resolve, reject) => {
-        next += 1;
-        const id = String(next);
-        const timer = setTimeout(() => reject(new Error(`${tag} timed out`)), 30_000);
-        pending.set(id, (exit) => {
-          clearTimeout(timer);
-          resolve(exit);
-        });
-        socket.send(JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }));
-      }),
+    call,
+    /**
+     * R8 offset (register § 5, as for R3 display): NTP-style `server.probe` rounds on this socket,
+     * keeping the round with the least uncertainty (half its round trip).
+     */
+    calibrate: async (rounds = 8): Promise<Calibration> => {
+      let best: Calibration | null = null;
+      for (let round = 0; round < rounds; round += 1) {
+        const sentAt = clientNow();
+        const exit = await call("server.probe", {});
+        const receivedAt = clientNow();
+        const serverTime = (exit.value as { serverTime?: unknown } | undefined)?.serverTime;
+        if (exit._tag !== "Success" || typeof serverTime !== "string") continue;
+        const uncertaintyMs = (receivedAt - sentAt) / 2;
+        const offsetMs = Date.parse(serverTime) - (sentAt + receivedAt) / 2;
+        if (best === null || uncertaintyMs < best.uncertaintyMs)
+          best = { offsetMs, uncertaintyMs, at: receivedAt };
+      }
+      if (best === null) throw new Error("no calibration round finished");
+      return best;
+    },
     close: () => socket.close(),
   };
 }
+
+/** The driver's clock for R8: epoch ms from the monotonic performance clock. */
+const clientNow = () => performance.timeOrigin + performance.now();
 
 /**
  * The Send's target and its snapshot, read in one read transaction (Steering's spec, item 1;
@@ -709,6 +766,10 @@ async function runSteerTrial(
   let requestId: string | null = null;
   let status = "unknown";
   let drainCutShort = false;
+  let calibration: { start: Calibration | null; end: Calibration | null } = {
+    start: null,
+    end: null,
+  };
   let written = false;
   // Sol B14 R3 S2: the last event read that worked, kept for a partial record.
   let lastEvents: ReadonlyArray<FactoryEvent> = [];
@@ -768,6 +829,7 @@ async function runSteerTrial(
     model,
     ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
     status,
+    calibration,
     drainCutShort,
     ...(incomplete === undefined ? {} : { incomplete }),
     sends: sent.map((send) => ({
@@ -824,10 +886,23 @@ async function runSteerTrial(
       }
       if (requestId === null) await sleep(250);
     }
+    // R8: the session offset before the first Send; a failed calibration refuses the session.
+    const start = await client.calibrate().catch(() => null);
+    calibration = { start, end: null };
+    const refusal =
+      start === null
+        ? "no calibration"
+        : start.uncertaintyMs > MAX_OFFSET_UNCERTAINTY_MS
+          ? `offset uncertainty ${Math.round(start.uncertaintyMs)} ms`
+          : null;
     // Sol B14 S3: each Send goes out at its offset; replies are collected on their own.
     const replies: Array<Promise<unknown>> = [];
     for (const [index, offset] of SEND_OFFSETS_MS.entries()) {
       const slot = index + 1;
+      if (refusal !== null) {
+        skipped.push({ slot, reason: `refused at preflight (${refusal})` });
+        continue;
+      }
       if (requestId === null) {
         skipped.push({ slot, reason: "no attempt registered" });
         continue;
@@ -846,6 +921,7 @@ async function runSteerTrial(
       const decision = decideSend(read.snapshot, read.attemptId);
       const commandId = `${trialId}-${slot}`;
       const sentAtMs = Date.now();
+      const sentAtClientMs = clientNow();
       const reply = client.call("factory.steering.send", {
         commandId,
         requestId,
@@ -862,6 +938,7 @@ async function runSteerTrial(
         attemptId: read.attemptId,
         checkAtMs,
         sentAtMs,
+        sentAtClientMs,
         snapshot: read.snapshot,
         decision,
       });
@@ -888,6 +965,8 @@ async function runSteerTrial(
       );
     }
     await Promise.all(replies);
+    // R8: measured again at session end; a shift over 250 ms voids the session (D8).
+    calibration = { ...calibration, end: await client.calibrate().catch(() => null) };
     const started = await thread;
     status = (() => {
       try {
@@ -935,6 +1014,284 @@ async function runSteerTrial(
       attempt(readEvents);
       write(record({ events: lastEvents, compactions: attempt(readCompactions) }, why));
     }
+    throw cause;
+  } finally {
+    client?.close();
+    await stopPilot(trialId, home, server);
+  }
+}
+
+/** The race workload's hash, recorded with each race trial. */
+export const raceWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      canonical({
+        files: RACE_WORKLOAD_FILES,
+        request: RACE_REQUEST,
+        correction: correctionText("<token>"),
+        timing: { MID_TOOL_SEND_AFTER_MS, DUPLICATE_GAP_MS, RECONNECT_AWAY_MS },
+        baseWorkload: NodeFS.readFileSync(
+          NodePath.join(REPO, "docs/factory/b1/pilot/make-workload.sh"),
+          "utf8",
+        ),
+      }),
+    )
+    .digest("hex");
+
+/** The first request registered in the home, or null once the thread has finished. */
+async function waitForRequest(home: string, finished: () => boolean) {
+  for (let tries = 0; tries < 240 && !finished(); tries += 1) {
+    try {
+      const db = openDb(home);
+      const row = db
+        .prepare("SELECT request_id AS requestId FROM factory_attempts ORDER BY updated_at LIMIT 1")
+        .get() as { requestId: string } | undefined;
+      db.close();
+      if (row !== undefined) return row.requestId;
+    } catch {
+      // Not created yet.
+    }
+    await sleep(250);
+  }
+  return null;
+}
+
+/**
+ * B1-20 race matrix (§ 3.6): one trial of one class. One correction, whose workload check is run
+ * after the attempt (Fable Q4 condition 4). The correction's text and the token are never logged
+ * beyond the check's own synthetic token.
+ */
+async function runRaceTrial(
+  raceClass: RaceClass,
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+): Promise<void> {
+  const trialId = `race-${raceClass.replace("_", "-")}-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const checkToken = `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`;
+  const { home, server } = startPilot(trialId, port);
+  const origin = `http://127.0.0.1:${port}`;
+  let token = "";
+  let client: Awaited<ReturnType<typeof steeringClient>> | undefined;
+  let requestId: string | null = null;
+  let commandId: string | null = null;
+  let notSent: string | undefined;
+  let tool: RaceTrialRecord["tool"] = null;
+  let onReturn: RaceTrialRecord["onReturn"] = null;
+  let status = "unknown";
+  let written = false;
+  const sentAtMs: Array<number> = [];
+  const answers: Array<RaceAnswer> = [];
+  const toAnswer = (exit: { _tag: string; value?: unknown; cause?: unknown }): RaceAnswer => {
+    const receipt = exit.value as { deliveryState?: unknown; receiptOrder?: unknown } | undefined;
+    return exit._tag === "Success"
+      ? {
+          deliveryState: String(receipt?.deliveryState),
+          ...(typeof receipt?.receiptOrder === "number"
+            ? { receiptOrder: receipt.receiptOrder }
+            : {}),
+          answeredAtMs: Date.now(),
+        }
+      : { refused: refusalOf(exit.cause), answeredAtMs: Date.now() };
+  };
+  const answerOf = (reply: ReturnType<NonNullable<typeof client>["call"]>) =>
+    reply.then(toAnswer, (cause: unknown) => ({
+      refused: redactToken(String(cause), token),
+      answeredAtMs: null,
+    }));
+  const write = (incomplete?: string) => {
+    let events: Array<FactoryEvent> = [];
+    let commandRows = 0;
+    try {
+      const db = openDb(home);
+      try {
+        events = (
+          db
+            .prepare(
+              "SELECT event_json FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.kind') = 'steer' ORDER BY seq",
+            )
+            .all(requestId ?? "") as Array<{ event_json: string }>
+        ).map((row) => JSON.parse(row.event_json) as FactoryEvent);
+        commandRows = (
+          db
+            .prepare("SELECT COUNT(*) AS n FROM factory_steering_commands WHERE command_id = ?")
+            .get(commandId ?? "") as { n: number }
+        ).n;
+      } finally {
+        db.close();
+      }
+    } catch {
+      // A partial record keeps what was sent.
+    }
+    const checkPath = NodePath.join(home, "workload", CHECK_FILE);
+    let text: string | null = null;
+    try {
+      const stat = NodeFS.lstatSync(checkPath, { throwIfNoEntry: false });
+      text = stat?.isFile() === true ? NodeFS.readFileSync(checkPath, "utf8") : null;
+    } catch {
+      text = null;
+    }
+    const record: RaceTrialRecord = {
+      trialId,
+      raceClass,
+      workloadHash: raceWorkloadHash(),
+      harness,
+      model,
+      ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
+      status,
+      commandId,
+      ...(notSent === undefined ? {} : { notSent }),
+      sentAtMs,
+      tool,
+      answers,
+      onReturn,
+      commandRows,
+      events,
+      check: commandId === null ? null : checkWorkload(text, checkToken),
+      ...(incomplete === undefined ? {} : { incomplete }),
+    };
+    NodeFS.mkdirSync(NodePath.join(outDir, "race", harness), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(outDir, "race", harness, `${trialId}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    written = true;
+  };
+  try {
+    const workload = NodePath.join(home, "workload");
+    writeFiles(workload, RACE_WORKLOAD_FILES);
+    commitWorkload(workload, "Race trial workload");
+    await addProject(trialId, home, port);
+    token = pilot(
+      'pilot_t3 "$0" auth session issue --token-only --label "B1 race test client"',
+      home,
+    ).trim();
+    client = await steeringClient(origin, token);
+    const thread = pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, trialId, harness, model],
+      RACE_REQUEST,
+    );
+    let finished = false;
+    void thread.then(() => (finished = true));
+    requestId = await waitForRequest(home, () => finished);
+
+    // Every class sends into a running tool: the fixture's first `node` wait on the target attempt.
+    const holdWait = (read: ReturnType<typeof readSendSnapshot>, waitId?: string) =>
+      read?.snapshot.waits.find(
+        (each) =>
+          each.attemptId === read.attemptId &&
+          each.waitClass === "tool" &&
+          each.label === "node" &&
+          (waitId === undefined || each.id === waitId),
+      );
+    for (
+      let tries = 0;
+      tries < 480 && tool === null && requestId !== null && !finished;
+      tries += 1
+    ) {
+      const wait = holdWait(readSendSnapshot(home, requestId));
+      if (wait !== undefined) tool = { waitId: wait.id, openedAt: wait.openedAt };
+      else await sleep(250);
+    }
+    if (tool === null || requestId === null) {
+      notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
+    } else {
+      if (raceClass === "mid_tool") {
+        await sleep(Math.max(0, tool.openedAt + MID_TOOL_SEND_AFTER_MS - Date.now()));
+      }
+      // Sol B15 S3: the same tool is still running on the target attempt at Send.
+      const read = readSendSnapshot(home, requestId);
+      if (read === null) {
+        notSent = "no active attempt";
+      } else if (holdWait(read, tool.waitId) === undefined) {
+        notSent = "tool closed before Send";
+      } else {
+        commandId = trialId;
+        const payload = {
+          commandId,
+          requestId,
+          target: { stepId: read.stepId, seenAttemptId: read.attemptId },
+          expectedIntentRevision: read.revision,
+          kind: "steer",
+          content: correctionText(checkToken),
+        };
+        sentAtMs.push(Date.now());
+        const first = answerOf(client.call("factory.steering.send", payload));
+        if (raceClass === "duplicate") {
+          await sleep(DUPLICATE_GAP_MS);
+          sentAtMs.push(Date.now());
+          const second = answerOf(client.call("factory.steering.send", payload));
+          answers.push(await first, await second);
+        } else if (raceClass === "reconnect") {
+          const rows = () => {
+            const db = openDb(home);
+            try {
+              return db
+                .prepare(
+                  "SELECT delivery_state AS state FROM factory_steering_commands WHERE command_id = ?",
+                )
+                .all(commandId) as Array<{ state: string }>;
+            } finally {
+              db.close();
+            }
+          };
+          // Sol B15 S2: dropped once the Send has committed, before its answer is read. A socket
+          // closed straight after sending loses the uncommitted Send (seen live, 5 of 5).
+          // Sol B15 S7: the receipt usually reaches the socket first; recorded, never read.
+          let closed = false;
+          let answeredBeforeDrop = false;
+          void first.then((answer) => {
+            answeredBeforeDrop = !closed && answer.refused === undefined;
+          });
+          const committedBy = Date.now() + 5_000;
+          while (rows().length === 0 && Date.now() < committedBy) await sleep(25);
+          client.close();
+          closed = true;
+          answers.push({ refused: "first result discarded on disconnect", answeredAtMs: null });
+          await sleep(RECONNECT_AWAY_MS);
+          // Sol B15 S2: the dropped Send itself committed, so the return cannot create it.
+          const rowsBeforeReturn = rows().length;
+          client = await steeringClient(origin, token);
+          const back = await answerOf(client.call("factory.steering.send", payload));
+          onReturn = {
+            answer: back,
+            storedState: rows()[0]?.state ?? null,
+            rowsBeforeReturn,
+            answeredBeforeDrop,
+          };
+        } else {
+          answers.push(await first);
+        }
+      }
+    }
+    const started = await thread;
+    status = (() => {
+      try {
+        return String((JSON.parse(started.stdout) as { status?: unknown }).status ?? "unknown");
+      } catch {
+        return `exit ${started.code}`;
+      }
+    })();
+    // The correction's end (delivered or blocked) lands within its R10 target or never.
+    const deadline = Math.max(Date.now() + 5_000, (sentAtMs[0] ?? 0) + 35_000);
+    while (commandId !== null && Date.now() < deadline) {
+      const db = openDb(home);
+      const ended = db
+        .prepare(
+          "SELECT 1 FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.payload.commandId') = ? AND json_extract(event_json, '$.payload.type') IN ('steer.delivered', 'steer.blocked')",
+        )
+        .get(requestId ?? "", commandId);
+      db.close();
+      if (ended !== undefined) break;
+      await sleep(1_000);
+    }
+    write();
+    console.log(`${trialId}: ${status}, ${commandId === null ? `not sent (${notSent})` : "sent"}`);
+  } catch (cause) {
+    if (!written) write(redactToken(String(cause), token));
     throw cause;
   } finally {
     client?.close();
@@ -1060,6 +1417,49 @@ async function main(argv: ReadonlyArray<string>) {
     console.log(renderSteeringReport(summaries));
     return;
   }
+  if (command === "race-report") {
+    const outDir = rest[0]!;
+    const records = ["claudeAgent", "codex"].flatMap((harness) => {
+      const dir = NodePath.join(outDir, "race", harness);
+      if (!NodeFS.existsSync(dir)) return [];
+      return NodeFS.readdirSync(dir)
+        .filter((name) => name.endsWith(".json"))
+        .map(
+          (name) =>
+            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as RaceTrialRecord,
+        );
+    });
+    for (const record of records) {
+      if (record.workloadHash !== raceWorkloadHash()) {
+        throw new Error(`${record.trialId}: ran a different race workload than this one`);
+      }
+    }
+    console.log(renderRaceReport(records));
+    return;
+  }
+  if (command === "race") {
+    const [outDir, harness, model, given] = rest;
+    const selector = given === undefined || given.startsWith("--") ? "all" : given;
+    if (outDir === undefined || model === undefined) {
+      throw new Error(
+        "usage: driver.ts race <out-dir> <claudeAgent|codex> <model> [mid_tool|duplicate|reconnect|all] [--trials N]",
+      );
+    }
+    if (harness !== "claudeAgent" && harness !== "codex")
+      throw new Error(`unknown harness ${harness}`);
+    const classes = RACE_CLASSES.filter((each) => selector === "all" || selector === each);
+    if (classes.length === 0) throw new Error(`unknown race class ${selector}`);
+    const option = (name: string, fallback: number) => {
+      const index = rest.indexOf(name);
+      return index === -1 ? fallback : Number(rest[index + 1]);
+    };
+    for (const raceClass of classes) {
+      for (let trial = 0; trial < option("--trials", RACE_TRIALS_PER_CLASS); trial += 1) {
+        await runRaceTrial(raceClass, harness, model, option("--base-port", 47_500), outDir);
+      }
+    }
+    return;
+  }
   if (command === "steer") {
     const [outDir, harness, model] = rest;
     if (outDir === undefined || model === undefined) {
@@ -1078,7 +1478,7 @@ async function main(argv: ReadonlyArray<string>) {
     return;
   }
   if (command !== "run")
-    throw new Error("usage: driver.ts run|steer|hashes|report|steer-report ...");
+    throw new Error("usage: driver.ts run|steer|race|hashes|report|steer-report|race-report ...");
   const [outDir, harness, model, selector] = rest;
   if (outDir === undefined || model === undefined || selector === undefined) {
     throw new Error("usage: driver.ts run <out-dir> <claudeAgent|codex> <model> <fixtures>");
