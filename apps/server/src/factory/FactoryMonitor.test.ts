@@ -15,6 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import { ingestStoredEvent } from "./FactoryIngestor.ts";
 import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
@@ -94,9 +95,11 @@ const labels = (requestId: string) =>
     return events.map((event): readonly [string, boolean] => [event.label, event.late]);
   });
 
-const layer = Layer.merge(FactoryCoordinator.layer, FactoryTurnHooks.layerNoop).pipe(
-  Layer.provideMerge(Sqlite.layerMemory),
-);
+const layer = Layer.mergeAll(
+  FactoryCoordinator.layer,
+  FactoryTurnHooks.layerNoop,
+  FactoryAdmission.layerAdmitAll,
+).pipe(Layer.provideMerge(Sqlite.layerMemory));
 
 it.layer(layer)("FactoryMonitor", (it) => {
   it.effect("checks in on a live runner without moving the last useful action", () =>

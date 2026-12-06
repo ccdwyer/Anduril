@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
 import { type FactoryMapOp, mapUpstreamEvent } from "./FactoryEventMapping.ts";
@@ -55,12 +56,44 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
   const turnHooks = yield* FactoryTurnHooks.FactoryTurnHooks;
+  const admission = yield* FactoryAdmission.FactoryAdmission;
   let index = 0;
   // Status transitions are judged once per upstream event; one transition may map to several events.
   const itemDecisions = new Map<string, boolean>();
   const nextEventId = () => `ingest:${stored.sequence}:${index++}` as FactoryEventId;
 
+  /**
+   * B1-18 drain: a thread that would start a request nobody has yet asks admission once; a refusal
+   * is kept, so none of the thread's later events reach the factory.
+   */
+  const admitsRequest = Effect.fn("FactoryIngestor.admitsRequest")(function* (
+    threadId: string,
+    requestId: string,
+  ) {
+    // An attempt admitted through the fallback leaves only its attempt row, so that counts too.
+    const existing = yield* sql`
+      SELECT 1 FROM factory_requests WHERE request_id = ${requestId}
+      UNION ALL SELECT 1 FROM factory_threads WHERE request_id = ${requestId}
+      UNION ALL SELECT 1 FROM factory_attempts WHERE request_id = ${requestId}
+      LIMIT 1
+    `;
+    if (existing.length > 0 || (yield* admission.admitsNewRequest)) return true;
+    yield* sql`
+      INSERT INTO factory_stock_threads (thread_id, refused_at)
+      VALUES (${threadId}, ${yield* coordinator.now})
+      ON CONFLICT (thread_id) DO NOTHING
+    `;
+    return false;
+  });
+
+  const isStock = (threadId: string) =>
+    sql`SELECT 1 FROM factory_stock_threads WHERE thread_id = ${threadId}`.pipe(
+      Effect.map((rows) => rows.length > 0),
+    );
+
+  /** Where a thread's events go; null for a stock thread. */
   const placement = Effect.fn("FactoryIngestor.placement")(function* (threadId: string) {
+    if (yield* isStock(threadId)) return null;
     const rows = yield* sql<{
       readonly request_id: string;
       readonly step_id: string;
@@ -72,7 +105,8 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
       FROM factory_threads WHERE thread_id = ${threadId}
     `;
     const row = rows[0];
-    // A thread first seen through a later event is its own request.
+    // A thread first seen through a later event is its own request, if one may start.
+    if (row === undefined && !(yield* admitsRequest(threadId, threadId))) return null;
     return row === undefined
       ? ({
           requestId: threadId as FactoryRequestId,
@@ -197,11 +231,22 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
   const apply = Effect.fn("FactoryIngestor.apply")(function* (op: FactoryMapOp) {
     switch (op.op) {
       case "place_thread": {
-        // A subagent joins whatever request its root belongs to, including a workflow run.
-        const requestId =
-          op.workflowRunId === null
-            ? (yield* placement(op.requestThreadId)).requestId
-            : `workflow:${op.workflowRunId}`;
+        if (yield* isStock(op.threadId)) return;
+        // A subagent joins whatever request its root belongs to, including a workflow run; a
+        // stock root keeps its subagents stock.
+        const root = op.workflowRunId === null ? yield* placement(op.requestThreadId) : undefined;
+        if (root === null) {
+          if (op.requestThreadId !== op.threadId) {
+            yield* sql`
+              INSERT INTO factory_stock_threads (thread_id, refused_at)
+              VALUES (${op.threadId}, ${yield* coordinator.now})
+              ON CONFLICT (thread_id) DO NOTHING
+            `;
+          }
+          return;
+        }
+        const requestId = root?.requestId ?? `workflow:${op.workflowRunId}`;
+        if (root === undefined && !(yield* admitsRequest(op.threadId, requestId))) return;
         yield* sql`
           INSERT INTO factory_threads (thread_id, request_id, step_id, parent_step_id, label)
           VALUES (
@@ -213,13 +258,15 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         return;
       }
       case "attempt": {
-        const place = yield* placement(op.threadId);
         const attemptId = op.attemptId as FactoryAttemptId;
+        // Neither needs a placement, so neither may ask admission (an unknown attempt ends as a no-op).
         if (op.phase === "ended") {
           yield* coordinator.endAttempt(attemptId);
           return;
         }
         if (op.phase === "queued") return;
+        const place = yield* placement(op.threadId);
+        if (place === null) return;
         const known = (yield* activeTarget(place))?.attemptId === attemptId;
         if (known) return;
         yield* coordinator.registerAttempt({
@@ -235,6 +282,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
       }
       case "session_attached": {
         const place = yield* placement(op.threadId);
+        if (place === null) return;
         const emitterId = sessionEmitter(op.sessionId, op.threadId);
         yield* sql`
           INSERT INTO factory_threads (
@@ -252,6 +300,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
       }
       case "turn": {
         const place = yield* placement(op.threadId);
+        if (place === null) return;
         const attemptId = op.attemptId as FactoryAttemptId;
         const target = yield* activeTarget(place);
         if (target === undefined || target.attemptId !== attemptId) return;
@@ -300,6 +349,8 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         return;
       }
       case "event": {
+        const place = yield* placement(op.threadId);
+        if (place === null) return;
         if (op.itemKey !== null) {
           const { itemId, status } = op.itemKey;
           let changed = itemDecisions.get(itemId);
@@ -318,7 +369,6 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           }
           if (!changed) return;
         }
-        const place = yield* placement(op.threadId);
         const event = {
           kind: op.kind,
           label: op.label,

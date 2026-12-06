@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import { ingestStoredEvent, readIngestCursor } from "./FactoryIngestor.ts";
 import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
@@ -72,9 +73,11 @@ const labels = (requestId: string) =>
     return events.map((event) => [event.label, event.late]) as unknown[];
   });
 
-const layer = Layer.merge(FactoryCoordinator.layer, FactoryTurnHooks.layerNoop).pipe(
-  Layer.provideMerge(Sqlite.layerMemory),
-);
+const layer = Layer.mergeAll(
+  FactoryCoordinator.layer,
+  FactoryTurnHooks.layerNoop,
+  FactoryAdmission.layerAdmitAll,
+).pipe(Layer.provideMerge(Sqlite.layerMemory));
 
 type TurnEnded = Parameters<FactoryTurnHooks.FactoryTurnHooksShape["turnEnded"]>[0];
 
@@ -391,6 +394,111 @@ it.layer(layer)("FactoryIngestor", (it) => {
         ],
       );
       assert.strictEqual((yield* labels("hook")).length, beforeLabels.length + 1);
+    }),
+  );
+
+  it.effect("keeps a thread stock when draining refuses its new request, even after a lift", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const mode = { admits: true };
+      const ingestUnder = (event: OrchestrationV2StoredEvent) =>
+        ingest(event).pipe(
+          Effect.provideService(FactoryAdmission.FactoryAdmission, {
+            admitsNewRequest: Effect.sync(() => mode.admits),
+          }),
+        );
+      const subagentOf = (id: string, root: string) =>
+        thread(id, { parentThreadId: root, rootThreadId: root, relationshipToParent: "subagent" });
+      // An existing request, placed while open.
+      for (const event of [
+        thread("kept"),
+        attempt("kept", "kept-a1"),
+        session("kept", "kept-s1"),
+      ]) {
+        yield* ingestUnder(event);
+      }
+      mode.admits = false;
+      for (const event of [
+        // A new root, its subagent, and a thread first seen through a later event: all stock.
+        thread("drained"),
+        attempt("drained", "drained-a1"),
+        subagentOf("drained-sub", "drained"),
+        attempt("drained-sub", "drained-sub-a1"),
+        attempt("unseen", "unseen-a1"),
+        // The existing request keeps working, and its new subagent joins it.
+        subagentOf("kept-sub", "kept"),
+        attempt("kept-sub", "kept-sub-a1"),
+        turn("kept", "kept-p1", "kept-a1", "running"),
+      ]) {
+        yield* ingestUnder(event);
+      }
+      mode.admits = true;
+      yield* ingestUnder(session("drained", "drained-s1"));
+
+      const stock = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM factory_stock_threads ORDER BY thread_id
+      `;
+      assert.deepStrictEqual(
+        stock.map((row) => row.thread_id),
+        ["drained", "drained-sub", "unseen"],
+      );
+      const placed = yield* sql<{ readonly thread_id: string; readonly request_id: string }>`
+        SELECT thread_id, request_id FROM factory_threads
+        WHERE thread_id IN ('drained', 'drained-sub', 'unseen', 'kept', 'kept-sub')
+        ORDER BY thread_id
+      `;
+      assert.deepStrictEqual(
+        placed.map((row) => [row.thread_id, row.request_id]),
+        [
+          ["kept", "kept"],
+          ["kept-sub", "kept"],
+        ],
+      );
+      for (const requestId of ["drained", "unseen"]) {
+        assert.deepStrictEqual(yield* labels(requestId), []);
+      }
+      assert.deepStrictEqual((yield* labels("kept")).at(-1), ["Turn started", false]);
+    }),
+  );
+
+  it.effect("keeps a request started through the fallback when draining begins after it", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const mode = { admits: true };
+      const ingestUnder = (event: OrchestrationV2StoredEvent) =>
+        ingest(event).pipe(
+          Effect.provideService(FactoryAdmission.FactoryAdmission, {
+            admitsNewRequest: Effect.sync(() => mode.admits),
+          }),
+        );
+      // Queued attempts do no factory work, so they never ask admission.
+      mode.admits = false;
+      yield* ingestUnder(attempt("early", "early-a0", "queued"));
+      mode.admits = true;
+      yield* ingestUnder(attempt("early", "early-a1"));
+      mode.admits = false;
+      yield* ingestUnder(session("early", "early-s1"));
+      const stock = yield* sql`SELECT 1 FROM factory_stock_threads WHERE thread_id = 'early'`;
+      assert.strictEqual(stock.length, 0);
+      assert.deepStrictEqual(yield* labels("early"), [["Runner connected", false]]);
+    }),
+  );
+
+  it.effect("rolls the step back when admission cannot be read", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const before = yield* readIngestCursor();
+      const failed = yield* Effect.exit(
+        ingest(thread("unreadable")).pipe(
+          Effect.provideService(FactoryAdmission.FactoryAdmission, {
+            admitsNewRequest: Effect.fail(new FactoryAdmission.FactoryAdmissionError({})),
+          }),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(failed));
+      assert.strictEqual(yield* readIngestCursor(), before);
+      const stock = yield* sql`SELECT 1 FROM factory_stock_threads WHERE thread_id = 'unreadable'`;
+      assert.strictEqual(stock.length, 0);
     }),
   );
 

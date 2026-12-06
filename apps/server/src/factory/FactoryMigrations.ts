@@ -116,13 +116,25 @@ const Migration0004 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_attempts ADD COLUMN intent_revision INTEGER`;
 });
 
+const Migration0005 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-18: threads refused a new request while draining; they stay outside the factory.
+  yield* sql`
+    CREATE TABLE factory_stock_threads (
+      thread_id TEXT PRIMARY KEY NOT NULL,
+      refused_at INTEGER NOT NULL
+    ) WITHOUT ROWID
+  `;
+});
+
 const migrations = {
   "1_FactoryCoordinator": Migration0001,
   "2_FactoryIngestor": Migration0002,
   "3_FactoryMonitor": Migration0003,
   "4_FactoryAttemptRevision": Migration0004,
+  "5_FactoryStockThreads": Migration0005,
 };
-const LATEST_FACTORY_MIGRATION_ID = 4;
+const LATEST_FACTORY_MIGRATION_ID = 5;
 
 const run = Migrator.make({});
 
