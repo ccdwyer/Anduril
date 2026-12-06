@@ -174,12 +174,24 @@ const COMMAND_PREFIXES: Readonly<Record<string, ReadonlyArray<string>>> = {
   ),
 };
 
+// Codex runs each command as `/bin/zsh -lc '<command>'`; the label names the command inside.
+const SHELL_PREFIX = /^\s*(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+(["'])/;
+function unwrapShell(input: string): string {
+  const prefix = SHELL_PREFIX.exec(input);
+  if (prefix === null) return input;
+  const body = input.slice(prefix[0].length);
+  const close = body.indexOf(prefix[1]!);
+  // Only a quoted operand with nothing after its closing quote is unwrapped.
+  if (close === -1 || body.slice(close + 1).trim() !== "") return input;
+  return body.slice(0, close);
+}
+
 /**
  * A command reduced to a known program and the longest allowlisted prefix of its leading words,
  * stopping at the first flag. Arguments, paths and values never reach a label.
  */
 export function sanitizeCommand(input: string): string {
-  const firstLine = input.split("\n", 1)[0] ?? "";
+  const firstLine = unwrapShell(input).split("\n", 1)[0] ?? "";
   const [program = "", ...rest] = firstLine.trim().split(/\s+/);
   const name = program.replace(/^.*\//, "");
   const prefixes = Object.hasOwn(COMMAND_PREFIXES, name) ? COMMAND_PREFIXES[name] : undefined;

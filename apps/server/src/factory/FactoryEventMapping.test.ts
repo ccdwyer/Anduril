@@ -23,6 +23,15 @@ describe("FactoryEventMapping labels (B1-2)", () => {
     assert.strictEqual(sanitizeCommand("curl --oauth2-bearer checkout"), "curl");
     assert.strictEqual(sanitizeCommand("git -C checkout status"), "git");
     assert.strictEqual(sanitizeCommand("xcodebuild -scheme App test"), "xcodebuild");
+    // Codex wraps every command in a login shell (B1-19 pilot): the label names the inner one.
+    assert.strictEqual(sanitizeCommand("/bin/zsh -lc 'npm run build'"), "npm run build");
+    assert.strictEqual(sanitizeCommand('/bin/bash -c "git status --short"'), "git status");
+    assert.strictEqual(sanitizeCommand("/bin/zsh -lc \"pwd && rg --files -g 'x'\""), "command");
+    assert.strictEqual(sanitizeCommand("/bin/zsh -lc 'cat <<EOF\nsecret\nEOF'"), "cat");
+    // Text after the closing quote is the shell's $0 and arguments, never the command.
+    assert.strictEqual(sanitizeCommand("sh -c ''/tmp/git status"), "command");
+    assert.strictEqual(sanitizeCommand("sh -c 'npm test' git status"), "command");
+    assert.strictEqual(sanitizeCommand("sh -c 'npm test"), "command");
   });
 
   it("classifies commands into the frozen wait classes", () => {
