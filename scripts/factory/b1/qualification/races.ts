@@ -1,9 +1,17 @@
 /**
  * B1-20 race matrix (§ 3.6), the classes the server runs today: mid-tool, duplicate, reconnect.
- * Each correction carries a workload check run after the attempt (Fable Q4 condition 4, 20:45 UTC);
- * Applied is not recorded live yet, so no trial is scored.
+ * A trial counts only when the correction was Applied and its workload check, run after the
+ * attempt, holds (Fable Q4 condition 4, 20:45 UTC). Local driver output; no trial is scored.
  */
 import type { FactoryEvent } from "@t3tools/contracts";
+
+import {
+  type ApplicationRow,
+  appliedReportLines,
+  appliedRows,
+  type BlindPeriod,
+  verdictText,
+} from "./applied.ts";
 
 export type RaceClass = "mid_tool" | "duplicate" | "reconnect";
 export const RACE_CLASSES: ReadonlyArray<RaceClass> = ["mid_tool", "duplicate", "reconnect"];
@@ -84,6 +92,13 @@ export interface RaceTrialRecord {
   readonly commandRows: number;
   readonly events: ReadonlyArray<FactoryEvent>;
   readonly check: RaceCheckResult | null;
+  /** Host clock when the trial began, for prune overlap. */
+  readonly startedAtMs: number;
+  /** The step the command targeted. */
+  readonly commandStepId: string | null;
+  /** Steering's Applied verdicts for the command, one per hand-off. */
+  readonly applications: ReadonlyArray<ApplicationRow>;
+  readonly blindPeriods: ReadonlyArray<BlindPeriod>;
   readonly incomplete?: string;
 }
 
@@ -102,8 +117,6 @@ export interface RaceOutcome {
   }>;
   /** Q4 condition 4: true only when the workload holds the token once. */
   readonly checkPassed: boolean;
-  /** Parts of the must-hold the driver cannot see yet. */
-  readonly notEvaluable: ReadonlyArray<string>;
   readonly passed: boolean;
 }
 
@@ -115,11 +128,13 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
   const holds: Array<{ part: string; ok: boolean; why?: string }> = [];
   const part = (name: string, ok: boolean, why: string) =>
     holds.push(ok ? { part: name, ok } : { part: name, ok, why });
-  const notEvaluable = ["Applied (steering does not record it live yet)"];
   if (record.commandId === null || record.sentAtMs.length === 0) {
     part("sent", false, record.notSent ?? "no Send");
   } else {
     part("one receipt", count("steer.received") === 1, `${count("steer.received")} receipts`);
+    // Q4 condition 4: Applied ("not determined" is not), with the check below.
+    const applied = appliedRows(record.applications, record.commandId);
+    part("Applied", applied.length > 0, verdictText(record.applications, record.commandId));
     if (record.raceClass === "mid_tool") {
       const tool = record.tool;
       const at = tool == null ? null : record.sentAtMs[0]! - tool.openedAt;
@@ -136,7 +151,11 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
             typeof (event.payload as { deadlineAtMs?: unknown }).deadlineAtMs === "number",
         );
       part("delivered or a visible bounded wait", visible, "neither delivered nor waiting");
-      notEvaluable.push("same step (needs Applied)");
+      part(
+        "applied in the same step",
+        applied.length > 0 && applied.every((row) => row.stepId === record.commandStepId),
+        `applied in ${applied.map((row) => row.stepId ?? "an unknown step").join(", ") || "no step"}`,
+      );
     }
     if (record.raceClass === "duplicate") {
       const [first, second] = record.answers;
@@ -152,6 +171,7 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
         count("steer.delivered") <= 1,
         `${count("steer.delivered")} deliveries`,
       );
+      part("applied once", applied.length <= 1, `${applied.length} applied`);
     }
     if (record.raceClass === "reconnect") {
       part("one command exists", record.commandRows === 1, `${record.commandRows} rows`);
@@ -179,7 +199,6 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
     harness: record.harness,
     holds,
     checkPassed,
-    notEvaluable,
     passed: holds.every((each) => each.ok) && checkPassed,
   };
 }
@@ -210,12 +229,13 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
               ? `${record.check.path} missing`
               : `token on ${record.check.count} line(s) of ${record.check.path}`;
         lines.push(
-          `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}; ${check}${drop}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+          `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}; ${record.commandId === null ? "no verdict" : verdictText(record.applications, record.commandId)}; ${check}${drop}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
         );
       }
     }
     lines.push(
-      `- Not evaluable yet, so no trial is scored: ${[...new Set(mine.flatMap((record) => raceOutcome(record).notEvaluable))].join("; ")}. End of turn, publication and the five drills are not run by this driver yet.`,
+      ...appliedReportLines(mine),
+      "- No trial is scored. End of turn and publication are not run by this driver yet.",
       "",
     );
   }

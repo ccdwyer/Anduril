@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import type { FactoryEvent } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
+import type { ApplicationRow } from "./applied.ts";
 import { removeClaudeTranscripts } from "./driver.ts";
 import { checkWorkload, raceOutcome, type RaceTrialRecord, renderRaceReport } from "./races.ts";
 import { type SendRecord, type SteerTrialRecord, summarizeSteering } from "./steering.ts";
@@ -13,6 +14,18 @@ import { type SendRecord, type SteerTrialRecord, summarizeSteering } from "./ste
 let seq = 0;
 const event = (receivedAt: number, payload: Record<string, unknown>): FactoryEvent =>
   ({ seq: ++seq, receivedAt, kind: "steer", payload }) as unknown as FactoryEvent;
+
+const verdict = (commandId: string, overrides: Partial<ApplicationRow> = {}): ApplicationRow => ({
+  commandId,
+  deliveryId: "d1",
+  stepId: "step:1",
+  state: "decided",
+  verdict: "applied",
+  cause: null,
+  blindSource: null,
+  readOnlySkipped: 0,
+  ...overrides,
+});
 
 const race = (overrides: Partial<RaceTrialRecord>): RaceTrialRecord => ({
   trialId: "race-test",
@@ -37,14 +50,81 @@ const race = (overrides: Partial<RaceTrialRecord>): RaceTrialRecord => ({
     event(30_000, { type: "steer.delivered", commandId: "race-test" }),
   ],
   check: checkWorkload("CHECK-1\n", "CHECK-1"),
+  startedAtMs: 9_000,
+  commandStepId: "step:1",
+  applications: [verdict("race-test")],
+  blindPeriods: [],
   ...overrides,
 });
 
 describe("race matrix outcomes (register § 3.6, Fable Q4 condition 4)", () => {
   it("holds a mid-tool trial sent inside the window with the workload check passing", () => {
-    const outcome = raceOutcome(race({}));
-    assert.isTrue(outcome.passed);
-    assert.include(outcome.notEvaluable.join(" "), "Applied");
+    assert.isTrue(raceOutcome(race({})).passed);
+  });
+
+  it("needs Applied, in the same step and once; not determined is not Applied", () => {
+    const undetermined = raceOutcome(
+      race({
+        applications: [
+          verdict("race-test", {
+            verdict: "not_applied",
+            cause: "not_determined",
+            blindSource: "prune",
+          }),
+        ],
+      }),
+    );
+    assert.deepInclude(undetermined.holds, {
+      part: "Applied",
+      ok: false,
+      why: "not applied (not_determined, prune)",
+    });
+    const elsewhere = raceOutcome(
+      race({ applications: [verdict("race-test", { stepId: "step:2" })] }),
+    );
+    assert.deepInclude(elsewhere.holds, {
+      part: "applied in the same step",
+      ok: false,
+      why: "applied in step:2",
+    });
+    const twice = raceOutcome(
+      race({
+        raceClass: "duplicate",
+        sentAtMs: [14_000, 14_300],
+        answers: [
+          { deliveryState: "routed", receiptOrder: 3, answeredAtMs: 14_010 },
+          { deliveryState: "routed", receiptOrder: 3, answeredAtMs: 14_310 },
+        ],
+        applications: [verdict("race-test"), verdict("race-test", { deliveryId: "d2" })],
+      }),
+    );
+    assert.deepInclude(twice.holds, { part: "applied once", ok: false, why: "2 applied" });
+  });
+
+  it("reports not determined by source and a prune overlapping a trial", () => {
+    const report = renderRaceReport([
+      race({
+        applications: [
+          verdict("race-test", {
+            verdict: "not_applied",
+            cause: "not_determined",
+            blindSource: "start",
+          }),
+        ],
+        blindPeriods: [
+          { scope: "global", source: "start", throughMs: 1_000 },
+          { scope: "global", source: "prune", throughMs: 9_500 },
+        ],
+      }),
+    ]);
+    assert.include(
+      report,
+      "Not determined (not Applied), by blind source: start 1, prune 0, deletion 0",
+    );
+    assert.include(report, "Prunes overlapping a trial: race-test (pruned through");
+    assert.include(report, "Applied proves acknowledgement only");
+    assert.include(report, "Not applied, by cause: not_determined 1.");
+    assert.include(report, "Read-only actions skipped, per trial: race-test 0.");
   });
 
   it("fails a trial whose workload check fails, even when delivery held", () => {
@@ -125,7 +205,7 @@ describe("race matrix outcomes (register § 3.6, Fable Q4 condition 4)", () => {
     );
     const report = renderRaceReport([back, { ...back, trialId: "race-2", check: null }]);
     assert.include(report, "- reconnect: 1 of 2 trials held what the driver can see");
-    assert.include(report, "race-2: **did not hold**; workload not checked");
+    assert.include(report, "race-2: **did not hold**; applied; workload not checked");
   });
 
   it("fails a trial that never sent", () => {

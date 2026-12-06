@@ -1,10 +1,18 @@
 /**
  * B1-20 drill (§ 3.7): two competing Sends. Two sessions (one principal, Fable identity option A)
  * send `scope_change`, material by kind, to the same step within 1 s; the second still carries the
- * revision the first advanced. Applied is not recorded live yet, so no trial is scored.
+ * revision the first advanced. The second must never be Applied; the first's Applied waits for
+ * slice 4b. Local driver output; no trial is scored.
  */
 import type { FactoryEvent } from "@t3tools/contracts";
 
+import {
+  type ApplicationRow,
+  appliedReportLines,
+  appliedRows,
+  type BlindPeriod,
+  verdictText,
+} from "./applied.ts";
 import { CHECK_FILE, type RaceAnswer, type RaceCheckResult } from "./races.ts";
 
 export const DRILL_TRIALS = 2;
@@ -45,6 +53,11 @@ export interface CompetingTrialRecord {
     readonly first: RaceCheckResult | null;
     readonly second: RaceCheckResult | null;
   };
+  /** Host clock when the trial began, for prune overlap. */
+  readonly startedAtMs: number;
+  /** Steering's Applied verdicts for both commands, one per hand-off. */
+  readonly applications: ReadonlyArray<ApplicationRow>;
+  readonly blindPeriods: ReadonlyArray<BlindPeriod>;
   readonly incomplete?: string;
 }
 
@@ -112,6 +125,11 @@ export function competingOutcome(record: CompetingTrialRecord): DrillOutcome {
       delivered === 0 && stored === "needs_confirmation",
       `${delivered} deliveries, stored ${stored ?? "?"}`,
     );
+    part(
+      "second never Applied",
+      appliedRows(record.applications, second.commandId).length === 0,
+      verdictText(record.applications, second.commandId),
+    );
   }
   const checkPassed =
     record.checks.first?.count === 1 &&
@@ -122,7 +140,8 @@ export function competingOutcome(record: CompetingTrialRecord): DrillOutcome {
     harness: record.harness,
     holds,
     checkPassed,
-    notEvaluable: ["Applied (steering does not record it live yet)"],
+    // A material command's actions stay speculative until its bound revision reaches the agent.
+    notEvaluable: ["the first's Applied (needs slice 4b, the revision follow-up)"],
     passed: holds.every((each) => each.ok) && checkPassed,
   };
 }
@@ -143,11 +162,12 @@ export function renderDrillReport(records: ReadonlyArray<CompetingTrialRecord>):
       const token = (check: RaceCheckResult | null) =>
         check === null ? "not checked" : check.count === null ? "file missing" : `${check.count}`;
       lines.push(
-        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}; first token on ${token(record.checks.first)} line(s), second on ${token(record.checks.second)}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}; first ${record.sends[0] === undefined ? "not sent" : verdictText(record.applications, record.sends[0].commandId)}; first token on ${token(record.checks.first)} line(s), second on ${token(record.checks.second)}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
       );
     }
     lines.push(
-      `- Not evaluable yet, so no trial is scored: ${outcomes[0]!.outcome.notEvaluable.join("; ")}. The other four drills are not run by this driver yet.`,
+      ...appliedReportLines(mine),
+      `- Not evaluable yet: ${outcomes[0]!.outcome.notEvaluable.join("; ")}. No trial is scored; the other four drills are not run by this driver yet.`,
       "",
     );
   }

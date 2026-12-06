@@ -7,11 +7,24 @@ import {
   mentionsOf,
   renderDrillReport,
 } from "./drills.ts";
+import type { ApplicationRow } from "./applied.ts";
 import { checkWorkload } from "./races.ts";
 
 let seq = 0;
 const event = (payload: Record<string, unknown>): FactoryEvent =>
   ({ seq: ++seq, receivedAt: seq, kind: "steer", payload }) as unknown as FactoryEvent;
+
+const verdict = (commandId: string, overrides: Partial<ApplicationRow> = {}): ApplicationRow => ({
+  commandId,
+  deliveryId: "d1",
+  stepId: "step:1",
+  state: "decided",
+  verdict: "applied",
+  cause: null,
+  blindSource: null,
+  readOnlySkipped: 0,
+  ...overrides,
+});
 
 const trial = (overrides: Partial<CompetingTrialRecord> = {}): CompetingTrialRecord => ({
   trialId: "drill-test",
@@ -46,6 +59,9 @@ const trial = (overrides: Partial<CompetingTrialRecord> = {}): CompetingTrialRec
     first: checkWorkload("CHECK-1\n", "CHECK-1"),
     second: mentionsOf("CHECK-1\n", "CHECK-2"),
   },
+  startedAtMs: 0,
+  applications: [verdict("c1", { verdict: "not_applied", cause: "ignored" })],
+  blindPeriods: [],
   ...overrides,
 });
 
@@ -53,7 +69,12 @@ describe("two competing Sends (register § 3.7)", () => {
   it("holds when the second, stale, reaches needs_confirmation and never runs", () => {
     const outcome = competingOutcome(trial());
     assert.isTrue(outcome.passed);
-    assert.include(outcome.notEvaluable.join(" "), "Applied");
+    assert.include(outcome.notEvaluable.join(" "), "slice 4b");
+  });
+
+  it("fails when the second is ever Applied", () => {
+    const applied = competingOutcome(trial({ applications: [verdict("c2")] }));
+    assert.deepInclude(applied.holds, { part: "second never Applied", ok: false, why: "applied" });
   });
 
   it("fails when the second is delivered or its token reaches the workload", () => {

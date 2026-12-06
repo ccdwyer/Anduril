@@ -40,6 +40,7 @@ import {
   RECONNECT_AWAY_MS,
   renderRaceReport,
 } from "./races.ts";
+import { type ApplicationRow, type BlindPeriod } from "./applied.ts";
 import {
   COMPETING_ADVANCE_WAIT_MS,
   COMPETING_WITHIN_MS,
@@ -1082,20 +1083,94 @@ function readCheckFile(home: string): string | null {
   }
 }
 
-/** Every steer event of the request, in `seq` order. */
+/**
+ * Every steer event of the request, in `seq` order. Verdict events are left out (Sol B17 S1): they
+ * carry the deciding action's id, and `applications` already holds each verdict.
+ */
 function readSteerEvents(home: string, requestId: string | null): Array<FactoryEvent> {
   const db = openDb(home);
   try {
     return (
       db
         .prepare(
-          "SELECT event_json FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.kind') = 'steer' ORDER BY seq",
+          "SELECT event_json FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.kind') = 'steer' AND json_extract(event_json, '$.payload.type') NOT IN ('steer.applied', 'steer.not_applied') ORDER BY seq",
         )
         .all(requestId ?? "") as Array<{ event_json: string }>
     ).map((row) => JSON.parse(row.event_json) as FactoryEvent);
   } finally {
     db.close();
   }
+}
+
+/** Steering's Applied verdicts for these commands (slice 4a), one row per hand-off. */
+function readApplications(home: string, commandIds: ReadonlyArray<string>): Array<ApplicationRow> {
+  const db = openDb(home);
+  try {
+    return commandIds.flatMap(
+      (commandId) =>
+        db
+          .prepare(
+            `SELECT a.command_id AS commandId, a.delivery_id AS deliveryId, t.step_id AS stepId,
+               a.state, a.verdict, a.cause, a.blind_source AS blindSource,
+               a.read_only_skipped AS readOnlySkipped
+             FROM factory_steering_applications a
+             LEFT JOIN factory_attempts t ON t.attempt_id = a.attempt_id
+             WHERE a.command_id = ? ORDER BY a.opened_at`,
+          )
+          .all(commandId) as unknown as Array<ApplicationRow>,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+/** The action scan's blind periods (Fable 21:21 UTC), by scope and source. */
+function readBlindPeriods(home: string): Array<BlindPeriod> {
+  const db = openDb(home);
+  try {
+    return db
+      .prepare(
+        "SELECT scope, source, through_ms AS throughMs FROM factory_steering_blind_periods ORDER BY through_ms",
+      )
+      .all() as unknown as Array<BlindPeriod>;
+  } finally {
+    db.close();
+  }
+}
+
+const VERDICT_WAIT_MS = 20_000;
+/** States a command leaves only by a person's action, never by a late hand-off. */
+const NEVER_DELIVERED = ["needs_confirmation", "undeliverable", "withdrawn"];
+
+/**
+ * Applied is decided at the turn's end, after the scan reads through it: waits until every
+ * delivered command has a verdict and none is open, or the deadline passes.
+ */
+async function waitForVerdicts(home: string, commandIds: ReadonlyArray<string>, waitMs: number) {
+  const deadline = Date.now() + waitMs;
+  const settled = () => {
+    const db = openDb(home);
+    try {
+      return commandIds.every((commandId) => {
+        const row = db
+          .prepare(
+            `SELECT c.delivery_state AS state,
+               (SELECT COUNT(*) FROM factory_steering_applications a
+                WHERE a.command_id = c.command_id AND a.state = 'decided') AS decided,
+               (SELECT COUNT(*) FROM factory_steering_applications a
+                WHERE a.command_id = c.command_id AND a.state != 'decided') AS open
+             FROM factory_steering_commands c WHERE c.command_id = ?`,
+          )
+          .get(commandId) as { state: string; decided: number; open: number } | undefined;
+        // Sol B17 S2: a blocked or waiting command can still be delivered by a late hand-off.
+        if (row === undefined || NEVER_DELIVERED.includes(row.state)) return true;
+        return row.decided > 0 && row.open === 0;
+      });
+    } finally {
+      db.close();
+    }
+  };
+  while (!settled() && Date.now() < deadline) await sleep(500);
 }
 
 /** The first request registered in the home, or null once the thread has finished. */
@@ -1128,6 +1203,7 @@ async function runRaceTrial(
   port: number,
   outDir: string,
 ): Promise<void> {
+  const startedAtMs = Date.now();
   const trialId = `race-${raceClass.replace("_", "-")}-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const checkToken = `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`;
   const { home, server } = startPilot(trialId, port);
@@ -1151,15 +1227,20 @@ async function runRaceTrial(
   const write = (incomplete?: string) => {
     let events: Array<FactoryEvent> = [];
     let commandRows = 0;
+    let commandStepId: string | null = null;
+    let applications: Array<ApplicationRow> = [];
+    let blindPeriods: Array<BlindPeriod> = [];
     try {
       events = readSteerEvents(home, requestId);
+      applications = commandId === null ? [] : readApplications(home, [commandId]);
+      blindPeriods = readBlindPeriods(home);
       const db = openDb(home);
       try {
-        commandRows = (
-          db
-            .prepare("SELECT COUNT(*) AS n FROM factory_steering_commands WHERE command_id = ?")
-            .get(commandId ?? "") as { n: number }
-        ).n;
+        const rows = db
+          .prepare("SELECT step_id AS stepId FROM factory_steering_commands WHERE command_id = ?")
+          .all(commandId ?? "") as Array<{ stepId: string }>;
+        commandRows = rows.length;
+        commandStepId = rows[0]?.stepId ?? null;
       } finally {
         db.close();
       }
@@ -1184,6 +1265,10 @@ async function runRaceTrial(
       commandRows,
       events,
       check: commandId === null ? null : checkWorkload(text, checkToken),
+      startedAtMs,
+      commandStepId,
+      applications,
+      blindPeriods,
       ...(incomplete === undefined ? {} : { incomplete }),
     };
     NodeFS.mkdirSync(NodePath.join(outDir, "race", harness), { recursive: true });
@@ -1315,6 +1400,7 @@ async function runRaceTrial(
       if (ended !== undefined) break;
       await sleep(1_000);
     }
+    if (commandId !== null) await waitForVerdicts(home, [commandId], VERDICT_WAIT_MS);
     write();
     console.log(`${trialId}: ${status}, ${commandId === null ? `not sent (${notSent})` : "sent"}`);
   } catch (cause) {
@@ -1337,6 +1423,7 @@ async function runCompetingTrial(
   port: number,
   outDir: string,
 ): Promise<void> {
+  const startedAtMs = Date.now();
   const trialId = `drill-competing-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const tokens = ["first", "second"].map(
     () => `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`,
@@ -1373,8 +1460,15 @@ async function runCompetingTrial(
   const write = (incomplete?: string) => {
     let events: Array<FactoryEvent> = [];
     const finalStates: Record<string, string | null> = {};
+    let applications: Array<ApplicationRow> = [];
+    let blindPeriods: Array<BlindPeriod> = [];
     try {
       events = readSteerEvents(home, requestId);
+      applications = readApplications(
+        home,
+        sends.map((send) => send.commandId),
+      );
+      blindPeriods = readBlindPeriods(home);
       const db = openDb(home);
       try {
         for (const send of sends) {
@@ -1412,6 +1506,9 @@ async function runCompetingTrial(
         first: sends.length > 0 ? checkWorkload(text, tokens[0]!) : null,
         second: sends.length > 1 ? mentionsOf(text, tokens[1]!) : null,
       },
+      startedAtMs,
+      applications,
+      blindPeriods,
       ...(incomplete === undefined ? {} : { incomplete }),
     };
     NodeFS.mkdirSync(NodePath.join(outDir, "drill", harness), { recursive: true });
@@ -1498,6 +1595,11 @@ async function runCompetingTrial(
         return `exit ${started.code}`;
       }
     })();
+    await waitForVerdicts(
+      home,
+      sends.map((send) => send.commandId),
+      VERDICT_WAIT_MS,
+    );
     write();
     console.log(
       `${trialId}: ${status}, ${notSent === undefined ? "sent" : `not sent (${notSent})`}`,
