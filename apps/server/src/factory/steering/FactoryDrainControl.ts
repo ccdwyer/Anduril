@@ -70,16 +70,19 @@ export class FactoryDrainControl extends Context.Service<
   }
 >()("t3/factory/steering/FactoryDrainControl") {}
 
+/** The control mode in force; `open` until one is set. */
+export const readControlMode = (sql: SqlClient.SqlClient) =>
+  sql<{ readonly mode: FactoryControlMode }>`
+    SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1
+  `.pipe(Effect.map(([row]) => row?.mode ?? "open"));
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
   const appendEvent = yield* makeAppendSteeringEvent;
   const storeError = (cause: unknown) => new FactoryDrainControlError({ cause });
 
-  const mode: FactoryDrainControl["Service"]["mode"] = sql<{ readonly mode: FactoryControlMode }>`
-    SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1
-  `.pipe(
-    Effect.map(([row]) => row?.mode ?? "open"),
+  const mode: FactoryDrainControl["Service"]["mode"] = readControlMode(sql).pipe(
     Effect.mapError(storeError),
     Effect.withSpan("FactoryDrainControl.mode"),
   );

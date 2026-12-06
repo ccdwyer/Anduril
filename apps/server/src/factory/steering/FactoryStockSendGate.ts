@@ -8,6 +8,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
+import { makeRequestOf } from "./requestMembership.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 
 /**
@@ -23,9 +24,6 @@ const STOCK_SENDS = new Set([
   "queued-message.promote-to-steer",
   "prepared-run.retry",
 ]);
-
-/** Upstream run states that mean the request is running, or about to: a queued run starts next. */
-const ACTIVE_RUN_STATES = ["queued", "preparing", "starting", "running", "waiting"];
 
 /** Shown to the client as is; it points the PM to the factory composer. */
 export const STOCK_SEND_REFUSED =
@@ -69,68 +67,15 @@ export const layer = Layer.effect(
     const identity = yield* SteeringIdentity.SteeringIdentity;
     const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
 
-    /**
-     * From upstream's projection, which commits with each command; never the factory's ingest.
-     * The request: the lineage root (or a workflow step's whole run) and every subagent under it.
-     * A fork or side chat keeps its source's root id but, as in factory placement, stands alone.
-     */
-    const runningRequestOf = Effect.fn("FactoryStockSendGate.runningRequestOf")(function* (
-      threadId: string,
-    ) {
-      const [row] = yield* sql<{ readonly request_id: string; readonly running: number }>`
-        WITH target AS (
-          SELECT CASE
-            WHEN json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
-              THEN json_extract(payload_json, '$.lineage.rootThreadId')
-            ELSE thread_id END AS root_thread_id
-          FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
-        ),
-        root AS (
-          SELECT t.thread_id,
-            CASE WHEN json_extract(t.payload_json, '$.lineage.workflowStep') = 1
-              THEN json_extract(t.payload_json, '$.workflowRun.runId') END AS workflow_run_id
-          FROM orchestration_v2_projection_threads t JOIN target
-            ON t.thread_id = target.root_thread_id
-        ),
-        request_roots AS (
-          SELECT thread_id FROM root
-          UNION
-          SELECT t.thread_id FROM orchestration_v2_projection_threads t JOIN root
-            ON root.workflow_run_id IS NOT NULL
-              AND json_extract(t.payload_json, '$.lineage.workflowStep') = 1
-              AND json_extract(t.payload_json, '$.workflowRun.runId') = root.workflow_run_id
-        ),
-        request_threads AS (
-          SELECT thread_id FROM request_roots
-          UNION
-          SELECT t.thread_id FROM orchestration_v2_projection_threads t
-          WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-            AND json_extract(t.payload_json, '$.lineage.rootThreadId') IN
-              (SELECT thread_id FROM request_roots)
-        )
-        SELECT
-          COALESCE('workflow:' || root.workflow_run_id, root.thread_id) AS request_id,
-          EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_runs r
-            WHERE r.thread_id IN (SELECT thread_id FROM request_threads)
-              AND r.status IN ${sql.in(ACTIVE_RUN_STATES)}
-          ) AS running
-        FROM root
-        -- A root the drain kept stock is no factory request.
-        WHERE NOT EXISTS (
-          SELECT 1 FROM factory_stock_threads s WHERE s.thread_id = root.thread_id
-        )
-      `;
-      return row !== undefined && row.running === 1 ? row.request_id : null;
-    });
+    const requestOf = yield* makeRequestOf;
 
     const requestFor = Effect.fn("FactoryStockSendGate.requestFor")(function* (
       command: ClientCommand,
     ) {
       const threadId = threadIdOf(command);
       if (!enabled || threadId === null) return null;
-      const requestId = yield* runningRequestOf(threadId);
-      return requestId === null ? null : { threadId, requestId };
+      const request = yield* requestOf(threadId);
+      return request?.running === true ? { threadId, requestId: request.requestId } : null;
     });
 
     const answers = yield* Semaphore.make(1);

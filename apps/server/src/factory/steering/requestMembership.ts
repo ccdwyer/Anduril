@@ -1,0 +1,95 @@
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+/** Upstream run states that mean the request is running, or about to: a queued run starts next. */
+const ACTIVE_RUN_STATES = ["queued", "preparing", "starting", "running", "waiting"];
+
+export interface ThreadRequest {
+  readonly requestId: string;
+  readonly running: boolean;
+}
+
+/**
+ * From upstream's projection, which commits with each command; never the factory's ingest.
+ * The request: the thread's subagent chain up to its first non-subagent thread (or a workflow
+ * step's whole run), and every subagent below. A fork or side chat starts its own request.
+ */
+export const makeRequestOf = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return Effect.fn("FactoryRequestMembership.requestOf")(function* (threadId: string) {
+    const [row] = yield* sql<{ readonly request_id: string; readonly running: number }>`
+      WITH RECURSIVE up (thread_id, payload_json) AS (
+        SELECT thread_id, payload_json
+        FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+        UNION
+        SELECT t.thread_id, t.payload_json
+        FROM orchestration_v2_projection_threads t JOIN up
+          ON t.thread_id = json_extract(up.payload_json, '$.lineage.parentThreadId')
+        WHERE json_extract(up.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+      ),
+      root AS (
+        SELECT thread_id,
+          CASE WHEN json_extract(payload_json, '$.lineage.workflowStep') = 1
+            THEN json_extract(payload_json, '$.workflowRun.runId') END AS workflow_run_id
+        FROM up
+        WHERE json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+      ),
+      request_roots AS (
+        SELECT thread_id FROM root
+        UNION
+        SELECT t.thread_id FROM orchestration_v2_projection_threads t JOIN root
+          ON root.workflow_run_id IS NOT NULL
+            AND json_extract(t.payload_json, '$.lineage.workflowStep') = 1
+            AND json_extract(t.payload_json, '$.workflowRun.runId') = root.workflow_run_id
+      ),
+      -- UNION keeps each thread once, so the walks end without a depth limit.
+      request_threads (thread_id) AS (
+        SELECT thread_id FROM request_roots
+        UNION
+        SELECT t.thread_id
+        FROM orchestration_v2_projection_threads t JOIN request_threads down
+          ON json_extract(t.payload_json, '$.lineage.parentThreadId') = down.thread_id
+        WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+      )
+      SELECT
+        COALESCE('workflow:' || root.workflow_run_id, root.thread_id) AS request_id,
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs r
+          WHERE r.thread_id IN (SELECT thread_id FROM request_threads)
+            AND r.status IN ${sql.in(ACTIVE_RUN_STATES)}
+        ) AS running
+      FROM root
+      -- A root the drain kept stock is no factory request.
+      WHERE NOT EXISTS (
+        SELECT 1 FROM factory_stock_threads s WHERE s.thread_id = root.thread_id
+      )
+    `;
+    return row === undefined
+      ? null
+      : ({ requestId: row.request_id, running: row.running === 1 } satisfies ThreadRequest);
+  });
+});
+
+/** Whether `ancestor` is a subagent parent of `threadId`, at any depth, in upstream lineage. */
+export const makeIsDescendant = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return Effect.fn("FactoryRequestMembership.isDescendant")(function* (
+    threadId: string,
+    ancestor: string,
+  ) {
+    const rows = yield* sql`
+      WITH RECURSIVE up (thread_id) AS (
+        SELECT json_extract(payload_json, '$.lineage.parentThreadId')
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId}
+          AND json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
+        UNION
+        SELECT json_extract(t.payload_json, '$.lineage.parentThreadId')
+        FROM orchestration_v2_projection_threads t JOIN up ON t.thread_id = up.thread_id
+        WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+      )
+      SELECT 1 FROM up WHERE thread_id = ${ancestor} LIMIT 1
+    `;
+    return rows.length > 0;
+  });
+});
