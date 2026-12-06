@@ -298,7 +298,8 @@ function applyProbe(
   // Only probes taken at or after the deadline count; "consecutive" is sample order, so a delayed
   // sample lands where it was taken, and the latest three decide.
   if (at === undefined || at - wait.openedAt < wait.deadlineMs) return projection;
-  if (probe !== "progress" && probe !== "no_progress") return projection;
+  // An unknown sample stays in the latest three, so it breaks a no-progress run.
+  if (probe !== "progress" && probe !== "no_progress" && probe !== "unknown") return projection;
   const sample: (typeof wait.probesAfterDeadline)[number] = { takenAt: at, probe };
   const probes = [...wait.probesAfterDeadline, sample]
     .sort((left, right) => left.takenAt - right.takenAt)

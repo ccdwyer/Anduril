@@ -55,14 +55,16 @@ A probe that can see CPU time is a § 11 prerequisite for:
 - When CPU was also visible, that same build had only 3 isolated no-progress probes out of 18. The three-probe
   rule was sized on that probe, not on an output-only one.
 
-### Where the code stands, at `5c259df767837bf381a874fdda9b1dde522addbf`
+### Where the code stands
 
 - **Done.** Progress is an output append, or a replace whose text changed after the first frame. A re-sent
   identical tail does not count, which already meets the item-update constraint above.
-- **Done.** When nothing is watching a command, the monitor sends no probe, so missing data never becomes
-  no-progress.
-- **Not done (scoring prerequisite).** The probe event has no `unknown` value and does not record which signal
-  fired.
+- **Done.** A probe the monitor cannot judge returns `unknown`: a watch that has just started, or one whose
+  output subscription has ended. Unknown stays among the latest three samples, so it breaks a no-progress run
+  and cannot produce "Appears stuck".
+- **Done.** Each probe records `measuredSignals` and `grewSignals`. Today every probe that can judge measures
+  `output` only. A run is an "output-only probe" run when at least one of its probes lists `output` and none
+  lists `cpu`. A run with no measured probes made no probe measurement at all, and its record says so.
+- **Not done.** Nothing derives the label from the event stream yet. Until it does, the run record must carry
+  the label by hand.
 - **Not done (scoring prerequisite).** No runner-side helper measures process-tree CPU, on either harness.
-- **Not done.** Runs are not yet labelled "output-only probe" automatically. Until they are, the run record must
-  carry the label by hand.

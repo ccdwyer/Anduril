@@ -66,7 +66,7 @@ const startTestRun = (threadId: string, ageMs: number, status = "running") =>
   });
 
 /** Scripted sources: liveness and per-tick output progress are set by the test. */
-const scripted = (state: { live: boolean; progressed: boolean }) => {
+const scripted = (state: { live: boolean; progressed: boolean | undefined }) => {
   const tracked: string[][] = [];
   const retained: string[][] = [];
   const sources: FactoryMonitorSources = {
@@ -121,7 +121,10 @@ it.layer(layer)("FactoryMonitor", (it) => {
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
       // test_run's deadline is 60 s.
       yield* startTestRun("hang", 70_000);
-      const state = { live: true, progressed: true };
+      const state: { live: boolean; progressed: boolean | undefined } = {
+        live: true,
+        progressed: true,
+      };
       const { sources, tracked } = scripted(state);
       // The first tick starts counting output, so it has no interval to judge yet.
       yield* monitorTick(sources);
@@ -131,6 +134,7 @@ it.layer(layer)("FactoryMonitor", (it) => {
 
       const probes = (yield* labels("hang")).filter(([label]) => label !== "Runner checked in");
       assert.deepStrictEqual(probes.slice(3), [
+        ["Output not visible yet", false],
         ["Output is still growing", false],
         ["No new output", false],
         ["No new output", false],
@@ -140,6 +144,45 @@ it.layer(layer)("FactoryMonitor", (it) => {
       const projection = yield* coordinator.readProjection("hang" as FactoryRequestId);
       const view = factoryActivityViewAt(projection, yield* coordinator.now);
       assert.strictEqual(view.state, "appears_stuck");
+    }),
+  );
+
+  it.effect("records an unseen interval as unknown, which breaks a no-progress run", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      yield* startTestRun("unseen", 70_000);
+      const state: { live: boolean; progressed: boolean | undefined } = {
+        live: true,
+        progressed: false,
+      };
+      const { sources } = scripted(state);
+      // Fresh watch (unknown), two no-progress probes, an ended watch (unknown), one more.
+      for (let tick = 0; tick < 3; tick++) yield* monitorTick(sources);
+      state.progressed = undefined;
+      yield* monitorTick(sources);
+      state.progressed = false;
+      yield* monitorTick(sources);
+
+      const events = yield* coordinator.readEvents({
+        requestId: "unseen" as FactoryRequestId,
+        afterSeq: 0,
+      });
+      const probes = events.flatMap((event) =>
+        event.payload.type === "probe" ? [event.payload] : [],
+      );
+      assert.deepStrictEqual(
+        probes.map((payload) => [payload.probe, payload.measuredSignals, payload.grewSignals]),
+        [
+          ["unknown", [], []],
+          ["no_progress", ["output"], []],
+          ["no_progress", ["output"], []],
+          ["unknown", [], []],
+          ["no_progress", ["output"], []],
+        ],
+      );
+      const projection = yield* coordinator.readProjection("unseen" as FactoryRequestId);
+      const view = factoryActivityViewAt(projection, yield* coordinator.now);
+      assert.strictEqual(view.state, "longer_than_usual");
     }),
   );
 

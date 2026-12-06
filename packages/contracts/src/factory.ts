@@ -72,8 +72,13 @@ export const FactoryWaitClass = Schema.Literals([
 ]);
 export type FactoryWaitClass = typeof FactoryWaitClass.Type;
 
-export const FactoryProbeResult = Schema.Literals(["progress", "no_progress"]);
+/** "unknown": the probe could not see the work; it never counts as no progress (Fable, B1-4). */
+export const FactoryProbeResult = Schema.Literals(["progress", "no_progress", "unknown"]);
 export type FactoryProbeResult = typeof FactoryProbeResult.Type;
+
+/** What a probe can measure: output growth, or CPU time across the process tree. */
+export const FactoryProbeSignal = Schema.Literals(["output", "cpu"]);
+export type FactoryProbeSignal = typeof FactoryProbeSignal.Type;
 
 /** Bounded so an envelope never carries a transcript; labels are sanitized summaries. */
 const FACTORY_LABEL_MAX_CHARS = 160;
@@ -116,6 +121,10 @@ export const FactoryLivenessPayload = Schema.Struct({
   /** Probe only. */
   waitId: Schema.optional(FactoryWaitId),
   probe: Schema.optional(FactoryProbeResult),
+  /** The signals this probe could see; output alone marks an "output-only probe" run. */
+  measuredSignals: Schema.optional(Schema.Array(FactoryProbeSignal)),
+  /** The measured signals that grew since the last probe. */
+  grewSignals: Schema.optional(Schema.Array(FactoryProbeSignal)),
 });
 
 export const FactoryEvidencePayload = Schema.Struct({

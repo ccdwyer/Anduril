@@ -28,8 +28,8 @@ import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 
 /**
  * B1-3/B1-4: every 10 s, a check-in per open turn whose provider session is live, and a probe per
- * command wait past its deadline (progress = output grew; never CPU alone). A session that is not
- * live gets neither, so the panel shows Contact lost rather than a hang.
+ * command wait past its deadline (progress = output grew; unknown when unseen). A session that is
+ * not live gets neither, so the panel shows Contact lost rather than a hang.
  */
 const FACTORY_MONITOR_INTERVAL = "10 seconds";
 
@@ -115,17 +115,16 @@ export const monitorTick = Effect.fn("FactoryMonitor.tick")(function* (
         itemId: waitId.slice(COMMAND_WAIT_PREFIX.length),
       });
       const now = yield* coordinator.now;
-      // A watch that starts now (e.g. after a restart) has seen no interval yet.
-      if (fresh || !live || now - wait.openedAt < wait.deadlineMs) continue;
+      if (!live || now - wait.openedAt < wait.deadlineMs) continue;
       // Only a started command can hang; a pending one may be waiting on you.
       const [item] = yield* sql<{ readonly status: string }>`
         SELECT status FROM factory_item_state
         WHERE item_key = ${waitId.slice(COMMAND_WAIT_PREFIX.length)}
       `;
       if (item?.status !== "running") continue;
-      const grew = yield* sources.takeProgress(key);
-      // A watch that ended since `track` has no interval to judge.
-      if (grew === undefined) continue;
+      // A watch that starts now (e.g. after a restart) has seen no interval, and one that ended
+      // since `track` has nothing to judge: both are unknown, never no progress.
+      const grew = fresh ? undefined : yield* sources.takeProgress(key);
       const emitterId =
         `${FACTORY_COORDINATOR_EMITTER_PREFIX}monitor:${requestId}` as FactoryEmitterId;
       const emitterEpoch = 1 as FactoryEmitterEpoch;
@@ -138,11 +137,19 @@ export const monitorTick = Effect.fn("FactoryMonitor.tick")(function* (
         emitterEpoch,
         sourceSeq: sourceSeq as FactoryEventInput["sourceSeq"],
         observedAt: now,
-        label: grew ? "Output is still growing" : "No new output",
+        label:
+          grew === undefined
+            ? "Output not visible yet"
+            : grew
+              ? "Output is still growing"
+              : "No new output",
+        // Output only: the server has no handle on provider-run processes, so no CPU time.
         payload: {
           type: "probe",
           waitId: waitId as never,
-          probe: grew ? "progress" : "no_progress",
+          probe: grew === undefined ? "unknown" : grew ? "progress" : "no_progress",
+          measuredSignals: grew === undefined ? [] : ["output"],
+          grewSignals: grew ? ["output"] : [],
         },
       });
     }
