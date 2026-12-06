@@ -686,17 +686,43 @@ the pilot uses, with the context size recorded at each compaction. The integrati
 
 | Run | Started (UTC) | Server window | Claude `duration_ms` | Trigger | Tokens before | Tokens after | Reads since the previous compaction |
 | --- | ------------- | ------------- | -------------------- | ------- | ------------- | ------------ | ----------------------------------- |
-| 1   | 20:05:05.3    | 10.77 s       | 10,770               | auto    | 986,564       | 27,826       | 37                                  |
-| 2   | 20:11:44.0    | 9.24 s        | 9,217                | auto    | 986,546       | 27,551       | 37                                  |
-| 2   | 20:13:50.6    | 8.13 s        | 8,119                | auto    | 987,454       | 27,578       | 35                                  |
-| 3   | 20:11:46.5    | 9.70 s        | 9,681                | auto    | 986,794       | 27,646       | 37                                  |
-| 3   | 20:13:52.5    | 9.84 s        | 9,827                | auto    | 961,745       | 27,666       | 34                                  |
+| 1   | 20:05:05.3    | 10,772 ms     | 10,770               | auto    | 986,564       | 27,826       | 37                                  |
+| 2   | 20:11:44.0    | 9,235 ms      | 9,217                | auto    | 986,546       | 27,551       | 37                                  |
+| 2   | 20:13:50.6    | 8,133 ms      | 8,119                | auto    | 987,454       | 27,578       | 35                                  |
+| 3   | 20:11:46.5    | 9,696 ms      | 9,681                | auto    | 986,794       | 27,646       | 37                                  |
+| 3   | 20:13:52.5    | 9,843 ms      | 9,827                | auto    | 961,745       | 27,666       | 34                                  |
 
 - **Five samples.** All automatic, at 962k to 987k tokens: `claude-haiku-5-5` runs here with a context of about
-  1M tokens. The longest took 10.77 s and the shortest 8.13 s. Each server window is within 20 ms of Claude's own
-  figure.
+  1M tokens. The longest took 10.77 s and the shortest 8.13 s. Each server window is 2 to 18 ms longer than Claude's
+  own figure.
 - **Runs 2 and 3 ran at the same time,** so their four samples shared the machine and the account.
 - **Every run read all its files and ended normally.** Each also ran one command before its first read, against
   the request. No command ran inside a compaction window.
 - **Not covered:** compaction at a smaller context, a manual `/compact`, another Claude model, and compaction
   while a steer is pending. The bound is Fable's to set from these figures.
+
+## D3 compaction bound (Fable, 2026-12-06 20:17 UTC)
+
+Fable signed this as Chris's single delegate, relying on the five reported samples above. Fable did not read
+`988071076c` or see the runs, and there is no second reviewer. The bound goes into the register amendment, which
+needs Fable's signature on its exact blob. It gives no permission to score.
+
+- **The bound.** A Claude compaction is a declared non-interruptible tool with a bound of **33 s**: three times the
+  longest sample (10.77 s), rounded up to the whole second, by the D5 rule. No more samples are needed before
+  signing.
+- **What it does.** A steer waiting while a compaction runs has its delivery clock re-anchored to the end of the
+  compaction, but only if the compaction ends within 33 s. A longer one gets no exclusion, and the sample counts in
+  full from the Send. For this model, this replaces "compaction counts in full" in the 20:08 send-time rule.
+- **Conditions.**
+  1. It holds for `claude-haiku-5-5` at this context size only. Another Claude model is sampled again first. Which
+     model the pilot uses is not Fable's to choose.
+  2. It is a cold-start value on thin evidence: the samples summarised generated sentences. Every compaction seen
+     in a scored run is reported with its duration, whether or not a steer was waiting.
+  3. Any compaction over 33 s is reported to Fable with its figures, and the bound is revisited. It is never raised
+     quietly to fit.
+  4. The first compaction with a steer pending is reported in detail.
+  5. A manual `/compact` and a compaction at a smaller context are not covered. Scored trial drivers do not issue
+     `/compact`.
+- **Clock.** The server window is wall clock. Fable accepted it for these samples because it agrees with Claude's own
+  `duration_ms` within 20 ms (2 to 18 ms in the raw figures above). In scored runs, a compaction's duration is taken from the coordinator's monotonic
+  clock, as for every other sample.
