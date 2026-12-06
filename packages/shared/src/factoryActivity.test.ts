@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { FactoryEvent } from "@t3tools/contracts";
+import { FactoryActivityProjection, type FactoryEvent } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 import {
   FACTORY_ATTEMPT_ENDED,
@@ -9,9 +10,13 @@ import {
   FACTORY_WAIT_THRESHOLDS,
   FACTORY_UNCLASSIFIED_WARN_MS,
   type FactoryActivityView,
+  emptyFactoryActivityProjection,
   factoryActivityViewAt,
   foldFactoryEvents,
 } from "./factoryActivity.ts";
+
+// Older stored projections lack newer fields; the schema's decoding defaults fill them.
+const decodeProjection = Schema.decodeUnknownSync(FactoryActivityProjection);
 
 const MIN = 60_000;
 const T0 = 1_000_000;
@@ -557,6 +562,106 @@ describe("factoryActivity publication effects (B1-15)", () => {
     assert.strictEqual(notSent.quietSince, T0);
     assert.strictEqual(sent.lastUseful?.label, "effect.reconciled");
     assert.strictEqual(sent.quietSince, T0 + 1);
+  });
+});
+
+describe("factoryActivity corrections (B1-13, B1-17)", () => {
+  const steer = (at: number, type: string, extra: Record<string, unknown>, label = type) =>
+    ev({
+      kind: "steer",
+      receivedAt: at,
+      emitterId: "coordinator:steering:thread",
+      label,
+      payload: { type, commandId: "c1", ...extra },
+    });
+
+  it("shows a hand-off with its age until the verdict for that delivery", () => {
+    const events = [
+      handshake(T0),
+      turnStarted(T0),
+      steer(T0 + 1_000, "steer.waiting_on_tool", { deliveryId: "d1", label: "build submission" }),
+    ];
+    assert.deepStrictEqual(view(events, T0 + 5_000).corrections, [
+      {
+        commandId: "c1",
+        phase: "waiting_on_tool",
+        label: "build submission",
+        ageMs: 4_000,
+      },
+    ]);
+    events.push(
+      steer(
+        T0 + 6_000,
+        "steer.delivered",
+        { deliveryId: "d2", deliveryState: "delivered" },
+        "Delivered",
+      ),
+    );
+    assert.deepStrictEqual(view(events, T0 + 9_000).corrections, [
+      { commandId: "c1", phase: "delivered", label: "Delivered", ageMs: 3_000 },
+    ]);
+    // A verdict for an earlier hand-off leaves the newer delivery pending.
+    events.push(steer(T0 + 9_500, "steer.not_applied", { deliveryId: "d1", cause: "ignored" }));
+    assert.strictEqual(view(events, T0 + 10_000).corrections?.length, 1);
+    events.push(
+      steer(
+        T0 + 11_000,
+        "steer.not_applied",
+        { deliveryId: "d2", cause: "contradicted" },
+        "Correction not applied: contradicted",
+      ),
+    );
+    const settled = foldFactoryEvents(events);
+    assert.isUndefined(factoryActivityViewAt(settled, T0 + 12_000).corrections);
+    assert.strictEqual(settled.recentActions.at(-1)?.label, "Correction not applied: contradicted");
+    assert.strictEqual(factoryActivityViewAt(settled, T0 + 12_000).state, "working");
+  });
+
+  it("opens nothing for an acknowledgment that leaves the command awaiting confirmation", () => {
+    const events = [
+      handshake(T0),
+      turnStarted(T0),
+      steer(T0 + 1, "steer.delivered", { deliveryId: "d1", deliveryState: "needs_confirmation" }),
+    ];
+    assert.isUndefined(view(events, T0 + 2).corrections);
+  });
+
+  it("drops a hand-off that goes back to awaiting confirmation, from either phase", () => {
+    for (const handOff of [
+      steer(T0 + 1, "steer.waiting_on_tool", { deliveryId: "d1", label: "build submission" }),
+      steer(T0 + 1, "steer.delivered", { deliveryId: "d1", deliveryState: "delivered" }),
+    ]) {
+      const events = [
+        handshake(T0),
+        turnStarted(T0),
+        handOff,
+        steer(T0 + 2, "steer.needs_confirmation", {}, "Confirm the scope change"),
+      ];
+      assert.isUndefined(view(events, T0 + 3).corrections);
+      assert.strictEqual(view(events, T0 + 3).state, "needs_you");
+    }
+  });
+
+  it("decodes a projection stored before corrections existed", () => {
+    const { corrections: _corrections, ...stored } = emptyFactoryActivityProjection;
+    const decoded = decodeProjection(stored);
+    assert.deepStrictEqual(decoded.corrections, {});
+  });
+
+  it("drops a hand-off that is blocked, and lists a check result as a row", () => {
+    const events = [
+      handshake(T0),
+      turnStarted(T0),
+      steer(T0 + 1, "steer.delivered", { deliveryId: "d1", deliveryState: "delivered" }),
+      steer(T0 + 2, "steer.blocked", { reason: "tool_wait_deadline" }, "Waited too long"),
+    ];
+    assert.isUndefined(view(events, T0 + 3).corrections);
+    assert.strictEqual(view(events, T0 + 3).state, "blocked");
+    const checked = foldFactoryEvents([
+      ...events,
+      steer(T0 + 4, "steer.verified", { checkRef: "k1", passed: false }, "Check failed: build"),
+    ]);
+    assert.strictEqual(checked.recentActions.at(-1)?.label, "Check failed: build");
   });
 });
 

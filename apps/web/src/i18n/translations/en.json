@@ -22453,5 +22453,7 @@
   "d679b961cc443b19": ["Last action: ", ["label"], ", age unknown"],
   "3e06c51c4ea88e1f": ["Last action: ", ["label"], ", ", ["elapsed"]],
   "e140442e8b4cb6a5": ["Last action: ", ["label"], ", age unknown (received ", ["received"], ")"],
-  "2f5673b3a2b1022d": ["No check-in for ", ["duration"]]
+  "2f5673b3a2b1022d": ["No check-in for ", ["duration"]],
+  "2e5da12c34449774": ["Correction waiting: delivers after ", ["label"], ", ", ["age"]],
+  "e96b49b399cc4edd": ["Correction delivered, not yet acted on, ", ["age"]]
 }

@@ -69,6 +69,7 @@ export const emptyFactoryActivityProjection: FactoryActivityProjection = {
   failureStreaks: {},
   needsYou: {},
   blocked: {},
+  corrections: {},
   lateCount: 0,
   unknownCount: 0,
 };
@@ -310,6 +311,62 @@ function applyProbe(
   };
 }
 
+/** A correction's hand-off until its verdict: one entry per command, the latest delivery. */
+function applyCorrection(
+  projection: FactoryActivityProjection,
+  event: FactoryEvent,
+): FactoryActivityProjection {
+  const commandId = payloadString(event, "commandId");
+  if (commandId === undefined) return projection;
+  const deliveryId = payloadString(event, "deliveryId");
+  const pending = projection.corrections[commandId];
+  const handOff = (
+    phase: FactoryActivityProjection["corrections"][string]["phase"],
+    label: string,
+  ): FactoryActivityProjection =>
+    deliveryId === undefined
+      ? projection
+      : {
+          ...projection,
+          corrections: {
+            ...projection.corrections,
+            [commandId]: {
+              phase,
+              deliveryId,
+              label,
+              since: takenAt(projection.clockOffsets, event) ?? event.receivedAt,
+            },
+          },
+        };
+  const settle = (): FactoryActivityProjection =>
+    pending === undefined
+      ? projection
+      : { ...projection, corrections: withoutKey(projection.corrections, commandId) };
+  switch (payloadType(event)) {
+    case "steer.waiting_on_tool":
+      return handOff("waiting_on_tool", payloadString(event, "label") ?? event.label);
+    // Only a hand-off that reached "delivered" gets a verdict; an acknowledgment that leaves the
+    // command awaiting confirmation or withdrawn opens nothing.
+    case "steer.delivered":
+      return payloadString(event, "deliveryState") === "delivered"
+        ? handOff("delivered", event.label)
+        : projection;
+    // A verdict settles only the hand-off it names, so a stale one leaves a newer delivery.
+    case "steer.applied":
+    case "steer.not_applied":
+      return pending?.deliveryId === deliveryId ? settle() : projection;
+    // Asking the PM to confirm again also ends the hand-off: no verdict comes until delivery.
+    case "steer.needs_confirmation":
+    case "steer.blocked":
+    case "steer.undeliverable":
+    case "steer.withdrawn":
+    case "steer.retargeted":
+      return settle();
+    default:
+      return projection;
+  }
+}
+
 export function applyFactoryEvent(
   projection: FactoryActivityProjection,
   event: FactoryEvent,
@@ -408,6 +465,8 @@ export function applyFactoryEvent(
       break;
     }
     case "steer":
+      result = applyCorrection(applySteering(result, event), event);
+      break;
     case "decision":
     case "effect":
       result = applySteering(result, event);
@@ -441,11 +500,13 @@ export function applyFactoryEvent(
     }
     if (supersedes(result, result.lastUseful, event)) result = { ...result, lastUseful: latest };
   }
-  // Rows, not states: a reopened hold ("Re-checking against revision N") and a refused
-  // publication, which is terminal for its effect (B1-15).
+  // Rows, not states: a reopened hold ("Re-checking against revision N"), a correction's verdict
+  // or check (B1-17), and a refused publication, which is terminal for its effect (B1-15).
+  const type = payloadType(event);
   const informational =
-    (event.kind === "steer" && payloadType(event) === "hold.reopened") ||
-    (event.kind === "effect" && payloadType(event) === "effect.blocked");
+    (event.kind === "steer" &&
+      (type === "hold.reopened" || type === "steer.not_applied" || type === "steer.verified")) ||
+    (event.kind === "effect" && type === "effect.blocked");
   if (
     isBuilderWork(event) ||
     event.kind === "evidence" ||
@@ -475,6 +536,13 @@ export interface FactoryActivityView {
   readonly actionReceivedAt?: number;
   /** Contact lost only: time since the last check-in, counting up. */
   readonly sinceCheckInMs?: number;
+  /** Corrections handed off and not yet decided, oldest first, with their age. */
+  readonly corrections?: ReadonlyArray<{
+    readonly commandId: string;
+    readonly phase: "waiting_on_tool" | "delivered";
+    readonly label: string;
+    readonly ageMs: number;
+  }>;
 }
 
 /** What the PM sees at coordinator time `now`. */
@@ -482,6 +550,19 @@ export function factoryActivityViewAt(
   projection: FactoryActivityProjection,
   now: number,
 ): FactoryActivityView {
+  const view = activityStateAt(projection, now);
+  const corrections = Object.entries(projection.corrections)
+    .sort(([, left], [, right]) => left.since - right.since)
+    .map(([commandId, { phase, label, since }]) => ({
+      commandId,
+      phase,
+      label,
+      ageMs: Math.max(0, now - since),
+    }));
+  return corrections.length === 0 ? view : { ...view, corrections };
+}
+
+function activityStateAt(projection: FactoryActivityProjection, now: number): FactoryActivityView {
   const last = projection.lastUseful;
   const at =
     last === null

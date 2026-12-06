@@ -22751,5 +22751,7 @@
     ["received"],
     ")"
   ],
-  "2f5673b3a2b1022d": ["Sin aviso desde hace ", ["duration"]]
+  "2f5673b3a2b1022d": ["Sin aviso desde hace ", ["duration"]],
+  "2e5da12c34449774": ["Corrección en espera: se entrega después de ", ["label"], ", ", ["age"]],
+  "e96b49b399cc4edd": ["Corrección entregada, aún sin aplicar, ", ["age"]]
 }

@@ -22767,5 +22767,7 @@
     ["received"],
     ")"
   ],
-  "2f5673b3a2b1022d": ["Sem sinal há ", ["duration"]]
+  "2f5673b3a2b1022d": ["Sem sinal há ", ["duration"]],
+  "2e5da12c34449774": ["Correção aguardando: entrega após ", ["label"], ", ", ["age"]],
+  "e96b49b399cc4edd": ["Correção entregue, ainda não aplicada, ", ["age"]]
 }

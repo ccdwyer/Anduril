@@ -22862,5 +22862,7 @@
     ["received"],
     ")"
   ],
-  "2f5673b3a2b1022d": ["Aucun signal depuis ", ["duration"]]
+  "2f5673b3a2b1022d": ["Aucun signal depuis ", ["duration"]],
+  "2e5da12c34449774": ["Correction en attente : transmise après ", ["label"], ", ", ["age"]],
+  "e96b49b399cc4edd": ["Correction transmise, pas encore appliquée, ", ["age"]]
 }

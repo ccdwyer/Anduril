@@ -83,6 +83,7 @@ export function FactoryActivityPanel(props: {
           ) : null}
           <p className="font-medium">{stateLabel(view, gt)}</p>
           <CheckInGap view={view} now={now} />
+          <Corrections view={view} now={now} />
           <LastAction view={view} serverOffsetMs={data.serverOffsetMs} />
           <RecentActions data={data} />
         </section>
@@ -125,6 +126,29 @@ function CheckInGap({ view, now }: { readonly view: FactoryActivityView; readonl
   const lastCheckIn = new Date(now - view.sinceCheckInMs).toISOString();
   const duration = formatElapsedDurationLabel(lastCheckIn, now, messages);
   return <p className="mt-1 text-muted-foreground">{gt`No check-in for ${{ duration }}`}</p>;
+}
+
+/** Fable Q4 condition 3: a handed-off correction shows with its age until its verdict. */
+function Corrections({ view, now }: { readonly view: FactoryActivityView; readonly now: number }) {
+  const gt = useGT();
+  const messages = useMessages();
+  if (view.corrections === undefined) return null;
+  return (
+    <ul className="mt-1 space-y-0.5 text-muted-foreground">
+      {view.corrections.map((correction) => {
+        const since = new Date(now - correction.ageMs).toISOString();
+        const age = formatElapsedDurationLabel(since, now, messages);
+        const label = correction.label;
+        return (
+          <li key={correction.commandId}>
+            {correction.phase === "waiting_on_tool"
+              ? gt`Correction waiting: delivers after ${{ label }}, ${{ age }}`
+              : gt`Correction delivered, not yet acted on, ${{ age }}`}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function LastAction({

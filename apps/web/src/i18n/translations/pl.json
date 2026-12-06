@@ -24388,5 +24388,7 @@
     ["received"],
     ")"
   ],
-  "2f5673b3a2b1022d": ["Brak sygnału od ", ["duration"]]
+  "2f5673b3a2b1022d": ["Brak sygnału od ", ["duration"]],
+  "2e5da12c34449774": ["Poprawka czeka: dostarczenie po ", ["label"], ", ", ["age"]],
+  "e96b49b399cc4edd": ["Poprawka dostarczona, jeszcze nieuwzględniona, ", ["age"]]
 }

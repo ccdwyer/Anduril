@@ -22819,5 +22819,7 @@
     ["received"],
     ")"
   ],
-  "2f5673b3a2b1022d": ["Keine Meldung seit ", ["duration"]]
+  "2f5673b3a2b1022d": ["Keine Meldung seit ", ["duration"]],
+  "2e5da12c34449774": ["Korrektur wartet: wird nach ", ["label"], " zugestellt, ", ["age"]],
+  "e96b49b399cc4edd": ["Korrektur zugestellt, noch nicht umgesetzt, ", ["age"]]
 }

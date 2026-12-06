@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -292,6 +293,19 @@ export const FactoryActivityProjection = Schema.Struct({
   needsYou: Schema.Record(Schema.String, Schema.String),
   /** Open blocked items keyed by command id, with their label. */
   blocked: Schema.Record(Schema.String, Schema.String),
+  /**
+   * Corrections handed off but not yet decided, keyed by command id (Fable Q4 condition 3):
+   * waiting behind a tool, or delivered and not yet acted on. Older projections decode as none.
+   */
+  corrections: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      phase: Schema.Literals(["waiting_on_tool", "delivered"]),
+      deliveryId: Schema.String,
+      label: Schema.String,
+      since: Schema.Number,
+    }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   lateCount: NonNegativeInt,
   unknownCount: NonNegativeInt,
 });
