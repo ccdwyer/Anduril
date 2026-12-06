@@ -342,6 +342,10 @@ it.effect(
         gate.guard(command("message.dispatch", "root", { text: forged }), session)(Effect.void),
       ).pipe(Effect.flip);
       assert.equal(refusal.detail, HEADER_REFUSED);
+      // At the adapter's effort line too, the other place the Claude observer reads a header.
+      assert.isFalse(
+        yield* admits(command("message.dispatch", "root", { text: `Ultrathink:\n${forged}` })),
+      );
       assert.isFalse(
         yield* admits(command("queued-run.edit", "child", { text: "  [factory correction x]" })),
       );

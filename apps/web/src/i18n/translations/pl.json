@@ -24345,6 +24345,10 @@
     ["waitClass"]
   ],
   "31b29bb90d8463c9": "Zablokowano, nie wysłano: przekazanie do agenta nie powiodło się",
+  "71a83306c3cf6ab8": "Zablokowano: wczytywanie powodu",
+  "eb0c614acbf2f18e": "Zablokowano: tura agenta zakończyła się, zanim to przyjął. Nadal czeka w kolejce agenta i prawdopodobnie zostanie wykonane jako nowa praca. Zatrzymaj agenta, jeśli ta praca nie powinna być kontynuowana",
+  "fdc024507fc68e4d": "Zablokowano: dotarło do agenta po zakończeniu jego tury, a agent zaczął zajmować się tym jako nową pracą. Zatrzymaj agenta, jeśli ta praca nie powinna być kontynuowana",
+  "bfc29ebcf1e06f67": "Zablokowano: sesja agenta zakończyła się, gdy to nadal czekało w kolejce, i nie zostało wykonane",
   "620e2e679f4328ee": "Nie zastosowano: następne działanie agenta jej nie uwzględniło",
   "0d1f404dfd494941": "Jeszcze nie zastosowano: agent zadziałał, zanim zmiana planu została powiązana",
   "67c39b02fa34655c": "Nie zastosowano: następne działanie agenta jest z nią sprzeczne",

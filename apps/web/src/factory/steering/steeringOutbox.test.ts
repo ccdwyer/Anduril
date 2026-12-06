@@ -334,6 +334,38 @@ describe("presentSteeringCommand", () => {
     expect(presentSteeringCommand(entry, { canQueue: true }).actions).toEqual(["stop"]);
   });
 
+  // Q8: a Claude correction that missed its turn may still run; anything but Stop could apply it
+  // twice. An ambiguous hold keeps Clarify and Withdraw in front.
+  it("offers only Stop on a correction that missed its turn", () => {
+    for (const blockedReason of [
+      "queued_after_turn",
+      "ran_after_turn",
+      "session_ended_unrun",
+    ] as const) {
+      const entry = settleSteeringSend(queued(), commandId, {
+        type: "received",
+        record: record({ deliveryState: "blocked" }, { blockedReason }),
+      })[0]!;
+      expect(presentSteeringCommand(entry, { canQueue: true }).actions).toEqual(["stop"]);
+      const held = presentRecord(
+        {
+          deliveryState: "blocked",
+          holds: [
+            {
+              holdId: SteeringHoldId.make("hold:1"),
+              commandId,
+              stepId,
+              state: "held",
+              classification: "ambiguous",
+            },
+          ],
+        },
+        { blockedReason },
+      );
+      expect(held.actions).toEqual(["clarify", "withdraw", "stop"]);
+    }
+  });
+
   it("keeps Clarify on an undeliverable correction whose hold is ambiguous", () => {
     const view = presentRecord({
       deliveryState: "undeliverable",

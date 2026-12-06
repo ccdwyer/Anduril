@@ -448,6 +448,39 @@ describe("FactorySteeringComposerView", () => {
     expect(onStop).toHaveBeenCalledWith(ios.stepId);
   });
 
+  // Q8: a correction that missed its turn may still run, so it never reads "not sent" and offers
+  // only Stop.
+  it("explains a correction that missed its turn and offers only Stop", async () => {
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          targets: [ios],
+          entries: [entry({ deliveryState: "blocked" }, { blockedReason: "ran_after_turn" })],
+        })}
+      />,
+    );
+    const status = screen.getByTestId("factory-command-status");
+    await expect.element(status).toBeVisible();
+    const text = status.element().textContent;
+    expect(text).toContain("started acting on it as new work");
+    expect(text).not.toContain("not sent");
+    const list = screen.getByRole("list", { name: "Your corrections" });
+    await expect.element(list.getByRole("button", { name: "Stop iOS build" })).toBeVisible();
+    await expect.element(list.getByRole("button", { name: "Send again" })).not.toBeInTheDocument();
+  });
+
+  // Sol Q1: a Send's own reply has no reason yet; it must not claim "not sent" meanwhile.
+  it("does not say not sent while a blocked reason is still loading", async () => {
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({ entries: [entry({ deliveryState: "blocked" }, { blockedReason: null })] })}
+      />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-command-status"))
+      .toHaveTextContent("Blocked: loading the reason");
+  });
+
   it("offers Send again when the agent had no turn open", async () => {
     const onResend = vi.fn();
     await using screen = await render(

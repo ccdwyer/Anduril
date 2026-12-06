@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -25,6 +26,7 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
+import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import * as SteeringRpc from "./SteeringRpc.ts";
 import * as SteeringRuntime from "./SteeringRuntime.ts";
 
@@ -102,6 +104,8 @@ const layerWith = (
   factory = true,
 ) =>
   SteeringRuntime.layerRpc.pipe(
+    // The same layer value the runtime uses inside, so it is the same instance (memoized).
+    Layer.merge(ClaudeSteerObserver.layerSessions),
     Layer.provideMerge(FactoryCoordinator.layer),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provide(Layer.mergeAll(identity, upstream)),
@@ -181,6 +185,14 @@ it.effect("lists the root and running children with the harness's own capabiliti
         ["child", child.thread, "codex", { sameTurn: true, nextTurn: false }, null],
       ],
     );
+    // Once the root's Claude session has proven its echoes, the composer offers what routing does.
+    const sessions = yield* ClaudeSteerObserver.ClaudeSteerSessions;
+    yield* Ref.update(sessions.proven, (proven) =>
+      new Map(proven).set(root.thread, { owner: {}, proven: true }),
+    );
+    const [proven] = (yield* rpc.getComposerState({ requestId }, alice)).targets;
+    assert.deepEqual(proven?.capabilities, { sameTurn: true, nextTurn: false });
+    assert.equal(proven?.unavailable, null);
     const [entry] = state.receipts;
     assert.equal(entry?.send.content, "Use the new icon.");
     assert.equal(entry?.send.author, SteeringAuthorId.make("pm:alice"));

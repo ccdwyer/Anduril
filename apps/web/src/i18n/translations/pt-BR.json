@@ -22726,6 +22726,10 @@
     " foi excedido"
   ],
   "31b29bb90d8463c9": "Bloqueado, não enviado: a entrega ao agente não foi concluída",
+  "71a83306c3cf6ab8": "Bloqueado: carregando o motivo",
+  "eb0c614acbf2f18e": "Bloqueado: o turno do agente terminou antes que ele recebesse isto. Ainda está na fila do agente e provavelmente será executado como trabalho novo. Pare o agente se esse trabalho não deve continuar",
+  "fdc024507fc68e4d": "Bloqueado: chegou ao agente depois que o turno dele terminou, e o agente começou a tratar isso como trabalho novo. Pare o agente se esse trabalho não deve continuar",
+  "bfc29ebcf1e06f67": "Bloqueado: a sessão do agente terminou com isto ainda na fila, e não foi executado",
   "620e2e679f4328ee": "Não aplicado: a próxima ação do agente não a seguiu",
   "0d1f404dfd494941": "Ainda não aplicado: o agente agiu antes de a mudança de plano entrar em vigor",
   "67c39b02fa34655c": "Não aplicado: a próxima ação do agente a contradiz",

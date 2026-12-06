@@ -7,6 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { forkParked } from "../../serverActivation.ts";
 import { FactoryAdmission, FactoryAdmissionError } from "../FactoryAdmission.ts";
 import { FactoryTurnHookError, FactoryTurnHooks } from "../FactoryTurnHooks.ts";
+import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
@@ -27,6 +28,8 @@ const layerRouting = SteeringRouting.layerWith({
   toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
 }).pipe(
   Layer.provideMerge(SteeringUpstreamDelivery.layer),
+  // The Claude runner's own session state (one reference, so both sides share it).
+  Layer.provideMerge(ClaudeSteerObserver.layerSessions),
   Layer.provideMerge(FactoryDrainControl.layer),
   Layer.provideMerge(SteeringCoordinatorAdapter.layer),
 );
@@ -120,6 +123,7 @@ export const layerRpc = SteeringRpc.layer.pipe(
       Layer.provideMerge(SteeringClassification.layer),
       Layer.provideMerge(SteeringClassifierModel.layerUnconfigured),
       Layer.provideMerge(SteeringUpstreamTurnControl.layer),
+      Layer.provideMerge(ClaudeSteerObserver.layerSessions),
       Layer.provideMerge(layerRouting),
     ),
   ),

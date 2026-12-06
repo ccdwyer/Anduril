@@ -11,7 +11,7 @@ import type {
   SteeringUndeliverableReason,
 } from "@t3tools/contracts";
 
-/** The server's reason set (Steering, 2026-12-06). Each reads as "not sent", never "failed". */
+/** The server's reason set (Steering, 2026-12-06). None reads as "failed". */
 export type SteeringCommandBlockedReason = SteeringBlockedReason;
 
 /**
@@ -193,19 +193,32 @@ const headlineFor = (entry: SteeringOutboxEntry): SteeringCommandHeadline => {
  * the provider, and not where a new Send would be blocked the same way. Queue only when the server
  * reports next-turn delivery for the target.
  */
+// Q8: a Claude correction that missed its turn may still run; Send again or Queue could apply it
+// twice, so Stop only.
+const MISSED_TURN: ReadonlySet<SteeringCommandBlockedReason> = new Set([
+  "queued_after_turn",
+  "ran_after_turn",
+  "session_ended_unrun",
+]);
+
 const blockedActions = (
   reason: SteeringCommandBlockedReason | null,
   canQueue: boolean,
-): ReadonlyArray<SteeringCommandAction> => [
-  "stop",
-  ...(reason === "adapter_refused" || reason === "no_open_turn" || reason === "target_kept_changing"
-    ? (["resend"] as const)
-    : []),
-  // Queue sends it again too, so not after a hand-off that may have reached the provider.
-  ...(canQueue && reason !== null && reason !== "adapter_error"
-    ? (["queue_next_turn"] as const)
-    : []),
-];
+): ReadonlyArray<SteeringCommandAction> => {
+  if (reason !== null && MISSED_TURN.has(reason)) return ["stop"];
+  return [
+    "stop",
+    ...(reason === "adapter_refused" ||
+    reason === "no_open_turn" ||
+    reason === "target_kept_changing"
+      ? (["resend"] as const)
+      : []),
+    // Queue sends it again too, so not after a hand-off that may have reached the provider.
+    ...(canQueue && reason !== null && reason !== "adapter_error"
+      ? (["queue_next_turn"] as const)
+      : []),
+  ];
+};
 
 const actionsFor = (
   headline: SteeringCommandHeadline,

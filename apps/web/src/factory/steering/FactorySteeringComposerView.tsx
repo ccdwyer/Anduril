@@ -347,8 +347,18 @@ function blockedText(
       return gt`Blocked, not sent: waited past the deadline for ${{ waitClass }}`;
     }
     case "adapter_error":
-    case null:
       return gt`Blocked, not sent: the hand-off to the agent did not go through`;
+    // The Send's own reply has no status, and a late Claude receipt may still run (Q8).
+    case null:
+      return gt`Blocked: loading the reason`;
+    // Q8 (Fable 17:46 and 18:08 UTC): a Claude correction that missed its turn. It may still run,
+    // so the copy never says "not sent".
+    case "queued_after_turn":
+      return gt`Blocked: the agent's turn ended before it took this. It is still in the agent's queue and will probably run as new work. Stop the agent if that work should not go on`;
+    case "ran_after_turn":
+      return gt`Blocked: it reached the agent after its turn ended, and the agent started acting on it as new work. Stop the agent if that work should not go on`;
+    case "session_ended_unrun":
+      return gt`Blocked: the agent's session ended with this still queued, and it has not run`;
   }
 }
 

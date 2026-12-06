@@ -210,6 +210,12 @@ export const SteeringBlockedReason = Schema.Literals([
   "tool_wait_deadline",
   // A confirmed Send found its step on yet another attempt at every try; handed to none.
   "target_kept_changing",
+  // Claude (Fable Q8, 18:08 UTC): the native turn ended before the steer ran; still queued.
+  "queued_after_turn",
+  // Claude: it was seen running after its turn ended, as new work.
+  "ran_after_turn",
+  // Claude: the session ended with it still queued; nothing ran it there.
+  "session_ended_unrun",
 ]);
 export type SteeringBlockedReason = typeof SteeringBlockedReason.Type;
 

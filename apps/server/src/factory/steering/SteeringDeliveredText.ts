@@ -1,3 +1,5 @@
+import { CommandId } from "@t3tools/contracts";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -34,6 +36,48 @@ export const deliveredSteerText = (
   binding: HeaderBinding,
   content: string,
 ): string => `${steerHeader(commandId, binding)}\n${content}`;
+
+/**
+ * The header only where the factory writes it: the whole first line of a text block, after at
+ * most the adapter's effort line. App context comes in blocks of its own (Fable, 19:32 UTC).
+ */
+const BLOCK_HEADER =
+  /^(Ultrathink:\n)?(\[Factory correction ([^\s\]]+)(?: · (?:intent revision \d+|revision pending))?\])(?:\n|$)/;
+
+/** A text block that opens as a delivered steer: its command, its header, and its text. */
+export const deliveredSteerOf = (
+  block: string,
+): {
+  readonly commandId: CommandId;
+  readonly header: string;
+  /** The block without the adapter's effort line. */
+  readonly text: string;
+} | null => {
+  const match = BLOCK_HEADER.exec(block);
+  if (match === null) return null;
+  let id: string;
+  try {
+    id = decodeURIComponent(match[3] ?? "");
+  } catch {
+    // Not one the factory wrote: it encodes every id it cannot write as is.
+    return null;
+  }
+  return id.length === 0
+    ? null
+    : {
+        commandId: CommandId.make(id),
+        header: match[2] ?? "",
+        text: block.slice(match[1]?.length ?? 0),
+      };
+};
+
+/**
+ * What Claude is handed for a steer delivered with this header and the person's words: the turn
+ * path expands references and citations as for any server message (ProviderTurnControlService),
+ * and the adapter trims the text before its effort line.
+ */
+export const providerSteerText = (header: string, content: string): string =>
+  projectComposerContextForProvider({ text: `${header}\n${content}`, records: [] }).trim();
 
 /** Marks and characters that render as nothing, so they could hide a header from a plain check. */
 const INVISIBLE = /[\p{M}\p{Default_Ignorable_Code_Point}]/gu;
