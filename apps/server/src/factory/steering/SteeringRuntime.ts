@@ -11,8 +11,11 @@ import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
+import * as SteeringActionScan from "./SteeringActionScan.ts";
+import * as SteeringApplication from "./SteeringApplication.ts";
 import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
+import * as SteeringConstraintChecker from "./SteeringConstraintChecker.ts";
 import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
 import * as SteeringResolution from "./SteeringResolution.ts";
@@ -34,9 +37,19 @@ const layerRouting = SteeringRouting.layerWith({
   Layer.provideMerge(SteeringCoordinatorAdapter.layer),
 );
 
+/** Q4: the Applied observer and the scan that feeds it, on routing's coordinator. */
+const layerActionScan = SteeringActionScan.layer.pipe(
+  Layer.provide(SteeringActionScan.layerHarness),
+  Layer.provide(SteeringApplication.layer),
+  Layer.provide(SteeringConstraintChecker.layerUncheckable),
+  Layer.provide(layerRouting),
+);
+
 /**
  * B1-14: LP's ingestor calls this inside its transaction, right after the turn's end. That turn's
  * receipts seen before the end go first, so a steer the agent got is not blocked as unanswered.
+ * Q4: the turn's Applied window then closes, once the action scan has read through this step,
+ * before routing continues a steer into the next turn.
  */
 export const layerTurnHooksOnRouting = Layer.effect(
   FactoryTurnHooks,
@@ -44,6 +57,7 @@ export const layerTurnHooksOnRouting = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const routing = yield* SteeringRouting.SteeringRouting;
     const acknowledgePending = yield* SteeringSignals.pendingAcknowledger;
+    const actions = yield* SteeringActionScan.SteeringActionScan;
     return {
       turnEnded: Effect.fn("SteeringRuntime.turnEnded")(
         function* ({ attemptId, turnEpoch }) {
@@ -51,7 +65,14 @@ export const layerTurnHooksOnRouting = Layer.effect(
             SELECT native_turn_ref FROM factory_turns
             WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
           `;
-          if (turn !== undefined) yield* acknowledgePending(turn.native_turn_ref);
+          if (turn !== undefined) {
+            yield* acknowledgePending(turn.native_turn_ref);
+            yield* actions.requestClose({
+              attemptId,
+              turnEpoch,
+              nativeTurnRef: turn.native_turn_ref,
+            });
+          }
           yield* routing.turnEnded({ attemptId, turnEpoch });
         },
         Effect.mapError((cause) => new FactoryTurnHookError({ hook: "turnEnded", cause })),
@@ -61,7 +82,7 @@ export const layerTurnHooksOnRouting = Layer.effect(
 );
 
 export const layerTurnHooks = layerTurnHooksOnRouting.pipe(
-  Layer.provide(Layer.merge(layerRouting, SteeringSignals.layerReceipts)),
+  Layer.provide(Layer.mergeAll(layerRouting, SteeringSignals.layerReceipts, layerActionScan)),
 );
 
 /** B1-18: a failed read is an error to retry, never a refusal (which would keep a thread stock). */
@@ -80,6 +101,8 @@ export const layerAdmission = Layer.effect(
 const TOOL_WAIT_SWEEP = "10 seconds";
 /** Fable Q10 (15:52 UTC) needs no synchronous detection; the composer also scans on read. */
 const UNHELD_SCAN = "5 seconds";
+/** Applied is not time-critical: the receipt shows "delivered, not yet acted on" until then. */
+const ACTION_SCAN = "5 seconds";
 
 /** Off unless T3CODE_FACTORY=1, like the ingestor. */
 export const layerWorkers = Layer.effectDiscard(
@@ -88,6 +111,7 @@ export const layerWorkers = Layer.effectDiscard(
     if (!enabled) return;
     const routing = yield* SteeringRouting.SteeringRouting;
     const unheld = yield* FactoryUnheldSends.FactoryUnheldSends;
+    const actions = yield* SteeringActionScan.SteeringActionScan;
     yield* SteeringSignals.startAcknowledger;
     const logFailure = (task: string) =>
       Effect.catchCause((cause: unknown) =>
@@ -103,10 +127,18 @@ export const layerWorkers = Layer.effectDiscard(
     yield* forkParked(
       unheld.scan.pipe(logFailure("scanUnheldSends"), Effect.repeat(Schedule.spaced(UNHELD_SCAN))),
     );
+    yield* forkParked(
+      actions.scan.pipe(logFailure("scanActions"), Effect.repeat(Schedule.spaced(ACTION_SCAN))),
+    );
   }),
 ).pipe(
   Layer.provide(
-    Layer.mergeAll(layerRouting, SteeringSignals.layerReceipts, FactoryUnheldSends.layer),
+    Layer.mergeAll(
+      layerRouting,
+      SteeringSignals.layerReceipts,
+      FactoryUnheldSends.layer,
+      layerActionScan,
+    ),
   ),
 );
 

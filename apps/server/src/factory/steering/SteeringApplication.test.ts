@@ -96,21 +96,31 @@ const material = (revision: number) =>
 const action = (
   actionId: string,
   overrides: Partial<SteeringApplication.SteeringObservedAction> = {},
-): SteeringApplication.SteeringObservedAction => ({
-  attemptId: attempt1,
-  actionId,
-  startedAtMs: 0,
-  harness: "claudeAgent",
-  itemType: "file_change",
-  toolName: "Edit",
-  citations: [],
-  touchedPaths: ["src/icon.ts"],
-  ...overrides,
-});
+): SteeringApplication.SteeringObservedAction => {
+  const startedAtMs = overrides.startedAtMs ?? 0;
+  return {
+    attemptId: attempt1,
+    actionId,
+    harness: "claudeAgent",
+    itemType: "file_change",
+    toolName: "Edit",
+    touchedPaths: ["src/icon.ts"],
+    ...overrides,
+    startedAtMs,
+    // A citation with no time of its own was made just as the action began.
+    citations: (overrides.citations ?? []).map((citation) =>
+      citation.citedAtMs === SAME_TIME ? { ...citation, citedAtMs: startedAtMs } : citation,
+    ),
+  };
+};
+const SAME_TIME = -1;
+const CLOSED = 1_000_000;
 
 const read = (actionId: string) =>
   action(actionId, { itemType: "dynamic_tool", toolName: "Read", touchedPaths: [] });
-const cites = (intentRevision: number | null = null) => [{ commandId, intentRevision }];
+const cites = (intentRevision: number | null = null, citedAtMs = SAME_TIME) => [
+  { commandId, revisions: intentRevision === null ? [] : [intentRevision], citedAtMs },
+];
 
 const deliveryState = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -306,7 +316,10 @@ it.effect("reports a material correction ignored when the window ends before its
     const application = yield* SteeringApplication.SteeringApplication;
     yield* delivered();
     yield* material(1);
-    assert.strictEqual(yield* application.closeWindow(attempt1), 1);
+    assert.strictEqual(
+      yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED }),
+      1,
+    );
     const event = (yield* steerEvents).at(-1);
     assert.strictEqual(event?.type === "steer.not_applied" && event.cause, "ignored");
   }).pipe(Effect.provide(testLayer)),
@@ -377,8 +390,14 @@ it.effect("reports ignored when the window closes with no deciding action", () =
     yield* delivered();
     yield* immaterial();
     yield* application.observeAction(read("a1"));
-    assert.strictEqual(yield* application.closeWindow(attempt1), 1);
-    assert.strictEqual(yield* application.closeWindow(attempt1), 0);
+    assert.strictEqual(
+      yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED }),
+      1,
+    );
+    assert.strictEqual(
+      yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED }),
+      0,
+    );
     const event = (yield* steerEvents).at(-1);
     assert.deepStrictEqual(event, {
       type: "steer.not_applied",
@@ -440,6 +459,103 @@ it.effect("never marks a correction verified that was not applied", () =>
       passed: true,
     });
     assert.strictEqual(yield* deliveryState, "delivered");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("counts a citation only between the delivery and the action", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered(`${commandId}#1`, 1_000);
+    yield* immaterial();
+    // Named before the correction reached the agent: not a citation of it.
+    assert.deepStrictEqual(
+      yield* application.observeAction(
+        action("a1", { startedAtMs: 2_000, citations: cites(null, 500) }),
+      ),
+      [{ commandId, effect: { _tag: "NotApplied", cause: "ignored" } }],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("counts no citation made after the deciding action began", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered(`${commandId}#1`, 1_000);
+    yield* immaterial();
+    assert.deepStrictEqual(
+      yield* application.observeAction(
+        action("a1", { startedAtMs: 2_000, citations: cites(null, 3_000) }),
+      ),
+      [{ commandId, effect: { _tag: "NotApplied", cause: "ignored" } }],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a material citation counts only with the revision, named after it arrived", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered();
+    yield* material(1);
+    yield* TestClock.adjust("1 second");
+    yield* application.recordRevisionDelivered({
+      commandId,
+      intentRevision: FactoryIntentRevision.make(1),
+    });
+    // Named with the revision, but before the revision reached the agent.
+    assert.deepStrictEqual(
+      yield* application.observeAction(
+        action("a1", { startedAtMs: 2_000, citations: cites(1, 500) }),
+      ),
+      [{ commandId, effect: { _tag: "NotApplied", cause: "speculative" } }],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a turn's close leaves a hand-off delivered after it open", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered(`${commandId}#1`, 5_000);
+    yield* immaterial();
+    assert.strictEqual(
+      yield* application.closeWindow({ attemptId: attempt1, closedAtMs: 4_000 }),
+      0,
+    );
+    assert.strictEqual(
+      yield* application.closeWindow({ attemptId: attempt1, closedAtMs: 5_000 }),
+      1,
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a blind period decides only hand-offs delivered by its end, as not determined", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered(`${commandId}#1`, 5_000);
+    yield* immaterial();
+    assert.strictEqual(
+      yield* application.markUndetermined({ requestId, throughMs: 4_000, source: "deletion" }),
+      0,
+    );
+    assert.strictEqual(
+      yield* application.markUndetermined({
+        requestId: FactoryRequestId.make("request:other"),
+        throughMs: 6_000,
+        source: "deletion",
+      }),
+      0,
+    );
+    assert.strictEqual(
+      yield* application.markUndetermined({ requestId: null, throughMs: 6_000, source: "prune" }),
+      1,
+    );
+    const event = (yield* steerEvents).at(-1);
+    assert.strictEqual(event?.type === "steer.not_applied" && event.cause, "not_determined");
+    // Counted by what made the scan blind (Fable, 21:21 UTC condition 4).
+    const sql = yield* SqlClient.SqlClient;
+    const [row] = yield* sql<{ readonly blind_source: string | null }>`
+      SELECT blind_source FROM factory_steering_applications WHERE command_id = ${commandId}
+    `;
+    assert.strictEqual(row?.blind_source, "prune");
   }).pipe(Effect.provide(testLayer)),
 );
 

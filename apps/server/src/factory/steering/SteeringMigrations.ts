@@ -494,6 +494,69 @@ const migration0019 = Effect.gen(function* () {
   `;
 });
 
+// Q4 wiring: the action scan's cursor, each turn item's first start, the agent's citations, and
+// turn ends waiting for the scan to pass them.
+const migration0020 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_steering_action_scan (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      scanned_through INTEGER NOT NULL
+    )
+  `;
+  // First sighting of each action; no project data (Fable Q4 condition 2).
+  yield* sql`
+    CREATE TABLE factory_steering_action_items (
+      item_id TEXT PRIMARY KEY NOT NULL,
+      attempt_id TEXT NOT NULL,
+      native_turn_ref TEXT NOT NULL,
+      first_sequence INTEGER NOT NULL,
+      started_at_ms INTEGER NOT NULL,
+      item_type TEXT NOT NULL,
+      tool_name TEXT
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE INDEX factory_steering_action_items_turn
+    ON factory_steering_action_items (attempt_id, native_turn_ref)
+  `;
+  // revision -1: the id alone. Each row is when the message first carried it.
+  yield* sql`
+    CREATE TABLE factory_steering_citations (
+      item_id TEXT NOT NULL,
+      command_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      attempt_id TEXT NOT NULL,
+      cited_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (item_id, command_id, revision)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_steering_citations_attempt ON factory_steering_citations (attempt_id)`;
+  // Fable Q4: periods the scan could not see; "*" is every request. Kept, so a receipt written
+  // after the period was found is still checked against it when its turn is decided.
+  yield* sql`
+    CREATE TABLE factory_steering_blind_periods (
+      scope TEXT NOT NULL,
+      source TEXT NOT NULL,
+      through_ms INTEGER NOT NULL,
+      PRIMARY KEY (scope, source)
+    ) WITHOUT ROWID
+  `;
+  // Fable, 21:21 UTC condition 4: which blind period decided a "not determined" verdict.
+  yield* sql`ALTER TABLE factory_steering_applications ADD COLUMN blind_source TEXT`;
+  yield* sql`
+    CREATE TABLE factory_steering_window_closes (
+      attempt_id TEXT NOT NULL,
+      turn_epoch INTEGER NOT NULL,
+      native_turn_ref TEXT NOT NULL,
+      closed_at_ms INTEGER NOT NULL,
+      after_sequence INTEGER NOT NULL,
+      done INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (attempt_id, turn_epoch)
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -514,9 +577,10 @@ const loader = Migrator.fromRecord({
   "17_SteeringUnheldGapPeriods": migration0017,
   "18_SteeringClaudeTies": migration0018,
   "19_SteeringResendOf": migration0019,
+  "20_SteeringActionScan": migration0020,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 19;
+const LATEST_STEERING_MIGRATION_ID = 20;
 
 const run = Migrator.make({});
 
