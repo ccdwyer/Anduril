@@ -20,7 +20,10 @@ import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import * as SteeringDeliveryAdapter from "./SteeringDeliveryAdapter.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 
-/** Bound for a tool wait with no frozen deadline: the A-11 build_link deadline (unsigned). */
+/**
+ * Bound for a tool wait with no frozen deadline, counted from when the steer starts waiting.
+ * Signed by Fable as a configurable cold-start default (Q3, 2026-12-05 23:48 UTC).
+ */
 export const DEFAULT_TOOL_WAIT_BOUND_MS = 600_000;
 
 export class SteeringRoutingStoreError extends Schema.TaggedError<SteeringRoutingStoreError>()(
@@ -77,6 +80,8 @@ interface CommandRow {
   readonly delivery_level: SteeringDeliveryLevel | null;
   readonly delivery_id: string | null;
   readonly wait_deadline_ms: number | null;
+  readonly wait_class: string | null;
+  readonly wait_started_ms: number | null;
 }
 
 const decodeSendJson = Schema.decodeSync(Schema.fromJsonString(SteeringSend));
@@ -103,7 +108,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const readCommand = (commandId: string) =>
     sql<CommandRow>`
       SELECT command_id, request_id, step_id, kind, target_attempt_id, payload_json,
-             delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms
+             delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms,
+             wait_class, wait_started_ms
       FROM factory_steering_commands WHERE command_id = ${commandId}
     `.pipe(Effect.map(([row]) => row));
 
@@ -113,16 +119,29 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     attemptId: row.target_attempt_id === null ? null : FactoryAttemptId.make(row.target_attempt_id),
   });
 
-  const blockEvent = (row: CommandRow, reason: SteeringBlockedReason) =>
-    appendEvent({
+  const blockEvent = Effect.fn("SteeringRouting.blockEvent")(function* (
+    row: CommandRow,
+    reason: SteeringBlockedReason,
+  ) {
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const toolWait =
+      reason === "tool_wait_deadline" && row.wait_class !== null && row.wait_started_ms !== null
+        ? {
+            waitClass: row.wait_class,
+            waitAgeMs: Math.max(0, nowMs - row.wait_started_ms),
+          }
+        : undefined;
+    yield* appendEvent({
       ...eventFor(row),
       payload: {
         type: "steer.blocked",
         commandId: CommandId.make(row.command_id),
         deliveryState: "blocked",
         reason,
+        ...(toolWait === undefined ? {} : { toolWait }),
       },
     });
+  });
 
   // `deliveryId` null blocks a Send before any hand-off; otherwise only the hand-off it names,
   // so a stale result changes nothing once a newer claim has replaced it.
@@ -327,18 +346,29 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       if (wait !== null) {
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         const deadlineAtMs = wait.deadlineAtMs ?? nowMs + options.toolWaitBoundMs;
+        // Only a frozen deadline can already be past: the steer is Blocked at once.
+        const breached = deadlineAtMs <= nowMs;
         const waiting = yield* store(
           sql.withTransaction(
             Effect.gen(function* () {
               const changed = yield* sql`
                 UPDATE factory_steering_commands
-                SET delivery_state = 'waiting_on_tool', wait_id = ${wait.waitId},
-                    wait_deadline_ms = ${deadlineAtMs}
+                SET delivery_state = ${breached ? "blocked" : "waiting_on_tool"},
+                    blocked_reason = ${breached ? "tool_wait_deadline" : null},
+                    wait_id = ${wait.waitId}, wait_class = ${wait.waitClass},
+                    wait_started_ms = ${nowMs}, wait_deadline_ms = ${deadlineAtMs}
                 WHERE command_id = ${commandId} AND delivery_state = 'routed'
                   AND delivery_id = ${deliveryId}
                 RETURNING command_id
               `;
-              if (changed.length === 0) return false;
+              if (changed.length === 0) return "moved" as const;
+              if (breached) {
+                yield* blockEvent(
+                  { ...row, wait_class: wait.waitClass, wait_started_ms: nowMs },
+                  "tool_wait_deadline",
+                );
+                return "blocked" as const;
+              }
               yield* appendEvent({
                 ...eventFor(row),
                 payload: {
@@ -348,15 +378,19 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                   attemptId: target.attemptId,
                   deliveryId,
                   waitId: wait.waitId,
+                  waitClass: wait.waitClass,
                   label: wait.label,
                   deadlineAtMs,
                 },
               });
-              return true;
+              return "waiting" as const;
             }),
           ),
         );
-        if (waiting) return { _tag: "WaitingOnTool", waitId: wait.waitId, deadlineAtMs } as const;
+        if (waiting === "blocked") return blocked("tool_wait_deadline");
+        if (waiting === "waiting") {
+          return { _tag: "WaitingOnTool", waitId: wait.waitId, deadlineAtMs } as const;
+        }
         return yield* settled(commandId, deliveryId);
       }
       const now = yield* store(readCommand(commandId));
@@ -379,7 +413,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const due = yield* store(sql<CommandRow>`
       SELECT command_id, request_id, step_id, kind, target_attempt_id, payload_json,
-             delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms
+             delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms,
+             wait_class, wait_started_ms
       FROM factory_steering_commands
       WHERE delivery_state = 'waiting_on_tool' AND wait_deadline_ms <= ${nowMs}
       ORDER BY receipt_order

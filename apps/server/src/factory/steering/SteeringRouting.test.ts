@@ -194,7 +194,12 @@ it.effect("waits on a running tool, then delivers when the adapter acknowledges"
   const state: FakeSteeringCoordinator.FakeCoordinatorState = {
     step: { _tag: "Active", currentAttemptId: attempt1 },
     turnEpoch: 7,
-    toolWait: { waitId: "wait:build", label: "build submission", deadlineAtMs: 600_000 },
+    toolWait: {
+      waitId: "wait:build",
+      waitClass: "build_link",
+      label: "build submission",
+      deadlineAtMs: 600_000,
+    },
   };
   return Effect.gen(function* () {
     const routing = yield* SteeringRouting.SteeringRouting;
@@ -226,7 +231,7 @@ it.effect("blocks a tool wait at its deadline, using the bound when the wait has
   const state: FakeSteeringCoordinator.FakeCoordinatorState = {
     step: { _tag: "Active", currentAttemptId: attempt1 },
     turnEpoch: 7,
-    toolWait: { waitId: "wait:tool", label: "sleep 900", deadlineAtMs: null },
+    toolWait: { waitId: "wait:tool", waitClass: "tool", label: "sleep 900", deadlineAtMs: null },
   };
   return Effect.gen(function* () {
     const routing = yield* SteeringRouting.SteeringRouting;
@@ -254,6 +259,43 @@ it.effect("blocks a tool wait at its deadline, using the bound when the wait has
       (yield* deliveryEvents).map((event) => event.type),
       ["steer.routed", "steer.waiting_on_tool", "steer.blocked", "steer.delivered"],
     );
+    // The bound counts the steer's wait; the reason names the class and age, not a stuck tool.
+    const blockedEvent = (yield* deliveryEvents).find((event) => event.type === "steer.blocked");
+    assert.deepStrictEqual(blockedEvent?.type === "steer.blocked" && blockedEvent.toolWait, {
+      waitClass: "tool",
+      waitAgeMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
+    });
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("blocks at once a steer that arrives after the tool's frozen deadline", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+    toolWait: { waitId: "wait:test", waitClass: "test_run", label: "tests", deadlineAtMs: 60_000 },
+  };
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* TestClock.adjust(90_000);
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "Blocked",
+      reason: "tool_wait_deadline",
+    });
+    const events = yield* deliveryEvents;
+    assert.deepStrictEqual(
+      events.map((event) => event.type),
+      ["steer.routed", "steer.blocked"],
+    );
+    const blockedEvent = events[1];
+    assert.deepStrictEqual(blockedEvent?.type === "steer.blocked" && blockedEvent.toolWait, {
+      waitClass: "test_run",
+      waitAgeMs: 0,
+    });
+    // A late acknowledgment still records delivery.
+    yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" });
+    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
 
@@ -495,7 +537,12 @@ it.effect("shows Blocked when the acknowledgment arrives after the tool-wait dea
   const state: FakeSteeringCoordinator.FakeCoordinatorState = {
     step: { _tag: "Active", currentAttemptId: attempt1 },
     turnEpoch: 7,
-    toolWait: { waitId: "wait:build", label: "build submission", deadlineAtMs: 600_000 },
+    toolWait: {
+      waitId: "wait:build",
+      waitClass: "build_link",
+      label: "build submission",
+      deadlineAtMs: 600_000,
+    },
   };
   return Effect.gen(function* () {
     const routing = yield* SteeringRouting.SteeringRouting;

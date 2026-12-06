@@ -190,6 +190,13 @@ const migration0007 = Effect.gen(function* () {
   `;
 });
 
+const migration0008 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable Q3: a Blocked tool wait reports the tool's class and how long the steer waited.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_class TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_started_ms INTEGER`;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -198,6 +205,7 @@ const loader = Migrator.fromRecord({
   "5_SteeringTemplateUses": migration0005,
   "6_SteeringDelivery": migration0006,
   "7_SteeringOutboundEffects": migration0007,
+  "8_SteeringToolWaitClass": migration0008,
 });
 
 const run = Migrator.make({});

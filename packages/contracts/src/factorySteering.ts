@@ -275,6 +275,8 @@ export const SteeringEventPayload = Schema.Union([
     attemptId: FactoryAttemptId,
     deliveryId: TrimmedNonEmptyString,
     waitId: TrimmedNonEmptyString,
+    /** The tool's wait class (e.g. build_link), for the pilot's distribution of steer waits. */
+    waitClass: TrimmedNonEmptyString,
     /** "Delivers after <label>". */
     label: Schema.String,
     deadlineAtMs: NonNegativeInt,
@@ -284,6 +286,13 @@ export const SteeringEventPayload = Schema.Union([
     commandId: CommandId,
     deliveryState: SteeringDeliveryState,
     reason: SteeringBlockedReason,
+    /**
+     * With `tool_wait_deadline`: the tool's class and how long the steer waited. It says nothing
+     * about whether the tool is stuck; that is the B1-4 probe's call (Fable Q3, 2026-12-05).
+     */
+    toolWait: Schema.optional(
+      Schema.Struct({ waitClass: TrimmedNonEmptyString, waitAgeMs: NonNegativeInt }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("effect.claimed"),

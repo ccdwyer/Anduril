@@ -20,7 +20,12 @@ export interface FakeCoordinatorState {
   pm?: SteeringAuthorId | null;
   /** Defaults to an open turn with epoch 1; "fail" makes the lookup fail. */
   turnEpoch?: number | null | "fail";
-  toolWait?: { waitId: string; label: string; deadlineAtMs: number | null } | null;
+  toolWait?: {
+    waitId: string;
+    waitClass: string;
+    label: string;
+    deadlineAtMs: number | null;
+  } | null;
   /** Defaults to true. */
   fenceCurrent?: boolean;
   /** Defaults to unknown (null). */
