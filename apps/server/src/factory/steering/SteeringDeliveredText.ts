@@ -35,39 +35,61 @@ export const deliveredSteerText = (
   content: string,
 ): string => `${steerHeader(commandId, binding)}\n${content}`;
 
-/** Characters that render as nothing, so they could hide a header from a plain check. */
-const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu;
-/** Cyrillic and Greek letters that read as the Latin ones in "factory correction". */
-const LOOKALIKES: Record<string, string> = {
-  "\u0430": "a",
-  "\u0441": "c",
-  "\u0435": "e",
-  "\u0456": "i",
-  "\u043E": "o",
-  "\u0443": "y",
-  "\u03BF": "o",
-  "\u03B9": "i",
-};
-const LOOKALIKE = /[\u0430\u0441\u0435\u0456\u043E\u0443\u03BF\u03B9]/g;
-const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
-const HEADER_LIKE = /^\s*\[\s*factory\s*correction/;
+/** Marks and characters that render as nothing, so they could hide a header from a plain check. */
+const INVISIBLE = /[\p{M}\p{Default_Ignorable_Code_Point}]/gu;
+/** Letters from other scripts that read as the Latin ones in "factory correction", lower case. */
+const LOOKALIKES = new Map<string, string>(
+  (
+    [
+      ["a", [0x0430, 0x0251, 0x03b1]],
+      ["c", [0x0441, 0x03f2, 0x1d04]],
+      ["e", [0x0435, 0x04bd, 0x212e]],
+      ["f", [0x0493, 0xa799]],
+      ["i", [0x0456, 0x0131, 0x0269, 0x03b9, 0x04cf]],
+      ["n", [0x0578, 0x057c, 0x043f]],
+      ["o", [0x043e, 0x03bf, 0x0585, 0x03c3, 0x1d0f]],
+      ["r", [0x0433, 0x1d26, 0xab47, 0x2c85]],
+      ["t", [0x0442, 0x03c4]],
+      ["y", [0x0443, 0x04af, 0x03b3, 0x028f, 0x10e7, 0x03c5]],
+    ] as const
+  ).flatMap(([latin, codes]) => codes.map((code) => [String.fromCodePoint(code), latin] as const)),
+);
+const NON_ASCII = /[^\x00-\x7F]/gu;
+const LINE_BREAK = /\r\n|[\n\r\v\f\x85\u2028\u2029]/;
+/** An opening bracket, after any bullet, quote or emphasis, then "factory correction" as a word. */
+const HEADER_LIKE = /^[\s\p{P}\p{S}]*?[\p{Ps}<][\s\p{P}\p{S}]*factory\s*correction\b/u;
 
 /** Loose on purpose: any line that could pass for a header to the agent reading it. */
 export const isHeaderLike = (text: string): boolean =>
   text
     .normalize("NFKC")
-    .replace(INVISIBLE, "")
     .toLowerCase()
-    .replace(LOOKALIKE, (letter) => LOOKALIKES[letter] ?? letter)
+    .normalize("NFD")
+    .replace(INVISIBLE, "")
+    .replace(NON_ASCII, (letter) => LOOKALIKES.get(letter) ?? letter)
     .split(LINE_BREAK)
     .some((line) => HEADER_LIKE.test(line));
 
-/** Any string in a command that could pass for a header; ids never do. */
-export const carriesHeader = (value: unknown, depth = 0): boolean => {
-  if (typeof value === "string") return isHeaderLike(value);
-  if (depth > 6 || value === null || typeof value !== "object") return false;
-  const children: ReadonlyArray<unknown> = Array.isArray(value) ? value : Object.values(value);
-  return children.some((child) => carriesHeader(child, depth + 1));
+/** Any string in a command, key or value, at any depth, that could pass for a header. */
+export const carriesHeader = (value: unknown): boolean => {
+  const seen = new Set<object>();
+  const pending: Array<unknown> = [value];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (typeof next === "string") {
+      if (isHeaderLike(next)) return true;
+    } else if (typeof next === "object" && next !== null && !seen.has(next)) {
+      seen.add(next);
+      // One at a time: spreading a wide array overflows the argument limit.
+      if (Array.isArray(next)) for (const child of next) pending.push(child);
+      else
+        for (const [key, child] of Object.entries(next)) {
+          if (isHeaderLike(key)) return true;
+          pending.push(child);
+        }
+    }
+  }
+  return false;
 };
 
 /** Refused on every thread of a factory request, from a client, an agent or an answer. */

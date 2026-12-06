@@ -184,10 +184,20 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
   - a client: Send, edit or answer, through `FactoryStockSendGate`;
   - an agent: send, answer or delegated task, through `FactoryAgentSendGate`. A send or answer is recorded as
     refused with `forged_header`, like any other agent send. A task is checked against its parent's request.
-  - "Could pass for" is loose: after NFKC, with Unicode default-ignorable characters dropped and common Cyrillic
-    and Greek lookalike letters folded, a line that starts `[factory correction` in any case or spacing. Every
-    string in the command is checked, so a title that starts that way is refused too. An agent cannot forward a
-    delivered correction verbatim to a subagent.
+  - "Could pass for" is loose: after NFKC, case folding, with accents and default-ignorable characters dropped
+    and common Cyrillic, Greek and Armenian lookalike letters folded, a line with an opening bracket (after any
+    bullet, quote or emphasis) and then the words `factory correction`, in any spacing. Prose such as
+    `## Factory correction history` passes. Every string and key in the command is checked, at any depth, so a
+    title that starts that way is refused too. An agent cannot forward a delivered correction verbatim to a
+    subagent.
+  - Limits (Fable, 18:18 UTC). The header is a citation handle and a tie key, not a credential; nothing the
+    server decides rests on header text alone. For the B1 report:
+    1. The refusal is best effort. A header in a script the list does not cover, or text stored in a queue before
+       the gate could see it (factory off, or queued before the thread joined a request) and later started,
+       promoted or retried, can reach an agent.
+    2. Such text cannot mark a steer delivered or Applied: those need a command id in flight on that thread.
+    3. An agent cannot tell a real header from a convincing copy. What protects it is who may send to it.
+  - No nonce. The lookalike list is not extended without Fable.
 - **Before Claude scoring.** Race tests against a scripted SDK stream:
   1. echo before result;
   2. offer after the turn ended;
