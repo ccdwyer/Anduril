@@ -557,6 +557,12 @@ const migration0020 = Effect.gen(function* () {
   `;
 });
 
+// The open tool wait's own label (for example "npm run build"), shown to the PM as the tool.
+const migration0021 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_label TEXT`;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -578,9 +584,10 @@ const loader = Migrator.fromRecord({
   "18_SteeringClaudeTies": migration0018,
   "19_SteeringResendOf": migration0019,
   "20_SteeringActionScan": migration0020,
+  "21_SteeringToolWaitLabel": migration0021,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 20;
+const LATEST_STEERING_MIGRATION_ID = 21;
 
 const run = Migrator.make({});
 

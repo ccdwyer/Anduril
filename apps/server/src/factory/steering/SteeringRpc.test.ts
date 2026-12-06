@@ -17,7 +17,12 @@ import {
   WsRpcGroup,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Scope from "effect/Scope";
+import * as Exit from "effect/Exit";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -68,8 +73,9 @@ const twoPrincipals = Layer.succeed(
   }),
 );
 
-const harness = (failingInterrupts = 0) => {
+const harness = (failingInterrupts = 0, beforeRecords: Effect.Effect<void> = Effect.void) => {
   const dispatched: Array<unknown> = [];
+  const firstDispatch = Deferred.makeUnsafe<void>();
   const interrupted: Array<unknown> = [];
   let failuresLeft = failingInterrupts;
   // The root runs on Claude, the child on Codex.
@@ -83,10 +89,14 @@ const harness = (failingInterrupts = 0) => {
       : [runOf(threadId)];
   const upstream = Layer.merge(
     Layer.mock(ThreadManagement.ThreadManagementService)({
-      getThreadRecords: (threadId) => Effect.succeed({ runs: runsOf(threadId) } as never),
+      getThreadRecords: (threadId) =>
+        beforeRecords.pipe(Effect.as({ runs: runsOf(threadId) } as never)),
       getThreadShell: () => Effect.succeed({ projectId: ProjectId.make("project") } as never),
       dispatch: (command) =>
-        Effect.sync(() => void dispatched.push(command)).pipe(Effect.as({} as never)),
+        Effect.sync(() => void dispatched.push(command)).pipe(
+          Effect.andThen(Deferred.succeed(firstDispatch, undefined)),
+          Effect.as({} as never),
+        ),
       interruptThread: (input) =>
         failuresLeft-- > 0
           ? Effect.die("interrupt failed")
@@ -99,7 +109,7 @@ const harness = (failingInterrupts = 0) => {
         } as never),
     }),
   );
-  return { dispatched, interrupted, upstream };
+  return { dispatched, firstDispatch, interrupted, upstream };
 };
 
 const layerWith = (
@@ -683,4 +693,54 @@ it.effect("links a Send again to the Blocked command it replaces, once", () => {
     );
     assert.isNull(byId.get(CommandId.make("command:again"))?.status.duplicateAtMs);
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect("a Send that reached the server finishes though its connection closes", () => {
+  const reached = Deferred.makeUnsafe<void>();
+  const release = Deferred.makeUnsafe<void>();
+  const { upstream, dispatched, firstDispatch } = harness(
+    0,
+    Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release))),
+  );
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    yield* seed;
+    const sending = yield* Effect.forkChild(rpc.send(sendTo("command:closing"), alice));
+    // The socket closes once the Send is committed, while routing reads its target (Live
+    // Progress, S2).
+    yield* Deferred.await(reached);
+    // Let the caller settle into waiting on the Send.
+    for (let tries = 0; tries < 20; tries += 1) yield* Effect.yieldNow;
+    // The caller is gone at once, while routing is still waiting on the read.
+    yield* Fiber.interrupt(sending);
+    assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(sending)));
+    assert.equal(dispatched.length, 0);
+    yield* Deferred.succeed(release, undefined);
+    // The Send still reaches the agent, and classification starts right after in the same
+    // fiber: nothing else would ever retry it.
+    yield* Deferred.await(firstDispatch);
+    assert.equal(dispatched.length, 1);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect("a server shutdown still stops a Send stalled in routing", () => {
+  const reached = Deferred.makeUnsafe<void>();
+  const { upstream } = harness(
+    0,
+    Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never)),
+  );
+  return Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const services = yield* Layer.buildWithScope(layerWith(twoPrincipals, upstream), scope);
+    yield* seed.pipe(Effect.provide(services));
+    const rpc = Context.get(services, SteeringRpc.SteeringRpc);
+    const sending = yield* Effect.forkChild(
+      rpc.send(sendTo("command:stalled"), alice).pipe(Effect.provide(services)),
+    );
+    yield* Deferred.await(reached);
+    // Closing the server's scope stops the stalled Send; it does not run on past shutdown.
+    yield* Scope.close(scope, Exit.void);
+    const exit = yield* Fiber.await(sending);
+    assert.isTrue(Exit.hasInterrupts(exit));
+  });
 });

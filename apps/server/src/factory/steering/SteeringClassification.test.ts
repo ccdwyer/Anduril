@@ -229,6 +229,11 @@ it.effect("orders two material commands: the second waits for confirmation", () 
       [["held", "material"]],
     );
     assert.deepStrictEqual(yield* revisionRows, [{ intent_revision: 1, command_id: "command:a" }]);
+    // One prompt for the author, though both receipt and classification found it stale.
+    const prompts = (yield* FakeSteeringCoordinator.events).filter(
+      (event) => event.type === "steer.needs_confirmation" && event.commandId === "command:b",
+    );
+    assert.strictEqual(prompts.length, 1);
   }).pipe(Effect.provide(returning(verdict("immaterial")))),
 );
 

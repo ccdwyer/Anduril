@@ -260,6 +260,12 @@ it.effect("waits on a running tool, then delivers when the adapter acknowledges"
       deadlineAtMs: 600_000,
     });
     assert.strictEqual((yield* commandState)?.delivery_state, "waiting_on_tool");
+    // The tool's own label, for the composer to name the tool (Composer side finding (a)).
+    const sql = yield* SqlClient.SqlClient;
+    const [waiting] = yield* sql<{ readonly wait_label: string | null }>`
+      SELECT wait_label FROM factory_steering_commands WHERE command_id = ${commandId}
+    `;
+    assert.strictEqual(waiting?.wait_label, "build submission");
     assert.deepStrictEqual(
       yield* routing.acknowledge({
         commandId,
