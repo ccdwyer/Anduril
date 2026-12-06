@@ -56,6 +56,8 @@ const fakeRouting = (calls: Array<unknown>, onAcknowledge: Effect.Effect<void> =
           Effect.as({ recorded: true }),
         ),
       expireToolWaits: unused,
+      observeLate: (input) =>
+        Effect.sync(() => calls.push({ late: input })).pipe(Effect.as({ recorded: true })),
       turnEnded: (input) =>
         Effect.sync(() => calls.push({ turnEnded: input })).pipe(Effect.as({ continued: 0 })),
       resumeContinuations: unused,
@@ -65,7 +67,11 @@ const fakeRouting = (calls: Array<unknown>, onAcknowledge: Effect.Effect<void> =
   );
 };
 
-const adapter = (driver: string | null, steer: "steered" | "refused" = "steered") => {
+const adapter = (
+  driver: string | null,
+  steer: "steered" | "refused" = "steered",
+  claudeProven = false,
+) => {
   const steered: Array<{
     readonly providerTurnId: string;
     readonly deliveryId: string;
@@ -76,6 +82,7 @@ const adapter = (driver: string | null, steer: "steered" | "refused" = "steered"
     service: SteeringUpstreamDelivery.make({
       target: () => Effect.succeed(target),
       driverOf: () => Effect.succeed(driver),
+      claudeProven: () => Effect.succeed(claudeProven),
       providerTurnOf: (_attemptId, turnEpoch) =>
         Effect.succeed(turnEpoch === 7 ? "provider-turn:7" : null),
       steer: (input) =>
@@ -101,9 +108,15 @@ const deliver = (turnEpoch: number | null) => ({
 
 it.effect("gives each supported harness its A-2 capabilities, and no other a guess", () =>
   Effect.gen(function* () {
-    // Claude can run a queued prompt after the turn ends, so it is not offered one (Sol S11).
+    // Claude can run a queued prompt after the turn ends: offered one only once its session has
+    // echoed its own prompts, so the observer can bind it (Fable Q8, 17:48 UTC).
     assert.deepEqual(yield* adapter("claudeAgent").service.capabilities(base), {
       sameTurn: false,
+      nextTurn: false,
+      waitsForTools: true,
+    });
+    assert.deepEqual(yield* adapter("claudeAgent", "steered", true).service.capabilities(base), {
+      sameTurn: true,
       nextTurn: false,
       waitsForTools: true,
     });
@@ -128,10 +141,13 @@ it.effect("hands a steer to the open turn as Pending, and refuses what upstream 
         content: "Use the new icon.",
       },
     ]);
-    // Never handed to Claude, even with a turn open.
+    // Never handed to a Claude session that has not shown echoes, even with a turn open.
     const claude = adapter("claudeAgent");
     assert.deepEqual(yield* claude.service.deliver(deliver(7)), { _tag: "Refused" });
     assert.deepEqual(claude.steered, []);
+    const proven = adapter("claudeAgent", "steered", true);
+    assert.deepEqual(yield* proven.service.deliver(deliver(7)), { _tag: "Pending" });
+    assert.lengthOf(proven.steered, 1);
     const nextTurn = adapter("codex");
     assert.deepEqual(yield* nextTurn.service.deliver(deliver(null)), { _tag: "Refused" });
     // An epoch with no provider turn behind it is refused, never sent to whatever runs now.
@@ -341,6 +357,8 @@ it.effect("leaves another turn's failing receipt to the worker, never this turn'
             ? Effect.die("write failed")
             : Effect.sync(() => calls.push(input.deliveryId)).pipe(Effect.as({ recorded: true })),
         expireToolWaits: unused,
+        observeLate: (input) =>
+          Effect.sync(() => calls.push({ late: input })).pipe(Effect.as({ recorded: true })),
         turnEnded: (input) =>
           Effect.sync(() => calls.push(`ended:${input.turnEpoch}`)).pipe(
             Effect.as({ continued: 0 }),
@@ -384,6 +402,8 @@ it.effect("keeps a receipt whose write failed, so its turn end applies it", () =
             return { recorded: true };
           }),
         expireToolWaits: unused,
+        observeLate: (input) =>
+          Effect.sync(() => calls.push({ late: input })).pipe(Effect.as({ recorded: true })),
         turnEnded: (input) =>
           Effect.sync(() => calls.push(`ended:${input.turnEpoch}`)).pipe(
             Effect.as({ continued: 0 }),

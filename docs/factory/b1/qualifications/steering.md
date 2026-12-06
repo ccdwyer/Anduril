@@ -139,7 +139,8 @@ not readable across projects; the commands to add and remove it are documented.
 
 ## Q8. Claude corrections during a run (2026-12-06 05:57 UTC)
 
-**Ruling (option B).** Claude is never handed a factory steer for now. Its stock queue can run a steer after the
+**Ruling (option B).** Claude is never handed a factory steer for now. (Superseded by the binding design below:
+a session that has proven its echoes is handed one.) Its stock queue can run a steer after the
 turn has ended, outside the turn it was bound to. Codex takes a steer into the exact open provider turn only.
 
 - A test proves the Claude adapter is never offered a factory steer.
@@ -217,8 +218,41 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
 
   A session qualifies only from echoes of messages it sends anyway, never a probe.
 
-- Still to do: slice 2, the observer and its header parser, with its receipts, the three Blocked wordings and the
-  race tests.
+- **The observer (built, slice 2a).** `ClaudeSteerObserver.ts` wraps the stock runner in the provider layers.
+  With the factory off, the runner is the stock one.
+  - Routing hands a Claude session a factory steer only once that session has echoed a prompt it sent anyway.
+    Until then the steer is Blocked as before (`adapter_cannot_deliver`). A new session starts unproven.
+  - On offer, the observer reads the exact header. It ties the prompt uuid only when the text names exactly one
+    command that is in flight to this thread and not tied yet. Any other offer with the header is refused, and
+    so is a retry of a hand-off it refused: the stock worker retries a failed steer while the adapter holds
+    its turn, and only steering writes the header.
+  - With no native turn open, it refuses the offer and the steer is Blocked `adapter_refused`. The adapter's
+    stock offer-failure path drops its pending steer; the session goes on.
+  - An echo before the turn's result counts as received, at Accepted. A result first gives
+    `queued_after_turn`; a later echo gives `ran_after_turn`; a session that ends first gives
+    `session_ended_unrun`. Ties are stored (`factory_steering_claude_ties`), so a later session's echo is still
+    seen.
+  - It reads turns as the adapter does. In a steered turn that was not interrupted, an `aborted_streaming` or
+    `aborted_tools` result is a segment, not the turn's end. A result echoing only another turn's prompts,
+    and an empty session-task result, end nothing.
+  - The adapter holds a turn whose successful result echoes while one of its steers still waits; that steer
+    runs as a later native turn. The observer keeps such a turn closed, so no correction joins it, until the
+    adapter ends it: at that steer's result once it starts, or when the last waiting steer is dropped first.
+    A stopped turn is not held: Stop drops its queued prompts unread.
+  - Before the prompt that started a turn echoes (a steer's echo does not count), a result may be another
+    turn's, as the adapter judges it; after, any result but a steering abort ends the turn.
+  - Offers, frames and the session's end take turns, so a result that overtakes an offer leaves its steer
+    `queued_after_turn`, never received.
+  - Each query owns its proof and its ties. It ties a steer only once it has itself echoed a prompt it sends
+    anyway, whatever routing saw of an earlier query. A replaced query's end clears neither for its successor, and an
+    echo of an older query's steer counts as `ran_after_turn`.
+  - Observations reach routing by the receipt path, and the turn's end applies them first. A late steer stays
+    Blocked with no level; a receipt never makes it delivered. What Claude did with a steer it was offered
+    replaces a `tool_wait_deadline` block.
+  - The composer reads the same live proof as routing.
+  - Tests cover race cases 1 to 5, 7 and 8 against a scripted stream. Case 6, the live trial, is before scoring.
+- Still to do: slice 2b, Send again after `session_ended_unrun` (the link and the duplicate mark), and the real-
+  Claude check of resume replay.
 
 ## Q9. Who acts in steering (2026-12-06 06:20 UTC)
 
@@ -447,8 +481,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q6 wiring: apply `builderEnvironment` and `builderLaunch` where builder provider processes start, and
   `builderMcpCapabilities` where their MCP session is issued. This needs a way to tell a builder thread
   apart when its session starts.
-- Q8: Claude prompt binding is not built, so B1 cannot score on Claude yet. Codex steers reach only the exact
-  open provider turn.
+- Q8: Claude prompt binding is built (slice 2a), but B1 cannot score on Claude yet: slice 2b and the live
+  trial on real Claude come first. Codex steers reach only the exact open provider turn.
 - Q10: agent sends are built. Still to do: freeze must refuse `delegated_task.request`. It is on the freeze slice's
   list, and B1-18 must show it before scoring (Fable, 16:05 UTC).
 - Q10: the agent-message consistency check is a service read. Showing it to the PM and counting it in reports goes

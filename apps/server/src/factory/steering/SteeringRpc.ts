@@ -188,7 +188,11 @@ const make = Effect.gen(function* () {
     const upstream =
       row.attempt_id === null ? null : yield* port.target(FactoryAttemptId.make(row.attempt_id));
     const harness = upstream === null ? null : yield* port.driverOf(upstream);
-    const capabilities = SteeringUpstreamDelivery.capabilitiesOf(harness);
+    // The live proof routing reads, so the composer offers what routing would deliver (Sol S6).
+    const capabilities = SteeringUpstreamDelivery.capabilitiesOf(
+      harness,
+      upstream === null ? false : yield* port.claudeProven(upstream),
+    );
     const sameTurn = capabilities?.sameTurn === true;
     const nextTurn = capabilities?.nextTurn === true;
     const label = row.label.trim();

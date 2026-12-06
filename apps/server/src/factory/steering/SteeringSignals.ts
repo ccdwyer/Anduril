@@ -12,7 +12,7 @@ import * as Ref from "effect/Ref";
 
 import { forkParked } from "../../serverActivation.ts";
 import { factorySteerDelivery } from "./SteeringMessageIds.ts";
-import { SteeringRouting } from "./SteeringRouting.ts";
+import { SteeringRouting, type SteeringLateReason } from "./SteeringRouting.ts";
 
 interface SteerUpdate {
   readonly driver: ProviderDriverKind;
@@ -31,12 +31,16 @@ export class FactorySteerSignals extends Context.Reference<{
   defaultValue: () => ({ steerUpdated: () => Effect.void }),
 }) {}
 
-interface ProvenReceipt {
+interface ObservedHandOff {
   readonly providerTurnId: string;
   readonly commandId: CommandId;
   readonly deliveryId: string;
-  readonly level: SteeringDeliveryLevel;
 }
+
+/** A native receipt, or what the Claude observer saw after the turn ended (Fable Q8). */
+export type SteerObservation =
+  | (ObservedHandOff & { readonly kind: "receipt"; readonly level: SteeringDeliveryLevel })
+  | (ObservedHandOff & { readonly kind: "late"; readonly reason: SteeringLateReason });
 
 /**
  * The ingestor sits under routing's own dependencies, so it only records a receipt; the
@@ -46,7 +50,7 @@ class SteerReceipts extends Context.Service<
   SteerReceipts,
   {
     // Kept until the acknowledger has handed them over, so a turn end can apply them first.
-    readonly pending: Ref.Ref<ReadonlyArray<ProvenReceipt>>;
+    readonly pending: Ref.Ref<ReadonlyArray<SteerObservation>>;
     readonly wake: Queue.Queue<void>;
   }
 >()("t3/factory/steering/SteeringSignals/SteerReceipts") {}
@@ -54,7 +58,7 @@ class SteerReceipts extends Context.Service<
 export const layerReceipts = Layer.effect(
   SteerReceipts,
   Effect.all({
-    pending: Ref.make<ReadonlyArray<ProvenReceipt>>([]),
+    pending: Ref.make<ReadonlyArray<SteerObservation>>([]),
     wake: Queue.unbounded<void>(),
   }),
 );
@@ -81,19 +85,35 @@ export const layer = Layer.effect(
         const delivery = factorySteerDelivery(update.messageId);
         const level = levelFor(update.driver);
         if (delivery === null || level === null) return;
-        const receipt = { ...delivery, level };
-        yield* Ref.update(receipts.pending, (pending) => [...pending, receipt]);
-        yield* Queue.offer(receipts.wake, undefined);
+        yield* record(receipts, { ...delivery, kind: "receipt", level });
       }),
     };
   }),
 );
 
-const acknowledgement = ({ commandId, deliveryId, level }: ProvenReceipt) => ({
-  commandId,
-  deliveryId,
-  level,
+const record = (receipts: SteerReceipts["Service"], observation: SteerObservation) =>
+  Ref.update(receipts.pending, (pending) => [...pending, observation]).pipe(
+    Effect.andThen(Queue.offer(receipts.wake, undefined)),
+  );
+
+/** For the Claude observer, which sits in the provider layers beside the ingestor. */
+export const makeObserve = Effect.gen(function* () {
+  const receipts = yield* SteerReceipts;
+  return (observation: SteerObservation) => record(receipts, observation);
 });
+
+const handTo = (routing: SteeringRouting["Service"], observation: SteerObservation) =>
+  observation.kind === "receipt"
+    ? routing.acknowledge({
+        commandId: observation.commandId,
+        deliveryId: observation.deliveryId,
+        level: observation.level,
+      })
+    : routing.observeLate({
+        commandId: observation.commandId,
+        deliveryId: observation.deliveryId,
+        reason: observation.reason,
+      });
 
 /**
  * Hands the receipts for one provider turn to routing; a repeat changes nothing. That turn's end
@@ -105,7 +125,7 @@ export const pendingAcknowledger = Effect.gen(function* () {
   return Effect.fn("SteeringSignals.acknowledgePending")(function* (providerTurnId: string) {
     for (const receipt of yield* Ref.get(receipts.pending)) {
       if (receipt.providerTurnId === providerTurnId) {
-        yield* routing.acknowledge(acknowledgement(receipt));
+        yield* handTo(routing, receipt);
       }
     }
   });
@@ -117,9 +137,9 @@ export const startAcknowledger = Effect.gen(function* () {
   const routing = yield* SteeringRouting;
   // A receipt whose write failed stays pending for the next wake or the turn end to retry.
   const handOver = Effect.gen(function* () {
-    const handed: Array<ProvenReceipt> = [];
+    const handed: Array<SteerObservation> = [];
     for (const receipt of yield* Ref.get(receipts.pending)) {
-      yield* routing.acknowledge(acknowledgement(receipt)).pipe(
+      yield* handTo(routing, receipt).pipe(
         Effect.andThen(Effect.sync(() => handed.push(receipt))),
         Effect.catchCause((cause) =>
           Effect.logWarning("factory.steering.acknowledge-failed", { ...receipt, cause }),
