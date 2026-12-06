@@ -33,6 +33,8 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -110,6 +112,7 @@ interface CommandRow {
   readonly blocked_reason: string | null;
   readonly wait_class: string | null;
   readonly wait_deadline_ms: number | null;
+  readonly wait_label: string | null;
   readonly delivery_level: string | null;
   readonly continued_from_epoch: number | null;
   readonly not_applied: string | null;
@@ -126,7 +129,8 @@ const statusOf = (row: CommandRow): SteeringReceiptStatus =>
     toolWait:
       row.delivery_state === "waiting_on_tool" && row.wait_deadline_ms !== null
         ? {
-            label: "Correction waits for the running tool",
+            // The tool's own label; the composer writes the sentence around it.
+            label: row.wait_label ?? row.wait_class ?? "tool",
             waitClass: row.wait_class ?? "tool",
             deadlineAtMs: row.wait_deadline_ms,
           }
@@ -152,6 +156,7 @@ const unheldMessage = (
 });
 
 const make = Effect.gen(function* () {
+  const sends = yield* FiberSet.make();
   const sql = yield* SqlClient.SqlClient;
   const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
   const identity = yield* SteeringIdentity.SteeringIdentity;
@@ -257,7 +262,7 @@ const make = Effect.gen(function* () {
     const commandRows = yield* sql<CommandRow>`
         SELECT c.command_id, c.payload_json, c.delivery_state, c.expected_intent_revision,
                c.blocked_reason, c.wait_class,
-               c.wait_deadline_ms, c.delivery_level, c.continued_from_epoch, c.resend_of,
+               c.wait_deadline_ms, c.wait_label, c.delivery_level, c.continued_from_epoch, c.resend_of,
                c.duplicate_at,
                (SELECT a.cause FROM factory_steering_applications a
                 WHERE a.command_id = c.command_id AND a.delivery_id = c.delivery_id
@@ -380,7 +385,7 @@ const make = Effect.gen(function* () {
     } satisfies SteeringComposerState;
   });
 
-  const send: SteeringRpc["Service"]["send"] = Effect.fn("SteeringRpc.send")(
+  const sendNow: SteeringRpc["Service"]["send"] = Effect.fn("SteeringRpc.sendNow")(
     function* (input, session) {
       const refuse = (reason: FactorySteeringSendRefused["reason"]) =>
         new FactorySteeringSendRefused({ commandId: input.commandId, reason });
@@ -410,6 +415,19 @@ const make = Effect.gen(function* () {
         .get(input.commandId)
         .pipe(Effect.catchTags({ SteeringReceiptStoreError: () => Effect.succeedNone }));
       return Option.getOrElse(latest, () => receipt);
+    },
+  );
+
+  /**
+   * A Send that reached the server is committed, routed and classified even if its connection
+   * closes meanwhile: nothing retries a committed Send that was never routed (Live Progress S2).
+   * It runs in a fiber the steering service owns, so a closed connection stops only the wait for
+   * its answer, and a server shutdown still interrupts it (Sol S1).
+   */
+  const send: SteeringRpc["Service"]["send"] = Effect.fn("SteeringRpc.send")(
+    function* (input, session) {
+      const running = yield* FiberSet.run(sends, sendNow(input, session));
+      return yield* Fiber.join(running);
     },
   );
 

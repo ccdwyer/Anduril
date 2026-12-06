@@ -501,6 +501,15 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - for a material command, actions are speculative until its bound revision has reached the agent;
   - `steer.applied` and `steer.not_applied` carry the count of read-only actions skipped;
   - Verified is a separate fact recorded by `recordVerification` and never implied by Applied.
+- Small fixes after Q4 slice 4a:
+  - A `factory.steering.send` that reached the server runs in a fiber the steering service owns: a Send whose
+    connection closes is still committed, routed and classified, and a server shutdown still stops it. Nothing
+    retries a committed Send that was never routed, and the composer's outbox only covers a request that never
+    reached the server (Live Progress's lost-Send case).
+  - A tool wait stores the wait's own label (`wait_label`), and the composer state sends it as `toolWait.label`
+    in place of a fixed sentence (Composer's side finding (a)).
+  - A Send that receipt already held as `needs_confirmation` logs one `steer.needs_confirmation`, not a second
+    one when classification finds it stale at the same revision.
 - Q4 wiring, slice 4a (Fable, 20:45 UTC):
   - `SteeringDeliveredText.ts` adds the fixed citation line to every delivered steer; the Claude observer's
     whole-block check reads it from the header, so both sides agree. `citationOf` finds a command's id in an

@@ -413,21 +413,26 @@ const make = Effect.gen(function* () {
       // Ordered behind another material command: the author confirms before it executes.
       const current = yield* coordinator.currentIntentRevision(requestId);
       yield* setPending("held", "material");
-      yield* sql`
+      // One prompt per change: receipt may already have asked at this revision.
+      const changed = yield* sql`
         UPDATE factory_steering_commands
         SET delivery_state = 'needs_confirmation', current_intent_revision = ${current}
         WHERE command_id = ${commandId}
           AND delivery_state NOT IN ('undeliverable', 'withdrawn', 'applied', 'verified')
+          AND NOT (delivery_state = 'needs_confirmation'
+                   AND current_intent_revision IS ${current})
+        RETURNING command_id
       `;
-      yield* appendEvent({
-        ...event,
-        payload: {
-          type: "steer.needs_confirmation",
-          commandId,
-          deliveryState: "needs_confirmation",
-          currentIntentRevision: current,
-        },
-      });
+      if (changed.length > 0)
+        yield* appendEvent({
+          ...event,
+          payload: {
+            type: "steer.needs_confirmation",
+            commandId,
+            deliveryState: "needs_confirmation",
+            currentIntentRevision: current,
+          },
+        });
       return {
         outcome: outcome("material", { staleRevision: true }),
         reopened: [],

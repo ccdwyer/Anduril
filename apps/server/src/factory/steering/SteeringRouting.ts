@@ -541,6 +541,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 SET delivery_state = ${breached ? "blocked" : "waiting_on_tool"},
                     blocked_reason = ${breached ? "tool_wait_deadline" : null},
                     wait_id = ${wait.waitId}, wait_class = ${wait.waitClass},
+                    wait_label = ${wait.label},
                     wait_started_ms = ${nowMs}, wait_deadline_ms = ${deadlineAtMs}
                 WHERE command_id = ${commandId} AND delivery_state = 'routed'
                   AND delivery_id = ${deliveryId}
@@ -765,7 +766,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                     delivery_id = command_id || '#' || (delivery_seq + 1),
                     delivery_turn_epoch = NULL, continued_from_epoch = ${turnEpoch},
                     delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
-                    wait_deadline_ms = NULL, wait_class = NULL, wait_started_ms = NULL,
+                    wait_deadline_ms = NULL, wait_class = NULL, wait_label = NULL, wait_started_ms = NULL,
                     blocked_reason = NULL
                 WHERE command_id = ${row.command_id} AND delivery_id = ${row.delivery_id}
                   AND delivered_at IS NULL
