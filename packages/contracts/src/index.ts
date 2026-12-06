@@ -79,5 +79,5 @@ export * from "./agentFeedback.ts";
 export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
-export * from "./factorySteeringIdentityShim.ts";
+export * from "./factory.ts";
 export * from "./factorySteering.ts";

@@ -1,0 +1,76 @@
+import { assert, describe, it } from "@effect/vitest";
+
+import type { OrchestrationV2StoredEvent } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+
+import { classifyCommand, mapUpstreamEvent, sanitizeCommand } from "./FactoryEventMapping.ts";
+
+describe("FactoryEventMapping labels (B1-2)", () => {
+  it("shows only allowlisted program and subcommand words", () => {
+    assert.strictEqual(sanitizeCommand("vp test run --reporter=dot"), "vp test run");
+    assert.strictEqual(sanitizeCommand("/usr/local/bin/pnpm install"), "pnpm install");
+    assert.strictEqual(sanitizeCommand("FOO=bar npm run build"), "command");
+    assert.strictEqual(sanitizeCommand('git commit -m "private text"'), "git commit");
+    assert.strictEqual(sanitizeCommand("curl --header $HDR https://x"), "curl");
+    assert.strictEqual(sanitizeCommand("deploy --token abc"), "command");
+    assert.strictEqual(sanitizeCommand("npm run my-private-script"), "npm run");
+    assert.strictEqual(sanitizeCommand("tsc -b && vp lint"), "tsc");
+    assert.strictEqual(sanitizeCommand("echo one\necho two"), "echo");
+    // A short unquoted value is dropped like any other argument, even one that looks like a
+    // subcommand of another program.
+    assert.strictEqual(sanitizeCommand("echo hunter2"), "echo");
+    assert.strictEqual(sanitizeCommand("echo status"), "echo");
+    assert.strictEqual(sanitizeCommand("curl --oauth2-bearer checkout"), "curl");
+    assert.strictEqual(sanitizeCommand("git -C checkout status"), "git");
+    assert.strictEqual(sanitizeCommand("xcodebuild -scheme App test"), "xcodebuild");
+  });
+
+  it("classifies commands into the frozen wait classes", () => {
+    assert.strictEqual(classifyCommand("vp test run"), "test_run");
+    assert.strictEqual(classifyCommand("pnpm vitest run src"), "test_run");
+    assert.strictEqual(classifyCommand("xcodebuild -scheme App test"), "test_run");
+    assert.strictEqual(classifyCommand("xcodebuild -scheme App build"), "build_link");
+    assert.strictEqual(classifyCommand("vp lint"), "lint");
+    assert.strictEqual(classifyCommand("pnpm install"), "dependency_install");
+    assert.strictEqual(classifyCommand("pod install"), "dependency_install");
+    assert.strictEqual(classifyCommand("ls -la"), "tool");
+  });
+
+  it("closes a command that exits non-zero as a failure with its signature", () => {
+    const ops = mapUpstreamEvent({
+      sequence: 1,
+      commandId: null,
+      event: {
+        type: "turn-item.updated",
+        threadId: "t",
+        occurredAt: DateTime.makeUnsafe(0),
+        payload: {
+          id: "i",
+          threadId: "t",
+          providerTurnId: "p",
+          type: "command_execution",
+          status: "completed",
+          input: "vp test run",
+          exitCode: 1,
+          updatedAt: DateTime.makeUnsafe(0),
+        },
+      },
+    } as unknown as OrchestrationV2StoredEvent);
+    assert.deepStrictEqual(
+      ops.map((op) => (op.op === "event" ? [op.kind, op.label, op.payload] : op.op)) as unknown[],
+      [
+        [
+          "wait_closed",
+          "vp test run",
+          {
+            type: "wait_closed",
+            waitId: "item:i",
+            outcome: "failed",
+            failureSignature: "test_run:vp test run exit 1",
+          },
+        ],
+        ["action", "vp test run failed", { type: "action", itemKind: "command_execution" }],
+      ],
+    );
+  });
+});

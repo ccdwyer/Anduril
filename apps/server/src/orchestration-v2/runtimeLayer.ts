@@ -1,4 +1,7 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
+import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
+import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
+import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -436,6 +439,8 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 );
 
 export const layer = Layer.mergeAll(
+  // B1 live progress: the same layer reference as the ingestor and monitor, so one coordinator.
+  FactoryCoordinator.layer,
   layerCommandOutputHubProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
@@ -450,6 +455,18 @@ export const layer = Layer.mergeAll(
 );
 
 export const layerProduction = Layer.mergeAll(
+  // B1 live progress: off unless T3CODE_FACTORY=1. Both share one coordinator (layers memoize by
+  // reference), so live delivery sees every append.
+  FactoryIngestor.layer.pipe(Layer.provide(Layer.merge(FactoryCoordinator.layer, layerEventSink))),
+  FactoryMonitor.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        FactoryCoordinator.layer,
+        layerProviderSessionManagerProvided,
+        layerCommandOutputHubProvided,
+      ),
+    ),
+  ),
   WorktreeBranchSync.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),
   ),

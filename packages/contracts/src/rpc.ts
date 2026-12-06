@@ -7,6 +7,12 @@ import {
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
+  FACTORY_WS_METHODS,
+  FactoryActivityError,
+  FactoryActivityStreamItem,
+  FactorySubscribeActivityInput,
+} from "./factory.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -2660,6 +2666,14 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+// B1 live progress: one request's activity, a snapshot first and then every later event.
+const WsFactorySubscribeActivityRpc = Rpc.make(FACTORY_WS_METHODS.subscribeActivity, {
+  payload: FactorySubscribeActivityInput,
+  success: FactoryActivityStreamItem,
+  error: Schema.Union([FactoryActivityError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2940,4 +2954,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  // B1 live progress
+  WsFactorySubscribeActivityRpc,
 ).middleware(RpcScopeAuthorization);

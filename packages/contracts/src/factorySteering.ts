@@ -11,7 +11,7 @@ import {
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
-} from "./factorySteeringIdentityShim.ts";
+} from "./factory.ts";
 
 export const SteeringAuthorId = TrimmedNonEmptyString.pipe(Schema.brand("SteeringAuthorId"));
 export type SteeringAuthorId = typeof SteeringAuthorId.Type;

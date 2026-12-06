@@ -1,0 +1,385 @@
+import type {
+  FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryEventId,
+  FactoryEventInput,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts";
+import {
+  FACTORY_COORDINATOR_EMITTER_PREFIX,
+  FACTORY_TURN_ENDED,
+  FACTORY_TURN_STARTED,
+} from "@t3tools/shared/factoryActivity";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { forkParked } from "../serverActivation.ts";
+import * as FactoryCoordinator from "./FactoryCoordinator.ts";
+import { type FactoryMapOp, mapUpstreamEvent } from "./FactoryEventMapping.ts";
+
+/**
+ * B1-2: follows upstream's stored orchestration events and turns them into factory events on the
+ * actual chat path. Each upstream event and the cursor commit in one transaction, so a restart
+ * resumes exactly where it stopped, with no duplicate and no gap.
+ */
+
+const CURSOR = "orchestration-v2";
+
+interface Placement {
+  readonly requestId: FactoryRequestId;
+  readonly stepId: FactoryStepId;
+  readonly parentStepId: FactoryStepId | null;
+  readonly label: string;
+  readonly emitterId: FactoryEmitterId | null;
+}
+
+const stepFor = (threadId: string) => `step:${threadId}` as FactoryStepId;
+/** One emitter per thread: a provider session can serve several threads at once. */
+const sessionEmitter = (sessionId: string, threadId: string) =>
+  `session:${sessionId}:${threadId}` as FactoryEmitterId;
+
+export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(function* (
+  stored: OrchestrationV2StoredEvent,
+  options: { readonly replayed: boolean },
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+  let index = 0;
+  // Status transitions are judged once per upstream event; one transition may map to several events.
+  const itemDecisions = new Map<string, boolean>();
+  const nextEventId = () => `ingest:${stored.sequence}:${index++}` as FactoryEventId;
+
+  const placement = Effect.fn("FactoryIngestor.placement")(function* (threadId: string) {
+    const rows = yield* sql<{
+      readonly request_id: string;
+      readonly step_id: string;
+      readonly parent_step_id: string | null;
+      readonly label: string;
+      readonly emitter_id: string | null;
+    }>`
+      SELECT request_id, step_id, parent_step_id, label, emitter_id
+      FROM factory_threads WHERE thread_id = ${threadId}
+    `;
+    const row = rows[0];
+    // A thread first seen through a later event is its own request.
+    return row === undefined
+      ? ({
+          requestId: threadId as FactoryRequestId,
+          stepId: stepFor(threadId),
+          parentStepId: null,
+          label: "Thread",
+          emitterId: null,
+        } satisfies Placement)
+      : ({
+          requestId: row.request_id as FactoryRequestId,
+          stepId: row.step_id as FactoryStepId,
+          parentStepId: row.parent_step_id as FactoryStepId | null,
+          label: row.label,
+          emitterId: row.emitter_id as FactoryEmitterId | null,
+        } satisfies Placement);
+  });
+
+  const activeTarget = Effect.fn("FactoryIngestor.activeTarget")(function* (place: Placement) {
+    const targets = yield* coordinator.currentTargets(place.requestId);
+    return targets.find((target) => target.stepId === place.stepId);
+  });
+
+  /** The runner's opening handshake for the attempt it now serves (a re-lease is a new epoch). */
+  const handshake = Effect.fn("FactoryIngestor.handshake")(function* (
+    place: Placement,
+    emitterId: FactoryEmitterId,
+    attemptId: FactoryAttemptId,
+  ) {
+    yield* coordinator.bindEmitter({ attemptId, emitterId });
+    const target = yield* activeTarget(place);
+    if (target === undefined || target.attemptId !== attemptId) return;
+    const observedAt = yield* coordinator.now;
+    yield* coordinator.openEmitterEpoch(emitterId, (emitterEpoch) => ({
+      eventId: nextEventId(),
+      requestId: place.requestId,
+      runId: target.runId,
+      stepId: place.stepId,
+      attemptId,
+      turnEpoch: null,
+      leaseFence: target.leaseFence,
+      emitterId,
+      emitterEpoch,
+      sourceSeq: 0 as FactoryEventInput["sourceSeq"],
+      observedAt,
+      replayed: false,
+      kind: "liveness",
+      label: "Runner connected",
+      // Same host and process clock as the coordinator.
+      payload: { type: "handshake", clockOffsetMs: 0, clockUncertaintyMs: 0 },
+    }));
+  });
+
+  /**
+   * Appends a runner event. An event that names no turn takes the step's current tuple. One that
+   * names a turn takes the tuple that turn ran under, or none when the turn is unknown, so the
+   * coordinator stores a superseded or unknown turn's event as late.
+   */
+  const appendRunner = Effect.fn("FactoryIngestor.appendRunner")(function* (
+    place: Placement,
+    event: Pick<FactoryEventInput, "kind" | "label" | "payload" | "observedAt">,
+    turn: FactoryCoordinator.FactoryTurnOwner | null | undefined,
+  ) {
+    const target = yield* activeTarget(place);
+    const tuple =
+      turn === undefined
+        ? {
+            attemptId: target?.attemptId ?? null,
+            runId: target?.runId ?? null,
+            leaseFence: target?.leaseFence ?? null,
+            turnEpoch: target?.turnEpoch ?? null,
+          }
+        : turn === null
+          ? {
+              attemptId: target?.attemptId ?? null,
+              runId: target?.runId ?? null,
+              leaseFence: target?.leaseFence ?? null,
+              turnEpoch: null,
+            }
+          : turn;
+    const emitterId =
+      target?.emitterId ?? place.emitterId ?? (`session:none:${place.stepId}` as FactoryEmitterId);
+    const emitterEpoch = (target?.emitterEpoch ?? 1) as FactoryEmitterEpoch;
+    const sourceSeq = yield* coordinator.allocateSourceSeq(emitterId, emitterEpoch);
+    yield* coordinator.appendEvent({
+      ...event,
+      ...tuple,
+      eventId: nextEventId(),
+      requestId: place.requestId,
+      stepId: place.stepId,
+      emitterId,
+      emitterEpoch,
+      sourceSeq: sourceSeq as FactoryEventInput["sourceSeq"],
+      replayed: options.replayed,
+    });
+  });
+
+  /** Unmapped upstream events: attribution only, so the coordinator authors them. */
+  const appendUnknown = Effect.fn("FactoryIngestor.appendUnknown")(function* (
+    place: Placement,
+    event: Pick<FactoryEventInput, "kind" | "label" | "payload" | "observedAt">,
+  ) {
+    const emitterId =
+      `${FACTORY_COORDINATOR_EMITTER_PREFIX}ingest:${place.requestId}` as FactoryEmitterId;
+    const emitterEpoch = 1 as FactoryEmitterEpoch;
+    const sourceSeq = yield* coordinator.allocateSourceSeq(emitterId, emitterEpoch);
+    yield* coordinator.appendEvent({
+      ...event,
+      eventId: nextEventId(),
+      requestId: place.requestId,
+      runId: null,
+      stepId: place.stepId,
+      attemptId: null,
+      turnEpoch: null,
+      leaseFence: null,
+      emitterId,
+      emitterEpoch,
+      sourceSeq: sourceSeq as FactoryEventInput["sourceSeq"],
+      replayed: options.replayed,
+    });
+  });
+
+  const apply = Effect.fn("FactoryIngestor.apply")(function* (op: FactoryMapOp) {
+    switch (op.op) {
+      case "place_thread": {
+        // A subagent joins whatever request its root belongs to, including a workflow run.
+        const requestId =
+          op.workflowRunId === null
+            ? (yield* placement(op.requestThreadId)).requestId
+            : `workflow:${op.workflowRunId}`;
+        yield* sql`
+          INSERT INTO factory_threads (thread_id, request_id, step_id, parent_step_id, label)
+          VALUES (
+            ${op.threadId}, ${requestId}, ${stepFor(op.threadId)},
+            ${op.parentThreadId === null ? null : stepFor(op.parentThreadId)}, ${op.label}
+          )
+          ON CONFLICT (thread_id) DO UPDATE SET label = excluded.label
+        `;
+        return;
+      }
+      case "attempt": {
+        const place = yield* placement(op.threadId);
+        const attemptId = op.attemptId as FactoryAttemptId;
+        if (op.phase === "ended") {
+          yield* coordinator.endAttempt(attemptId);
+          return;
+        }
+        if (op.phase === "queued") return;
+        const known = (yield* activeTarget(place))?.attemptId === attemptId;
+        if (known) return;
+        yield* coordinator.registerAttempt({
+          requestId: place.requestId,
+          runId: op.runId as FactoryRunId,
+          stepId: place.stepId,
+          parentStepId: place.parentStepId,
+          attemptId,
+          label: place.label,
+        });
+        if (place.emitterId !== null) yield* handshake(place, place.emitterId, attemptId);
+        return;
+      }
+      case "session_attached": {
+        const place = yield* placement(op.threadId);
+        const emitterId = sessionEmitter(op.sessionId, op.threadId);
+        yield* sql`
+          INSERT INTO factory_threads (
+            thread_id, request_id, step_id, parent_step_id, label, emitter_id, provider_session_id
+          ) VALUES (
+            ${op.threadId}, ${place.requestId}, ${place.stepId}, ${place.parentStepId},
+            ${place.label}, ${emitterId}, ${op.sessionId}
+          )
+          ON CONFLICT (thread_id) DO UPDATE SET
+            emitter_id = excluded.emitter_id, provider_session_id = excluded.provider_session_id
+        `;
+        const target = yield* activeTarget(place);
+        if (target !== undefined) yield* handshake(place, emitterId, target.attemptId);
+        return;
+      }
+      case "turn": {
+        const place = yield* placement(op.threadId);
+        const attemptId = op.attemptId as FactoryAttemptId;
+        const target = yield* activeTarget(place);
+        if (target === undefined || target.attemptId !== attemptId) return;
+        const epoch = yield* coordinator.turnEpochFor({
+          attemptId,
+          nativeTurnRef: op.nativeTurnRef,
+        });
+        const observedAt = op.observedAt;
+        const marker = (
+          itemKind: string,
+          label: string,
+          turnEpoch: FactoryCoordinator.FactoryTurnOwner["turnEpoch"],
+        ) =>
+          appendRunner(
+            place,
+            { kind: "action", label, payload: { type: "action", itemKind }, observedAt },
+            {
+              attemptId,
+              runId: target.runId,
+              leaseFence: target.leaseFence,
+              turnEpoch,
+            },
+          );
+        if (op.phase === "started") {
+          if (epoch !== null) return;
+          // A new turn starts only after the old one is confirmed ended (plan 3.1).
+          if (target.turnOpen && target.turnEpoch !== null) {
+            yield* marker(FACTORY_TURN_ENDED, "Turn interrupted", target.turnEpoch);
+            yield* coordinator.endTurn({
+              attemptId,
+              turnEpoch: target.turnEpoch,
+              reason: "interrupted",
+            });
+          }
+          const turnEpoch = yield* coordinator.beginTurn(attemptId, op.nativeTurnRef);
+          yield* marker(FACTORY_TURN_STARTED, op.label, turnEpoch);
+          return;
+        }
+        if (epoch === null || !target.turnOpen || target.turnEpoch !== epoch) return;
+        yield* marker(FACTORY_TURN_ENDED, op.label, epoch);
+        yield* coordinator.endTurn({ attemptId, turnEpoch: epoch, reason: "completed" });
+        return;
+      }
+      case "event": {
+        if (op.itemKey !== null) {
+          const { itemId, status } = op.itemKey;
+          let changed = itemDecisions.get(itemId);
+          if (changed === undefined) {
+            const previous = yield* sql<{ readonly status: string }>`
+              SELECT status FROM factory_item_state WHERE item_key = ${itemId}
+            `;
+            changed = previous[0]?.status !== status;
+            itemDecisions.set(itemId, changed);
+            if (changed) {
+              yield* sql`
+                INSERT INTO factory_item_state (item_key, status) VALUES (${itemId}, ${status})
+                ON CONFLICT (item_key) DO UPDATE SET status = excluded.status
+              `;
+            }
+          }
+          if (!changed) return;
+        }
+        const place = yield* placement(op.threadId);
+        const event = {
+          kind: op.kind,
+          label: op.label,
+          payload: op.payload,
+          observedAt: op.observedAt,
+        };
+        if (op.kind === "unknown") return yield* appendUnknown(place, event);
+        const turn =
+          op.nativeTurnRef === null
+            ? undefined
+            : yield* coordinator.turnOwner({
+                requestId: place.requestId,
+                stepId: place.stepId,
+                nativeTurnRef: op.nativeTurnRef,
+              });
+        return yield* appendRunner(place, event, turn);
+      }
+    }
+  });
+
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      for (const op of mapUpstreamEvent(stored)) yield* apply(op);
+      yield* sql`
+        INSERT INTO factory_ingest_cursor (name, upstream_sequence)
+        VALUES (${CURSOR}, ${stored.sequence})
+        ON CONFLICT (name) DO UPDATE SET upstream_sequence = excluded.upstream_sequence
+      `;
+    }),
+  );
+});
+
+export const readIngestCursor = Effect.fn("FactoryIngestor.readIngestCursor")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly upstream_sequence: number }>`
+    SELECT upstream_sequence FROM factory_ingest_cursor WHERE name = ${CURSOR}
+  `;
+  return rows[0]?.upstream_sequence ?? 0;
+});
+
+/** Off unless T3CODE_FACTORY=1, so the factory never changes an ordinary install. */
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
+    if (!enabled) return;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const follow = Effect.gen(function* () {
+      const cursor = yield* readIngestCursor();
+      const caughtUpAt = yield* eventSink.latestSequence();
+      yield* Stream.runForEach(eventSink.stream({ afterSequence: cursor }), (stored) =>
+        ingestStoredEvent(stored, { replayed: stored.sequence <= caughtUpAt }),
+      );
+    });
+    // A failed event rolls back with its cursor, so each retry resumes from the last committed
+    // event; one that keeps failing stops the ingestor rather than being skipped.
+    yield* forkParked(
+      follow.pipe(
+        Effect.tapCause((cause) =>
+          Effect.logWarning("Factory ingest failed; retrying from the last committed event", {
+            cause,
+          }),
+        ),
+        Effect.retry({ schedule: Schedule.exponential("1 second"), times: 5 }),
+        Effect.catchCause((cause) =>
+          Effect.logError("Factory ingestor stopped after repeated failures", { cause }),
+        ),
+      ),
+    );
+  }),
+);

@@ -1,0 +1,380 @@
+import { assert, it } from "@effect/vitest";
+import { type FactoryRequestId, type OrchestrationV2StoredEvent } from "@t3tools/contracts";
+import { factoryActivityViewAt } from "@t3tools/shared/factoryActivity";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as Sqlite from "../persistence/Sqlite.ts";
+import * as FactoryCoordinator from "./FactoryCoordinator.ts";
+import { ingestStoredEvent, readIngestCursor } from "./FactoryIngestor.ts";
+
+const T0 = 1_800_000_000_000;
+let sequence = 0;
+
+/** A stored upstream event with only the fields the mapping reads. */
+const stored = (type: string, threadId: string, payload: unknown, atMs = T0) =>
+  ({
+    sequence: ++sequence,
+    commandId: null,
+    event: { type, threadId, occurredAt: DateTime.makeUnsafe(atMs), payload },
+  }) as unknown as OrchestrationV2StoredEvent;
+
+const thread = (id: string, lineage: Record<string, unknown> = {}) =>
+  stored("thread.created", id, {
+    id,
+    title: `Thread ${id}`,
+    lineage: {
+      parentThreadId: null,
+      rootThreadId: id,
+      relationshipToParent: null,
+      workflowStep: false,
+      ...lineage,
+    },
+  });
+const attempt = (threadId: string, id: string, status = "running", runId = `run-${threadId}`) =>
+  stored("run-attempt.created", threadId, { id, runId, status });
+const session = (threadId: string, id: string) =>
+  stored("provider-session.attached", threadId, { id });
+const turn = (
+  threadId: string,
+  id: string,
+  runAttemptId: string,
+  status: string,
+  times: { readonly startedAt?: number; readonly completedAt?: number } = {},
+) =>
+  stored("provider-turn.updated", threadId, {
+    id,
+    runAttemptId,
+    status,
+    startedAt: times.startedAt === undefined ? null : DateTime.makeUnsafe(times.startedAt),
+    completedAt: times.completedAt === undefined ? null : DateTime.makeUnsafe(times.completedAt),
+  });
+const item = (threadId: string, providerTurnId: string, fields: Record<string, unknown>) =>
+  stored("turn-item.updated", threadId, {
+    threadId,
+    providerTurnId,
+    updatedAt: DateTime.makeUnsafe(T0 + 1_000),
+    ...fields,
+  });
+
+const ingest = (event: OrchestrationV2StoredEvent) => ingestStoredEvent(event, { replayed: false });
+const labels = (requestId: string) =>
+  Effect.gen(function* () {
+    const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+    const events = yield* coordinator.readEvents({
+      requestId: requestId as FactoryRequestId,
+      afterSeq: 0,
+    });
+    return events.map((event) => [event.label, event.late]) as unknown[];
+  });
+
+const layer = FactoryCoordinator.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+
+it.layer(layer)("FactoryIngestor", (it) => {
+  it.effect("maps a chat turn from the upstream event path onto current factory events", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const command = (status: string, exitCode?: number) =>
+        item("t1", "p1", {
+          id: "cmd-1",
+          type: "command_execution",
+          status,
+          input: "vp test run --reporter=dot",
+          ...(exitCode === undefined ? {} : { exitCode }),
+        });
+      const events = [
+        thread("t1"),
+        attempt("t1", "a1"),
+        session("t1", "s1"),
+        turn("t1", "p1", "a1", "running"),
+        turn("t1", "p1", "a1", "running"),
+        command("running"),
+        command("running"),
+        command("completed", 0),
+        item("t1", "p1", {
+          id: "file-1",
+          type: "file_change",
+          status: "completed",
+          fileName: "src/App.tsx",
+        }),
+        stored("thread.archived", "t1", {}),
+        stored("x.unmapped", "t1", { note: "private body text" }),
+        turn("t1", "p1", "a1", "completed"),
+      ];
+      for (const event of events) yield* ingest(event);
+
+      const requestId = "t1" as FactoryRequestId;
+      const factoryEvents = yield* coordinator.readEvents({ requestId, afterSeq: 0 });
+      assert.deepStrictEqual(
+        factoryEvents.map((event) => [event.kind, event.label, event.late]) as unknown[],
+        [
+          ["liveness", "Runner connected", false],
+          ["action", "Turn started", false],
+          ["wait_opened", "vp test run", false],
+          ["wait_closed", "vp test run", false],
+          ["action", "Ran vp test run", false],
+          ["action", "Edited App.tsx", false],
+          ["unknown", "Unmapped upstream event", false],
+          ["action", "Turn finished", false],
+        ],
+      );
+      // The unmapped payload keeps only its type and size.
+      assert.notInclude(JSON.stringify(factoryEvents), "private body text");
+      const projection = yield* coordinator.readProjection(requestId);
+      const view = factoryActivityViewAt(projection, T0 + 5_000);
+      assert.strictEqual(view.state, "idle");
+      assert.strictEqual(view.lastAction, "Turn finished");
+      assert.strictEqual(projection.unknownCount, 1);
+      assert.deepStrictEqual(projection.openWaits, {});
+      assert.strictEqual(yield* readIngestCursor(), events.at(-1)?.sequence);
+    }),
+  );
+
+  it.effect("puts a subagent's events in its root request under its own step", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      for (const event of [
+        thread("root"),
+        thread("child", {
+          parentThreadId: "root",
+          rootThreadId: "root",
+          relationshipToParent: "subagent",
+        }),
+        attempt("child", "child-a1"),
+        session("child", "child-s1"),
+        turn("child", "child-p1", "child-a1", "running"),
+      ]) {
+        yield* ingest(event);
+      }
+      const events = yield* coordinator.readEvents({
+        requestId: "root" as FactoryRequestId,
+        afterSeq: 0,
+      });
+      assert.deepStrictEqual(
+        events.map((event) => [event.stepId, event.kind, event.late]) as unknown[],
+        [
+          ["step:child", "liveness", false],
+          ["step:child", "action", false],
+        ],
+      );
+      const targets = yield* coordinator.currentTargets("root" as FactoryRequestId);
+      assert.deepStrictEqual(
+        targets.map((target) => [target.stepId, target.parentStepId, target.turnOpen]) as unknown[],
+        [["step:child", "step:root", true]],
+      );
+    }),
+  );
+
+  it.effect("ends an open turn before a new one starts, and fences the old turn's items", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      for (const event of [
+        thread("t2"),
+        attempt("t2", "t2-a1"),
+        session("t2", "t2-s1"),
+        turn("t2", "t2-p1", "t2-a1", "running"),
+        turn("t2", "t2-p2", "t2-a1", "running"),
+        item("t2", "t2-p1", { id: "old", type: "assistant_message", status: "completed" }),
+      ]) {
+        yield* ingest(event);
+      }
+      const events = yield* coordinator.readEvents({
+        requestId: "t2" as FactoryRequestId,
+        afterSeq: 0,
+      });
+      assert.deepStrictEqual(
+        events.map((event) => [event.label, event.turnEpoch, event.late]) as unknown[],
+        [
+          ["Runner connected", null, false],
+          ["Turn started", 1, false],
+          ["Turn interrupted", 1, false],
+          ["Turn started", 2, false],
+          ["Replied", 1, true],
+        ],
+      );
+    }),
+  );
+
+  it.effect("keeps a queued follow-up from taking the lease while the previous turn runs", () =>
+    Effect.gen(function* () {
+      for (const event of [
+        thread("q"),
+        attempt("q", "q-a1"),
+        session("q", "q-s1"),
+        turn("q", "q-p1", "q-a1", "running"),
+        attempt("q", "q-a2", "pending", "run-q-2"),
+        item("q", "q-p1", { id: "q-msg", type: "assistant_message", status: "completed" }),
+        turn("q", "q-p1", "q-a1", "completed"),
+        attempt("q", "q-a1", "completed"),
+        stored("run-attempt.updated", "q", { id: "q-a2", runId: "run-q-2", status: "running" }),
+        turn("q", "q-p2", "q-a2", "running"),
+      ]) {
+        yield* ingest(event);
+      }
+      assert.deepStrictEqual(yield* labels("q"), [
+        ["Runner connected", false],
+        ["Turn started", false],
+        ["Replied", false],
+        ["Turn finished", false],
+        ["Attempt ended", false],
+        ["Runner connected", false],
+        ["Turn started", false],
+      ]);
+    }),
+  );
+
+  it.effect("stores a superseded attempt's or unknown turn's item as late", () =>
+    Effect.gen(function* () {
+      for (const event of [
+        thread("d"),
+        attempt("d", "d-a1"),
+        session("d", "d-s1"),
+        turn("d", "d-p1", "d-a1", "running"),
+        attempt("d", "d-a2", "running", "run-d-2"),
+        turn("d", "d-p2", "d-a2", "running"),
+        item("d", "d-p1", { id: "d-old", type: "assistant_message", status: "completed" }),
+        item("d", "d-unknown", { id: "d-other", type: "assistant_message", status: "completed" }),
+      ]) {
+        yield* ingest(event);
+      }
+      assert.deepStrictEqual((yield* labels("d")).slice(-2), [
+        ["Replied", true],
+        ["Replied", true],
+      ]);
+    }),
+  );
+
+  it.effect("gives threads that share a provider session their own emitters", () =>
+    Effect.gen(function* () {
+      for (const event of [
+        thread("sa"),
+        thread("sb"),
+        attempt("sa", "sa-a1"),
+        attempt("sb", "sb-a1"),
+        session("sa", "shared"),
+        turn("sa", "sa-p1", "sa-a1", "running"),
+        session("sb", "shared"),
+        turn("sb", "sb-p1", "sb-a1", "running"),
+        item("sa", "sa-p1", { id: "sa-msg", type: "assistant_message", status: "completed" }),
+      ]) {
+        yield* ingest(event);
+      }
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const events = yield* coordinator.readEvents({
+        requestId: "sa" as FactoryRequestId,
+        afterSeq: 0,
+      });
+      // The other thread's handshake leaves this thread's emitter epoch alone.
+      assert.deepStrictEqual(
+        events.map((event) => [event.label, event.emitterEpoch, event.late]) as unknown[],
+        [
+          ["Runner connected", 1, false],
+          ["Turn started", 1, false],
+          ["Replied", 1, false],
+        ],
+      );
+    }),
+  );
+
+  it.effect("stamps replayed turn markers with upstream's turn times", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      for (const event of [
+        thread("h"),
+        attempt("h", "h-a1"),
+        session("h", "h-s1"),
+        turn("h", "h-p1", "h-a1", "running", { startedAt: T0 + 2_000 }),
+        turn("h", "h-p1", "h-a1", "completed", { startedAt: T0 + 2_000, completedAt: T0 + 9_000 }),
+      ]) {
+        yield* ingestStoredEvent(event, { replayed: true });
+      }
+      const events = yield* coordinator.readEvents({
+        requestId: "h" as FactoryRequestId,
+        afterSeq: 0,
+      });
+      assert.deepStrictEqual(
+        events.slice(1).map((event) => [event.label, event.observedAt]) as unknown[],
+        [
+          ["Turn started", T0 + 2_000],
+          ["Turn finished", T0 + 9_000],
+        ],
+      );
+    }),
+  );
+
+  it.effect("puts a workflow run's steps in one request, with their subagents", () =>
+    Effect.gen(function* () {
+      const step = (id: string) =>
+        stored("thread.created", id, {
+          id,
+          title: `Step ${id}`,
+          workflowRun: { environmentId: "env", runId: "wf-1", workflow: "w", step: id },
+          lineage: {
+            parentThreadId: null,
+            rootThreadId: id,
+            relationshipToParent: null,
+            workflowStep: true,
+          },
+        });
+      for (const event of [
+        step("w1"),
+        step("w2"),
+        thread("w1-sub", {
+          parentThreadId: "w1",
+          rootThreadId: "w1",
+          relationshipToParent: "subagent",
+        }),
+        attempt("w2", "w2-a1"),
+        attempt("w1-sub", "w1-sub-a1"),
+      ]) {
+        yield* ingest(event);
+      }
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const targets = yield* coordinator.currentTargets("workflow:wf-1" as FactoryRequestId);
+      assert.deepStrictEqual(
+        targets.map((target) => [target.stepId, target.parentStepId]).toSorted() as unknown[],
+        [
+          ["step:w1-sub", "step:w1"],
+          ["step:w2", null],
+        ],
+      );
+    }),
+  );
+
+  it.effect("rolls a failed event back with its cursor, so a retry ingests it once", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      for (const event of [
+        thread("r"),
+        attempt("r", "r-a1"),
+        session("r", "r-s1"),
+        turn("r", "r-p1", "r-a1", "running"),
+      ]) {
+        yield* ingest(event);
+      }
+      const before = yield* readIngestCursor();
+      const reply = item("r", "r-p1", {
+        id: "r-msg",
+        type: "assistant_message",
+        status: "completed",
+      });
+      yield* sql`ALTER TABLE factory_ingest_cursor RENAME TO away_cursor`;
+      const failed = yield* Effect.exit(ingest(reply));
+      yield* sql`ALTER TABLE away_cursor RENAME TO factory_ingest_cursor`;
+      assert.isTrue(Exit.isFailure(failed));
+      assert.strictEqual(yield* readIngestCursor(), before);
+      const beforeFailure = [
+        ["Runner connected", false],
+        ["Turn started", false],
+      ];
+      assert.deepStrictEqual(yield* labels("r"), beforeFailure);
+
+      yield* ingest(reply);
+      assert.strictEqual(yield* readIngestCursor(), reply.sequence);
+      assert.deepStrictEqual(yield* labels("r"), [...beforeFailure, ["Replied", false]]);
+    }),
+  );
+});
