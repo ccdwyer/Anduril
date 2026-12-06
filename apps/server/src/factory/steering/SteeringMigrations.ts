@@ -254,7 +254,7 @@ const migration0010 = Effect.gen(function* () {
       attempt_id TEXT NOT NULL,
       turn_epoch INTEGER NOT NULL,
       ended_at TEXT NOT NULL,
-      -- NULL when nothing was continued; 'pending' until the adapter call has returned.
+      -- NULL when nothing was continued; then 'pending', 'starting' once authorized, 'started'.
       continuation TEXT,
       PRIMARY KEY (attempt_id, turn_epoch)
     ) WITHOUT ROWID

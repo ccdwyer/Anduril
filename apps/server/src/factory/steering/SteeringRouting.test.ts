@@ -58,6 +58,8 @@ type ContinueInput = Parameters<
 interface FakeAdapter {
   capabilities: SteeringDeliveryAdapter.SteeringDeliveryCapabilities | null | "error";
   ack: SteeringDeliveryAdapter.SteeringDeliveryAck | "error";
+  /** Runs when routing asks for capabilities, before the claim. */
+  onCapabilities?: Effect.Effect<void, never, FactoryDrainControl.FactoryDrainControl>;
   /** Runs inside the hand-off, before the ack is returned. */
   onDeliver?: (input: DeliverInput) => Effect.Effect<void>;
   delivered: Array<DeliverInput>;
@@ -89,18 +91,21 @@ const testLayer = (
     SteeringRouting.layerWith({ toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS }),
     SteeringReceipts.layer,
   ).pipe(
-    Layer.provideMerge(FactoryDrainControl.layer),
     Layer.provideMerge(
       Layer.effect(
         SteeringDeliveryAdapter.SteeringDeliveryAdapter,
         Effect.gen(function* () {
+          const control = yield* FactoryDrainControl.FactoryDrainControl;
           const fail = (operation: string) =>
             Effect.fail(new SteeringDeliveryAdapter.SteeringDeliveryError({ operation }));
           return SteeringDeliveryAdapter.SteeringDeliveryAdapter.of({
             capabilities: () =>
               adapter.capabilities === "error"
                 ? fail("capabilities")
-                : Effect.succeed(adapter.capabilities),
+                : (adapter.onCapabilities ?? Effect.void).pipe(
+                    Effect.provideService(FactoryDrainControl.FactoryDrainControl, control),
+                    Effect.as(adapter.capabilities),
+                  ),
             deliver: (input) =>
               Effect.gen(function* () {
                 adapter.delivered.push(input);
@@ -120,6 +125,7 @@ const testLayer = (
         }),
       ),
     ),
+    Layer.provideMerge(FactoryDrainControl.layer),
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
     Layer.provideMerge(FakeSteeringCoordinator.layer(state, initialRevision)),
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
@@ -916,7 +922,7 @@ it.effect("under freeze, steers into the open turn but starts no new turn", () =
     assert.deepStrictEqual(yield* routing.route(CommandId.make("command:b")), { _tag: "Frozen" });
     assert.strictEqual(adapter.continued.length, 0);
     assert.strictEqual(adapter.delivered.length, 1);
-    assert.strictEqual(yield* routing.resumeContinuations(), 1);
+    assert.strictEqual(yield* routing.resumeContinuations(), 0);
     assert.strictEqual(yield* routing.releaseFrozen(), 0);
     assert.strictEqual(adapter.continued.length, 0);
 
@@ -962,4 +968,51 @@ it.effect("under drain, delivers as usual", () => {
       level: "recorded",
     });
   }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("holds a next-turn Send when freeze commits just before its claim", () => {
+  const adapter = fakeAdapter({
+    capabilities: { sameTurn: false, nextTurn: true, waitsForTools: false },
+    onCapabilities: Effect.asVoid(setControl("freeze").pipe(Effect.orDie)),
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Frozen" });
+    assert.strictEqual(adapter.delivered.length, 0);
+    assert.strictEqual((yield* commandState)?.delivery_state, "received");
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("on lift, applies the step's current state to each held Send", () => {
+  const adapter = fakeAdapter({
+    capabilities: { sameTurn: false, nextTurn: true, waitsForTools: false },
+  });
+  const attempt2 = FactoryAttemptId.make("attempt:2");
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+  };
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* setControl("freeze");
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Frozen" });
+    // During the freeze the step moved to a new attempt.
+    state.step = { _tag: "Active", currentAttemptId: attempt2 };
+    yield* setControl("open");
+    assert.strictEqual(yield* routing.releaseFrozen(), 1);
+    assert.strictEqual(adapter.delivered[0]?.attemptId, attempt2);
+    assert.ok((yield* deliveryEvents).some((event) => event.type === "steer.retargeted"));
+
+    // A Send held for a step that ended during the freeze is undeliverable, never sent elsewhere.
+    yield* setControl("freeze");
+    const late = CommandId.make("command:late");
+    yield* receive(makeSend({ commandId: late, target: { stepId, seenAttemptId: attempt2 } }));
+    yield* routing.route(late);
+    state.step = { _tag: "Ended" };
+    yield* setControl("open");
+    assert.strictEqual(yield* routing.releaseFrozen(), 0);
+    assert.strictEqual(adapter.delivered.length, 1);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
 });

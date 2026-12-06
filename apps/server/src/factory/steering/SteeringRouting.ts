@@ -312,9 +312,6 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         row.kind !== "queue" && capabilities?.sameTurn === true
           ? yield* coordinator.openTurnEpoch(target.attemptId)
           : null;
-      // Fable Q5: a steer into the open turn still goes under freeze; a new turn does not.
-      const frozen = !(yield* control.admitsNewWork);
-      if (frozen && openTurnEpoch === null) return { _tag: "Frozen" } as const;
       if (openTurnEpoch === null && capabilities?.nextTurn !== true) {
         return (yield* block(row, "received", null, "adapter_cannot_deliver"))
           ? blocked("adapter_cannot_deliver")
@@ -348,9 +345,15 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                   delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
                   wait_deadline_ms = NULL, blocked_reason = NULL
               WHERE command_id = ${commandId} AND delivery_state = 'received'
-                AND NOT (${frozen ? 1 : 0} = 1 AND EXISTS (
-                  SELECT 1 FROM factory_steering_turn_ends
-                  WHERE attempt_id = ${target.attemptId} AND turn_epoch = ${openTurnEpoch}
+                -- Fable Q5: under freeze a steer still goes into the open turn; a new turn does not.
+                AND NOT (COALESCE(
+                  (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1),
+                  'open'
+                ) = 'freeze' AND (
+                  ${openTurnEpoch} IS NULL OR EXISTS (
+                    SELECT 1 FROM factory_steering_turn_ends
+                    WHERE attempt_id = ${target.attemptId} AND turn_epoch = ${openTurnEpoch}
+                  )
                 ))
               RETURNING delivery_id, delivery_turn_epoch
             `;
@@ -372,7 +375,9 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       );
       if (claim === null) {
         const now = yield* store(readCommand(commandId));
-        if (frozen && now?.delivery_state === "received") return { _tag: "Frozen" } as const;
+        if (now?.delivery_state === "received" && !(yield* control.admitsNewWork)) {
+          return { _tag: "Frozen" } as const;
+        }
         return yield* notRoutable;
       }
       const deliveryId = claim.delivery_id;
@@ -505,8 +510,18 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   // mark leaves it pending for resumeContinuations; the adapter starts at most one per key.
   const startContinuation = Effect.fn("SteeringRouting.startContinuation")(
     function* (attemptId: FactoryAttemptId, turnEpoch: number) {
-      // Under freeze it stays pending; resumeContinuations starts it once the control lifts.
-      if (!(yield* control.admitsNewWork)) return;
+      // Authorized in one statement with the mode, so a freeze committed first keeps it pending
+      // for resumeContinuations; one authorized first goes ahead, as a claimed effect does.
+      const authorized = yield* store(sql`
+        UPDATE factory_steering_turn_ends SET continuation = 'starting'
+        WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+          AND continuation IN ('pending', 'starting')
+          AND COALESCE(
+            (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1), 'open'
+          ) <> 'freeze'
+        RETURNING attempt_id
+      `);
+      if (authorized.length === 0) return false;
       const moved = yield* store(sql<CommandRow>`
         SELECT command_id, request_id, step_id, kind, target_attempt_id, payload_json,
                delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms,
@@ -558,11 +573,12 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       yield* store(sql`
         UPDATE factory_steering_turn_ends SET continuation = 'started'
         WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
-          AND continuation = 'pending'
+          AND continuation = 'starting'
       `);
+      return true;
     },
     Effect.catchCause((cause) =>
-      Effect.logError("Steering continuation could not be started", cause),
+      Effect.as(Effect.logError("Steering continuation could not be started", cause), false),
     ),
   );
 
@@ -640,13 +656,70 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   )(function* () {
     const pending = yield* store(sql<{ readonly attempt_id: string; readonly turn_epoch: number }>`
       SELECT attempt_id, turn_epoch FROM factory_steering_turn_ends
-      WHERE continuation = 'pending'
+      WHERE continuation IN ('pending', 'starting')
       ORDER BY ended_at
     `);
+    let started = 0;
     for (const row of pending) {
-      yield* startContinuation(FactoryAttemptId.make(row.attempt_id), row.turn_epoch);
+      if (yield* startContinuation(FactoryAttemptId.make(row.attempt_id), row.turn_epoch)) {
+        started += 1;
+      }
     }
-    return pending.length;
+    return started;
+  });
+
+  const retargetHeld = Effect.fn("SteeringRouting.retargetHeld")(function* (commandId: string) {
+    return yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const row = yield* readCommand(commandId);
+          if (row?.delivery_state !== "received" || row.target_attempt_id === null) return false;
+          const event = eventFor(row);
+          const step = yield* coordinator.stepTarget({
+            requestId: event.requestId,
+            stepId: event.stepId,
+          });
+          if (step._tag !== "Active") {
+            const reason = step._tag === "Ended" ? "step_ended" : "unknown_step";
+            yield* sql`
+              UPDATE factory_steering_commands
+              SET delivery_state = 'undeliverable', undeliverable_reason = ${reason}
+              WHERE command_id = ${commandId} AND delivery_state = 'received'
+            `;
+            yield* appendEvent({
+              ...event,
+              attemptId: null,
+              payload: {
+                type: "steer.undeliverable",
+                commandId: CommandId.make(commandId),
+                deliveryState: "undeliverable",
+                reason,
+              },
+            });
+            return false;
+          }
+          if (step.currentAttemptId !== row.target_attempt_id) {
+            yield* sql`
+              UPDATE factory_steering_commands
+              SET target_attempt_id = ${step.currentAttemptId},
+                  retargeted_from_attempt_id = ${row.target_attempt_id}
+              WHERE command_id = ${commandId} AND delivery_state = 'received'
+            `;
+            yield* appendEvent({
+              ...event,
+              attemptId: step.currentAttemptId,
+              payload: {
+                type: "steer.retargeted",
+                commandId: CommandId.make(commandId),
+                fromAttemptId: FactoryAttemptId.make(row.target_attempt_id),
+                toAttemptId: step.currentAttemptId,
+              },
+            });
+          }
+          return true;
+        }),
+      ),
+    );
   });
 
   const releaseFrozen: SteeringRouting["Service"]["releaseFrozen"] = Effect.fn(
@@ -660,6 +733,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     `);
     let released = 0;
     for (const row of held) {
+      // Plan 3.4 again, as at receipt: the step may have ended or changed attempt meanwhile.
+      if (!(yield* retargetHeld(row.command_id))) continue;
       const outcome = yield* route(CommandId.make(row.command_id));
       if (outcome._tag !== "NotRoutable" && outcome._tag !== "Frozen") released += 1;
     }
