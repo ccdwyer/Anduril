@@ -167,8 +167,9 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
     `ran_after_turn` if the old steer is later seen running.
   - For `session_ended_unrun` only, the author may Send again, as a new command with its own receipt, linked to
     the old one on record. If the old steer runs after that, it is recorded and counted as a duplicate
-    application. Before scoring, a trial on real Claude checks whether a resumed session replays queued input,
-    and the answer goes here; if it never does, the duplicate cannot occur.
+    application. Before scoring, a trial on real Claude checks whether a resumed session replays queued input.
+    The answer, from one trial: it did not (see "Live checks on real Claude" below), so no duplicate arose. The
+    duplicate mark stays built and tested, since one trial on one Claude Code version cannot show it never happens.
 - **The tie is the command id in the delivered steer's header.** It is never matched by text. A tie that is not
   unique marks nothing delivered.
 - **The header (built, slice 1).** Every delivered steer, for every harness, starts with one line:
@@ -263,7 +264,8 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
     Blocked with no level; a receipt never makes it delivered. What Claude did with a steer it was offered
     replaces a `tool_wait_deadline` block.
   - The composer reads the same live proof as routing.
-  - Tests cover race cases 1 to 5, 7 and 8 against a scripted stream. Case 6, the live trial, is before scoring.
+  - Tests cover race cases 1 to 5, 7 and 8 against a scripted stream. Case 6, the live trial, was run on real
+    Claude (below).
 - **Send again (built, slice 2b).** A Send may name `resendOf`, the command it replaces. The link is recorded on the
   new command and shown on its composer receipt. The server checks it with the new receipt, in one transaction:
   - the old command must be Blocked and in the same request, or the Send is refused `resend_not_blocked`;
@@ -278,7 +280,32 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
     still send it back to its author after Send again, and it is marked if it then runs or is confirmed and
     delivered.
   - `resendOf` takes a steering command id, and the contracts test covers it.
-- Still to do: the real-Claude check of resume replay, which says whether a duplicate can occur at all.
+- **Live checks on real Claude (2026-12-06, unscored).** Fable 17:46 R3 (a steer confirmed inside the running
+  native turn) and Fable 18:08 condition 4 (does a resumed session replay queued input). One trial each, in a
+  disposable pilot home (`pilot.sh` from `factory/integration`) with the fabricated `cellar-ledger-fixture`
+  workload and synthetic corrections only. The home, the server and Claude's transcripts of the workload were
+  removed afterwards. Server at `bf1d3d01c2` with `T3CODE_FACTORY=1`, `claude-haiku-5-5`, Claude Code 2.1.337. The
+  steers were sent as the operate principal over `/ws` (`factory.steering.send`) and clarified immaterial, since
+  no classifier is configured. Evidence (timelines, store rows) is kept outside the repository, in the builder's
+  scratch space.
+  - **Trial A: confirmed inside the running turn.** The request ran `BUILD_SECONDS=90 npm run build`. A steer
+    sent about 19 s into the silent build showed `waiting_on_tool` (`build_link`) and was offered and tied at once
+    (20:33:36.983 UTC); Claude queued it. Claude ran it as a queued command right after the build's tool result,
+    and the echo recorded it delivered at Accepted (20:34:49.212). The turn's result came after, at 20:34:53.
+    The tie is `received`; the reply answered the correction.
+  - **Trial B: a resumed session did not replay queued input.** The request ran a 150 s build. A steer sent about 9 s
+    in was tied and queued in Claude (an `enqueue` in Claude's transcript, no dequeue). The server was then
+    stopped (`pilot_stop`, SIGTERM) 8 s later. Claude and the build exited, and the steer was recorded Blocked
+    `session_ended_unrun` (tie `ended`).
+    - On restart, the server resumed the same Claude session (`--resume`) with its own "continue where you left
+      off" prompt, which does not carry the steer. The resumed turn re-ran the build and finished.
+    - The queued steer never ran. Its enqueue was never dequeued, no queued command was injected, its prompt
+      uuid never echoed, and the reply did not act on it. The command stayed `session_ended_unrun`, with no
+      `ran_after_turn` and no duplicate mark.
+    - So in this version a Send again after `session_ended_unrun` does not run the correction twice through a
+      replay. It is one observation, not a guarantee.
+  - Not covered: Send again end to end on real Claude (slice 2b is covered by tests), and Stop with the silent
+    second Claude run seen in the A-5 audit.
 
 ## Q9. Who acts in steering (2026-12-06 06:20 UTC)
 
@@ -510,8 +537,9 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q6 wiring: apply `builderEnvironment` and `builderLaunch` where builder provider processes start, and
   `builderMcpCapabilities` where their MCP session is issued. This needs a way to tell a builder thread
   apart when its session starts.
-- Q8: Claude prompt binding (slice 2a) and Send again (slice 2b) are built, but B1 cannot score on Claude yet:
-  the live trial on real Claude comes first. Codex steers reach only the exact open provider turn.
+- Q8: Claude prompt binding (slice 2a) and Send again (slice 2b) are built. The two live checks on real Claude
+  ran once each (a steer confirmed inside the running turn; no replay on resume). Whether they clear Claude
+  scoring is Fable's call. Codex steers reach only the exact open provider turn.
 - Q10: agent sends are built. Still to do: freeze must refuse `delegated_task.request`. It is on the freeze slice's
   list, and B1-18 must show it before scoring (Fable, 16:05 UTC).
 - Q10: the agent-message consistency check is a service read. Showing it to the PM and counting it in reports goes
