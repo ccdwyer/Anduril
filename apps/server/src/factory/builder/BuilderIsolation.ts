@@ -1,12 +1,12 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { McpCapability } from "../../mcp/McpInvocationContext.ts";
 
 /**
- * B1-16 (Fable Q6, 2026-12-06 00:55 UTC), part one: what a builder process inherits. It starts
- * empty and takes only these names from the host; the provider instance's own variables are
- * layered on top by the caller. Credential variables (GitHub, 1Password, cloud, the SSH agent
- * socket) are absent because they are not listed, and so is any variable added later.
+ * B1-16 (Fable Q6): a builder inherits only these host names; its instance's variables, its own
+ * provider profile included, are layered on top. Credentials, the SSH agent socket, the server's
+ * provider profiles and any variable added later are absent because they are not listed.
  */
 const BUILDER_ALLOWED_VARIABLES: ReadonlySet<string> = new Set([
   "PATH",
@@ -18,24 +18,25 @@ const BUILDER_ALLOWED_VARIABLES: ReadonlySet<string> = new Set([
   "TERM",
   "COLORTERM",
   "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LC_COLLATE",
+  "LC_MESSAGES",
+  "LC_MONETARY",
+  "LC_NUMERIC",
+  "LC_TIME",
   "TZ",
-  "CLAUDE_CONFIG_DIR",
-  "CODEX_HOME",
 ]);
-
-const isAllowed = (name: string) => BUILDER_ALLOWED_VARIABLES.has(name) || name.startsWith("LC_");
 
 const PUSH_DISABLED_URL = "factory-builder-push-disabled://";
 
-// Prefixes a push URL can start with; each is rewritten to the disabled transport.
+// Push URL prefixes rewritten to the disabled transport.
 const PUSH_URL_PREFIXES = ["/", "file://", "https://", "http://", "ssh://", "git://", "git@"];
 
-/**
- * Git config for every git a builder runs, through `GIT_CONFIG_COUNT`, which outranks every
- * config file. An empty `credential.helper` drops the helpers configured below it, an empty
- * `pushurl` drops origin's, and the rest send pushes to a transport that does not exist.
- * Worktree-scoped config would need `extensions.worktreeConfig` on the user's shared repository.
- */
+// Through GIT_CONFIG_COUNT, above every config file: no credential helper, and origin's push URL
+// reset to a transport that does not exist. The prefix rewrites only add depth; a relative path,
+// an scp-style host or another remote's pushurl gets past them. Having no credentials stops a
+// publication push; the builder user is the boundary.
 const BUILDER_GIT_CONFIG: ReadonlyArray<readonly [key: string, value: string]> = [
   ["credential.helper", ""],
   ["core.askPass", ""],
@@ -48,7 +49,7 @@ const BUILDER_GIT_CONFIG: ReadonlyArray<readonly [key: string, value: string]> =
 export const builderEnvironment = (host: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
   const environment: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(host)) {
-    if (value !== undefined && isAllowed(name)) environment[name] = value;
+    if (value !== undefined && BUILDER_ALLOWED_VARIABLES.has(name)) environment[name] = value;
   }
   environment.GIT_TERMINAL_PROMPT = "0";
   environment.GIT_CONFIG_NOSYSTEM = "1";
@@ -77,7 +78,9 @@ export const builderMcpCapabilities = (
  * read other projects' credential files.
  */
 export const FactoryBuilderConfig = Schema.Struct({
-  runAsUser: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-z_][a-z0-9_-]{0,31}$/))),
+  runAsUser: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-z_][a-z0-9_-]{0,31}$/))).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 });
 export type FactoryBuilderConfig = typeof FactoryBuilderConfig.Type;
 
@@ -106,7 +109,8 @@ export const builderLaunch = (
     Object.entries(launch.env).filter(([name]) => !TARGET_USER_VARIABLES.has(name)),
   );
   return {
-    command: "sudo",
+    // By absolute path: the launch environment's PATH must not choose what performs the switch.
+    command: "/usr/bin/sudo",
     args: [
       "-n",
       "-H",

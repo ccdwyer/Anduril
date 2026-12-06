@@ -189,15 +189,20 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 
 - Q6 items 1 to 4, in `apps/server/src/factory/builder/BuilderIsolation.ts`, not yet wired:
   - `builderEnvironment` starts empty and keeps a fixed list of names. Credential variables, the SSH agent
-    socket and any variable added later are absent. A test shows that.
-  - the same environment carries git config that outranks every config file: an empty credential helper,
-    origin's push URL reset to a transport that does not exist, and every push URL prefix rewritten to it;
+    socket, the server's Claude and Codex profiles and any variable added later, a locale-shaped one included,
+    are absent. A test shows that. A builder's own provider profile comes from its instance's variables.
+  - the same environment carries git config that outranks every config file. It sets an empty credential
+    helper, which drops every configured helper, and resets origin's push URL to a transport that does not
+    exist. Rewrites of absolute-path, file, HTTP(S), SSH and git URLs add depth. They are not a boundary: a
+    relative path, an scp-style host or another remote's push URL gets past them. What stops a push with
+    publication credentials is that the builder has none.
   - `builderMcpCapabilities` withholds the pull request and issue families;
   - the fixture test runs real git in a disposable directory with a fabricated credential helper and token
     variables. The server's environment pushes and reads the fabricated credential. A builder's push to
-    origin, to a path and to a URL all fail, the helper is never called, and its shell sees no token;
-  - `FactoryBuilderConfig.runAsUser` is the run-as-builder switch, off by default. When set, `builderLaunch`
-    runs the process through `sudo -n -u <user>`.
+    origin, to an absolute path and to a file URL of the same disposable remote all fail. The helper is
+    never called, and the builder's shell sees no token.
+  - `FactoryBuilderConfig.runAsUser` is the run-as-builder switch. It is off when missing or null. When set,
+    `builderLaunch` runs the process through `/usr/bin/sudo -n -H -u <user>`.
 
 **Not done**
 
@@ -221,7 +226,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - give `control.changed` its PM label.
 - Q5, not owned by steering: freezing new attempts, new steps and automatic retries sits in upstream's runtime.
 - Q6 part two is a miss: a builder on this Mac can still read other projects' credential files. The builder
-  user waits for Chris's admin step and a builder sign-in that is not his own.
+  user waits for Chris's admin step and a builder sign-in that is not his own. Until then a passphrase-less
+  SSH key in the server user's home also stays readable to a builder.
 - Q6 wiring: apply `builderEnvironment` and `builderLaunch` where builder provider processes start, and
   `builderMcpCapabilities` where their MCP session is issued. This needs a way to tell a builder thread
   apart when its session starts.

@@ -14,6 +14,8 @@ import {
   FactoryBuilderConfig,
 } from "./BuilderIsolation.ts";
 
+const decodeConfig = Schema.decodeSync(FactoryBuilderConfig);
+
 // Every credential here is fabricated at run time; nothing reads the user's own configuration.
 const fabricated = `fabricated-${NodeCrypto.randomUUID()}`;
 
@@ -37,6 +39,9 @@ describe("builder environment", () => {
     SSH_AUTH_SOCK: "/tmp/fabricated-agent.sock",
     GIT_CONFIG_GLOBAL: "/tmp/fabricated-gitconfig",
     FACTORY_B1_16_ADDED_LATER: "a variable nobody listed",
+    LC_FACTORY_ADDED_LATER: "a locale-shaped variable nobody listed",
+    CLAUDE_CONFIG_DIR: "/Users/fabricated/.claude",
+    CODEX_HOME: "/Users/fabricated/.codex",
     ...fabricatedCredentials,
   };
 
@@ -50,6 +55,9 @@ describe("builder environment", () => {
       "SSH_AUTH_SOCK",
       "GIT_CONFIG_GLOBAL",
       "FACTORY_B1_16_ADDED_LATER",
+      "LC_FACTORY_ADDED_LATER",
+      "CLAUDE_CONFIG_DIR",
+      "CODEX_HOME",
     ]) {
       assert.isUndefined(environment[name], name);
     }
@@ -81,7 +89,7 @@ describe("run-as-builder switch", () => {
 
   it("launches through sudo as the builder user, without the server user's home", () => {
     assert.deepStrictEqual(builderLaunch({ runAsUser: "t3builder" }, launch), {
-      command: "sudo",
+      command: "/usr/bin/sudo",
       args: [
         "-n",
         "-H",
@@ -99,6 +107,7 @@ describe("run-as-builder switch", () => {
   it("accepts only a plain user name", () => {
     const decode = Schema.decodeUnknownExit(FactoryBuilderConfig);
     assert.strictEqual(decode({ runAsUser: "t3builder" })._tag, "Success");
+    assert.deepStrictEqual(decodeConfig({}), { runAsUser: null });
     assert.strictEqual(decode({ runAsUser: "root; rm -rf /" })._tag, "Failure");
     assert.strictEqual(decode({ runAsUser: "-u0" })._tag, "Failure");
   });
@@ -170,13 +179,13 @@ describe("builder git fixture", () => {
     assert.include(remoteBranches(), "control");
   });
 
-  it("makes every push from a builder fail and never reaches the credential helper", () => {
+  // Each destination is the disposable remote, so a push lands there unless something stops it.
+  it("fails a builder's push to origin, a path or a file URL, and never reaches the helper", () => {
     const callsBefore = helperCalls();
     assert.notStrictEqual(git(builder, "push", "origin", "HEAD:refs/heads/from-origin").status, 0);
     assert.notStrictEqual(git(builder, "push", remote, "HEAD:refs/heads/from-path").status, 0);
     assert.notStrictEqual(
-      git(builder, "push", "https://example.invalid/fixture.git", "HEAD:refs/heads/from-url")
-        .status,
+      git(builder, "push", `file://${remote}`, "HEAD:refs/heads/from-file-url").status,
       0,
     );
     const filled = fill(builder);
