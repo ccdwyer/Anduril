@@ -1,0 +1,96 @@
+import { RegistryContext } from "@effect/atom-react";
+import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, FactoryRequestId } from "@t3tools/contracts";
+import { useContext, useEffect, useState } from "react";
+
+import { useClientSettings } from "../../hooks/useSettings";
+import { useEnvironmentQuery } from "../../state/query";
+import { formatShortTimestamp } from "../../timestampFormat";
+import { factoryActivityEnvironment } from "../activity/state";
+import type { FactoryComposerConnection } from "./FactoryComposerSlot";
+import { composerSnapshot, resolutionOutcome, stopOutcome } from "./steeringConnection";
+import { factorySteeringEnvironment, QUIET, sendSteering } from "./steeringRpc";
+
+/** Sol W6: how long the stock composer waits for the first composer state before it may send. */
+const CHECK_DEADLINE_MS = 10_000;
+
+/**
+ * The request's composer state and steering RPCs; null keeps the stock composer. `"checking"`:
+ * no answer yet, so whether a factory run is active is unknown and the stock composer must not
+ * send (it could skip the receipt and hold). A failed query, or no first answer within the
+ * deadline, keeps the stock composer usable; a late answer still switches to the factory composer.
+ */
+export function useFactoryComposerConnection(
+  input: { readonly environmentId: EnvironmentId; readonly requestId: FactoryRequestId } | null,
+): FactoryComposerConnection | "checking" | null {
+  const registry = useContext(RegistryContext);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const { data, failure, error, refresh } = useEnvironmentQuery(
+    input === null
+      ? null
+      : factorySteeringEnvironment.composerState({
+          environmentId: input.environmentId,
+          input: { requestId: input.requestId },
+        }),
+  );
+  // The activity stream measures the server's clock against this one, as the panel shows it.
+  const { data: activity } = useEnvironmentQuery<FactoryActivityClientState, unknown>(
+    input === null
+      ? null
+      : factoryActivityEnvironment.activity({
+          environmentId: input.environmentId,
+          input: { requestId: input.requestId },
+        }),
+  );
+  const serverOffsetMs = activity?.serverOffsetMs ?? 0;
+  const checkKey = input === null ? null : `${input.environmentId}:${input.requestId}`;
+  const checking = checkKey !== null && data === null && failure === null && error === null;
+  // The deadline belongs to the request, not to one fetch: activity frames refetch the state and
+  // must not restart it.
+  const [gaveUpOn, setGaveUpOn] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a deadline timer for the first answer, per request
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setTimeout(() => setGaveUpOn(checkKey), CHECK_DEADLINE_MS);
+    return () => clearTimeout(timer);
+  }, [checking, checkKey]);
+  if (input === null) return null;
+  if (data === null) return checking && gaveUpOn !== checkKey ? "checking" : null;
+  const { environmentId } = input;
+  const run = <A, E, W>(
+    command: Parameters<typeof runAtomCommand<W, A, E>>[1],
+    value: W,
+    signal?: AbortSignal,
+  ) =>
+    runAtomCommand(registry, command, value, {
+      ...QUIET,
+      ...(signal === undefined ? {} : { signal }),
+    }).finally(refresh);
+  return {
+    snapshot: composerSnapshot(data),
+    author: data.author,
+    transport: {
+      send: (send, signal) => sendSteering(registry, environmentId, send, signal).finally(refresh),
+      confirm: (call) =>
+        run(factorySteeringEnvironment.confirm, { environmentId, input: call }).then(
+          resolutionOutcome,
+        ),
+      withdraw: (commandId) =>
+        run(factorySteeringEnvironment.withdraw, { environmentId, input: { commandId } }).then(
+          resolutionOutcome,
+        ),
+      clarify: (commandId, classification) =>
+        run(factorySteeringEnvironment.clarify, {
+          environmentId,
+          input: { commandId, classification },
+        }).then(resolutionOutcome),
+      stop: (call, signal) =>
+        run(factorySteeringEnvironment.stop, { environmentId, input: call }, signal).then(
+          stopOutcome,
+        ),
+    },
+    formatServerTime: (serverMs) =>
+      formatShortTimestamp(new Date(serverMs - serverOffsetMs).toISOString(), timestampFormat),
+  };
+}

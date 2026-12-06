@@ -1,0 +1,75 @@
+# B1 qualifications: steering composer
+
+This file records rulings that decide how the B1 composer tickets (B1-7 to B1-17, composer side) may be qualified.
+It does not change the signed register in [`baseline/freeze/README.md`](../../baseline/freeze/README.md). Each
+ruling below goes into the register amendment that comes before B1 scoring. Steering and live-progress rulings are
+in their own files in this folder.
+
+## Composer placement and targets (2026-12-06)
+
+**Ruling.** Claude Fable 5.2, an AI model, ruled as Chris's single delegate in T3 thread
+`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. There is no independent second reviewer.
+
+- While a request has an active factory run, the factory composer takes the stock composer's place on the
+  request's root and child threads. Otherwise the stock composer renders unchanged; a test covers both.
+- Draft text carries over in both directions. Attachments stay in the stock draft, with a note.
+- Text only, and the composer says so before the PM types.
+- Every thread that can receive a correction is a named target, the root included. With several targets, the
+  only default is the viewed child; otherwise the PM picks.
+- Stop is always reachable. Queue appears only when the server reports next-turn delivery for the target.
+  Claude targets show the limitation and offer Stop.
+
+## S15 fix and its review (2026-12-06 07:36 UTC)
+
+**Ruling.** Fable ruled option (b) from the builder's description, without reading the branch or Sol's findings.
+One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
+
+- S15: a recipient now stays with its thread's draft across a thread switch. Returning after the recipient's run
+  ended shows the ended-target picker instead of re-pinning to the viewed child.
+- S16, found in that round: Send clears the draft's recipient, so the next draft resolves its own.
+- Sol (gpt-6.2-sol, medium) approved S15 and then S16. Both have a regression test that fails without the fix.
+
+## RPC wiring and S4 part 2
+
+- The composer reads `factory.steering.getComposerState` and calls `send`, `confirm`, `withdraw`, `clarify` and
+  `stop` (contract at `5e251d8ddd`). Each activity frame for the request refetches the composer state, because every
+  steering change is a factory event; the composer's own calls refetch it too. There is no polling.
+- A Send is final only when the server refuses it (`command_id_reused`, `future_revision`, `not_permitted`). A store
+  error, a lost connection or no answer leaves it unsent, and it goes again under the same command id.
+- **S4 part 2 (scoring prerequisite, done here).** An app-wide coordinator retries every Send with no receipt every
+  5 seconds, whichever thread the PM is on. Sends with no receipt are kept in browser storage, so they go again after
+  a reload or after the app is closed and reopened. A retry that gets no answer waits for the interval.
+- Until the first composer state arrives, the stock composer cannot send ("Checking for a factory run"), so a Send
+  cannot skip the receipt and hold on an active run's thread. If the query fails, the stock composer stays usable;
+  the server-side guard is Steering's.
+- A Send with no reply in 15 seconds is aborted, and only then may it go again, so one command never has two
+  requests in flight.
+- `target_kept_changing` is Blocked with Stop and Send again. Send again goes to the step's current attempt.
+- If the first composer state has not arrived 10 seconds after the request is known, the stock composer becomes
+  usable again instead of staying on "Checking". Activity frames refetch the state but do not restart that deadline.
+  A late answer still switches to the factory composer.
+- A Stop keeps its command id from the press until it is known delivered, so pressing Stop again while one is
+  pending, unanswered or failed retries the same Stop. Only that Stop's own delivery frees the id, so a late
+  timeout of an earlier call never brings back an id that was already delivered, and shows no error for it. A Stop
+  with no reply in 15 seconds is aborted and reported as unanswered.
+- A Send refused as `not_permitted` keeps its stored copy, so a session that may not steer never deletes a PM's Send
+  from the browser. It goes again the next time the app loads in that browser.
+
+## S5: what changed before Confirm
+
+- **S5 (scoring prerequisite, done here).** A Send that needs confirmation lists the changes between the revision
+  it was written against and the current one (`confirmation` on the composer receipt, Steering `2f92442c97`). Each
+  change shows its text, its author and the time. The environment's own session reads as "the environment owner";
+  any other author id is shown as it is. Changes the factory has no record of show as "and N other changes with no
+  record".
+- Confirm binds to `confirmation.currentRevision`, the revision whose changes are shown. If that moves before the
+  click, the server refuses with `revision_moved` and the composer says so.
+
+## Not done
+
+Open, not scoring prerequisites unless a later ruling says so:
+
+- Escalation has no command yet. Claude targets cannot take an in-flight correction.
+- Sends kept for retry live in one browser's storage. Another browser or device does not retry them.
+- S17 (declined nit): a queued-run edit draft would share the viewed thread's recipient entry. The steering composer
+  has no queued-run edit path today.

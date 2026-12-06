@@ -1,0 +1,485 @@
+import {
+  CommandId,
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryStepId,
+  SteeringAuthorId,
+  SteeringHoldId,
+  ThreadId,
+  type SteeringConfirmation,
+  type SteeringReceipt,
+} from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+import type { FactoryComposerTarget } from "./factoryComposerModel";
+import {
+  FactorySteeringComposerView,
+  type FactorySteeringComposerViewProps,
+} from "./FactorySteeringComposerView";
+import type { SteeringOutboxEntry } from "./steeringCommandView";
+import { resolveSteeringComposer, selectSteeringTarget } from "./steeringComposer.logic";
+
+const target = (
+  name: string,
+  capabilities: FactoryComposerTarget["capabilities"],
+  harness = "codex",
+  unavailable: FactoryComposerTarget["unavailable"] = null,
+): FactoryComposerTarget => ({
+  stepId: FactoryStepId.make(`step:${name}`),
+  attemptId: FactoryAttemptId.make(`attempt:${name}-1`),
+  parentStepId: null,
+  label: `${name} build`,
+  threadId: ThreadId.make(`thread:${name}`),
+  role: "child",
+  harness,
+  capabilities,
+  unavailable,
+});
+
+const ios = target("iOS", { sameTurn: true, nextTurn: false });
+const android = target("Android", { sameTurn: true, nextTurn: true });
+const claude = target(
+  "Claude",
+  { sameTurn: false, nextTurn: false },
+  "claudeAgent",
+  "harness_cannot_take_corrections",
+);
+
+const props = (
+  overrides: Partial<FactorySteeringComposerViewProps> = {},
+): FactorySteeringComposerViewProps => {
+  const targets = overrides.targets ?? [ios];
+  return {
+    state: resolveSteeringComposer({ targets, selection: null }),
+    targets,
+    rootTargetable: true,
+    controlMode: "open",
+    text: "",
+    heldAttachmentCount: 0,
+    offline: false,
+    canSend: true,
+    entries: [],
+    formatServerTime: (ms) => `t+${ms}`,
+    onTextChange: vi.fn(),
+    onPick: vi.fn(),
+    onChangeTarget: vi.fn(),
+    onSend: vi.fn(),
+    onStop: vi.fn(),
+    onConfirm: vi.fn(),
+    onWithdraw: vi.fn(),
+    onClarify: vi.fn(),
+    onQueueNextTurn: vi.fn(),
+    onResend: vi.fn(),
+    onChooseTarget: vi.fn(),
+    ...overrides,
+  };
+};
+
+const commandId = CommandId.make("command:1");
+
+const entry = (
+  receipt: Partial<SteeringReceipt> | null,
+  status: Partial<NonNullable<SteeringOutboxEntry["record"]>["status"]> = {},
+  transport: SteeringOutboxEntry["transport"] = receipt === null ? "unsent" : "received",
+  confirmation: SteeringConfirmation | null = null,
+): SteeringOutboxEntry => ({
+  send: {
+    commandId,
+    author: SteeringAuthorId.make("pm:alice"),
+    requestId: FactoryRequestId.make("request:1"),
+    target: { stepId: ios.stepId, seenAttemptId: ios.attemptId },
+    expectedIntentRevision: FactoryIntentRevision.make(2),
+    kind: "steer",
+    content: "Use the new icon.",
+  },
+  targetLabel: ios.label,
+  attempt: 0,
+  createdAt: 0,
+  transport,
+  rejection: null,
+  record:
+    receipt === null
+      ? null
+      : {
+          receipt: {
+            commandId,
+            requestId: FactoryRequestId.make("request:1"),
+            kind: "steer",
+            receiptOrder: 0,
+            deliveryState: "received",
+            targetAttemptId: ios.attemptId,
+            retargetedFromAttemptId: null,
+            currentIntentRevision: null,
+            undeliverableReason: null,
+            holds: [
+              {
+                holdId: SteeringHoldId.make("hold:1"),
+                commandId,
+                stepId: ios.stepId,
+                state: "held",
+                classification: "pending",
+              },
+            ],
+            ...receipt,
+          },
+          status: {
+            blockedReason: null,
+            toolWait: null,
+            deliveryLevel: null,
+            continued: false,
+            notApplied: null,
+            verified: null,
+            escalation: null,
+            ...status,
+          },
+          confirmation,
+        },
+});
+
+describe("FactorySteeringComposerView", () => {
+  it("names the single target beside Steer and sends Steer on Enter", async () => {
+    const onSend = vi.fn();
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ text: "Use the new icon.", onSend })} />,
+    );
+    await expect.element(screen.getByTestId("factory-steer-target")).toHaveTextContent("iOS build");
+    await expect.element(screen.getByRole("button", { name: "Steer iOS build" })).toBeEnabled();
+    await userEvent.type(screen.getByRole("textbox"), "{Enter}");
+    expect(onSend).toHaveBeenCalledWith("steer");
+  });
+
+  it("sends nothing until the author picks one of several children", async () => {
+    const onSend = vi.fn();
+    const onPick = vi.fn();
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({ targets: [ios, android], text: "Use the new icon.", onSend, onPick })}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Steer" })).toBeDisabled();
+    await userEvent.type(screen.getByRole("textbox"), "{Enter}");
+    expect(onSend).not.toHaveBeenCalled();
+    // The unstyled test page gives the radio no size, so press it from the keyboard.
+    (screen.getByRole("radio", { name: "Android build" }).element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    expect(onPick).toHaveBeenCalledWith(android);
+  });
+
+  it("says the chosen child ended and offers the remaining ones, never switching silently", async () => {
+    const state = resolveSteeringComposer({
+      targets: [ios],
+      selection: selectSteeringTarget(android),
+    });
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ targets: [ios], state, text: "x" })} />,
+    );
+    await expect
+      .element(screen.getByText("Android build has ended. Choose who receives this instead."))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Steer" })).toBeDisabled();
+  });
+
+  it("offers Queue only as a separate button and only where the target takes it", async () => {
+    const onSend = vi.fn();
+    await using queueable = await render(
+      <FactorySteeringComposerView
+        {...props({ targets: [android], text: "Later, please.", onSend })}
+      />,
+    );
+    await userEvent.click(queueable.getByRole("button", { name: "Queue for next turn" }));
+    expect(onSend).toHaveBeenCalledWith("queue");
+    await queueable.unmount();
+
+    await using steerOnly = await render(
+      <FactorySteeringComposerView {...props({ targets: [ios], text: "Now." })} />,
+    );
+    await expect
+      .element(steerOnly.getByRole("button", { name: "Queue for next turn" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("shows a harness limitation before typing and keeps Stop reachable", async () => {
+    const onStop = vi.fn();
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ targets: [claude], text: "Fix it.", onStop })} />,
+    );
+    await expect
+      .element(
+        screen.getByText(
+          "Claude can't take a correction during a run yet. Stop is still available.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Steer Claude build" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Stop Claude build" }));
+    expect(onStop).toHaveBeenCalledWith(claude.stepId);
+  });
+
+  it("says a step can't take a correction when its capabilities are both off", async () => {
+    const other = target("Other", { sameTurn: false, nextTurn: false }, "opencode");
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ targets: [other], text: "Fix it." })} />,
+    );
+    await expect
+      .element(
+        screen.getByText("This step can't take a correction right now. Stop is still available."),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Stop Other build" })).toBeEnabled();
+  });
+
+  it("states the text-only limit, held attachments and a root that cannot be targeted", async () => {
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ heldAttachmentCount: 2, rootTargetable: false })} />,
+    );
+    await expect
+      .element(screen.getByText("Text only during a factory run: attachments and voice are off."))
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByText("2 attached items stay in your draft. They can't be sent during a run."),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "The request's own agent isn't running, so it can't receive a correction.",
+        ),
+      )
+      .toBeVisible();
+  });
+
+  it("shows freeze without refusing a Send", async () => {
+    const onSend = vi.fn();
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ controlMode: "freeze", text: "Wait.", onSend })} />,
+    );
+    await expect
+      .element(
+        screen.getByText("Factory frozen: corrections are received and delivered when it resumes"),
+      )
+      .toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Steer iOS build" }));
+    expect(onSend).toHaveBeenCalledWith("steer");
+  });
+
+  it("shows an instruction as unsent while this browser is offline", async () => {
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ offline: true, entries: [entry(null)] })} />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-command-status"))
+      .toHaveTextContent("Unsent: the factory has not received this yet");
+    await expect
+      .element(
+        screen.getByText("You are offline. Unsent corrections are sent again when you reconnect."),
+      )
+      .toBeVisible();
+  });
+
+  it("shows the receipt and the publication hold", async () => {
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ entries: [entry({})] })} />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-command-status"))
+      .toHaveTextContent("Received by the factory");
+    await expect
+      .element(
+        screen.getByText(
+          "Publishing is held while the factory checks whether this changes the plan",
+        ),
+      )
+      .toBeVisible();
+  });
+
+  it("confirms a stale expectation against the current revision", async () => {
+    const onConfirm = vi.fn();
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          onConfirm,
+          entries: [
+            entry({
+              deliveryState: "needs_confirmation",
+              currentIntentRevision: FactoryIntentRevision.make(3),
+            }),
+          ],
+        })}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(onConfirm).toHaveBeenCalledWith(commandId, FactoryIntentRevision.make(3));
+  });
+
+  // S5 (Fable Q1): the author sees what changed before confirming, and Confirm binds to the
+  // revision whose changes are shown.
+  it("shows what changed since the Send was written and confirms against that revision", async () => {
+    const onConfirm = vi.fn();
+    const change = (revision: number, summary: string, author: string, atMs: number) => ({
+      revision: FactoryIntentRevision.make(revision),
+      summary,
+      author: SteeringAuthorId.make(author),
+      atMs,
+    });
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          onConfirm,
+          formatServerTime: (ms) => `t${ms}`,
+          entries: [
+            entry(
+              {
+                deliveryState: "needs_confirmation",
+                currentIntentRevision: FactoryIntentRevision.make(3),
+              },
+              {},
+              "received",
+              {
+                seenRevision: FactoryIntentRevision.make(2),
+                currentRevision: FactoryIntentRevision.make(5),
+                changes: [
+                  change(3, "Ship Android first.", "environment-owner", 10),
+                  change(5, "Drop the tablet layout.", "pm:bob", 20),
+                ],
+                omittedCount: 1,
+              },
+            ),
+          ],
+        })}
+      />,
+    );
+    const changes = screen.getByTestId("factory-confirmation-changes");
+    await expect.element(changes).toBeVisible();
+    const text = changes.element().textContent;
+    expect(text).toContain("Ship Android first. (the environment owner, t10)");
+    expect(text).toContain("Drop the tablet layout. (pm:bob, t20)");
+    expect(text).toContain("and 1 other change with no record");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(onConfirm).toHaveBeenCalledWith(commandId, FactoryIntentRevision.make(5));
+  });
+
+  it("asks the author to clarify an ambiguous hold", async () => {
+    const onClarify = vi.fn();
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          onClarify,
+          entries: [
+            entry({
+              deliveryState: "delivered",
+              holds: [
+                {
+                  holdId: SteeringHoldId.make("hold:1"),
+                  commandId,
+                  stepId: ios.stepId,
+                  state: "held",
+                  classification: "ambiguous",
+                },
+              ],
+            }),
+          ],
+        })}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "It doesn't change the plan" }));
+    expect(onClarify).toHaveBeenCalledWith(commandId, "immaterial");
+  });
+
+  it("shows the tool wait, the end-of-turn fallback and a blocked Claude correction", async () => {
+    await using waiting = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [
+            entry(
+              { deliveryState: "waiting_on_tool" },
+              {
+                toolWait: { label: "build submission", waitClass: "build_link", deadlineAtMs: 9 },
+              },
+            ),
+          ],
+        })}
+      />,
+    );
+    await expect
+      .element(waiting.getByTestId("factory-command-status"))
+      .toHaveTextContent("Delivers after build submission, or is blocked at t+9");
+    await waiting.unmount();
+
+    await using continued = await render(
+      <FactorySteeringComposerView
+        {...props({ entries: [entry({ deliveryState: "delivered" }, { continued: true })] })}
+      />,
+    );
+    await expect
+      .element(
+        continued.getByText(
+          "The turn ended before the agent read it, so it continued in a new turn.",
+        ),
+      )
+      .toBeVisible();
+    await continued.unmount();
+
+    const onStop = vi.fn();
+    await using blocked = await render(
+      <FactorySteeringComposerView
+        {...props({
+          onStop,
+          targets: [ios],
+          entries: [
+            entry({ deliveryState: "blocked" }, { blockedReason: "adapter_cannot_deliver" }),
+          ],
+        })}
+      />,
+    );
+    await expect
+      .element(blocked.getByTestId("factory-command-status"))
+      .toHaveTextContent("Blocked, not sent: this agent can't take a correction during a run yet");
+    const list = blocked.getByRole("list", { name: "Your corrections" });
+    await expect
+      .element(list.getByRole("button", { name: "Queue for next turn" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(list.getByRole("button", { name: "Stop iOS build" }));
+    expect(onStop).toHaveBeenCalledWith(ios.stepId);
+  });
+
+  it("offers Send again when the agent had no turn open", async () => {
+    const onResend = vi.fn();
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          onResend,
+          entries: [entry({ deliveryState: "blocked" }, { blockedReason: "no_open_turn" })],
+        })}
+      />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-command-status"))
+      .toHaveTextContent("Blocked, not sent: the agent had no turn open to take it");
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    expect(onResend).toHaveBeenCalledWith(commandId);
+  });
+
+  it("asks for a new target when the step ended", async () => {
+    const onChooseTarget = vi.fn();
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          onChooseTarget,
+          entries: [
+            entry({
+              deliveryState: "undeliverable",
+              targetAttemptId: null,
+              undeliverableReason: "step_ended",
+            }),
+          ],
+        })}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Choose who receives it" }));
+    expect(onChooseTarget).toHaveBeenCalledWith(commandId);
+  });
+});
