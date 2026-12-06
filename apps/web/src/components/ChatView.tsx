@@ -3,6 +3,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { FactoryActivityPanel } from "../factory/activity/FactoryActivityPanel";
+import { FactoryComposerSlot, usesFactoryComposer } from "../factory/steering/FactoryComposerSlot";
+import { useFactoryComposerConnection } from "../factory/steering/useFactoryComposerConnection";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -1422,6 +1424,15 @@ export default function ChatView(props: ChatViewProps) {
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =
     activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
+  // The request's factory composer state; null keeps the stock composer (Fable, 2026-12-06).
+  const factoryComposer = useFactoryComposerConnection(
+    activeThread
+      ? {
+          environmentId: activeThread.environmentId,
+          requestId: activeThread.lineage.rootThreadId,
+        }
+      : null,
+  );
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
   const activeEnvironmentUnavailableState = (() => {
     if (!activeEnvironmentUnavailable || !activeEnvironmentUnavailableLabel || !activeEnvironment) {
@@ -4109,7 +4120,17 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
-                            {!composerMounted ? null : (
+                            {!composerMounted ? null : activeThread &&
+                              usesFactoryComposer(factoryComposer) ? (
+                              <FactoryComposerSlot
+                                connection={factoryComposer}
+                                environmentId={activeThread.environmentId}
+                                requestId={activeThread.lineage.rootThreadId}
+                                viewedThreadId={activeThread.id}
+                                draftTarget={composerDraftTarget}
+                                offline={activeEnvironmentUnavailable}
+                              />
+                            ) : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}

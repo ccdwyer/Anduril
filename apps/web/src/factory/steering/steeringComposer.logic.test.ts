@@ -11,8 +11,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildSteeringSend,
+  joinCorrectionText,
   resolveSteeringComposer,
   selectSteeringTarget,
+  splitCorrectionText,
   type SteeringComposerState,
 } from "./steeringComposer.logic.ts";
 
@@ -69,6 +71,24 @@ describe("resolveSteeringComposer", () => {
     });
   });
 
+  it("defaults to the child whose thread is being viewed among several", () => {
+    const state = resolveSteeringComposer({
+      targets: [ios, android],
+      selection: null,
+      defaultStepId: android.stepId,
+    });
+    expect(state).toEqual({ kind: "ready", target: android, seenAttemptId: android.attemptId });
+  });
+
+  it("asks for a pick when the viewed child is not among the targets", () => {
+    const state = resolveSteeringComposer({
+      targets: [ios, android],
+      selection: null,
+      defaultStepId: FactoryStepId.make("step:ended"),
+    });
+    expect(state).toEqual({ kind: "pick", options: [ios, android], ended: null });
+  });
+
   it("keeps the seen attempt when the picked step's attempt was replaced", () => {
     const restarted = { ...android, attemptId: FactoryAttemptId.make("attempt:android-2") };
     const state = resolveSteeringComposer({
@@ -112,5 +132,18 @@ describe("buildSteeringSend", () => {
     const state = resolveSteeringComposer({ targets: [ios], selection: null });
     expect(send(state)?.kind).toBe("steer");
     expect(send(state, "queue")?.kind).toBe("queue");
+  });
+});
+
+describe("correction text around context chips", () => {
+  const chip = "[npm test](t3-context://v1/terminal/terminal_1)";
+
+  it("keeps chips out of the correction and round-trips typed text, trailing space included", () => {
+    const { text, references } = splitCorrectionText(`Fix the header ${chip}`);
+    expect(text).toBe("Fix the header");
+    expect(references).toEqual([chip]);
+    for (const typed of ["Fix the ", "Fix the header", ""]) {
+      expect(splitCorrectionText(joinCorrectionText(typed, references)).text).toBe(typed);
+    }
   });
 });

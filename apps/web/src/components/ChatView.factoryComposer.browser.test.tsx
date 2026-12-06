@@ -1,0 +1,182 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryStepId,
+  SteeringAuthorId,
+  type SteeringSend,
+  ThreadId,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+// The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
+import "~/components/ChatView";
+import type { FactoryComposerConnection } from "~/factory/steering/FactoryComposerSlot";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
+import { render } from "../../test/render";
+
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+
+// The steering RPCs are Steering's; this test drives the composer state the hook reports.
+const connection = vi.hoisted(() => {
+  let value: unknown = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set: (next: unknown) => {
+      value = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+});
+vi.mock(import("~/factory/steering/useFactoryComposerConnection"), async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useFactoryComposerConnection: (() =>
+      useSyncExternalStore(connection.subscribe, connection.get)) as never,
+  };
+});
+
+const factoryConnection = (
+  threadId: ThreadId,
+  active: boolean,
+  sends: Array<SteeringSend>,
+): FactoryComposerConnection => ({
+  snapshot: {
+    active,
+    intentRevision: FactoryIntentRevision.make(0),
+    controlMode: "open",
+    targets: [
+      {
+        stepId: FactoryStepId.make("step:root"),
+        attemptId: FactoryAttemptId.make("attempt:root-1"),
+        parentStepId: null,
+        label: "Main agent",
+        threadId,
+        role: "root",
+        harness: "codex",
+        capabilities: { sameTurn: true, nextTurn: false },
+        unavailable: null,
+      },
+      {
+        stepId: FactoryStepId.make("step:ui"),
+        attemptId: FactoryAttemptId.make("attempt:ui-1"),
+        parentStepId: FactoryStepId.make("step:root"),
+        label: "UI builder",
+        threadId: ThreadId.make("thread-factory-ui"),
+        role: "child",
+        harness: "claudeAgent",
+        capabilities: { sameTurn: false, nextTurn: false },
+        unavailable: "harness_cannot_take_corrections",
+      },
+    ],
+    rootNotRunning: false,
+    records: [],
+  },
+  author: SteeringAuthorId.make("pm:alice"),
+  transport: {
+    send: async (send) => {
+      sends.push(send);
+      // No answer: the composer must keep it as unsent rather than guess.
+      return { type: "unknown" };
+    },
+    confirm: async () => {},
+    withdraw: async () => {},
+    clarify: async () => {},
+    stop: async () => "delivered",
+  },
+  formatServerTime: (ms) => String(ms),
+});
+
+// Its own file: the app's shell subscription outlives a test, and it must list this thread.
+it("swaps the stock composer for the factory composer only while the request is active", async () => {
+  const thread = threadWithHistory("thread-factory-composer", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  connection.set(null);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("Answer 0 for thread-factory-composer.")).toBeVisible();
+
+  // Stock: no factory state, the stock composer as always.
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect
+    .element(page.getByRole("region", { name: "Factory steering" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(editor);
+  await userEvent.keyboard("Fix the header");
+
+  // A request that reports state but no active run keeps the stock composer.
+  const sends: Array<SteeringSend> = [];
+  connection.set(factoryConnection(ThreadId.make(thread.id), false, sends));
+  await expect.element(editor).toBeVisible();
+
+  // Active: the factory composer replaces it, and the typed text carries over.
+  connection.set(factoryConnection(ThreadId.make(thread.id), true, sends));
+  const factory = page.getByRole("region", { name: "Factory steering" });
+  await expect.element(factory).toBeVisible();
+  await expect.element(page.getByTestId("composer-editor")).not.toBeInTheDocument();
+  const box = factory.getByRole("textbox");
+  await expect.element(box).toHaveValue("Fix the header");
+
+  // Viewing the root with a child running: no default, the PM picks (only a viewed child is one).
+  const pickRoot = async () => {
+    const root = factory.getByRole("radio", { name: "Main agent" });
+    await expect.element(root).toBeInTheDocument();
+    (root.element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    await expect
+      .element(factory.getByTestId("factory-steer-target"))
+      .toHaveTextContent("Main agent");
+  };
+  await pickRoot();
+  // Change opens the picker again rather than keeping or defaulting a recipient.
+  await userEvent.click(factory.getByRole("button", { name: "Change" }));
+  await pickRoot();
+
+  await userEvent.click(factory.getByRole("button", { name: "Steer Main agent" }));
+  await vi.waitFor(() => expect(sends.map((send) => send.content)).toEqual(["Fix the header"]));
+  expect(sends[0]?.target.stepId).toBe("step:root");
+  await expect
+    .element(factory.getByTestId("factory-command-status"))
+    .toHaveTextContent("Unsent: the factory has not received this yet");
+
+  // Text typed in the factory composer carries back when the run ends.
+  await userEvent.type(box, "Keep the footer");
+  connection.set(factoryConnection(ThreadId.make(thread.id), false, sends));
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep the footer");
+});

@@ -1,0 +1,494 @@
+import type {
+  CommandId,
+  FactoryControlMode,
+  FactoryIntentRevision,
+  FactoryStepId,
+  SteeringNotAppliedCause,
+} from "@t3tools/contracts";
+import { part, plural, T, useGT } from "gt-react";
+import { useId } from "react";
+
+import { Button } from "../../components/ui/button";
+import { Radio, RadioGroup } from "../../components/ui/radio-group";
+import { Textarea } from "../../components/ui/textarea";
+import {
+  type FactoryComposerTarget,
+  type FactorySendOptions,
+  factorySendOptions,
+  harnessDisplayName,
+} from "./factoryComposerModel";
+import {
+  presentSteeringCommand,
+  type SteeringCommandHeadline,
+  type SteeringCommandPresentation,
+  type SteeringHoldLine,
+  type SteeringOutboxEntry,
+  type SteeringSendRejection,
+} from "./steeringCommandView";
+import type { SteeringComposerState } from "./steeringComposer.logic";
+
+type Translate = ReturnType<typeof useGT>;
+
+export interface FactorySteeringComposerViewProps {
+  readonly state: SteeringComposerState<FactoryComposerTarget>;
+  /** Every active target, for the picker and for Stop. */
+  readonly targets: ReadonlyArray<FactoryComposerTarget>;
+  readonly rootTargetable: boolean;
+  /** B1-18: Sends are still received under freeze or drain; delivery waits for the lift. */
+  readonly controlMode: FactoryControlMode;
+  readonly text: string;
+  /** Attachments and context already in the shared draft; kept, never sent during a run. */
+  readonly heldAttachmentCount: number;
+  readonly offline: boolean;
+  /** Null when the server has not said who this author is: nothing can be sent. */
+  readonly canSend: boolean;
+  readonly entries: ReadonlyArray<SteeringOutboxEntry>;
+  readonly formatServerTime: (serverMs: number) => string;
+  readonly onTextChange: (text: string) => void;
+  readonly onPick: (target: FactoryComposerTarget) => void;
+  readonly onChangeTarget: () => void;
+  readonly onSend: (kind: "steer" | "queue") => void;
+  readonly onStop: (stepId: FactoryStepId) => void;
+  readonly onConfirm: (commandId: CommandId, seen: FactoryIntentRevision) => void;
+  readonly onWithdraw: (commandId: CommandId) => void;
+  readonly onClarify: (commandId: CommandId, classification: "immaterial" | "material") => void;
+  readonly onQueueNextTurn: (commandId: CommandId) => void;
+  readonly onResend: (commandId: CommandId) => void;
+  readonly onChooseTarget: (commandId: CommandId) => void;
+}
+
+/**
+ * B1-12: the PM's composer while the request has an active factory run. It replaces the stock
+ * composer (Fable, 2026-12-06), so every Send gets a receipt and a hold. Steer is the default and
+ * names its target; Queue is a separate, deliberate button; Stop is always reachable.
+ */
+export function FactorySteeringComposerView(props: FactorySteeringComposerViewProps) {
+  const gt = useGT();
+  const inputId = useId();
+  const options = factorySendOptions(props.state);
+  const hasText = props.text.trim().length > 0;
+  const steerEnabled = props.canSend && options.steer && hasText;
+  const queueEnabled = props.canSend && options.queue && hasText;
+  const ready = props.state.kind === "ready" ? props.state.target : null;
+  const canQueueFor = (entry: SteeringOutboxEntry) =>
+    props.targets.find((target) => target.stepId === entry.send.target.stepId)?.capabilities
+      .nextTurn ?? false;
+
+  return (
+    <section
+      aria-label={gt`Factory steering`}
+      data-factory-composer="true"
+      className="rounded-lg border border-border bg-background p-3 text-sm"
+    >
+      {props.controlMode === "open" ? null : (
+        <p className="mb-2 text-xs font-medium text-warning">
+          {props.controlMode === "freeze"
+            ? gt`Factory frozen: corrections are received and delivered when it resumes`
+            : gt`Factory draining: corrections are received; no new requests start`}
+        </p>
+      )}
+      <TargetRow {...props} />
+      {props.rootTargetable ? null : (
+        <p className="mt-1 text-xs text-muted-foreground">
+          <T>The request's own agent isn't running, so it can't receive a correction.</T>
+        </p>
+      )}
+      <Limitation options={options} />
+      <label htmlFor={inputId} className="sr-only">
+        {ready === null ? gt`Correction` : gt`Correction for ${{ label: ready.label }}`}
+      </label>
+      <Textarea
+        id={inputId}
+        className="mt-2"
+        value={props.text}
+        placeholder={gt`Tell the agent what to change`}
+        onChange={(event) => props.onTextChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          // Enter only ever Steers; Queue is never the result of a keystroke.
+          if (steerEnabled) props.onSend("steer");
+        }}
+      />
+      <p className="mt-1 text-xs text-muted-foreground">
+        <T>Text only during a factory run: attachments and voice are off.</T>
+      </p>
+      {props.heldAttachmentCount === 0 ? null : (
+        <p className="mt-1 text-xs text-warning">
+          {gt`${plural(
+            { count: props.heldAttachmentCount },
+            {
+              one: part`${{ count: props.heldAttachmentCount }} attached item stays in your draft. It can't be sent during a run.`,
+              other: part`${{ count: props.heldAttachmentCount }} attached items stay in your draft. They can't be sent during a run.`,
+            },
+          )}`}
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={!steerEnabled} onClick={() => props.onSend("steer")}>
+          {ready === null ? gt`Steer` : gt`Steer ${{ label: ready.label }}`}
+        </Button>
+        {options.queue ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!queueEnabled}
+            onClick={() => props.onSend("queue")}
+          >
+            {gt`Queue for next turn`}
+          </Button>
+        ) : null}
+        {ready === null ? null : (
+          <Button
+            size="sm"
+            variant="destructive"
+            className="ms-auto"
+            onClick={() => props.onStop(ready.stepId)}
+          >
+            {gt`Stop ${{ label: ready.label }}`}
+          </Button>
+        )}
+      </div>
+      {props.offline ? (
+        <p className="mt-2 text-xs font-medium text-warning">
+          <T>You are offline. Unsent corrections are sent again when you reconnect.</T>
+        </p>
+      ) : null}
+      <CommandList {...props} canQueueFor={canQueueFor} />
+    </section>
+  );
+}
+
+function Limitation({ options }: { readonly options: FactorySendOptions }) {
+  const gt = useGT();
+  if (options.limitation === null) return null;
+  const harness = harnessDisplayName(options.limitation.harness);
+  return (
+    <p className="mt-1 text-xs font-medium text-warning">
+      {options.limitation.unavailable === "harness_cannot_take_corrections"
+        ? gt`${{ harness }} can't take a correction during a run yet. Stop is still available.`
+        : gt`This step can't take a correction right now. Stop is still available.`}
+    </p>
+  );
+}
+
+function TargetRow(props: FactorySteeringComposerViewProps) {
+  const gt = useGT();
+  const { state } = props;
+  if (state.kind === "idle") {
+    return (
+      <p className="text-xs text-muted-foreground">
+        <T>No step can receive a correction right now.</T>
+      </p>
+    );
+  }
+  if (state.kind === "ready") {
+    return (
+      <div className="flex items-center gap-2 text-xs">
+        <span className="text-muted-foreground">{gt`Recipient:`}</span>
+        <span className="font-medium" data-testid="factory-steer-target">
+          {state.target.label}
+        </span>
+        {props.targets.length > 1 ? (
+          <Button size="xs" variant="ghost" onClick={props.onChangeTarget}>
+            {gt`Change`}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
+  return (
+    <div className="text-xs">
+      {state.ended === null ? null : (
+        <p className="mb-1 font-medium text-warning">
+          {gt`${{ label: state.ended.label }} has ended. Choose who receives this instead.`}
+        </p>
+      )}
+      <RadioGroup
+        aria-label={gt`Who receives this correction`}
+        value={null}
+        onValueChange={(value) => {
+          const picked = state.options.find((option) => option.stepId === value);
+          if (picked !== undefined) props.onPick(picked);
+        }}
+      >
+        {state.options.map((option) => (
+          <div key={option.stepId} className="flex items-center gap-2">
+            <label className="relative flex flex-1 cursor-pointer items-center gap-2">
+              <Radio value={option.stepId} />
+              {option.label}
+            </label>
+            <Button size="xs" variant="ghost" onClick={() => props.onStop(option.stepId)}>
+              {gt`Stop ${{ label: option.label }}`}
+            </Button>
+          </div>
+        ))}
+      </RadioGroup>
+    </div>
+  );
+}
+
+function CommandList(
+  props: FactorySteeringComposerViewProps & {
+    readonly canQueueFor: (entry: SteeringOutboxEntry) => boolean;
+  },
+) {
+  const gt = useGT();
+  if (props.entries.length === 0) return null;
+  return (
+    <ol aria-label={gt`Your corrections`} className="mt-3 space-y-2 border-t border-border pt-2">
+      {props.entries.map((entry) => {
+        const view = presentSteeringCommand(entry, { canQueue: props.canQueueFor(entry) });
+        return (
+          <li key={view.commandId} className="text-xs" data-command-id={view.commandId}>
+            <p className="truncate text-foreground">
+              {view.kind === "queue"
+                ? gt`Queued for ${{ label: view.targetLabel }}: ${{ content: view.content }}`
+                : gt`To ${{ label: view.targetLabel }}: ${{ content: view.content }}`}
+            </p>
+            <p className="font-medium" data-testid="factory-command-status">
+              {headlineText(view.headline, props.formatServerTime, gt)}
+            </p>
+            <HoldText hold={view.hold} />
+            {view.continued ? (
+              <p className="text-muted-foreground">
+                <T>The turn ended before the agent read it, so it continued in a new turn.</T>
+              </p>
+            ) : null}
+            {view.retargeted === null ? null : (
+              <p className="text-muted-foreground">
+                <T>The step restarted, so this went to its new attempt.</T>
+              </p>
+            )}
+            <Actions view={view} {...props} entry={entry} />
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function headlineText(
+  headline: SteeringCommandHeadline,
+  formatServerTime: (serverMs: number) => string,
+  gt: Translate,
+): string {
+  switch (headline.kind) {
+    case "unsent":
+      return gt`Unsent: the factory has not received this yet`;
+    case "sending":
+      return gt`Sending…`;
+    case "rejected":
+      return rejectedText(headline.reason, gt);
+    case "received":
+      return gt`Received by the factory`;
+    case "routed":
+      return gt`Received, sending it to the agent`;
+    case "needs_confirmation":
+      return gt`Needs you: the plan changed after you wrote this. Confirm it still applies or withdraw it`;
+    case "delivered":
+      return gt`Delivered to the agent`;
+    case "waiting_on_tool": {
+      const label = headline.label;
+      if (headline.deadlineAtMs === null) return gt`Delivers after ${{ label }}`;
+      const deadline = formatServerTime(headline.deadlineAtMs);
+      return gt`Delivers after ${{ label }}, or is blocked at ${{ deadline }}`;
+    }
+    case "blocked":
+      return blockedText(headline, gt);
+    case "undeliverable":
+      return gt`Not delivered: that step has ended. Choose who receives it`;
+    case "applied":
+      return gt`Applied by the agent, not yet verified`;
+    case "not_applied":
+      return notAppliedText(headline.cause, gt);
+    case "verified":
+      return headline.passed ? gt`Applied and verified` : gt`Applied, but its check failed`;
+    case "withdrawn":
+      return gt`Withdrawn`;
+  }
+}
+
+function rejectedText(reason: SteeringSendRejection, gt: Translate): string {
+  switch (reason) {
+    case "not_permitted":
+      return gt`Not sent: you can't steer this request`;
+    case "future_revision":
+      return gt`Not sent: this page is ahead of the server. Reload and try again`;
+    case "command_id_reused":
+      return gt`Not sent: this correction conflicts with an earlier one`;
+  }
+}
+
+function blockedText(
+  headline: Extract<SteeringCommandHeadline, { kind: "blocked" }>,
+  gt: Translate,
+): string {
+  switch (headline.reason) {
+    case "adapter_cannot_deliver":
+      return gt`Blocked, not sent: this agent can't take a correction during a run yet`;
+    case "no_open_turn":
+      return gt`Blocked, not sent: the agent had no turn open to take it`;
+    case "no_next_turn":
+      return gt`Blocked, not sent: it can't be carried into the agent's next turn yet`;
+    case "adapter_refused":
+      return gt`Blocked, not sent: the agent's turn would not take it`;
+    case "tool_wait_deadline": {
+      const waitClass = headline.waitClass ?? "";
+      return gt`Blocked, not sent: waited past the deadline for ${{ waitClass }}`;
+    }
+    case "adapter_error":
+    case null:
+      return gt`Blocked, not sent: the hand-off to the agent did not go through`;
+  }
+}
+
+function notAppliedText(cause: SteeringNotAppliedCause, gt: Translate): string {
+  switch (cause) {
+    case "ignored":
+      return gt`Not applied: the agent's next action did not follow it`;
+    case "speculative":
+      return gt`Not applied yet: the agent acted before the plan change was bound`;
+    case "contradicted":
+      return gt`Not applied: the agent's next action contradicts it`;
+  }
+}
+
+function HoldText({ hold }: { readonly hold: SteeringHoldLine }) {
+  const gt = useGT();
+  let text: string | null;
+  switch (hold.kind) {
+    case "none":
+    case "withdrawn":
+      text = null;
+      break;
+    case "classifying":
+      text = gt`Publishing is held while the factory checks whether this changes the plan`;
+      break;
+    case "ambiguous":
+      text =
+        hold.escalation === "owner"
+          ? gt`Publishing held: unclear whether this changes the plan. The project owner was asked`
+          : gt`Publishing held: unclear whether this changes the plan. Tell the factory which it is`;
+      break;
+    case "material":
+      text = gt`This changes the plan; earlier proof for the affected steps no longer counts`;
+      break;
+    case "immaterial":
+      text = gt`This does not change the plan; publishing continues`;
+      break;
+  }
+  return text === null ? null : <p className="text-muted-foreground">{text}</p>;
+}
+
+function Actions(
+  props: FactorySteeringComposerViewProps & {
+    readonly view: SteeringCommandPresentation;
+    readonly entry: SteeringOutboxEntry;
+  },
+) {
+  const gt = useGT();
+  const { view, entry } = props;
+  if (view.actions.length === 0) return null;
+  return (
+    <div className="mt-1 flex flex-wrap gap-1.5">
+      {view.actions.map((action) => {
+        switch (action) {
+          case "confirm":
+            return (
+              <Button
+                key={action}
+                size="xs"
+                onClick={() =>
+                  view.headline.kind === "needs_confirmation" &&
+                  view.headline.currentIntentRevision !== null
+                    ? props.onConfirm(view.commandId, view.headline.currentIntentRevision)
+                    : undefined
+                }
+                disabled={
+                  view.headline.kind !== "needs_confirmation" ||
+                  view.headline.currentIntentRevision === null
+                }
+              >
+                {gt`Confirm`}
+              </Button>
+            );
+          case "withdraw":
+            return (
+              <Button
+                key={action}
+                size="xs"
+                variant="outline"
+                onClick={() => props.onWithdraw(view.commandId)}
+              >
+                {gt`Withdraw`}
+              </Button>
+            );
+          case "clarify":
+            return (
+              <span key={action} className="flex gap-1.5">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => props.onClarify(view.commandId, "material")}
+                >
+                  {gt`It changes the plan`}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => props.onClarify(view.commandId, "immaterial")}
+                >
+                  {gt`It doesn't change the plan`}
+                </Button>
+              </span>
+            );
+          case "stop":
+            return (
+              <Button
+                key={action}
+                size="xs"
+                variant="destructive"
+                onClick={() => props.onStop(entry.send.target.stepId)}
+              >
+                {gt`Stop ${{ label: view.targetLabel }}`}
+              </Button>
+            );
+          case "queue_next_turn":
+            return (
+              <Button
+                key={action}
+                size="xs"
+                variant="outline"
+                onClick={() => props.onQueueNextTurn(view.commandId)}
+              >
+                {gt`Queue for next turn`}
+              </Button>
+            );
+          case "resend":
+            return (
+              <Button
+                key={action}
+                size="xs"
+                variant="outline"
+                onClick={() => props.onResend(view.commandId)}
+              >
+                {gt`Send again`}
+              </Button>
+            );
+          case "choose_target":
+            return (
+              <Button
+                key={action}
+                size="xs"
+                variant="outline"
+                onClick={() => props.onChooseTarget(view.commandId)}
+              >
+                {gt`Choose who receives it`}
+              </Button>
+            );
+        }
+      })}
+    </div>
+  );
+}
