@@ -1,0 +1,330 @@
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off - A host-side trial driver; plain Node keeps it small.
+/**
+ * B1-20: runs R4/R5 fixtures as unscored live trials, one guarded pilot home and server per trial,
+ * and writes TrialRecords whose command keys are per-trial ordinals. Usage: `run <out> <claudeAgent|
+ * codex> <model> <ids|R4|R5|all> [--concurrency N] [--base-port P]`, `hashes`, or `report <out>`.
+ */
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+
+import type { FactoryEvent } from "@t3tools/contracts";
+
+import { QUALIFICATION_FIXTURES, type QualificationFixture, WORKLOAD_FILES } from "./fixtures.ts";
+import { analyzeTrial, renderReport, type TrialRecord } from "./report.ts";
+
+const REPO = NodePath.resolve(import.meta.dirname, "../../../..");
+const PILOT = NodePath.join(REPO, "docs/factory/b1/pilot/pilot.sh");
+
+/** Stable JSON: object keys sorted at every level. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, inner: unknown) =>
+    inner !== null && typeof inner === "object" && !Array.isArray(inner)
+      ? Object.fromEntries(Object.entries(inner).toSorted(([a], [b]) => a.localeCompare(b)))
+      : inner,
+  );
+
+/**
+ * The hash recorded in the register: the resolved fixture, every workload file it adds, and the
+ * script that makes the base workload (its `scripts/build.mjs` runs every quiet build).
+ */
+export const fixtureHash = (fixture: QualificationFixture) =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      canonical({
+        fixture,
+        workloadFiles: WORKLOAD_FILES,
+        baseWorkload: NodeFS.readFileSync(
+          NodePath.join(REPO, "docs/factory/b1/pilot/make-workload.sh"),
+          "utf8",
+        ),
+      }),
+    )
+    .digest("hex");
+
+const pilot = (script: string, ...args: string[]) =>
+  NodeChildProcess.execFileSync("bash", ["-c", `source "${PILOT}" && ${script}`, ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+
+const pilotAsync = (script: string, args: ReadonlyArray<string>, input?: string) =>
+  new Promise<{ readonly code: number | null; readonly stdout: string }>((resolve) => {
+    const child = NodeChildProcess.spawn(
+      "bash",
+      ["-c", `source "${PILOT}" && ${script}`, ...args],
+      { stdio: ["pipe", "pipe", "inherit"] },
+    );
+    let stdout = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    child.on("exit", (code) => resolve({ code, stdout }));
+    child.stdin.end(input ?? "");
+  });
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const listening = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const socket = NodeNet.connect(port, "127.0.0.1");
+    socket.on("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.on("error", () => resolve(false));
+  });
+
+/** The workload for this fixture: its scripts and package scripts, committed. */
+function prepareWorkload(workload: string, fixture: QualificationFixture) {
+  for (const [path, body] of Object.entries(WORKLOAD_FILES)) {
+    NodeFS.writeFileSync(NodePath.join(workload, path), body);
+  }
+  const manifestPath = NodePath.join(workload, "package.json");
+  const manifest = JSON.parse(NodeFS.readFileSync(manifestPath, "utf8")) as {
+    scripts: Record<string, string>;
+  };
+  manifest.scripts = { ...manifest.scripts, ...fixture.packageScripts };
+  NodeFS.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  const git = (...args: string[]) =>
+    NodeChildProcess.execFileSync(
+      "git",
+      [
+        "-C",
+        workload,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      {
+        env: {
+          PATH: process.env["PATH"] ?? "",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+        },
+      },
+    );
+  git("add", "-A");
+  git("commit", "-q", "-m", `Qualification fixture ${fixture.id}`);
+}
+
+/** Launch settings as recorded with each run; configured MCP server names never leave the home. */
+function harnessSettings(home: string, harness: TrialRecord["harness"]): string {
+  const settings = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(home, "userdata/settings.json"), "utf8"),
+  ) as { providerInstances: Record<string, { config: { launchArgs: string } }> };
+  const launchArgs = settings.providerInstances[harness]?.config.launchArgs ?? "";
+  if (harness === "claudeAgent") {
+    const claude = NodeFS.readFileSync(NodePath.join(home, "claude-nohooks.json"), "utf8").trim();
+    return `${launchArgs.replace(home, "<home>")} ${claude}`;
+  }
+  let servers = 0;
+  const redacted = launchArgs.replace(/mcp_servers\.[^.\s]+\.enabled=false/g, () => {
+    servers += 1;
+    return "mcp_servers.<redacted>.enabled=false";
+  });
+  return `${redacted} (${servers} MCP servers off)`;
+}
+
+const openDb = (home: string) =>
+  new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata/statev2.sqlite"), { readOnly: true });
+
+async function runTrial(
+  fixture: QualificationFixture,
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+): Promise<void> {
+  const home = pilot("pilot_setup").trim().split("\n").at(-1)!;
+  console.log(`${fixture.id}: home ${home}, port ${port}`);
+  const server = NodeChildProcess.spawn(
+    "bash",
+    ["-c", `source "${PILOT}" && pilot_serve "$0" "$1"`, home, String(port)],
+    { stdio: ["ignore", "ignore", "ignore"] },
+  );
+  try {
+    prepareWorkload(NodePath.join(home, "workload"), fixture);
+    // `project add` works without a server, so readiness is the server's port accepting.
+    let ready = false;
+    for (let tries = 0; tries < 120 && !ready; tries += 1) {
+      ready = await listening(port);
+      if (!ready) await sleep(500);
+    }
+    if (!ready) throw new Error(`${fixture.id}: the server never listened on ${port}`);
+    const added = await pilotAsync(
+      'pilot_t3 "$0" project add "$0/workload" --title "Qualification fixture"',
+      [home],
+    );
+    if (added.code !== 0) throw new Error(`${fixture.id}: project add exited ${added.code}`);
+
+    // Registration time: the attempt row's first-read timestamp, polled while the thread runs.
+    let registeredAt: number | null = null;
+    const poll = setInterval(() => {
+      if (registeredAt !== null) return;
+      try {
+        const db = openDb(home);
+        const row = db.prepare("SELECT MIN(updated_at) AS at FROM factory_attempts").get() as
+          | { at: number | null }
+          | undefined;
+        db.close();
+        if (row?.at !== null && row?.at !== undefined) registeredAt = row.at;
+      } catch {
+        // Not created yet.
+      }
+    }, 250);
+    const started = await pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, fixture.id, harness, model],
+      fixture.request,
+    );
+    clearInterval(poll);
+    const status = (() => {
+      try {
+        return String((JSON.parse(started.stdout) as { status?: unknown }).status ?? "unknown");
+      } catch {
+        console.error(
+          `${fixture.id}: thread start exited ${started.code}: ${started.stdout.trim()}`,
+        );
+        return `exit ${started.code}`;
+      }
+    })();
+    // Let the attempt's closing events land.
+    await sleep(5_000);
+
+    const db = openDb(home);
+    const rows = db.prepare("SELECT event_json FROM factory_events ORDER BY seq").all() as Array<{
+      event_json: string;
+    }>;
+    db.close();
+    const ordinals = new Map<string, string>();
+    const events = rows.map((row) => {
+      const event = JSON.parse(row.event_json) as FactoryEvent & {
+        payload: Record<string, unknown>;
+      };
+      const key = event.payload["commandKey"];
+      if (typeof key !== "string") return event;
+      const ordinal = ordinals.get(key) ?? `command-${ordinals.size + 1}`;
+      ordinals.set(key, ordinal);
+      return { ...event, payload: { ...event.payload, commandKey: ordinal } };
+    });
+    const record: TrialRecord = {
+      fixtureId: fixture.id,
+      fixtureHash: fixtureHash(fixture),
+      harness,
+      model,
+      harnessSettings: harnessSettings(home, harness),
+      nodeVersion: pilot('env -i PATH="$PILOT_PATH" node --version').trim(),
+      registeredAt,
+      status,
+      events,
+    };
+    NodeFS.mkdirSync(NodePath.join(outDir, harness), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(outDir, harness, `${fixture.id}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+    );
+    console.log(`${fixture.id}: ${status}`);
+  } finally {
+    const exited = new Promise((resolve) =>
+      server.exitCode === null ? server.on("exit", resolve) : resolve(null),
+    );
+    if (!(await guarded('pilot_stop "$0"', home))) {
+      // pilot_stop refused every time: this driver's own child is the server.
+      server.kill("SIGTERM");
+    }
+    await exited;
+    if (!(await guarded('pilot_clean "$0"', home))) {
+      throw new Error(`${fixture.id}: pilot_clean refused ${home}; check it before removing it`);
+    }
+  }
+}
+
+/**
+ * A helper whose guard can race the server's own files (a SQLite journal removed mid-scan), run
+ * again in full up to three times. Every try is the unchanged guard on a fresh call.
+ */
+async function guarded(script: string, home: string): Promise<boolean> {
+  for (let tries = 1; tries <= 3; tries += 1) {
+    try {
+      pilot(script, home);
+      return true;
+    } catch {
+      if (tries < 3) await sleep(1_000);
+    }
+  }
+  return false;
+}
+
+const selectFixtures = (selector: string) =>
+  selector
+    .split(",")
+    .flatMap((part) =>
+      part === "all"
+        ? QUALIFICATION_FIXTURES
+        : part === "R4" || part === "R5"
+          ? QUALIFICATION_FIXTURES.filter((fixture) => fixture.suite === part)
+          : QUALIFICATION_FIXTURES.filter((fixture) => fixture.id === part),
+    );
+
+async function main(argv: ReadonlyArray<string>) {
+  const [command, ...rest] = argv;
+  if (command === "hashes") {
+    for (const fixture of QUALIFICATION_FIXTURES)
+      console.log(`${fixtureHash(fixture)}  ${fixture.id}`);
+    return;
+  }
+  if (command === "report") {
+    const outDir = rest[0]!;
+    const analyses = ["claudeAgent", "codex"].flatMap((harness) => {
+      const dir = NodePath.join(outDir, harness);
+      if (!NodeFS.existsSync(dir)) return [];
+      return NodeFS.readdirSync(dir)
+        .filter((name) => name.endsWith(".json"))
+        .map(
+          (name) =>
+            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as TrialRecord,
+        )
+        .map((record) => {
+          const fixture = QUALIFICATION_FIXTURES.find((each) => each.id === record.fixtureId);
+          if (fixture === undefined) throw new Error(`unknown fixture ${record.fixtureId}`);
+          if (fixtureHash(fixture) !== record.fixtureHash) {
+            throw new Error(`${record.fixtureId}: ran a different fixture than the one registered`);
+          }
+          return analyzeTrial(fixture, record);
+        });
+    });
+    NodeFS.writeFileSync(
+      NodePath.join(outDir, "report.json"),
+      `${JSON.stringify(analyses, null, 2)}\n`,
+    );
+    console.log(renderReport(analyses));
+    return;
+  }
+  if (command !== "run") throw new Error("usage: driver.ts run|hashes|report ...");
+  const [outDir, harness, model, selector] = rest;
+  if (outDir === undefined || model === undefined || selector === undefined) {
+    throw new Error("usage: driver.ts run <out-dir> <claudeAgent|codex> <model> <fixtures>");
+  }
+  if (harness !== "claudeAgent" && harness !== "codex")
+    throw new Error(`unknown harness ${harness}`);
+  const option = (name: string, fallback: number) => {
+    const index = rest.indexOf(name);
+    return index === -1 ? fallback : Number(rest[index + 1]);
+  };
+  const concurrency = option("--concurrency", 1);
+  const basePort = option("--base-port", 47_500);
+  const queue = [...selectFixtures(selector)];
+  await Promise.all(
+    Array.from({ length: concurrency }, async (_unused, lane) => {
+      for (let fixture = queue.shift(); fixture !== undefined; fixture = queue.shift()) {
+        await runTrial(fixture, harness, model, basePort + lane, outDir);
+      }
+    }),
+  );
+}
+
+if (import.meta.main) await main(process.argv.slice(2));
