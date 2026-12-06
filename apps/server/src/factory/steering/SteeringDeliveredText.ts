@@ -56,19 +56,42 @@ const LOOKALIKES = new Map<string, string>(
 );
 const NON_ASCII = /[^\x00-\x7F]/gu;
 const LINE_BREAK = /\r\n|[\n\r\v\f\x85\u2028\u2029]/;
-/** An opening bracket, after any bullet, quote or emphasis, then "factory correction" as a word. */
-const HEADER_LIKE = /^[\s\p{P}\p{S}]*?[\p{Ps}<][\s\p{P}\p{S}]*factory\s*correction\b/u;
+/**
+ * An opening bracket, after any bullet, quote or emphasis, then "factory correction" as a word.
+ * One greedy run, then a separate check, so a long line of punctuation costs linear time.
+ */
+const LEAD = /^[\s\p{P}\p{S}]*/u;
+const OPENING = /[\p{Ps}<]/u;
+const WORDS = /^factory\s*correction/;
+const WORD_CHAR = /\w/;
+/** A real header is far shorter; the match must end within this much of its line (Fable). */
+const LINE_PREFIX = 512;
+/** Raw text read per line, so normalization's cost is bounded per line, not per message. */
+const RAW_PREFIX = 4 * LINE_PREFIX;
 
-/** Loose on purpose: any line that could pass for a header to the agent reading it. */
-export const isHeaderLike = (text: string): boolean =>
-  text
+const headerLikeLine = (raw: string): boolean => {
+  const line = raw
+    .slice(0, RAW_PREFIX)
     .normalize("NFKC")
     .toLowerCase()
     .normalize("NFD")
     .replace(INVISIBLE, "")
-    .replace(NON_ASCII, (letter) => LOOKALIKES.get(letter) ?? letter)
-    .split(LINE_BREAK)
-    .some((line) => HEADER_LIKE.test(line));
+    .replace(NON_ASCII, (letter) => LOOKALIKES.get(letter) ?? letter);
+  const lead = LEAD.exec(line.slice(0, LINE_PREFIX))?.[0] ?? "";
+  if (!OPENING.test(lead)) return false;
+  const words = WORDS.exec(line.slice(lead.length, LINE_PREFIX))?.[0];
+  if (words === undefined) return false;
+  // The word ends where the line's next character says, even past the prefix.
+  const after = line[lead.length + words.length];
+  return after === undefined || !WORD_CHAR.test(after);
+};
+
+/**
+ * Loose on purpose: any line that could pass for a header to the agent reading it. Marks and
+ * invisible characters go first, in linear time, so no line holds a run that is slow to normalize.
+ */
+export const isHeaderLike = (text: string): boolean =>
+  text.replace(INVISIBLE, "").split(LINE_BREAK).some(headerLikeLine);
 
 /** Any string in a command, key or value, at any depth, that could pass for a header. */
 export const carriesHeader = (value: unknown): boolean => {

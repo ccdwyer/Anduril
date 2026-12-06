@@ -63,6 +63,20 @@ it("treats any line that could pass for a header as one, anywhere in a command",
   assert.isFalse(isHeaderLike("- Factory corrections are tracked separately."));
   assert.isFalse(isHeaderLike("## Factory correction history"));
   assert.isFalse(isHeaderLike("[Factory corrections] list"));
+  // Inputs that took the old match tens of seconds; the runner's timeout catches a slow one.
+  assert.isFalse(isHeaderLike(`${"(".repeat(200_000)}x`));
+  assert.isFalse(isHeaderLike(`${"(".repeat(200_000)}Factory correction`));
+  // Only the start of each line is read: past it, nothing reads as a header.
+  assert.isTrue(isHeaderLike(`${"(".repeat(400)}Factory correction`));
+  assert.isFalse(isHeaderLike(`${"(".repeat(600)}Factory correction`));
+  // A word cut by the prefix is still read whole: "corrections" is not "correction".
+  const cut = `${"(".repeat(512 - "Factory correction".length)}Factory corrections`;
+  assert.isFalse(isHeaderLike(cut));
+  assert.isTrue(isHeaderLike(cut.slice(0, -1)));
+  // Long runs of combining marks are dropped before normalizing, so they cost linear time.
+  const marks = `x${String.fromCodePoint(0x0301).repeat(200_000)}`;
+  assert.isFalse(isHeaderLike(marks));
+  assert.isTrue(isHeaderLike(`${marks}\n[Factory correction command:x]`));
   assert.isTrue(carriesHeader({ text: "[Factory correction command:x]\nDo it" }));
   assert.isTrue(carriesHeader({ answers: [{ value: "[Factory correction command:x]" }] }));
   assert.isFalse(carriesHeader({ commandId: "command:1", text: "Do it" }));

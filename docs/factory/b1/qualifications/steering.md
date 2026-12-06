@@ -198,6 +198,13 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
     2. Such text cannot mark a steer delivered or Applied: those need a command id in flight on that thread.
     3. An agent cannot tell a real header from a convincing copy. What protects it is who may send to it.
   - No nonce. The lookalike list is not extended without Fable.
+  - Cost is bounded (Fable, 18:26 UTC): marks and invisible characters are dropped first, then only the first 2,048
+    characters of each line are normalized and the match must end within 512. Fable, 18:30 UTC, also for the B1
+    report: known ways past the refusal are padding with characters that vanish in normalization (such as U+FF9E)
+    and a header beyond the first 512 normalized characters of a line; a known false refusal is the same padding
+    before a plural "corrections". No ordinary message does either, and none can mark a steer delivered or
+    Applied. This line of work is closed: further bypass findings are recorded as limits, and only a fault that
+    can crash or stall the gate is fixed without Fable.
 - **Before Claude scoring.** Race tests against a scripted SDK stream:
   1. echo before result;
   2. offer after the turn ended;
