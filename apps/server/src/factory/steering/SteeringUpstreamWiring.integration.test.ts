@@ -26,6 +26,7 @@ import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { deliveredSteerText } from "./SteeringDeliveredText.ts";
 import { factorySteerMessageId, isFactorySteerMessage } from "./SteeringMessageIds.ts";
 import { FactorySteerSignals } from "./SteeringSignals.ts";
 
@@ -236,7 +237,7 @@ const harness = Effect.fn("harness")(function* (
         commandId: CommandId.make(messageId),
         threadId,
         messageId,
-        text: `steer ${messageId}`,
+        text: steerText(messageId),
         attachments: [],
         dispatchMode: { type: "steer_active", targetRunId },
         deliveryIntent: "steer",
@@ -278,6 +279,12 @@ const harness = Effect.fn("harness")(function* (
 
 const stockMessage = MessageId.make("message:stock-steer");
 
+/** As routing sends it: a factory steer starts with its header (17:50 UTC); the receipt ignores it. */
+const steerText = (messageId: MessageId) =>
+  isFactorySteerMessage(messageId)
+    ? deliveredSteerText("steer-command", { kind: "pending" }, `steer ${messageId}`)
+    : `steer ${messageId}`;
+
 it.effect("puts a factory steer into the running turn and reports the native receipt", () =>
   Effect.gen(function* () {
     const h = yield* harness("factory-steer-running");
@@ -287,7 +294,7 @@ it.effect("puts a factory steer into the running turn and reports the native rec
       const factoryMessage = h.factoryMessage(run);
       yield* h.steer(factoryMessage, run.id);
       yield* worker.drain();
-      assert.deepEqual(h.steered, [`steer ${factoryMessage}`]);
+      assert.deepEqual(h.steered, [steerText(factoryMessage)]);
       // The ingestor reports the update before it writes the item, so the item's write follows.
       const written = yield* (yield* Orchestrator.OrchestratorV2).streamDomainEvents.pipe(
         Stream.filter(
@@ -359,7 +366,7 @@ it.effect("steers into the turn on the run's selection, never restarting it for 
       const factoryMessage = h.factoryMessage(run);
       yield* h.steer(factoryMessage, run.id);
       yield* worker.drain();
-      assert.deepEqual(h.steered, [`steer ${factoryMessage}`]);
+      assert.deepEqual(h.steered, [steerText(factoryMessage)]);
       assert.deepEqual(h.steerSelections, [undefined]);
       const projection = yield* orchestrator.getThreadProjection(h.threadId);
       assert.equal(projection.attempts.length, 1);

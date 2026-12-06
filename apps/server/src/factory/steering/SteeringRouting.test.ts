@@ -172,7 +172,11 @@ it.effect("delivers into the open turn and records the acknowledgment level", ()
     assert.deepStrictEqual(outcome, { _tag: "Delivered", level: "recorded" });
     assert.strictEqual(adapter.delivered[0]?.turnEpoch, 7);
     assert.strictEqual(adapter.delivered[0]?.deliveryId, firstDelivery);
-    assert.strictEqual(adapter.delivered[0]?.content, "Use the new icon.");
+    // The agent reads the factory header first, then the person's text unchanged (17:50 UTC).
+    assert.strictEqual(
+      adapter.delivered[0]?.content,
+      "[Factory correction command:a · revision pending]\nUse the new icon.",
+    );
     assert.deepStrictEqual(yield* deliveryEvents, [
       {
         type: "steer.routed",
@@ -624,7 +628,13 @@ it.effect("moves a steer the turn never read to one continuation in the same att
         stepId,
         attemptId: attempt1,
         fromTurnEpoch: 7,
-        deliveries: [{ commandId, deliveryId: secondDelivery, content: "Use the new icon." }],
+        deliveries: [
+          {
+            commandId,
+            deliveryId: secondDelivery,
+            content: "[Factory correction command:a · revision pending]\nUse the new icon.",
+          },
+        ],
       },
     ]);
     assert.strictEqual((yield* commandState)?.delivery_state, "delivered");

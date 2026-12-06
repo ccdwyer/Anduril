@@ -9,6 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import { makeRequestOf } from "./requestMembership.ts";
+import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 
 /**
@@ -91,6 +92,17 @@ export const layer = Layer.effect(
           message,
           detail: message,
         });
+      // Fable, 17:50 UTC: only steering writes the header, on any thread of a factory request.
+      if (enabled && carriesHeader(command)) {
+        const threadId = threadIdOf(command);
+        const request =
+          threadId === null
+            ? null
+            : yield* requestOf(threadId).pipe(
+                Effect.catchTags({ SqlError: () => Effect.succeed({ requestId: "" }) }),
+              );
+        if (request !== null) return yield* refuse(HEADER_REFUSED);
+      }
       if (command.type === "runtime-request.respond" && "requestId" in command) {
         // Recorded before dispatch, so an accepted answer never lacks its record; its upstream
         // receipt says whether it was accepted. Until then the latest matching submission owns

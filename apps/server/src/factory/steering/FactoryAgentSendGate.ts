@@ -14,6 +14,7 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { OrchestratorCommandRejectedError } from "../../orchestration-v2/Orchestrator.ts";
 import { readControlMode } from "./FactoryDrainControl.ts";
 import { makeIsDescendant, makeRequestOf } from "./requestMembership.ts";
+import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 
 /** Commands that hand an agent new text, as for a client's stock Send, plus an answer to it. */
 const AGENT_SENDS = new Set([
@@ -33,7 +34,7 @@ const QUEUE_CHANGES: Record<string, "runId" | "queuedRunId"> = {
   "queued-message.promote-to-steer": "queuedRunId",
 };
 
-type Refusal = "frozen" | "outside_request" | "not_descendant" | "not_author";
+type Refusal = "frozen" | "outside_request" | "not_descendant" | "not_author" | "forged_header";
 
 const REFUSALS: Record<Refusal | "unrecorded", string> = {
   frozen:
@@ -44,6 +45,7 @@ const REFUSALS: Record<Refusal | "unrecorded", string> = {
     "An agent in a running factory request may send only to its own subagents. Results reach the parent through the task's completion.",
   not_author:
     "An agent may change only queued messages it sent itself, never one a person or the server queued.",
+  forged_header: HEADER_REFUSED,
   unrecorded: "The send could not be recorded, so it was not sent. Try again.",
 };
 
@@ -66,7 +68,8 @@ const field = (
     | "queuedRunId"
     | "createdBy"
     | "requestId"
-    | "scheduledTaskId",
+    | "scheduledTaskId"
+    | "parentThreadId",
 ): string | null => {
   const value: unknown = (command as unknown as Record<string, unknown>)[key];
   return typeof value === "string" ? value : null;
@@ -255,7 +258,10 @@ export const layer = Layer.effect(
       const request = yield* requestOf(target);
       if (request === null) return null;
       const sender = scope.thread?.threadId ?? null;
-      const refusal = yield* decide(command, sender, target, request.running);
+      // Fable, 17:50 UTC: no agent text or answer may pass for a factory correction.
+      const refusal = carriesHeader(command)
+        ? ("forged_header" as const)
+        : yield* decide(command, sender, target, request.running);
       const revision = yield* revisions(request.requestId, sender, target);
       const subject = yield* subjectOf(command);
       const now = DateTime.formatIso(yield* DateTime.now);
@@ -284,20 +290,39 @@ export const layer = Layer.effect(
       return refusal;
     });
 
+    /** Any other agent command into a factory request, such as a task, may not carry one either. */
+    const forgesHeader = Effect.fn("FactoryAgentSendGate.forgesHeader")(function* (
+      command: DispatchedCommand,
+    ) {
+      // A delegation names its parent; the task runs in that parent's request.
+      const target = field(command, "threadId") ?? field(command, "parentThreadId");
+      if (!carriesHeader(command) || target === null) return false;
+      const request = yield* requestOf(target).pipe(
+        Effect.catchTags({ SqlError: () => Effect.succeed({ requestId: "" }) }),
+      );
+      return request !== null;
+    });
+
     const guard: FactoryAgentSendGate["Service"]["guard"] = (command) => (dispatch) =>
       Effect.gen(function* () {
-        if (!enabled || !(AGENT_SENDS.has(command.type) || command.type in QUEUE_CHANGES)) {
-          return yield* dispatch;
-        }
-        // A message a person or the server wrote, or a schedule's prompt, is not an agent's send.
-        if (
-          command.type === "message.dispatch" &&
-          (field(command, "createdBy") !== "agent" || field(command, "scheduledTaskId") !== null)
-        ) {
-          return yield* dispatch;
-        }
+        if (!enabled) return yield* dispatch;
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
         if (Option.isNone(scope)) return yield* dispatch;
+        // A message a person or the server wrote, or a schedule's prompt, is not an agent's send.
+        const agentSend =
+          (AGENT_SENDS.has(command.type) || command.type in QUEUE_CHANGES) &&
+          !(
+            command.type === "message.dispatch" &&
+            (field(command, "createdBy") !== "agent" || field(command, "scheduledTaskId") !== null)
+          );
+        if (!agentSend) {
+          if (!(yield* forgesHeader(command))) return yield* dispatch;
+          return yield* new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: HEADER_REFUSED,
+          });
+        }
         const refusal = yield* admit(command, scope.value).pipe(
           Effect.catchTags({ SqlError: () => Effect.succeed("unrecorded" as const) }),
         );

@@ -19,6 +19,7 @@ import * as SqlError from "effect/sql/SqlError";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import * as SteeringDeliveryAdapter from "./SteeringDeliveryAdapter.ts";
+import { deliveredSteerText, makeHeaderBindingOf } from "./SteeringDeliveredText.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 
 /**
@@ -127,6 +128,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const adapter = yield* SteeringDeliveryAdapter.SteeringDeliveryAdapter;
   const control = yield* FactoryDrainControl.FactoryDrainControl;
   const appendEvent = yield* makeAppendSteeringEvent;
+  const headerBindingOf = yield* makeHeaderBindingOf;
 
   const store = <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -136,6 +138,14 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         SqlError.isSqlError(error)
           ? new SteeringRoutingStoreError({ cause: error })
           : (error as Exclude<E, SqlError.SqlError>),
+      ),
+    );
+
+  /** What the agent reads: the factory header (Fable, 17:50 UTC), then the person's text. */
+  const deliveredContent = (row: CommandRow) =>
+    store(headerBindingOf(row.command_id)).pipe(
+      Effect.map((binding) =>
+        deliveredSteerText(row.command_id, binding, decodeSendJson(row.payload_json).content),
       ),
     );
 
@@ -433,7 +443,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         turnEpoch,
         commandId,
         deliveryId,
-        content: decodeSendJson(row.payload_json).content,
+        content: yield* deliveredContent(row),
       })
       .pipe(
         Effect.catchTags({
@@ -587,11 +597,13 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             stepId: FactoryStepId.make(first.step_id),
             attemptId,
             fromTurnEpoch: turnEpoch,
-            deliveries: moved.map((row) => ({
-              commandId: CommandId.make(row.command_id),
-              deliveryId: row.delivery_id ?? "",
-              content: decodeSendJson(row.payload_json).content,
-            })),
+            deliveries: yield* Effect.forEach(moved, (row) =>
+              Effect.map(deliveredContent(row), (content) => ({
+                commandId: CommandId.make(row.command_id),
+                deliveryId: row.delivery_id ?? "",
+                content,
+              })),
+            ),
           })
           .pipe(
             Effect.catchTags({
