@@ -9,6 +9,7 @@ import {
   analyzeTrial,
   displaySummary,
   renderReport,
+  type SteeringChecks,
   type TrialRecord,
 } from "./report.ts";
 
@@ -119,6 +120,15 @@ const probe = (at: number, result: string, cause?: string) =>
   );
 const attemptEnded = (at: number) =>
   ev("action", at, { type: "action", itemKind: "attempt.ended" }, { emitterId: "coordinator:x" });
+/** A home where steering's scan read the whole trial and found nothing. */
+const cleanSteering = {
+  trialSequences: { first: 10, last: 90 },
+  scannedThrough: 90,
+  scanCovered: true,
+  unheldSends: [],
+  unrecordedAgentMessages: 0,
+  gaps: [],
+};
 const record = (
   events: ReadonlyArray<FactoryEvent>,
   registeredAt: number | null = T0 - 2,
@@ -132,6 +142,7 @@ const record = (
   registeredAt,
   status: "completed",
   events: events.toSorted((left, right) => left.seq - right.seq),
+  steering: cleanSteering,
 });
 const merge = (...groups: ReadonlyArray<ReadonlyArray<FactoryEvent>>) =>
   groups
@@ -713,6 +724,85 @@ describe("B1-20 report", () => {
     assert.isAbove(analysis.invalid.length, 0);
     assert.isAbove(analysis.falseStalls.length, 0);
     assert.include(renderReport([analysis]), "- R5 false stalls: 1 of 1 trials");
+  });
+});
+
+describe("B1-20 steering checks (Fable 16:53, 17:17, 17:24)", () => {
+  const trial = (steering: SteeringChecks | null) => {
+    seq = 0;
+    const events = merge(opening(T0), checkIns(T0 + 10_000, T0 + 300_000), [
+      ev(
+        "wait_opened",
+        T0 + 5_000,
+        {
+          type: "wait_opened",
+          waitId: "w",
+          waitClass: "test_run",
+          unblocker: "tests",
+          ...FACTORY_WAIT_THRESHOLDS.test_run,
+        },
+        { label: "npm test" },
+      ),
+      ev("wait_closed", T0 + 290_000, { type: "wait_closed", waitId: "w", outcome: "completed" }),
+      attemptEnded(T0 + 300_000),
+    ]);
+    return analyzeTrial(fixture("r4-test-run-1"), { ...record(events), steering });
+  };
+  const gap = (requestId: string | null, afterSequence: number, throughSequence: number) => ({
+    cause: "thread-deleted",
+    requestId,
+    afterSequence,
+    throughSequence,
+  });
+
+  it("voids a trial with an unheld Send for its request, and counts every check", () => {
+    const analysis = trial({
+      ...cleanSteering,
+      unheldSends: [
+        { requestId: "r", sequence: 40 },
+        { requestId: "elsewhere", sequence: 41 },
+        // After the trial's last sequence (90): not the trial's (Sol B6 S5).
+        { requestId: "r", sequence: 91 },
+      ],
+      unrecordedAgentMessages: 2,
+    });
+    assert.deepStrictEqual(analysis.invalid, ["1 unheld Sends"]);
+    assert.deepStrictEqual(analysis.steering, {
+      unheldSends: 1,
+      unrecordedAgentMessages: 2,
+      gaps: 0,
+      overlappingGaps: 0,
+    });
+    assert.include(
+      renderReport([analysis]),
+      "- Steering checks: 1 unheld Sends, 2 agent messages with no allowed send on record, 0 detection gaps (0 overlapping a trial); 0 trials without the check.",
+    );
+  });
+
+  it("voids a trial that a gap of its request, or of none, overlaps by sequence", () => {
+    // The trial's events run from 10 through 90; a gap covers (after, through].
+    assert.deepStrictEqual(trial({ ...cleanSteering, gaps: [gap("r", 5, 10)] }).invalid, [
+      "1 detection gaps overlap the trial",
+    ]);
+    assert.deepStrictEqual(trial({ ...cleanSteering, gaps: [gap(null, 89, 120)] }).invalid, [
+      "1 detection gaps overlap the trial",
+    ]);
+    // Before the trial, after it, or another request's: no effect, but still counted (Sol B6 S2).
+    const outside = trial({
+      ...cleanSteering,
+      gaps: [gap("r", 1, 9), gap(null, 90, 120), gap("elsewhere", 20, 30)],
+    });
+    assert.deepStrictEqual(outside.invalid, []);
+    assert.include(renderReport([outside]), "3 detection gaps (0 overlapping a trial)");
+  });
+
+  it("voids a trial the scan had not read through, or with no scan at all", () => {
+    assert.deepStrictEqual(trial({ ...cleanSteering, scanCovered: false }).invalid, [
+      "the unheld-Send scan had not read through the trial",
+    ]);
+    const none = trial(null);
+    assert.deepStrictEqual(none.invalid, ["steering's unheld-Send detection was not recorded"]);
+    assert.include(renderReport([none]), "1 trials without the check");
   });
 });
 
