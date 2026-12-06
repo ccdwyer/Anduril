@@ -32,6 +32,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isFactorySteerMessage } from "../factory/steering/SteeringMessageIds.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
@@ -405,6 +406,8 @@ export const layerExecutor: Layer.Layer<
                     ) {
                       return yield* error;
                     }
+                    // B1 Steering: routing owns a factory steer's fallback, never this follow-up.
+                    if (isFactorySteerMessage(effect.request.messageId)) return;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],

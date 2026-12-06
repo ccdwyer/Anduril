@@ -199,7 +199,12 @@ export const SteeringDeliveryLevel = Schema.Literals(["recorded", "accepted", "t
 export type SteeringDeliveryLevel = typeof SteeringDeliveryLevel.Type;
 
 export const SteeringBlockedReason = Schema.Literals([
+  // The harness cannot take a correction during a run (yet).
   "adapter_cannot_deliver",
+  // It can, but no turn was open to take this one, and it has no next turn to carry it.
+  "no_open_turn",
+  // A queued Send needs the next turn, which no harness can carry a correction into yet.
+  "no_next_turn",
   "adapter_refused",
   "adapter_error",
   "tool_wait_deadline",

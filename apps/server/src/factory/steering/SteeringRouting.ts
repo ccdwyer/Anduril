@@ -319,8 +319,9 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           ? yield* coordinator.openTurnEpoch(target.attemptId)
           : null;
       if (openTurnEpoch === null && capabilities?.nextTurn !== true) {
-        if (yield* block(row, "received", null, "adapter_cannot_deliver", true)) {
-          return blocked("adapter_cannot_deliver");
+        const reason = cannotDeliverReason(row.kind, capabilities);
+        if (yield* block(row, "received", null, reason, true)) {
+          return blocked(reason);
         }
         const now = yield* store(readCommand(commandId));
         if (now?.delivery_state === "received" && !(yield* control.admitsNewWork)) {
@@ -395,8 +396,9 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       const turnEpoch = claim.delivery_turn_epoch;
       const sameTurn = turnEpoch !== null;
       if (!sameTurn && capabilities?.nextTurn !== true) {
-        return (yield* block(row, "routed", deliveryId, "adapter_cannot_deliver"))
-          ? blocked("adapter_cannot_deliver")
+        const reason = cannotDeliverReason(row.kind, capabilities);
+        return (yield* block(row, "routed", deliveryId, reason))
+          ? blocked(reason)
           : yield* settled(commandId, deliveryId);
       }
 
@@ -768,6 +770,17 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     releaseFrozen,
   });
 });
+
+/** Why a Send with no turn to go into is not sent; each reads differently to the PM. */
+const cannotDeliverReason = (
+  kind: string,
+  capabilities: SteeringDeliveryAdapter.SteeringDeliveryCapabilities | null,
+): SteeringBlockedReason =>
+  kind === "queue"
+    ? "no_next_turn"
+    : capabilities?.sameTurn === true
+      ? "no_open_turn"
+      : "adapter_cannot_deliver";
 
 export const layerWith = (options: { readonly toolWaitBoundMs: number }) =>
   Layer.effect(SteeringRouting, makeWith(options));
