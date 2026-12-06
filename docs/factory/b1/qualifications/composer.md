@@ -89,6 +89,22 @@ One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
   that is not wired yet (steering's Q5 wiring). Freeze and drain do not stop the factory accepting an otherwise valid
   Send.
 
+## Q8: a Claude correction that missed its turn
+
+- Steering's slice 2a (`2eb8858298`) offers a Claude target same-turn steering only once its live query is proven. A
+  Claude steer that did not run in its turn is Blocked with one of three reasons, and the reason only moves forward.
+- The composer row says what happened and never says "not sent", because the correction may still run (Fable Q8, 17:46
+  and 18:08 UTC):
+  - `queued_after_turn`: "Blocked: the agent's turn ended before it took this. It is still in the agent's queue and
+    will probably run as new work. Stop the agent if that work should not go on".
+  - `ran_after_turn`: "Blocked: it reached the agent after its turn ended, and the agent started acting on it as new work.
+    Stop the agent if that work should not go on".
+  - `session_ended_unrun`: "Blocked: the agent's session ended with this still queued, and it has not run".
+- All three offer Stop only. Send again and Queue are not offered, because either could apply the correction twice. An
+  ambiguous hold keeps Clarify and Withdraw in front, and that Withdraw acts on the hold.
+- Fable allows one Send again after `session_ended_unrun`, as a new command linked to the old one. It waits for the
+  server's `resendOf` link, and the row's copy does not offer it until then.
+
 ## Not done
 
 Open, not scoring prerequisites unless a later ruling says so:
@@ -96,7 +112,7 @@ Open, not scoring prerequisites unless a later ruling says so:
 - Escalate on a Blocked delivery (`factory.steering.escalate`, B1-13) is a scoring prerequisite (Fable, 06:16 UTC,
   restated 18:08 UTC). Steering builds the command; the composer adds the button and the escalated line with it.
   Until then a Blocked row offers Stop.
-- Claude targets cannot take an in-flight correction yet (Q8).
+- Send again after `session_ended_unrun` (Q8), which waits for Steering's `resendOf`.
 - Sends kept for retry live in one browser's storage. Another browser or device does not retry them.
 - S17 (declined nit): a queued-run edit draft would share the viewed thread's recipient entry. The steering composer
   has no queued-run edit path today.

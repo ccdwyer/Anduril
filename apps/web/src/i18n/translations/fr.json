@@ -22816,6 +22816,10 @@
     " est dépassé"
   ],
   "31b29bb90d8463c9": "Bloqué, non envoyé : la transmission à l’agent n’a pas abouti",
+  "71a83306c3cf6ab8": "Bloqué : chargement du motif",
+  "eb0c614acbf2f18e": "Bloqué : le tour de l’agent s’est terminé avant qu’il ne le prenne. Il est toujours dans la file de l’agent et sera probablement exécuté comme un nouveau travail. Arrêtez l’agent si ce travail ne doit pas continuer",
+  "fdc024507fc68e4d": "Bloqué : il a atteint l’agent après la fin de son tour, et l’agent a commencé à le traiter comme un nouveau travail. Arrêtez l’agent si ce travail ne doit pas continuer",
+  "bfc29ebcf1e06f67": "Bloqué : la session de l’agent s’est terminée alors qu’il était encore en file d’attente, et il n’a pas été exécuté",
   "620e2e679f4328ee": "Non appliqué : l’action suivante de l’agent ne l’a pas suivie",
   "0d1f404dfd494941": "Pas encore appliqué : l’agent a agi avant que le changement de plan soit pris en compte",
   "67c39b02fa34655c": "Non appliqué : l’action suivante de l’agent la contredit",

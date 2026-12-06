@@ -22775,6 +22775,10 @@
     " ist abgelaufen"
   ],
   "31b29bb90d8463c9": "Blockiert, nicht gesendet: Die Übergabe an den Agenten ist nicht durchgegangen",
+  "71a83306c3cf6ab8": "Blockiert: Grund wird geladen",
+  "eb0c614acbf2f18e": "Blockiert: Die Runde des Agenten endete, bevor er es annahm. Es steht noch in seiner Warteschlange und läuft wahrscheinlich als neue Arbeit. Stoppe den Agenten, wenn diese Arbeit nicht weitergehen soll",
+  "fdc024507fc68e4d": "Blockiert: Es erreichte den Agenten erst nach Ende seiner Runde, und der Agent hat begonnen, es als neue Arbeit zu bearbeiten. Stoppe den Agenten, wenn diese Arbeit nicht weitergehen soll",
+  "bfc29ebcf1e06f67": "Blockiert: Die Sitzung des Agenten endete, während es noch in der Warteschlange stand, und es wurde nicht ausgeführt",
   "620e2e679f4328ee": "Nicht umgesetzt: Die nächste Aktion des Agenten ist ihr nicht gefolgt",
   "0d1f404dfd494941": "Noch nicht umgesetzt: Der Agent hat gehandelt, bevor die Planänderung übernommen wurde",
   "67c39b02fa34655c": "Nicht umgesetzt: Die nächste Aktion des Agenten widerspricht ihr",
