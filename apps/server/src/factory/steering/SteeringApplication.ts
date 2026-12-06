@@ -348,6 +348,8 @@ const make = Effect.gen(function* () {
         UPDATE factory_steering_commands
         SET revision_delivered = ${input.intentRevision}, revision_delivered_ms = ${nowMs}
         WHERE command_id = ${input.commandId}
+          -- A repeated acknowledgment keeps the first arrival time.
+          AND (revision_delivered IS NULL OR revision_delivered <> ${input.intentRevision})
           AND EXISTS (
             SELECT 1 FROM factory_steering_revisions
             WHERE command_id = ${input.commandId} AND intent_revision = ${input.intentRevision}
@@ -374,7 +376,8 @@ const make = Effect.gen(function* () {
             LEFT JOIN factory_steering_applications a
               ON a.command_id = c.command_id AND a.delivery_id = ${input.deliveryId}
             WHERE c.command_id = ${input.commandId}
-              AND (a.command_id IS NOT NULL OR c.delivery_id = ${input.deliveryId})
+              AND (a.command_id IS NOT NULL
+                OR (c.delivery_id = ${input.deliveryId} AND c.delivered_at IS NOT NULL))
               AND COALESCE(a.attempt_id, c.target_attempt_id) IS NOT NULL
           `;
           if (handOff === undefined) return { recorded: false };

@@ -312,6 +312,43 @@ it.effect("reports a material correction ignored when the window ends before its
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("keeps the first arrival time when the revision is acknowledged again", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered();
+    yield* material(1);
+    const revision = { commandId, intentRevision: FactoryIntentRevision.make(1) };
+    yield* TestClock.adjust(1_000);
+    assert.deepStrictEqual(yield* application.recordRevisionDelivered(revision), {
+      recorded: true,
+    });
+    yield* TestClock.adjust(1_000);
+    assert.deepStrictEqual(yield* application.recordRevisionDelivered(revision), {
+      recorded: false,
+    });
+    const between = action("a1", { citations: cites(1), startedAtMs: 1_500 });
+    assert.deepStrictEqual(yield* application.observeAction(between), [
+      { commandId, effect: { _tag: "Applied" } },
+    ]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("verifies a hand-off only once it has reached the agent", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    const sql = yield* SqlClient.SqlClient;
+    yield* delivered();
+    yield* sql`
+      UPDATE factory_steering_commands SET delivered_at = NULL, delivery_state = 'routed'
+      WHERE command_id = ${commandId}
+    `;
+    const check = { commandId, deliveryId: `${commandId}#1`, checkRef: "check:1", passed: true };
+    assert.deepStrictEqual(yield* application.recordVerification(check), { recorded: false });
+    yield* delivered();
+    assert.deepStrictEqual(yield* application.recordVerification(check), { recorded: true });
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("verifies only the hand-off that was checked", () =>
   Effect.gen(function* () {
     const application = yield* SteeringApplication.SteeringApplication;
