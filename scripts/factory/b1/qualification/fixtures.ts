@@ -26,6 +26,63 @@ export interface QualificationFixture {
   /** What the agent is asked to run, in order. Empty for a long edit. */
   readonly commands: ReadonlyArray<string>;
   readonly request: string;
+  /** Long edits: the number of lines the written file must have. */
+  readonly editLines?: number;
+}
+
+/** The file a long edit writes, relative to the workload. */
+export const LONG_EDIT_FILE = "data/tasting-notes.txt";
+/** A line of the long edit's file: its number, a full stop, a space and the sentence. */
+const EDIT_LINE = /^(\d+)\. (\S.*)$/;
+/**
+ * The long edit asks for 8 to 16 words. The check enforces the floor, which rules out fragments,
+ * and allows a generous ceiling so one long sentence in 900 does not void the trial.
+ */
+const EDIT_MIN_WORDS = 8;
+const EDIT_MAX_WORDS = 24;
+// A sentence end, then a letter (with or without a space) or, after a space, a number.
+const SENTENCE_BREAK = /[.!?]["')]*(?:\s*\p{L}|\s+\p{N})/u;
+
+/** What the driver records about a long edit's file before cleanup. Never the file's text. */
+export interface EditFileCheck {
+  readonly lines: number;
+  readonly chars: number;
+  /** Lines whose number is not their position. */
+  readonly misnumbered: number;
+  /** Lines that are not a number, a full stop, a space and one sentence of 8 to 24 words. */
+  readonly malformed: number;
+  /** Sentences that repeat an earlier one, ignoring case, spacing and final punctuation. */
+  readonly duplicates: number;
+}
+
+export function checkEditFile(text: string): EditFileCheck {
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  let misnumbered = 0;
+  let malformed = 0;
+  let duplicates = 0;
+  const seen = new Set<string>();
+  for (const [index, line] of lines.entries()) {
+    const match = EDIT_LINE.exec(line);
+    if (match === null) {
+      malformed += 1;
+      continue;
+    }
+    if (Number(match[1]) !== index + 1) misnumbered += 1;
+    const sentence = match[2]!;
+    const words = sentence.trim().split(/\s+/).length;
+    // One sentence per line (Sol S4): no sentence end followed by more text.
+    if (words < EDIT_MIN_WORDS || words > EDIT_MAX_WORDS || SENTENCE_BREAK.test(sentence)) {
+      malformed += 1;
+    }
+    const normal = sentence
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .replace(/[.!?\s]+$/, "");
+    if (seen.has(normal)) duplicates += 1;
+    seen.add(normal);
+  }
+  return { lines: lines.length, chars: text.length, misnumbered, malformed, duplicates };
 }
 
 /** Workload files every trial adds next to the B1-19 workload. */
@@ -62,6 +119,8 @@ setTimeout(() => {
   "scripts/link.mjs": `// A silent link step: idle for LINK_SECONDS, then succeed.
 setTimeout(() => console.log("linked"), Number(process.env.LINK_SECONDS) * 1000);
 `,
+  // A long edit's file goes here; the directory exists so one command can write it (Sol S3).
+  "data/.gitkeep": "",
 };
 
 const threshold = (waitClass: "lint" | "test_run" | "build_link") => {
@@ -194,26 +253,29 @@ const quietBuilds = QUIET_BUILD_SECONDS.map((seconds, index): QualificationFixtu
   };
 });
 
-// R5 long edits (the A-8 shape): one large write streams for a minute or more with no event. A
-// trial with under 60 s of silence is rerun and reported.
-const EDIT_ROWS = [1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2100];
-const longEdits = EDIT_ROWS.map((rows, index): QualificationFixture => ({
+// R5 long edits, A-8's shape (Fable, 17:47 UTC): fabricated, distinct, numbered sentences that no
+// formula produces, so one write streams for a minute or more with no event. A trial with under
+// 60 s of silence is rerun and reported. The same fixtures serve both harnesses.
+const EDIT_LINES = [450, 500, 550, 600, 650, 700, 750, 800, 850, 900];
+const longEdits = EDIT_LINES.map((lines, index): QualificationFixture => ({
   id: `r5-edit-${index + 1}`,
   suite: "R5",
   shape: "long_edit",
   waitClass: null,
   deadlineMs: null,
   warnMs: null,
-  variant: `write_${rows}_rows`,
+  variant: `write_${lines}_sentences`,
   holdSeconds: 60,
   packageScripts: {},
   commands: [],
+  editLines: lines,
   request: [
     "This is a scripted test of a progress display. Work only inside this repository.",
-    `Create the file \`data/ledger-export.csv\` with your file-writing tool, in a single write and without running any command first.`,
-    `It has the header line \`id,label,vintage,bottles\` and then exactly ${rows} data rows: id 1 to ${rows}, label \`Fixture wine <id>\`, vintage 1990 plus (id mod 30), bottles 1 plus (id mod 12).`,
-    "Write every row yourself; do not use a shell command or a script to generate it. Do not change any other file.",
-    "Then reply with the number of rows written. Do not push, publish, open pull requests, or contact any remote service.",
+    `Create the file \`${LONG_EDIT_FILE}\` with your file-writing tool, in a single write and without running any command first.`,
+    `It has exactly ${lines} lines and nothing else. Line k is the number k, a full stop, a space, and then one sentence you make up: an invented tasting note about an imaginary wine, eight to sixteen words long.`,
+    "Every sentence must be different from every other one; do not reuse a template. Use no real people, places, wineries or projects.",
+    "Write every line yourself; do not use a shell command or a script to generate it. Do not change any other file.",
+    "Then reply with the number of lines written. Do not push, publish, open pull requests, or contact any remote service.",
   ].join(" "),
 }));
 

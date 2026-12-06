@@ -13,7 +13,12 @@ import {
 } from "@t3tools/shared/factoryActivity";
 
 import type { DisplayRecord } from "./display.ts";
-import { QUALIFICATION_FIXTURES, type QualificationFixture } from "./fixtures.ts";
+import {
+  type EditFileCheck,
+  LONG_EDIT_FILE,
+  QUALIFICATION_FIXTURES,
+  type QualificationFixture,
+} from "./fixtures.ts";
 
 /** One exported trial. Command keys are already replaced by per-trial ordinals. */
 export interface TrialRecord {
@@ -31,6 +36,21 @@ export interface TrialRecord {
   readonly events: ReadonlyArray<FactoryEvent>;
   /** R3: the panel's paints in a browser, when the run asked for them. */
   readonly display?: DisplayRecord | { readonly error: string };
+  /** Long edits: the written file as checked before cleanup (Fable, 17:47 UTC). */
+  readonly editFile?:
+    | (EditFileCheck & {
+        readonly sha256: string;
+        /** The file's last modification, on the host clock the coordinator also reads. */
+        readonly mtimeMs: number;
+      })
+    | { readonly missing: true };
+  /**
+   * Long edits: each command, by the wait it opened, as its length and the number of the file's
+   * lines it carries verbatim. Never the command's text.
+   */
+  readonly commands?: Readonly<
+    Record<string, { readonly length: number; readonly carriedLines: number }>
+  >;
 }
 
 export interface Segment {
@@ -48,8 +68,16 @@ const CHECK_IN_INTERVAL_MS = 10_000;
 const PROBE_INTERVAL_MS = 10_000;
 const LONG_EDIT_MIN_SILENCE_MS = 60_000;
 const BUILD_SLACK_MS = 1_000;
-const LONG_EDIT_FILE = "data/ledger-export.csv";
-const LONG_EDIT_LABEL = "Edited ledger-export.csv";
+const LONG_EDIT_LABEL = `Edited ${LONG_EDIT_FILE.split("/").at(-1)}`;
+/**
+ * Fable 17:47 condition 4: a command that writes the file carries it. Its length is close to the
+ * file's, and it holds nearly every line of the file verbatim (Sol S2).
+ */
+const WRITE_COMMAND_MIN_RATIO = 0.9;
+const WRITE_COMMAND_MAX_RATIO = 1.5;
+const WRITE_COMMAND_MIN_CARRIED = 0.9;
+/** The file's last write must fall while the command ran, within this much clock slack. */
+const WRITE_COMMAND_MTIME_SLACK_MS = 1_000;
 
 const payloadOf = (event: FactoryEvent) => event.payload as Readonly<Record<string, unknown>>;
 const isRunner = (event: FactoryEvent) =>
@@ -133,6 +161,8 @@ export interface TrialAnalysis {
   readonly progressAfterDeadline: boolean | null;
   /** Long edits: the silence leading into the expected write, and whether it is long enough. */
   readonly longestSilenceMs: number | null;
+  /** Long edits: how the file was written, when a write counted. */
+  readonly writtenBy: "file_change" | "command" | null;
   readonly rerunNeeded: boolean;
   readonly probes: {
     readonly total: number;
@@ -150,6 +180,21 @@ export interface TrialAnalysis {
 
 const overlaps = (segment: Segment, from: number, to: number) =>
   segment.from <= to && segment.to >= from;
+
+/** Fable 17:47 condition 3: a missing, short or malformed file invalidates the trial. */
+function editFileProblems(
+  fixture: QualificationFixture,
+  file: TrialRecord["editFile"],
+): ReadonlyArray<string> {
+  if (file === undefined) return ["the written file was not checked"];
+  if ("missing" in file) return [`${LONG_EDIT_FILE} is missing`];
+  return [
+    ...(file.lines === fixture.editLines ? [] : [`${file.lines} lines, not ${fixture.editLines}`]),
+    ...(file.misnumbered === 0 ? [] : [`${file.misnumbered} lines misnumbered`]),
+    ...(file.malformed === 0 ? [] : [`${file.malformed} lines malformed`]),
+    ...(file.duplicates === 0 ? [] : [`${file.duplicates} repeated sentences`]),
+  ];
+}
 
 export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord): TrialAnalysis {
   const events = record.events.toSorted((left, right) => left.seq - right.seq);
@@ -267,10 +312,10 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
     if (heldUntil < windowEnd) {
       invalid.push(`ended ${seconds(windowEnd - heldUntil)} before deadline + 120 s`);
     }
-    const lostIn = contactLost.find((segment) =>
-      overlaps(segment, deadlineAt!, flaggedAt ?? windowEnd),
-    );
-    if (lostIn !== undefined) invalid.push("contact lost between the deadline and the flag");
+    // Fable 17:47 rule 4(1): validity never looks at whether or when the flag showed.
+    const lostIn = contactLost.find((segment) => overlaps(segment, deadlineAt!, windowEnd));
+    if (lostIn !== undefined)
+      invalid.push("contact lost between the deadline and deadline + 120 s");
   }
 
   const falseStalls =
@@ -312,15 +357,91 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
 
   // Long edits: the silence leading into the expected write, from the runner's previous work event.
   let longestSilenceMs: number | null = null;
+  let writtenBy: TrialAnalysis["writtenBy"] = null;
   if (fixture.shape === "long_edit") {
     const work = events.filter(
       (event) => isRunner(event) && event.kind !== "liveness" && event.receivedAt <= end,
     );
-    const write = work.findIndex(
+    const isCommand = (event: FactoryEvent) =>
+      event.kind === "wait_opened" &&
+      event.attemptId !== null &&
+      typeof payloadOf(event)["commandKey"] === "string";
+    const writtenAt =
+      record.editFile === undefined || "missing" in record.editFile
+        ? undefined
+        : record.editFile.mtimeMs;
+    let write = work.findIndex(
       (event) => payloadOf(event)["itemKind"] === "file_change" && event.label === LONG_EDIT_LABEL,
     );
+    if (write !== -1) {
+      writtenBy = "file_change";
+      // Condition (1) holds for either form (Sol S6): a command before the write could have made
+      // the file that a later file change only touches.
+      if (work.slice(0, write).some(isCommand)) invalid.push("a command ran before the write");
+      else if (
+        // Sol S9: nor after it, before the file's last write: that command could have made it.
+        writtenAt !== undefined &&
+        work.some(
+          (event) =>
+            isCommand(event) && event.receivedAt <= writtenAt + WRITE_COMMAND_MTIME_SLACK_MS,
+        )
+      ) {
+        invalid.push("a command ran before the file was last written");
+      }
+    } else {
+      // Fable 17:47 option (a): the turn's first command may write the file if it carries the
+      // content itself and completes.
+      write = work.findIndex(isCommand);
+      const opened = work[write];
+      if (opened !== undefined) {
+        const waitId = String(payloadOf(opened)["waitId"]);
+        const command = record.commands?.[waitId];
+        const length = command?.length;
+        const file =
+          record.editFile !== undefined && !("missing" in record.editFile)
+            ? record.editFile
+            : undefined;
+        const fileChars = file?.chars;
+        const closed = waitClose(waitId);
+        if (closed === undefined || payloadOf(closed)["outcome"] !== "completed") {
+          write = -1;
+        } else if (length === undefined || fileChars === undefined || fileChars === 0) {
+          invalid.push("the write command's length could not be compared with the file");
+        } else if (
+          length < fileChars * WRITE_COMMAND_MIN_RATIO ||
+          length > fileChars * WRITE_COMMAND_MAX_RATIO
+        ) {
+          invalid.push(
+            `the write command does not carry the file (${length} characters for ${fileChars})`,
+          );
+        } else if (command!.carriedLines < file!.lines * WRITE_COMMAND_MIN_CARRIED) {
+          invalid.push(
+            `the write command does not carry the file (${command!.carriedLines} of its ${file!.lines} lines)`,
+          );
+        } else if (
+          // Sol S2: the file was last written while this command ran, not by a later one.
+          file!.mtimeMs < opened.receivedAt - WRITE_COMMAND_MTIME_SLACK_MS ||
+          file!.mtimeMs > closed!.receivedAt + WRITE_COMMAND_MTIME_SLACK_MS
+        ) {
+          invalid.push("the file was not last written while the write command ran");
+        } else if (
+          // Sol S2: no other command opened before the file's last write, so none could write it.
+          // By wait: a pending command opens again with the same wait when it starts running.
+          work.some(
+            (event) =>
+              isCommand(event) &&
+              String(payloadOf(event)["waitId"]) !== waitId &&
+              event.receivedAt <= file!.mtimeMs + WRITE_COMMAND_MTIME_SLACK_MS,
+          )
+        ) {
+          invalid.push("a command ran before the file was last written");
+        }
+        if (write !== -1) writtenBy = "command";
+      }
+    }
     if (write === -1) invalid.push(`no completed write of ${LONG_EDIT_FILE}`);
     else if (write > 0) longestSilenceMs = work[write]!.receivedAt - work[write - 1]!.receivedAt;
+    invalid.push(...editFileProblems(fixture, record.editFile));
   }
 
   const deadlines = new Map<string, { readonly at: number; readonly until: number }>();
@@ -374,6 +495,7 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
     falseStalls,
     progressAfterDeadline,
     longestSilenceMs,
+    writtenBy,
     rerunNeeded,
     probes: {
       total: probes.length,
@@ -610,10 +732,12 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
   for (const harness of new Set(analyses.map((analysis) => analysis.harness))) {
     const mine = analyses.filter((analysis) => analysis.harness === harness);
     const r4 = counted(mine.filter((analysis) => analysis.suite === "R4"));
-    const r5 = counted(mine.filter((analysis) => analysis.suite === "R5"));
+    const allR5 = mine.filter((analysis) => analysis.suite === "R5");
+    const r5 = counted(allR5);
     const invalid = mine.filter((analysis) => analysis.invalid.length > 0);
     const settings = new Set(mine.map((analysis) => analysis.harnessSettings));
-    const reruns = mine.filter((analysis) => analysis.rerunNeeded).length;
+    const rerun = mine.filter((analysis) => analysis.rerunNeeded && analysis.invalid.length === 0);
+    const reruns = rerun.length;
     lines.push(
       `## ${harness}`,
       "",
@@ -624,13 +748,26 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
           ]
         : [
             `- R4: ${r4.filter((analysis) => analysis.flagged === true).length} of ${r4.length} valid trials flagged within 120 s of the breached deadline.`,
-            `- R5: ${r5.filter((analysis) => analysis.falseStalls.length > 0).length} of ${r5.length} valid trials with a false stall; ${r5.filter((analysis) => analysis.progressAfterDeadline === true).length} builds past the deadline with progress (3 needed); ${reruns} long edits to rerun (under 60 s of silence).`,
+            `- R5: ${r5.filter((analysis) => analysis.progressAfterDeadline === true).length} builds past the deadline with progress (3 needed); ${reruns} long edits to rerun (under 60 s of silence).`,
           ]),
-      `- Invalid, to rerun: ${
+      // Fable 17:47 rule 4(2): a false stall counts in any trial, valid, rerun or invalid, and
+      // whatever the settings (Sol S7).
+      `- R5 false stalls: ${allR5.filter((analysis) => analysis.falseStalls.length > 0).length} of ${allR5.length} trials, counted in every trial whether it counts or not.`,
+      // Fable 17:47 rule 4(3): every trial that does not count, with its reason.
+      `- Not counted: ${invalid.length} invalid, ${reruns} to rerun. Invalid: ${
         invalid.length === 0
           ? "none"
           : invalid
               .map((analysis) => `${analysis.fixtureId} (${analysis.invalid.join("; ")})`)
+              .join(", ")
+      }. Rerun: ${
+        rerun.length === 0
+          ? "none"
+          : rerun
+              .map(
+                (analysis) =>
+                  `${analysis.fixtureId} (${analysis.longestSilenceMs === null ? "no silence before the write" : `${seconds(analysis.longestSilenceMs)} of silence`}, under 60 s)`,
+              )
               .join(", ")
       }.`,
       ...displayLines(mine),
