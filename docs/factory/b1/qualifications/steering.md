@@ -195,7 +195,10 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
     server decides rests on header text alone. For the B1 report:
     1. The refusal is best effort. A header in a script the list does not cover, or text stored in a queue before
        the gate could see it (factory off, or queued before the thread joined a request) and later started,
-       promoted or retried, can reach an agent.
+       promoted or retried, can reach an agent. So can a header in app context (an MCP app's page text, which no
+       gate checks) or mid-line in a Claude prompt: the observer passes such a prompt to Claude unchanged and ties
+       nothing to it, as every other harness does (a security review of c5c46cd632; recorded under Fable's 18:30
+       rule, not fixed). Refusing the prompt would refuse the person's own words for text they did not write.
     2. Header-like text cannot mark a steer delivered unless it sits at the start of a block and carries the whole
        delivered text of a command in flight on that thread (Fable, 19:32 UTC, replacing her 18:18 wording).
     3. An agent cannot tell a real header from a convincing copy. What protects it is who may send to it.
