@@ -197,6 +197,48 @@ const migration0008 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_started_ms INTEGER`;
 });
 
+const migration0009 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-17. A material command is decided only once its bound revision has reached the agent.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN revision_delivered INTEGER`;
+  // One verdict per hand-off, decided once by the first non-read-only action (Fable Q4).
+  yield* sql`
+    CREATE TABLE factory_steering_applications (
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      delivery_id TEXT NOT NULL,
+      attempt_id TEXT NOT NULL,
+      state TEXT NOT NULL,
+      verdict TEXT,
+      cause TEXT,
+      deciding_action_id TEXT,
+      intent_revision INTEGER,
+      read_only_skipped INTEGER NOT NULL DEFAULT 0,
+      speculative_actions INTEGER NOT NULL DEFAULT 0,
+      opened_at TEXT NOT NULL,
+      decided_at TEXT,
+      PRIMARY KEY (command_id, delivery_id)
+    ) WITHOUT ROWID
+  `;
+  // Each action counts once per hand-off, however often it is observed.
+  yield* sql`
+    CREATE TABLE factory_steering_application_actions (
+      command_id TEXT NOT NULL,
+      delivery_id TEXT NOT NULL,
+      action_id TEXT NOT NULL,
+      PRIMARY KEY (command_id, delivery_id, action_id)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE factory_steering_verifications (
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      check_ref TEXT NOT NULL,
+      passed INTEGER NOT NULL,
+      recorded_at TEXT NOT NULL,
+      PRIMARY KEY (command_id, check_ref)
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -206,6 +248,7 @@ const loader = Migrator.fromRecord({
   "6_SteeringDelivery": migration0006,
   "7_SteeringOutboundEffects": migration0007,
   "8_SteeringToolWaitClass": migration0008,
+  "9_SteeringApplication": migration0009,
 });
 
 const run = Migrator.make({});

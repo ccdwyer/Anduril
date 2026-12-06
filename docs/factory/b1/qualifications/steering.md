@@ -101,7 +101,7 @@ that is not read-only decides. The outcomes are:
 
 ## Where the code stands
 
-The status is on `factory/b1-agent-steering`, updated with the Q3 routing slice.
+The status is on `factory/b1-agent-steering`, updated with the B1-17 slice.
 
 **Done**
 
@@ -115,6 +115,22 @@ The status is on `factory/b1-agent-steering`, updated with the Q3 routing slice.
   - a steer arriving after it is Blocked at once;
   - a `tool_wait_deadline` block carries the tool class and the steer's wait age, never a stuck-tool claim.
 - Q3 condition 5, steering's part: `steer.waiting_on_tool` carries the tool class.
+- Q4, in `SteeringApplication.ts`:
+  - one verdict per hand-off, decided by the first non-read-only action;
+  - no upgrade after a verdict;
+  - "ignored" when the window closes with no deciding action;
+  - for a material command, actions are speculative until its bound revision has reached the agent;
+  - `steer.applied` and `steer.not_applied` carry the count of read-only actions skipped;
+  - Verified is a separate fact recorded by `recordVerification` and never implied by Applied.
+
+  The read-only list (condition 2) is closed, in `readOnlyActions.ts`:
+
+  | Harness                | Read-only actions                                                                                                   |
+  | ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+  | Claude (`claudeAgent`) | the `dynamic_tool` items Read, Glob, Grep and LS; `web_search` only for WebSearch (WebFetch decides); `file_search` |
+  | Codex (`codex`)        | `file_search`, `web_search`                                                                                         |
+
+  Every other action decides, including every shell command (`command_execution`).
 
 **Not done**
 
@@ -124,4 +140,9 @@ The status is on `factory/b1-agent-steering`, updated with the Q3 routing slice.
 - Q3 condition 4: the coordinator adapter must take deadlines from the activity projection, so that D5
   adjustments carry over. The adapter is not yet wired.
 - Q3 condition 5: the pilot's distribution of steer waits by class is B1-20 reporting.
-- Q4: B1-17 is not yet built.
+- Q4 wiring:
+  - feed upstream turn items, with their citations and touched paths, into `observeAction`;
+  - call `closeWindow` at turn and attempt end;
+  - deliver the bound revision to the agent and call `recordRevisionDelivered`;
+  - provide a constraint checker.
+- Q4 condition 6: counts by cause and read-only skips per trial are B1-20 reporting. Steering records both.

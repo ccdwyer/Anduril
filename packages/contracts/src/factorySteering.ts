@@ -206,6 +206,13 @@ export const SteeringBlockedReason = Schema.Literals([
 ]);
 export type SteeringBlockedReason = typeof SteeringBlockedReason.Type;
 
+/**
+ * Why a delivery was not applied (plan 3.4, Fable Q4): its deciding action did not cite it, cited
+ * a material command without its bound revision, or broke a checkable constraint.
+ */
+export const SteeringNotAppliedCause = Schema.Literals(["ignored", "speculative", "contradicted"]);
+export type SteeringNotAppliedCause = typeof SteeringNotAppliedCause.Type;
+
 /** A remote effect's logical key: at most one claim per key (plan 3.6). */
 export const SteeringEffectKey = TrimmedNonEmptyString.pipe(Schema.brand("SteeringEffectKey"));
 export type SteeringEffectKey = typeof SteeringEffectKey.Type;
@@ -322,6 +329,33 @@ export const SteeringEventPayload = Schema.Union([
     type: Schema.Literal("effect.blocked"),
     effectKey: SteeringEffectKey,
     reason: SteeringEffectRefusal,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steer.applied"),
+    commandId: CommandId,
+    deliveryState: SteeringDeliveryState,
+    deliveryId: TrimmedNonEmptyString,
+    actionId: TrimmedNonEmptyString,
+    /** The bound revision the action cited; null for an immaterial command. */
+    intentRevision: Schema.NullOr(FactoryIntentRevision),
+    /** Read-only actions skipped before the deciding one. */
+    readOnlySkipped: NonNegativeInt,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("steer.not_applied"),
+    commandId: CommandId,
+    deliveryId: TrimmedNonEmptyString,
+    cause: SteeringNotAppliedCause,
+    /** Null when the turn or attempt ended with no deciding action. */
+    actionId: Schema.NullOr(TrimmedNonEmptyString),
+    readOnlySkipped: NonNegativeInt,
+  }),
+  Schema.Struct({
+    /** An acceptance check's result: a later fact, separate from Applied. */
+    type: Schema.Literal("steer.verified"),
+    commandId: CommandId,
+    checkRef: TrimmedNonEmptyString,
+    passed: Schema.Boolean,
   }),
   Schema.Struct({
     type: Schema.Literal("steer.retargeted"),
