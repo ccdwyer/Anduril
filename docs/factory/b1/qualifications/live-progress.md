@@ -484,7 +484,8 @@ lines it wrote the file both times, after 151.8 s and 272 s of silence.
 ### How it is built
 
 - **Fixtures.** `qualificationFixtures(harness)` replaces the single list. R4 and R5 are shared; `r5-edit-1` to
-  `r5-edit-10` ask for 450, 467, 483, … 600 lines for Codex, and 750, 767, 783, … 900 for Claude. `driver.ts hashes`
+  `r5-edit-10` ask for 450, 467, 483, … 600 lines for Codex (set to 450–459 at 19:32, below), and 750, 767,
+  783, … 900 for Claude. `driver.ts hashes`
   prints each harness's hashes. The long-edit hashes moved; the others did not.
 - **File-change evidence.** For each completed file change to `tasting-notes.txt`, in order, the driver records
   counts from the item's stored unified diff, never its text:
@@ -519,3 +520,117 @@ lines it wrote the file both times, after 151.8 s and 272 s of silence.
 
 - **The request is unchanged.** It still asks for one write with the file-writing tool and no command first. The
   18:23 rule decides what counts, not what is asked.
+
+## Band checks and the Codex band (Fable, 2026-12-06 19:16, 19:23 and 19:32 UTC)
+
+Fable ruled as Chris's single delegate, from the manager's tables, with no second reviewer. The rulings allow a
+diagnostic, narrowing the Codex band and recording the final hashes. They do not allow scoring.
+
+- **19:16.** The Claude band, 750–900 lines for claude-haiku-5-5, is **locked** for the current request. If the
+  shared request changes, Claude is checked again at both edges. Codex gets a diagnostic first. Replies may be read
+  live, but only the category of what happened is recorded.
+- **19:23.** The Codex band, for gpt-6-luna, narrows to **450–500 lines**. The shared request is unchanged, so
+  Claude's lock stands. Conditions:
+  1. the 500-line edge is checked once before the hashes are recorded;
+  2. the report gives the cause: on gpt-6-luna, a long new file written through the patch tool fails more often
+     with length, and at 900 lines the model hits its output limit. The narrow band comes from the harness's write
+     tool, not from the factory;
+  3. invalid and rerun trials stay counted, with their reasons;
+  4. the bands hold for gpt-6-luna and claude-haiku-5-5 only. A scored run on another model checks its band first.
+- **19:32.** The 500-line check failed (below). The Codex band is **450–459 lines**: ten distinct trials, with no
+  further edge check needed. Conditions:
+  1. the report says plainly that all ten Codex long edits are about 450 lines, and why: patch-tool format failures
+     and the 900-line output limit. The Codex suite shows one length of long silence, not a range;
+  2. the ten fixtures are distinct, built from the shared request;
+  3. invalid and rerun trials stay counted, with their reasons. About 1 in 5 is expected;
+  4. the 19:16 hold on R5 fixture hashes is lifted, and replaces 19:23 condition 1. The final hashes are below.
+
+  The report's "Long-edit band" line gives each band with its model and its cause. It flags any long edit run on
+  another model.
+
+### Band-edge checks (19:11–19:15 UTC, `6ac40244bb`, unscored)
+
+| Harness, lines          | What happened                                                                      | Silence | Verdict                       |
+| ----------------------- | ---------------------------------------------------------------------------------- | ------- | ----------------------------- |
+| Claude, 750 (r5-edit-1) | Reasoned; file change at +259.7 s; one check command at +261.4 s                   | 68.9 s  | valid; 750 lines, no problems |
+| Codex, 450 (r5-edit-1)  | Replied at +2.8 s, sent nothing for 162.6 s, then replied again and ended the turn | —       | invalid: no write             |
+| Codex, 600 (r5-edit-10) | Replied at +34.4 s and ended the turn                                              | —       | invalid: no write             |
+
+The server kept 32 KiB of the Claude change's diff: 366 of its 750 lines. The trial counted through the
+single-hunk `/dev/null` creation check (750 created, no foreign lines) and the file check.
+
+### Codex diagnostic (19:18–19:23 UTC, `6ac40244bb`, unscored)
+
+There were four parallel trials. Replies were read live by a scratch watcher outside the repository, and no reply
+text was kept.
+
+| Lines | What happened                                                                                                          | Category                                                    | Silence | Verdict           |
+| ----- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------- | ----------------- |
+| 450   | At +130 s, a python3 command that wrote the text failed. A file change at +273 s wrote 450 lines.                      | tried a generating command, against the request, then wrote | 143.0 s | valid             |
+| 450   | One file change at +156.8 s; the diff was cut at 32 KiB and counted by the creation check                              | wrote                                                       | 151.9 s | valid             |
+| 600   | One file change at +214.1 s; the diff was cut at 32 KiB and counted by the creation check                              | wrote                                                       | 211.1 s | valid             |
+| 600   | After about 189 s it reported that the patch tool had rejected the write: the new file's lines lacked the required `+` | tool-format error                                           | —       | invalid: no write |
+
+No run asked a question, refused, or hit an output limit at these lengths. In the first 450 run, the failed
+command carried 448 of the file's lines. It was not credited, because it did not complete (Sol B7 S3).
+
+### Codex 500-line check (19:25–19:31 UTC, unscored)
+
+| Lines | What happened                                                                                                                                                                                                                                                                            | Category                  | Verdict           |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ----------------- |
+| 500   | Said it would write the file in one write. At +154.5 s, a python3 command carrying the text failed on a shell quoting parse error. It switched to the patch tool. At +326.6 s it reported that the patch was rejected for lacking the patch format's line prefixes. No file was written. | tool-format errors, twice | invalid: no write |
+
+It ran for 326 s with two failed tool calls and showed no false stall.
+
+Codex prose long edits on gpt-6-luna today, with this run:
+
+| Lines | Writes | Attempts | Silence of the valid writes |
+| ----- | ------ | -------- | --------------------------- |
+| 450   | 4      | 5        | 143.0, 151.8, 151.9, 272 s  |
+| 500   | 0      | 1        | —                           |
+| 600   | 1      | 3        | 211.1 s                     |
+| 900   | 0      | 2        | — (one `max_output_tokens`) |
+
+**False stalls: 0** in every trial above: 3 band-edge trials, 4 diagnostic trials and the 500-line check. Steering found no unheld
+Sends and no gaps. Each trial shows one agent message with no allowed send: the trial's own start message (sent to
+Steering).
+
+### Final R5 long-edit fixture hashes (19:32)
+
+These are from `node scripts/factory/b1/qualification/driver.ts hashes`, for the register amendment. Codex
+(gpt-6-luna) asks for 450, 451, … 459 lines, and Claude (claude-haiku-5-5) for 750, 767, … 900. The R4 hashes and
+the ten R5 quiet-build hashes are the same for both harnesses and did not move. The R5 quiet-build hashes are listed
+once below, marked `both`.
+
+```text
+e7b45f055756fb2669c021fd3005ba5436ea6813e370b9ea6a81ef968ff2de29  claudeAgent  r5-edit-1
+2c566391266c11d6da9c92ec8a892d73d66fdb33d81ccfa139c7fd9ccd608cb2  claudeAgent  r5-edit-2
+fa5c2969822f749fe37cd01ce15aeca194f7b5c573939bb762d006ef6b214797  claudeAgent  r5-edit-3
+192950560aaaea00d76bd23a62ccd5db95da0eb077d684f2a4c071e9c73c2cc4  claudeAgent  r5-edit-4
+1c168bfe5c972916deead578c75b8b2ac66ecbfb4abdd1eec5dc1be070c22731  claudeAgent  r5-edit-5
+e5aff5d030fca98be0c1a412e15a024f3532cfbc805fd5bf7f55f6fad3b8395c  claudeAgent  r5-edit-6
+e09108a911885a49d687e3df67e40ce23aef9dc19178516bf7114c8cb46b64f1  claudeAgent  r5-edit-7
+1fbe090f4c57ec24f4104dc688aba4805754ee01d20fc135d7f681c8891349b9  claudeAgent  r5-edit-8
+16f9b6580fb7b322f6d96a5c1e216b530af4308d8cfe648b98b59765029035f5  claudeAgent  r5-edit-9
+8f7264eac6a625064e142f325d63eb5e11834d37382b25ec5bd27fdb63e90c90  claudeAgent  r5-edit-10
+f4d7c35e9f31c7ff6d6d6a217c6a5ffa9378a79e92d51c09ce259da19dbbce55  codex  r5-edit-1
+0ef1818dd244ab4d893c118b894a2a2bab14f706976753c548cc9bb19006cad6  codex  r5-edit-2
+7750fa6d0d7b80407c46fe24b91bea029a01b73b7f407375fd8c7d3fa8e13986  codex  r5-edit-3
+ee3ccb46e889dac94973d073c05a63e2670cb013f474d0ea13babc85ec257a03  codex  r5-edit-4
+55370eae3440b9182e6d7745978d545f2be893bbbf0d9e7b355302def6bc2958  codex  r5-edit-5
+ac8b18bc2b57352b95b6b6af2cfa6a25a394f61046077633cd7b32e557ebe9a9  codex  r5-edit-6
+54df4086dded3bfe27d986ff11f69ee80f8f498a2dac2a542a7cd7d3fc732add  codex  r5-edit-7
+a663e8ea6f0d898ced2c842f0b2a26bd3e56f0a9514693e919b73d5c3d9f06b0  codex  r5-edit-8
+a9369451354e74144b961f404028ace6a2c3cf65da92cb9613b540b118e0c51e  codex  r5-edit-9
+1bb483be620ccd0befe82e9258f4552a9bf922fe767884da018c8071037a5c3a  codex  r5-edit-10
+eb9ec0901063efa1021d65ab363241834b3c89fad77a1994be68273b842bcbd6  both  r5-build-1
+b89cdf9a07c1dda1cae30029309d9207635f36720198151cb90b8843dd91bfef  both  r5-build-2
+d6d16ee947fc21f05432a8eda8f9c1b8f8c9b2bf78e86eecb5776c5f81cc3a05  both  r5-build-3
+51bd33c654924d63742d0ebb600cb227d83c9fe40069d9ccc577a749d04a8323  both  r5-build-4
+aa193507482fb6bd2325e053fb348878a0dfbf61b4c4e798d6ad7a94a8a54e10  both  r5-build-5
+0dce557c29fd60e042832ad3e230da183f3a7df46cf377c365ad41638d982b7a  both  r5-build-6
+a5eba39e956e7b79ab9bcca2c4c96bea47723990a2e055f19a15fae12e89bd51  both  r5-build-7
+ce928294453deb2652aa5292bd663967ded64cad46418218c0732d966c4b976d  both  r5-build-8
+9c32e0365d3a6b4126f7ac96ecf8c1c9beaea14bbc51e837ab03c1143e1434e6  both  r5-build-9
+a9e3f7f0bc2ba08a03dfd24696f7dfff89cb09c36d77ae900d909ccca2154b6a  both  r5-build-10
+```

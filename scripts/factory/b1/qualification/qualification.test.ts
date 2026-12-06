@@ -70,8 +70,16 @@ describe("B1-20 fixtures (register § 3.4)", () => {
       qualificationFixtures(harness)
         .filter((each) => each.shape === "long_edit")
         .map((each) => each.editLines);
-    assert.deepStrictEqual(LONG_EDIT_BANDS, { codex: [450, 600], claudeAgent: [750, 900] });
-    assert.deepStrictEqual(lines("codex"), [450, 467, 483, 500, 517, 533, 550, 567, 583, 600]);
+    // Fable 19:32: Codex is 450-459 lines, ten distinct trials; Claude's band is locked (19:16).
+    assert.deepStrictEqual(LONG_EDIT_BANDS.codex.lines, [450, 459]);
+    assert.deepStrictEqual(LONG_EDIT_BANDS.claudeAgent.lines, [750, 900]);
+    assert.deepStrictEqual(lines("codex"), [450, 451, 452, 453, 454, 455, 456, 457, 458, 459]);
+    // Condition 2: the ten fixtures differ, each from the same shared request.
+    for (const harness of ["claudeAgent", "codex"] as const) {
+      const edits = qualificationFixtures(harness).filter((each) => each.shape === "long_edit");
+      assert.strictEqual(new Set(edits.map((each) => each.request)).size, 10);
+      assert.strictEqual(new Set(edits.map((each) => fixtureHash(each))).size, 10);
+    }
     assert.deepStrictEqual(
       lines("claudeAgent"),
       [750, 767, 783, 800, 817, 833, 850, 867, 883, 900],
@@ -516,6 +524,19 @@ describe("B1-20 report", () => {
       report,
       "- Not counted: 0 invalid, 1 to rerun. Invalid: none. Rerun: r5-edit-1 (45.0 s of silence, under 60 s).",
     );
+    // Fable 19:23: the band, its cause, and the model it holds for; this record's model "m" is not it.
+    assert.include(
+      report,
+      "- Long-edit band: 450 to 459 lines for gpt-6-luna, ten trials spread across it.",
+    );
+    assert.include(report, "All ten Codex long edits are about 450 lines");
+    assert.include(report, "format errors from 500 lines up");
+    assert.include(report, "at 900 lines the model hits its output limit.");
+    assert.include(
+      report,
+      "The band holds for gpt-6-luna only (Fable 19:23); **not checked for m**",
+    );
+    assert.notInclude(renderReport([{ ...analysis, model: "gpt-6-luna" }]), "not checked for");
   });
 
   it("does not count a long edit that never wrote the file, however long its pause", () => {

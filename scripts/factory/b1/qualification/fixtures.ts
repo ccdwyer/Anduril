@@ -304,20 +304,31 @@ const quietBuilds = QUIET_BUILD_SECONDS.map((seconds, index): QualificationFixtu
 export type QualificationHarness = "claudeAgent" | "codex";
 
 /**
- * Fable 18:23 UTC: each harness's long-edit band, in lines, from one shared sentence set. The 60 s
- * floor needs a different amount of text from models of different speed. Fixed before the fixture
- * hashes are recorded.
+ * Fable 18:23, 19:23 and 19:32 UTC: each harness's long-edit band, in lines, from one shared sentence set
+ * and one shared request. The 60 s floor needs a different amount of text from models of different
+ * speed. A band holds only for the model it was checked on; fixed before the fixture hashes are
+ * recorded.
  */
-export const LONG_EDIT_BANDS: Readonly<Record<QualificationHarness, readonly [number, number]>> = {
-  codex: [450, 600],
-  claudeAgent: [750, 900],
+export const LONG_EDIT_BANDS: Readonly<
+  Record<
+    QualificationHarness,
+    { readonly lines: readonly [number, number]; readonly model: string; readonly cause?: string }
+  >
+> = {
+  codex: {
+    lines: [450, 459],
+    model: "gpt-6-luna",
+    cause:
+      "All ten Codex long edits are about 450 lines, so the Codex suite shows one length of long silence, not a range: on gpt-6-luna, a long new file written through the patch tool fails more often with length (format errors from 500 lines up), and at 900 lines the model hits its output limit. The narrow band is due to the harness's write tool, not the factory (Fable 19:32).",
+  },
+  claudeAgent: { lines: [750, 900], model: "claude-haiku-5-5" },
 };
 
 // R5 long edits, A-8's shape (Fable, 17:47 UTC): fabricated, distinct, numbered sentences that no
 // formula produces, so one write streams for a minute or more with no event. A trial with under
 // 60 s of silence is rerun and reported. Ten trials spread evenly across the harness's band.
 const longEdits = (harness: QualificationHarness) => {
-  const [low, high] = LONG_EDIT_BANDS[harness];
+  const [low, high] = LONG_EDIT_BANDS[harness].lines;
   return Array.from({ length: 10 }, (_, index) => Math.round(low + ((high - low) * index) / 9)).map(
     (lines, index): QualificationFixture => ({
       id: `r5-edit-${index + 1}`,

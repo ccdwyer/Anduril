@@ -878,12 +878,21 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
     const settings = new Set(mine.map((analysis) => analysis.harnessSettings));
     const rerun = mine.filter((analysis) => analysis.rerunNeeded && analysis.invalid.length === 0);
     const reruns = rerun.length;
+    const band = LONG_EDIT_BANDS[harness];
+    const otherModels = [
+      ...new Set(
+        mine
+          .filter((analysis) => analysis.shape === "long_edit" && analysis.model !== band.model)
+          .map((analysis) => analysis.model),
+      ),
+    ];
     lines.push(
       `## ${harness}`,
       "",
       ...(harness === "claudeAgent" ? [`- ${claudeTimeoutNote()}`] : []),
-      // Fable 18:23: each harness's long-edit band, with the reason.
-      `- Long-edit band: ${LONG_EDIT_BANDS[harness][0]} to ${LONG_EDIT_BANDS[harness][1]} lines, ten trials spread across it. The 60 s floor needs a different amount of text from models of different speed (Fable 18:23).`,
+      // Fable 18:23 and 19:23: each harness's long-edit band, with the reason, the cause and the model
+      // it holds for.
+      `- Long-edit band: ${band.lines[0]} to ${band.lines[1]} lines for ${band.model}, ten trials spread across it. The 60 s floor needs a different amount of text from models of different speed (Fable 18:23).${band.cause === undefined ? "" : ` ${band.cause}`} The band holds for ${band.model} only (Fable 19:23)${otherModels.length === 0 ? "." : `; **not checked for ${otherModels.join(", ")}**, whose long edits need the band re-checked first.`}`,
       ...(settings.size > 1
         ? [
             `- **Mixed harness settings (${settings.size}).** R4 and R5 must use the same settings, so no totals are given; ${reruns} long edits to rerun (under 60 s of silence).`,
