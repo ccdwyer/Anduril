@@ -22712,9 +22712,20 @@
   "25b9420509b903c8": "Aplicado e verificado",
   "504539d108329a1f": "Aplicado, mas a verificação falhou",
   "0626108ab74fb9ea": "Retirado",
+  "f6bd45b274f3ff65": ["Enviando de novo. A nova: ", ["status"]],
+  "ee92a15a9eb8e00a": "Ela já foi enviada de novo",
+  "77c475fb204869a9": ["Enviada novamente. A nova: ", ["status"]],
+  "c2c704446b391548": [
+    "Ela também chegou ao agente às ",
+    ["time"],
+    ", depois de ser enviada novamente, então o agente pode agir duas vezes"
+  ],
   "a6912826bd6f0726": "Não enviado: você não pode direcionar esta solicitação",
   "2f6d2f01e5c2491d": "Não enviado: esta página está à frente do servidor. Recarregue e tente novamente",
   "89ada909f2e91d9f": "Não enviado: esta correção entra em conflito com uma anterior",
+  "f8a2265cb897a6e3": "Não enviado: a correção anterior não está mais bloqueada",
+  "337ab65df063c892": "Não enviado: a correção anterior ainda pode ser executada, então não pode ser enviada novamente",
+  "feaf2aaecfd47fe5": "Não enviado: a correção anterior já foi enviada novamente",
   "1e462f921114c70a": "Bloqueado, não enviado: este agente ainda não aceita correções durante uma execução",
   "c2252d7e3414dcb2": "Bloqueado, não enviado: o agente não tinha um turno aberto para recebê-la",
   "6768847eacebd5e9": "Bloqueado, não enviado: ainda não é possível levá-la para o próximo turno do agente",
@@ -22739,6 +22750,7 @@
   "b1df288442116b29": "Nenhuma etapa pode receber correções agora.",
   "2efea45e110e46f8": "O turno terminou antes de o agente lê-la, então ela seguiu em um novo turno.",
   "c75d35c56a9de824": "A etapa foi reiniciada, então isto foi para a nova tentativa.",
+  "088f5255397c681f": "Enviada novamente no lugar de uma correção anterior",
   "1bf8e55fe4a042ee": "Fora do direcionamento da factory",
   "cfd6d3ac399b34a0": [
     [

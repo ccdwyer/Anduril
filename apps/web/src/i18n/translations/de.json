@@ -22761,9 +22761,20 @@
   "25b9420509b903c8": "Umgesetzt und geprüft",
   "504539d108329a1f": "Umgesetzt, aber die Prüfung ist fehlgeschlagen",
   "0626108ab74fb9ea": "Zurückgezogen",
+  "f6bd45b274f3ff65": ["Wird erneut gesendet. Die neue: ", ["status"]],
+  "ee92a15a9eb8e00a": "Sie wurde bereits erneut gesendet",
+  "77c475fb204869a9": ["Erneut gesendet. Die neue: ", ["status"]],
+  "c2c704446b391548": [
+    "Sie hat den Agenten auch um ",
+    ["time"],
+    " erreicht, nachdem sie erneut gesendet wurde, daher könnte der Agent zweimal danach handeln"
+  ],
   "a6912826bd6f0726": "Nicht gesendet: Du kannst diese Anfrage nicht umlenken",
   "2f6d2f01e5c2491d": "Nicht gesendet: Diese Seite ist dem Server voraus. Lade neu und versuche es erneut",
   "89ada909f2e91d9f": "Nicht gesendet: Diese Korrektur steht im Konflikt mit einer früheren",
+  "f8a2265cb897a6e3": "Nicht gesendet: Die frühere Korrektur ist nicht mehr blockiert",
+  "337ab65df063c892": "Nicht gesendet: Die frühere Korrektur könnte noch ausgeführt werden, daher kann sie nicht erneut gesendet werden",
+  "feaf2aaecfd47fe5": "Nicht gesendet: Die frühere Korrektur wurde bereits erneut gesendet",
   "1e462f921114c70a": "Blockiert, nicht gesendet: Dieser Agent kann während eines Laufs noch keine Korrektur annehmen",
   "c2252d7e3414dcb2": "Blockiert, nicht gesendet: Der Agent hatte keine offene Runde, um sie anzunehmen",
   "6768847eacebd5e9": "Blockiert, nicht gesendet: Sie kann noch nicht in die nächste Runde des Agenten übernommen werden",
@@ -22788,6 +22799,7 @@
   "b1df288442116b29": "Gerade kann kein Schritt eine Korrektur erhalten.",
   "2efea45e110e46f8": "Die Runde endete, bevor der Agent sie gelesen hat, daher ging es in einer neuen Runde weiter.",
   "c75d35c56a9de824": "Der Schritt wurde neu gestartet, daher ging dies an seinen neuen Versuch.",
+  "088f5255397c681f": "Erneut gesendet für eine frühere Korrektur",
   "1bf8e55fe4a042ee": "Außerhalb der Factory-Umlenkung",
   "cfd6d3ac399b34a0": [
     [

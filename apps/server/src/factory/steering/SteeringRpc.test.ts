@@ -650,3 +650,37 @@ it.effect("a command id outside the pattern is refused before steering sees it",
     assert.lengthOf(dispatched, 1);
   }).pipe(Effect.scoped, Effect.provide(layerWith(twoPrincipals, upstream)));
 });
+
+it.effect("links a Send again to the Blocked command it replaces, once", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    yield* rpc.send(sendTo("command:old"), alice);
+    yield* sql`
+      UPDATE factory_steering_commands
+      SET delivery_state = 'blocked', blocked_reason = 'session_ended_unrun'
+      WHERE command_id = 'command:old'
+    `;
+    const again = { ...sendTo("command:again"), resendOf: CommandId.make("command:old") };
+    yield* rpc.send(again, alice);
+    const refused = yield* Effect.flip(
+      rpc.send({ ...sendTo("command:third"), resendOf: CommandId.make("command:old") }, alice),
+    );
+    assert.deepEqual([refused.reason, refused.resentAs], ["resend_exists", "command:again"]);
+    yield* sql`
+      UPDATE factory_steering_commands SET duplicate_at = '2026-12-06T20:00:00.000Z'
+      WHERE command_id = 'command:old'
+    `;
+    const receipts = (yield* rpc.getComposerState({ requestId }, alice)).receipts;
+    const byId = new Map(receipts.map((receipt) => [receipt.commandId, receipt]));
+    assert.equal(byId.get(CommandId.make("command:again"))?.resendOf, "command:old");
+    assert.isNull(byId.get(CommandId.make("command:old"))?.resendOf);
+    assert.equal(
+      byId.get(CommandId.make("command:old"))?.status.duplicateAtMs,
+      Date.parse("2026-12-06T20:00:00.000Z"),
+    );
+    assert.isNull(byId.get(CommandId.make("command:again"))?.status.duplicateAtMs);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});

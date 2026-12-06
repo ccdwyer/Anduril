@@ -98,6 +98,31 @@ export const buildSteeringSend = <T extends SteeringComposerTarget>(input: {
 };
 
 /**
+ * Send again or Queue for a Blocked command: a new command with the same content, aimed at the
+ * step's current attempt when it has one. `resendOf` links the Blocked command (Q8), so the server
+ * allows it to be sent again once only.
+ */
+export const buildSteeringResend = (input: {
+  readonly blocked: SteeringSend;
+  readonly commandId: CommandId;
+  readonly author: SteeringAuthorId;
+  readonly kind: "steer" | "queue";
+  readonly expectedIntentRevision: FactoryIntentRevision;
+  readonly currentAttemptId: FactoryAttemptId | null;
+}): SteeringSend => ({
+  ...input.blocked,
+  commandId: input.commandId,
+  target:
+    input.currentAttemptId === null
+      ? input.blocked.target
+      : { stepId: input.blocked.target.stepId, seenAttemptId: input.currentAttemptId },
+  author: input.author,
+  kind: input.kind,
+  expectedIntentRevision: input.expectedIntentRevision,
+  resendOf: input.blocked.commandId,
+});
+
+/**
  * Context chips in the stock draft stay there and are never sent: the factory composer edits only
  * the text around them. Each chip leaves with the one space before it, so text typed here survives
  * a round trip through `joinCorrectionText` unchanged (trailing spaces included).

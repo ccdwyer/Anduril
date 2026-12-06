@@ -482,6 +482,18 @@ const migration0018 = Effect.gen(function* () {
   `;
 });
 
+// Send again (Fable Q8, 18:08 UTC): the link to the Blocked command a Send replaces, at most one
+// per old command, and when the old one still reached the agent afterwards.
+const migration0019 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN resend_of TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN duplicate_at TEXT`;
+  yield* sql`
+    CREATE UNIQUE INDEX factory_steering_commands_resend_of
+    ON factory_steering_commands (resend_of) WHERE resend_of IS NOT NULL
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -501,9 +513,10 @@ const loader = Migrator.fromRecord({
   "16_SteeringUnheldSends": migration0016,
   "17_SteeringUnheldGapPeriods": migration0017,
   "18_SteeringClaudeTies": migration0018,
+  "19_SteeringResendOf": migration0019,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 18;
+const LATEST_STEERING_MIGRATION_ID = 19;
 
 const run = Migrator.make({});
 

@@ -37,7 +37,8 @@ export const composerSnapshot = (state: SteeringComposerState): FactoryComposerS
     controlMode: state.controlMode,
     targets,
     rootNotRunning,
-    records: state.receipts.map(({ status, send, confirmation, ...receipt }) => ({
+    // The Send carries `resendOf` too; the record keeps the receipt's own fields only.
+    records: state.receipts.map(({ status, send, confirmation, resendOf: _, ...receipt }) => ({
       receipt,
       status,
       send,
@@ -60,6 +61,7 @@ const NO_STATUS: SteeringCommandStatus = {
   notApplied: null,
   verified: null,
   escalation: null,
+  duplicateAtMs: null,
 };
 
 const typedFailure = (result: AtomCommandResult<unknown, unknown>) =>
@@ -88,11 +90,17 @@ export const sendOutcome = (
   switch (tagOf(error)) {
     case "FactorySteeringSendRefused": {
       const { reason } = error as { readonly reason: string };
-      return reason === "command_id_reused" ||
-        reason === "future_revision" ||
-        reason === "not_permitted"
-        ? { type: "rejected", reason }
-        : { type: "unknown" };
+      switch (reason) {
+        case "command_id_reused":
+        case "future_revision":
+        case "not_permitted":
+        case "resend_not_blocked":
+        case "resend_not_allowed":
+        case "resend_exists":
+          return { type: "rejected", reason };
+        default:
+          return { type: "unknown" };
+      }
     }
     case "EnvironmentAuthorizationError":
       return { type: "rejected", reason: "not_permitted" };

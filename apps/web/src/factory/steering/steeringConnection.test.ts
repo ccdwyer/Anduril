@@ -120,7 +120,9 @@ describe("composer state from the server", () => {
           unavailable: null,
         },
       ],
-      receipts: [{ ...receipt, status: sendOutcomeStatus(), send: send(), confirmation }],
+      receipts: [
+        { ...receipt, status: sendOutcomeStatus(), send: send(), resendOf: null, confirmation },
+      ],
       unheldSends: [unheld],
       unrecordedAgentMessages: [],
       detectionGaps: [gap],
@@ -156,7 +158,14 @@ describe("Send outcomes (B1-9)", () => {
   });
 
   it("treats only the server's own refusals as final", () => {
-    for (const reason of ["command_id_reused", "future_revision", "not_permitted"] as const) {
+    for (const reason of [
+      "command_id_reused",
+      "future_revision",
+      "not_permitted",
+      "resend_not_blocked",
+      "resend_not_allowed",
+      "resend_exists",
+    ] as const) {
       expect(sendOutcome(failure(new FactorySteeringSendRefused({ commandId, reason })))).toEqual({
         type: "rejected",
         reason,

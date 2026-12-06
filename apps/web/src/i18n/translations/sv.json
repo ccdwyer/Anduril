@@ -22545,9 +22545,20 @@
   "25b9420509b903c8": "Tillämpat och verifierat",
   "504539d108329a1f": "Tillämpat, men kontrollen misslyckades",
   "0626108ab74fb9ea": "Tillbakadraget",
+  "f6bd45b274f3ff65": ["Skickas igen. Den nya: ", ["status"]],
+  "ee92a15a9eb8e00a": "Den har redan skickats igen",
+  "77c475fb204869a9": ["Skickad igen. Den nya: ", ["status"]],
+  "c2c704446b391548": [
+    "Den nådde också agenten ",
+    ["time"],
+    ", efter att den skickats igen, så agenten kan agera på den två gånger"
+  ],
   "a6912826bd6f0726": "Inte skickat: du kan inte styra om den här begäran",
   "2f6d2f01e5c2491d": "Inte skickat: sidan ligger före servern. Läs in igen och försök på nytt",
   "89ada909f2e91d9f": "Inte skickat: korrigeringen krockar med en tidigare",
+  "f8a2265cb897a6e3": "Inte skickat: den tidigare korrigeringen är inte längre blockerad",
+  "337ab65df063c892": "Inte skickat: den tidigare korrigeringen kan fortfarande köras, så den kan inte skickas igen",
+  "feaf2aaecfd47fe5": "Inte skickat: den tidigare korrigeringen har redan skickats igen",
   "1e462f921114c70a": "Blockerat, inte skickat: agenten kan inte ta emot korrigeringar under en körning än",
   "c2252d7e3414dcb2": "Blockerat, inte skickat: agenten hade ingen öppen omgång som kunde ta emot den",
   "6768847eacebd5e9": "Blockerat, inte skickat: den kan inte föras över till agentens nästa omgång än",
@@ -22568,6 +22579,7 @@
   "b1df288442116b29": "Inget steg kan ta emot en korrigering just nu.",
   "2efea45e110e46f8": "Omgången tog slut innan agenten läste den, så den fortsatte i en ny omgång.",
   "c75d35c56a9de824": "Steget startades om, så detta gick till dess nya försök.",
+  "088f5255397c681f": "Skickad igen i stället för en tidigare korrigering",
   "1bf8e55fe4a042ee": "Utanför factory-omstyrningen",
   "cfd6d3ac399b34a0": [
     [

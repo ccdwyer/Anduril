@@ -163,6 +163,25 @@ const commandState = Effect.gen(function* () {
   return row;
 });
 
+const duplicateAt = (id: CommandId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const [row] = yield* sql<{ readonly duplicate_at: string | null }>`
+      SELECT duplicate_at FROM factory_steering_commands WHERE command_id = ${id}
+    `.pipe(Effect.orDie);
+    return row?.duplicate_at ?? null;
+  });
+
+const resendRefusal = (send: SteeringSend) =>
+  receive(send).pipe(
+    Effect.flip,
+    Effect.map((error) =>
+      error._tag === "SteeringResendRefused"
+        ? { reason: error.reason, resentAs: error.resentAs }
+        : error._tag,
+    ),
+  );
+
 it.effect("delivers into the open turn and records the acknowledgment level", () => {
   const adapter = fakeAdapter();
   return Effect.gen(function* () {
@@ -737,6 +756,8 @@ it.effect("blocks a Claude hand-off seen after its turn, moving its reason only 
       delivered_at: null,
       blocked_reason: "ran_after_turn",
     });
+    // Never sent again, so running late is no duplicate.
+    assert.isNull(yield* duplicateAt(commandId));
     assert.deepStrictEqual(
       (yield* deliveryEvents).map((event) => event.type),
       ["steer.routed", "steer.blocked", "steer.blocked", "steer.blocked"],
@@ -1286,4 +1307,125 @@ it.effect("blocks a Send whose retries run out even when freeze starts during th
     assert.strictEqual(adapter.delivered.length, 0);
     assert.strictEqual((yield* commandState)?.delivery_state, "blocked");
   }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("sends a Claude steer again once, only after its session ended with it unrun", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const again = CommandId.make("command:again");
+  const resend = makeSend({ commandId: again, resendOf: commandId });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const late = (reason: SteeringRouting.SteeringLateReason) =>
+      routing.observeLate({ commandId, deliveryId: firstDelivery, reason });
+    yield* receive();
+    yield* routing.route(commandId);
+    // Still in flight: not Blocked.
+    assert.deepStrictEqual(yield* resendRefusal(resend), {
+      reason: "resend_not_blocked",
+      resentAs: undefined,
+    });
+    // Queued behind its turn, it may still run: Stop and escalate only (Fable, 18:08 UTC).
+    yield* late("queued_after_turn");
+    assert.deepStrictEqual(yield* resendRefusal(resend), {
+      reason: "resend_not_allowed",
+      resentAs: undefined,
+    });
+    assert.deepStrictEqual(
+      yield* sql`SELECT command_id FROM factory_steering_commands WHERE command_id = ${again}`,
+      [],
+    );
+
+    yield* late("session_ended_unrun");
+    // Only its author, and only from the same request.
+    assert.deepStrictEqual(
+      yield* resendRefusal({ ...resend, author: SteeringAuthorId.make("pm:bob") }),
+      { reason: "not_permitted", resentAs: undefined },
+    );
+    assert.deepStrictEqual(
+      yield* resendRefusal({ ...resend, requestId: FactoryRequestId.make("request:2") }),
+      { reason: "resend_not_blocked", resentAs: undefined },
+    );
+    const sent = yield* receive(resend);
+    assert.isFalse(sent.duplicate);
+    // A retry of the same Send again changes nothing; a second one names the first.
+    assert.isTrue((yield* receive(resend)).duplicate);
+    assert.deepStrictEqual(
+      yield* resendRefusal(
+        makeSend({ commandId: CommandId.make("command:third"), resendOf: commandId }),
+      ),
+      { reason: "resend_exists", resentAs: again },
+    );
+    assert.deepStrictEqual(
+      yield* sql`SELECT resend_of FROM factory_steering_commands WHERE command_id = ${again}`,
+      [{ resend_of: commandId }],
+    );
+
+    // A resumed session runs the old one after all: a duplicate application.
+    assert.isNull(yield* duplicateAt(commandId));
+    assert.isTrue((yield* late("ran_after_turn")).recorded);
+    assert.isNotNull(yield* duplicateAt(commandId));
+    assert.isNull(yield* duplicateAt(again));
+    // Once the old one has moved on, a second Send again still names the first (Sol S2).
+    assert.deepStrictEqual(
+      yield* resendRefusal(
+        makeSend({ commandId: CommandId.make("command:fourth"), resendOf: commandId }),
+      ),
+      { reason: "resend_exists", resentAs: again },
+    );
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("marks a duplicate when a command sent again is still acknowledged late", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const again = CommandId.make("command:again");
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      sql`
+        UPDATE factory_steering_commands
+        SET delivery_state = 'blocked', blocked_reason = 'tool_wait_deadline'
+        WHERE command_id = ${commandId}
+      `.pipe(Effect.orDie),
+    );
+    yield* receive(makeSend({ commandId: again, resendOf: commandId }));
+    // Q3: a late acknowledgment still records delivery, now of a command sent again.
+    assert.deepStrictEqual(
+      yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" }),
+      { recorded: true },
+    );
+    assert.isNotNull(yield* duplicateAt(commandId));
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("marks a duplicate when the old steer runs after a verdict moved it on", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const again = CommandId.make("command:again");
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.observeLate({
+      commandId,
+      deliveryId: firstDelivery,
+      reason: "session_ended_unrun",
+    });
+    yield* receive(makeSend({ commandId: again, resendOf: commandId }));
+    // A stale material verdict sends the old command back to its author (Sol S1).
+    yield* sql`
+      UPDATE factory_steering_commands SET delivery_state = 'needs_confirmation'
+      WHERE command_id = ${commandId}
+    `.pipe(Effect.orDie);
+    const ran = yield* routing.observeLate({
+      commandId,
+      deliveryId: firstDelivery,
+      reason: "ran_after_turn",
+    });
+    assert.isFalse(ran.recorded);
+    assert.strictEqual((yield* commandState)?.delivery_state, "needs_confirmation");
+    assert.isNotNull(yield* duplicateAt(commandId));
+  }).pipe(Effect.provide(testLayer(adapter)));
 });

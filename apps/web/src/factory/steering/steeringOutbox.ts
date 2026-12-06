@@ -108,7 +108,8 @@ const sameSend = (left: SteeringSend, right: SteeringSend): boolean =>
   left.target.seenAttemptId === right.target.seenAttemptId &&
   left.expectedIntentRevision === right.expectedIntentRevision &&
   left.kind === right.kind &&
-  left.content === right.content;
+  left.content === right.content &&
+  left.resendOf === right.resendOf;
 
 /**
  * The server's current records for this author's commands. A record proves the receipt, so it
@@ -152,4 +153,21 @@ export const mergeSteeringRecords = (
       record: { receipt: record.receipt, status: record.status, confirmation: record.confirmation },
     }));
   return [...merged, ...added];
+};
+
+/**
+ * Q8: the command sent again for this one. A refused attempt is no replacement, unless the server
+ * says one already exists; one still sending holds the place so it is not sent twice.
+ */
+export const findSteeringResend = (
+  outbox: SteeringOutbox,
+  commandId: CommandId,
+): SteeringOutboxEntry | null => {
+  const resends = outbox.filter((entry) => entry.send.resendOf === commandId);
+  return (
+    resends.find((entry) => entry.record !== null) ??
+    resends.find((entry) => entry.transport === "unsent" || entry.transport === "sending") ??
+    resends.find((entry) => entry.rejection === "resend_exists") ??
+    null
+  );
 };

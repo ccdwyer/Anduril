@@ -100,10 +100,35 @@ One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
   - `ran_after_turn`: "Blocked: it reached the agent after its turn ended, and the agent started acting on it as new work.
     Stop the agent if that work should not go on".
   - `session_ended_unrun`: "Blocked: the agent's session ended with this still queued, and it has not run".
-- All three offer Stop only. Send again and Queue are not offered, because either could apply the correction twice. An
-  ambiguous hold keeps Clarify and Withdraw in front, and that Withdraw acts on the hold.
-- Fable allows one Send again after `session_ended_unrun`, as a new command linked to the old one. It waits for the
-  server's `resendOf` link, and the row's copy does not offer it until then.
+- `queued_after_turn` and `ran_after_turn` offer Stop only. Send again and Queue are not offered, because either
+  could apply the correction twice. An ambiguous hold keeps Clarify and Withdraw in front, and that Withdraw acts on
+  the hold.
+- `session_ended_unrun` offers Stop and Send again, not Queue (Fable 18:08 UTC: one re-send, linked to the old
+  command). The copy does not add "You can send it again": the button says so, and the sentence would be wrong once
+  the row has been sent again.
+
+### Slice 2b: Send again linked to the Blocked command
+
+- Steering's slice 2b (`df77211b46`) links a re-send to the Blocked command it replaces through `resendOf`, and the
+  server allows one re-send per command. The composer sets `resendOf` on every Send again and on every Queue from a
+  Blocked row (`buildSteeringResend` in `steeringComposer.logic.ts`).
+- The new row reads "Sent again for an earlier correction" once it has a receipt. The old row reads "Sent again.
+  The new one: {status}" once the new row has a receipt, "Sending it again. The new one: {status}" before that, and
+  "It was already sent again" when the server refused with `resend_exists`. It offers neither Send again nor Queue. The new row is found across the whole outbox,
+  so it still counts after it closes. A re-send the server refused does not count, except `resend_exists`; one still
+  sending does (`findSteeringResend` in `steeringOutbox.ts`).
+- Only the correction's author is offered Send again or Queue on it, as the server requires.
+- When the old command still reached the agent after it was sent again, the server sets `duplicateAtMs` once. The
+  old row then adds "It also reached the agent at {time}, after it was sent again, so the agent may act on it twice",
+  whatever its state, and stays listed even after its check passes.
+- The three refusals of a re-send are final and shown, never retried: "Not sent: the earlier correction is no longer
+  blocked" (`resend_not_blocked`), "Not sent: the earlier correction may still run, so it can't be sent again"
+  (`resend_not_allowed`), and "Not sent: the earlier correction was already sent again" (`resend_exists`).
+- Review: Sol (gpt-6.2-sol, medium), 3 rounds. Fixed: B1 (a refused re-send counted as the replacement), B2 (the
+  duplicate warning left the list once the check passed), B3 (Send again and Queue offered on another author's
+  correction). C1 (rows called a re-send sent before its receipt) was fixed with Sol's suggested change after the
+  3-round budget was spent, and committed under Fable's 20:41 UTC ruling without a confirm round. Declined nit, to
+  follow up: B4, the `target_kept_changing` copy still says to send it again once it has been.
 
 ## Command ids: client side of Fable's 19:48 and 19:55 UTC rules
 
@@ -124,7 +149,8 @@ non-empty id. The composer's side:
   (`mergeSteeringRecords` in `steeringOutbox.ts`). The author is not compared, because the server records the
   session's actor as the author. Two unit tests cover the conflict and the server-set author.
 - Sends reloaded from this browser's storage are not checked against the pattern when they load. Once the schema
-  check lands, a corrupted stored id would fail on the client before it is sent, and the composer would retry it
+  check lands, a corrupted stored id would fail when the call is encoded on the client, or else at the server's
+  decode, and the composer would retry it
   without showing an error. Only tampered or corrupted storage can produce one. It is left as a recorded limit:
   checking it on load would copy the pattern into the client before Steering's contract has it.
 
@@ -135,7 +161,6 @@ Open, not scoring prerequisites unless a later ruling says so:
 - Escalate on a Blocked delivery (`factory.steering.escalate`, B1-13) is a scoring prerequisite (Fable, 06:16 UTC,
   restated 18:08 UTC). Steering builds the command; the composer adds the button and the escalated line with it.
   Until then a Blocked row offers Stop.
-- Send again after `session_ended_unrun` (Q8), which waits for Steering's `resendOf`.
 - Sends kept for retry live in one browser's storage. Another browser or device does not retry them.
 - S17 (declined nit): a queued-run edit draft would share the viewed thread's recipient entry. The steering composer
   has no queued-run edit path today.

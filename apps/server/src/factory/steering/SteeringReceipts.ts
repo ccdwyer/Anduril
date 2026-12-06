@@ -39,6 +39,29 @@ export class SteeringFutureRevision extends Schema.TaggedError<SteeringFutureRev
   }
 }
 
+/** Send again (Fable Q8, 18:08 UTC) is refused; no receipt is written. */
+export class SteeringResendRefused extends Schema.TaggedError<SteeringResendRefused>()(
+  "SteeringResendRefused",
+  {
+    commandId: CommandId,
+    reason: Schema.Literals([
+      "not_permitted",
+      "resend_not_blocked",
+      "resend_not_allowed",
+      "resend_exists",
+    ]),
+    resentAs: Schema.optional(CommandId),
+  },
+) {
+  override get message(): string {
+    return `Send ${this.commandId} cannot be sent again for another command (${this.reason}).`;
+  }
+}
+
+// Fable 18:08 UTC: a Claude steer queued behind its turn, or seen running after it, offers only
+// Stop and escalate; it may still run, so a second copy is not sent.
+const NO_RESEND_REASONS = new Set(["queued_after_turn", "ran_after_turn"]);
+
 export class SteeringReceiptStoreError extends Schema.TaggedError<SteeringReceiptStoreError>()(
   "SteeringReceiptStoreError",
   {
@@ -71,6 +94,7 @@ export class SteeringReceipts extends Context.Service<
       ReceiveResult,
       | SteeringCommandIdReused
       | SteeringFutureRevision
+      | SteeringResendRefused
       | SteeringReceiptStoreError
       | SteeringCoordinatorPort.SteeringCoordinatorError
     >;
@@ -164,6 +188,47 @@ const make = Effect.gen(function* () {
     });
   });
 
+  // Inside receive's transaction, so the old command's state and the one-resend rule are read
+  // with the insert; the unique index on resend_of backs the rule.
+  const checkResend = Effect.fn("SteeringReceipts.checkResend")(function* (
+    send: SteeringSend,
+    oldCommandId: CommandId,
+  ) {
+    const refuse = (reason: SteeringResendRefused["reason"], resentAs?: CommandId) =>
+      new SteeringResendRefused({
+        commandId: send.commandId,
+        reason,
+        ...(resentAs === undefined ? {} : { resentAs }),
+      });
+    const [old] = yield* sql<{
+      readonly request_id: string;
+      readonly author: string;
+      readonly delivery_state: string;
+      readonly blocked_reason: string | null;
+    }>`
+      SELECT request_id, author, delivery_state, blocked_reason
+      FROM factory_steering_commands
+      WHERE command_id = ${oldCommandId}
+    `;
+    if (old === undefined || old.request_id !== send.requestId) {
+      return yield* refuse("resend_not_blocked");
+    }
+    // Fable Q8: the author may Send again.
+    if (old.author !== send.author) return yield* refuse("not_permitted");
+    // Before the state checks, so a second Send again still names the first after the old one
+    // has moved on (Sol S2).
+    const [resent] = yield* sql<{ readonly command_id: string }>`
+      SELECT command_id FROM factory_steering_commands WHERE resend_of = ${oldCommandId}
+    `;
+    if (resent !== undefined) {
+      return yield* refuse("resend_exists", CommandId.make(resent.command_id));
+    }
+    if (old.delivery_state !== "blocked") return yield* refuse("resend_not_blocked");
+    if (old.blocked_reason !== null && NO_RESEND_REASONS.has(old.blocked_reason)) {
+      return yield* refuse("resend_not_allowed");
+    }
+  });
+
   const receive: SteeringReceipts["Service"]["receive"] = Effect.fn("SteeringReceipts.receive")(
     function* (send) {
       yield* Effect.annotateCurrentSpan({ commandId: send.commandId, kind: send.kind });
@@ -178,6 +243,7 @@ const make = Effect.gen(function* () {
               }
               return { receipt: existing.value.receipt, duplicate: true };
             }
+            if (send.resendOf !== undefined) yield* checkResend(send, send.resendOf);
 
             const currentIntentRevision = yield* coordinator.currentIntentRevision(send.requestId);
             const step = yield* coordinator.stepTarget({
@@ -215,13 +281,15 @@ const make = Effect.gen(function* () {
               INSERT INTO factory_steering_commands (
                 command_id, payload_json, request_id, author, kind, step_id, seen_attempt_id,
                 expected_intent_revision, received_at, delivery_state, target_attempt_id,
-                retargeted_from_attempt_id, current_intent_revision, undeliverable_reason
+                retargeted_from_attempt_id, current_intent_revision, undeliverable_reason,
+                resend_of
               ) VALUES (
                 ${send.commandId}, ${payloadJson}, ${send.requestId}, ${send.author},
                 ${send.kind}, ${send.target.stepId}, ${send.target.seenAttemptId},
                 ${send.expectedIntentRevision}, ${receivedAt}, ${columns.deliveryState},
                 ${columns.targetAttemptId}, ${columns.retargetedFrom},
-                ${columns.currentIntentRevision}, ${columns.undeliverableReason}
+                ${columns.currentIntentRevision}, ${columns.undeliverableReason},
+                ${send.resendOf ?? null}
               )
             `;
             yield* recordTransition(sql, send.commandId, "send", send.author);

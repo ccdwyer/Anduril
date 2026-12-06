@@ -22,6 +22,7 @@ import { type FactoryComposerSnapshot, type FactoryComposerTarget } from "./fact
 import { FactorySteeringComposerView } from "./FactorySteeringComposerView";
 import { isSteeringCommandOpen } from "./steeringCommandView";
 import {
+  buildSteeringResend,
   buildSteeringSend,
   joinCorrectionText,
   resolveSteeringComposer,
@@ -37,6 +38,7 @@ import * as Schema from "effect/Schema";
 import { dispatchSteeringSend } from "./steeringDispatch";
 import {
   enqueueSteeringSend,
+  findSteeringResend,
   mergeSteeringRecords,
   type SteeringSendOutcome,
   unsentSteeringCommands,
@@ -205,19 +207,19 @@ export function FactorySteeringComposer(props: {
   const resendAs = (commandId: CommandId, kind: "steer" | "queue") => {
     const entry = entryFor(commandId);
     if (entry === undefined || props.author === null) return;
+    // Q8: only the author may send it again, and only once.
+    if (entry.send.author !== props.author || findSteeringResend(outbox, commandId) !== null)
+      return;
     const current = targets.find((target) => target.stepId === entry.send.target.stepId);
     enqueue(
-      {
-        ...entry.send,
+      buildSteeringResend({
+        blocked: entry.send,
         commandId: newCommandId(),
-        target:
-          current === undefined
-            ? entry.send.target
-            : { stepId: current.stepId, seenAttemptId: current.attemptId },
         author: props.author,
         kind,
         expectedIntentRevision: snapshot.intentRevision,
-      },
+        currentAttemptId: current?.attemptId ?? null,
+      }),
       entry.targetLabel,
     );
   };
@@ -233,6 +235,8 @@ export function FactorySteeringComposer(props: {
       offline={props.offline}
       canSend={props.author !== null}
       entries={outbox.filter(isSteeringCommandOpen)}
+      author={props.author}
+      resentAsFor={(commandId) => findSteeringResend(outbox, commandId)}
       formatServerTime={props.formatServerTime}
       onTextChange={(text) => setPrompt(props.draftTarget, withContextReferences(text))}
       onPick={(target: FactoryComposerTarget) => {

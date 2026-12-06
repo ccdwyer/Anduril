@@ -24332,9 +24332,20 @@
   "25b9420509b903c8": "Zastosowane i zweryfikowane",
   "504539d108329a1f": "Zastosowane, ale sprawdzenie się nie powiodło",
   "0626108ab74fb9ea": "Wycofane",
+  "f6bd45b274f3ff65": ["Wysyłanie ponownie. Nowa: ", ["status"]],
+  "ee92a15a9eb8e00a": "Została już wysłana ponownie",
+  "77c475fb204869a9": ["Wysłano ponownie. Nowa: ", ["status"]],
+  "c2c704446b391548": [
+    "Dotarła też do agenta o ",
+    ["time"],
+    ", po ponownym wysłaniu, więc agent może zareagować na nią dwa razy"
+  ],
   "a6912826bd6f0726": "Nie wysłano: nie możesz sterować tym żądaniem",
   "2f6d2f01e5c2491d": "Nie wysłano: ta strona wyprzedza serwer. Odśwież i spróbuj ponownie",
   "89ada909f2e91d9f": "Nie wysłano: ta korekta koliduje z wcześniejszą",
+  "f8a2265cb897a6e3": "Nie wysłano: wcześniejsza korekta nie jest już zablokowana",
+  "337ab65df063c892": "Nie wysłano: wcześniejsza korekta może jeszcze zostać wykonana, więc nie można jej wysłać ponownie",
+  "feaf2aaecfd47fe5": "Nie wysłano: wcześniejsza korekta została już wysłana ponownie",
   "1e462f921114c70a": "Zablokowano, nie wysłano: ten agent nie może jeszcze przyjąć korekty w trakcie uruchomienia",
   "c2252d7e3414dcb2": "Zablokowano, nie wysłano: agent nie miał otwartej tury, by ją przyjąć",
   "6768847eacebd5e9": "Zablokowano, nie wysłano: nie można jej jeszcze przenieść do następnej tury agenta",
@@ -24358,6 +24369,7 @@
   "b1df288442116b29": "Żaden krok nie może teraz otrzymać korekty.",
   "2efea45e110e46f8": "Tura zakończyła się, zanim agent ją przeczytał, więc kontynuowano w nowej turze.",
   "c75d35c56a9de824": "Krok został uruchomiony ponownie, więc trafiło to do jego nowej próby.",
+  "088f5255397c681f": "Wysłano ponownie zamiast wcześniejszej korekty",
   "1bf8e55fe4a042ee": "Poza sterowaniem factory",
   "cfd6d3ac399b34a0": [
     [

@@ -22388,9 +22388,20 @@
   "25b9420509b903c8": "Applied and verified",
   "504539d108329a1f": "Applied, but its check failed",
   "0626108ab74fb9ea": "Withdrawn",
+  "f6bd45b274f3ff65": ["Sending it again. The new one: ", ["status"]],
+  "ee92a15a9eb8e00a": "It was already sent again",
+  "77c475fb204869a9": ["Sent again. The new one: ", ["status"]],
+  "c2c704446b391548": [
+    "It also reached the agent at ",
+    ["time"],
+    ", after it was sent again, so the agent may act on it twice"
+  ],
   "a6912826bd6f0726": "Not sent: you can't steer this request",
   "2f6d2f01e5c2491d": "Not sent: this page is ahead of the server. Reload and try again",
   "89ada909f2e91d9f": "Not sent: this correction conflicts with an earlier one",
+  "f8a2265cb897a6e3": "Not sent: the earlier correction is no longer blocked",
+  "337ab65df063c892": "Not sent: the earlier correction may still run, so it can't be sent again",
+  "feaf2aaecfd47fe5": "Not sent: the earlier correction was already sent again",
   "1e462f921114c70a": "Blocked, not sent: this agent can't take a correction during a run yet",
   "c2252d7e3414dcb2": "Blocked, not sent: the agent had no turn open to take it",
   "6768847eacebd5e9": "Blocked, not sent: it can't be carried into the agent's next turn yet",
@@ -22411,6 +22422,7 @@
   "b1df288442116b29": "No step can receive a correction right now.",
   "2efea45e110e46f8": "The turn ended before the agent read it, so it continued in a new turn.",
   "c75d35c56a9de824": "The step restarted, so this went to its new attempt.",
+  "088f5255397c681f": "Sent again for an earlier correction",
   "1bf8e55fe4a042ee": "Outside steering",
   "cfd6d3ac399b34a0": [
     [
