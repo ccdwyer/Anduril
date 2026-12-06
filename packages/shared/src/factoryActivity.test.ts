@@ -532,6 +532,58 @@ describe("factoryActivity waits (B1-4)", () => {
       assert.strictEqual(stateAt(continued, T0 + DEADLINE), "appears_stuck");
     });
 
+    it("counts per command key, not per coarse label (Fable 15:55)", () => {
+      // `npm run build:link` and `npm run verify` share the label "npm run".
+      const keyed = (at: number, key: string, outcome: "succeeded" | "failed") =>
+        ev({
+          ...closed(at, "npm run", outcome),
+          payload: {
+            ...closed(at, "npm run", outcome).payload,
+            commandKey: key,
+          },
+        });
+      const loop = [handshake(T0), turnStarted(T0)];
+      for (let index = 0; index < 3; index += 1) {
+        loop.push(keyed(T0 + 60_000 * (2 * index + 1), "build", "succeeded"));
+        loop.push(keyed(T0 + 60_000 * (2 * index + 2), "verify", "failed"));
+      }
+      const at = view([...loop, ev({ ...checkIn(T0 + DEADLINE), attemptId: null })], T0 + DEADLINE);
+      assert.strictEqual(at.state, "appears_stuck");
+      assert.strictEqual(at.detail, "npm run");
+      // A success of the same command still resets it.
+      loop.push(keyed(T0 + DEADLINE + 1_000, "verify", "succeeded"));
+      assert.notStrictEqual(stateAt(loop, T0 + DEADLINE + 2_000), "appears_stuck");
+    });
+
+    it("flags a breached wait only for the command whose key failed (Fable 15:55)", () => {
+      const withKey = (key: string) => {
+        const events = [handshake(T0), turnStarted(T0)];
+        for (let index = 0; index < 3; index += 1) {
+          const failure = closed(T0 + index * 1_000, "npm run", "failed");
+          events.push(ev({ ...failure, payload: { ...failure.payload, commandKey: "verify" } }));
+        }
+        events.push(
+          ev({
+            kind: "wait_opened",
+            receivedAt: T0 + 5_000,
+            label: "npm run",
+            payload: {
+              type: "wait_opened",
+              waitId: "w-keyed",
+              waitClass: "test_run",
+              unblocker: "tests",
+              commandKey: key,
+              ...FACTORY_WAIT_THRESHOLDS.test_run,
+            },
+          }),
+        );
+        return events;
+      };
+      // Well before the step deadline: only the breached wait's own command counts.
+      assert.strictEqual(stateAt(withKey("verify"), T0 + 70_000), "appears_stuck");
+      assert.notStrictEqual(stateAt(withKey("build"), T0 + 70_000), "appears_stuck");
+    });
+
     it("never flags a healthy quiet build", () => {
       const events = [
         handshake(T0),

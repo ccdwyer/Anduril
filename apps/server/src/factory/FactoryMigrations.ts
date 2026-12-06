@@ -127,14 +127,26 @@ const Migration0005 = Effect.gen(function* () {
   `;
 });
 
+const Migration0006 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable 15:55: each request's random secret for command keys. It never leaves this table.
+  yield* sql`
+    CREATE TABLE factory_request_secrets (
+      request_id TEXT PRIMARY KEY NOT NULL,
+      secret TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+});
+
 const migrations = {
   "1_FactoryCoordinator": Migration0001,
   "2_FactoryIngestor": Migration0002,
   "3_FactoryMonitor": Migration0003,
   "4_FactoryAttemptRevision": Migration0004,
   "5_FactoryStockThreads": Migration0005,
+  "6_FactoryRequestSecrets": Migration0006,
 };
-const LATEST_FACTORY_MIGRATION_ID = 5;
+const LATEST_FACTORY_MIGRATION_ID = 6;
 
 const run = Migrator.make({});
 
