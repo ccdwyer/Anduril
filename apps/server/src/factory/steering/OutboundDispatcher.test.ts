@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as OutboundDispatcher from "./OutboundDispatcher.ts";
 import * as OutboundEffectSender from "./OutboundEffectSender.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
@@ -110,6 +111,7 @@ const testLayer = (sender: FakeSender, state = coordinatorState()) =>
         }),
       ),
     ),
+    Layer.provideMerge(FactoryDrainControl.layer),
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
     Layer.provideMerge(FakeSteeringCoordinator.layer(state)),
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
@@ -647,3 +649,150 @@ it.effect("marks a send that a crash interrupted as ambiguous at startup", () =>
     });
   }).pipe(Effect.provide(testLayer(sender)));
 });
+
+const setControl = (mode: "open" | "freeze") =>
+  Effect.flatMap(FactoryDrainControl.FactoryDrainControl, (control) =>
+    control.set({ mode, setBy: pm, role: "owner", reason: "drill" }),
+  );
+
+const keptKeys = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly effect_key: string }>`
+    SELECT effect_key FROM factory_steering_frozen_effects ORDER BY seq
+  `;
+  return rows.map((row) => row.effect_key);
+});
+
+it.effect(
+  "refuses a claim under freeze on the record, keeps it, and claims it after the lift",
+  () => {
+    const sender = fakeSender();
+    const second = SteeringEffectKey.make("push:request:1:step:build:def456");
+    return Effect.gen(function* () {
+      const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+      yield* setControl("freeze");
+      assert.deepStrictEqual(yield* dispatcher.claim(request()), {
+        _tag: "Refused",
+        reason: "frozen",
+      });
+      yield* dispatcher.claim(request({ effectKey: second, payload: '{"head":"def456"}' }));
+      assert.isUndefined(yield* effectState);
+      assert.deepStrictEqual(yield* keptKeys, [effectKey, second]);
+      assert.deepStrictEqual(yield* dispatcher.releaseFrozen(), []);
+      yield* setControl("open");
+      assert.deepStrictEqual(yield* dispatcher.releaseFrozen(), [
+        { effectKey, outcome: { _tag: "Claimed" } },
+        { effectKey: second, outcome: { _tag: "Claimed" } },
+      ]);
+      assert.deepStrictEqual(yield* keptKeys, []);
+      assert.strictEqual((yield* dispatcher.dispatch(effectKey))._tag, "Confirmed");
+      assert.deepStrictEqual(
+        (yield* FakeSteeringCoordinator.events).filter((event) => event.type === "effect.blocked"),
+        [
+          { type: "effect.blocked", effectKey, reason: "frozen" },
+          { type: "effect.blocked", effectKey: second, reason: "frozen" },
+        ],
+      );
+    }).pipe(Effect.provide(testLayer(sender)));
+  },
+);
+
+it.effect("refuses a kept key reused under freeze for a different effect", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* setControl("freeze");
+    yield* dispatcher.claim(request());
+    assert.deepStrictEqual(yield* dispatcher.claim(request({ payload: '{"head":"other"}' })), {
+      _tag: "KeyConflict",
+    });
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect(
+  "checks a kept request again on lift: a hold that arrived under freeze refuses it",
+  () => {
+    const sender = fakeSender();
+    return Effect.gen(function* () {
+      const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+      yield* setControl("freeze");
+      yield* dispatcher.claim(request());
+      yield* holdTheStep;
+      yield* setControl("open");
+      assert.deepStrictEqual(yield* dispatcher.releaseFrozen(), [
+        { effectKey, outcome: { _tag: "Refused", reason: "hold_active" } },
+      ]);
+      assert.deepStrictEqual(yield* keptKeys, []);
+      assert.isUndefined(yield* effectState);
+      assert.strictEqual(sender.sent, 0);
+    }).pipe(Effect.provide(testLayer(sender)));
+  },
+);
+
+it.effect("lets an effect claimed before the freeze complete under it", () => {
+  const sender = fakeSender();
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    yield* setControl("freeze");
+    assert.deepStrictEqual(yield* dispatcher.dispatch(effectKey), {
+      _tag: "Confirmed",
+      remoteRef: "abc123",
+    });
+    assert.strictEqual((yield* effectState)?.state, "confirmed");
+  }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("reconciles under freeze by readback only, and claims again only after the lift", () =>
+  Effect.gen(function* () {
+    const notSent = fakeSender({
+      sends: ["error", { _tag: "Confirmed", remoteRef: "abc123" }],
+      capabilities: { idempotent: true, readback: true },
+      readback: { _tag: "NotSent" },
+    });
+    yield* Effect.gen(function* () {
+      const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+      yield* dispatcher.claim(request());
+      yield* dispatcher.dispatch(effectKey);
+      yield* setControl("freeze");
+      assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), { _tag: "Frozen" });
+      assert.deepStrictEqual(yield* effectState, {
+        state: "ambiguous",
+        claim: 1,
+        outcome: null,
+        settled_by: null,
+      });
+      yield* setControl("open");
+      assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), { _tag: "Reclaimed" });
+    }).pipe(Effect.provide(testLayer(notSent)));
+
+    const idempotentOnly = fakeSender({
+      sends: ["error"],
+      capabilities: { idempotent: true, readback: false },
+    });
+    yield* Effect.gen(function* () {
+      const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+      yield* dispatcher.claim(request());
+      yield* dispatcher.dispatch(effectKey);
+      yield* setControl("freeze");
+      assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), { _tag: "Frozen" });
+      assert.strictEqual((yield* effectState)?.claim, 1);
+    }).pipe(Effect.provide(testLayer(idempotentOnly)));
+
+    const sent = fakeSender({
+      sends: ["error"],
+      capabilities: { idempotent: false, readback: true },
+      readback: { _tag: "Sent", remoteRef: "abc123" },
+    });
+    yield* Effect.gen(function* () {
+      const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+      yield* dispatcher.claim(request());
+      yield* dispatcher.dispatch(effectKey);
+      yield* setControl("freeze");
+      assert.deepStrictEqual(yield* dispatcher.reconcile(effectKey), {
+        _tag: "Reconciled",
+        outcome: "sent",
+      });
+    }).pipe(Effect.provide(testLayer(sent)));
+  }),
+);

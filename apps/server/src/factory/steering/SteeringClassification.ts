@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
@@ -60,6 +61,8 @@ export interface ClassificationOutcome {
   readonly alreadyClassified: boolean;
   /** Material, waiting for an earlier receipt's verdict so revisions follow receipt order. */
   readonly queuedBehindEarlier: boolean;
+  /** B1-18: the verdict would release the holds; they stay held until the freeze lifts. */
+  readonly frozen: boolean;
 }
 
 const outcome = (
@@ -71,13 +74,15 @@ const outcome = (
   staleRevision: false,
   alreadyClassified: false,
   queuedBehindEarlier: false,
+  frozen: false,
   ...fields,
 });
 
 type ClassifyError =
   | SteeringCommandNotFound
   | SteeringClassificationStoreError
-  | SteeringCoordinatorPort.SteeringCoordinatorError;
+  | SteeringCoordinatorPort.SteeringCoordinatorError
+  | FactoryDrainControl.FactoryDrainControlError;
 
 /**
  * B1-10: the publication track. Runs beside delivery, never before it: a hold protects
@@ -91,7 +96,7 @@ export class SteeringClassification extends Context.Service<
     ) => Effect.Effect<ClassificationOutcome, ClassifyError>;
     /** Starts classification in the background and returns at once. */
     readonly start: (commandId: CommandId) => Effect.Effect<void>;
-    /** Classifies every command that still has a pending hold, as after a restart. */
+    /** Classifies every command that still has a pending hold, as after a restart or a lift. */
     readonly classifyPending: Effect.Effect<number, ClassifyError>;
   }
 >()("t3/factory/steering/SteeringClassification") {}
@@ -158,6 +163,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
   const model = yield* SteeringClassifierModel.SteeringClassifierModel;
+  const control = yield* FactoryDrainControl.FactoryDrainControl;
   const appendEvent = yield* makeAppendSteeringEvent;
   const fibers = yield* FiberSet.make<void>();
 
@@ -360,7 +366,8 @@ const make = Effect.gen(function* () {
     };
     const setPending = (state: "held" | "released", classification: string) => sql`
       UPDATE factory_steering_holds
-      SET state = ${state}, classification = ${classification}, classified_at = ${now}
+      SET state = ${state}, classification = ${classification}, classified_at = ${now},
+          frozen_at = NULL
       WHERE command_id = ${commandId} AND state = 'held' AND classification = 'pending'
     `;
     const released = (classification: "immaterial" | "material", revision: number | null) =>
@@ -447,6 +454,40 @@ const make = Effect.gen(function* () {
     } satisfies Applied;
   });
 
+  // Fable Q5 (c): freeze holds publication release. The verdict stays stored, the holds stay
+  // pending, and each says once why; after the lift the drain applies it with fresh checks.
+  const holdFrozen = Effect.fn("SteeringClassification.holdFrozen")(function* (
+    command: CommandRow,
+    classification: "immaterial" | "material",
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const frozen = yield* sql<{ readonly hold_id: string }>`
+      UPDATE factory_steering_holds SET frozen_at = ${now}
+      WHERE command_id = ${command.command_id} AND state = 'held' AND classification = 'pending'
+        AND frozen_at IS NULL
+      RETURNING hold_id
+    `;
+    yield* Effect.forEach(
+      frozen.toSorted((a, b) => a.hold_id.localeCompare(b.hold_id)),
+      (hold) =>
+        appendEvent({
+          requestId: FactoryRequestId.make(command.request_id),
+          stepId: FactoryStepId.make(command.step_id),
+          attemptId:
+            command.target_attempt_id === null
+              ? null
+              : FactoryAttemptId.make(command.target_attempt_id),
+          payload: {
+            type: "hold.frozen",
+            holdId: SteeringHoldId.make(hold.hold_id),
+            commandId: CommandId.make(command.command_id),
+          },
+        }),
+      { discard: true },
+    );
+    return { outcome: outcome(classification, { frozen: true }), reopened: [] } satisfies Applied;
+  });
+
   const selectCommand = (commandId: string) => sql<CommandRow>`
     SELECT receipt_order, command_id, request_id, step_id, target_attempt_id, kind, payload_json,
            expected_intent_revision
@@ -492,6 +533,9 @@ const make = Effect.gen(function* () {
               reopened: [],
             } satisfies Applied;
           }
+        }
+        if (verdict.classification !== "ambiguous" && !(yield* control.admitsNewWork)) {
+          return yield* holdFrozen(command, verdict.classification);
         }
         return yield* applyVerdict(command, verdict);
       }),

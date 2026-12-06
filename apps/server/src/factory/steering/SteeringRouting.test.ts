@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   FactoryAttemptId,
+  type FactoryControlMode,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
@@ -899,9 +900,14 @@ it.effect("keeps a fresh claim out of an earlier continuation's recovery", () =>
   }).pipe(Effect.provide(testLayer(adapter)));
 });
 
-const setControl = (mode: FactoryDrainControl.FactoryControlMode) =>
+const setControl = (mode: FactoryControlMode) =>
   Effect.flatMap(FactoryDrainControl.FactoryDrainControl, (control) =>
-    control.set({ mode, setBy: "owner:test", role: "owner", reason: "drill" }),
+    control.set({
+      mode,
+      setBy: SteeringAuthorId.make("owner:test"),
+      role: "owner",
+      reason: "drill",
+    }),
   );
 
 it.effect("under freeze, steers into the open turn but starts no new turn", () => {

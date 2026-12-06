@@ -287,6 +287,34 @@ const migration0011 = Effect.gen(function* () {
   `;
 });
 
+const migration0012 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-18 (Fable Q5 (c)): the last control mode each request was told, so a lift reaches
+  // requests whose attempt ended under freeze.
+  yield* sql`
+    CREATE TABLE factory_steering_control_seen (
+      request_id TEXT PRIMARY KEY NOT NULL,
+      mode TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  // Set while a releasing verdict waits for the freeze to lift; the hold says why it is held.
+  yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN frozen_at TEXT`;
+  // An effect request refused under freeze, kept to be checked and claimed again on lift.
+  yield* sql`
+    CREATE TABLE factory_steering_frozen_effects (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      effect_key TEXT NOT NULL UNIQUE,
+      effect_type TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      attempt_id TEXT NOT NULL,
+      fence_json TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      refused_at TEXT NOT NULL
+    )
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -299,6 +327,7 @@ const loader = Migrator.fromRecord({
   "9_SteeringApplication": migration0009,
   "10_SteeringContinuation": migration0010,
   "11_SteeringDrainControl": migration0011,
+  "12_SteeringFreezeHolds": migration0012,
 });
 
 const run = Migrator.make({});

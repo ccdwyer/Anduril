@@ -20,6 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
 import * as SteeringResolution from "./SteeringResolution.ts";
@@ -68,6 +69,7 @@ const testLayer = (
         }),
       ),
     ),
+    Layer.provideMerge(FactoryDrainControl.layer),
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
     Layer.provideMerge(
       FakeSteeringCoordinator.layer({
@@ -336,6 +338,7 @@ it.effect("withdrawing an earlier pending Send lets a queued material Send apply
               }),
             ),
           ),
+          Layer.provideMerge(FactoryDrainControl.layer),
           Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
           Layer.provideMerge(
             FakeSteeringCoordinator.layer({

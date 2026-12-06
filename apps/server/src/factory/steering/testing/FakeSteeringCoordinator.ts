@@ -1,6 +1,7 @@
 import {
   FactoryIntentRevision,
   SteeringEventPayload,
+  type FactoryAttemptId,
   type FactoryRequestId,
   type FactoryStepId,
   type SteeringAuthorId,
@@ -28,6 +29,8 @@ export interface FakeCoordinatorState {
   } | null;
   /** Defaults to true. */
   fenceCurrent?: boolean;
+  /** Requests with an active attempt; defaults to none. */
+  active?: ReadonlyArray<{ requestId: FactoryRequestId; attemptId: FactoryAttemptId }>;
   /** Defaults to unknown (null). */
   attempt?: {
     requestId: FactoryRequestId;
@@ -97,6 +100,7 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
             `.pipe(Effect.mapError(fail("advanceIntentRevision")));
             return FactoryIntentRevision.make(current + 1);
           }),
+        activeRequests: () => Effect.sync(() => state.active ?? []),
         appendSteeringEvent: ({ requestId, stepId, sourceSeq, payload }) =>
           sql`
             INSERT INTO fake_events (request_id, source_seq, step_id, payload_json)

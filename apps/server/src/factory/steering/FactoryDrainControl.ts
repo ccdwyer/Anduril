@@ -1,3 +1,9 @@
+import {
+  FactoryControlMode,
+  FactoryRequestId,
+  FactoryAttemptId,
+  type SteeringAuthorId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -5,14 +11,15 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
+import { makeAppendSteeringEvent } from "./steeringEvents.ts";
+
 /**
  * B1-18, the rollback control (plan 5, Rollback). `drain`: no new factory request starts, and
  * active runs go on. `freeze`: drain, and no new work starts inside active runs either. Receipts,
  * holds, classification, acknowledgments of hand-offs already made, effect reconciliation, hold
  * escalation and Stop keep working in every mode.
  */
-export const FactoryControlMode = Schema.Literals(["open", "drain", "freeze"]);
-export type FactoryControlMode = typeof FactoryControlMode.Type;
 
 /** Fable Q5 (b): tightening may come from the owner or the pilot lead; loosening only the owner. */
 export type FactoryControlRole = "owner" | "lead";
@@ -43,11 +50,13 @@ export class FactoryDrainControl extends Context.Service<
     readonly mode: Effect.Effect<FactoryControlMode, FactoryDrainControlError>;
     /**
      * Every change is kept with who made it, when, why and the mode before it. Setting the
-     * current mode is a no-op. The caller has already resolved `role` for `setBy`.
+     * current mode is a no-op. The caller has already resolved `role` for `setBy`. In the same
+     * transaction, `control.changed` goes to every active request and every request told another
+     * mode since the last lift.
      */
     readonly set: (input: {
       readonly mode: FactoryControlMode;
-      readonly setBy: string;
+      readonly setBy: SteeringAuthorId;
       readonly role: FactoryControlRole;
       readonly reason: string;
     }) => Effect.Effect<
@@ -63,6 +72,8 @@ export class FactoryDrainControl extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
+  const appendEvent = yield* makeAppendSteeringEvent;
   const storeError = (cause: unknown) => new FactoryDrainControlError({ cause });
 
   const mode: FactoryDrainControl["Service"]["mode"] = sql<{ readonly mode: FactoryControlMode }>`
@@ -93,11 +104,43 @@ const make = Effect.gen(function* () {
               ${input.mode}, ${previous}, ${input.setBy}, ${input.role}, ${now}, ${input.reason}
             )
           `;
+          const told = new Map<string, FactoryAttemptId | null>();
+          for (const active of yield* coordinator.activeRequests()) {
+            told.set(active.requestId, active.attemptId);
+          }
+          const stale = yield* sql<{ readonly request_id: string }>`
+            SELECT request_id FROM factory_steering_control_seen WHERE mode <> ${input.mode}
+          `;
+          for (const row of stale) if (!told.has(row.request_id)) told.set(row.request_id, null);
+          for (const [requestId, attemptId] of told) {
+            yield* appendEvent({
+              requestId: FactoryRequestId.make(requestId),
+              stepId: null,
+              attemptId,
+              payload: {
+                type: "control.changed",
+                mode: input.mode,
+                previousMode: previous,
+                setBy: input.setBy,
+                reason: input.reason,
+              },
+            });
+            yield* sql`
+              INSERT INTO factory_steering_control_seen (request_id, mode)
+              VALUES (${requestId}, ${input.mode})
+              ON CONFLICT (request_id) DO UPDATE SET mode = excluded.mode
+            `;
+          }
+          // Open is what a request shows when told nothing, so a lift leaves nothing to correct.
+          if (input.mode === "open") yield* sql`DELETE FROM factory_steering_control_seen`;
           return { changed: true };
         }),
       );
     },
-    Effect.catchTags({ SqlError: (cause) => Effect.fail(storeError(cause)) }),
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(storeError(cause)),
+      SteeringCoordinatorError: (cause) => Effect.fail(storeError(cause)),
+    }),
   );
 
   return FactoryDrainControl.of({

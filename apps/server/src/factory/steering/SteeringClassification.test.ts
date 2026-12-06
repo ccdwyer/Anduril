@@ -20,6 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
 import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
@@ -62,6 +63,7 @@ const testLayer = (
         }),
       ),
     ),
+    Layer.provideMerge(FactoryDrainControl.layer),
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
     Layer.provideMerge(
       FakeSteeringCoordinator.layer({ step: { _tag: "Active", currentAttemptId: attempt1 } }),
@@ -576,4 +578,66 @@ it.effect("judges each reopened Send once at the new revision", () =>
       ),
     );
   }),
+);
+
+const setControl = (mode: "open" | "freeze") =>
+  Effect.flatMap(FactoryDrainControl.FactoryDrainControl, (control) =>
+    control.set({
+      mode,
+      setBy: SteeringAuthorId.make("owner:test"),
+      role: "owner",
+      reason: "drill",
+    }),
+  );
+
+it.effect("holds a release under freeze, says why once, and releases after the lift", () => {
+  let calls = 0;
+  return Effect.gen(function* () {
+    const classification = yield* SteeringClassification.SteeringClassification;
+    yield* setControl("freeze");
+    const outcome = yield* receiveAndClassify();
+    assert.strictEqual(outcome.classification, "immaterial");
+    assert.isTrue(outcome.frozen);
+    assert.deepStrictEqual(yield* holds, [["held", "pending"]]);
+    yield* classification.classify(CommandId.make("command:a"));
+    assert.deepStrictEqual(yield* eventTypes, ["steer.received", "hold.frozen"]);
+    yield* setControl("open");
+    assert.strictEqual(yield* classification.classifyPending, 1);
+    assert.deepStrictEqual(yield* holds, [["released", "immaterial"]]);
+    assert.deepStrictEqual(yield* eventTypes, ["steer.received", "hold.frozen", "hold.released"]);
+    assert.strictEqual(calls, 1);
+  }).pipe(
+    Effect.provide(
+      testLayer(() =>
+        Effect.sync(() => {
+          calls += 1;
+          return verdict("immaterial");
+        }),
+      ),
+    ),
+  );
+});
+
+it.effect("does not advance the revision for a material verdict until the freeze lifts", () =>
+  Effect.gen(function* () {
+    const classification = yield* SteeringClassification.SteeringClassification;
+    yield* setControl("freeze");
+    const outcome = yield* receiveAndClassify(makeSend({ kind: "scope_change" }));
+    assert.deepStrictEqual([outcome.classification, outcome.frozen], ["material", true]);
+    assert.deepStrictEqual(yield* revisionRows, []);
+    assert.deepStrictEqual(yield* holds, [["held", "pending"]]);
+    yield* setControl("open");
+    yield* classification.classifyPending;
+    assert.deepStrictEqual(yield* revisionRows, [{ intent_revision: 1, command_id: "command:a" }]);
+    assert.deepStrictEqual(yield* holds, [["released", "material"]]);
+  }).pipe(Effect.provide(returning(verdict("immaterial")))),
+);
+
+it.effect("still holds an ambiguous verdict as ambiguous under freeze", () =>
+  Effect.gen(function* () {
+    yield* setControl("freeze");
+    const outcome = yield* receiveAndClassify();
+    assert.deepStrictEqual([outcome.classification, outcome.frozen], ["ambiguous", false]);
+    assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+  }).pipe(Effect.provide(returning(verdict("ambiguous")))),
 );

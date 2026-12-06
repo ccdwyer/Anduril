@@ -107,6 +107,11 @@ export class SteeringCoordinatorPort extends Context.Service<
      * A `steer` event from emitter `coordinator:steering:<requestId>`, epoch 1. `sourceSeq` is
      * steering's per-request counter, assigned in the same transaction.
      */
+    /** One entry per request with an active attempt; the attempt is the request's lowest id. */
+    readonly activeRequests: () => Effect.Effect<
+      ReadonlyArray<{ readonly requestId: FactoryRequestId; readonly attemptId: FactoryAttemptId }>,
+      SteeringCoordinatorError
+    >;
     readonly appendSteeringEvent: (input: {
       readonly requestId: FactoryRequestId;
       readonly stepId: FactoryStepId | null;

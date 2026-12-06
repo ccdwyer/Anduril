@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { FactoryAttemptId, FactoryRequestId, SteeringAuthorId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,11 +7,16 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
+import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
 
-const testLayer = FactoryDrainControl.layer.pipe(
-  Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
-  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-);
+const makeLayer = (state: FakeSteeringCoordinator.FakeCoordinatorState) =>
+  FactoryDrainControl.layer.pipe(
+    Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+    Layer.provideMerge(FakeSteeringCoordinator.layer(state)),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
+
+const testLayer = makeLayer({ step: { _tag: "Unknown" } });
 
 const admits = Effect.gen(function* () {
   const control = yield* FactoryDrainControl.FactoryDrainControl;
@@ -27,19 +33,24 @@ it.effect("is open until set, then drains and freezes as set", () =>
     assert.deepStrictEqual(yield* admits, { mode: "open", newRequest: true, newWork: true });
     yield* control.set({
       mode: "drain",
-      setBy: "owner:test",
+      setBy: SteeringAuthorId.make("owner:test"),
       role: "owner",
       reason: "rollback drill",
     });
     assert.deepStrictEqual(yield* admits, { mode: "drain", newRequest: false, newWork: true });
     yield* control.set({
       mode: "freeze",
-      setBy: "owner:test",
+      setBy: SteeringAuthorId.make("owner:test"),
       role: "owner",
       reason: "rollback drill",
     });
     assert.deepStrictEqual(yield* admits, { mode: "freeze", newRequest: false, newWork: false });
-    yield* control.set({ mode: "open", setBy: "owner:test", role: "owner", reason: "drill over" });
+    yield* control.set({
+      mode: "open",
+      setBy: SteeringAuthorId.make("owner:test"),
+      role: "owner",
+      reason: "drill over",
+    });
     assert.deepStrictEqual(yield* admits, { mode: "open", newRequest: true, newWork: true });
   }).pipe(Effect.provide(testLayer)),
 );
@@ -51,7 +62,7 @@ it.effect("keeps who changed the control and why, and records no repeat", () =>
     assert.deepStrictEqual(
       yield* control.set({
         mode: "open",
-        setBy: "owner:test",
+        setBy: SteeringAuthorId.make("owner:test"),
         role: "owner",
         reason: "already open",
       }),
@@ -59,8 +70,18 @@ it.effect("keeps who changed the control and why, and records no repeat", () =>
     );
     yield* Effect.all(
       [
-        control.set({ mode: "drain", setBy: "owner:a", role: "owner", reason: "first" }),
-        control.set({ mode: "drain", setBy: "owner:b", role: "owner", reason: "second" }),
+        control.set({
+          mode: "drain",
+          setBy: SteeringAuthorId.make("owner:a"),
+          role: "owner",
+          reason: "first",
+        }),
+        control.set({
+          mode: "drain",
+          setBy: SteeringAuthorId.make("owner:b"),
+          role: "owner",
+          reason: "second",
+        }),
       ],
       { concurrency: "unbounded" },
     );
@@ -77,13 +98,69 @@ it.effect("keeps who changed the control and why, and records no repeat", () =>
 it.effect("lets the lead tighten the control but only the owner loosen it", () =>
   Effect.gen(function* () {
     const control = yield* FactoryDrainControl.FactoryDrainControl;
-    yield* control.set({ mode: "freeze", setBy: "lead:pilot", role: "lead", reason: "bad push" });
+    yield* control.set({
+      mode: "freeze",
+      setBy: SteeringAuthorId.make("lead:pilot"),
+      role: "lead",
+      reason: "bad push",
+    });
     const refused = yield* control
-      .set({ mode: "drain", setBy: "lead:pilot", role: "lead", reason: "looks fine" })
+      .set({
+        mode: "drain",
+        setBy: SteeringAuthorId.make("lead:pilot"),
+        role: "lead",
+        reason: "looks fine",
+      })
       .pipe(Effect.flip);
     assert.strictEqual(refused._tag, "FactoryDrainControlRefused");
     assert.strictEqual(yield* control.mode, "freeze");
-    yield* control.set({ mode: "open", setBy: "owner:test", role: "owner", reason: "fixed" });
+    yield* control.set({
+      mode: "open",
+      setBy: SteeringAuthorId.make("owner:test"),
+      role: "owner",
+      reason: "fixed",
+    });
     assert.strictEqual(yield* control.mode, "open");
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("tells active requests, and on lift also those whose attempt ended under freeze", () => {
+  const requestA = FactoryRequestId.make("request:a");
+  const requestB = FactoryRequestId.make("request:b");
+  const attemptA = FactoryAttemptId.make("attempt:a");
+  const attemptB = FactoryAttemptId.make("attempt:b");
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attemptA },
+    active: [
+      { requestId: requestA, attemptId: attemptA },
+      { requestId: requestB, attemptId: attemptB },
+    ],
+  };
+  const owner = SteeringAuthorId.make("owner:test");
+  return Effect.gen(function* () {
+    const control = yield* FactoryDrainControl.FactoryDrainControl;
+    const sql = yield* SqlClient.SqlClient;
+    yield* control.set({ mode: "freeze", setBy: owner, role: "owner", reason: "bad push" });
+    // Request B's attempt ends under freeze; only A is active at lift.
+    state.active = [{ requestId: requestA, attemptId: attemptA }];
+    yield* control.set({ mode: "open", setBy: owner, role: "owner", reason: "fixed" });
+    // After a lift nothing is left to correct: an inactive request hears of no later change.
+    state.active = [];
+    yield* control.set({ mode: "drain", setBy: owner, role: "owner", reason: "wind down" });
+    const rows = yield* sql<{ readonly request_id: string; readonly payload_json: string }>`
+      SELECT request_id, payload_json FROM fake_events ORDER BY rowid
+    `;
+    assert.deepStrictEqual(
+      rows.map((row) => {
+        const payload = JSON.parse(row.payload_json);
+        return [row.request_id, payload.type, payload.previousMode, payload.mode];
+      }),
+      [
+        [requestA, "control.changed", "open", "freeze"],
+        [requestB, "control.changed", "open", "freeze"],
+        [requestA, "control.changed", "freeze", "open"],
+        [requestB, "control.changed", "freeze", "open"],
+      ],
+    );
+  }).pipe(Effect.provide(makeLayer(state)));
+});

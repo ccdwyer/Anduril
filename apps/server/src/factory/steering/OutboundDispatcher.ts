@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as OutboundEffectSender from "./OutboundEffectSender.ts";
 import { makeRevisionsLeaveSteps } from "./revisionScope.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
@@ -50,7 +51,8 @@ export class OutboundResolveRefused extends Schema.TaggedError<OutboundResolveRe
 
 type DispatchError =
   | OutboundDispatcherStoreError
-  | SteeringCoordinatorPort.SteeringCoordinatorError;
+  | SteeringCoordinatorPort.SteeringCoordinatorError
+  | FactoryDrainControl.FactoryDrainControlError;
 
 const OutboundFence = Schema.Struct({
   leaseFence: FactoryLeaseFence,
@@ -95,7 +97,9 @@ export type OutboundReconcileOutcome =
   | { readonly _tag: "StillAmbiguous" }
   /** No readback or idempotency, or the checks no longer pass: a person decides. */
   | { readonly _tag: "NeedsPerson"; readonly refusal: SteeringEffectRefusal | null }
-  | { readonly _tag: "NotAmbiguous"; readonly state: SteeringEffectState | null };
+  | { readonly _tag: "NotAmbiguous"; readonly state: SteeringEffectState | null }
+  /** Freeze allows readback only: a claim again waits for the lift and another reconcile. */
+  | { readonly _tag: "Frozen" };
 
 /**
  * B1-15, plan 3.6: the only path to a remote effect. The claim transaction is the linearization
@@ -118,6 +122,17 @@ export class OutboundDispatcher extends Context.Service<
     readonly reconcile: (
       effectKey: SteeringEffectKey,
     ) => Effect.Effect<OutboundReconcileOutcome, DispatchError>;
+    /**
+     * B1-18, after a lift: each request refused under freeze, in arrival order, claimed again
+     * with every check run afresh. The caller dispatches the ones `Claimed`.
+     */
+    readonly releaseFrozen: () => Effect.Effect<
+      ReadonlyArray<{
+        readonly effectKey: SteeringEffectKey;
+        readonly outcome: OutboundClaimOutcome;
+      }>,
+      DispatchError
+    >;
     /** A person settles an ambiguous effect; the request's PM or the project owner. */
     readonly resolve: (input: {
       readonly effectKey: SteeringEffectKey;
@@ -145,6 +160,27 @@ const fenceJson = Schema.fromJsonString(OutboundFence);
 const encodeFenceJson = Schema.encodeSync(fenceJson);
 const decodeFenceJson = Schema.decodeSync(fenceJson);
 
+interface FrozenRow {
+  readonly seq: number;
+  readonly effect_key: string;
+  readonly effect_type: string;
+  readonly request_id: string;
+  readonly step_id: string;
+  readonly attempt_id: string;
+  readonly fence_json: string;
+  readonly payload_json: string;
+}
+
+const requestOf = (row: FrozenRow): OutboundEffectRequest => ({
+  effectKey: SteeringEffectKey.make(row.effect_key),
+  effectType: row.effect_type,
+  requestId: FactoryRequestId.make(row.request_id),
+  stepId: FactoryStepId.make(row.step_id),
+  attemptId: FactoryAttemptId.make(row.attempt_id),
+  fence: decodeFenceJson(row.fence_json),
+  payload: row.payload_json,
+});
+
 const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   readonly sendTimeoutMs: number;
 }) {
@@ -153,6 +189,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   const sender = yield* OutboundEffectSender.OutboundEffectSender;
   const appendEvent = yield* makeAppendSteeringEvent;
   const revisionsLeaveSteps = yield* makeRevisionsLeaveSteps;
+  const control = yield* FactoryDrainControl.FactoryDrainControl;
 
   const store = <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -295,24 +332,63 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     return true;
   });
 
-  const claim: OutboundDispatcher["Service"]["claim"] = Effect.fn("OutboundDispatcher.claim")(
-    function* (request) {
-      return yield* store(
-        sql.withTransaction(
-          Effect.gen(function* () {
-            const existing = yield* readEffect(request.effectKey);
-            if (existing !== undefined) return duplicateOf(existing, request);
-            const row = { request_id: request.requestId, step_id: request.stepId };
-            const { refusal, intentRevision } = yield* refusalFor({
-              ...request,
-              intentRevision: null,
-            });
-            if (refusal !== null) {
-              yield* blockedEvent(row, request.effectKey, refusal);
-              return { _tag: "Refused", reason: refusal } as const;
-            }
-            const now = DateTime.formatIso(yield* DateTime.now);
-            const inserted = yield* sql`
+  // Fable Q5 (c): under freeze a new claim is refused on the record and the request kept.
+  const keepFrozen = Effect.fn("OutboundDispatcher.keepFrozen")(function* (
+    request: OutboundEffectRequest,
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const kept = yield* sql`
+      INSERT INTO factory_steering_frozen_effects (
+        effect_key, effect_type, request_id, step_id, attempt_id, fence_json, payload_json,
+        refused_at
+      ) VALUES (
+        ${request.effectKey}, ${request.effectType}, ${request.requestId}, ${request.stepId},
+        ${request.attemptId}, ${encodeFenceJson(request.fence)}, ${request.payload}, ${now}
+      )
+      ON CONFLICT (effect_key) DO NOTHING
+      RETURNING effect_key
+    `;
+    if (kept.length === 0) {
+      const [held] = yield* sql<FrozenRow>`
+        SELECT * FROM factory_steering_frozen_effects WHERE effect_key = ${request.effectKey}
+      `;
+      if (
+        held !== undefined &&
+        !(
+          held.request_id === request.requestId &&
+          held.step_id === request.stepId &&
+          held.effect_type === request.effectType &&
+          held.payload_json === request.payload
+        )
+      ) {
+        return { _tag: "KeyConflict" } as const;
+      }
+    }
+    yield* blockedEvent(
+      { request_id: request.requestId, step_id: request.stepId },
+      request.effectKey,
+      "frozen",
+    );
+    return { _tag: "Refused", reason: "frozen" } as const;
+  });
+
+  const claimInTransaction = Effect.fn("OutboundDispatcher.claimInTransaction")(function* (
+    request: OutboundEffectRequest,
+  ) {
+    const existing = yield* readEffect(request.effectKey);
+    if (existing !== undefined) return duplicateOf(existing, request);
+    if (!(yield* control.admitsNewWork)) return yield* keepFrozen(request);
+    const row = { request_id: request.requestId, step_id: request.stepId };
+    const { refusal, intentRevision } = yield* refusalFor({
+      ...request,
+      intentRevision: null,
+    });
+    if (refusal !== null) {
+      yield* blockedEvent(row, request.effectKey, refusal);
+      return { _tag: "Refused", reason: refusal } as const;
+    }
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const inserted = yield* sql`
               INSERT INTO factory_steering_effects (
                 effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
                 fence_json, payload_json, state, claim, claimed_at
@@ -324,28 +400,63 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
               ON CONFLICT (effect_key) DO NOTHING
               RETURNING effect_key
             `;
-            if (inserted.length === 0) {
-              const raced = yield* readEffect(request.effectKey);
-              return raced === undefined
-                ? ({ _tag: "Duplicate", state: "claimed" } as const)
-                : duplicateOf(raced, request);
-            }
-            yield* appendEvent({
-              ...eventFor(row),
-              payload: {
-                type: "effect.claimed",
-                effectKey: request.effectKey,
-                effectType: request.effectType,
-                intentRevision: FactoryIntentRevision.make(intentRevision),
-                claim: 1,
-              },
-            });
-            return { _tag: "Claimed" } as const;
+    if (inserted.length === 0) {
+      const raced = yield* readEffect(request.effectKey);
+      return raced === undefined
+        ? ({ _tag: "Duplicate", state: "claimed" } as const)
+        : duplicateOf(raced, request);
+    }
+    yield* appendEvent({
+      ...eventFor(row),
+      payload: {
+        type: "effect.claimed",
+        effectKey: request.effectKey,
+        effectType: request.effectType,
+        intentRevision: FactoryIntentRevision.make(intentRevision),
+        claim: 1,
+      },
+    });
+    return { _tag: "Claimed" } as const;
+  });
+
+  const claim: OutboundDispatcher["Service"]["claim"] = Effect.fn("OutboundDispatcher.claim")(
+    function* (request) {
+      return yield* store(sql.withTransaction(claimInTransaction(request)));
+    },
+  );
+
+  const releaseFrozen: OutboundDispatcher["Service"]["releaseFrozen"] = Effect.fn(
+    "OutboundDispatcher.releaseFrozen",
+  )(function* () {
+    const kept = yield* store(sql<FrozenRow>`
+      SELECT * FROM factory_steering_frozen_effects ORDER BY seq
+    `);
+    const released: Array<{
+      readonly effectKey: SteeringEffectKey;
+      readonly outcome: OutboundClaimOutcome;
+    }> = [];
+    for (const held of kept) {
+      // Frozen again mid-way: the rest stay kept, in order, for the next lift.
+      const outcome = yield* store(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            if (!(yield* control.admitsNewWork)) return "frozen" as const;
+            const taken = yield* sql`
+              DELETE FROM factory_steering_frozen_effects WHERE seq = ${held.seq}
+              RETURNING seq
+            `;
+            if (taken.length === 0) return null;
+            return yield* claimInTransaction(requestOf(held));
           }),
         ),
       );
-    },
-  );
+      if (outcome === "frozen") break;
+      if (outcome !== null) {
+        released.push({ effectKey: SteeringEffectKey.make(held.effect_key), outcome });
+      }
+    }
+    return released;
+  });
 
   const dispatch: OutboundDispatcher["Service"]["dispatch"] = Effect.fn(
     "OutboundDispatcher.dispatch",
@@ -505,6 +616,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
             yield* blockedEvent(row, effectKey, refusal);
             return { _tag: "Reconciled", outcome: "not_sent" } as const;
           }
+          if (!(yield* control.admitsNewWork)) return { _tag: "Frozen" } as const;
           const changed = yield* sql`
             UPDATE factory_steering_effects
             SET state = 'claimed', claim = claim + 1, send_started_at = NULL, finished_at = NULL,
@@ -581,7 +693,14 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     },
   );
 
-  return OutboundDispatcher.of({ claim, dispatch, markInterruptedAmbiguous, reconcile, resolve });
+  return OutboundDispatcher.of({
+    claim,
+    dispatch,
+    markInterruptedAmbiguous,
+    reconcile,
+    releaseFrozen,
+    resolve,
+  });
 });
 
 export const layerWith = (options: { readonly sendTimeoutMs: number }) =>

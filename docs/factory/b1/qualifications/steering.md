@@ -123,7 +123,7 @@ running turn.
 
 ## Where the code stands
 
-The status is on `factory/b1-agent-steering`, updated with the B1-17 slice.
+The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 
 **Done**
 
@@ -156,6 +156,21 @@ The status is on `factory/b1-agent-steering`, updated with the B1-17 slice.
   `web_search` decides too: Claude projects WebSearch and WebFetch alike, with no tool name, so a
   WebSearch cannot be shown read-only.
 
+- Q5, in `FactoryDrainControl.ts`, `SteeringRouting.ts`, `OutboundDispatcher.ts` and
+  `SteeringClassification.ts`:
+  - modes `open`, `drain` and `freeze`; a lead may tighten, only the owner may loosen; every change keeps who,
+    when, why and the previous mode;
+  - `control.changed` goes, in the same transaction, to every request with an active attempt and to every
+    request told another mode since the last lift;
+  - under freeze, a steer still goes into an open turn. A steer that needs a new turn, and every continuation,
+    is held; the freeze check sits in the claiming statement. On lift, held steers are checked against the
+    step's current attempt and go in receipt order;
+  - under freeze, a new effect claim is refused as `frozen` on the record and the request kept. An effect
+    already claimed completes. Reconciliation is readback only. On lift, `releaseFrozen` claims each kept
+    request again, in arrival order, with every check run afresh;
+  - under freeze, a verdict that would release a publication hold is not applied. The hold stays held, and
+    `hold.frozen` says why. On lift, `classifyPending` applies it against the current revision.
+
 **Not done**
 
 - Q2 condition 2: reporting ambiguous verdicts by cause is B1-20 reporting. Steering records the cause on every
@@ -170,3 +185,10 @@ The status is on `factory/b1-agent-steering`, updated with the B1-17 slice.
   - deliver the bound revision to the agent and call `recordRevisionDelivered`;
   - provide a constraint checker.
 - Q4 condition 6: counts by cause and read-only skips per trial are B1-20 reporting. Steering records both.
+- Q5 wiring:
+  - provide `FactoryAdmission` from the control;
+  - after a lift, run in order `SteeringRouting.releaseFrozen`, `resumeContinuations`,
+    `SteeringClassification.classifyPending` and `OutboundDispatcher.releaseFrozen`, then dispatch what it
+    claimed;
+  - give `control.changed` its PM label.
+- Q5, not owned by steering: freezing new attempts, new steps and automatic retries sits in upstream's runtime.

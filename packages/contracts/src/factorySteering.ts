@@ -234,8 +234,13 @@ export const SteeringEffectRefusal = Schema.Literals([
   "stale_intent",
   "stale_fence",
   "attempt_mismatch",
+  "frozen",
 ]);
 export type SteeringEffectRefusal = typeof SteeringEffectRefusal.Type;
+
+/** B1-18 (Fable Q5): `drain` starts no new request; `freeze` also no new work in active runs. */
+export const FactoryControlMode = Schema.Literals(["open", "drain", "freeze"]);
+export type FactoryControlMode = typeof FactoryControlMode.Type;
 
 export const SteeringEventPayload = Schema.Union([
   Schema.Struct({
@@ -438,6 +443,19 @@ export const SteeringEventPayload = Schema.Union([
     holdId: SteeringHoldId,
     commandId: CommandId,
     intentRevision: FactoryIntentRevision,
+  }),
+  /** A verdict that would release this hold waits for the freeze to lift; it stays held. */
+  Schema.Struct({
+    type: Schema.Literal("hold.frozen"),
+    holdId: SteeringHoldId,
+    commandId: CommandId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("control.changed"),
+    mode: FactoryControlMode,
+    previousMode: FactoryControlMode,
+    setBy: SteeringAuthorId,
+    reason: Schema.String,
   }),
 ]);
 export type SteeringEventPayload = typeof SteeringEventPayload.Type;
