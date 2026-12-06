@@ -22438,5 +22438,20 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "59152414d300d60b": "Live progress",
+  "3b189076e7bb6542": "Showing the last update received before the connection dropped.",
+  "b134f0b607456aad": "Recent activity",
+  "318cc5fe290cd291": ["Waiting on ", ["detail"]],
+  "1d0cef24be134f50": "Waiting, reason unknown",
+  "4ee37c2beb099f40": "Longer than usual",
+  "ab3e7a1f524ead39": ["Longer than usual: waiting on ", ["detail"]],
+  "079b5443b6a6fc5b": ["Appears stuck: ", ["detail"]],
+  "78527993512f3ffd": "Contact lost",
+  "a9d5dc18fbdd6a54": ["Needs you: ", ["detail"]],
+  "1256eae5cf44cf3b": ["Blocked: ", ["detail"]],
+  "d679b961cc443b19": ["Last action: ", ["label"], ", age unknown"],
+  "3e06c51c4ea88e1f": ["Last action: ", ["label"], ", ", ["elapsed"]],
+  "e140442e8b4cb6a5": ["Last action: ", ["label"], ", age unknown (received ", ["received"], ")"],
+  "2f5673b3a2b1022d": ["No check-in for ", ["duration"]]
 }

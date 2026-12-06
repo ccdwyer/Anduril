@@ -22798,5 +22798,26 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "59152414d300d60b": "Live-Fortschritt",
+  "3b189076e7bb6542": "Angezeigt wird der letzte Stand, der vor dem Verbindungsabbruch empfangen wurde.",
+  "b134f0b607456aad": "Letzte Aktivität",
+  "318cc5fe290cd291": ["Wartet auf ", ["detail"]],
+  "1d0cef24be134f50": "Wartet, Grund unbekannt",
+  "4ee37c2beb099f40": "Länger als üblich",
+  "ab3e7a1f524ead39": ["Länger als üblich: wartet auf ", ["detail"]],
+  "079b5443b6a6fc5b": ["Scheint festzustecken: ", ["detail"]],
+  "78527993512f3ffd": "Kontakt verloren",
+  "a9d5dc18fbdd6a54": ["Braucht dich: ", ["detail"]],
+  "1256eae5cf44cf3b": ["Blockiert: ", ["detail"]],
+  "d679b961cc443b19": ["Letzte Aktion: ", ["label"], ", Alter unbekannt"],
+  "3e06c51c4ea88e1f": ["Letzte Aktion: ", ["label"], ", ", ["elapsed"]],
+  "e140442e8b4cb6a5": [
+    "Letzte Aktion: ",
+    ["label"],
+    ", Alter unbekannt (empfangen um ",
+    ["received"],
+    ")"
+  ],
+  "2f5673b3a2b1022d": ["Keine Meldung seit ", ["duration"]]
 }

@@ -24367,5 +24367,26 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "59152414d300d60b": "Postęp na żywo",
+  "3b189076e7bb6542": "Wyświetlana jest ostatnia aktualizacja otrzymana przed utratą połączenia.",
+  "b134f0b607456aad": "Ostatnia aktywność",
+  "318cc5fe290cd291": ["Czeka na: ", ["detail"]],
+  "1d0cef24be134f50": "Czeka, powód nieznany",
+  "4ee37c2beb099f40": "Dłużej niż zwykle",
+  "ab3e7a1f524ead39": ["Dłużej niż zwykle (czeka na: ", ["detail"], ")"],
+  "079b5443b6a6fc5b": ["Wygląda na zawieszone: ", ["detail"]],
+  "78527993512f3ffd": "Utracono kontakt",
+  "a9d5dc18fbdd6a54": ["Wymaga Twojej uwagi: ", ["detail"]],
+  "1256eae5cf44cf3b": ["Zablokowane: ", ["detail"]],
+  "d679b961cc443b19": ["Ostatnia akcja: ", ["label"], ", czas nieznany"],
+  "3e06c51c4ea88e1f": ["Ostatnia akcja: ", ["label"], ", ", ["elapsed"]],
+  "e140442e8b4cb6a5": [
+    "Ostatnia akcja: ",
+    ["label"],
+    ", czas nieznany (odebrano o ",
+    ["received"],
+    ")"
+  ],
+  "2f5673b3a2b1022d": ["Brak sygnału od ", ["duration"]]
 }

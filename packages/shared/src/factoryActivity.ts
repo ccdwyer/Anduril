@@ -186,7 +186,10 @@ function applySteering(
     case "decision.closed":
       return close("needsYou", decisionId);
     case "steer.blocked":
+    case "stop.failed":
       return open("blocked", commandId);
+    case "stop.delivered":
+      return close("blocked", commandId);
     case "steer.delivered":
     case "steer.applied":
     case "steer.retargeted":
@@ -427,7 +430,14 @@ export function applyFactoryEvent(
     }
     if (supersedes(result, result.lastUseful, event)) result = { ...result, lastUseful: latest };
   }
-  if (isBuilderWork(event) || event.kind === "evidence" || event.kind === "decision") {
+  // A reopened hold is informational ("Re-checking against revision N"): a row, not a state.
+  const informational = event.kind === "steer" && payloadType(event) === "hold.reopened";
+  if (
+    isBuilderWork(event) ||
+    event.kind === "evidence" ||
+    event.kind === "decision" ||
+    informational
+  ) {
     result = { ...result, recentActions: [...result.recentActions, stream].slice(-RECENT_ACTIONS) };
   }
   return result;

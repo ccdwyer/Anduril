@@ -477,6 +477,28 @@ describe("factoryActivity steering states", () => {
     assert.strictEqual(view(events, T0 + 5).state, "blocked");
     events.push(steer(T0 + 6, "steer.delivered", { commandId: "c2" }));
     assert.strictEqual(view(events, T0 + 7).state, "working");
+    events.push(
+      steer(T0 + 8, "stop.failed", { commandId: "s1" }, "Stop did not reach the builder"),
+    );
+    assert.strictEqual(view(events, T0 + 9).state, "blocked");
+    events.push(steer(T0 + 10, "stop.delivered", { commandId: "s1" }));
+    assert.strictEqual(view(events, T0 + 11).state, "working");
+  });
+
+  it("lists a reopened hold as an informational row without changing the state", () => {
+    const events = [
+      handshake(T0),
+      turnStarted(T0),
+      ev({
+        kind: "steer",
+        receivedAt: T0 + 1,
+        label: "Re-checking against revision 3",
+        payload: { type: "hold.reopened", holdId: "h1" },
+      }),
+    ];
+    const projection = foldFactoryEvents(events);
+    assert.strictEqual(projection.recentActions.at(-1)?.label, "Re-checking against revision 3");
+    assert.strictEqual(factoryActivityViewAt(projection, T0 + 2).state, "working");
   });
 });
 

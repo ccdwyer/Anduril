@@ -22583,5 +22583,26 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "59152414d300d60b": "Liveförlopp",
+  "3b189076e7bb6542": "Visar den senaste uppdateringen som togs emot innan anslutningen bröts.",
+  "b134f0b607456aad": "Senaste aktivitet",
+  "318cc5fe290cd291": ["Väntar på ", ["detail"]],
+  "1d0cef24be134f50": "Väntar, okänd orsak",
+  "4ee37c2beb099f40": "Längre än vanligt",
+  "ab3e7a1f524ead39": ["Längre än vanligt: väntar på ", ["detail"]],
+  "079b5443b6a6fc5b": ["Verkar ha fastnat: ", ["detail"]],
+  "78527993512f3ffd": "Kontakten förlorad",
+  "a9d5dc18fbdd6a54": ["Behöver dig: ", ["detail"]],
+  "1256eae5cf44cf3b": ["Blockerad: ", ["detail"]],
+  "d679b961cc443b19": ["Senaste åtgärd: ", ["label"], ", okänd ålder"],
+  "3e06c51c4ea88e1f": ["Senaste åtgärd: ", ["label"], ", ", ["elapsed"]],
+  "e140442e8b4cb6a5": [
+    "Senaste åtgärd: ",
+    ["label"],
+    ", okänd ålder (mottagen ",
+    ["received"],
+    ")"
+  ],
+  "2f5673b3a2b1022d": ["Ingen incheckning på ", ["duration"]]
 }

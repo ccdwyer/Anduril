@@ -22730,5 +22730,26 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "59152414d300d60b": "Progreso en vivo",
+  "3b189076e7bb6542": "Se muestra la última actualización recibida antes de que se cortara la conexión.",
+  "b134f0b607456aad": "Actividad reciente",
+  "318cc5fe290cd291": ["Esperando: ", ["detail"]],
+  "1d0cef24be134f50": "Esperando, motivo desconocido",
+  "4ee37c2beb099f40": "Tarda más de lo habitual",
+  "ab3e7a1f524ead39": ["Tarda más de lo habitual (esperando: ", ["detail"], ")"],
+  "079b5443b6a6fc5b": ["Parece atascado: ", ["detail"]],
+  "78527993512f3ffd": "Contacto perdido",
+  "a9d5dc18fbdd6a54": ["Te necesita: ", ["detail"]],
+  "1256eae5cf44cf3b": ["Bloqueado: ", ["detail"]],
+  "d679b961cc443b19": ["Última acción: ", ["label"], ", antigüedad desconocida"],
+  "3e06c51c4ea88e1f": ["Última acción: ", ["label"], ", ", ["elapsed"]],
+  "e140442e8b4cb6a5": [
+    "Última acción: ",
+    ["label"],
+    ", antigüedad desconocida (recibida a las ",
+    ["received"],
+    ")"
+  ],
+  "2f5673b3a2b1022d": ["Sin aviso desde hace ", ["duration"]]
 }

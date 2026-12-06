@@ -22746,5 +22746,26 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "59152414d300d60b": "Progresso ao vivo",
+  "3b189076e7bb6542": "Mostrando a última atualização recebida antes da queda da conexão.",
+  "b134f0b607456aad": "Atividade recente",
+  "318cc5fe290cd291": ["Aguardando: ", ["detail"]],
+  "1d0cef24be134f50": "Aguardando, motivo desconhecido",
+  "4ee37c2beb099f40": "Mais demorado que o normal",
+  "ab3e7a1f524ead39": ["Mais demorado que o normal (aguardando: ", ["detail"], ")"],
+  "079b5443b6a6fc5b": ["Parece travado: ", ["detail"]],
+  "78527993512f3ffd": "Contato perdido",
+  "a9d5dc18fbdd6a54": ["Precisa de você: ", ["detail"]],
+  "1256eae5cf44cf3b": ["Bloqueado: ", ["detail"]],
+  "d679b961cc443b19": ["Última ação: ", ["label"], ", tempo desconhecido"],
+  "3e06c51c4ea88e1f": ["Última ação: ", ["label"], ", ", ["elapsed"]],
+  "e140442e8b4cb6a5": [
+    "Última ação: ",
+    ["label"],
+    ", tempo desconhecido (recebida às ",
+    ["received"],
+    ")"
+  ],
+  "2f5673b3a2b1022d": ["Sem sinal há ", ["duration"]]
 }
