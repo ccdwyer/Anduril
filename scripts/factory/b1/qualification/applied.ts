@@ -14,6 +14,15 @@ export interface ApplicationRow {
   readonly cause: string | null;
   readonly blindSource: string | null;
   readonly readOnlySkipped: number;
+  /** Decided when the attempt's window closed, not by an action. */
+  readonly atClose: boolean;
+  /**
+   * What bound the command when the verdict was decided, rebuilt the way steering's `bindingOf`
+   * reads it from the events before the verdict's own: null while nothing did.
+   */
+  readonly bound: "material" | "immaterial" | null;
+  /** The agent's messages in this attempt that named the command (no text is kept). */
+  readonly citations: number;
 }
 
 export interface BlindPeriod {
@@ -28,6 +37,13 @@ export const APPLIED_PROVES =
 export const appliedRows = (rows: ReadonlyArray<ApplicationRow>, commandId: string) =>
   rows.filter((row) => row.commandId === commandId && row.verdict === "applied");
 
+/**
+ * Steering, 2026-12-06: an "ignored" closed while nothing bound the command comes from the close
+ * itself; steering never read the citation, so it says nothing about the agent.
+ */
+const unboundClose = (row: ApplicationRow) =>
+  row.cause === "ignored" && row.atClose && row.bound === null;
+
 /** One line per command's verdicts: applied, the not-applied causes, or still open. */
 export function verdictText(rows: ReadonlyArray<ApplicationRow>, commandId: string): string {
   const mine = rows.filter((row) => row.commandId === commandId);
@@ -38,7 +54,9 @@ export function verdictText(rows: ReadonlyArray<ApplicationRow>, commandId: stri
         ? "undecided"
         : row.verdict === "applied"
           ? "applied"
-          : `not applied (${row.cause ?? "?"}${row.blindSource === null ? "" : `, ${row.blindSource}`})`,
+          : unboundClose(row)
+            ? `not applied (ignored at an unbound close${row.citations > 0 ? "; the agent cited it" : ""})`
+            : `not applied (${row.cause ?? "?"}${row.blindSource === null ? "" : `, ${row.blindSource}`})`,
     )
     .join(" + ");
 }
@@ -82,7 +100,8 @@ export function appliedReportLines(records: ReadonlyArray<Audited>): Array<strin
     `- Applied: ${rows.filter((row) => row.verdict === "applied").length} of ${rows.length} hand-offs. ${APPLIED_PROVES}`,
     `- Not applied, by cause: ${[...byCause].map(([cause, count]) => `${cause} ${count}`).join(", ") || "none"}.`,
     `- Read-only actions skipped, per trial: ${skips.join(", ") || "none"}.`,
-    `- Not determined (not Applied), by blind source: ${["start", "prune", "deletion"].map((source) => `${source} ${bySource.get(source) ?? 0}`).join(", ")}${bySource.has("unknown") ? `, unknown ${bySource.get("unknown")}` : ""}.`,
+    `- Ignored at an unbound close: ${rows.filter(unboundClose).length}, of which the agent cited ${rows.filter((row) => unboundClose(row) && row.citations > 0).length}. No binding was in effect when the window closed (no material revision, no standing immaterial verdict), so steering closed the window without reading the citation; this is not the agent ignoring the correction (Steering). Fable 22:50 UTC: these close as not determined, source unclassified, once steering records that.`,
+    `- Not determined (not Applied), by blind source: ${["start", "prune", "deletion", "unclassified"].map((source) => `${source} ${bySource.get(source) ?? 0}`).join(", ")}${bySource.has("unknown") ? `, unknown ${bySource.get("unknown")}` : ""}.`,
     `- Prunes overlapping a trial: ${overlaps.length === 0 ? "none" : overlaps.join("; ")}.`,
   ];
 }

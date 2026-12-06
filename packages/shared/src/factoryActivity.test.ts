@@ -947,8 +947,18 @@ describe("factoryActivity corrections (B1-13, B1-17)", () => {
     // The old delivery's verdict no longer settles it; the new one's does.
     const stale = steer(T0 + 3_000, "steer.not_applied", { deliveryId: "d1", cause: "ignored" });
     assert.strictEqual(view([...events, stale], T0 + 4_000).corrections?.length, 1);
-    const applied = steer(T0 + 3_000, "steer.applied", { deliveryId: "d2", actionId: "a1" });
+    const applied = steer(
+      T0 + 3_000,
+      "steer.applied",
+      { deliveryId: "d2", actionId: "a1" },
+      "Correction acknowledged by the agent (not proof the work was done)",
+    );
     assert.isUndefined(view([...events, applied], T0 + 4_000).corrections);
+    // An Applied verdict is a row too, as a not-applied one is.
+    assert.strictEqual(
+      foldFactoryEvents([...events, applied]).recentActions.at(-1)?.label,
+      "Correction acknowledged by the agent (not proof the work was done)",
+    );
   });
 
   it("decodes a projection stored before corrections existed", () => {

@@ -23,6 +23,9 @@ const verdict = (commandId: string, overrides: Partial<ApplicationRow> = {}): Ap
   cause: null,
   blindSource: null,
   readOnlySkipped: 0,
+  atClose: false,
+  bound: "immaterial",
+  citations: 1,
   ...overrides,
 });
 
