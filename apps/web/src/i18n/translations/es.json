@@ -22686,7 +22686,7 @@
     ["deadline"]
   ],
   "dfc111f44d1370f5": "No entregado: ese paso ha terminado. Elige quién lo recibe",
-  "47b82ed05a8acc3d": "Aplicado por el agente, aún sin verificar",
+  "9e54d8011f14b762": "Aplicada: el agente dijo que está actuando en consecuencia. Es un acuse de recibo, no una prueba de que el trabajo se haya hecho",
   "25b9420509b903c8": "Aplicado y verificado",
   "504539d108329a1f": "Aplicado, pero su comprobación falló",
   "0626108ab74fb9ea": "Retirado",
@@ -22718,6 +22718,7 @@
   "620e2e679f4328ee": "No aplicado: la siguiente acción del agente no la siguió",
   "0d1f404dfd494941": "Aún no aplicado: el agente actuó antes de que se aplicara el cambio de plan",
   "67c39b02fa34655c": "No aplicado: la siguiente acción del agente la contradice",
+  "3c5b77e00ace034d": "No determinado: la factory no pudo ver todo el trabajo del agente después de que esto le llegara",
   "d60be65ab114ff4e": "El agente propio de la solicitud no se está ejecutando, así que no puede recibir correcciones.",
   "d9ac644b97b92738": "Solo texto durante una ejecución de la factory: los adjuntos y la voz están desactivados.",
   "b75cbdc89155dd73": "Estás sin conexión. Las correcciones sin enviar se volverán a enviar cuando te reconectes.",

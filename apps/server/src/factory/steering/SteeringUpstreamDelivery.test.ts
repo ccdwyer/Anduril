@@ -30,6 +30,7 @@ import { factorySteerDelivery, factorySteerMessageId } from "./SteeringMessageId
 import { SteeringRouting } from "./SteeringRouting.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
+import * as SteeringActionScan from "./SteeringActionScan.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
 import * as SteeringRoutingModule from "./SteeringRouting.ts";
 import * as SteeringRuntime from "./SteeringRuntime.ts";
@@ -220,9 +221,10 @@ it.effect("acknowledges only a native receipt, at the level each harness proves"
       ),
     );
     const delivery = { commandId: CommandId.make("command:a"), deliveryId: "command:a#1" };
+    // Each carries when it was seen (the test clock stands at 0).
     assert.deepEqual(acknowledged, [
-      { ...delivery, level: "recorded" },
-      { ...delivery, level: "accepted" },
+      { ...delivery, level: "recorded", observedAtMs: 0 },
+      { ...delivery, level: "accepted", observedAtMs: 0 },
     ]);
   }),
 );
@@ -284,6 +286,7 @@ const withTurnHook = <A, E>(
     readonly endTurn: (providerTurnId: string) => Effect.Effect<FactoryTurnEpoch>;
   }) => Effect.Effect<A, E, never>,
   acknowledger = false,
+  closes: Array<unknown> = [],
 ) =>
   Effect.gen(function* () {
     const signals = yield* SteeringSignals.FactorySteerSignals;
@@ -321,7 +324,16 @@ const withTurnHook = <A, E>(
         SteeringRuntime.layerTurnHooksOnRouting,
         acknowledger ? SteeringSignals.layerAcknowledger : Layer.empty,
       ).pipe(
-        Layer.provide(Layer.merge(SteeringSignals.layerReceipts, routing)),
+        Layer.provide(
+          Layer.mergeAll(
+            SteeringSignals.layerReceipts,
+            routing,
+            Layer.succeed(SteeringActionScan.SteeringActionScan, {
+              scan: Effect.void,
+              requestClose: (input) => Effect.sync(() => closes.push({ close: input })),
+            }),
+          ),
+        ),
         Layer.provideMerge(FactoryCoordinator.layer),
         Layer.provideMerge(Sqlite.layerMemory),
       ),
@@ -331,14 +343,27 @@ const withTurnHook = <A, E>(
 it.effect("applies the turn's receipt seen just before it ends ahead of that turn end", () =>
   Effect.gen(function* () {
     const calls: Array<unknown> = [];
-    const epoch = yield* withTurnHook(fakeRouting(calls), ({ receipt, endTurn }) =>
-      Effect.gen(function* () {
-        yield* receipt("provider-turn:live", "command:a#1");
-        return yield* endTurn("provider-turn:live");
-      }),
+    const epoch = yield* withTurnHook(
+      fakeRouting(calls),
+      ({ receipt, endTurn }) =>
+        Effect.gen(function* () {
+          yield* receipt("provider-turn:live", "command:a#1");
+          return yield* endTurn("provider-turn:live");
+        }),
+      false,
+      calls,
     );
+    // Q4: the turn's Applied window closes after its receipts and before any continuation.
     assert.deepEqual(calls, [
-      { commandId: CommandId.make("command:a"), deliveryId: "command:a#1", level: "recorded" },
+      {
+        commandId: CommandId.make("command:a"),
+        deliveryId: "command:a#1",
+        level: "recorded",
+        observedAtMs: 0,
+      },
+      {
+        close: { attemptId: base.attemptId, turnEpoch: epoch, nativeTurnRef: "provider-turn:live" },
+      },
       { turnEnded: { attemptId: base.attemptId, turnEpoch: epoch } },
     ]);
   }),

@@ -573,6 +573,26 @@ describe("FactorySteeringComposerView", () => {
       .not.toBeInTheDocument();
   });
 
+  // Fable Q4 (20:45 UTC): Applied is an acknowledgement; a blind scan is never "ignored".
+  it("says Applied only acknowledges and a blind scan is not determined", async () => {
+    const text = async (entryArg: SteeringOutboxEntry) => {
+      await using screen = await render(
+        <FactorySteeringComposerView {...props({ entries: [entryArg] })} />,
+      );
+      const status = screen.getByTestId("factory-command-status");
+      await expect.element(status).toBeVisible();
+      return status.element().textContent;
+    };
+    expect(await text(entry({ deliveryState: "applied" }))).toBe(
+      "Applied: the agent said it is acting on this. That acknowledges it; it does not prove the work was done",
+    );
+    expect(
+      await text(entry({ deliveryState: "delivered" }, { notApplied: "not_determined" })),
+    ).toBe(
+      "Not determined: the factory could not see all of the agent's work after this reached it",
+    );
+  });
+
   it("offers Send again when the agent had no turn open", async () => {
     const onResend = vi.fn();
     await using screen = await render(

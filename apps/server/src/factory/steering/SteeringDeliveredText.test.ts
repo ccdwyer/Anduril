@@ -8,6 +8,7 @@ import { CommandId } from "@t3tools/contracts";
 
 import {
   carriesHeader,
+  citationOf,
   deliveredSteerOf,
   deliveredSteerText,
   isHeaderLike,
@@ -23,16 +24,44 @@ const layer = Layer.effectDiscard(runFactorySteeringMigrations()).pipe(
 it("states only what is bound: a revision, an immaterial verdict, or pending", () => {
   assert.equal(
     deliveredSteerText("command:a", { kind: "material", revision: 3 }, "Use the new icon."),
-    "[Factory correction command:a · intent revision 3]\nUse the new icon.",
+    '[Factory correction command:a · intent revision 3]\nUse the new icon.\n\nWhen you act on this correction, first say "Acting on command:a at intent revision 3".',
   );
   assert.equal(
     deliveredSteerText("command:a", { kind: "immaterial" }, "Use the new icon."),
-    "[Factory correction command:a]\nUse the new icon.",
+    '[Factory correction command:a]\nUse the new icon.\n\nWhen you act on this correction, first say "Acting on command:a".',
   );
   assert.equal(
     deliveredSteerText("command:a", { kind: "pending" }, "Use the new icon."),
-    "[Factory correction command:a · revision pending]\nUse the new icon.",
+    '[Factory correction command:a · revision pending]\nUse the new icon.\n\nWhen you act on this correction, first say "Acting on command:a".',
   );
+});
+
+it("cites a command only by its whole id, with the revisions the same message names", () => {
+  assert.deepStrictEqual(citationOf("Acting on q8-a:1 at intent revision 4.", "q8-a:1"), {
+    revisions: [4],
+  });
+  assert.deepStrictEqual(citationOf("Acting on q8-a:1.", "q8-a:1"), { revisions: [] });
+  // A revision is a whole number, though a sentence may end after it.
+  assert.deepStrictEqual(
+    citationOf(
+      "Acting on q8-a:1 at intent revision 2.1, revision 2nd, intent revision 3.",
+      "q8-a:1",
+    ),
+    { revisions: [3] },
+  );
+  // Another id that only starts or ends the same way is not this command.
+  for (const text of [
+    "Acting on q8-a:10",
+    "Acting on xq8-a:1",
+    "Acting on q8-a:1-b",
+    "Acting on q8-a:1.extra",
+    "Acting on",
+  ]) {
+    assert.isNull(citationOf(text, "q8-a:1"), text);
+  }
+  // An id the header encodes is cited as the header shows it.
+  assert.isNotNull(citationOf("Acting on command%20a", "command a"));
+  assert.isNull(citationOf("Acting on command a", "command a"));
 });
 
 it("reads a steer only where the factory writes it, and the gates refuse every one it reads", () => {

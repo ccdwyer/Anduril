@@ -225,7 +225,13 @@ export type SteeringBlockedReason = typeof SteeringBlockedReason.Type;
  * Why a delivery was not applied (plan 3.4, Fable Q4): its deciding action did not cite it, cited
  * a material command without its bound revision, or broke a checkable constraint.
  */
-export const SteeringNotAppliedCause = Schema.Literals(["ignored", "speculative", "contradicted"]);
+export const SteeringNotAppliedCause = Schema.Literals([
+  "ignored",
+  "speculative",
+  "contradicted",
+  // Fable Q4, 20:45 UTC: the action scan was blind for part of the window.
+  "not_determined",
+]);
 export type SteeringNotAppliedCause = typeof SteeringNotAppliedCause.Type;
 
 /** A remote effect's logical key: at most one claim per key (plan 3.6). */

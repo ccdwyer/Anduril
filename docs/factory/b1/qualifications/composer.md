@@ -131,6 +131,22 @@ One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
   then, was fixed in a follow-up: `target_kept_changing` now reads "Blocked, not sent: the step kept restarting" and
   leaves Send again to the button, which is gone once the correction has been sent again.
 
+## Q4: what Applied means
+
+Fable ruled at 20:45 UTC that, in B1, Applied proves only that the agent named the command ("Acting on <id>") and
+broke no checkable constraint. Every constraint is `uncheckable` for now, so Applied is an acknowledgement, not proof
+the correction was carried out, and wherever the PM reads Applied it says so. Steering's contract `f524756186` adds
+the `not_determined` cause, and its server slice `de06437337` decides Applied at the end of the agent's turn. The
+composer's side:
+
+- An Applied row reads "Applied: the agent said it is acting on this. That acknowledges it; it does not prove the
+  work was done". "Applied and verified" and "Applied, but its check failed" are unchanged: they report a check.
+- `not_determined` reads "Not determined: the factory could not see all of the agent's work after this reached it".
+  It never says the agent ignored the correction. Where the scan was blind (`blind_source`) stays on the server.
+- The composer shows only what the person wrote, never the fixed "Acting on <id>" line the server adds to the
+  delivered steer. Until the turn ends the row reads "Delivered to the agent".
+- One browser test covers both labels.
+
 ## Command ids: client side of Fable's 19:48 and 19:55 UTC rules
 
 Fable made two checks scoring prerequisites (19:48 UTC): a malformed `commandId` is refused at receipt, and a repeat

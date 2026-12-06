@@ -22708,7 +22708,7 @@
     ["deadline"]
   ],
   "dfc111f44d1370f5": "Não entregue: essa etapa terminou. Escolha quem recebe",
-  "47b82ed05a8acc3d": "Aplicado pelo agente, ainda não verificado",
+  "9e54d8011f14b762": "Aplicada: o agente disse que está agindo com base nisso. Isso é uma confirmação, não uma prova de que o trabalho foi feito",
   "25b9420509b903c8": "Aplicado e verificado",
   "504539d108329a1f": "Aplicado, mas a verificação falhou",
   "0626108ab74fb9ea": "Retirado",
@@ -22744,6 +22744,7 @@
   "620e2e679f4328ee": "Não aplicado: a próxima ação do agente não a seguiu",
   "0d1f404dfd494941": "Ainda não aplicado: o agente agiu antes de a mudança de plano entrar em vigor",
   "67c39b02fa34655c": "Não aplicado: a próxima ação do agente a contradiz",
+  "3c5b77e00ace034d": "Não determinado: a factory não conseguiu ver todo o trabalho do agente depois que isto chegou a ele",
   "d60be65ab114ff4e": "O agente da própria solicitação não está em execução, então não pode receber correções.",
   "d9ac644b97b92738": "Somente texto durante uma execução da factory: anexos e voz estão desativados.",
   "b75cbdc89155dd73": "Você está off-line. As correções não enviadas serão reenviadas quando você se reconectar.",
