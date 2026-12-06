@@ -656,3 +656,47 @@ register amendment. None gives permission to score.
    the Claude model the pilot uses, record the context size at each compaction, and Fable will sign a bound from
    those samples. Until a bound is signed, a scored delivery sample inside one of these tools counts against R10 in
    full, so the amendment must say whether scored steering trials avoid those tools or the delivery row waits.
+
+## D3 Claude compaction samples (2026-12-06 20:02–20:15 UTC, unscored)
+
+Fable's 19:53 ruling allows Claude compaction to be sampled now and counted toward a D3 bound, on the Claude model
+the pilot uses, with the context size recorded at each compaction. The integration manager approved this plan.
+
+**Setup.**
+
+- Model: `claude-haiku-5-5`, under the B1 pilot preset (hooks off, `--strict-mcp-config`), each run in its own
+  guarded pilot home. Node 25.2.1.
+- One thread per home. It was asked to read fabricated files in order, one file per call, until done. The files
+  are 600 numbered sentences each, drawn by a seeded generator from a fixed word list, and contain nothing from a
+  real project.
+- Claude compacted on its own whenever the context filled. Nothing forced a compaction.
+- Three runs: one with 40 files, then two in parallel with 80 files each.
+
+**What was recorded.** Numbers only:
+
+- **Server window:** the server's `compaction` turn item, `completedAt − startedAt`, in wall-clock time on the
+  server, not the monotonic clock. `startedAt` is when the Claude adapter saw the "compacting" status.
+  `completedAt` is when it saw the status frame that reports a successful compaction or, if no such frame came
+  first, the `compact_boundary`.
+- **Claude's own figures:** the `compact_boundary` metadata (`trigger`, `duration_ms`, and the tokens before and
+  after), read from Claude's session log for that workload.
+- No message or file text was kept.
+- The homes, and the session logs Claude wrote for these four workloads (one dry run, three sample runs), were
+  removed afterwards.
+
+| Run | Started (UTC) | Server window | Claude `duration_ms` | Trigger | Tokens before | Tokens after | Reads since the previous compaction |
+| --- | ------------- | ------------- | -------------------- | ------- | ------------- | ------------ | ----------------------------------- |
+| 1   | 20:05:05.3    | 10.77 s       | 10,770               | auto    | 986,564       | 27,826       | 37                                  |
+| 2   | 20:11:44.0    | 9.24 s        | 9,217                | auto    | 986,546       | 27,551       | 37                                  |
+| 2   | 20:13:50.6    | 8.13 s        | 8,119                | auto    | 987,454       | 27,578       | 35                                  |
+| 3   | 20:11:46.5    | 9.70 s        | 9,681                | auto    | 986,794       | 27,646       | 37                                  |
+| 3   | 20:13:52.5    | 9.84 s        | 9,827                | auto    | 961,745       | 27,666       | 34                                  |
+
+- **Five samples.** All automatic, at 962k to 987k tokens: `claude-haiku-5-5` runs here with a context of about
+  1M tokens. The longest took 10.77 s and the shortest 8.13 s. Each server window is within 20 ms of Claude's own
+  figure.
+- **Runs 2 and 3 ran at the same time,** so their four samples shared the machine and the account.
+- **Every run read all its files and ended normally.** Each also ran one command before its first read, against
+  the request. No command ran inside a compaction window.
+- **Not covered:** compaction at a smaller context, a manual `/compact`, another Claude model, and compaction
+  while a steer is pending. The bound is Fable's to set from these figures.
