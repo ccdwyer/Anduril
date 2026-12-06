@@ -22690,9 +22690,20 @@
   "25b9420509b903c8": "Aplicado y verificado",
   "504539d108329a1f": "Aplicado, pero su comprobación falló",
   "0626108ab74fb9ea": "Retirado",
+  "f6bd45b274f3ff65": ["Enviándola de nuevo. La nueva: ", ["status"]],
+  "ee92a15a9eb8e00a": "Ya se envió de nuevo",
+  "77c475fb204869a9": ["Enviada de nuevo. La nueva: ", ["status"]],
+  "c2c704446b391548": [
+    "También llegó al agente a las ",
+    ["time"],
+    ", después de enviarse de nuevo, así que el agente podría actuar dos veces"
+  ],
   "a6912826bd6f0726": "No enviado: no puedes redirigir esta solicitud",
   "2f6d2f01e5c2491d": "No enviado: esta página va por delante del servidor. Recarga e inténtalo de nuevo",
   "89ada909f2e91d9f": "No enviado: esta corrección entra en conflicto con una anterior",
+  "f8a2265cb897a6e3": "No enviado: la corrección anterior ya no está bloqueada",
+  "337ab65df063c892": "No enviado: la corrección anterior aún podría ejecutarse, así que no se puede enviar de nuevo",
+  "feaf2aaecfd47fe5": "No enviado: la corrección anterior ya se envió de nuevo",
   "1e462f921114c70a": "Bloqueado, no enviado: este agente todavía no puede recibir correcciones durante una ejecución",
   "c2252d7e3414dcb2": "Bloqueado, no enviado: el agente no tenía ningún turno abierto para recibirla",
   "6768847eacebd5e9": "Bloqueado, no enviado: todavía no se puede trasladar al siguiente turno del agente",
@@ -22713,6 +22724,7 @@
   "b1df288442116b29": "Ningún paso puede recibir correcciones ahora mismo.",
   "2efea45e110e46f8": "El turno terminó antes de que el agente la leyera, así que continuó en un turno nuevo.",
   "c75d35c56a9de824": "El paso se reinició, así que esto fue a su nuevo intento.",
+  "088f5255397c681f": "Enviada de nuevo en lugar de una corrección anterior",
   "1bf8e55fe4a042ee": "Fuera de la redirección de la factory",
   "cfd6d3ac399b34a0": [
     [

@@ -22802,9 +22802,20 @@
   "25b9420509b903c8": "Appliqué et vérifié",
   "504539d108329a1f": "Appliqué, mais sa vérification a échoué",
   "0626108ab74fb9ea": "Retiré",
+  "f6bd45b274f3ff65": ["Nouvel envoi en cours. La nouvelle : ", ["status"]],
+  "ee92a15a9eb8e00a": "Elle a déjà été renvoyée",
+  "77c475fb204869a9": ["Renvoyée. La nouvelle : ", ["status"]],
+  "c2c704446b391548": [
+    "Elle a aussi atteint l’agent à ",
+    ["time"],
+    ", après avoir été renvoyée : l’agent pourrait donc agir deux fois"
+  ],
   "a6912826bd6f0726": "Non envoyé : vous ne pouvez pas réorienter cette demande",
   "2f6d2f01e5c2491d": "Non envoyé : cette page est en avance sur le serveur. Rechargez et réessayez",
   "89ada909f2e91d9f": "Non envoyé : cette correction est en conflit avec une précédente",
+  "f8a2265cb897a6e3": "Non envoyé : la correction précédente n’est plus bloquée",
+  "337ab65df063c892": "Non envoyé : la correction précédente pourrait encore s’exécuter, elle ne peut donc pas être renvoyée",
+  "feaf2aaecfd47fe5": "Non envoyé : la correction précédente a déjà été renvoyée",
   "1e462f921114c70a": "Bloqué, non envoyé : cet agent ne peut pas encore recevoir de correction pendant une exécution",
   "c2252d7e3414dcb2": "Bloqué, non envoyé : l’agent n’avait aucun tour ouvert pour la recevoir",
   "6768847eacebd5e9": "Bloqué, non envoyé : elle ne peut pas encore être reportée au prochain tour de l’agent",
@@ -22829,6 +22840,7 @@
   "b1df288442116b29": "Aucune étape ne peut recevoir de correction pour le moment.",
   "2efea45e110e46f8": "Le tour s’est terminé avant que l’agent la lise ; elle a donc été reprise dans un nouveau tour.",
   "c75d35c56a9de824": "L’étape a redémarré ; ceci a donc été envoyé à sa nouvelle tentative.",
+  "088f5255397c681f": "Renvoyée à la place d’une correction précédente",
   "1bf8e55fe4a042ee": "Hors réorientation de la factory",
   "cfd6d3ac399b34a0": [
     [

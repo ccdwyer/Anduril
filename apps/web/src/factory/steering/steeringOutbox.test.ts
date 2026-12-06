@@ -20,6 +20,7 @@ import {
 import {
   claimSteeringResend,
   enqueueSteeringSend,
+  findSteeringResend,
   mergeSteeringRecords,
   settleSteeringSend,
   unsentSteeringCommands,
@@ -48,6 +49,7 @@ const noStatus: SteeringCommandStatus = {
   notApplied: null,
   verified: null,
   escalation: null,
+  duplicateAtMs: null,
 };
 
 const receipt = (overrides: Partial<SteeringReceipt> = {}): SteeringReceipt => ({
@@ -375,11 +377,7 @@ describe("presentSteeringCommand", () => {
   // Q8: a Claude correction that missed its turn may still run; anything but Stop could apply it
   // twice. An ambiguous hold keeps Clarify and Withdraw in front.
   it("offers only Stop on a correction that missed its turn", () => {
-    for (const blockedReason of [
-      "queued_after_turn",
-      "ran_after_turn",
-      "session_ended_unrun",
-    ] as const) {
+    for (const blockedReason of ["queued_after_turn", "ran_after_turn"] as const) {
       const entry = settleSteeringSend(queued(), commandId, {
         type: "received",
         record: record({ deliveryState: "blocked" }, { blockedReason }),
@@ -402,6 +400,80 @@ describe("presentSteeringCommand", () => {
       );
       expect(held.actions).toEqual(["clarify", "withdraw", "stop"]);
     }
+  });
+
+  // Q8 (Fable 18:08 UTC): one that never ran before its session ended may be sent again, once,
+  // but not queued, which would send it a second time.
+  it("offers Send again, not Queue, when the session ended before it ran", () => {
+    const entry = settleSteeringSend(queued(), commandId, {
+      type: "received",
+      record: record({ deliveryState: "blocked" }, { blockedReason: "session_ended_unrun" }),
+    })[0]!;
+    expect(presentSteeringCommand(entry, { canQueue: true }).actions).toEqual(["stop", "resend"]);
+  });
+
+  it("offers neither Send again nor Queue once a command was sent again", () => {
+    const entry = settleSteeringSend(queued(), commandId, {
+      type: "received",
+      record: record(
+        { deliveryState: "blocked" },
+        { blockedReason: "session_ended_unrun", duplicateAtMs: 9_000 },
+      ),
+    })[0]!;
+    const newer = enqueueSteeringSend([], {
+      send: { ...send(CommandId.make("command:2")), resendOf: commandId },
+      targetLabel: "iOS build",
+      now: 2_000,
+    })[0]!;
+    const view = presentSteeringCommand(entry, { canQueue: true }, newer);
+    expect(view.actions).toEqual(["stop"]);
+    expect(view.resentAs).toEqual({ kind: "unsent" });
+    expect(view.duplicateAtMs).toBe(9_000);
+    expect(presentSteeringCommand(newer).resendOfEarlier).toBe(true);
+  });
+
+  it("offers Send again and Queue only to the correction's author", () => {
+    const entry = settleSteeringSend(queued(), commandId, {
+      type: "received",
+      record: record({ deliveryState: "blocked" }, { blockedReason: "no_open_turn" }),
+    })[0]!;
+    const other = { canQueue: true, author: SteeringAuthorId.make("pm:bob") };
+    expect(presentSteeringCommand(entry, other).actions).toEqual(["stop"]);
+    const own = { canQueue: true, author: entry.send.author };
+    expect(presentSteeringCommand(entry, own).actions).toEqual([
+      "stop",
+      "resend",
+      "queue_next_turn",
+    ]);
+  });
+
+  it("does not count a refused Send again as the replacement", () => {
+    const resend = (id: string) => ({ ...send(CommandId.make(id)), resendOf: commandId });
+    const refused = (
+      outbox: SteeringOutbox,
+      id: string,
+      reason: "future_revision" | "resend_exists",
+    ) =>
+      settleSteeringSend(
+        enqueueSteeringSend(outbox, { send: resend(id), targetLabel: "iOS build", now: 2_000 }),
+        CommandId.make(id),
+        { type: "rejected", reason },
+      );
+    const afterRefusal = refused([], "command:2", "future_revision");
+    expect(findSteeringResend(afterRefusal, commandId)).toBeNull();
+    const exists = refused(afterRefusal, "command:3", "resend_exists");
+    expect(findSteeringResend(exists, commandId)?.send.commandId).toBe("command:3");
+    const pending = enqueueSteeringSend(exists, {
+      send: resend("command:4"),
+      targetLabel: "iOS build",
+      now: 3_000,
+    });
+    expect(findSteeringResend(pending, commandId)?.send.commandId).toBe("command:4");
+    const accepted = settleSteeringSend(pending, CommandId.make("command:4"), {
+      type: "received",
+      record: record({ commandId: CommandId.make("command:4") }),
+    });
+    expect(findSteeringResend([...accepted].toReversed(), commandId)?.transport).toBe("received");
   });
 
   it("keeps Clarify on an undeliverable correction whose hold is ambiguous", () => {
@@ -473,7 +545,7 @@ describe("presentSteeringCommand", () => {
     expect(released("immaterial")).toEqual({ kind: "immaterial" });
   });
 
-  it("drops withdrawn and passing commands from the open list", () => {
+  it("drops withdrawn and passing commands from the open list, unless they ran twice", () => {
     const entry = (r: SteeringCommandRecord) =>
       settleSteeringSend(queued(), commandId, { type: "received", record: r })[0]!;
     expect(isSteeringCommandOpen(entry(record({ deliveryState: "withdrawn" })))).toBe(false);
@@ -487,5 +559,7 @@ describe("presentSteeringCommand", () => {
         entry(record({ deliveryState: "applied" }, { verified: { passed: false } })),
       ),
     ).toBe(true);
+    const twice = { verified: { passed: true }, duplicateAtMs: 9_000 };
+    expect(isSteeringCommandOpen(entry(record({ deliveryState: "applied" }, twice)))).toBe(true);
   });
 });

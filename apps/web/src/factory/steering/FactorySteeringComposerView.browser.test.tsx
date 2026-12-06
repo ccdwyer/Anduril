@@ -133,6 +133,7 @@ const entry = (
             notApplied: null,
             verified: null,
             escalation: null,
+            duplicateAtMs: null,
             ...status,
           },
           confirmation,
@@ -467,6 +468,77 @@ describe("FactorySteeringComposerView", () => {
     const list = screen.getByRole("list", { name: "Your corrections" });
     await expect.element(list.getByRole("button", { name: "Stop iOS build" })).toBeVisible();
     await expect.element(list.getByRole("button", { name: "Send again" })).not.toBeInTheDocument();
+  });
+
+  // Q8 (Fable 18:08 UTC): a command sent again shows the new one's status, no second re-send,
+  // and when it still reached the agent; the new one says what it replaced.
+  it("links a command sent again to the new one and marks a late duplicate", async () => {
+    const blocked = entry(
+      { deliveryState: "blocked" },
+      { blockedReason: "session_ended_unrun", duplicateAtMs: 42 },
+    );
+    const newer: SteeringOutboxEntry = {
+      ...entry({ deliveryState: "received", commandId: CommandId.make("command:2") }),
+      send: { ...blocked.send, commandId: CommandId.make("command:2"), resendOf: commandId },
+    };
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          targets: [ios],
+          entries: [blocked, newer],
+          resentAsFor: (id) => (id === commandId ? newer : null),
+        })}
+      />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-command-resent"))
+      .toHaveTextContent("Sent again. The new one: Received by the factory");
+    const duplicate = screen.getByTestId("factory-command-duplicate");
+    await expect.element(duplicate).toBeVisible();
+    expect(duplicate.element().textContent).toContain(
+      "It also reached the agent at t+42, after it was sent again",
+    );
+    await expect.element(screen.getByText("Sent again for an earlier correction")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Send again" }))
+      .not.toBeInTheDocument();
+  });
+
+  // Sol C1: a re-send is not called sent again, on either row, until its receipt arrives.
+  it("says a command is being sent again until the new one's receipt arrives", async () => {
+    const blocked = entry({ deliveryState: "blocked" }, { blockedReason: "session_ended_unrun" });
+    const resend = { ...blocked.send, commandId: CommandId.make("command:2"), resendOf: commandId };
+    const pending: SteeringOutboxEntry = {
+      ...blocked,
+      send: resend,
+      transport: "unsent",
+      record: null,
+    };
+    const refused: SteeringOutboxEntry = {
+      ...pending,
+      transport: "rejected",
+      rejection: "resend_exists",
+    };
+    const resentLine = async (newer: SteeringOutboxEntry) => {
+      await using screen = await render(
+        <FactorySteeringComposerView
+          {...props({
+            targets: [ios],
+            entries: [blocked, newer],
+            resentAsFor: (id) => (id === commandId ? newer : null),
+          })}
+        />,
+      );
+      const line = screen.getByTestId("factory-command-resent");
+      await expect.element(line).toBeVisible();
+      const earlier = screen.getByText("Sent again for an earlier correction").query();
+      return { text: line.element().textContent, linked: earlier !== null };
+    };
+    expect(await resentLine(pending)).toEqual({
+      text: "Sending it again. The new one: Unsent: the factory has not received this yet",
+      linked: false,
+    });
+    expect(await resentLine(refused)).toEqual({ text: "It was already sent again", linked: false });
   });
 
   // Sol Q1: a Send's own reply has no reason yet; it must not claim "not sent" meanwhile.

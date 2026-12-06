@@ -3,6 +3,7 @@ import type {
   FactoryControlMode,
   FactoryIntentRevision,
   FactoryStepId,
+  SteeringAuthorId,
   SteeringConfirmation,
   SteeringNotAppliedCause,
 } from "@t3tools/contracts";
@@ -43,7 +44,11 @@ export interface FactorySteeringComposerViewProps {
   readonly offline: boolean;
   /** Null when the server has not said who this author is: nothing can be sent. */
   readonly canSend: boolean;
+  /** Q8: only this author may send a correction again; omitted, nobody is excluded. */
+  readonly author?: SteeringAuthorId | null;
   readonly entries: ReadonlyArray<SteeringOutboxEntry>;
+  /** Q8: the newer command sent again for this one, looked up across the whole outbox. */
+  readonly resentAsFor?: (commandId: CommandId) => SteeringOutboxEntry | null;
   readonly formatServerTime: (serverMs: number) => string;
   readonly onTextChange: (text: string) => void;
   readonly onPick: (target: FactoryComposerTarget) => void;
@@ -239,7 +244,11 @@ function CommandList(
   return (
     <ol aria-label={gt`Your corrections`} className="mt-3 space-y-2 border-t border-border pt-2">
       {props.entries.map((entry) => {
-        const view = presentSteeringCommand(entry, { canQueue: props.canQueueFor(entry) });
+        const view = presentSteeringCommand(
+          entry,
+          { canQueue: props.canQueueFor(entry), author: props.author },
+          props.resentAsFor?.(entry.send.commandId) ?? null,
+        );
         return (
           <li key={view.commandId} className="text-xs" data-command-id={view.commandId}>
             <p className="truncate text-foreground">
@@ -265,6 +274,21 @@ function CommandList(
             {view.retargeted === null ? null : (
               <p className="text-muted-foreground">
                 <T>The step restarted, so this went to its new attempt.</T>
+              </p>
+            )}
+            {view.resendOfEarlier && entry.record !== null ? (
+              <p className="text-muted-foreground">
+                <T>Sent again for an earlier correction</T>
+              </p>
+            ) : null}
+            {view.resentAs === null ? null : (
+              <p className="text-muted-foreground" data-testid="factory-command-resent">
+                {resentText(view.resentAs, props.formatServerTime, gt)}
+              </p>
+            )}
+            {view.duplicateAtMs === null ? null : (
+              <p className="text-muted-foreground" data-testid="factory-command-duplicate">
+                {duplicateText(props.formatServerTime(view.duplicateAtMs), gt)}
               </p>
             )}
             <Actions view={view} {...props} entry={entry} />
@@ -324,7 +348,36 @@ function rejectedText(reason: SteeringSendRejection, gt: Translate): string {
       return gt`Not sent: this page is ahead of the server. Reload and try again`;
     case "command_id_reused":
       return gt`Not sent: this correction conflicts with an earlier one`;
+    case "resend_not_blocked":
+      return gt`Not sent: the earlier correction is no longer blocked`;
+    case "resend_not_allowed":
+      return gt`Not sent: the earlier correction may still run, so it can't be sent again`;
+    case "resend_exists":
+      return gt`Not sent: the earlier correction was already sent again`;
   }
+}
+
+// Q8: the server only knows of a re-send once its receipt exists; a refusal may name one.
+function resentText(
+  resentAs: SteeringCommandHeadline,
+  formatServerTime: (serverMs: number) => string,
+  gt: Translate,
+): string {
+  const status = headlineText(resentAs, formatServerTime, gt);
+  switch (resentAs.kind) {
+    case "unsent":
+    case "sending":
+      return gt`Sending it again. The new one: ${{ status }}`;
+    case "rejected":
+      return gt`It was already sent again`;
+    default:
+      return gt`Sent again. The new one: ${{ status }}`;
+  }
+}
+
+// Q8: the server marks a command that still reached the agent after it was sent again.
+function duplicateText(time: string, gt: Translate): string {
+  return gt`It also reached the agent at ${{ time }}, after it was sent again, so the agent may act on it twice`;
 }
 
 function blockedText(

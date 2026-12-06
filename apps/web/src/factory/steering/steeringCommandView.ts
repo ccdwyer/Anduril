@@ -6,6 +6,7 @@ import type {
   SteeringConfirmation,
   SteeringDeliveryLevel,
   SteeringNotAppliedCause,
+  SteeringAuthorId,
   SteeringReceipt,
   SteeringSend,
   SteeringUndeliverableReason,
@@ -32,6 +33,8 @@ export interface SteeringCommandStatus {
   readonly notApplied: SteeringNotAppliedCause | null;
   readonly verified: { readonly passed: boolean } | null;
   readonly escalation: "author" | "owner" | null;
+  /** Q8: when this command still reached the agent after it was sent again (server clock). */
+  readonly duplicateAtMs: number | null;
 }
 
 export interface SteeringCommandRecord {
@@ -42,7 +45,14 @@ export interface SteeringCommandRecord {
 }
 
 /** Why the server refused a Send outright. No receipt exists and nothing reached the agent. */
-export type SteeringSendRejection = "command_id_reused" | "future_revision" | "not_permitted";
+export type SteeringSendRejection =
+  | "command_id_reused"
+  | "future_revision"
+  | "not_permitted"
+  // Send again (Q8): the earlier command is not Blocked, may still run, or was sent again already.
+  | "resend_not_blocked"
+  | "resend_not_allowed"
+  | "resend_exists";
 
 /**
  * One Send as this client knows it. `unsent`: no receipt is known, so the factory may not have it
@@ -121,6 +131,12 @@ export interface SteeringCommandPresentation {
     readonly from: FactoryAttemptId;
     readonly to: FactoryAttemptId | null;
   } | null;
+  /** Q8: this command was sent again for an earlier, Blocked one. */
+  readonly resendOfEarlier: boolean;
+  /** Q8: this command was sent again; the newer command's headline. */
+  readonly resentAs: SteeringCommandHeadline | null;
+  /** Q8: this command still reached the agent after it was sent again (server clock). */
+  readonly duplicateAtMs: number | null;
   readonly actions: ReadonlyArray<SteeringCommandAction>;
 }
 
@@ -194,11 +210,10 @@ const headlineFor = (entry: SteeringOutboxEntry): SteeringCommandHeadline => {
  * reports next-turn delivery for the target.
  */
 // Q8: a Claude correction that missed its turn may still run; Send again or Queue could apply it
-// twice, so Stop only.
+// twice, so Stop only. One that never ran before its session ended may be sent again, once.
 const MISSED_TURN: ReadonlySet<SteeringCommandBlockedReason> = new Set([
   "queued_after_turn",
   "ran_after_turn",
-  "session_ended_unrun",
 ]);
 
 const blockedActions = (
@@ -206,6 +221,7 @@ const blockedActions = (
   canQueue: boolean,
 ): ReadonlyArray<SteeringCommandAction> => {
   if (reason !== null && MISSED_TURN.has(reason)) return ["stop"];
+  if (reason === "session_ended_unrun") return ["stop", "resend"];
   return [
     "stop",
     ...(reason === "adapter_refused" ||
@@ -248,13 +264,23 @@ const actionsFor = (
   }
 };
 
+// A command is sent again at most once (Q8), and only by its author.
+const RESENDS: ReadonlySet<SteeringCommandAction> = new Set(["resend", "queue_next_turn"]);
+
+/** `resentAs`: the newer command sent again for this one, if any. `author`: who is looking. */
 export const presentSteeringCommand = (
   entry: SteeringOutboxEntry,
-  target: { readonly canQueue: boolean } = { canQueue: false },
+  target: { readonly canQueue: boolean; readonly author?: SteeringAuthorId | null | undefined } = {
+    canQueue: false,
+  },
+  resentAs: SteeringOutboxEntry | null = null,
 ): SteeringCommandPresentation => {
   const headline = headlineFor(entry);
   const hold = entry.record === null ? ({ kind: "none" } as const) : holdLine(entry.record);
   const receipt = entry.record?.receipt ?? null;
+  const actions = actionsFor(headline, hold, target.canQueue);
+  const resendable =
+    resentAs === null && (target.author === undefined || target.author === entry.send.author);
   return {
     commandId: entry.send.commandId,
     kind: entry.send.kind,
@@ -267,12 +293,16 @@ export const presentSteeringCommand = (
       receipt?.retargetedFromAttemptId != null
         ? { from: receipt.retargetedFromAttemptId, to: receipt.targetAttemptId }
         : null,
-    actions: actionsFor(headline, hold, target.canQueue),
+    resendOfEarlier: entry.send.resendOf !== undefined,
+    resentAs: resentAs === null ? null : headlineFor(resentAs),
+    duplicateAtMs: entry.record?.status.duplicateAtMs ?? null,
+    actions: resendable ? actions : actions.filter((action) => !RESENDS.has(action)),
   };
 };
 
-/** Commands still worth showing: not withdrawn, not verified as passing. */
+/** Commands still worth showing: not withdrawn, not verified as passing, unless run twice (Q8). */
 export const isSteeringCommandOpen = (entry: SteeringOutboxEntry): boolean => {
+  if (entry.record?.status.duplicateAtMs != null) return true;
   const headline = headlineFor(entry);
   return !(headline.kind === "withdrawn" || (headline.kind === "verified" && headline.passed));
 };

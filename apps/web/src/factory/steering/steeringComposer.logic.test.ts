@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildSteeringResend,
   buildSteeringSend,
   joinCorrectionText,
   resolveSteeringComposer,
@@ -145,5 +146,28 @@ describe("correction text around context chips", () => {
     for (const typed of ["Fix the ", "Fix the header", ""]) {
       expect(splitCorrectionText(joinCorrectionText(typed, references)).text).toBe(typed);
     }
+  });
+});
+
+// Q8: Send again names the Blocked command it replaces, so the server allows one re-send only.
+describe("buildSteeringResend", () => {
+  it("makes a new command linked to the Blocked one, aimed at the step's current attempt", () => {
+    const blocked = send({ kind: "ready", target: ios, seenAttemptId: ios.attemptId });
+    if (blocked === null) throw new Error("no send");
+    const resend = buildSteeringResend({
+      blocked: { ...blocked, resendOf: CommandId.make("command:0") },
+      commandId: CommandId.make("command:2"),
+      author: SteeringAuthorId.make("pm:alice"),
+      kind: "steer",
+      expectedIntentRevision: FactoryIntentRevision.make(3),
+      currentAttemptId: FactoryAttemptId.make("attempt:ios-2"),
+    });
+    expect(resend).toEqual({
+      ...blocked,
+      commandId: CommandId.make("command:2"),
+      target: { stepId: ios.stepId, seenAttemptId: FactoryAttemptId.make("attempt:ios-2") },
+      expectedIntentRevision: FactoryIntentRevision.make(3),
+      resendOf: blocked.commandId,
+    });
   });
 });
