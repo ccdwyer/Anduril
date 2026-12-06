@@ -22635,7 +22635,7 @@
   "28446ef38d63c20f": "A factory não conseguiu salvar isso. Tente novamente.",
   "ed8feddc65f7360e": "A factory não respondeu. Tente novamente.",
   "83fd6bced59b975d": "Direcionamento da factory",
-  "03c73b2bb4b8c8d9": "Factory congelada: as correções são recebidas e entregues quando ela for retomada",
+  "7cde19d70c1eee34": "Factory congelada: uma correção ainda chega a um turno aberto. Uma que precisa de um novo turno fica retida durante o congelamento",
   "deef9ae7414ecf18": "Factory em esvaziamento: as correções são recebidas; nenhuma solicitação nova começa",
   "fc13b98c9e67b944": "Correção",
   "14861b9522f0ec88": ["Correção para ", ["label"]],

@@ -22730,7 +22730,7 @@
   "28446ef38d63c20f": "La factory n’a pas pu l’enregistrer. Réessayez.",
   "ed8feddc65f7360e": "La factory n’a pas répondu. Réessayez.",
   "83fd6bced59b975d": "Réorientation de la factory",
-  "03c73b2bb4b8c8d9": "Factory gelée : les corrections sont reçues et transmises à la reprise",
+  "7cde19d70c1eee34": "Factory gelée : une correction atteint toujours un tour ouvert. Une correction qui demande un nouveau tour est retenue pendant le gel",
   "deef9ae7414ecf18": "Factory en vidange : les corrections sont reçues ; aucune nouvelle demande ne démarre",
   "fc13b98c9e67b944": "Correction",
   "14861b9522f0ec88": ["Correction pour ", ["label"]],

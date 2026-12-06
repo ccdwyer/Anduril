@@ -22473,7 +22473,7 @@
   "28446ef38d63c20f": "Factoryn kunde inte spara det. Försök igen.",
   "ed8feddc65f7360e": "Factoryn svarade inte. Försök igen.",
   "83fd6bced59b975d": "Factory-omstyrning",
-  "03c73b2bb4b8c8d9": "Factory fryst: korrigeringar tas emot och levereras när den återupptas",
+  "7cde19d70c1eee34": "Factory fryst: en korrigering når fortfarande en tur som är öppen. En som behöver en ny tur hålls kvar medan frysningen pågår",
   "deef9ae7414ecf18": "Factory töms: korrigeringar tas emot; inga nya förfrågningar startar",
   "fc13b98c9e67b944": "Korrigering",
   "14861b9522f0ec88": ["Korrigering för ", ["label"]],
