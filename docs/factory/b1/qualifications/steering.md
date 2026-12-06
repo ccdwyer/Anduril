@@ -121,6 +121,22 @@ running turn.
 - Tests: under freeze no new turn, attempt, claim or release starts; a `claimed` effect still settles; lifting
   delivers held hand-offs in order.
 
+## Q6. Credential separation (2026-12-06 00:55 UTC)
+
+**Ruling.** Build items 1–4 now with fabricated credentials and disposable fixtures:
+
+1. an allow-listed builder environment, tested so that a new variable is absent by default;
+2. builder worktrees with an empty credential helper and a failing push URL;
+3. no publication or PR/issue MCP families in builder threads;
+4. the fixture test.
+
+Also build a run-as-builder configuration switch. A separate uid is the required design, but the machine change
+waits for Chris to supply the admin step and a builder sign-in that is not his own. Until then B1-16 stays open:
+part one passes, part two is a miss. Every report says "a builder on this Mac can still read other projects'
+credential files". Conditions for the uid step: reads are attempted from the builder user against fabricated
+files at the usual locations; the user is unprivileged; sudoers allows running only as that user; worktrees are
+not readable across projects; the commands to add and remove it are documented.
+
 ## Where the code stands
 
 The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
@@ -171,6 +187,18 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - under freeze, a verdict that would release a publication hold is not applied. The hold stays held, and
     `hold.frozen` says why. On lift, `classifyPending` applies it against the current revision.
 
+- Q6 items 1 to 4, in `apps/server/src/factory/builder/BuilderIsolation.ts`, not yet wired:
+  - `builderEnvironment` starts empty and keeps a fixed list of names. Credential variables, the SSH agent
+    socket and any variable added later are absent. A test shows that.
+  - the same environment carries git config that outranks every config file: an empty credential helper,
+    origin's push URL reset to a transport that does not exist, and every push URL prefix rewritten to it;
+  - `builderMcpCapabilities` withholds the pull request and issue families;
+  - the fixture test runs real git in a disposable directory with a fabricated credential helper and token
+    variables. The server's environment pushes and reads the fabricated credential. A builder's push to
+    origin, to a path and to a URL all fail, the helper is never called, and its shell sees no token;
+  - `FactoryBuilderConfig.runAsUser` is the run-as-builder switch, off by default. When set, `builderLaunch`
+    runs the process through `sudo -n -u <user>`.
+
 **Not done**
 
 - Q2 condition 2: reporting ambiguous verdicts by cause is B1-20 reporting. Steering records the cause on every
@@ -192,3 +220,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     claimed;
   - give `control.changed` its PM label.
 - Q5, not owned by steering: freezing new attempts, new steps and automatic retries sits in upstream's runtime.
+- Q6 part two is a miss: a builder on this Mac can still read other projects' credential files. The builder
+  user waits for Chris's admin step and a builder sign-in that is not his own.
+- Q6 wiring: apply `builderEnvironment` and `builderLaunch` where builder provider processes start, and
+  `builderMcpCapabilities` where their MCP session is issued. This needs a way to tell a builder thread
+  apart when its session starts.

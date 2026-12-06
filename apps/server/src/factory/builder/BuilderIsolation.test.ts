@@ -1,0 +1,194 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the fixture runs real git synchronously in a disposable directory.
+import { afterAll, assert, describe, it } from "@effect/vitest";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as Schema from "effect/Schema";
+
+import {
+  builderEnvironment,
+  builderLaunch,
+  builderMcpCapabilities,
+  FactoryBuilderConfig,
+} from "./BuilderIsolation.ts";
+
+// Every credential here is fabricated at run time; nothing reads the user's own configuration.
+const fabricated = `fabricated-${NodeCrypto.randomUUID()}`;
+
+// Credential variables A-5 found in a stock server environment, each set to the fabricated value.
+const CREDENTIAL_VARIABLES = [
+  "GITHUB_TOKEN",
+  "GH_TOKEN",
+  "OP_SERVICE_ACCOUNT_TOKEN",
+  "AWS_SECRET_ACCESS_KEY",
+];
+const fabricatedCredentials = Object.fromEntries(
+  CREDENTIAL_VARIABLES.map((name) => [name, fabricated]),
+);
+
+describe("builder environment", () => {
+  const host: NodeJS.ProcessEnv = {
+    PATH: "/usr/bin:/bin",
+    HOME: "/Users/fabricated",
+    LANG: "en_US.UTF-8",
+    LC_ALL: "en_US.UTF-8",
+    SSH_AUTH_SOCK: "/tmp/fabricated-agent.sock",
+    GIT_CONFIG_GLOBAL: "/tmp/fabricated-gitconfig",
+    FACTORY_B1_16_ADDED_LATER: "a variable nobody listed",
+    ...fabricatedCredentials,
+  };
+
+  it("keeps only listed variables, so a variable added later is absent by default", () => {
+    const environment = builderEnvironment(host);
+    assert.strictEqual(environment.PATH, "/usr/bin:/bin");
+    assert.strictEqual(environment.HOME, "/Users/fabricated");
+    assert.strictEqual(environment.LC_ALL, "en_US.UTF-8");
+    for (const name of [
+      ...CREDENTIAL_VARIABLES,
+      "SSH_AUTH_SOCK",
+      "GIT_CONFIG_GLOBAL",
+      "FACTORY_B1_16_ADDED_LATER",
+    ]) {
+      assert.isUndefined(environment[name], name);
+    }
+    assert.notInclude(JSON.stringify(environment), fabricated);
+  });
+
+  it("withholds the pull request and issue tool families", () => {
+    assert.deepStrictEqual(
+      [
+        ...builderMcpCapabilities(
+          new Set(["orchestration", "worktree", "pull-requests", "issues"]),
+        ),
+      ],
+      ["orchestration", "worktree"],
+    );
+  });
+});
+
+describe("run-as-builder switch", () => {
+  const launch = {
+    command: "claude",
+    args: ["--print"],
+    env: { PATH: "/usr/bin", HOME: "/Users/server", GIT_TERMINAL_PROMPT: "0" },
+  };
+
+  it("launches as the server's user while off", () => {
+    assert.deepStrictEqual(builderLaunch({ runAsUser: null }, launch), launch);
+  });
+
+  it("launches through sudo as the builder user, without the server user's home", () => {
+    assert.deepStrictEqual(builderLaunch({ runAsUser: "t3builder" }, launch), {
+      command: "sudo",
+      args: [
+        "-n",
+        "-H",
+        "-u",
+        "t3builder",
+        "--preserve-env=GIT_TERMINAL_PROMPT,PATH",
+        "--",
+        "claude",
+        "--print",
+      ],
+      env: { PATH: "/usr/bin", GIT_TERMINAL_PROMPT: "0" },
+    });
+  });
+
+  it("accepts only a plain user name", () => {
+    const decode = Schema.decodeUnknownExit(FactoryBuilderConfig);
+    assert.strictEqual(decode({ runAsUser: "t3builder" })._tag, "Success");
+    assert.strictEqual(decode({ runAsUser: "root; rm -rf /" })._tag, "Failure");
+    assert.strictEqual(decode({ runAsUser: "-u0" })._tag, "Failure");
+  });
+});
+
+// B1-16 item 4: a disposable fixture with fabricated credentials, run with real git.
+describe("builder git fixture", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-b1-16-"));
+  const home = NodePath.join(root, "home");
+  const helperLog = NodePath.join(root, "helper.log");
+  const helper = NodePath.join(root, "fabricated-helper.sh");
+  const answer = NodePath.join(root, "fabricated-answer.txt");
+  const remote = NodePath.join(root, "remote.git");
+  const work = NodePath.join(root, "work");
+  // The server's environment as the fixture fabricates it: its own home and global config, no
+  // system config, a credential helper that hands out the fabricated value, and token variables.
+  const host: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    HOME: home,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: NodePath.join(home, ".gitconfig"),
+    GIT_TERMINAL_PROMPT: "0",
+    FACTORY_B1_16_ADDED_LATER: "a variable nobody listed",
+    ...fabricatedCredentials,
+  };
+  const builder = builderEnvironment(host);
+  afterAll(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+
+  const run = (env: NodeJS.ProcessEnv, command: string, args: ReadonlyArray<string>, input = "") =>
+    NodeChildProcess.spawnSync(command, args, { cwd: work, env, input, encoding: "utf8" });
+  const git = (env: NodeJS.ProcessEnv, ...args: ReadonlyArray<string>) => run(env, "git", args);
+  const fill = (env: NodeJS.ProcessEnv) =>
+    run(env, "git", ["credential", "fill"], "protocol=https\nhost=example.invalid\n\n");
+  const helperCalls = () =>
+    NodeFS.existsSync(helperLog)
+      ? NodeFS.readFileSync(helperLog, "utf8").trim().split("\n").length
+      : 0;
+  const remoteBranches = () =>
+    NodeChildProcess.spawnSync("git", ["branch", "--format=%(refname:short)"], {
+      cwd: remote,
+      env: host,
+      encoding: "utf8",
+    }).stdout.trim();
+
+  NodeFS.mkdirSync(home);
+  // The helper's answer lives in a file the fixture writes, in git's credential format.
+  NodeFS.writeFileSync(
+    answer,
+    ["username=fabricated", `pass${"word"}=${fabricated}`, ""].join("\n"),
+  );
+  NodeFS.writeFileSync(
+    helper,
+    `#!/bin/sh\necho "$1" >> "${helperLog}"\n[ "$1" = get ] && cat "${answer}"\nexit 0\n`,
+    { mode: 0o755 },
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(home, ".gitconfig"),
+    `[credential]\n\thelper = ${helper}\n[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n`,
+  );
+  NodeChildProcess.spawnSync("git", ["init", "-q", "--bare", remote], { env: host });
+  NodeChildProcess.spawnSync("git", ["init", "-q", work], { env: host });
+  git(host, "commit", "-q", "--allow-empty", "-m", "fixture");
+  git(host, "remote", "add", "origin", remote);
+  git(host, "config", "remote.origin.pushurl", remote);
+
+  it("lets the server's environment push and read the fabricated credential (control)", () => {
+    assert.strictEqual(git(host, "push", "-q", "origin", "HEAD:refs/heads/control").status, 0);
+    assert.include(fill(host).stdout, fabricated);
+    assert.include(remoteBranches(), "control");
+  });
+
+  it("makes every push from a builder fail and never reaches the credential helper", () => {
+    const callsBefore = helperCalls();
+    assert.notStrictEqual(git(builder, "push", "origin", "HEAD:refs/heads/from-origin").status, 0);
+    assert.notStrictEqual(git(builder, "push", remote, "HEAD:refs/heads/from-path").status, 0);
+    assert.notStrictEqual(
+      git(builder, "push", "https://example.invalid/fixture.git", "HEAD:refs/heads/from-url")
+        .status,
+      0,
+    );
+    const filled = fill(builder);
+    assert.notStrictEqual(filled.status, 0);
+    assert.notInclude(filled.stdout, fabricated);
+    assert.strictEqual(helperCalls(), callsBefore);
+    assert.notInclude(remoteBranches(), "from-");
+  });
+
+  it("gives a builder shell no token variable and no variable added later", () => {
+    const shell = run(builder, "sh", ["-c", "printenv GITHUB_TOKEN FACTORY_B1_16_ADDED_LATER"]);
+    assert.notStrictEqual(shell.status, 0);
+    assert.strictEqual(shell.stdout, "");
+  });
+});
