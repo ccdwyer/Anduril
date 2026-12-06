@@ -75,6 +75,8 @@ export const settleSteeringSend = (
   outcome: SteeringSendOutcome,
 ): SteeringOutbox =>
   update(outbox, commandId, (entry) => {
+    // A conflict is final: a late reply to an earlier request never replaces it.
+    if (entry.rejection === "command_id_reused") return entry;
     switch (outcome.type) {
       case "received":
         // A record from the server's state is newer than the Send's own reply.
@@ -99,6 +101,15 @@ export const settleSteeringSend = (
     }
   });
 
+// The server stores the session's actor as the author, so the client's author is not compared.
+const sameSend = (left: SteeringSend, right: SteeringSend): boolean =>
+  left.requestId === right.requestId &&
+  left.target.stepId === right.target.stepId &&
+  left.target.seenAttemptId === right.target.seenAttemptId &&
+  left.expectedIntentRevision === right.expectedIntentRevision &&
+  left.kind === right.kind &&
+  left.content === right.content;
+
 /**
  * The server's current records for this author's commands. A record proves the receipt, so it
  * settles an unsent or in-flight entry too. Records this client never sent (another tab) are added.
@@ -109,10 +120,19 @@ export const mergeSteeringRecords = (
   input: { readonly now: number; readonly labelFor: (send: SteeringSend) => string },
 ): SteeringOutbox => {
   const byId = new Map(records.map((record) => [record.receipt.commandId, record] as const));
-  const merged = outbox.map((entry) => {
+  const merged = outbox.map((entry): SteeringOutboxEntry => {
     const record = byId.get(entry.send.commandId);
     if (record === undefined) return entry;
     byId.delete(entry.send.commandId);
+    // Fable 19:48 UTC: a record of different content under this id is not this Send's receipt.
+    if (!sameSend(entry.send, record.send)) {
+      return {
+        ...entry,
+        transport: "rejected" as const,
+        rejection: "command_id_reused",
+        record: null,
+      };
+    }
     return {
       ...entry,
       transport: "received" as const,

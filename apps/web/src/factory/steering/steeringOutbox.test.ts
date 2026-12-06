@@ -129,6 +129,44 @@ describe("steering outbox (B1-9)", () => {
     expect(unsentSteeringCommands(merged)).toEqual([]);
   });
 
+  // Fable 19:48 UTC: a record of different content under this id is a conflict, never a receipt.
+  it("shows a conflict when the server's record under this id has other content", () => {
+    const other = { ...send(), content: "Use the old icon." };
+    const merged = mergeSteeringRecords(queued(), [{ ...record(), send: other }], {
+      now: 5_000,
+      labelFor: () => "unused",
+    });
+    expect(merged).toHaveLength(1);
+    expect(presentOnly(merged).headline).toEqual({
+      kind: "rejected",
+      reason: "command_id_reused",
+    });
+    expect(unsentSteeringCommands(merged)).toEqual([]);
+  });
+
+  it("keeps the conflict when a late reply to the request in flight arrives", () => {
+    const { outbox } = claimSteeringResend(queued(), commandId);
+    const other = { ...send(), content: "Use the old icon." };
+    const conflicted = mergeSteeringRecords(outbox, [{ ...record(), send: other }], {
+      now: 5_000,
+      labelFor: () => "unused",
+    });
+    const late = settleSteeringSend(conflicted, commandId, {
+      type: "rejected",
+      reason: "not_permitted",
+    });
+    expect(presentOnly(late).headline).toEqual({ kind: "rejected", reason: "command_id_reused" });
+  });
+
+  it("still settles from a record whose author the server set", () => {
+    const stamped = { ...send(), author: SteeringAuthorId.make("environment-owner") };
+    const merged = mergeSteeringRecords(queued(), [{ ...record(), send: stamped }], {
+      now: 5_000,
+      labelFor: () => "unused",
+    });
+    expect(presentOnly(merged).headline).toEqual({ kind: "received" });
+  });
+
   it("does not undo a known receipt when a late reply is lost", () => {
     const { outbox } = claimSteeringResend(queued(), commandId);
     const merged = mergeSteeringRecords(outbox, [{ ...record(), send: send() }], {

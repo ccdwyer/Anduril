@@ -111,28 +111,26 @@ Fable made two checks scoring prerequisites (19:48 UTC): a malformed `commandId`
 of a `commandId` with different content is refused with a visible error, never treated as already received. At 19:55
 UTC Fable put the first check in the contract schema: `^[A-Za-z0-9_:-]{1,128}$` on every steering input that takes a
 command id, with no new refusal literal. Steering builds it; at `d9257eee5c` the schema still accepts any trimmed,
-non-empty id. The composer's side, read at `d9257eee5c`:
+non-empty id. The composer's side:
 
 - Every id the composer makes is a random UUID v4 (`randomUUID` in `apps/web/src/lib/utils.ts`): 36 characters of
   `[0-9a-f-]`, so it passes the 19:55 pattern. Send again and Queue make a new id. A retry of a Send reuses its
   id with the same content, and repeated Stop presses for a step reuse one id and payload until delivery is confirmed.
-- A Send the server refuses as `command_id_reused` is shown as "Not sent: this correction conflicts with an earlier
-  one", as long as no record with that id has reached the composer. A refused Stop shows "This conflicts with an
-  earlier action". Confirm, Withdraw and Clarify have no such refusal reason in the contract.
-- Gap: the composer matches the server's records to its Sends by id alone (`mergeSteeringRecords` in
-  `steeringOutbox.ts`). If the server held a record for the same id with different content, the row would show that
-  record as received and the refusal would be lost. The composer does not reuse an id with new content, so this was
-  not reached here. Visible conflict handling on the composer side is still open.
+- A Send the server refuses as `command_id_reused` reads "Not sent: this correction conflicts with an earlier one". A
+  refused Stop reads "This conflicts with an earlier action". Confirm, Withdraw and Clarify have no such refusal
+  reason in the contract.
+- The composer matches the server's records to its Sends by id. A record under the same id whose content differs
+  is not taken as this Send's receipt: the row shows the same conflict copy, and the Send is not retried
+  (`mergeSteeringRecords` in `steeringOutbox.ts`). The author is not compared, because the server records the
+  session's actor as the author. Two unit tests cover the conflict and the server-set author.
 - Sends reloaded from this browser's storage are not checked against the pattern when they load. Once the schema
   check lands, a corrupted stored id would fail on the client before it is sent, and the composer would retry it
-  without showing an error. Only tampered or corrupted storage can produce one.
+  without showing an error. Only tampered or corrupted storage can produce one. It is left as a recorded limit:
+  checking it on load would copy the pattern into the client before Steering's contract has it.
 
 ## Not done
 
 Open, not scoring prerequisites unless a later ruling says so:
-
-- Visible conflict handling for a reused `commandId` whose record reaches the composer (part of Fable's 19:48 UTC
-  scoring prerequisite; see above).
 
 - Escalate on a Blocked delivery (`factory.steering.escalate`, B1-13) is a scoring prerequisite (Fable, 06:16 UTC,
   restated 18:08 UTC). Steering builds the command; the composer adds the button and the escalated line with it.
