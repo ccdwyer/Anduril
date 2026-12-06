@@ -1,0 +1,123 @@
+# B1 qualifications: agent steering
+
+This file records rulings that decide how the B1 steering tickets (B1-7 to B1-18) may be qualified. It does not
+change the signed register in [`baseline/freeze/README.md`](../../baseline/freeze/README.md). Each ruling below goes
+into the register amendment that comes before B1 scoring, and that amendment needs Fable's signature on the new
+blob. Live-progress rulings are in [`live-progress.md`](live-progress.md).
+
+All four rulings were made by Claude Fable 5.2, an AI model, as Chris's single delegate in T3 thread
+`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. Fable ruled from the builder's description, plan 3.4 and 3.5 and the signed
+register, without reading the branch. There is no independent second reviewer. Each ruling permits
+implementation, not scoring.
+
+## Q1. Retroactive staleness (2026-12-05 22:43 UTC)
+
+**Question.** Command A, earlier in `seq`, turns material after a later command B was classified.
+
+**Ruling.**
+
+- **B material:** the compare-and-set fails and B goes to `needs_confirmation`. It is never bound to a revision
+  and cannot count as Applied. B's author is shown A's change before confirming. Speculative work done under B
+  stays labelled and unpublishable until the author decides. A confirmed B is evaluated again as a new material
+  change against the current revision.
+- **B immaterial:** an immaterial verdict holds only for the revision it was evaluated against. If an earlier
+  command turns material before B is Applied, B is classified once more with A's change in context. The result
+  is then one of:
+  - still immaterial: B proceeds, the order is visible, and no confirmation is asked;
+  - material: `needs_confirmation`;
+  - ambiguous, error or timeout: the hold stays ambiguous.
+- **B already Applied** before A turned material: nothing is reopened.
+
+**Conditions.**
+
+1. The classification result records the revision it was evaluated against.
+2. N6 for a re-classified command runs from receipt to the final verdict, with no exclusion.
+3. B1-11 has a test for this case, with classification finishing in both orders.
+
+## Q2. Classifier defaults (2026-12-05 22:43 UTC)
+
+**Ruling.** These are signed as cold-start, configurable defaults, not targets:
+
+- model-call timeout 8 s;
+- minimum confidence 0.8.
+
+Below either, the result is ambiguous and the hold stays. A missing or unparsable confidence is ambiguous.
+
+**Conditions.**
+
+1. One call, with no retry before the verdict. A background retry after a timeout or error is allowed, but not
+   after low confidence. It is recorded as a separate re-classification, and N6 stops at the first verdict.
+2. Every qualification report lists the ambiguous verdicts by timeout, by error and by low confidence, beside
+   N6.
+3. Before B1 scoring, test the 0.8 threshold on a labelled set of at least 40 messages (20 scope-changing,
+   20 harmless) and report the confusion matrix. Any clear scope change classified immaterial at 0.8 blocks the
+   value until the threshold or the prompt changes.
+4. Each classification records the model and the prompt-template version.
+
+## Q3. Fallback bound for a steer waiting on a tool (2026-12-05 23:48 UTC)
+
+**Ruling.** 600 s is signed as one configurable cold-start default, not a target. There is no per-class table.
+
+**Conditions.**
+
+1. The fallback clock starts when the steer starts waiting, not when the tool started.
+2. For `build_link`, `test_run` and `lint`, the steer follows the tool's own frozen deadline. A steer that
+   arrives after that deadline is already breached goes to Blocked at once.
+3. The Blocked reason never says the tool is stuck; that judgment belongs to the B1-4 probe. The reason is
+   `tool_wait_deadline` with the tool class and the wait age.
+4. Frozen deadlines that move under the D5 adjustment rule carry over to steering automatically, with no
+   separate steering value.
+5. The pilot reports the distribution of steer waits behind tools, by class.
+
+These behaviours also stand:
+
+- a waiting steer is never auto-stopped;
+- Stop and escalation are offered;
+- a late acknowledgment still records delivery.
+
+## Q4. How strict Applied is (2026-12-05 23:48 UTC)
+
+**Ruling.** Literal, with no later upgrade. Purely read-only actions are skipped: the first action after delivery
+that is not read-only decides. The outcomes are:
+
+- **Applied:** the action cites correctly and passes any checkable constraint.
+- **Ignored:** the action doesn't cite the command.
+- **Speculative:** a material command is cited without the new intent revision.
+- **Contradicted:** the action violates a constraint.
+
+**Conditions.**
+
+1. Read-only actions never decide in either direction.
+2. The read-only list is closed and recorded per harness. It covers file reads, searches, listings and status
+   queries with no side effects. Anything else decides, including any shell command that cannot be shown to be
+   read-only.
+3. Until a deciding action arrives, the command shows as delivered and not yet acted on, with its age. If the
+   turn or attempt ends first, the result is not applied, with cause "ignored".
+4. No upgrade after a verdict. A new attempt or a resend is a new delivery with its own verdict.
+5. For a material command, actions taken before the bound revision is delivered are labelled speculative and
+   decide nothing. The deciding action is the first non-read-only one after that delivery.
+6. Reports give not-applied counts by cause, and the number of read-only actions skipped per trial, beside the
+   applied rate.
+
+## Where the code stands
+
+The status is on `factory/b1-agent-steering`, as of the commit that adds this file.
+
+**Done**
+
+- Q1: classification rows carry `evaluated_revision`. A stale immaterial verdict triggers one re-classification,
+  and both completion orders are tested (slice 3, `09c9c87e8a`..`449385445e`).
+- Q2: the 8 s timeout and the 0.8 minimum are in `SteeringClassification.ts`. A timeout, an error or a low or
+  missing confidence holds. Rows record the model and the prompt template.
+- Q3 conditions 1 and 2, in part: the fallback deadline is `now + bound` when the steer starts waiting, and a
+  frozen deadline from the activity projection is used as is.
+
+**Not done**
+
+- Q2 condition 2: reporting ambiguous verdicts by cause is B1-20 reporting. Steering records the cause on every
+  row.
+- Q2 condition 3: the 40-message calibration has not been run. It is a scoring prerequisite.
+- Q3 condition 2: immediate Blocked for a steer that arrives past a breached deadline.
+- Q3 condition 3: the tool class and the wait age in the Blocked reason.
+- Q3 condition 5: the tool class on `steer.waiting_on_tool`, for the pilot distribution.
+- Q4: B1-17 is not yet built.
