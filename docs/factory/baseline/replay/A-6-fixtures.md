@@ -14,7 +14,7 @@ Times count from each fixture's anchor. "Age" is the age of the last useful acti
 
 | Fixture             | Class                                                                          | 15 s                                              | 30 s                                                   | 120 s                                                                                       |
 | ------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `write-silence`     | Long in-phase "write" silence                                                  | Working · "write: began editing", 15 s ago        | Waiting, reason unknown · same action, 30 s ago        | Longer than usual, reason unknown · same action, 2 min ago                                  |
+| `write-silence`     | Long in-phase "write" silence                                                  | Working · "write: began editing", 15 s ago        | Waiting, reason unknown · same action, 30 s ago        | Waiting, reason unknown · same action, 2 min ago; Longer than usual from 240 s              |
 | `verify-build-loop` | 16-verify / 17-build cycle, compressed from a day to 160 s, 90 s step deadline | Working · latest verify failure, just now         | Working · latest build, just now                       | Appears stuck · step deadline breached and one failure signature repeated                   |
 | `quiet-build`       | Legitimate quiet work                                                          | Waiting on Xcode link                             | Waiting on Xcode link                                  | Waiting on Xcode link · last action 2 min ago, still inside its 180 s warning               |
 | `dead-worker`       | Dead worker                                                                    | Working · "install: build on simulator", 17 s ago | Contact lost · same last action                        | Contact lost · same last action, 2 min ago                                                  |
@@ -41,7 +41,7 @@ The live dead worker shows "Waiting on" at 15 s where the fixture shows "Working
 
 - `verify-build-loop` compresses a cycle that spanned a day. Its 90 s deadline exists only to make the class testable. Real deadlines come from A-9 and are frozen by A-11.
 - `gui-interaction` was fabricated without driving a GUI. The live capture drives headless Chromium; no simulator or visible display was used.
-- The PM states and the thresholds that produce them (30 s quiet, 90 s cold-start warning, 2 s clock tolerance, three repeats of one failure signature) are **(new)** placeholders. A-11 freezes or replaces them.
+- The PM states and the thresholds that produce them (30 s quiet, 2 s clock tolerance, three repeats of one failure signature) are **(new)** placeholders. A-11 freezes or replaces them. The cold-start warning for unclassified silence was 90 s here; it is now the register's 240 s ([§ 3.3](../freeze/README.md#33-waits-warnings-deadlines-and-stuck)), so `write-silence` shows Longer than usual from 240 s, not at 120 s.
 
 ## Sanitization review
 
