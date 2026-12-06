@@ -275,22 +275,19 @@ Written by the Composer builder from [composer.md](qualifications/composer.md) a
   the mode. Still to come: its reason and the time it was set (Steering's `controlReason` and `controlSetAtMs`), the
   per-row freeze copy (the `frozen` and `holdFrozen` receipt fields), and the release of held Sends when a freeze
   lifts.
-- **Visible handling of a reused `commandId`** (part of Fable's 19:48 UTC scoring prerequisite). See below.
 
 **Command ids (Fable 19:48 and 19:55 UTC).** The server checks belong to Steering. At 19:55 UTC Fable put the id
 check in the contract schema: `^[A-Za-z0-9_:-]{1,128}$` on every steering input that takes a command id, with no new
-refusal literal. At `d9257eee5c` the schema still accepts any trimmed, non-empty id. The composer's side, read at
-`d9257eee5c` ([composer.md](qualifications/composer.md#command-ids-client-side-of-fables-1948-and-1955-utc-rules)):
+refusal literal. At `d9257eee5c` the schema still accepts any trimmed, non-empty id. The composer's side ([composer.md](qualifications/composer.md#command-ids-client-side-of-fables-1948-and-1955-utc-rules)):
 
 - Every id the composer makes is a random UUID v4, 36 characters of `[0-9a-f-]`, so it passes the pattern.
-- A Send the server refuses as `command_id_reused` reads "Not sent: this correction conflicts with an earlier one", as
-  long as no record with that id has reached the composer. A refused Stop reads "This conflicts with an earlier
-  action".
-- Gap: the composer matches records to its Sends by id alone. A record for the same id with different content would
-  be shown as received and the refusal lost. The composer does not reuse an id with new content, so this was not
-  reached, but visible conflict handling on the composer side is still open.
+- A Send the server refuses as `command_id_reused` reads "Not sent: this correction conflicts with an earlier one". A
+  refused Stop reads "This conflicts with an earlier action".
+- A server record under the same id whose content differs is not taken as the Send's receipt:
+  the row shows the same conflict copy. The author is not compared, because the server records the session's actor.
 - A Send reloaded from corrupted browser storage with an id outside the pattern would, once the schema check lands,
-  fail on the client and be retried without an error. Only tampered or corrupted storage can produce one.
+  fail on the client and be retried without an error. Only tampered or corrupted storage can produce one. This is a
+  recorded limit, not built, so the client does not copy the pattern ahead of Steering's contract.
 
 **Runtime § 11 findings that bear on the composer's tests.** These are unscored single trials on Node 25.2.1; the
 detail and the evidence type for each are in [runtime-s11.md](qualifications/runtime-s11.md).
