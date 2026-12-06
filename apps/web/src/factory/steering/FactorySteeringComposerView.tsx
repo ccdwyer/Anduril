@@ -329,8 +329,9 @@ function headlineText(
       return blockedText(headline, gt);
     case "undeliverable":
       return gt`Not delivered: that step has ended. Choose who receives it`;
+    // Fable Q4 (20:45 UTC): with no checkable constraints yet, Applied is an acknowledgement.
     case "applied":
-      return gt`Applied by the agent, not yet verified`;
+      return gt`Applied: the agent said it is acting on this. That acknowledges it; it does not prove the work was done`;
     case "not_applied":
       return notAppliedText(headline.cause, gt);
     case "verified":
@@ -424,6 +425,9 @@ function notAppliedText(cause: SteeringNotAppliedCause, gt: Translate): string {
       return gt`Not applied yet: the agent acted before the plan change was bound`;
     case "contradicted":
       return gt`Not applied: the agent's next action contradicts it`;
+    // Fable Q4: the action scan was blind for part of the window, so this is never "ignored".
+    case "not_determined":
+      return gt`Not determined: the factory could not see all of the agent's work after this reached it`;
   }
 }
 
