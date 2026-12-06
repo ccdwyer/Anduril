@@ -533,6 +533,9 @@ const handlers: Record<string, (input: never) => unknown> = {
       controlMode: "open",
       targets: [],
       receipts: [],
+      unheldSends: [],
+      unrecordedAgentMessages: [],
+      detectionGaps: [],
     }),
 };
 

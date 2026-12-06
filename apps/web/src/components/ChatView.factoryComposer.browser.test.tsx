@@ -3,6 +3,7 @@ import {
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryStepId,
+  MessageId,
   SteeringAuthorId,
   type SteeringSend,
   ThreadId,
@@ -73,6 +74,7 @@ const factoryConnection = (
   threadId: ThreadId,
   active: boolean,
   sends: Array<SteeringSend>,
+  unheldSends: FactoryComposerConnection["snapshot"]["unheldSends"] = [],
 ): FactoryComposerConnection => ({
   snapshot: {
     active,
@@ -104,6 +106,9 @@ const factoryConnection = (
     ],
     rootNotRunning: false,
     records: [],
+    unheldSends,
+    unrecordedAgentMessages: [],
+    detectionGaps: [],
   },
   author: SteeringAuthorId.make("pm:alice"),
   transport: {
@@ -118,6 +123,7 @@ const factoryConnection = (
     stop: async () => "delivered",
   },
   formatServerTime: (ms) => String(ms),
+  formatServerDateTime: (ms) => String(ms),
 });
 
 // Its own file: the app's shell subscription outlives a test, and it must list this thread.
@@ -186,8 +192,20 @@ it("swaps the stock composer for the factory composer only while the request is 
     .element(factory.getByTestId("factory-command-status"))
     .toHaveTextContent("Unsent: the factory has not received this yet");
 
-  // Text typed in the factory composer carries back when the run ends.
+  // Q10: a stock Send that went in during the run shows above the factory composer...
   await userEvent.type(box, "Keep the footer");
-  connection.set(factoryConnection(ThreadId.make(thread.id), false, sends));
+  const unheld = [
+    { threadId: ThreadId.make(thread.id), messageId: MessageId.make("message:stock"), atMs: 5 },
+  ];
+  connection.set(factoryConnection(ThreadId.make(thread.id), true, sends, unheld));
+  const outside = page.getByRole("region", { name: "Outside steering" });
+  await expect.element(outside).toBeVisible();
+  expect(outside.element().textContent).toContain("1 message went in without a receipt or hold");
+  await expect.element(factory).toBeVisible();
+
+  // ...and stays after the run ends, while the typed text carries back to the stock composer.
+  connection.set(factoryConnection(ThreadId.make(thread.id), false, sends, unheld));
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep the footer");
+  await expect.element(outside).toBeVisible();
+  expect(outside.element().textContent).toContain("1 message went in without a receipt or hold");
 });

@@ -8,6 +8,7 @@ import {
   FactorySteeringSendRefused,
   FactorySteeringStopRefused,
   FactoryStepId,
+  MessageId,
   SteeringAuthorId,
   type SteeringComposerState,
   type SteeringConfirmation,
@@ -56,6 +57,19 @@ const receipt: SteeringReceipt = {
   currentIntentRevision: null,
   undeliverableReason: null,
   holds: [],
+};
+
+const unheld = {
+  threadId: ThreadId.make("thread-ios"),
+  messageId: MessageId.make("message:stock-1"),
+  atMs: 20,
+};
+const gap = {
+  cause: "pruned" as const,
+  threadId: null,
+  startMs: null,
+  endMs: 30,
+  detectedAtMs: 40,
 };
 
 const confirmation: SteeringConfirmation = {
@@ -107,6 +121,9 @@ describe("composer state from the server", () => {
         },
       ],
       receipts: [{ ...receipt, status: sendOutcomeStatus(), send: send(), confirmation }],
+      unheldSends: [unheld],
+      unrecordedAgentMessages: [],
+      detectionGaps: [gap],
     };
     const snapshot = composerSnapshot(state);
     expect(snapshot.rootNotRunning).toBe(true);
@@ -115,6 +132,10 @@ describe("composer state from the server", () => {
     expect(snapshot.records).toEqual([
       { receipt, status: sendOutcomeStatus(), send: send(), confirmation },
     ]);
+    // Q10: what reached the request outside steering travels as the server sent it.
+    expect(snapshot.unheldSends).toEqual([unheld]);
+    expect(snapshot.unrecordedAgentMessages).toEqual([]);
+    expect(snapshot.detectionGaps).toEqual([gap]);
     // The same answer gives the same records, so folding them never loops.
     expect(composerSnapshot(state).records).toBe(snapshot.records);
   });

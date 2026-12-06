@@ -65,6 +65,22 @@ One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
 - Confirm binds to `confirmation.currentRevision`, the revision whose changes are shown. If that moves before the
   click, the server refuses with `revision_moved` and the composer says so.
 
+## Q10: messages outside steering
+
+- A notice titled "Outside steering" sits above whichever composer is showing. It stays visible after the run ends
+  and cannot be dismissed, because a message in it voids the request's scored trials and a gap voids the trials it overlaps: those of its request, or of every request when it is factory-wide (Fable, Q10 15:52 UTC, and 17:17, 17:24 and
+  17:34 UTC). It is drawn from three lists on the composer state, from Steering's commits `a616d0b0d4` and
+  `408a8909c3`:
+  - "N messages went in without a receipt or hold": a person's stock Sends that committed while the request ran.
+  - "N agent messages have no send on record": expected to be empty; an entry means the gate was bypassed.
+  - "The check could not see N periods": each gap's period, "About {start} to {end}" or "Until about {end}", either
+    across the factory or in a deleted thread of this request. The notice says the times are approximate to within a
+    few seconds and that a gap is a limit of the check, not a fault in the run.
+- Every time shows its date and seconds as the server recorded it, with no clock correction, so it matches the
+  server's records and does not shift (Sol U1, U4).
+- A message in another thread links to that thread; one in the viewed thread says so. A deleted thread is not
+  linked.
+
 ## Not done
 
 Open, not scoring prerequisites unless a later ruling says so:

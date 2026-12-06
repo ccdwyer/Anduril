@@ -22735,6 +22735,54 @@
   "b1df288442116b29": "Nenhuma etapa pode receber correções agora.",
   "2efea45e110e46f8": "O turno terminou antes de o agente lê-la, então ela seguiu em um novo turno.",
   "c75d35c56a9de824": "A etapa foi reiniciada, então isto foi para a nova tentativa.",
+  "1bf8e55fe4a042ee": "Fora do direcionamento da factory",
+  "cfd6d3ac399b34a0": [
+    [
+      "unheldCount",
+      "plural",
+      {
+        "one": [["unheldCount"], " mensagem entrou sem confirmação de recebimento nem retenção"],
+        "other": [
+          ["unheldCount"],
+          " mensagens entraram sem confirmação de recebimento nem retenção"
+        ]
+      }
+    ]
+  ],
+  "eba26ff735957911": [
+    [
+      "agentCount",
+      "plural",
+      {
+        "one": [["agentCount"], " mensagem do agente não tem envio registrado"],
+        "other": [["agentCount"], " mensagens do agente não têm envio registrado"]
+      }
+    ]
+  ],
+  "c30f50cc1cbbc8ea": [
+    [
+      "gapCount",
+      "plural",
+      {
+        "one": ["A verificação não conseguiu ver ", ["gapCount"], " período"],
+        "other": ["A verificação não conseguiu ver ", ["gapCount"], " períodos"]
+      }
+    ]
+  ],
+  "62fb5d750b994fb0": "Os horários são aproximados, com margem de alguns segundos. É um limite da verificação, não uma falha da execução.",
+  "d85be5d3285d8058": [["time"], ", nesta thread"],
+  "6d36d456cf91f58c": [["time"], ", em outra thread desta solicitação:"],
+  "cf4726825a3edca0": "Abrir essa thread",
+  "98c4e12e2cf4ae58": ["Até cerca de ", ["end"], ", em toda a factory"],
+  "4707bfc745270b57": ["Até cerca de ", ["end"], ", em uma thread excluída desta solicitação"],
+  "5c22b8f58e3dda3f": ["Cerca de ", ["start"], " a ", ["end"], ", em toda a factory"],
+  "8a24ef28eac92b50": [
+    "Cerca de ",
+    ["start"],
+    " a ",
+    ["end"],
+    ", em uma thread excluída desta solicitação"
+  ],
   "79183ccad52902e4": "Entrada do terminal",
   "44d5235a44eca3e1": "Histórico de rolagem do terminal",
   "b10c32722fb81062": ["Slide ", ["number"]],

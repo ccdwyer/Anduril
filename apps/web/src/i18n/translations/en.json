@@ -22407,6 +22407,51 @@
   "b1df288442116b29": "No step can receive a correction right now.",
   "2efea45e110e46f8": "The turn ended before the agent read it, so it continued in a new turn.",
   "c75d35c56a9de824": "The step restarted, so this went to its new attempt.",
+  "1bf8e55fe4a042ee": "Outside steering",
+  "cfd6d3ac399b34a0": [
+    [
+      "unheldCount",
+      "plural",
+      {
+        "one": [["unheldCount"], " message went in without a receipt or hold"],
+        "other": [["unheldCount"], " messages went in without a receipt or hold"]
+      }
+    ]
+  ],
+  "eba26ff735957911": [
+    [
+      "agentCount",
+      "plural",
+      {
+        "one": [["agentCount"], " agent message has no send on record"],
+        "other": [["agentCount"], " agent messages have no send on record"]
+      }
+    ]
+  ],
+  "c30f50cc1cbbc8ea": [
+    [
+      "gapCount",
+      "plural",
+      {
+        "one": ["The check could not see ", ["gapCount"], " period"],
+        "other": ["The check could not see ", ["gapCount"], " periods"]
+      }
+    ]
+  ],
+  "62fb5d750b994fb0": "Times are approximate, to within a few seconds. This is a limit of the check, not a fault in the run.",
+  "d85be5d3285d8058": [["time"], ", in this thread"],
+  "6d36d456cf91f58c": [["time"], ", in another thread of this request:"],
+  "cf4726825a3edca0": "Open that thread",
+  "98c4e12e2cf4ae58": ["Until about ", ["end"], ", across the factory"],
+  "4707bfc745270b57": ["Until about ", ["end"], ", in a deleted thread of this request"],
+  "5c22b8f58e3dda3f": ["About ", ["start"], " to ", ["end"], ", across the factory"],
+  "8a24ef28eac92b50": [
+    "About ",
+    ["start"],
+    " to ",
+    ["end"],
+    ", in a deleted thread of this request"
+  ],
   "79183ccad52902e4": "Terminal input",
   "44d5235a44eca3e1": "Terminal scrollback",
   "b10c32722fb81062": ["Slide ", ["number"]],

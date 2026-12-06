@@ -43,6 +43,9 @@ export const composerSnapshot = (state: SteeringComposerState): FactoryComposerS
       send,
       confirmation,
     })),
+    unheldSends: state.unheldSends,
+    unrecordedAgentMessages: state.unrecordedAgentMessages,
+    detectionGaps: state.detectionGaps,
   };
   snapshots.set(state, snapshot);
   return snapshot;

@@ -57,6 +57,9 @@ const connection = (
     targets,
     rootNotRunning: false,
     records: [],
+    unheldSends: [],
+    unrecordedAgentMessages: [],
+    detectionGaps: [],
   },
   author: SteeringAuthorId.make("pm:test"),
   transport: {
@@ -70,6 +73,7 @@ const connection = (
     stop,
   },
   formatServerTime: (ms) => String(ms),
+  formatServerDateTime: (ms) => String(ms),
 });
 
 const slot = (

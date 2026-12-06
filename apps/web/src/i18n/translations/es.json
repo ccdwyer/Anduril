@@ -22709,6 +22709,55 @@
   "b1df288442116b29": "Ningún paso puede recibir correcciones ahora mismo.",
   "2efea45e110e46f8": "El turno terminó antes de que el agente la leyera, así que continuó en un turno nuevo.",
   "c75d35c56a9de824": "El paso se reinició, así que esto fue a su nuevo intento.",
+  "1bf8e55fe4a042ee": "Fuera de la redirección de la factory",
+  "cfd6d3ac399b34a0": [
+    [
+      "unheldCount",
+      "plural",
+      {
+        "one": [["unheldCount"], " mensaje entró sin acuse de recibo ni retención"],
+        "other": [["unheldCount"], " mensajes entraron sin acuse de recibo ni retención"]
+      }
+    ]
+  ],
+  "eba26ff735957911": [
+    [
+      "agentCount",
+      "plural",
+      {
+        "one": [["agentCount"], " mensaje del agente no tiene envío registrado"],
+        "other": [["agentCount"], " mensajes del agente no tienen envío registrado"]
+      }
+    ]
+  ],
+  "c30f50cc1cbbc8ea": [
+    [
+      "gapCount",
+      "plural",
+      {
+        "one": ["La comprobación no pudo ver ", ["gapCount"], " periodo"],
+        "other": ["La comprobación no pudo ver ", ["gapCount"], " periodos"]
+      }
+    ]
+  ],
+  "62fb5d750b994fb0": "Las horas son aproximadas, con unos segundos de margen. Es un límite de la comprobación, no un fallo de la ejecución.",
+  "d85be5d3285d8058": [["time"], ", en este hilo"],
+  "6d36d456cf91f58c": [["time"], ", en otro hilo de esta solicitud:"],
+  "cf4726825a3edca0": "Abrir ese hilo",
+  "98c4e12e2cf4ae58": ["Hasta aproximadamente ", ["end"], ", en toda la factory"],
+  "4707bfc745270b57": [
+    "Hasta aproximadamente ",
+    ["end"],
+    ", en un hilo eliminado de esta solicitud"
+  ],
+  "5c22b8f58e3dda3f": ["Aproximadamente de ", ["start"], " a ", ["end"], ", en toda la factory"],
+  "8a24ef28eac92b50": [
+    "Aproximadamente de ",
+    ["start"],
+    " a ",
+    ["end"],
+    ", en un hilo eliminado de esta solicitud"
+  ],
   "79183ccad52902e4": "Entrada de la terminal",
   "44d5235a44eca3e1": "Historial de desplazamiento de la terminal",
   "b10c32722fb81062": ["Diapositiva ", ["number"]],

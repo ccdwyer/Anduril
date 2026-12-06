@@ -6,7 +6,7 @@ import { useContext, useEffect, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useEnvironmentQuery } from "../../state/query";
-import { formatShortTimestamp } from "../../timestampFormat";
+import { formatDateTimeTimestamp, formatShortTimestamp } from "../../timestampFormat";
 import { factoryActivityEnvironment } from "../activity/state";
 import type { FactoryComposerConnection } from "./FactoryComposerSlot";
 import { composerSnapshot, resolutionOutcome, stopOutcome } from "./steeringConnection";
@@ -92,5 +92,9 @@ export function useFactoryComposerConnection(
     },
     formatServerTime: (serverMs) =>
       formatShortTimestamp(new Date(serverMs - serverOffsetMs).toISOString(), timestampFormat),
+    // Sol U4: the server's own time, uncorrected, so an entry matches the server's record and
+    // does not move when the measured offset does.
+    formatServerDateTime: (serverMs) =>
+      formatDateTimeTimestamp(new Date(serverMs).toISOString(), timestampFormat, true),
   };
 }
