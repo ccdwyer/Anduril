@@ -502,6 +502,64 @@ describe("factoryActivity steering states", () => {
   });
 });
 
+describe("factoryActivity publication effects (B1-15)", () => {
+  const effect = (at: number, type: string, extra: Record<string, unknown>, label = type) =>
+    ev({ kind: "effect", receivedAt: at, label, payload: { type, effectKey: "fx1", ...extra } });
+
+  it("asks for a person while a publication's outcome is unknown, until it settles", () => {
+    const events = [
+      handshake(T0),
+      turnStarted(T0),
+      effect(T0 + 1, "effect.claimed", { claim: 1 }),
+      effect(T0 + 2, "effect.ambiguous", {}, "Publication outcome unknown: release notes"),
+    ];
+    assert.strictEqual(view(events, T0 + 3).state, "needs_you");
+    assert.strictEqual(view(events, T0 + 3).detail, "Publication outcome unknown: release notes");
+    for (const settle of [
+      effect(T0 + 4, "effect.confirmed", { remoteRef: "r1" }),
+      effect(T0 + 4, "effect.reconciled", { outcome: "not_sent", settledBy: "person" }),
+      effect(T0 + 4, "effect.claimed", { claim: 2 }),
+    ]) {
+      assert.strictEqual(view([...events, settle], T0 + 5).state, "working");
+    }
+    // Neither a first claim for this effect nor a re-claim of another settles it.
+    for (const unrelated of [
+      effect(T0 + 4, "effect.claimed", { claim: 1 }),
+      effect(T0 + 4, "effect.claimed", { claim: 2, effectKey: "fx2" }),
+    ]) {
+      assert.strictEqual(view([...events, unrelated], T0 + 5).state, "needs_you");
+    }
+  });
+
+  it("lists a refused publication as a row and counts only a sent reconciliation as work", () => {
+    const base = [handshake(T0), turnStarted(T0)];
+    const refused = foldFactoryEvents([
+      ...base,
+      effect(
+        T0 + 1,
+        "effect.blocked",
+        { reason: "stale_intent" },
+        "Publication refused: stale intent",
+      ),
+    ]);
+    assert.strictEqual(refused.recentActions.at(-1)?.label, "Publication refused: stale intent");
+    assert.strictEqual(factoryActivityViewAt(refused, T0 + 2).state, "working");
+
+    const notSent = foldFactoryEvents([
+      ...base,
+      effect(T0 + 1, "effect.reconciled", { outcome: "not_sent", settledBy: "readback" }),
+    ]);
+    const sent = foldFactoryEvents([
+      ...base,
+      effect(T0 + 1, "effect.reconciled", { outcome: "sent", settledBy: "readback" }),
+    ]);
+    assert.strictEqual(notSent.lastUseful?.label, "Turn started");
+    assert.strictEqual(notSent.quietSince, T0);
+    assert.strictEqual(sent.lastUseful?.label, "effect.reconciled");
+    assert.strictEqual(sent.quietSince, T0 + 1);
+  });
+});
+
 describe("factoryActivity reconnect (B1-6)", () => {
   it("matches uninterrupted playback after a JSON round trip at any cut", () => {
     const events = [

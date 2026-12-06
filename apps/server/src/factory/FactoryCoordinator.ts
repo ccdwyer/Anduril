@@ -178,6 +178,18 @@ export interface FactoryCoordinatorShape {
     readonly stepId: FactoryStepId;
     readonly nativeTurnRef: string;
   }) => Effect.Effect<FactoryTurnOwner | null, FactoryCoordinatorError>;
+  /**
+   * B1-15: the request, step and intent revision an attempt started under, whether or not it is
+   * still current. Null for an unknown attempt or one registered before revisions were recorded.
+   */
+  readonly attemptBinding: (attemptId: FactoryAttemptId) => Effect.Effect<
+    {
+      readonly requestId: FactoryRequestId;
+      readonly stepId: FactoryStepId;
+      readonly intentRevision: FactoryIntentRevision;
+    } | null,
+    FactoryCoordinatorError
+  >;
   readonly currentTargets: (
     requestId: FactoryRequestId,
   ) => Effect.Effect<ReadonlyArray<FactoryTarget>, FactoryCoordinatorError>;
@@ -542,10 +554,12 @@ const make = Effect.gen(function* () {
           yield* sql`
             INSERT INTO factory_attempts (
               attempt_id, request_id, run_id, step_id, parent_step_id, lease_fence, label,
-              updated_at
+              updated_at, intent_revision
             ) VALUES (
               ${input.attemptId}, ${input.requestId}, ${input.runId}, ${input.stepId},
-              ${input.parentStepId}, ${leaseFence}, ${input.label}, ${updatedAt}
+              ${input.parentStepId}, ${leaseFence}, ${input.label}, ${updatedAt},
+              (SELECT COALESCE(MAX(intent_revision), 0) FROM factory_requests
+                WHERE request_id = ${input.requestId})
             )
           `;
           return leaseFence;
@@ -647,6 +661,28 @@ const make = Effect.gen(function* () {
     `.pipe(
       Effect.map((rows) => (rows[0]?.turn_epoch ?? null) as FactoryTurnEpoch | null),
       Effect.mapError(fail("turnEpochFor")),
+    );
+
+  const attemptBinding: FactoryCoordinatorShape["attemptBinding"] = (attemptId) =>
+    sql<{
+      readonly request_id: string;
+      readonly step_id: string;
+      readonly intent_revision: number | null;
+    }>`
+      SELECT request_id, step_id, intent_revision FROM factory_attempts
+      WHERE attempt_id = ${attemptId}
+    `.pipe(
+      Effect.map((rows) => {
+        const row = rows[0];
+        return row === undefined || row.intent_revision === null
+          ? null
+          : {
+              requestId: row.request_id as FactoryRequestId,
+              stepId: row.step_id as FactoryStepId,
+              intentRevision: row.intent_revision as FactoryIntentRevision,
+            };
+      }),
+      Effect.mapError(fail("attemptBinding")),
     );
 
   const turnOwner: FactoryCoordinatorShape["turnOwner"] = ({ requestId, stepId, nativeTurnRef }) =>
@@ -822,6 +858,7 @@ const make = Effect.gen(function* () {
     endTurn,
     turnEpochFor,
     turnOwner,
+    attemptBinding,
     currentTargets,
     activeEmitters,
     readProjection,

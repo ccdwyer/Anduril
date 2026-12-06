@@ -85,11 +85,15 @@ const payloadString = (event: FactoryEvent, key: string): string | undefined => 
   return typeof value === "string" ? value : undefined;
 };
 
-/** Plan 3.2: builder work is a current action or a confirmed effect. Liveness never counts. */
+/**
+ * Plan 3.2: builder work is a current action or a confirmed effect. Liveness never counts, and
+ * neither does an effect reconciled as not sent.
+ */
 const isBuilderWork = (event: FactoryEvent): boolean =>
   (event.kind === "action" && payloadString(event, "itemKind") !== FACTORY_ATTEMPT_ENDED) ||
   (event.kind === "effect" &&
-    (payloadType(event) === "effect.confirmed" || payloadType(event) === "effect.reconciled"));
+    (payloadType(event) === "effect.confirmed" ||
+      (payloadType(event) === "effect.reconciled" && payloadString(event, "outcome") === "sent")));
 
 /** Source time on the coordinator clock, or undefined when the offset is unknown or too large. */
 function correctedAt(
@@ -195,11 +199,17 @@ function applySteering(
     case "steer.retargeted":
     case "steer.undeliverable":
       return close("blocked", commandId);
-    case "effect.blocked":
-      return open("blocked", effectKey);
+    // The dispatcher's outcome is unknown until a person or a read-back settles it (B1-15).
+    case "effect.ambiguous":
+      return open("needsYou", effectKey);
+    case "effect.claimed": {
+      // A re-claim follows reconciliation; the first claim changes no state.
+      const claim = (event.payload as { readonly claim?: unknown }).claim;
+      return typeof claim === "number" && claim >= 2 ? close("needsYou", effectKey) : projection;
+    }
     case "effect.confirmed":
     case "effect.reconciled":
-      return close("blocked", effectKey);
+      return close("needsYou", effectKey);
     default:
       return projection;
   }
@@ -430,8 +440,11 @@ export function applyFactoryEvent(
     }
     if (supersedes(result, result.lastUseful, event)) result = { ...result, lastUseful: latest };
   }
-  // A reopened hold is informational ("Re-checking against revision N"): a row, not a state.
-  const informational = event.kind === "steer" && payloadType(event) === "hold.reopened";
+  // Rows, not states: a reopened hold ("Re-checking against revision N") and a refused
+  // publication, which is terminal for its effect (B1-15).
+  const informational =
+    (event.kind === "steer" && payloadType(event) === "hold.reopened") ||
+    (event.kind === "effect" && payloadType(event) === "effect.blocked");
   if (
     isBuilderWork(event) ||
     event.kind === "evidence" ||

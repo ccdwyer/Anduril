@@ -110,12 +110,19 @@ const Migration0003 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_threads ADD COLUMN provider_session_id TEXT`;
 });
 
+const Migration0004 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-15: the intent revision each attempt started under. Earlier attempts stay NULL (unknown).
+  yield* sql`ALTER TABLE factory_attempts ADD COLUMN intent_revision INTEGER`;
+});
+
 const migrations = {
   "1_FactoryCoordinator": Migration0001,
   "2_FactoryIngestor": Migration0002,
   "3_FactoryMonitor": Migration0003,
+  "4_FactoryAttemptRevision": Migration0004,
 };
-const LATEST_FACTORY_MIGRATION_ID = 3;
+const LATEST_FACTORY_MIGRATION_ID = 4;
 
 const run = Migrator.make({});
 

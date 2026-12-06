@@ -244,6 +244,39 @@ it.layer(layer)("FactoryCoordinator fencing", (it) => {
     }),
   );
 
+  it.effect("binds each attempt to the intent revision it started under", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const bindingRequest = FactoryRequestId.make("thread-binding");
+      const stepId = FactoryStepId.make("step:thread-binding");
+      const register = (id: string) =>
+        coordinator.registerAttempt({
+          requestId: bindingRequest,
+          runId: FactoryRunId.make("run-binding"),
+          stepId,
+          parentStepId: null,
+          attemptId: FactoryAttemptId.make(id),
+          label: "Builder",
+        });
+      yield* register("attempt-binding-1");
+      yield* coordinator.advanceIntentRevision({
+        requestId: bindingRequest,
+        expected: FactoryIntentRevision.make(0),
+        commandId: "command-binding",
+      });
+      yield* register("attempt-binding-2");
+      const first = yield* coordinator.attemptBinding(FactoryAttemptId.make("attempt-binding-1"));
+      const second = yield* coordinator.attemptBinding(FactoryAttemptId.make("attempt-binding-2"));
+      // The superseded attempt keeps its binding; currency is isCurrent's job.
+      assert.deepStrictEqual(first, { requestId: bindingRequest, stepId, intentRevision: 0 });
+      assert.deepStrictEqual(second, { requestId: bindingRequest, stepId, intentRevision: 1 });
+      assert.strictEqual(
+        yield* coordinator.attemptBinding(FactoryAttemptId.make("attempt-unknown")),
+        null,
+      );
+    }),
+  );
+
   it.effect("advances the intent revision only from the expected value", () =>
     Effect.gen(function* () {
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
