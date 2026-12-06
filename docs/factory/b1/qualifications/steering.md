@@ -101,7 +101,7 @@ that is not read-only decides. The outcomes are:
 
 ## Where the code stands
 
-The status is on `factory/b1-agent-steering`, as of the commit that adds this file.
+The status is on `factory/b1-agent-steering`, updated with the Q3 routing slice.
 
 **Done**
 
@@ -109,15 +109,19 @@ The status is on `factory/b1-agent-steering`, as of the commit that adds this fi
   and both completion orders are tested (slice 3, `09c9c87e8a`..`449385445e`).
 - Q2: the 8 s timeout and the 0.8 minimum are in `SteeringClassification.ts`. A timeout, an error or a low or
   missing confidence holds. Rows record the model and the prompt template.
-- Q3 conditions 1 and 2, in part: the fallback deadline is `now + bound` when the steer starts waiting, and a
-  frozen deadline from the activity projection is used as is.
+- Q3 conditions 1 to 3:
+  - the fallback deadline is `now + bound` when the steer starts waiting;
+  - a frozen deadline from the activity projection is used as is;
+  - a steer arriving after it is Blocked at once;
+  - a `tool_wait_deadline` block carries the tool class and the steer's wait age, never a stuck-tool claim.
+- Q3 condition 5, steering's part: `steer.waiting_on_tool` carries the tool class.
 
 **Not done**
 
 - Q2 condition 2: reporting ambiguous verdicts by cause is B1-20 reporting. Steering records the cause on every
   row.
 - Q2 condition 3: the 40-message calibration has not been run. It is a scoring prerequisite.
-- Q3 condition 2: immediate Blocked for a steer that arrives past a breached deadline.
-- Q3 condition 3: the tool class and the wait age in the Blocked reason.
-- Q3 condition 5: the tool class on `steer.waiting_on_tool`, for the pilot distribution.
+- Q3 condition 4: the coordinator adapter must take deadlines from the activity projection, so that D5
+  adjustments carry over. The adapter is not yet wired.
+- Q3 condition 5: the pilot's distribution of steer waits by class is B1-20 reporting.
 - Q4: B1-17 is not yet built.

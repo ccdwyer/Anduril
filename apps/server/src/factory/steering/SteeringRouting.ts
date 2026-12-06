@@ -119,16 +119,17 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     attemptId: row.target_attempt_id === null ? null : FactoryAttemptId.make(row.target_attempt_id),
   });
 
+  // `atMs` is when the block happened, so the wait age ends there.
   const blockEvent = Effect.fn("SteeringRouting.blockEvent")(function* (
     row: CommandRow,
     reason: SteeringBlockedReason,
+    atMs: number,
   ) {
-    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const toolWait =
       reason === "tool_wait_deadline" && row.wait_class !== null && row.wait_started_ms !== null
         ? {
             waitClass: row.wait_class,
-            waitAgeMs: Math.max(0, nowMs - row.wait_started_ms),
+            waitAgeMs: Math.max(0, atMs - row.wait_started_ms),
           }
         : undefined;
     yield* appendEvent({
@@ -154,6 +155,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     store(
       sql.withTransaction(
         Effect.gen(function* () {
+          const atMs = DateTime.toEpochMillis(yield* DateTime.now);
           const changed = yield* sql`
             UPDATE factory_steering_commands
             SET delivery_state = 'blocked', blocked_reason = ${reason}
@@ -162,7 +164,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             RETURNING command_id
           `;
           if (changed.length === 0) return false;
-          yield* blockEvent(row, reason);
+          yield* blockEvent(row, reason, atMs);
           return true;
         }),
       ),
@@ -189,7 +191,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               SET delivery_state = 'blocked', blocked_reason = 'tool_wait_deadline'
               WHERE command_id = ${commandId} AND delivery_id = ${deliveryId}
             `;
-            yield* blockEvent(row, "tool_wait_deadline");
+            yield* blockEvent(row, "tool_wait_deadline", DateTime.toEpochMillis(now));
           }
           const [updated] = yield* sql<{ readonly delivery_state: SteeringDeliveryState }>`
             UPDATE factory_steering_commands
@@ -366,6 +368,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 yield* blockEvent(
                   { ...row, wait_class: wait.waitClass, wait_started_ms: nowMs },
                   "tool_wait_deadline",
+                  nowMs,
                 );
                 return "blocked" as const;
               }
