@@ -266,3 +266,32 @@ The trial itself (unscored, 2026-12-06 15:38–15:52 UTC, a 750 s silent `npm ru
 
 Registration to first event: 1 ms for Claude and 0 ms for Codex (the handshake goes out with the registration).
 Probes ran every 10 s from the deadline with no unknown result.
+
+## Display latency measurement (Fable, 2026-12-06 16:59 UTC)
+
+Fable ruled as Chris's single delegate. The ruling was made from the integration manager's summary and D8, without reading the
+panel code and without a second reviewer. It permits building the R3 client but not scoring. The sequence marker
+and the miss rule go into the register amendment before B1 is scored.
+
+**Option A: measure the real `FactoryActivityPanel`.** Option B, a separate test client that renders the panel's
+view, does not satisfy R3 and D8. It may be reported next to A as a cross-check, never in place of it.
+
+- **Sequence marker.** The panel's root element carries the highest event sequence it renders in a `data-*`
+  attribute. The attribute is written in the same render that shows the event, and holds a number only. The
+  harness watches the attribute and takes the next `requestAnimationFrame` as the paint. Text matching is not used.
+- **Conditions.**
+  1. A sample ends at the first paint whose rendered sequence is greater than or equal to the event's sequence.
+     Events painted in the same frame share that paint time.
+  2. The set of meaningful events is fixed from the event data before any paint is looked at. A meaningful event
+     that never painted is a miss and counts against p95. It is never dropped.
+  3. The clock that timestamps the paints is the one calibrated: the offset rounds run inside the browser page,
+     not in a separate Node process.
+  4. D8 calibration applies:
+     - the offset uncertainty must be 250 ms or less at the start;
+     - the offset is measured again at the end, and a shift of more than 250 ms voids the session;
+     - the uncertainty is added to every sample.
+  5. The page runs a built web app, not the dev server.
+  6. The report states the setting: headless Chromium, the page in the foreground, on the pilot Mac. A background
+     window is not covered.
+- **Sign-in.** Pairing inside the guarded pilot home is acceptable, with a session made for the test and never
+  Chris's own.

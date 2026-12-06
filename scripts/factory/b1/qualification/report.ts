@@ -3,7 +3,7 @@
  * the shared fold on the coordinator clock, the same code the panel runs. Unscored: scoring needs
  * the § 11 prerequisites and Fable's signoff.
  */
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryActivityProjection, FactoryEvent } from "@t3tools/contracts";
 import {
   applyFactoryEvent,
   emptyFactoryActivityProjection,
@@ -12,6 +12,7 @@ import {
   foldFactoryEvents,
 } from "@t3tools/shared/factoryActivity";
 
+import type { DisplayRecord } from "./display.ts";
 import { QUALIFICATION_FIXTURES, type QualificationFixture } from "./fixtures.ts";
 
 /** One exported trial. Command keys are already replaced by per-trial ordinals. */
@@ -28,6 +29,8 @@ export interface TrialRecord {
   /** The thread's final status from `thread start --wait`. */
   readonly status: string;
   readonly events: ReadonlyArray<FactoryEvent>;
+  /** R3: the panel's paints in a browser, when the run asked for them. */
+  readonly display?: DisplayRecord | { readonly error: string };
 }
 
 export interface Segment {
@@ -44,6 +47,7 @@ export const TIMELINE_STEP_MS = 100;
 const CHECK_IN_INTERVAL_MS = 10_000;
 const PROBE_INTERVAL_MS = 10_000;
 const LONG_EDIT_MIN_SILENCE_MS = 60_000;
+const BUILD_SLACK_MS = 1_000;
 const LONG_EDIT_FILE = "data/ledger-export.csv";
 const LONG_EDIT_LABEL = "Edited ledger-export.csv";
 
@@ -138,6 +142,8 @@ export interface TrialAnalysis {
     readonly afterDeadline: number;
     readonly expectedAfterDeadline: number;
   };
+  /** R3, when the trial ran with the panel open. */
+  readonly display: DisplayAnalysis | null;
   /** Kept for any R4 miss or R5 false stall: the state timeline. */
   readonly trace?: ReadonlyArray<Segment>;
 }
@@ -286,8 +292,9 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
     if (close === undefined || payloadOf(close)["outcome"] !== "completed") {
       invalid.push("the build did not succeed");
     }
-    if (ranMs < fixture.holdSeconds * 1000) {
-      invalid.push(`the build ran ${seconds(ranMs)}, not ${fixture.holdSeconds} s`);
+    // The wait opens a moment after the build's own timer starts, so a full build can read short.
+    if (ranMs < fixture.holdSeconds * 1000 - BUILD_SLACK_MS) {
+      invalid.push(`the build ran ${seconds(ranMs)} of its ${fixture.holdSeconds} s`);
     }
     if (fixture.deadlineMs !== null && fixture.holdSeconds * 1000 > fixture.deadlineMs) {
       const deadline = ownWait.openedAt + fixture.deadlineMs;
@@ -383,7 +390,159 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
       afterDeadline,
       expectedAfterDeadline,
     },
+    display: analyzeDisplay(record),
     ...(missed ? { trace: segments } : {}),
+  };
+}
+
+/** D8: an end offset more than this from the start offset voids the session. */
+export const MAX_OFFSET_SHIFT_MS = 250;
+
+export interface DisplayAnalysis {
+  readonly status: "ok" | "void" | "refused" | "failed";
+  readonly detail?: string;
+  readonly setting?: string;
+  readonly refusedPreflights: number;
+  readonly offsetShiftMs: number | null;
+  /** Added to every sample: the larger of the start and end uncertainties. */
+  readonly uncertaintyMs: number | null;
+  /** Meaningful events outside the session window, excluded by time alone. */
+  readonly excluded: number;
+  /** One per meaningful event in the window: its latency, or null for a miss. */
+  readonly samples: ReadonlyArray<{
+    readonly seq: number;
+    readonly label: string;
+    /** Coordinator clock. */
+    readonly receivedAt: number;
+    readonly latencyMs: number | null;
+  }>;
+  /** Kept when the session has a miss: every paint, on the coordinator clock. */
+  readonly paintTrace?: ReadonlyArray<{ readonly seq: number; readonly at: number }>;
+}
+
+/**
+ * What the panel shows at `at`, minus time-only fields (ages, waits). The last action counts by
+ * identity, so a repeat of the same label is a change. Recent activity's rows are collapsed by
+ * default; only the control's appearance shows.
+ */
+const shown = (projection: FactoryActivityProjection, at: number) => {
+  const view = factoryActivityViewAt(projection, at);
+  return JSON.stringify([
+    projection.lastUseful,
+    view.state,
+    view.detail,
+    view.lastAction,
+    view.controlMode,
+    view.corrections?.map((correction) => [
+      correction.commandId,
+      correction.phase,
+      correction.label,
+    ]),
+    // The collapsed Recent activity control appears with the first entry.
+    projection.recentActions.length > 0,
+  ]);
+};
+
+/**
+ * R3 per session (Fable 16:59). The sample set is fixed from the events alone: each event that
+ * changes what the panel shows, received inside the session window. Each sample ends at the first
+ * paint whose rendered sequence reaches the event's, mapped to the coordinator clock with the
+ * start offset and charged the uncertainty; an event never painted is a miss.
+ */
+export function analyzeDisplay(record: TrialRecord): DisplayAnalysis | null {
+  const display = record.display;
+  if (display === undefined) return null;
+  const empty = {
+    refusedPreflights: 0,
+    offsetShiftMs: null,
+    uncertaintyMs: null,
+    excluded: 0,
+    samples: [],
+  };
+  if ("error" in display) return { ...empty, status: "failed", detail: display.error };
+  const base = { ...empty, setting: display.setting, refusedPreflights: display.refusedPreflights };
+  if (
+    display.start === null ||
+    display.end === null ||
+    display.cutoffAt === null ||
+    display.paintDeadlineAt === null
+  ) {
+    return { ...base, status: "refused", detail: "no preflight within 250 ms" };
+  }
+  const { start, end } = display;
+  const offsetShiftMs = Math.abs(end.offsetMs - start.offsetMs);
+  const uncertaintyMs = Math.max(start.uncertaintyMs, end.uncertaintyMs);
+  const from = start.at + start.offsetMs;
+  const until = display.cutoffAt + start.offsetMs;
+
+  const meaningful: FactoryEvent[] = [];
+  let projection = emptyFactoryActivityProjection;
+  for (const event of record.events.toSorted((left, right) => left.seq - right.seq)) {
+    const next = applyFactoryEvent(projection, event);
+    if (
+      next !== projection &&
+      shown(next, event.receivedAt) !== shown(projection, event.receivedAt)
+    ) {
+      meaningful.push(event);
+    }
+    projection = next;
+  }
+  const inWindow = meaningful.filter(
+    (event) => event.receivedAt >= from && event.receivedAt <= until,
+  );
+  const measured = {
+    ...base,
+    offsetShiftMs,
+    uncertaintyMs,
+    excluded: meaningful.length - inWindow.length,
+  };
+  if (offsetShiftMs > MAX_OFFSET_SHIFT_MS) {
+    return { ...measured, status: "void", detail: `offset moved ${offsetShiftMs.toFixed(0)} ms` };
+  }
+  const deadline = display.paintDeadlineAt;
+  const paints = display.paints
+    .filter((paint) => paint.at <= deadline)
+    .toSorted((left, right) => left.at - right.at);
+  const samples = inWindow.map((event) => {
+    const paint = paints.find((each) => each.seq >= event.seq);
+    return {
+      seq: event.seq,
+      label: event.label,
+      receivedAt: event.receivedAt,
+      latencyMs:
+        paint === undefined ? null : paint.at + start.offsetMs - event.receivedAt + uncertaintyMs,
+    };
+  });
+  return {
+    ...measured,
+    status: "ok",
+    samples,
+    ...(samples.some((sample) => sample.latencyMs === null)
+      ? { paintTrace: paints.map((paint) => ({ seq: paint.seq, at: paint.at + start.offsetMs })) }
+      : {}),
+  };
+}
+
+/** Nearest rank over every sample of the harness's started sessions; a miss ranks above all. */
+export function displaySummary(analyses: ReadonlyArray<DisplayAnalysis>) {
+  const ok = analyses.filter((analysis) => analysis.status === "ok");
+  const samples = ok.flatMap((analysis) => analysis.samples);
+  const ranked = samples
+    .map((sample) => sample.latencyMs ?? Number.POSITIVE_INFINITY)
+    .toSorted((a, b) => a - b);
+  const p95 = ranked.length === 0 ? null : ranked[Math.ceil(0.95 * ranked.length) - 1]!;
+  return {
+    sessions: ok.length,
+    samples: samples.length,
+    misses: samples.filter((sample) => sample.latencyMs === null).length,
+    p95Ms: p95,
+    maxMs: ranked.at(-1) ?? null,
+    voided: analyses.filter((analysis) => analysis.status === "void").length,
+    refusedSessions: analyses.filter((analysis) => analysis.status === "refused").length,
+    refusedPreflights: analyses.reduce((sum, analysis) => sum + analysis.refusedPreflights, 0),
+    failed: analyses.filter((analysis) => analysis.status === "failed").length,
+    excluded: ok.reduce((sum, analysis) => sum + analysis.excluded, 0),
+    settings: [...new Set(analyses.flatMap((analysis) => analysis.setting ?? []))],
   };
 }
 
@@ -405,6 +564,28 @@ export function claudeTimeoutNote(): string {
 
 const counted = (analyses: ReadonlyArray<TrialAnalysis>) =>
   analyses.filter((analysis) => analysis.invalid.length === 0 && !analysis.rerunNeeded);
+
+const latency = (ms: number | null) =>
+  ms === null ? "—" : Number.isFinite(ms) ? `${ms.toFixed(0)} ms` : "a miss";
+
+function displayLines(analyses: ReadonlyArray<TrialAnalysis>): ReadonlyArray<string> {
+  const sessions = analyses.flatMap((analysis) => analysis.display ?? []);
+  if (sessions.length === 0) return [];
+  const summary = displaySummary(sessions);
+  // The recipe reports every miss with its trace; the full paint trace is in report.json.
+  const misses = analyses.flatMap((analysis) =>
+    (analysis.display?.status === "ok" ? analysis.display.samples : [])
+      .filter((sample) => sample.latencyMs === null)
+      .map((sample) => {
+        const painted = analysis.display?.paintTrace?.at(-1);
+        return `  - R3 miss: ${analysis.fixtureId} seq ${sample.seq} "${sample.label}", received at ${sample.receivedAt} (coordinator epoch ms); highest painted seq ${painted === undefined ? "none" : `${painted.seq} at ${Math.round(painted.at)}`}.`;
+      }),
+  );
+  return [
+    `- R3: ${summary.samples} samples in ${summary.sessions} sessions (100 needed); p95 ${latency(summary.p95Ms)}, max ${latency(summary.maxMs)}, ${summary.misses} misses. Excluded: ${summary.voided} sessions voided by offset shift, ${summary.refusedSessions} refused (${summary.refusedPreflights} preflights over 250 ms), ${summary.failed} failed to open; ${summary.excluded} meaningful events outside the session windows. Setting: ${summary.settings.join("; ") || "—"}.`,
+    ...misses,
+  ];
+}
 
 /** A Markdown summary per harness: R4 and R5 counts over valid trials, then one row per trial. */
 export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
@@ -442,6 +623,7 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
               .map((analysis) => `${analysis.fixtureId} (${analysis.invalid.join("; ")})`)
               .join(", ")
       }.`,
+      ...displayLines(mine),
       `- R1: largest check-in interval ${seconds(Math.max(0, ...mine.map((analysis) => analysis.checkIns.maxIntervalMs ?? 0)))}; R2: ${mine.reduce((sum, analysis) => sum + analysis.contactLost.length, 0)} Contact lost spans.`,
       `- Unknown probes by cause: ${
         Object.keys(unknown).length === 0
