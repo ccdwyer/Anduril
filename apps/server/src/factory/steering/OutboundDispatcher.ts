@@ -1,0 +1,745 @@
+import {
+  FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryIntentRevision,
+  FactoryLeaseFence,
+  FactoryRequestId,
+  FactoryStepId,
+  FactoryTurnEpoch,
+  SteeringEffectKey,
+  type SteeringAuthorId,
+  type SteeringEffectRefusal,
+  type SteeringEffectState,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
+
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
+import * as OutboundEffectSender from "./OutboundEffectSender.ts";
+import { makeRevisionsLeaveSteps } from "./revisionScope.ts";
+import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
+import { makeAppendSteeringEvent } from "./steeringEvents.ts";
+
+/** A send with no answer by then is ambiguous: it may or may not have happened. */
+export const DEFAULT_SEND_TIMEOUT_MS = 60_000;
+
+export class OutboundDispatcherStoreError extends Schema.TaggedError<OutboundDispatcherStoreError>()(
+  "OutboundDispatcherStoreError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Outbound dispatcher store failed.";
+  }
+}
+
+export class OutboundResolveRefused extends Schema.TaggedError<OutboundResolveRefused>()(
+  "OutboundResolveRefused",
+  { effectKey: SteeringEffectKey, reason: Schema.Literals(["not_found", "not_permitted"]) },
+) {
+  override get message(): string {
+    return `Resolving effect ${this.effectKey} was refused (${this.reason}).`;
+  }
+}
+
+type DispatchError =
+  | OutboundDispatcherStoreError
+  | SteeringCoordinatorPort.SteeringCoordinatorError
+  | FactoryDrainControl.FactoryDrainControlError;
+
+const OutboundFence = Schema.Struct({
+  leaseFence: FactoryLeaseFence,
+  emitterId: FactoryEmitterId,
+  emitterEpoch: FactoryEmitterEpoch,
+  turnEpoch: FactoryTurnEpoch,
+});
+export type OutboundFence = typeof OutboundFence.Type;
+
+export interface OutboundEffectRequest {
+  readonly effectKey: SteeringEffectKey;
+  readonly effectType: string;
+  readonly requestId: FactoryRequestId;
+  readonly stepId: FactoryStepId;
+  /** Must run `requestId`/`stepId`; its intent revision comes from the coordinator. */
+  readonly attemptId: FactoryAttemptId;
+  /** The lease, emitter and turn the request came from. */
+  readonly fence: OutboundFence;
+  readonly payload: string;
+}
+
+export type OutboundClaimOutcome =
+  | { readonly _tag: "Claimed" }
+  | { readonly _tag: "Duplicate"; readonly state: SteeringEffectState }
+  /** The key is already claimed for a different request, step, type or payload. */
+  | { readonly _tag: "KeyConflict" }
+  | { readonly _tag: "Refused"; readonly reason: SteeringEffectRefusal };
+
+export type OutboundDispatchOutcome =
+  | { readonly _tag: "Confirmed"; readonly remoteRef: string }
+  | { readonly _tag: "Rejected" }
+  | { readonly _tag: "Ambiguous" }
+  /** A hold or intent change arrived after the claim; settled as not sent. */
+  | { readonly _tag: "Refused"; readonly reason: SteeringEffectRefusal }
+  /** Not a claimed effect that has never been sent. */
+  | { readonly _tag: "NotDispatchable"; readonly state: SteeringEffectState | null };
+
+export type OutboundReconcileOutcome =
+  | { readonly _tag: "Reconciled"; readonly outcome: "sent" | "not_sent" }
+  /** Nothing was sent and the checks still pass: claimed again, to be dispatched. */
+  | { readonly _tag: "Reclaimed" }
+  | { readonly _tag: "StillAmbiguous" }
+  /** No readback or idempotency, or the checks no longer pass: a person decides. */
+  | { readonly _tag: "NeedsPerson"; readonly refusal: SteeringEffectRefusal | null }
+  | { readonly _tag: "NotAmbiguous"; readonly state: SteeringEffectState | null }
+  /** Freeze allows readback only: a claim again waits for the lift and another reconcile. */
+  | { readonly _tag: "Frozen" };
+
+/**
+ * B1-15, plan 3.6: the only path to a remote effect. The claim transaction is the linearization
+ * point: it checks hold, intent revision and fences and inserts the key, so a claim attempted
+ * after a hold fails. At most one claim per key, a visible state for every uncertain send, and
+ * no blind retry.
+ */
+export class OutboundDispatcher extends Context.Service<
+  OutboundDispatcher,
+  {
+    readonly claim: (
+      request: OutboundEffectRequest,
+    ) => Effect.Effect<OutboundClaimOutcome, DispatchError>;
+    /** Outside any transaction, so the send always follows a committed claim. */
+    readonly dispatch: (
+      effectKey: SteeringEffectKey,
+    ) => Effect.Effect<OutboundDispatchOutcome, DispatchError>;
+    /** At startup only, before any dispatch: a send that a crash interrupted is ambiguous. */
+    readonly markInterruptedAmbiguous: () => Effect.Effect<number, DispatchError>;
+    readonly reconcile: (
+      effectKey: SteeringEffectKey,
+    ) => Effect.Effect<OutboundReconcileOutcome, DispatchError>;
+    /**
+     * B1-18, after a lift: each request refused under freeze, in arrival order, claimed again
+     * with every check run afresh. The caller dispatches the ones `Claimed`. Claims an earlier
+     * call made but nobody dispatched come first, again, in any mode.
+     */
+    readonly releaseFrozen: () => Effect.Effect<
+      ReadonlyArray<{
+        readonly effectKey: SteeringEffectKey;
+        readonly outcome: OutboundClaimOutcome;
+      }>,
+      DispatchError
+    >;
+    /** A person settles an ambiguous effect; the request's PM or the project owner. */
+    readonly resolve: (input: {
+      readonly effectKey: SteeringEffectKey;
+      readonly outcome: "sent" | "not_sent";
+      readonly actor: SteeringAuthorId;
+    }) => Effect.Effect<{ readonly resolved: boolean }, DispatchError | OutboundResolveRefused>;
+  }
+>()("t3/factory/steering/OutboundDispatcher") {}
+
+interface EffectRow {
+  readonly effect_key: string;
+  readonly effect_type: string;
+  readonly request_id: string;
+  readonly step_id: string;
+  readonly attempt_id: string;
+  readonly intent_revision: number;
+  readonly fence_json: string;
+  readonly payload_json: string;
+  readonly state: SteeringEffectState;
+  readonly claim: number;
+  readonly idempotent_retry: "pending" | "rejected" | null;
+}
+
+const fenceJson = Schema.fromJsonString(OutboundFence);
+const encodeFenceJson = Schema.encodeSync(fenceJson);
+const decodeFenceJson = Schema.decodeSync(fenceJson);
+
+interface FrozenRow {
+  readonly seq: number;
+  readonly effect_key: string;
+  readonly effect_type: string;
+  readonly request_id: string;
+  readonly step_id: string;
+  readonly attempt_id: string;
+  readonly fence_json: string;
+  readonly payload_json: string;
+}
+
+const requestOf = (row: FrozenRow): OutboundEffectRequest => ({
+  effectKey: SteeringEffectKey.make(row.effect_key),
+  effectType: row.effect_type,
+  requestId: FactoryRequestId.make(row.request_id),
+  stepId: FactoryStepId.make(row.step_id),
+  attemptId: FactoryAttemptId.make(row.attempt_id),
+  fence: decodeFenceJson(row.fence_json),
+  payload: row.payload_json,
+});
+
+const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
+  readonly sendTimeoutMs: number;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
+  const sender = yield* OutboundEffectSender.OutboundEffectSender;
+  const appendEvent = yield* makeAppendSteeringEvent;
+  const revisionsLeaveSteps = yield* makeRevisionsLeaveSteps;
+  const control = yield* FactoryDrainControl.FactoryDrainControl;
+
+  const store = <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, Exclude<E, SqlError.SqlError> | OutboundDispatcherStoreError, R> =>
+    effect.pipe(
+      Effect.mapError((error) =>
+        SqlError.isSqlError(error)
+          ? new OutboundDispatcherStoreError({ cause: error })
+          : (error as Exclude<E, SqlError.SqlError>),
+      ),
+    );
+
+  const readEffect = (effectKey: string) =>
+    sql<EffectRow>`
+      SELECT effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
+             fence_json, payload_json, state, claim, idempotent_retry
+      FROM factory_steering_effects WHERE effect_key = ${effectKey}
+    `.pipe(Effect.map(([row]) => row));
+
+  const eventFor = (row: { readonly request_id: string; readonly step_id: string }) => ({
+    requestId: FactoryRequestId.make(row.request_id),
+    stepId: FactoryStepId.make(row.step_id),
+    attemptId: null,
+  });
+
+  const effectOf = (row: EffectRow): OutboundEffectSender.OutboundEffect => ({
+    effectKey: SteeringEffectKey.make(row.effect_key),
+    effectType: row.effect_type,
+    requestId: FactoryRequestId.make(row.request_id),
+    stepId: FactoryStepId.make(row.step_id),
+    payload: row.payload_json,
+  });
+
+  // The claim checks less the key. The attempt must run the named target; the intent revision
+  // is the stored one on a retry, else the attempt's. `fence: null` skips check 3 (send time).
+  const refusalFor = Effect.fn("OutboundDispatcher.refusalFor")(function* (input: {
+    readonly requestId: FactoryRequestId;
+    readonly stepId: FactoryStepId;
+    readonly attemptId: FactoryAttemptId;
+    readonly intentRevision: number | null;
+    readonly fence: OutboundFence | null;
+  }) {
+    const binding = yield* coordinator.attemptBinding(input.attemptId);
+    if (
+      binding === null ||
+      binding.requestId !== input.requestId ||
+      binding.stepId !== input.stepId
+    ) {
+      return { refusal: "attempt_mismatch", intentRevision: 0 } as const;
+    }
+    const intentRevision = input.intentRevision ?? binding.intentRevision;
+    const held = yield* sql`
+      SELECT 1 AS held FROM factory_steering_holds
+      WHERE request_id = ${input.requestId} AND step_id = ${input.stepId} AND state = 'held'
+      LIMIT 1
+    `;
+    if (held.length > 0) return { refusal: "hold_active", intentRevision } as const;
+    const intentCurrent = yield* revisionsLeaveSteps({
+      requestId: input.requestId,
+      from: intentRevision,
+      stepIds: [input.stepId],
+    });
+    if (!intentCurrent) return { refusal: "stale_intent", intentRevision } as const;
+    if (input.fence !== null) {
+      const fenceCurrent = yield* coordinator.fenceCurrent({
+        attemptId: input.attemptId,
+        ...input.fence,
+      });
+      if (!fenceCurrent) return { refusal: "stale_fence", intentRevision } as const;
+    }
+    return { refusal: null, intentRevision } as const;
+  });
+
+  const duplicateOf = (row: EffectRow, request: OutboundEffectRequest) =>
+    row.request_id === request.requestId &&
+    row.step_id === request.stepId &&
+    row.effect_type === request.effectType &&
+    row.payload_json === request.payload
+      ? ({ _tag: "Duplicate", state: row.state } as const)
+      : ({ _tag: "KeyConflict" } as const);
+
+  // A send whose result is unknown; a retry on idempotency alone keeps its marker.
+  const markAmbiguous = Effect.fn("OutboundDispatcher.markAmbiguous")(function* (
+    row: EffectRow,
+    idempotentRetry: EffectRow["idempotent_retry"],
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const changed = yield* sql`
+      UPDATE factory_steering_effects
+      SET state = 'ambiguous', finished_at = ${now}, idempotent_retry = ${idempotentRetry}
+      WHERE effect_key = ${row.effect_key} AND state = 'claimed' AND claim = ${row.claim}
+      RETURNING effect_key
+    `;
+    if (changed.length === 0) return;
+    yield* appendEvent({
+      ...eventFor(row),
+      payload: { type: "effect.ambiguous", effectKey: SteeringEffectKey.make(row.effect_key) },
+    });
+  });
+
+  const blockedEvent = (
+    row: { readonly request_id: string; readonly step_id: string },
+    effectKey: SteeringEffectKey,
+    reason: SteeringEffectRefusal,
+  ) => appendEvent({ ...eventFor(row), payload: { type: "effect.blocked", effectKey, reason } });
+
+  const settleEvent = (
+    row: EffectRow,
+    outcome: "sent" | "not_sent",
+    settledBy: "readback" | "remote_rejected" | "person" | "send_check",
+  ) =>
+    appendEvent({
+      ...eventFor(row),
+      payload: {
+        type: "effect.reconciled",
+        effectKey: SteeringEffectKey.make(row.effect_key),
+        outcome,
+        settledBy,
+      },
+    });
+
+  // Settles one claim generation from the state it expects; false when something else did.
+  const settle = Effect.fn("OutboundDispatcher.settle")(function* (
+    row: EffectRow,
+    from: SteeringEffectState,
+    outcome: "sent" | "not_sent",
+    settledBy: "readback" | "remote_rejected" | "person" | "send_check",
+    remoteRef: string | null,
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const changed = yield* sql`
+        UPDATE factory_steering_effects
+        SET state = 'reconciled', outcome = ${outcome}, settled_by = ${settledBy},
+            remote_ref = COALESCE(${remoteRef}, remote_ref), finished_at = ${now}
+        WHERE effect_key = ${row.effect_key} AND state = ${from} AND claim = ${row.claim}
+        RETURNING effect_key
+      `;
+    if (changed.length === 0) return false;
+    yield* settleEvent(row, outcome, settledBy);
+    return true;
+  });
+
+  // Fable Q5 (c): under freeze a new claim is refused on the record and the request kept.
+  const keepFrozen = Effect.fn("OutboundDispatcher.keepFrozen")(function* (
+    request: OutboundEffectRequest,
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const kept = yield* sql`
+      INSERT INTO factory_steering_frozen_effects (
+        effect_key, effect_type, request_id, step_id, attempt_id, fence_json, payload_json,
+        refused_at
+      ) VALUES (
+        ${request.effectKey}, ${request.effectType}, ${request.requestId}, ${request.stepId},
+        ${request.attemptId}, ${encodeFenceJson(request.fence)}, ${request.payload}, ${now}
+      )
+      ON CONFLICT (effect_key) DO NOTHING
+      RETURNING effect_key
+    `;
+    if (kept.length === 0) {
+      const [held] = yield* sql<FrozenRow>`
+        SELECT * FROM factory_steering_frozen_effects WHERE effect_key = ${request.effectKey}
+      `;
+      if (
+        held !== undefined &&
+        !(
+          held.request_id === request.requestId &&
+          held.step_id === request.stepId &&
+          held.effect_type === request.effectType &&
+          held.payload_json === request.payload
+        )
+      ) {
+        return { _tag: "KeyConflict" } as const;
+      }
+    }
+    yield* blockedEvent(
+      { request_id: request.requestId, step_id: request.stepId },
+      request.effectKey,
+      "frozen",
+    );
+    return { _tag: "Refused", reason: "frozen" } as const;
+  });
+
+  const claimInTransaction = Effect.fn("OutboundDispatcher.claimInTransaction")(function* (
+    request: OutboundEffectRequest,
+  ) {
+    const existing = yield* readEffect(request.effectKey);
+    if (existing !== undefined) return duplicateOf(existing, request);
+    // A key still kept from the freeze waits for releaseFrozen, in any mode.
+    const [queued] = yield* sql<{ readonly seq: number }>`
+      SELECT seq FROM factory_steering_frozen_effects
+      WHERE effect_key = ${request.effectKey} AND released = 0
+    `;
+    if (queued !== undefined || !(yield* control.admitsNewWork)) {
+      return yield* keepFrozen(request);
+    }
+    const row = { request_id: request.requestId, step_id: request.stepId };
+    const { refusal, intentRevision } = yield* refusalFor({
+      ...request,
+      intentRevision: null,
+    });
+    if (refusal !== null) {
+      yield* blockedEvent(row, request.effectKey, refusal);
+      return { _tag: "Refused", reason: refusal } as const;
+    }
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const inserted = yield* sql`
+              INSERT INTO factory_steering_effects (
+                effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
+                fence_json, payload_json, state, claim, claimed_at
+              ) VALUES (
+                ${request.effectKey}, ${request.effectType}, ${request.requestId},
+                ${request.stepId}, ${request.attemptId}, ${intentRevision},
+                ${encodeFenceJson(request.fence)}, ${request.payload}, 'claimed', 1, ${now}
+              )
+              ON CONFLICT (effect_key) DO NOTHING
+              RETURNING effect_key
+            `;
+    if (inserted.length === 0) {
+      const raced = yield* readEffect(request.effectKey);
+      return raced === undefined
+        ? ({ _tag: "Duplicate", state: "claimed" } as const)
+        : duplicateOf(raced, request);
+    }
+    yield* appendEvent({
+      ...eventFor(row),
+      payload: {
+        type: "effect.claimed",
+        effectKey: request.effectKey,
+        effectType: request.effectType,
+        intentRevision: FactoryIntentRevision.make(intentRevision),
+        claim: 1,
+      },
+    });
+    return { _tag: "Claimed" } as const;
+  });
+
+  const claim: OutboundDispatcher["Service"]["claim"] = Effect.fn("OutboundDispatcher.claim")(
+    function* (request) {
+      return yield* store(sql.withTransaction(claimInTransaction(request)));
+    },
+  );
+
+  const releaseFrozen: OutboundDispatcher["Service"]["releaseFrozen"] = Effect.fn(
+    "OutboundDispatcher.releaseFrozen",
+  )(function* () {
+    // Claimed by an earlier release but never dispatched: a crash, or a failure later in that run.
+    const undispatched = yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+            DELETE FROM factory_steering_frozen_effects
+            WHERE released = 1 AND effect_key NOT IN (
+              SELECT effect_key FROM factory_steering_effects
+              WHERE state = 'claimed' AND send_started_at IS NULL
+            )
+          `;
+          return yield* sql<{ readonly effect_key: string }>`
+            SELECT effect_key FROM factory_steering_frozen_effects WHERE released = 1 ORDER BY seq
+          `;
+        }),
+      ),
+    );
+    const released: Array<{
+      readonly effectKey: SteeringEffectKey;
+      readonly outcome: OutboundClaimOutcome;
+    }> = undispatched.map((row) => ({
+      effectKey: SteeringEffectKey.make(row.effect_key),
+      outcome: { _tag: "Claimed" },
+    }));
+    const kept = yield* store(sql<FrozenRow>`
+      SELECT * FROM factory_steering_frozen_effects WHERE released = 0 ORDER BY seq
+    `);
+    for (const held of kept) {
+      // Frozen again mid-way: the rest stay kept, in order, for the next lift.
+      const outcome = yield* store(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            if (!(yield* control.admitsNewWork)) return "frozen" as const;
+            const taken = yield* sql`
+              UPDATE factory_steering_frozen_effects SET released = 1
+              WHERE seq = ${held.seq} AND released = 0
+              RETURNING seq
+            `;
+            if (taken.length === 0) return null;
+            const claimed = yield* claimInTransaction(requestOf(held));
+            if (claimed._tag !== "Claimed") {
+              yield* sql`DELETE FROM factory_steering_frozen_effects WHERE seq = ${held.seq}`;
+            }
+            return claimed;
+          }),
+        ),
+      );
+      if (outcome === "frozen") break;
+      if (outcome !== null) {
+        released.push({ effectKey: SteeringEffectKey.make(held.effect_key), outcome });
+      }
+    }
+    return released;
+  });
+
+  const dispatch: OutboundDispatcher["Service"]["dispatch"] = Effect.fn(
+    "OutboundDispatcher.dispatch",
+  )(function* (effectKey) {
+    // From the committed send marker to the handler below nothing may interrupt; the send and
+    // its result are interruptible again, under that handler.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const started = yield* store(
+          sql.withTransaction(
+            Effect.gen(function* () {
+              const now = DateTime.formatIso(yield* DateTime.now);
+              // A released claim is handed over once its dispatch begins.
+              yield* sql`
+                DELETE FROM factory_steering_frozen_effects
+                WHERE effect_key = ${effectKey} AND released = 1
+              `;
+              const [row] = yield* sql<EffectRow>`
+            UPDATE factory_steering_effects SET send_started_at = ${now}
+            WHERE effect_key = ${effectKey} AND state = 'claimed' AND send_started_at IS NULL
+            RETURNING effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
+                      fence_json, payload_json, state, claim, idempotent_retry
+          `;
+              if (row === undefined) {
+                const current = yield* readEffect(effectKey);
+                return { _tag: "NotDispatchable", state: current?.state ?? null } as const;
+              }
+              // A hold or intent change since the claim stops a send that has not begun.
+              const { refusal } = yield* refusalFor({
+                requestId: FactoryRequestId.make(row.request_id),
+                stepId: FactoryStepId.make(row.step_id),
+                attemptId: FactoryAttemptId.make(row.attempt_id),
+                intentRevision: row.intent_revision,
+                fence: null,
+              });
+              if (refusal === null) return { _tag: "Send", row } as const;
+              // A stopped resend leaves the earlier send's outcome as unknown as it was.
+              if (row.idempotent_retry === null) {
+                yield* settle(row, "claimed", "not_sent", "send_check", null);
+              } else {
+                yield* markAmbiguous(row, row.idempotent_retry);
+              }
+              yield* blockedEvent(row, effectKey, refusal);
+              return { _tag: "Refused", reason: refusal } as const;
+            }),
+          ),
+        );
+        if (started._tag !== "Send") return started;
+        const row = started.row;
+
+        return yield* restore(
+          Effect.gen(function* () {
+            const result = yield* sender.send(effectOf(row)).pipe(
+              Effect.timeoutOption(Duration.millis(options.sendTimeoutMs)),
+              Effect.map(Option.getOrElse(() => ({ _tag: "Unanswered" }) as const)),
+              Effect.catchTags({
+                OutboundSendError: () => Effect.succeed({ _tag: "Unanswered" } as const),
+              }),
+            );
+
+            return yield* store(
+              sql.withTransaction(
+                Effect.gen(function* () {
+                  const now = DateTime.formatIso(yield* DateTime.now);
+                  switch (result._tag) {
+                    case "Confirmed": {
+                      const changed = yield* sql`
+                UPDATE factory_steering_effects
+                SET state = 'confirmed', remote_ref = ${result.remoteRef}, finished_at = ${now}
+                WHERE effect_key = ${effectKey} AND state = 'claimed' AND claim = ${row.claim}
+                RETURNING effect_key
+              `;
+                      if (changed.length > 0) {
+                        yield* appendEvent({
+                          ...eventFor(row),
+                          payload: {
+                            type: "effect.confirmed",
+                            effectKey,
+                            remoteRef: result.remoteRef,
+                          },
+                        });
+                      }
+                      return { _tag: "Confirmed", remoteRef: result.remoteRef } as const;
+                    }
+                    case "Rejected":
+                      // Refusing a resend says nothing about the earlier send it repeats.
+                      if (row.idempotent_retry !== null) {
+                        yield* markAmbiguous(row, "rejected");
+                        return { _tag: "Ambiguous" } as const;
+                      }
+                      yield* settle(row, "claimed", "not_sent", "remote_rejected", null);
+                      return { _tag: "Rejected" } as const;
+                    case "Unanswered":
+                      yield* markAmbiguous(row, row.idempotent_retry);
+                      return { _tag: "Ambiguous" } as const;
+                  }
+                }),
+              ),
+            );
+          }),
+        ).pipe(
+          // Interrupted or failed once the send began, before its result is stored: ambiguous now.
+          Effect.onError(() =>
+            store(sql.withTransaction(markAmbiguous(row, row.idempotent_retry))).pipe(
+              Effect.ignore,
+            ),
+          ),
+        );
+      }),
+    );
+  });
+
+  const markInterruptedAmbiguous: OutboundDispatcher["Service"]["markInterruptedAmbiguous"] =
+    Effect.fn("OutboundDispatcher.markInterruptedAmbiguous")(function* () {
+      return yield* store(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const now = DateTime.formatIso(yield* DateTime.now);
+            const rows = yield* sql<{
+              readonly effect_key: string;
+              readonly request_id: string;
+              readonly step_id: string;
+            }>`
+              UPDATE factory_steering_effects SET state = 'ambiguous', finished_at = ${now}
+              WHERE state = 'claimed' AND send_started_at IS NOT NULL
+              RETURNING effect_key, request_id, step_id
+            `;
+            for (const row of rows) {
+              yield* appendEvent({
+                ...eventFor(row),
+                payload: {
+                  type: "effect.ambiguous",
+                  effectKey: SteeringEffectKey.make(row.effect_key),
+                },
+              });
+            }
+            return rows.length;
+          }),
+        ),
+      );
+    });
+
+  // Claim the same key again only if the checks still pass now. A readback proved nothing was
+  // sent; idempotency alone did not, so that resend stays marked.
+  const reclaim = (row: EffectRow, via: "readback" | "idempotency") =>
+    store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const { refusal } = yield* refusalFor({
+            requestId: FactoryRequestId.make(row.request_id),
+            stepId: FactoryStepId.make(row.step_id),
+            attemptId: FactoryAttemptId.make(row.attempt_id),
+            intentRevision: row.intent_revision,
+            fence: decodeFenceJson(row.fence_json),
+          });
+          const effectKey = SteeringEffectKey.make(row.effect_key);
+          if (refusal !== null) {
+            if (via === "idempotency") return { _tag: "NeedsPerson", refusal } as const;
+            if (!(yield* settle(row, "ambiguous", "not_sent", "readback", null))) {
+              return { _tag: "StillAmbiguous" } as const;
+            }
+            yield* blockedEvent(row, effectKey, refusal);
+            return { _tag: "Reconciled", outcome: "not_sent" } as const;
+          }
+          if (!(yield* control.admitsNewWork)) return { _tag: "Frozen" } as const;
+          const changed = yield* sql`
+            UPDATE factory_steering_effects
+            SET state = 'claimed', claim = claim + 1, send_started_at = NULL, finished_at = NULL,
+                idempotent_retry = ${via === "idempotency" ? "pending" : null}
+            WHERE effect_key = ${row.effect_key} AND state = 'ambiguous' AND claim = ${row.claim}
+            RETURNING effect_key
+          `;
+          if (changed.length === 0) return { _tag: "StillAmbiguous" } as const;
+          yield* appendEvent({
+            ...eventFor(row),
+            payload: {
+              type: "effect.claimed",
+              effectKey,
+              effectType: row.effect_type,
+              intentRevision: FactoryIntentRevision.make(row.intent_revision),
+              claim: row.claim + 1,
+            },
+          });
+          return { _tag: "Reclaimed" } as const;
+        }),
+      ),
+    );
+
+  const reconcile: OutboundDispatcher["Service"]["reconcile"] = Effect.fn(
+    "OutboundDispatcher.reconcile",
+  )(function* (effectKey) {
+    const row = yield* store(readEffect(effectKey));
+    if (row === undefined || row.state !== "ambiguous") {
+      return { _tag: "NotAmbiguous", state: row?.state ?? null } as const;
+    }
+    const capabilities = sender.capabilities(row.effect_type);
+    if (capabilities?.readback === true) {
+      const readback = yield* sender.readback(effectOf(row)).pipe(
+        Effect.catchTags({
+          OutboundSendError: () => Effect.succeed({ _tag: "Unknown" } as const),
+        }),
+      );
+      switch (readback._tag) {
+        case "Unknown":
+          return { _tag: "StillAmbiguous" } as const;
+        case "Sent":
+          return (yield* store(
+            sql.withTransaction(settle(row, "ambiguous", "sent", "readback", readback.remoteRef)),
+          ))
+            ? ({ _tag: "Reconciled", outcome: "sent" } as const)
+            : ({ _tag: "StillAmbiguous" } as const);
+        case "NotSent":
+          return yield* reclaim(row, "readback");
+      }
+    }
+    if (capabilities?.idempotent === true && row.idempotent_retry !== "rejected") {
+      return yield* reclaim(row, "idempotency");
+    }
+    return { _tag: "NeedsPerson", refusal: null } as const;
+  });
+
+  const resolve: OutboundDispatcher["Service"]["resolve"] = Effect.fn("OutboundDispatcher.resolve")(
+    function* ({ effectKey, outcome, actor }) {
+      const row = yield* store(readEffect(effectKey));
+      if (row === undefined)
+        return yield* new OutboundResolveRefused({ effectKey, reason: "not_found" });
+      const requestId = FactoryRequestId.make(row.request_id);
+      const pm = yield* coordinator.requestPm(requestId);
+      const owner = yield* coordinator.projectOwner(requestId);
+      if (actor !== pm && actor !== owner) {
+        return yield* new OutboundResolveRefused({ effectKey, reason: "not_permitted" });
+      }
+      if (row.state !== "ambiguous") return { resolved: false };
+      return {
+        resolved: yield* store(
+          sql.withTransaction(settle(row, "ambiguous", outcome, "person", null)),
+        ),
+      };
+    },
+  );
+
+  return OutboundDispatcher.of({
+    claim,
+    dispatch,
+    markInterruptedAmbiguous,
+    reconcile,
+    releaseFrozen,
+    resolve,
+  });
+});
+
+export const layerWith = (options: { readonly sendTimeoutMs: number }) =>
+  Layer.effect(OutboundDispatcher, makeWith(options));

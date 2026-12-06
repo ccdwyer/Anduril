@@ -1,0 +1,233 @@
+# B1 qualifications: agent steering
+
+This file records rulings that decide how the B1 steering tickets (B1-7 to B1-18) may be qualified. It does not
+change the signed register in [`baseline/freeze/README.md`](../../baseline/freeze/README.md). Each ruling below goes
+into the register amendment that comes before B1 scoring, and that amendment needs Fable's signature on the new
+blob. Live-progress rulings are in [`live-progress.md`](live-progress.md).
+
+All four rulings were made by Claude Fable 5.2, an AI model, as Chris's single delegate in T3 thread
+`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. Fable ruled from the builder's description, plan 3.4 and 3.5 and the signed
+register, without reading the branch. There is no independent second reviewer. Each ruling permits
+implementation, not scoring.
+
+## Q1. Retroactive staleness (2026-12-05 22:43 UTC)
+
+**Question.** Command A, earlier in `seq`, turns material after a later command B was classified.
+
+**Ruling.**
+
+- **B material:** the compare-and-set fails and B goes to `needs_confirmation`. It is never bound to a revision
+  and cannot count as Applied. B's author is shown A's change before confirming. Speculative work done under B
+  stays labelled and unpublishable until the author decides. A confirmed B is evaluated again as a new material
+  change against the current revision.
+- **B immaterial:** an immaterial verdict holds only for the revision it was evaluated against. If an earlier
+  command turns material before B is Applied, B is classified once more with A's change in context. The result
+  is then one of:
+  - still immaterial: B proceeds, the order is visible, and no confirmation is asked;
+  - material: `needs_confirmation`;
+  - ambiguous, error or timeout: the hold stays ambiguous.
+- **B already Applied** before A turned material: nothing is reopened.
+
+**Conditions.**
+
+1. The classification result records the revision it was evaluated against.
+2. N6 for a re-classified command runs from receipt to the final verdict, with no exclusion.
+3. B1-11 has a test for this case, with classification finishing in both orders.
+
+## Q2. Classifier defaults (2026-12-05 22:43 UTC)
+
+**Ruling.** These are signed as cold-start, configurable defaults, not targets:
+
+- model-call timeout 8 s;
+- minimum confidence 0.8.
+
+Below either, the result is ambiguous and the hold stays. A missing or unparsable confidence is ambiguous.
+
+**Conditions.**
+
+1. One call, with no retry before the verdict. A background retry after a timeout or error is allowed, but not
+   after low confidence. It is recorded as a separate re-classification, and N6 stops at the first verdict.
+2. Every qualification report lists the ambiguous verdicts by timeout, by error and by low confidence, beside
+   N6.
+3. Before B1 scoring, test the 0.8 threshold on a labelled set of at least 40 messages (20 scope-changing,
+   20 harmless) and report the confusion matrix. Any clear scope change classified immaterial at 0.8 blocks the
+   value until the threshold or the prompt changes.
+4. Each classification records the model and the prompt-template version.
+
+## Q3. Fallback bound for a steer waiting on a tool (2026-12-05 23:48 UTC)
+
+**Ruling.** 600 s is signed as one configurable cold-start default, not a target. There is no per-class table.
+
+**Conditions.**
+
+1. The fallback clock starts when the steer starts waiting, not when the tool started.
+2. For `build_link`, `test_run` and `lint`, the steer follows the tool's own frozen deadline. A steer that
+   arrives after that deadline is already breached goes to Blocked at once.
+3. The Blocked reason never says the tool is stuck; that judgment belongs to the B1-4 probe. The reason is
+   `tool_wait_deadline` with the tool class and the wait age.
+4. Frozen deadlines that move under the D5 adjustment rule carry over to steering automatically, with no
+   separate steering value.
+5. The pilot reports the distribution of steer waits behind tools, by class.
+
+These behaviours also stand:
+
+- a waiting steer is never auto-stopped;
+- Stop and escalation are offered;
+- a late acknowledgment still records delivery.
+
+## Q4. How strict Applied is (2026-12-05 23:48 UTC)
+
+**Ruling.** Literal, with no later upgrade. Purely read-only actions are skipped: the first action after delivery
+that is not read-only decides. The outcomes are:
+
+- **Applied:** the action cites correctly and passes any checkable constraint.
+- **Ignored:** the action doesn't cite the command.
+- **Speculative:** a material command is cited without the new intent revision.
+- **Contradicted:** the action violates a constraint.
+
+**Conditions.**
+
+1. Read-only actions never decide in either direction.
+2. The read-only list is closed and recorded per harness. It covers file reads, searches, listings and status
+   queries with no side effects. Anything else decides, including any shell command that cannot be shown to be
+   read-only.
+3. Until a deciding action arrives, the command shows as delivered and not yet acted on, with its age. If the
+   turn or attempt ends first, the result is not applied, with cause "ignored".
+4. No upgrade after a verdict. A new attempt or a resend is a new delivery with its own verdict.
+5. For a material command, actions taken before the bound revision is delivered are labelled speculative and
+   decide nothing. The deciding action is the first non-read-only one after that delivery.
+6. Reports give not-applied counts by cause, and the number of read-only actions skipped per trial, beside the
+   applied rate.
+
+## Q5. What freeze stops (2026-12-06 00:49 UTC)
+
+**Ruling.** The modes stand as proposed: `open`; `drain` (no new factory request starts); `freeze` (drain, and no new
+work inside active runs). Receipts, holds, classification, confirm and withdraw, acknowledgments of hand-offs
+already made, effect reconciliation, hold escalation and Stop keep working in every mode. Freeze never interrupts a
+running turn.
+
+- (a) Steers into the open turn of a running agent still go under freeze.
+- (b) Tightening: the project owner or the pilot lead. Loosening: the project owner only. Each change records
+  who, when, why and the previous mode; the current mode is visible to the PM on every active run.
+- (c) Freeze also stops:
+  - new attempts, new steps, and automatic retries or reassignments;
+  - publication release (the hold stays held and says why);
+  - new effect claims. A request under freeze gets a recorded refusal and is kept. An effect already `claimed`
+    completes. Reconciliation is readback only.
+- Nothing fires automatically on lift without a fresh check. Held hand-offs deliver in `seq` order. Held effect
+  requests and releases are checked again against the current revision and fence before any claim.
+- A frozen run is still active and must be ended with Stop before the modules are turned off. Contact and wait
+  states show freeze as the reason.
+- Tests: under freeze no new turn, attempt, claim or release starts; a `claimed` effect still settles; lifting
+  delivers held hand-offs in order.
+
+## Q6. Credential separation (2026-12-06 00:55 UTC)
+
+**Ruling.** Build items 1–4 now with fabricated credentials and disposable fixtures:
+
+1. an allow-listed builder environment, tested so that a new variable is absent by default;
+2. builder worktrees with an empty credential helper and a failing push URL;
+3. no publication or PR/issue MCP families in builder threads;
+4. the fixture test.
+
+Also build a run-as-builder configuration switch. A separate uid is the required design, but the machine change
+waits for Chris to supply the admin step and a builder sign-in that is not his own. Until then B1-16 stays open:
+part one passes, part two is a miss. Every report says "a builder on this Mac can still read other projects'
+credential files". Conditions for the uid step: reads are attempted from the builder user against fabricated
+files at the usual locations; the user is unprivileged; sudoers allows running only as that user; worktrees are
+not readable across projects; the commands to add and remove it are documented.
+
+## Where the code stands
+
+The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
+
+**Done**
+
+- Q1: classification rows carry `evaluated_revision`. A stale immaterial verdict triggers one re-classification,
+  and both completion orders are tested (slice 3, `09c9c87e8a`..`449385445e`).
+- Q2: the 8 s timeout and the 0.8 minimum are in `SteeringClassification.ts`. A timeout, an error or a low or
+  missing confidence holds. Rows record the model and the prompt template.
+- Q3 conditions 1 to 3:
+  - the fallback deadline is `now + bound` when the steer starts waiting;
+  - a frozen deadline from the activity projection is used as is;
+  - a steer arriving after it is Blocked at once;
+  - a `tool_wait_deadline` block carries the tool class and the steer's wait age, never a stuck-tool claim.
+- Q3 condition 5, steering's part: `steer.waiting_on_tool` carries the tool class.
+- Q4, in `SteeringApplication.ts`:
+  - one verdict per hand-off, decided by the first non-read-only action;
+  - no upgrade after a verdict;
+  - "ignored" when the window closes with no deciding action;
+  - for a material command, actions are speculative until its bound revision has reached the agent;
+  - `steer.applied` and `steer.not_applied` carry the count of read-only actions skipped;
+  - Verified is a separate fact recorded by `recordVerification` and never implied by Applied.
+
+  The read-only list (condition 2) is closed, in `readOnlyActions.ts`:
+
+  | Harness                | Read-only actions                                               |
+  | ---------------------- | --------------------------------------------------------------- |
+  | Claude (`claudeAgent`) | the `dynamic_tool` items Read, Glob, Grep and LS; `file_search` |
+  | Codex (`codex`)        | `file_search`, `web_search`                                     |
+
+  Every other action decides, including every shell command (`command_execution`). Claude's
+  `web_search` decides too: Claude projects WebSearch and WebFetch alike, with no tool name, so a
+  WebSearch cannot be shown read-only.
+
+- Q5, in `FactoryDrainControl.ts`, `SteeringRouting.ts`, `OutboundDispatcher.ts` and
+  `SteeringClassification.ts`:
+  - modes `open`, `drain` and `freeze`; a lead may tighten, only the owner may loosen; every change keeps who,
+    when, why and the previous mode;
+  - `control.changed` goes, in the same transaction, to every request with an active attempt and to every
+    request told another mode since the last lift;
+  - under freeze, a steer still goes into an open turn. A steer that needs a new turn, and every continuation,
+    is held; the freeze check sits in the claiming statement. On lift, held steers are checked against the
+    step's current attempt and go in receipt order;
+  - under freeze, a new effect claim is refused as `frozen` on the record and the request kept. An effect
+    already claimed completes. Reconciliation is readback only. On lift, `releaseFrozen` claims each kept
+    request again, in arrival order, with every check run afresh;
+  - under freeze, a verdict that would release a publication hold is not applied. The hold stays held, and
+    `hold.frozen` says why. On lift, `classifyPending` applies it against the current revision.
+
+- Q6 items 1 to 4, in `apps/server/src/factory/builder/BuilderIsolation.ts`, not yet wired:
+  - `builderEnvironment` starts empty and keeps a fixed list of names. Credential variables, the SSH agent
+    socket, the server's Claude and Codex profiles and any variable added later, a locale-shaped one included,
+    are absent. A test shows that. A builder's own provider profile comes from its instance's variables.
+  - the same environment carries git config that outranks every config file. It sets an empty credential
+    helper, which drops every configured helper, and resets origin's push URL to a transport that does not
+    exist. Rewrites of absolute-path, file, HTTP(S), SSH and git URLs add depth. They are not a boundary: a
+    relative path, an scp-style host or another remote's push URL gets past them. What stops a push with
+    publication credentials is that the builder has none.
+  - `builderMcpCapabilities` withholds the pull request and issue families;
+  - the fixture test runs real git in a disposable directory with a fabricated credential helper and token
+    variables. The server's environment pushes and reads the fabricated credential. A builder's push to
+    origin, to an absolute path and to a file URL of the same disposable remote all fail. The helper is
+    never called, and the builder's shell sees no token.
+  - `FactoryBuilderConfig.runAsUser` is the run-as-builder switch. It is off when missing or null. When set,
+    `builderLaunch` runs the process through `/usr/bin/sudo -n -H -u <user>`.
+
+**Not done**
+
+- Q2 condition 2: reporting ambiguous verdicts by cause is B1-20 reporting. Steering records the cause on every
+  row.
+- Q2 condition 3: the 40-message calibration has not been run. It is a scoring prerequisite.
+- Q3 condition 4: the coordinator adapter must take deadlines from the activity projection, so that D5
+  adjustments carry over. The adapter is not yet wired.
+- Q3 condition 5: the pilot's distribution of steer waits by class is B1-20 reporting.
+- Q4 wiring:
+  - feed upstream turn items, with their start time, citations and touched paths, into `observeAction`;
+  - call `closeWindow` at turn and attempt end;
+  - deliver the bound revision to the agent and call `recordRevisionDelivered`;
+  - provide a constraint checker.
+- Q4 condition 6: counts by cause and read-only skips per trial are B1-20 reporting. Steering records both.
+- Q5 wiring:
+  - provide `FactoryAdmission` from the control;
+  - after a lift, run in order `SteeringRouting.releaseFrozen`, `resumeContinuations`,
+    `SteeringClassification.classifyPending` and `OutboundDispatcher.releaseFrozen`, then dispatch what it
+    claimed;
+  - give `control.changed` its PM label.
+- Q5, not owned by steering: freezing new attempts, new steps and automatic retries sits in upstream's runtime.
+- Q6 part two is a miss: a builder on this Mac can still read other projects' credential files. The builder
+  user waits for Chris's admin step and a builder sign-in that is not his own. Until then a passphrase-less
+  SSH key in the server user's home also stays readable to a builder.
+- Q6 wiring: apply `builderEnvironment` and `builderLaunch` where builder provider processes start, and
+  `builderMcpCapabilities` where their MCP session is issued. This needs a way to tell a builder thread
+  apart when its session starts.

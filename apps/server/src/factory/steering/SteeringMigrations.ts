@@ -1,0 +1,339 @@
+import * as Effect from "effect/Effect";
+import * as Migrator from "effect/sql/Migrator";
+import * as SqlClient from "effect/sql/SqlClient";
+
+// Own tracking table: the upstream migrator runs only ids above the highest recorded one, so
+// factory ids in its list (or interleaved with the coordinator's) would be skipped.
+const MIGRATIONS_TABLE = "factory_steering_sql_migrations";
+
+const migration0001 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Coordinator ids (request, step, attempt) are plain TEXT: no FKs across migrators.
+  yield* sql`
+    CREATE TABLE factory_steering_commands (
+      receipt_order INTEGER PRIMARY KEY AUTOINCREMENT,
+      command_id TEXT NOT NULL UNIQUE,
+      payload_json TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      author TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      seen_attempt_id TEXT NOT NULL,
+      expected_intent_revision INTEGER NOT NULL,
+      received_at TEXT NOT NULL,
+      delivery_state TEXT NOT NULL,
+      target_attempt_id TEXT,
+      retargeted_from_attempt_id TEXT,
+      current_intent_revision INTEGER,
+      undeliverable_reason TEXT
+    )
+  `;
+  yield* sql`
+    CREATE INDEX factory_steering_commands_request
+    ON factory_steering_commands (request_id, receipt_order)
+  `;
+  yield* sql`
+    CREATE TABLE factory_steering_holds (
+      hold_id TEXT PRIMARY KEY NOT NULL,
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      request_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      state TEXT NOT NULL,
+      classification TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE (command_id, step_id)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE INDEX factory_steering_holds_active
+    ON factory_steering_holds (request_id, step_id) WHERE state = 'held'
+  `;
+});
+
+const migration0002 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Per-request source sequence for the `coordinator:steering:<requestId>` emitter.
+  yield* sql`
+    CREATE TABLE factory_steering_emitters (
+      request_id TEXT PRIMARY KEY NOT NULL,
+      last_source_seq INTEGER NOT NULL
+    ) WITHOUT ROWID
+  `;
+  // Which command moved the revision, and what it affects; the counter is the coordinator's.
+  yield* sql`
+    CREATE TABLE factory_steering_revisions (
+      request_id TEXT NOT NULL,
+      intent_revision INTEGER NOT NULL,
+      command_id TEXT NOT NULL UNIQUE REFERENCES factory_steering_commands(command_id),
+      affected_step_ids_json TEXT NOT NULL,
+      constraints_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (request_id, intent_revision)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN classified_at TEXT`;
+  // Every verdict, including re-classifications. A verdict is valid only for the intent revision
+  // it was evaluated against; storing it lets material commands apply in receipt order.
+  yield* sql`
+    CREATE TABLE factory_steering_classifications (
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      attempt INTEGER NOT NULL,
+      evaluated_revision INTEGER NOT NULL,
+      classification TEXT NOT NULL,
+      cause TEXT NOT NULL,
+      confidence REAL NOT NULL,
+      affected_step_ids_json TEXT NOT NULL,
+      constraints_json TEXT NOT NULL,
+      model TEXT,
+      prompt_template TEXT,
+      classified_at TEXT NOT NULL,
+      PRIMARY KEY (command_id, attempt)
+    ) WITHOUT ROWID
+  `;
+});
+
+const migration0003 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Highest escalation reached by a held hold: null, 'author' or 'owner'. Never releases.
+  yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN escalation_level TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN confirmed_by TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN confirmed_at TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN withdrawn_by TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN withdrawn_at TEXT`;
+});
+
+const migration0004 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // A decision card and, once decided, its plan 3.7 record. Validity is derived, never stored.
+  yield* sql`
+    CREATE TABLE factory_steering_decisions (
+      decision_id TEXT PRIMARY KEY NOT NULL,
+      card_json TEXT NOT NULL,
+      state TEXT NOT NULL,
+      opened_at TEXT NOT NULL,
+      action TEXT,
+      command_id TEXT UNIQUE,
+      decide_json TEXT,
+      decided_at TEXT,
+      superseded_by TEXT
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE factory_steering_stops (
+      command_id TEXT PRIMARY KEY NOT NULL,
+      payload_json TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      attempt_id TEXT NOT NULL,
+      -- The turn open at receipt; null when none was. A retry never interrupts a later turn.
+      turn_epoch INTEGER,
+      state TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      finished_at TEXT
+    ) WITHOUT ROWID
+  `;
+});
+
+const migration0005 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-8: the prompt template versions each run used. One version per template per run.
+  yield* sql`
+    CREATE TABLE factory_steering_template_uses (
+      run_id TEXT NOT NULL,
+      template_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      content_hash TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      PRIMARY KEY (run_id, template_id)
+    ) WITHOUT ROWID
+  `;
+});
+
+const migration0006 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-13 delivery track. Delivery is a recorded fact even when a later verdict moves the state.
+  // Each claim is a numbered hand-off; results and acknowledgments must name the current one.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_seq INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_id TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN routed_at TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivered_at TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_level TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_id TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_deadline_ms INTEGER`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN blocked_reason TEXT`;
+});
+
+const migration0007 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-15: one row per logical effect key; the primary key is the at-most-one-claim guarantee.
+  yield* sql`
+    CREATE TABLE factory_steering_effects (
+      effect_key TEXT PRIMARY KEY NOT NULL,
+      effect_type TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      attempt_id TEXT NOT NULL,
+      intent_revision INTEGER NOT NULL,
+      fence_json TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      state TEXT NOT NULL,
+      claim INTEGER NOT NULL,
+      claimed_at TEXT NOT NULL,
+      -- Set when a send starts; a claimed row with it set and no result was interrupted.
+      send_started_at TEXT,
+      finished_at TEXT,
+      remote_ref TEXT,
+      outcome TEXT,
+      settled_by TEXT,
+      -- A resend on idempotency alone: 'pending', or 'rejected' once the remote refused it.
+      idempotent_retry TEXT
+    ) WITHOUT ROWID
+  `;
+});
+
+const migration0008 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable Q3: a Blocked tool wait reports the tool's class and how long the steer waited.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_class TEXT`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_started_ms INTEGER`;
+});
+
+const migration0009 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-17. A material command is decided only once its bound revision has reached the agent.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN revision_delivered INTEGER`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN revision_delivered_ms INTEGER`;
+  // One verdict per hand-off, decided once by the first non-read-only action (Fable Q4).
+  yield* sql`
+    CREATE TABLE factory_steering_applications (
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      delivery_id TEXT NOT NULL,
+      attempt_id TEXT NOT NULL,
+      state TEXT NOT NULL,
+      verdict TEXT,
+      cause TEXT,
+      deciding_action_id TEXT,
+      intent_revision INTEGER,
+      read_only_skipped INTEGER NOT NULL DEFAULT 0,
+      speculative_actions INTEGER NOT NULL DEFAULT 0,
+      opened_at TEXT NOT NULL,
+      decided_at TEXT,
+      PRIMARY KEY (command_id, delivery_id)
+    ) WITHOUT ROWID
+  `;
+  // Each action counts once per hand-off, however often it is observed.
+  yield* sql`
+    CREATE TABLE factory_steering_application_actions (
+      command_id TEXT NOT NULL,
+      delivery_id TEXT NOT NULL,
+      action_id TEXT NOT NULL,
+      PRIMARY KEY (command_id, delivery_id, action_id)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE factory_steering_verifications (
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      delivery_id TEXT NOT NULL,
+      check_ref TEXT NOT NULL,
+      passed INTEGER NOT NULL,
+      recorded_at TEXT NOT NULL,
+      PRIMARY KEY (command_id, delivery_id, check_ref)
+    ) WITHOUT ROWID
+  `;
+});
+
+const migration0010 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-14. The open turn a hand-off was bound to; NULL for the attempt's next turn.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_turn_epoch INTEGER`;
+  // The ended turn whose continuation carries this hand-off.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN continued_from_epoch INTEGER`;
+  // A turn the coordinator confirmed ended. A hand-off is never bound to it afterwards, and its
+  // unread hand-offs move to one continuation turn.
+  yield* sql`
+    CREATE TABLE factory_steering_turn_ends (
+      attempt_id TEXT NOT NULL,
+      turn_epoch INTEGER NOT NULL,
+      ended_at TEXT NOT NULL,
+      -- NULL when nothing was continued; then 'pending', 'starting' once authorized, 'started'.
+      continuation TEXT,
+      PRIMARY KEY (attempt_id, turn_epoch)
+    ) WITHOUT ROWID
+  `;
+  // An acknowledgment for a hand-off that was already replaced: kept, and it changes nothing.
+  yield* sql`
+    CREATE TABLE factory_steering_late_receipts (
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      delivery_id TEXT NOT NULL,
+      level TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      PRIMARY KEY (command_id, delivery_id)
+    ) WITHOUT ROWID
+  `;
+});
+
+const migration0011 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-18: the rollback control's history; the latest row is the current mode, none means open.
+  yield* sql`
+    CREATE TABLE factory_steering_control_changes (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      mode TEXT NOT NULL,
+      previous_mode TEXT NOT NULL,
+      set_by TEXT NOT NULL,
+      role TEXT NOT NULL,
+      set_at TEXT NOT NULL,
+      reason TEXT NOT NULL
+    )
+  `;
+});
+
+const migration0012 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-18 (Fable Q5 (c)): the last control mode each request was told, so a lift reaches
+  // requests whose attempt ended under freeze.
+  yield* sql`
+    CREATE TABLE factory_steering_control_seen (
+      request_id TEXT PRIMARY KEY NOT NULL,
+      mode TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  // Set while a releasing verdict waits for the freeze to lift; the hold says why it is held.
+  yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN frozen_at TEXT`;
+  // An effect request refused under freeze, kept to be checked and claimed again on lift.
+  // `released` = 1 once a lift claimed it; the row goes when that claim is dispatched.
+  yield* sql`
+    CREATE TABLE factory_steering_frozen_effects (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      released INTEGER NOT NULL DEFAULT 0,
+      effect_key TEXT NOT NULL UNIQUE,
+      effect_type TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      attempt_id TEXT NOT NULL,
+      fence_json TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      refused_at TEXT NOT NULL
+    )
+  `;
+});
+
+const loader = Migrator.fromRecord({
+  "1_SteeringReceiptsAndHolds": migration0001,
+  "2_SteeringClassification": migration0002,
+  "3_SteeringResolution": migration0003,
+  "4_SteeringDecisionsAndStop": migration0004,
+  "5_SteeringTemplateUses": migration0005,
+  "6_SteeringDelivery": migration0006,
+  "7_SteeringOutboundEffects": migration0007,
+  "8_SteeringToolWaitClass": migration0008,
+  "9_SteeringApplication": migration0009,
+  "10_SteeringContinuation": migration0010,
+  "11_SteeringDrainControl": migration0011,
+  "12_SteeringFreezeHolds": migration0012,
+});
+
+const run = Migrator.make({});
+
+export const runFactorySteeringMigrations = Effect.fn("runFactorySteeringMigrations")(function* () {
+  return yield* run({ loader, table: MIGRATIONS_TABLE });
+});
