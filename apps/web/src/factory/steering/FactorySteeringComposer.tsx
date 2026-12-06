@@ -9,7 +9,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import {
   type ComposerThreadTarget,
@@ -29,10 +29,15 @@ import {
   splitCorrectionText,
 } from "./steeringComposer.logic";
 import {
-  claimSteeringResend,
+  SteeringRefusal,
+  type SteeringRefusalReason,
+  type SteeringStopOutcome,
+} from "./steeringConnection";
+import * as Schema from "effect/Schema";
+import { dispatchSteeringSend } from "./steeringDispatch";
+import {
   enqueueSteeringSend,
   mergeSteeringRecords,
-  settleSteeringSend,
   type SteeringSendOutcome,
   unsentSteeringCommands,
 } from "./steeringOutbox";
@@ -47,7 +52,8 @@ import {
 
 /** The steering RPCs, as the composer needs them. Errors other than a send's are toasts. */
 export interface FactorySteeringTransport {
-  readonly send: (send: SteeringSend) => Promise<SteeringSendOutcome>;
+  /** `signal` aborts a request that got no reply in time. */
+  readonly send: (send: SteeringSend, signal?: AbortSignal) => Promise<SteeringSendOutcome>;
   readonly confirm: (input: {
     readonly commandId: CommandId;
     readonly seenIntentRevision: FactoryIntentRevision;
@@ -58,17 +64,21 @@ export interface FactorySteeringTransport {
     classification: "immaterial" | "material",
   ) => Promise<void>;
   /** Never classified or held. A resend with the same command id retries a failed interrupt. */
-  readonly stop: (input: {
-    readonly commandId: CommandId;
-    readonly requestId: FactoryRequestId;
-    readonly stepId: FactoryStepId;
-  }) => Promise<"delivered" | "failed">;
+  readonly stop: (
+    input: {
+      readonly commandId: CommandId;
+      readonly requestId: FactoryRequestId;
+      readonly stepId: FactoryStepId;
+    },
+    /** Aborts a Stop with no reply in time, which then ends as `unanswered`. */
+    signal?: AbortSignal,
+  ) => Promise<SteeringStopOutcome>;
 }
 
 const newCommandId = () => CommandId.make(randomUUID());
-const RESEND_INTERVAL_MS = 5_000;
-/** A Send with no reply by then counts as unanswered, so the retry timer sends it again. */
-const SEND_REPLY_TIMEOUT_MS = 15_000;
+/** A Stop with no reply by then is aborted and reported as unanswered. */
+const STOP_REPLY_TIMEOUT_MS = 15_000;
+const isSteeringRefusal = Schema.is(SteeringRefusal);
 
 export function FactorySteeringComposer(props: {
   readonly environmentId: EnvironmentId;
@@ -96,10 +106,9 @@ export function FactorySteeringComposer(props: {
   const setRecipientFor = useSteeringOutboxStore((store) => store.setRecipient);
   const setRecipient = (change: Partial<SteeringRecipient>) =>
     setRecipientFor(recipientKey, change);
-  // A Stop that did not reach the agent keeps its command id, so pressing Stop again retries it.
-  const [failedStops, setFailedStops] = useState<ReadonlyMap<FactoryStepId, CommandId>>(
-    () => new Map(),
-  );
+  // Each step's Stop keeps its command id from the press until that Stop is delivered, so pressing
+  // Stop again while one is pending, unanswered or failed retries that same Stop (Sol W4).
+  const stopIds = useRef(new Map<FactoryStepId, CommandId>());
 
   const targets = snapshot.targets;
   // Fable: the only default is the viewed child; the root and anything else wait for a pick.
@@ -153,48 +162,14 @@ export function FactorySteeringComposer(props: {
     mergeRecords(key, snapshot.records);
   }, [key, snapshot.records]);
 
-  const dispatch = (commandId: CommandId) => {
-    // Claimed synchronously against the store's latest state, so two callers never both send.
-    const claim = claimSteeringResend(
-      selectSteeringOutbox(key)(useSteeringOutboxStore.getState()),
-      commandId,
-    );
-    const send = claim.send;
-    if (send === null) return;
-    updateOutbox(key, () => claim.outbox);
-    // A receipt or refusal from any attempt counts; an older attempt's silence does not.
-    const settle = (outcome: SteeringSendOutcome) =>
-      updateOutbox(key, (current) =>
-        settleSteeringSend(
-          current,
-          commandId,
-          outcome.type === "unknown" ? { type: "unknown", attempt: claim.attempt } : outcome,
-        ),
-      );
-    // No reply in time counts as unanswered so the timer retries; a late reply still settles it.
-    const timer = setTimeout(() => settle({ type: "unknown" }), SEND_REPLY_TIMEOUT_MS);
-    void transport
-      .send(send)
-      .catch((): SteeringSendOutcome => ({ type: "unknown" }))
-      .then((outcome) => {
-        clearTimeout(timer);
-        settle(outcome);
-      });
-  };
+  const dispatch = (commandId: CommandId) => dispatchSteeringSend(key, commandId, transport.send);
 
-  // B1-9: every Send without a known receipt goes again under its own command id: on reconnect,
-  // and every few seconds while connected, so a lost reply or a store error never loops tightly.
-  const hasUnsent = unsentSteeringCommands(outbox).length > 0;
+  // B1-9: every Send without a known receipt goes again under its own command id. The app-wide
+  // retry (SteeringOutboxCoordinator) covers every thread; this one only adds the reconnect.
   const resendUnsent = useEffectEvent((outboxKey: string) => {
     const current = selectSteeringOutbox(outboxKey)(useSteeringOutboxStore.getState());
     for (const commandId of unsentSteeringCommands(current)) dispatch(commandId);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a retry timer runs only while a Send is unsent
-  useEffect(() => {
-    if (props.offline || !hasUnsent) return;
-    const timer = setInterval(() => resendUnsent(key), RESEND_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [props.offline, hasUnsent, key]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resends unsent commands once the connection is back
   useEffect(() => {
     if (props.offline) return;
@@ -213,22 +188,32 @@ export function FactorySteeringComposer(props: {
       toastManager.add({
         type: "error",
         title: gt`The factory did not accept that`,
-        description: error instanceof Error ? error.message : String(error),
+        description: isSteeringRefusal(error)
+          ? refusalText(error.reason, gt)
+          : error instanceof Error
+            ? error.message
+            : String(error),
       }),
     );
 
   const entryFor = (commandId: CommandId) =>
     outbox.find((entry) => entry.send.commandId === commandId);
 
-  // A new, deliberate Send to the same step against what the author sees now; the blocked one
-  // stays as it is. A step that has ended comes back undeliverable, never re-targeted elsewhere.
+  // A new, deliberate Send to the same step against what the author sees now, its current attempt
+  // included; the blocked one stays as it is. A step that has ended comes back undeliverable,
+  // never re-targeted elsewhere.
   const resendAs = (commandId: CommandId, kind: "steer" | "queue") => {
     const entry = entryFor(commandId);
     if (entry === undefined || props.author === null) return;
+    const current = targets.find((target) => target.stepId === entry.send.target.stepId);
     enqueue(
       {
         ...entry.send,
         commandId: newCommandId(),
+        target:
+          current === undefined
+            ? entry.send.target
+            : { stepId: current.stepId, seenAttemptId: current.attemptId },
         author: props.author,
         kind,
         expectedIntentRevision: snapshot.intentRevision,
@@ -279,20 +264,31 @@ export function FactorySteeringComposer(props: {
         enqueue(send, state.target.label);
       }}
       onStop={(stepId) => {
-        const commandId = failedStops.get(stepId) ?? newCommandId();
+        const commandId = stopIds.current.get(stepId) ?? newCommandId();
+        stopIds.current.set(stepId, commandId);
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(), STOP_REPLY_TIMEOUT_MS);
         report(
-          transport.stop({ commandId, requestId, stepId }).then((result) => {
-            setFailedStops((current) => {
-              const next = new Map(current);
-              if (result === "failed") next.set(stepId, commandId);
-              else next.delete(stepId);
-              return next;
-            });
-            if (result === "failed") {
+          transport.stop({ commandId, requestId, stepId }, deadline.signal).then((result) => {
+            clearTimeout(timer);
+            // Sol W8/W9: once this Stop was delivered through another press, a late reply of this
+            // call neither brings its id back nor asks the PM to press Stop again.
+            if (stopIds.current.get(stepId) !== commandId) return;
+            if (result === "delivered") {
+              stopIds.current.delete(stepId);
+            } else {
               toastManager.add({
                 type: "error",
-                title: gt`Stop did not reach the agent`,
-                description: gt`Press Stop again to retry.`,
+                title:
+                  result === "failed"
+                    ? gt`Stop did not reach the agent`
+                    : result === "unanswered"
+                      ? gt`The factory did not answer the Stop`
+                      : gt`The factory could not save the Stop`,
+                description:
+                  result === "unanswered"
+                    ? gt`The agent may have stopped. Press Stop again to make sure.`
+                    : gt`Press Stop again to retry.`,
               });
             }
           }),
@@ -323,4 +319,25 @@ export function FactorySteeringComposer(props: {
       }}
     />
   );
+}
+
+function refusalText(reason: SteeringRefusalReason, gt: ReturnType<typeof useGT>): string {
+  switch (reason) {
+    case "not_found":
+      return gt`The factory has no record of that correction.`;
+    case "not_permitted":
+      return gt`You can't do that on this request.`;
+    case "wrong_state":
+      return gt`That correction has already moved on.`;
+    case "revision_moved":
+      return gt`The request changed again. Review the latest change, then confirm.`;
+    case "step_not_active":
+      return gt`That step is no longer running.`;
+    case "command_id_reused":
+      return gt`This conflicts with an earlier action.`;
+    case "store":
+      return gt`The factory could not save that. Try again.`;
+    case "no_answer":
+      return gt`The factory did not answer. Try again.`;
+  }
 }

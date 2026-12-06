@@ -333,6 +333,8 @@ function blockedText(
       return gt`Blocked, not sent: it can't be carried into the agent's next turn yet`;
     case "adapter_refused":
       return gt`Blocked, not sent: the agent's turn would not take it`;
+    case "target_kept_changing":
+      return gt`Blocked, not sent: the step kept restarting. Send it again to reach its current run`;
     case "tool_wait_deadline": {
       const waitClass = headline.waitClass ?? "";
       return gt`Blocked, not sent: waited past the deadline for ${{ waitClass }}`;

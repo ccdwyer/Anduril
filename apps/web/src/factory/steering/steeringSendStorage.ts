@@ -1,0 +1,106 @@
+import type { SteeringOutboxEntry } from "./steeringCommandView";
+import type { SteeringOutbox } from "./steeringOutbox";
+
+/**
+ * S4: Sends with no receipt yet, kept in the browser so they go again after a reload or reopen.
+ * One item per Send, so tabs never overwrite each other's: a tab writes a Send when it starts
+ * waiting and removes it once that tab sees the receipt or refusal. Anything else stays.
+ */
+const PREFIX = "t3code:factory-steering-send:v1:";
+
+type SendStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
+
+interface StoredSend {
+  readonly outboxKey: string;
+  readonly entry: SteeringOutboxEntry;
+}
+
+/**
+ * Sol W7: a Send this session may not make is refused as not permitted, but the PM who wrote it
+ * may still send it from another session in this browser, so its copy stays for them.
+ */
+const isPending = (entry: SteeringOutboxEntry) =>
+  entry.record === null &&
+  (entry.transport === "unsent" ||
+    entry.transport === "sending" ||
+    (entry.transport === "rejected" && entry.rejection === "not_permitted"));
+
+const itemKey = (entry: SteeringOutboxEntry) => PREFIX + entry.send.commandId;
+
+const pendingById = (outboxes: Readonly<Record<string, SteeringOutbox>>) => {
+  const pending = new Map<string, StoredSend>();
+  for (const [outboxKey, outbox] of Object.entries(outboxes)) {
+    for (const entry of outbox) {
+      if (isPending(entry)) pending.set(itemKey(entry), { outboxKey, entry });
+    }
+  }
+  return pending;
+};
+
+/** Storage that fails (private mode, quota) never stops a Send: it only loses the reload copy. */
+const attempt = (write: () => void) => {
+  try {
+    write();
+  } catch {
+    // The Send still goes from memory; only its copy for a reload is missing.
+  }
+};
+
+/** The Sends stored by any tab, each waiting to go again under its own command id. */
+export const loadPendingSends = (storage: SendStorage | null): Record<string, SteeringOutbox> => {
+  const outboxes: Record<string, Array<SteeringOutboxEntry>> = {};
+  if (storage === null) return outboxes;
+  attempt(() => {
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (key === null || !key.startsWith(PREFIX)) continue;
+      const stored = JSON.parse(storage.getItem(key) ?? "null") as StoredSend | null;
+      if (stored === null) continue;
+      (outboxes[stored.outboxKey] ??= []).push({
+        ...stored.entry,
+        transport: "unsent",
+        rejection: null,
+        attempt: 0,
+      });
+    }
+  });
+  for (const outbox of Object.values(outboxes)) {
+    outbox.sort((left, right) => left.createdAt - right.createdAt);
+  }
+  return outboxes;
+};
+
+/** Writes Sends that started waiting and removes those this tab saw settle. */
+export const syncPendingSends = (
+  storage: SendStorage | null,
+  previous: Readonly<Record<string, SteeringOutbox>>,
+  next: Readonly<Record<string, SteeringOutbox>>,
+): void => {
+  if (storage === null || previous === next) return;
+  const before = pendingById(previous);
+  const after = pendingById(next);
+  for (const [key, stored] of after) {
+    if (before.has(key)) continue;
+    const { outboxKey, entry } = stored;
+    attempt(() =>
+      storage.setItem(
+        key,
+        JSON.stringify({
+          outboxKey,
+          entry: { ...entry, transport: "unsent", rejection: null, attempt: 0 },
+        }),
+      ),
+    );
+  }
+  for (const key of before.keys()) {
+    if (!after.has(key)) attempt(() => storage.removeItem(key));
+  }
+};
+
+export const browserSendStorage = (): SendStorage | null => {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+};

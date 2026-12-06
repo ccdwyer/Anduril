@@ -40,6 +40,11 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
+// The app-wide retry of unsent Sends gets no answer either, as with the composer's transport.
+vi.mock(import("~/factory/steering/steeringRpc"), () => ({
+  sendSteering: (async () => ({ type: "unknown" })) as never,
+}));
+
 // The steering RPCs are Steering's; this test drives the composer state the hook reports.
 const connection = vi.hoisted(() => {
   let value: unknown = null;
@@ -139,6 +144,12 @@ it("swaps the stock composer for the factory composer only while the request is 
     .not.toBeInTheDocument();
   await userEvent.click(editor);
   await userEvent.keyboard("Fix the header");
+
+  // Sol W1: before the first answer, a factory run may be active, so the stock composer cannot send.
+  connection.set("checking");
+  await expect
+    .element(page.getByRole("button", { name: "Checking for a factory run" }))
+    .toBeDisabled();
 
   // A request that reports state but no active run keeps the stock composer.
   const sends: Array<SteeringSend> = [];

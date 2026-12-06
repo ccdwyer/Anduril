@@ -10,11 +10,8 @@ import type {
   SteeringUndeliverableReason,
 } from "@t3tools/contracts";
 
-/**
- * The server's final reason set (Steering, 2026-12-06). Each reads as "not sent", never "failed".
- * `no_open_turn` and `no_next_turn` are newer than the contract on this base.
- */
-export type SteeringCommandBlockedReason = SteeringBlockedReason | "no_open_turn" | "no_next_turn";
+/** The server's reason set (Steering, 2026-12-06). Each reads as "not sent", never "failed". */
+export type SteeringCommandBlockedReason = SteeringBlockedReason;
 
 /**
  * Facts about a command the receipt alone does not carry (plan 3.4): why it was blocked, the tool
@@ -194,7 +191,9 @@ const blockedActions = (
   canQueue: boolean,
 ): ReadonlyArray<SteeringCommandAction> => [
   "stop",
-  ...(reason === "adapter_refused" || reason === "no_open_turn" ? (["resend"] as const) : []),
+  ...(reason === "adapter_refused" || reason === "no_open_turn" || reason === "target_kept_changing"
+    ? (["resend"] as const)
+    : []),
   // Queue sends it again too, so not after a hand-off that may have reached the provider.
   ...(canQueue && reason !== null && reason !== "adapter_error"
     ? (["queue_next_turn"] as const)

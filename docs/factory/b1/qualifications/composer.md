@@ -29,19 +29,42 @@ One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
 - S16, found in that round: Send clears the draft's recipient, so the next draft resolves its own.
 - Sol (gpt-6.2-sol, medium) approved S15 and then S16. Both have a regression test that fails without the fix.
 
+## RPC wiring and S4 part 2
+
+- The composer reads `factory.steering.getComposerState` and calls `send`, `confirm`, `withdraw`, `clarify` and
+  `stop` (contract at `5e251d8ddd`). Each activity frame for the request refetches the composer state, because every
+  steering change is a factory event; the composer's own calls refetch it too. There is no polling.
+- A Send is final only when the server refuses it (`command_id_reused`, `future_revision`, `not_permitted`). A store
+  error, a lost connection or no answer leaves it unsent, and it goes again under the same command id.
+- **S4 part 2 (scoring prerequisite, done here).** An app-wide coordinator retries every Send with no receipt every
+  5 seconds, whichever thread the PM is on. Sends with no receipt are kept in browser storage, so they go again after
+  a reload or after the app is closed and reopened. A retry that gets no answer waits for the interval.
+- Until the first composer state arrives, the stock composer cannot send ("Checking for a factory run"), so a Send
+  cannot skip the receipt and hold on an active run's thread. If the query fails, the stock composer stays usable;
+  the server-side guard is Steering's.
+- A Send with no reply in 15 seconds is aborted, and only then may it go again, so one command never has two
+  requests in flight.
+- `target_kept_changing` is Blocked with Stop and Send again. Send again goes to the step's current attempt.
+- If the first composer state has not arrived 10 seconds after the request is known, the stock composer becomes
+  usable again instead of staying on "Checking". Activity frames refetch the state but do not restart that deadline.
+  A late answer still switches to the factory composer.
+- A Stop keeps its command id from the press until it is known delivered, so pressing Stop again while one is
+  pending, unanswered or failed retries the same Stop. Only that Stop's own delivery frees the id, so a late
+  timeout of an earlier call never brings back an id that was already delivered, and shows no error for it. A Stop
+  with no reply in 15 seconds is aborted and reported as unanswered.
+- A Send refused as `not_permitted` keeps its stored copy, so a session that may not steer never deletes a PM's Send
+  from the browser. It goes again the next time the app loads in that browser.
+
 ## Not done
 
-Both items may stay out of the composer commit. **Both are scoring prerequisites.**
-
-| Item                                                                                                                                                                                  | What scoring needs                                                                                                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **S4 part 2.** Retries of an unanswered Send pause while the composer is unmounted. They resume on remount or reconnect, and the server dedupes by command id.                        | Either retries continue outside the composer, or the unsent state is visible wherever the PM is. A pending Send has no receipt, and the gate allows zero lost instructions. |
-| **S5.** The needs-confirmation view does not show what changed between the revision the Send was written against and the current one. Confirm is already bound to the revision shown. | The view shows the intervening changes (Q1). Steering carries the change description in the RPC contract; the composer displays it.                                         |
+**S5 is a scoring prerequisite.** The needs-confirmation view does not yet show what changed between the revision
+the Send was written against and the current one. Confirm is already bound to the revision shown. Steering has built
+the change description (`confirmation` on the composer receipt); the composer displays it once that reaches
+integration (Q1).
 
 Also open, not scoring prerequisites unless a later ruling says so:
 
-- The RPC connection is a seam: `useFactoryComposerConnection` returns null until it is wired to Steering's RPCs.
-  The `target_kept_changing` blocked reason is adopted with that wiring.
 - Escalation has no command yet. Claude targets cannot take an in-flight correction.
+- Sends kept for retry live in one browser's storage. Another browser or device does not retry them.
 - S17 (declined nit): a queued-run edit draft would share the viewed thread's recipient entry. The steering composer
   has no queued-run edit path today.

@@ -24,8 +24,9 @@ export interface FactoryComposerConnection {
  * and hold. Otherwise the stock composer renders exactly as it would without the factory.
  */
 export const usesFactoryComposer = (
-  connection: FactoryComposerConnection | null,
-): connection is FactoryComposerConnection => connection !== null && connection.snapshot.active;
+  connection: FactoryComposerConnection | "checking" | null,
+): connection is FactoryComposerConnection =>
+  connection !== null && connection !== "checking" && connection.snapshot.active;
 
 export function FactoryComposerSlot(props: {
   readonly connection: FactoryComposerConnection;

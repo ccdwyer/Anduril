@@ -3,6 +3,7 @@ import { create } from "zustand";
 
 import type { SteeringComposerSelection } from "./steeringComposer.logic";
 import type { SteeringOutbox } from "./steeringOutbox";
+import { browserSendStorage, loadPendingSends, syncPendingSends } from "./steeringSendStorage";
 
 /**
  * Who a thread's draft is for. Kept beside the outbox, keyed by the viewed thread like the draft
@@ -24,7 +25,9 @@ export const NO_RECIPIENT: SteeringRecipient = {
 
 /**
  * Outboxes live outside the composer, so a Send survives the composer swapping back to the stock
- * one, a thread switch, or a remount. In memory only: a reload starts from the server's records.
+ * one, a thread switch, or a remount. Only Sends with no receipt yet are stored in the browser
+ * (S4): after a reload they go again under their own command ids, and everything else comes from
+ * the server's records.
  */
 interface SteeringOutboxStore {
   readonly outboxes: Readonly<Record<string, SteeringOutbox>>;
@@ -44,8 +47,12 @@ export const steeringRecipientKey = (
   viewedThreadId: ThreadId | null,
 ) => JSON.stringify([environmentId, requestId, viewedThreadId]);
 
-export const useSteeringOutboxStore = create<SteeringOutboxStore>((set) => ({
-  outboxes: {},
+/** The outbox key's environment, so a Send can be retried with no composer mounted. */
+export const steeringOutboxEnvironment = (key: string): EnvironmentId =>
+  (JSON.parse(key) as [EnvironmentId, FactoryRequestId])[0];
+
+export const useSteeringOutboxStore = create<SteeringOutboxStore>()((set) => ({
+  outboxes: loadPendingSends(browserSendStorage()),
   recipients: {},
   setRecipient: (key, change) =>
     set((state) => ({
@@ -61,6 +68,10 @@ export const useSteeringOutboxStore = create<SteeringOutboxStore>((set) => ({
       return next === current ? state : { outboxes: { ...state.outboxes, [key]: next } };
     }),
 }));
+
+useSteeringOutboxStore.subscribe((next, previous) =>
+  syncPendingSends(browserSendStorage(), previous.outboxes, next.outboxes),
+);
 
 export const selectSteeringOutbox =
   (key: string) =>

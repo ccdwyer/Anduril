@@ -271,7 +271,11 @@ describe("presentSteeringCommand", () => {
   });
 
   it("offers Send again only where the agent definitely never got the correction", () => {
-    for (const blockedReason of ["no_open_turn", "adapter_refused"] as const) {
+    for (const blockedReason of [
+      "no_open_turn",
+      "adapter_refused",
+      "target_kept_changing",
+    ] as const) {
       expect(presentRecord({ deliveryState: "blocked" }, { blockedReason }).actions).toEqual([
         "stop",
         "resend",

@@ -9,12 +9,19 @@ import {
   type SteeringSend,
   ThreadId,
 } from "@t3tools/contracts";
+import type { CommandId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import type { FactoryComposerTarget } from "./factoryComposerModel";
 import { FactoryComposerSlot, type FactoryComposerConnection } from "./FactoryComposerSlot";
+
+const toastAdd = vi.hoisted(() => vi.fn());
+vi.mock(import("../../components/ui/toast"), async (original) => ({
+  ...(await original()),
+  toastManager: { add: toastAdd } as never,
+}));
 
 const environmentId = EnvironmentId.make("environment-local");
 const requestId = FactoryRequestId.make("request-s15");
@@ -41,6 +48,7 @@ const ios = child("ios", "iOS builder");
 const connection = (
   targets: ReadonlyArray<FactoryComposerTarget>,
   sends: Array<SteeringSend> = [],
+  stop: FactoryComposerConnection["transport"]["stop"] = async () => "delivered",
 ): FactoryComposerConnection => ({
   snapshot: {
     active: true,
@@ -59,7 +67,7 @@ const connection = (
     confirm: async () => {},
     withdraw: async () => {},
     clarify: async () => {},
-    stop: async () => "delivered",
+    stop,
   },
   formatServerTime: (ms) => String(ms),
 });
@@ -68,9 +76,10 @@ const slot = (
   viewed: FactoryComposerTarget,
   targets: ReadonlyArray<FactoryComposerTarget>,
   sends?: Array<SteeringSend>,
+  stop?: FactoryComposerConnection["transport"]["stop"],
 ) => (
   <FactoryComposerSlot
-    connection={connection(targets, sends)}
+    connection={connection(targets, sends, stop)}
     environmentId={environmentId}
     requestId={requestId}
     viewedThreadId={viewed.threadId}
@@ -124,4 +133,53 @@ it("starts the next draft afresh after a Send, even if the old recipient ends me
   await expect.element(screen.getByText(/has ended/)).not.toBeInTheDocument();
   // Retries of the unanswered Send reuse its command id: still one correction.
   expect(new Set(sends.map((send) => send.commandId)).size).toBe(1);
+});
+
+// Sol W4: a second press while a Stop has no reply retries the same Stop, and a Stop with no
+// reply is given up at a deadline, so it ends as unanswered instead of waiting forever.
+it("retries a pending Stop under its command id and gives up on it at the deadline", async () => {
+  const calls: Array<{ readonly commandId: CommandId; readonly signal: AbortSignal | undefined }> =
+    [];
+  const stop: FactoryComposerConnection["transport"]["stop"] = (call, signal) =>
+    new Promise((resolve) => {
+      calls.push({ commandId: call.commandId, signal });
+      signal?.addEventListener("abort", () => resolve("unanswered"));
+    });
+  await using screen = await render(slot(web, [root, web, ios], [], stop));
+  const stopButton = screen.getByRole("button", { name: "Stop Web builder" }).first();
+  await expect.element(stopButton).toBeVisible();
+  using _timers = fakeTimers();
+
+  await act(() => (stopButton.element() as HTMLElement).click());
+  await act(() => (stopButton.element() as HTMLElement).click());
+  expect(calls).toHaveLength(2);
+  expect(calls[1]?.commandId).toBe(calls[0]?.commandId);
+
+  await act(() => vi.advanceTimersByTimeAsync(15_000));
+  expect(calls.every((call) => call.signal?.aborted === true)).toBe(true);
+});
+
+// Sol W8/W9: once a Stop is delivered, a late timeout of an earlier call under the same id never
+// brings that id back or asks the PM to press Stop again, so the next press is a new Stop.
+it("starts a new Stop after delivery even if an earlier call with that id times out later", async () => {
+  const calls: Array<{
+    readonly commandId: CommandId;
+    readonly resolve: (outcome: "delivered" | "unanswered") => void;
+  }> = [];
+  const stop: FactoryComposerConnection["transport"]["stop"] = (call) =>
+    new Promise((resolve) => calls.push({ commandId: call.commandId, resolve }));
+  await using screen = await render(slot(web, [root, web, ios], [], stop));
+  const stopButton = screen.getByRole("button", { name: "Stop Web builder" }).first();
+  await expect.element(stopButton).toBeVisible();
+
+  await act(() => (stopButton.element() as HTMLElement).click());
+  await act(() => (stopButton.element() as HTMLElement).click());
+  await act(() => calls[1]?.resolve("delivered"));
+  toastAdd.mockClear();
+  await act(() => calls[0]?.resolve("unanswered"));
+  expect(toastAdd).not.toHaveBeenCalled();
+  await act(() => (stopButton.element() as HTMLElement).click());
+
+  expect(calls[1]?.commandId).toBe(calls[0]?.commandId);
+  expect(calls[2]?.commandId).not.toBe(calls[0]?.commandId);
 });
