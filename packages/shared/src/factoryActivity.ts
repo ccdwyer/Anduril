@@ -351,6 +351,20 @@ function applyCorrection(
       return payloadString(event, "deliveryState") === "delivered"
         ? handOff("delivered", event.label)
         : projection;
+    // The open turn ended unread, so the hand-off moved to a continuation turn (B1-14). Verdicts
+    // name the new delivery; a continuation of an already-replaced hand-off moves nothing.
+    case "steer.continued":
+      return pending !== undefined &&
+        deliveryId !== undefined &&
+        pending.deliveryId === payloadString(event, "fromDeliveryId")
+        ? {
+            ...projection,
+            corrections: {
+              ...projection.corrections,
+              [commandId]: { ...pending, deliveryId },
+            },
+          }
+        : projection;
     // A verdict settles only the hand-off it names, so a stale one leaves a newer delivery.
     case "steer.applied":
     case "steer.not_applied":
@@ -500,12 +514,16 @@ export function applyFactoryEvent(
     }
     if (supersedes(result, result.lastUseful, event)) result = { ...result, lastUseful: latest };
   }
-  // Rows, not states: a reopened hold ("Re-checking against revision N"), a correction's verdict
-  // or check (B1-17), and a refused publication, which is terminal for its effect (B1-15).
+  // Rows, not states: a reopened hold ("Re-checking against revision N"), a correction's verdict,
+  // check or move to a continuation turn (B1-14, B1-17), and a refused publication, which is
+  // terminal for its effect (B1-15).
   const type = payloadType(event);
   const informational =
     (event.kind === "steer" &&
-      (type === "hold.reopened" || type === "steer.not_applied" || type === "steer.verified")) ||
+      (type === "hold.reopened" ||
+        type === "steer.not_applied" ||
+        type === "steer.verified" ||
+        type === "steer.continued")) ||
     (event.kind === "effect" && type === "effect.blocked");
   if (
     isBuilderWork(event) ||

@@ -642,6 +642,50 @@ describe("factoryActivity corrections (B1-13, B1-17)", () => {
     }
   });
 
+  it("follows a hand-off into its continuation turn, keeping its age", () => {
+    const events = [
+      handshake(T0),
+      turnStarted(T0),
+      steer(T0 + 1_000, "steer.waiting_on_tool", { deliveryId: "d1", label: "build submission" }),
+      // A continuation of some older hand-off moves nothing.
+      steer(T0 + 1_500, "steer.continued", {
+        deliveryState: "routed",
+        attemptId: "attempt",
+        fromDeliveryId: "d0",
+        deliveryId: "dx",
+        fromTurnEpoch: 1,
+      }),
+      steer(
+        T0 + 2_000,
+        "steer.continued",
+        {
+          deliveryState: "routed",
+          attemptId: "attempt",
+          fromDeliveryId: "d1",
+          deliveryId: "d2",
+          fromTurnEpoch: 1,
+        },
+        "Correction moved to a continuation turn",
+      ),
+    ];
+    const moved = foldFactoryEvents(events);
+    assert.deepStrictEqual(moved.corrections["c1"], {
+      phase: "waiting_on_tool",
+      deliveryId: "d2",
+      label: "build submission",
+      since: T0 + 1_000,
+    });
+    assert.strictEqual(
+      moved.recentActions.at(-1)?.label,
+      "Correction moved to a continuation turn",
+    );
+    // The old delivery's verdict no longer settles it; the new one's does.
+    const stale = steer(T0 + 3_000, "steer.not_applied", { deliveryId: "d1", cause: "ignored" });
+    assert.strictEqual(view([...events, stale], T0 + 4_000).corrections?.length, 1);
+    const applied = steer(T0 + 3_000, "steer.applied", { deliveryId: "d2", actionId: "a1" });
+    assert.isUndefined(view([...events, applied], T0 + 4_000).corrections);
+  });
+
   it("decodes a projection stored before corrections existed", () => {
     const { corrections: _corrections, ...stored } = emptyFactoryActivityProjection;
     const decoded = decodeProjection(stored);

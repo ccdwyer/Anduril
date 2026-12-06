@@ -2,6 +2,7 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
 import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
 import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
+import * as FactoryTurnHooks from "../factory/FactoryTurnHooks.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -457,7 +458,12 @@ export const layer = Layer.mergeAll(
 export const layerProduction = Layer.mergeAll(
   // B1 live progress: off unless T3CODE_FACTORY=1. Both share one coordinator (layers memoize by
   // reference), so live delivery sees every append.
-  FactoryIngestor.layer.pipe(Layer.provide(Layer.merge(FactoryCoordinator.layer, layerEventSink))),
+  // B1 Steering replaces the no-op turn hooks in its wiring slice.
+  FactoryIngestor.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(FactoryCoordinator.layer, FactoryTurnHooks.layerNoop, layerEventSink),
+    ),
+  ),
   FactoryMonitor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

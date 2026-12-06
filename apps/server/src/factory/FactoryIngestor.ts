@@ -24,6 +24,7 @@ import * as Stream from "effect/Stream";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
+import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
 import { type FactoryMapOp, mapUpstreamEvent } from "./FactoryEventMapping.ts";
 
 /**
@@ -53,6 +54,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
 ) {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+  const turnHooks = yield* FactoryTurnHooks.FactoryTurnHooks;
   let index = 0;
   // Status transitions are judged once per upstream event; one transition may map to several events.
   const itemDecisions = new Map<string, boolean>();
@@ -278,11 +280,13 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           // A new turn starts only after the old one is confirmed ended (plan 3.1).
           if (target.turnOpen && target.turnEpoch !== null) {
             yield* marker(FACTORY_TURN_ENDED, "Turn interrupted", target.turnEpoch);
-            yield* coordinator.endTurn({
+            const ended = {
               attemptId,
               turnEpoch: target.turnEpoch,
               reason: "interrupted",
-            });
+            } as const;
+            yield* coordinator.endTurn(ended);
+            yield* turnHooks.turnEnded(ended);
           }
           const turnEpoch = yield* coordinator.beginTurn(attemptId, op.nativeTurnRef);
           yield* marker(FACTORY_TURN_STARTED, op.label, turnEpoch);
@@ -290,7 +294,9 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         }
         if (epoch === null || !target.turnOpen || target.turnEpoch !== epoch) return;
         yield* marker(FACTORY_TURN_ENDED, op.label, epoch);
-        yield* coordinator.endTurn({ attemptId, turnEpoch: epoch, reason: "completed" });
+        const ended = { attemptId, turnEpoch: epoch, reason: "completed" } as const;
+        yield* coordinator.endTurn(ended);
+        yield* turnHooks.turnEnded(ended);
         return;
       }
       case "event": {

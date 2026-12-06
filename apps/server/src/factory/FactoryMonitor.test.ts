@@ -17,6 +17,7 @@ import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionMana
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import { ingestStoredEvent } from "./FactoryIngestor.ts";
+import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
 import { type FactoryMonitorSources, makeLiveSources, monitorTick } from "./FactoryMonitor.ts";
 
 let sequence = 0;
@@ -93,7 +94,9 @@ const labels = (requestId: string) =>
     return events.map((event): readonly [string, boolean] => [event.label, event.late]);
   });
 
-const layer = FactoryCoordinator.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+const layer = Layer.merge(FactoryCoordinator.layer, FactoryTurnHooks.layerNoop).pipe(
+  Layer.provideMerge(Sqlite.layerMemory),
+);
 
 it.layer(layer)("FactoryMonitor", (it) => {
   it.effect("checks in on a live runner without moving the last useful action", () =>

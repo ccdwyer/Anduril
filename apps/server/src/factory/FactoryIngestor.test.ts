@@ -10,6 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import { ingestStoredEvent, readIngestCursor } from "./FactoryIngestor.ts";
+import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
 
 const T0 = 1_800_000_000_000;
 let sequence = 0;
@@ -71,7 +72,11 @@ const labels = (requestId: string) =>
     return events.map((event) => [event.label, event.late]) as unknown[];
   });
 
-const layer = FactoryCoordinator.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+const layer = Layer.merge(FactoryCoordinator.layer, FactoryTurnHooks.layerNoop).pipe(
+  Layer.provideMerge(Sqlite.layerMemory),
+);
+
+type TurnEnded = Parameters<FactoryTurnHooks.FactoryTurnHooksShape["turnEnded"]>[0];
 
 it.layer(layer)("FactoryIngestor", (it) => {
   it.effect("maps a chat turn from the upstream event path onto current factory events", () =>
@@ -341,6 +346,51 @@ it.layer(layer)("FactoryIngestor", (it) => {
           ["step:w2", null],
         ],
       );
+    }),
+  );
+
+  it.effect("runs the turn hook in the ingest step for both ways a turn ends", () =>
+    Effect.gen(function* () {
+      const ended: TurnEnded[] = [];
+      const recording = {
+        turnEnded: (input: TurnEnded) => Effect.sync(() => void ended.push(input)),
+      };
+      const failing = {
+        turnEnded: () => Effect.fail(new FactoryTurnHooks.FactoryTurnHookError({ hook: "test" })),
+      };
+      const ingestWith =
+        (hooks: FactoryTurnHooks.FactoryTurnHooksShape) => (event: OrchestrationV2StoredEvent) =>
+          ingest(event).pipe(Effect.provideService(FactoryTurnHooks.FactoryTurnHooks, hooks));
+      for (const event of [
+        thread("hook"),
+        attempt("hook", "hook-a1"),
+        session("hook", "hook-s1"),
+        turn("hook", "hook-p1", "hook-a1", "running"),
+        turn("hook", "hook-p2", "hook-a1", "running"),
+      ]) {
+        yield* ingestWith(recording)(event);
+      }
+      assert.deepStrictEqual(
+        ended.map(({ turnEpoch, reason }) => [turnEpoch, reason]),
+        [[1, "interrupted"]],
+      );
+
+      // A failing hook rolls the turn's end back with the step; the retry ends it once.
+      const before = yield* readIngestCursor();
+      const beforeLabels = yield* labels("hook");
+      const completed = turn("hook", "hook-p2", "hook-a1", "completed");
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(ingestWith(failing)(completed))));
+      assert.strictEqual(yield* readIngestCursor(), before);
+      assert.deepStrictEqual(yield* labels("hook"), beforeLabels);
+      yield* ingestWith(recording)(completed);
+      assert.deepStrictEqual(
+        ended.map(({ turnEpoch, reason }) => [turnEpoch, reason]),
+        [
+          [1, "interrupted"],
+          [2, "completed"],
+        ],
+      );
+      assert.strictEqual((yield* labels("hook")).length, beforeLabels.length + 1);
     }),
   );
 
