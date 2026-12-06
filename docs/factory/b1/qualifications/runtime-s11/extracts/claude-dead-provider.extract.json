@@ -1,0 +1,199 @@
+{
+  "runs": [
+    {
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "ordinal": 1,
+      "status": "failed",
+      "requested_at": "2026-12-06T18:32:50.994Z",
+      "completed_at": "2026-12-06T18:32:53.677Z",
+      "userMessageId": "mcp:404a7ed1-075e-40f9-82f5-23c929e78d3e",
+      "startedAt": "2026-12-06T18:32:51.051Z"
+    }
+  ],
+  "providerTurns": [
+    {
+      "provider_turn_id": "provider-turn:provider:claudeAgent:native-turn:turn%3Arun-attempt%3Arun%3Arun%253Athread%253Amcp%25253A404a7ed1-075e-40f9-82f5-23c929e78d3e%253Aordinal%253A1%3Aattempt%3A1",
+      "run_attempt_id": "run-attempt:run:run%3Athread%3Amcp%253A404a7ed1-075e-40f9-82f5-23c929e78d3e%3Aordinal%3A1:attempt:1",
+      "ordinal": 1,
+      "status": "failed",
+      "started_at": "2026-12-06T18:32:51.130Z",
+      "completed_at": "2026-12-06T18:32:53.665Z"
+    }
+  ],
+  "userMessages": [
+    {
+      "messageId": "mcp:404a7ed1-075e-40f9-82f5-23c929e78d3e",
+      "runId": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "status": "completed",
+      "text": "Use your shell tool to run exactly this command: sleep 20 && echo TOOL_DONE. When it has finished, reply with the single",
+      "history": [
+        {
+          "seq": 1267,
+          "at": "2026-12-06T18:32:50.994Z",
+          "status": "completed",
+          "runId": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1"
+        }
+      ]
+    }
+  ],
+  "effects": [
+    {
+      "effect_type": "provider-turn.start",
+      "status": "succeeded",
+      "attempt_count": 1,
+      "created_at": "2026-12-06T18:32:51.019Z",
+      "completed_at": "2026-12-06T18:32:51.493Z",
+      "messageId": null,
+      "error": ""
+    }
+  ],
+  "lastReplyByRun": {},
+  "items": [
+    {
+      "ordinal": 1000001,
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "type": "user_message",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:32:50.994Z",
+      "title": "",
+      "text": "Use your shell tool to run exactly this command: sleep 20 && echo TOOL_DONE. When it has finished, reply with the single word ALPHA."
+    },
+    {
+      "ordinal": 1000002,
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "type": "command_execution",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:32:51.017Z",
+      "title": "Workspace ready",
+      "text": "",
+      "input": "Preparing workspace",
+      "output": "Workspace preparation completed.",
+      "startedAt": "2026-12-06T18:32:50.994Z",
+      "completedAt": "2026-12-06T18:32:51.017Z"
+    },
+    {
+      "ordinal": 1000003,
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "type": "command_execution",
+      "status": "failed",
+      "updated_at": "2026-12-06T18:32:53.665Z",
+      "title": "",
+      "text": "",
+      "input": "sleep 20 && echo TOOL_DONE",
+      "output": "",
+      "startedAt": "2026-12-06T18:32:52.535Z",
+      "completedAt": "2026-12-06T18:32:53.665Z"
+    },
+    {
+      "ordinal": 1000004,
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "type": "error",
+      "status": "failed",
+      "updated_at": "2026-12-06T18:32:53.676Z",
+      "title": "Provider error",
+      "text": ""
+    }
+  ],
+  "events": [
+    {
+      "sequence": 1263,
+      "occurred_at": "2026-12-06T18:32:50.994Z",
+      "event_type": "run.created",
+      "command_id": "mcp:404a7ed1-075e-40f9-82f5-23c929e78d3e",
+      "item_type": null,
+      "status": "preparing",
+      "run_id": null,
+      "id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1"
+    },
+    {
+      "sequence": 1267,
+      "occurred_at": "2026-12-06T18:32:50.994Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:404a7ed1-075e-40f9-82f5-23c929e78d3e",
+      "item_type": "user_message",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "id": "turn-item:message:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e"
+    },
+    {
+      "sequence": 1268,
+      "occurred_at": "2026-12-06T18:32:50.994Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:404a7ed1-075e-40f9-82f5-23c929e78d3e",
+      "item_type": "command_execution",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "id": "turn-item:provider:claudeAgent:native-item:workspace-preparation%3Arun%3Athread%3Amcp%253A404a7ed1-075e-40f9-82f5-23c929e78d3e%3Aordinal%3A1"
+    },
+    {
+      "sequence": 1272,
+      "occurred_at": "2026-12-06T18:32:51.017Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:404a7ed1-075e-40f9-82f5-23c929e78d3e:release",
+      "item_type": "command_execution",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "id": "turn-item:provider:claudeAgent:native-item:workspace-preparation%3Arun%3Athread%3Amcp%253A404a7ed1-075e-40f9-82f5-23c929e78d3e%3Aordinal%3A1"
+    },
+    {
+      "sequence": 1273,
+      "occurred_at": "2026-12-06T18:32:51.017Z",
+      "event_type": "run.updated",
+      "command_id": "mcp:404a7ed1-075e-40f9-82f5-23c929e78d3e:release",
+      "item_type": null,
+      "status": "starting",
+      "run_id": null,
+      "id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1"
+    },
+    {
+      "sequence": 1277,
+      "occurred_at": "2026-12-06T18:32:51.051Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "running",
+      "run_id": null,
+      "id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1"
+    },
+    {
+      "sequence": 1289,
+      "occurred_at": "2026-12-06T18:32:52.536Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "command_execution",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "id": "turn-item:provider:claudeAgent:native-item:toolu_01GpiBi5Hci3KTRhKkUmDUEY"
+    },
+    {
+      "sequence": 1292,
+      "occurred_at": "2026-12-06T18:32:53.669Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "command_execution",
+      "status": "failed",
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "id": "turn-item:provider:claudeAgent:native-item:toolu_01GpiBi5Hci3KTRhKkUmDUEY"
+    },
+    {
+      "sequence": 1296,
+      "occurred_at": "2026-12-06T18:32:53.676Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "error",
+      "status": "failed",
+      "run_id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1",
+      "id": "turn-item:provider:claudeAgent:native-item:terminal-failure%3Aprovider-turn%3Aprovider%3AclaudeAgent%3Anative-turn%3Aturn%253Arun-attempt%253Arun%253Arun%25253Athread%25253Amcp%2525253A404a7ed1-075e-40f9-82f5-23c929e78d3e%25253Aordinal%25253A1%253Aattempt%253A1"
+    },
+    {
+      "sequence": 1298,
+      "occurred_at": "2026-12-06T18:32:53.677Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "failed",
+      "run_id": null,
+      "id": "run:thread:mcp%3A404a7ed1-075e-40f9-82f5-23c929e78d3e:ordinal:1"
+    }
+  ]
+}

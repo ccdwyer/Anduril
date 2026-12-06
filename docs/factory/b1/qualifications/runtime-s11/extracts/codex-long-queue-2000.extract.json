@@ -1,0 +1,425 @@
+{
+  "runs": [
+    {
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "ordinal": 1,
+      "status": "completed",
+      "requested_at": "2026-12-06T18:27:30.039Z",
+      "completed_at": "2026-12-06T18:27:43.125Z",
+      "userMessageId": "mcp:5fb0e625-e877-4196-8fa1-dc233b90b5df",
+      "startedAt": "2026-12-06T18:27:30.101Z"
+    },
+    {
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2",
+      "ordinal": 2,
+      "status": "completed",
+      "requested_at": "2026-12-06T18:27:36.777Z",
+      "completed_at": "2026-12-06T18:27:44.548Z",
+      "userMessageId": "message:mcp:client%3Aa5de4df2-3312-48f2-9cf3-22266a60b3d1:thread-send:6a913bfc-5854-474b-a700-4036b1532522",
+      "startedAt": "2026-12-06T18:27:43.244Z"
+    }
+  ],
+  "providerTurns": [
+    {
+      "provider_turn_id": "provider-turn:provider:codex:native-turn:01a24c9c-6efd-7d63-bde9-2d62a99dee83",
+      "run_attempt_id": "run-attempt:run:run%3Athread%3Amcp%253A5fb0e625-e877-4196-8fa1-dc233b90b5df%3Aordinal%3A1:attempt:1",
+      "ordinal": 1,
+      "status": "completed",
+      "started_at": "2026-12-06T18:27:30.175Z",
+      "completed_at": "2026-12-06T18:27:43.000Z"
+    },
+    {
+      "provider_turn_id": "provider-turn:provider:codex:native-turn:01a24c9c-a220-70c3-9d46-546ac5bddce4",
+      "run_attempt_id": "run-attempt:run:run%3Athread%3Amcp%253A5fb0e625-e877-4196-8fa1-dc233b90b5df%3Aordinal%3A2:attempt:1",
+      "ordinal": 2,
+      "status": "completed",
+      "started_at": "2026-12-06T18:27:43.266Z",
+      "completed_at": "2026-12-06T18:27:44.000Z"
+    }
+  ],
+  "userMessages": [
+    {
+      "messageId": "mcp:5fb0e625-e877-4196-8fa1-dc233b90b5df",
+      "runId": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "status": "completed",
+      "text": "Write about 400 words describing a lighthouse at night, in plain prose. Begin with the word ECHO.",
+      "history": [
+        {
+          "seq": 633,
+          "at": "2026-12-06T18:27:30.039Z",
+          "status": "completed",
+          "runId": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1"
+        }
+      ]
+    },
+    {
+      "messageId": "message:mcp:client%3Aa5de4df2-3312-48f2-9cf3-22266a60b3d1:thread-send:6a913bfc-5854-474b-a700-4036b1532522",
+      "runId": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2",
+      "status": "completed",
+      "text": "Now reply with the single word FOXTROT.",
+      "history": [
+        {
+          "seq": 684,
+          "at": "2026-12-06T18:27:43.230Z",
+          "status": "completed",
+          "runId": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2"
+        }
+      ]
+    }
+  ],
+  "effects": [
+    {
+      "effect_type": "provider-turn.start",
+      "status": "succeeded",
+      "attempt_count": 1,
+      "created_at": "2026-12-06T18:27:30.056Z",
+      "completed_at": "2026-12-06T18:27:30.175Z",
+      "messageId": null,
+      "error": ""
+    },
+    {
+      "effect_type": "provider-turn.start",
+      "status": "succeeded",
+      "attempt_count": 1,
+      "created_at": "2026-12-06T18:27:43.235Z",
+      "completed_at": "2026-12-06T18:27:43.266Z",
+      "messageId": null,
+      "error": ""
+    }
+  ],
+  "lastReplyByRun": {
+    "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1": "ECHO\n\nThe lighthouse stands on a dark point of land, where the grass bends low beneath the wind. Beyond it, the sea moves in long black folds. Each wave gathers a little silver from the moon, then los",
+    "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2": "FOXTROT"
+  },
+  "items": [
+    {
+      "ordinal": 1000001,
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "type": "user_message",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:27:30.039Z",
+      "title": "",
+      "text": "Write about 400 words describing a lighthouse at night, in plain prose. Begin with the word ECHO."
+    },
+    {
+      "ordinal": 1000002,
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "type": "command_execution",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:27:30.054Z",
+      "title": "Workspace ready",
+      "text": "",
+      "input": "Preparing workspace",
+      "output": "Workspace preparation completed.",
+      "startedAt": "2026-12-06T18:27:30.039Z",
+      "completedAt": "2026-12-06T18:27:30.054Z"
+    },
+    {
+      "ordinal": 1000003,
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "type": "assistant_message",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:27:43.110Z",
+      "title": "",
+      "text": "ECHO\n\nThe lighthouse stands on a dark point of land, where the grass bends low beneath the wind. Beyond it, the sea moves in long black folds. Each wave gathers"
+    },
+    {
+      "ordinal": 1000004,
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "type": "checkpoint",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:27:43.131Z",
+      "title": "",
+      "text": ""
+    },
+    {
+      "ordinal": 2000001,
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2",
+      "type": "user_message",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:27:43.230Z",
+      "title": "",
+      "text": "Now reply with the single word FOXTROT."
+    },
+    {
+      "ordinal": 2000002,
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2",
+      "type": "assistant_message",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:27:44.509Z",
+      "title": "",
+      "text": "FOXTROT"
+    },
+    {
+      "ordinal": 2000003,
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2",
+      "type": "checkpoint",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:27:44.557Z",
+      "title": "",
+      "text": ""
+    }
+  ],
+  "events": [
+    {
+      "sequence": 629,
+      "occurred_at": "2026-12-06T18:27:30.039Z",
+      "event_type": "run.created",
+      "command_id": "mcp:5fb0e625-e877-4196-8fa1-dc233b90b5df",
+      "item_type": null,
+      "status": "preparing",
+      "run_id": null,
+      "id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1"
+    },
+    {
+      "sequence": 633,
+      "occurred_at": "2026-12-06T18:27:30.039Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:5fb0e625-e877-4196-8fa1-dc233b90b5df",
+      "item_type": "user_message",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:message:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df"
+    },
+    {
+      "sequence": 634,
+      "occurred_at": "2026-12-06T18:27:30.039Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:5fb0e625-e877-4196-8fa1-dc233b90b5df",
+      "item_type": "command_execution",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Amcp%253A5fb0e625-e877-4196-8fa1-dc233b90b5df%3Aordinal%3A1"
+    },
+    {
+      "sequence": 638,
+      "occurred_at": "2026-12-06T18:27:30.054Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:5fb0e625-e877-4196-8fa1-dc233b90b5df:release",
+      "item_type": "command_execution",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Amcp%253A5fb0e625-e877-4196-8fa1-dc233b90b5df%3Aordinal%3A1"
+    },
+    {
+      "sequence": 639,
+      "occurred_at": "2026-12-06T18:27:30.054Z",
+      "event_type": "run.updated",
+      "command_id": "mcp:5fb0e625-e877-4196-8fa1-dc233b90b5df:release",
+      "item_type": null,
+      "status": "starting",
+      "run_id": null,
+      "id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1"
+    },
+    {
+      "sequence": 648,
+      "occurred_at": "2026-12-06T18:27:30.101Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "running",
+      "run_id": null,
+      "id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1"
+    },
+    {
+      "sequence": 657,
+      "occurred_at": "2026-12-06T18:27:34.748Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:msg_09f54c7e68a29470016b15a9164dd887d1b69e9dc32f0c9eb8"
+    },
+    {
+      "sequence": 658,
+      "occurred_at": "2026-12-06T18:27:35.456Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:msg_09f54c7e68a29470016b15a9164dd887d1b69e9dc32f0c9eb8"
+    },
+    {
+      "sequence": 659,
+      "occurred_at": "2026-12-06T18:27:36.777Z",
+      "event_type": "run.created",
+      "command_id": "command:mcp:client%3Aa5de4df2-3312-48f2-9cf3-22266a60b3d1:thread-send:6a913bfc-5854-474b-a700-4036b1532522",
+      "item_type": null,
+      "status": "queued",
+      "run_id": null,
+      "id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2"
+    },
+    {
+      "sequence": 664,
+      "occurred_at": "2026-12-06T18:27:36.860Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:msg_09f54c7e68a29470016b15a9164dd887d1b69e9dc32f0c9eb8"
+    },
+    {
+      "sequence": 665,
+      "occurred_at": "2026-12-06T18:27:38.003Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:msg_09f54c7e68a29470016b15a9164dd887d1b69e9dc32f0c9eb8"
+    },
+    {
+      "sequence": 666,
+      "occurred_at": "2026-12-06T18:27:39.229Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:msg_09f54c7e68a29470016b15a9164dd887d1b69e9dc32f0c9eb8"
+    },
+    {
+      "sequence": 667,
+      "occurred_at": "2026-12-06T18:27:40.349Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:msg_09f54c7e68a29470016b15a9164dd887d1b69e9dc32f0c9eb8"
+    },
+    {
+      "sequence": 668,
+      "occurred_at": "2026-12-06T18:27:41.566Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:msg_09f54c7e68a29470016b15a9164dd887d1b69e9dc32f0c9eb8"
+    },
+    {
+      "sequence": 669,
+      "occurred_at": "2026-12-06T18:27:42.479Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:msg_09f54c7e68a29470016b15a9164dd887d1b69e9dc32f0c9eb8"
+    },
+    {
+      "sequence": 672,
+      "occurred_at": "2026-12-06T18:27:43.112Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:msg_09f54c7e68a29470016b15a9164dd887d1b69e9dc32f0c9eb8"
+    },
+    {
+      "sequence": 676,
+      "occurred_at": "2026-12-06T18:27:43.125Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "completed",
+      "run_id": null,
+      "id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1"
+    },
+    {
+      "sequence": 681,
+      "occurred_at": "2026-12-06T18:27:43.131Z",
+      "event_type": "turn-item.updated",
+      "command_id": "command:effect:checkpoint.capture:run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "item_type": "checkpoint",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:checkpoint%3Acheckpoint%3Ascope%3Acheckpoint-scope%253Athread%253Amcp%25253A5fb0e625-e877-4196-8fa1-dc233b90b5df%253Aname%253Aroot%3Aname%3A1"
+    },
+    {
+      "sequence": 682,
+      "occurred_at": "2026-12-06T18:27:43.131Z",
+      "event_type": "run.updated",
+      "command_id": "command:effect:checkpoint.capture:run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1",
+      "item_type": null,
+      "status": "completed",
+      "run_id": null,
+      "id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:1"
+    },
+    {
+      "sequence": 684,
+      "occurred_at": "2026-12-06T18:27:43.230Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "user_message",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2",
+      "id": "turn-item:message:message%3Amcp%3Aclient%253Aa5de4df2-3312-48f2-9cf3-22266a60b3d1%3Athread-send%3A6a913bfc-5854-474b-a700-4036b1532522"
+    },
+    {
+      "sequence": 685,
+      "occurred_at": "2026-12-06T18:27:43.230Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "starting",
+      "run_id": null,
+      "id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2"
+    },
+    {
+      "sequence": 688,
+      "occurred_at": "2026-12-06T18:27:43.244Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "running",
+      "run_id": null,
+      "id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2"
+    },
+    {
+      "sequence": 694,
+      "occurred_at": "2026-12-06T18:27:44.512Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "assistant_message",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2",
+      "id": "turn-item:provider:codex:native-item:msg_09f54c7e68a29470016b15a920564087d1a249df67d26c9e8d"
+    },
+    {
+      "sequence": 698,
+      "occurred_at": "2026-12-06T18:27:44.548Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "completed",
+      "run_id": null,
+      "id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2"
+    },
+    {
+      "sequence": 702,
+      "occurred_at": "2026-12-06T18:27:44.557Z",
+      "event_type": "turn-item.updated",
+      "command_id": "command:effect:checkpoint.capture:run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2",
+      "item_type": "checkpoint",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2",
+      "id": "turn-item:provider:codex:native-item:checkpoint%3Acheckpoint%3Ascope%3Acheckpoint-scope%253Athread%253Amcp%25253A5fb0e625-e877-4196-8fa1-dc233b90b5df%253Aname%253Aroot%3Aname%3A2"
+    },
+    {
+      "sequence": 703,
+      "occurred_at": "2026-12-06T18:27:44.557Z",
+      "event_type": "run.updated",
+      "command_id": "command:effect:checkpoint.capture:run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2",
+      "item_type": null,
+      "status": "completed",
+      "run_id": null,
+      "id": "run:thread:mcp%3A5fb0e625-e877-4196-8fa1-dc233b90b5df:ordinal:2"
+    }
+  ]
+}

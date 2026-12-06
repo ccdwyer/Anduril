@@ -1,0 +1,199 @@
+{
+  "runs": [
+    {
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "ordinal": 1,
+      "status": "failed",
+      "requested_at": "2026-12-06T18:33:04.964Z",
+      "completed_at": "2026-12-06T18:33:10.522Z",
+      "userMessageId": "mcp:305c8f34-8c66-4e6b-b656-3a7b876c9629",
+      "startedAt": "2026-12-06T18:33:05.216Z"
+    }
+  ],
+  "providerTurns": [
+    {
+      "provider_turn_id": "provider-turn:provider:codex:native-turn:01a24ca1-8c51-7641-b801-6e0e5af5a71b",
+      "run_attempt_id": "run-attempt:run:run%3Athread%3Amcp%253A305c8f34-8c66-4e6b-b656-3a7b876c9629%3Aordinal%3A1:attempt:1",
+      "ordinal": 1,
+      "status": "running",
+      "started_at": "2026-12-06T18:33:05.364Z",
+      "completed_at": null
+    }
+  ],
+  "userMessages": [
+    {
+      "messageId": "mcp:305c8f34-8c66-4e6b-b656-3a7b876c9629",
+      "runId": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "status": "completed",
+      "text": "Use your shell tool to run exactly this command: sleep 20 && echo TOOL_DONE. When it has finished, reply with the single",
+      "history": [
+        {
+          "seq": 1308,
+          "at": "2026-12-06T18:33:04.964Z",
+          "status": "completed",
+          "runId": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1"
+        }
+      ]
+    }
+  ],
+  "effects": [
+    {
+      "effect_type": "provider-turn.start",
+      "status": "succeeded",
+      "attempt_count": 1,
+      "created_at": "2026-12-06T18:33:04.983Z",
+      "completed_at": "2026-12-06T18:33:05.364Z",
+      "messageId": null,
+      "error": ""
+    }
+  ],
+  "lastReplyByRun": {},
+  "items": [
+    {
+      "ordinal": 1000001,
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "type": "user_message",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:33:04.964Z",
+      "title": "",
+      "text": "Use your shell tool to run exactly this command: sleep 20 && echo TOOL_DONE. When it has finished, reply with the single word ALPHA."
+    },
+    {
+      "ordinal": 1000002,
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "type": "command_execution",
+      "status": "completed",
+      "updated_at": "2026-12-06T18:33:04.980Z",
+      "title": "Workspace ready",
+      "text": "",
+      "input": "Preparing workspace",
+      "output": "Workspace preparation completed.",
+      "startedAt": "2026-12-06T18:33:04.964Z",
+      "completedAt": "2026-12-06T18:33:04.980Z"
+    },
+    {
+      "ordinal": 1000003,
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "type": "command_execution",
+      "status": "interrupted",
+      "updated_at": "2026-12-06T18:33:10.522Z",
+      "title": "",
+      "text": "",
+      "input": "/bin/zsh -lc 'sleep 20 && echo TOOL_DONE'",
+      "output": "",
+      "startedAt": "2026-12-06T18:33:09.302Z",
+      "completedAt": "2026-12-06T18:33:10.522Z"
+    },
+    {
+      "ordinal": 1000004,
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "type": "error",
+      "status": "failed",
+      "updated_at": "2026-12-06T18:33:10.522Z",
+      "title": "Provider error",
+      "text": ""
+    }
+  ],
+  "events": [
+    {
+      "sequence": 1304,
+      "occurred_at": "2026-12-06T18:33:04.964Z",
+      "event_type": "run.created",
+      "command_id": "mcp:305c8f34-8c66-4e6b-b656-3a7b876c9629",
+      "item_type": null,
+      "status": "preparing",
+      "run_id": null,
+      "id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1"
+    },
+    {
+      "sequence": 1308,
+      "occurred_at": "2026-12-06T18:33:04.964Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:305c8f34-8c66-4e6b-b656-3a7b876c9629",
+      "item_type": "user_message",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "id": "turn-item:message:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629"
+    },
+    {
+      "sequence": 1309,
+      "occurred_at": "2026-12-06T18:33:04.964Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:305c8f34-8c66-4e6b-b656-3a7b876c9629",
+      "item_type": "command_execution",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Amcp%253A305c8f34-8c66-4e6b-b656-3a7b876c9629%3Aordinal%3A1"
+    },
+    {
+      "sequence": 1313,
+      "occurred_at": "2026-12-06T18:33:04.980Z",
+      "event_type": "turn-item.updated",
+      "command_id": "mcp:305c8f34-8c66-4e6b-b656-3a7b876c9629:release",
+      "item_type": "command_execution",
+      "status": "completed",
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Amcp%253A305c8f34-8c66-4e6b-b656-3a7b876c9629%3Aordinal%3A1"
+    },
+    {
+      "sequence": 1314,
+      "occurred_at": "2026-12-06T18:33:04.980Z",
+      "event_type": "run.updated",
+      "command_id": "mcp:305c8f34-8c66-4e6b-b656-3a7b876c9629:release",
+      "item_type": null,
+      "status": "starting",
+      "run_id": null,
+      "id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1"
+    },
+    {
+      "sequence": 1319,
+      "occurred_at": "2026-12-06T18:33:05.216Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "running",
+      "run_id": null,
+      "id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1"
+    },
+    {
+      "sequence": 1325,
+      "occurred_at": "2026-12-06T18:33:09.304Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "command_execution",
+      "status": "running",
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:exec-06b5eafb-e457-48aa-8be3-5b91a0557501"
+    },
+    {
+      "sequence": 1327,
+      "occurred_at": "2026-12-06T18:33:10.522Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "command_execution",
+      "status": "interrupted",
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:exec-06b5eafb-e457-48aa-8be3-5b91a0557501"
+    },
+    {
+      "sequence": 1329,
+      "occurred_at": "2026-12-06T18:33:10.522Z",
+      "event_type": "turn-item.updated",
+      "command_id": null,
+      "item_type": "error",
+      "status": "failed",
+      "run_id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1",
+      "id": "turn-item:provider:codex:native-item:terminal-failure%3Aprovider-turn%3Aprovider%3Acodex%3Anative-turn%3Afailed%253Arun-attempt%253Arun%253Arun%25253Athread%25253Amcp%2525253A305c8f34-8c66-4e6b-b656-3a7b876c9629%25253Aordinal%25253A1%253Aattempt%253A1"
+    },
+    {
+      "sequence": 1330,
+      "occurred_at": "2026-12-06T18:33:10.522Z",
+      "event_type": "run.updated",
+      "command_id": null,
+      "item_type": null,
+      "status": "failed",
+      "run_id": null,
+      "id": "run:thread:mcp%3A305c8f34-8c66-4e6b-b656-3a7b876c9629:ordinal:1"
+    }
+  ]
+}

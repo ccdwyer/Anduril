@@ -1,0 +1,7 @@
+// A-2 end of turn: queue as soon as the first assistant text appears, plus %DELAY% ms.
+{"op":"call","tool":"t3_thread_launch","args":{"projectId":"%PROJECT%","title":"S11 long end-of-turn queue %DELAY%","message":"Write about 400 words describing a lighthouse at night, in plain prose. Begin with the word ECHO.","modelSelection":{"instanceId":"%INSTANCE%","model":"%MODEL%"}}}
+{"op":"waitItem","threadId":"$thread","type":"assistant_message","timeoutMs":90000,"pollMs":10}
+{"op":"sleep","ms":%DELAY%}
+{"op":"call","tool":"t3_thread_send","args":{"threadId":"$thread","message":"Now reply with the single word FOXTROT.","mode":"queue"}}
+{"op":"waitIdle","threadId":"$thread","timeoutMs":240000,"pollMs":500}
+{"op":"call","tool":"t3_thread_read","args":{"threadId":"$thread","view":"activity","limit":100}}

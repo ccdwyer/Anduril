@@ -1,0 +1,4 @@
+// S11: the server is SIGKILLed by an outside watcher 1 s into a 30 s Codex tool whose side effect is one appended line.
+{"op":"call","tool":"t3_thread_launch","args":{"projectId":"%PROJECT%","title":"S11 codex server kill","message":"Use your shell tool to run exactly this command: sleep 30 && date -u +%T >> s11-marks.txt && echo TOOL_DONE. When it has finished, reply with the single word ALPHA.","runtimeMode":"full-access","modelSelection":{"instanceId":"%INSTANCE%","model":"%MODEL%"}}}
+{"op":"waitItem","threadId":"$thread","type":"command_execution","status":"running","timeoutMs":90000,"pollMs":200}
+{"op":"waitIdle","threadId":"$thread","timeoutMs":240000,"pollMs":500}

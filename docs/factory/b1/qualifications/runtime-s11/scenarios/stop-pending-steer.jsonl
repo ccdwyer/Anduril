@@ -1,0 +1,9 @@
+// S11: steer during a 20 s tool, then Stop 1 s later, before the agent reads it.
+{"op":"call","tool":"t3_thread_launch","args":{"projectId":"%PROJECT%","title":"S11 stop pending steer","message":"Use your shell tool to run exactly this command: sleep 20 && echo TOOL_DONE. When it has finished, reply with the single word ALPHA.","runtimeMode":"full-access","modelSelection":{"instanceId":"%INSTANCE%","model":"%MODEL%"}}}
+{"op":"waitItem","threadId":"$thread","type":"command_execution","status":"running","timeoutMs":90000,"pollMs":200}
+{"op":"sleep","ms":2000}
+{"op":"call","tool":"t3_thread_send","args":{"threadId":"$thread","message":"Change of plan: when the command finishes, reply with the single word BRAVO instead of ALPHA.","mode":"steer"}}
+{"op":"sleep","ms":1000}
+{"op":"call","tool":"t3_thread_interrupt","args":{"threadId":"$thread"}}
+{"op":"waitIdle","threadId":"$thread","timeoutMs":240000,"pollMs":500}
+{"op":"call","tool":"t3_thread_read","args":{"threadId":"$thread","view":"activity","limit":100}}

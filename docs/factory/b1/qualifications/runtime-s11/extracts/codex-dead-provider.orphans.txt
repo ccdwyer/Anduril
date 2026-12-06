@@ -1,0 +1,5 @@
+Live sightings after the Codex provider kill at 18:33:10 (to the second):
+- 18:33:29 (+19 s): the tool shell (zsh) and its sleep were still running, reparented to launchd (ppid 1),
+  with their working directory in the pilot workload.
+- About 15 s later: neither process was listed.
+The exit cause was not observed. Nothing in this session signalled them.
