@@ -177,8 +177,10 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
     verdict, and `· revision pending` while classification is open.
   - The person's text follows, unchanged. The receipt and the composer show that text, never the header. The stock
     thread transcript shows the delivered message as the server's, header included.
-  - Command ids are chosen by the client and are unique in the store. An id outside `[\w:.#-]` is URI-encoded in
-    the header, so it reads back whole.
+  - Command ids are chosen by the client and are unique in the store. Every steering call takes only an id of 1 to 128
+    characters from `[A-Za-z0-9_:-]`; another is refused when the request is decoded, before steering sees it
+    (`SteeringCommandId`, Fable 19:55 UTC). A contracts test fails if a steering method takes a command id without
+    that check. The header still URI-encodes an id outside `[\w:.#-]`, as a second defence, so it reads back whole.
   - `SteeringDeliveredText.ts`. Routing writes the header on delivery and on continuation.
 - **Only steering writes the header.** On any thread of a factory request, running or idle, the server refuses a
   command with any line that could pass for a header, from any of these sources:

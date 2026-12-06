@@ -34,9 +34,19 @@ export const FACTORY_STEERING_WS_METHODS = {
   stop: "factory.steering.stop",
 } as const;
 
+/**
+ * The command id a steering call names. Clients choose it, the delivered text's header carries
+ * it, and the gates read it back from there, so only these characters are taken (Fable 19:55).
+ * Every steering input that names a command id uses this, which a contracts test checks.
+ */
+// The raw string is checked: `CommandId` trims first, which would let edge whitespace through.
+export const SteeringCommandId = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9_:-]{1,128}$/),
+).pipe(Schema.brand("CommandId"));
+
 /** A Send as the client writes it: the server stamps the author. */
 export const SteeringSendRequest = Schema.Struct({
-  commandId: CommandId,
+  commandId: SteeringCommandId,
   requestId: FactoryRequestId,
   target: SteeringTarget,
   expectedIntentRevision: FactoryIntentRevision,
@@ -174,13 +184,13 @@ export class FactorySteeringSendRefused extends Schema.TaggedError<FactorySteeri
 ) {}
 
 export const SteeringConfirmInput = Schema.Struct({
-  commandId: CommandId,
+  commandId: SteeringCommandId,
   /** The revision the actor was shown; a confirmation covers only that change. */
   seenIntentRevision: FactoryIntentRevision,
 });
-export const SteeringWithdrawInput = Schema.Struct({ commandId: CommandId });
+export const SteeringWithdrawInput = Schema.Struct({ commandId: SteeringCommandId });
 export const SteeringClarifyInput = Schema.Struct({
-  commandId: CommandId,
+  commandId: SteeringCommandId,
   classification: Schema.Literals(["immaterial", "material"]),
 });
 export const SteeringResolveResult = Schema.Struct({ alreadyDone: Schema.Boolean });
@@ -200,7 +210,7 @@ export class FactorySteeringResolutionRefused extends Schema.TaggedError<Factory
 ) {}
 
 export const SteeringStopInput = Schema.Struct({
-  commandId: CommandId,
+  commandId: SteeringCommandId,
   requestId: FactoryRequestId,
   stepId: FactoryStepId,
 });
