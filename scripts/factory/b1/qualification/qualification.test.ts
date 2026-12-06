@@ -2,7 +2,7 @@ import type { FactoryEvent } from "@t3tools/contracts";
 import { FACTORY_STEP_DEADLINE_MS, FACTORY_WAIT_THRESHOLDS } from "@t3tools/shared/factoryActivity";
 import { assert, describe, it } from "@effect/vitest";
 
-import { fixtureHash } from "./driver.ts";
+import { fixtureHash, touchesEditFile } from "./driver.ts";
 import {
   checkEditFile,
   fileChangeEvidence,
@@ -871,7 +871,15 @@ describe("B1-20 report", () => {
       "900 lines, not 450",
     ]);
     // Sol B7 S1: a multi-file change named after another file, with this one listed second, shows
-    // no second "Edited tasting-notes.txt" event; the driver still records it.
+    // no second "Edited tasting-notes.txt" event; the driver still records it (Sol B7 R6 S2).
+    const codexItem = {
+      fileName: "README.md",
+      changes: [{ path: "/work/README.md" }, { path: "/work/tasting-notes.txt" }],
+    };
+    assert.isTrue(touchesEditFile(codexItem));
+    assert.isFalse(
+      touchesEditFile({ fileName: "README.md", changes: [{ path: "/work/README.md" }] }),
+    );
     seq = 0;
     const hidden = analyzeTrial(fixture("r5-edit-1"), {
       ...record(
@@ -891,7 +899,10 @@ describe("B1-20 report", () => {
         ),
       ),
       editFile: { ...checkEditFile(text), sha256: "0".repeat(64), mtimeMs: T0 + 80_550 },
-      fileChanges: [evidence, { ...evidence, createdLines: null }],
+      fileChanges: [
+        evidence,
+        ...(touchesEditFile(codexItem) ? [{ ...evidence, createdLines: null }] : []),
+      ],
     });
     assert.deepStrictEqual(hidden.invalid, [
       "another file change touched the file",

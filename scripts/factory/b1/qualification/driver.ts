@@ -37,6 +37,20 @@ const canonical = (value: unknown): string =>
       : inner,
   );
 
+interface FileChangePaths {
+  readonly fileName?: unknown;
+  readonly changes?: ReadonlyArray<{ readonly path?: unknown; readonly oldPath?: unknown }>;
+}
+
+/** Sol B7 S1: Codex names a multi-file change after its first path, so every path counts. */
+export const touchesEditFile = (change: FileChangePaths) => {
+  const name = LONG_EDIT_FILE.split("/").at(-1);
+  return [
+    change.fileName,
+    ...(change.changes ?? []).flatMap((each) => [each.path, each.oldPath]),
+  ].some((path) => typeof path === "string" && path.split("/").at(-1) === name);
+};
+
 /**
  * The hash recorded in the register: the resolved fixture, every workload file it adds, and the
  * script that makes the base workload (its `scripts/build.mjs` runs every quiet build).
@@ -422,26 +436,14 @@ async function runTrial(
     // its stored diff. Never its text.
     const fileChanges: Array<FileChangeEvidence> = [];
     if (fixture.shape === "long_edit") {
-      const name = LONG_EDIT_FILE.split("/").at(-1);
       const items = db
         .prepare(
           "SELECT payload_json AS payload FROM orchestration_v2_projection_turn_items WHERE type = 'file_change' AND status = 'completed' ORDER BY ordinal, rowid",
         )
         .all() as Array<{ payload: string }>;
       for (const item of items) {
-        const change = JSON.parse(item.payload) as {
-          fileName?: unknown;
-          diffStr?: unknown;
-          changes?: ReadonlyArray<{ path?: unknown; oldPath?: unknown }>;
-        };
-        // Sol B7 S1: Codex names a multi-file change after its first path, so every path counts.
-        const paths = [
-          change.fileName,
-          ...(change.changes ?? []).flatMap((each) => [each.path, each.oldPath]),
-        ];
-        if (!paths.some((path) => typeof path === "string" && path.split("/").at(-1) === name)) {
-          continue;
-        }
+        const change = JSON.parse(item.payload) as FileChangePaths & { diffStr?: unknown };
+        if (!touchesEditFile(change)) continue;
         fileChanges.push(
           fileChangeEvidence(typeof change.diffStr === "string" ? change.diffStr : "", text ?? ""),
         );
