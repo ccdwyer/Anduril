@@ -105,9 +105,34 @@ One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
 - Fable allows one Send again after `session_ended_unrun`, as a new command linked to the old one. It waits for the
   server's `resendOf` link, and the row's copy does not offer it until then.
 
+## Command ids: client side of Fable's 19:48 and 19:55 UTC rules
+
+Fable made two checks scoring prerequisites (19:48 UTC): a malformed `commandId` is refused at receipt, and a repeat
+of a `commandId` with different content is refused with a visible error, never treated as already received. At 19:55
+UTC Fable put the first check in the contract schema: `^[A-Za-z0-9_:-]{1,128}$` on every steering input that takes a
+command id, with no new refusal literal. Steering builds it; at `d9257eee5c` the schema still accepts any trimmed,
+non-empty id. The composer's side, read at `d9257eee5c`:
+
+- Every id the composer makes is a random UUID v4 (`randomUUID` in `apps/web/src/lib/utils.ts`): 36 characters of
+  `[0-9a-f-]`, so it passes the 19:55 pattern. Send again and Queue make a new id. A retry of a Send reuses its
+  id with the same content, and repeated Stop presses for a step reuse one id and payload until delivery is confirmed.
+- A Send the server refuses as `command_id_reused` is shown as "Not sent: this correction conflicts with an earlier
+  one", as long as no record with that id has reached the composer. A refused Stop shows "This conflicts with an
+  earlier action". Confirm, Withdraw and Clarify have no such refusal reason in the contract.
+- Gap: the composer matches the server's records to its Sends by id alone (`mergeSteeringRecords` in
+  `steeringOutbox.ts`). If the server held a record for the same id with different content, the row would show that
+  record as received and the refusal would be lost. The composer does not reuse an id with new content, so this was
+  not reached here. Visible conflict handling on the composer side is still open.
+- Sends reloaded from this browser's storage are not checked against the pattern when they load. Once the schema
+  check lands, a corrupted stored id would fail on the client before it is sent, and the composer would retry it
+  without showing an error. Only tampered or corrupted storage can produce one.
+
 ## Not done
 
 Open, not scoring prerequisites unless a later ruling says so:
+
+- Visible conflict handling for a reused `commandId` whose record reaches the composer (part of Fable's 19:48 UTC
+  scoring prerequisite; see above).
 
 - Escalate on a Blocked delivery (`factory.steering.escalate`, B1-13) is a scoring prerequisite (Fable, 06:16 UTC,
   restated 18:08 UTC). Steering builds the command; the composer adds the button and the escalated line with it.

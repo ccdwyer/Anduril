@@ -246,9 +246,73 @@ e09108a911885a49d687e3df67e40ce23aef9dc19178516bf7114c8cb46b64f1  claudeAgent  r
 To be filled by the Steering builder: Q1 to Q10 and the items still in progress (Q8, Q4, Escalate and Q5), from
 [steering.md](qualifications/steering.md).
 
-## Composer (placeholder)
+## Composer
 
-To be filled by the Composer builder, from [composer.md](qualifications/composer.md).
+Written by the Composer builder from [composer.md](qualifications/composer.md) and
+[runtime-s11.md](qualifications/runtime-s11.md). Each commit was approved in Sol review and merged into
+`factory/integration` locally. Nothing was pushed or scored.
+
+**Built.**
+
+| Item                                                                              | What the PM sees                                                                                                                                                                                                                                                                                                      | Commit (integration merge)                                                                 | Record                                                                                |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Composer, target picker, receipts, holds and fallback                             | The steering composer in place of the stock one, a recipient picker, one row per correction with its receipt and hold, and Stop, Confirm, Withdraw, Clarify, Send again and Queue where they apply. Sends waiting for an answer survive a reload in the same browser.                                                 | `19d5917a03`, `79ed5723b8`, `590751d493` (`982f3c7f0b`)                                    | [composer.md](qualifications/composer.md#composer-placement-and-targets-2026-12-06)   |
+| S5: what changed before Confirm                                                   | The changes between the revision the Send was written against and the one Confirm binds to.                                                                                                                                                                                                                           | `590751d493` (`982f3c7f0b`)                                                                | [composer.md](qualifications/composer.md#s5-what-changed-before-confirm)              |
+| Q10: outside steering (Fable 15:52, 17:17 and 17:24 UTC)                          | A warning region for messages that went in without a receipt or hold, agent messages with no send on record, and the periods the check could not see. Times are server times with date and seconds; the gap times are marked "approximate, to within a few seconds". Gaps are permanent, so they cannot be dismissed. | `aa3f0171a8` (`1b3b1546bf`)                                                                | [composer.md](qualifications/composer.md#q10-messages-outside-steering)               |
+| Q5(a): freeze banner (Fable 00:49 UTC)                                            | "Factory frozen: a correction still reaches a turn that is open. One that needs a new turn is held during the freeze". It does not promise a release when the freeze lifts.                                                                                                                                           | `c8ee5f7d35` (`d7fbcf97c0`)                                                                | [composer.md](qualifications/composer.md#q5a-what-the-freeze-banner-says)             |
+| Q8 slice 2a: a Claude correction that missed its turn (Fable 17:46 and 18:08 UTC) | Blocked copy for `queued_after_turn`, `ran_after_turn` and `session_ended_unrun` that never says "not sent", because the correction may still run. All three offer Stop only. An ambiguous hold keeps Clarify and Withdraw in front. A blocked row whose reason has not loaded reads "Blocked: loading the reason".   | `52e95cb2e4`, with Steering's `2eb88582983a`, `c5c46cd632` and `09ac213e81` (`6c89e246dc`) | [composer.md](qualifications/composer.md#q8-a-claude-correction-that-missed-its-turn) |
+| Runtime § 11 evidence                                                             | See below.                                                                                                                                                                                                                                                                                                            | `aeca09f0f2` (`6d71548e46`)                                                                | [runtime-s11.md](qualifications/runtime-s11.md)                                       |
+
+**Pending.** Still to build in the composer:
+
+- **Send again after `session_ended_unrun`** (Fable 18:08 UTC: one re-send, linked to the old command). It waits for
+  Steering's slice 2b, which adds `resendOf` and its refusals. Until then the row offers Stop only and its copy does
+  not promise a re-send.
+- **Escalate** (`factory.steering.escalate`, B1-13). This is a scoring prerequisite (Fable 06:16 UTC, restated 18:08
+  UTC). Steering builds the command; the composer then adds the button beside Stop and the line "Escalated to the
+  project owner at {time}". Until then a Blocked row offers Stop.
+- **Q5(b): the mode, its reason and when it was set** (Fable 18:08 UTC). The freeze and drain banners already show
+  the mode. Still to come: its reason and the time it was set (Steering's `controlReason` and `controlSetAtMs`), the
+  per-row freeze copy (the `frozen` and `holdFrozen` receipt fields), and the release of held Sends when a freeze
+  lifts.
+- **Visible handling of a reused `commandId`** (part of Fable's 19:48 UTC scoring prerequisite). See below.
+
+**Command ids (Fable 19:48 and 19:55 UTC).** The server checks belong to Steering. At 19:55 UTC Fable put the id
+check in the contract schema: `^[A-Za-z0-9_:-]{1,128}$` on every steering input that takes a command id, with no new
+refusal literal. At `d9257eee5c` the schema still accepts any trimmed, non-empty id. The composer's side, read at
+`d9257eee5c` ([composer.md](qualifications/composer.md#command-ids-client-side-of-fables-1948-and-1955-utc-rules)):
+
+- Every id the composer makes is a random UUID v4, 36 characters of `[0-9a-f-]`, so it passes the pattern.
+- A Send the server refuses as `command_id_reused` reads "Not sent: this correction conflicts with an earlier one", as
+  long as no record with that id has reached the composer. A refused Stop reads "This conflicts with an earlier
+  action".
+- Gap: the composer matches records to its Sends by id alone. A record for the same id with different content would
+  be shown as received and the refusal lost. The composer does not reuse an id with new content, so this was not
+  reached, but visible conflict handling on the composer side is still open.
+- A Send reloaded from corrupted browser storage with an id outside the pattern would, once the schema check lands,
+  fail on the client and be retried without an error. Only tampered or corrupted storage can produce one.
+
+**Runtime § 11 findings that bear on the composer's tests.** These are unscored single trials on Node 25.2.1; the
+detail and the evidence type for each are in [runtime-s11.md](qualifications/runtime-s11.md).
+
+- **Claude Stop with a pending steer** (2 of 2). The notice "Steer delivery not confirmed" appears and the steer is
+  cancelled. A "Background activity updated" notification then starts a second run that produces nothing and stays
+  running until a second Stop. That was seen in two stock-runtime trials with a pending steer, so a test that Stops a
+  Claude step during a tool should allow for a possible second run. Separately, Steering drops waiting steers unread
+  at Stop, and its resume-replay check on real Claude, due before scoring, is a different item.
+- **Delayed queue on Claude.** Claude finished a long reply 0.53 to 1.48 s after its first text, so a send 2 s later
+  found the thread idle. Every queued message ran as its own next run.
+- **Restart mode** differs by adapter. Claude records an interrupt and a new run; Codex answers inside the same run.
+- **Dead provider.** A steer is refused because there is no running turn. On Codex, the tool's shell outlived the
+  provider: it was still running 19 s after the kill.
+- **Codex server kill.** On restart the resumed run re-ran the command without checking whether it had taken effect.
+  The file got one line only because the kill came before the command wrote.
+- **Codex sandbox canary.** Under both `workspaceWrite` modes, Codex read a fabricated file outside the project.
+  Under `approval-required` the read waited for an approval this MCP route cannot give. Separate-uid isolation stays
+  open under Q6.
+
+**Recorded limit.** Sends kept for retry live in one browser's storage; another browser or device does not retry
+them.
 
 ## Not in this draft
 
