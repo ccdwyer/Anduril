@@ -2,6 +2,7 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
 import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
 import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
+import * as FactoryStockSendGate from "../factory/steering/FactoryStockSendGate.ts";
 import * as SteeringRuntime from "../factory/steering/SteeringRuntime.ts";
 import * as SteeringIdentity from "../factory/steering/SteeringIdentity.ts";
 import * as SteeringSignals from "../factory/steering/SteeringSignals.ts";
@@ -481,6 +482,7 @@ export const layerProduction = Layer.mergeAll(
   // B1 Steering: routing, acknowledgments and its startup work, on the same coordinator.
   SteeringRuntime.layerWorkers.pipe(Layer.provide(layerSteeringDependencies)),
   SteeringRuntime.layerRpc.pipe(Layer.provide(layerSteeringDependencies)),
+  FactoryStockSendGate.layer.pipe(Layer.provide(layerSteeringDependencies)),
   FactoryMonitor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
