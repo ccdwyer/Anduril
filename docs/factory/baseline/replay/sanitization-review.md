@@ -1,14 +1,16 @@
 # Sanitization review · what a second person checks
 
-The plan requires a second person to confirm that no secret or customer data remains in the A-6 traces. **Nobody has signed.** This page names exactly what to review, so the reviewer does not have to find it. The author of this evidence cannot sign it.
+The plan requires a second person to confirm that no secret or customer data remains in the A-6 traces. The signatures are listed [below](#signature). This page names exactly what to review, so the reviewer does not have to find it. The author of this evidence cannot sign it.
 
 Hashes are sha256 of the committed file, first 16 hex digits, at the commit that adds this page. A file with a different hash needs a new review.
+
+**Reissued for item 1 (2026-12-06).** `54825e4f13` changed `fixtures.ts` from `9062b1808dfe4601` to `2ee9ce0e6ce8393d`, for the register's 240 s warning. In `write-silence`, the Longer than usual check moves from 120 s to 240 s and a new check at 120 s expects "waiting, reason unknown". In `delivery-edge-cases`, the expected state at 120 s changes from Longer than usual to "waiting, reason unknown". Every label in the changed lines already existed. Claude Fable 5.2 re-checked the new hash and signed it clean at 2026-12-06 19:53 UTC. The signature is recorded in the register amendment, as the 22:07 UTC signatures are recorded in the register. Items 2 to 12 are unchanged.
 
 ## Files to review
 
 | #   | File                                                                                                                                                     | sha256             | Provenance                                      | Check                                                                                                                             |
 | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | [`fixtures.ts`](../../../../scripts/factory/baseline/replay/fixtures.ts)                                                                                 | `9062b1808dfe4601` | Synthetic (A-6)                                 | Items 1, 2 and 5: every label and name is fabricated.                                                                             |
+| 1   | [`fixtures.ts`](../../../../scripts/factory/baseline/replay/fixtures.ts)                                                                                 | `2ee9ce0e6ce8393d` | Synthetic (A-6)                                 | Items 1, 2 and 5: every label and name is fabricated.                                                                             |
 | 2   | [`captures/a8-long-edit.json`](../../../../scripts/factory/baseline/replay/captures/a8-long-edit.json)                                                   | `a33075f5319850da` | Live, Claude A-8 (integrated)                   | Items 1 to 4: structural fields only (`seq`, `t_ms`, `type`, `item_type`, `item_ref`, `item_status`, `text_length`, `streaming`). |
 | 3   | [`captures/a8-codex-long-edit.json`](../../../../scripts/factory/baseline/replay/captures/a8-codex-long-edit.json)                                       | `045ec193acde16e3` | Live, Codex A-8 (new)                           | As #2.                                                                                                                            |
 | 4   | [`captures/worker/dead-worker.json`](../../../../scripts/factory/baseline/replay/captures/worker/dead-worker.json)                                       | `0fff48a7209fefd9` | Live worker capture (new)                       | Items 1 to 4: labels only from `scenarios.ts`, `host` holds Node and OS versions only.                                            |
@@ -43,6 +45,11 @@ These stayed on the capture machine, in the session scratch directory, and are d
 
 ## Signature
 
-| Reviewer    | Date | Files (by #) | Result |
-| ----------- | ---- | ------------ | ------ |
-| _(pending)_ |      |              |        |
+One signer, Claude Fable 5.2, an AI model, as Chris's single delegate, with no independent second review. The
+signatures are recorded in the register ([§ 9](../freeze/README.md#9-decisions-and-signatures)) and, for the
+reissue, in the register amendment.
+
+| Reviewer         | Date                 | Files (by #)                        | Result                                                                                                                                                                  |
+| ---------------- | -------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Fable 5.2 | 2026-12-05 22:07 UTC | #1 to #12, #1 at `9062b1808dfe4601` | Clean. Limits: "no label came from a real project" cannot be proven from the files; the raw outputs that were never exported were not seen, nor their deletion checked. |
+| Claude Fable 5.2 | 2026-12-06 19:53 UTC | #1 at `2ee9ce0e6ce8393d`            | Clean. The same limits apply.                                                                                                                                           |
