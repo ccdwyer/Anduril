@@ -32,6 +32,11 @@ describe("FactoryEventMapping labels (B1-2)", () => {
     assert.strictEqual(sanitizeCommand("sh -c ''/tmp/git status"), "command");
     assert.strictEqual(sanitizeCommand("sh -c 'npm test' git status"), "command");
     assert.strictEqual(sanitizeCommand("sh -c 'npm test"), "command");
+    // An escaped double quote does not close the operand.
+    assert.strictEqual(sanitizeCommand('/bin/zsh -lc "git status -- \\"src/a b\\""'), "git status");
+    assert.strictEqual(sanitizeCommand('/bin/zsh -lc "git status \\"'), "command");
+    // A newline ends the shell's command line, so what follows is not its operand.
+    assert.strictEqual(sanitizeCommand('/bin/zsh\n-lc "git status"'), "command");
   });
 
   it("classifies commands into the frozen wait classes", () => {

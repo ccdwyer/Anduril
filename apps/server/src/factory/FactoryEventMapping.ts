@@ -175,12 +175,16 @@ const COMMAND_PREFIXES: Readonly<Record<string, ReadonlyArray<string>>> = {
 };
 
 // Codex runs each command as `/bin/zsh -lc '<command>'`; the label names the command inside.
-const SHELL_PREFIX = /^\s*(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+(["'])/;
+// Spaces and tabs only: a newline would end the shell's command line.
+const SHELL_PREFIX = /^[ \t]*(?:\S*\/)?(?:ba|z|da)?sh[ \t]+-l?c[ \t]+(["'])/;
+// Inside double quotes a backslash escapes the next character; single quotes have no escapes.
+const DOUBLE_QUOTED = /^(?:[^"\\]|\\[^])*"/;
 function unwrapShell(input: string): string {
   const prefix = SHELL_PREFIX.exec(input);
   if (prefix === null) return input;
   const body = input.slice(prefix[0].length);
-  const close = body.indexOf(prefix[1]!);
+  const close =
+    prefix[1] === "'" ? body.indexOf("'") : (DOUBLE_QUOTED.exec(body)?.[0].length ?? 0) - 1;
   // Only a quoted operand with nothing after its closing quote is unwrapped.
   if (close === -1 || body.slice(close + 1).trim() !== "") return input;
   return body.slice(0, close);
