@@ -13,6 +13,7 @@ import {
   SteeringEffectKey,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -533,6 +534,54 @@ it.effect("marks a send as ambiguous when its dispatch is interrupted mid-send",
     assert.strictEqual((yield* effectState)?.state, "ambiguous");
     assert.deepStrictEqual(yield* effectTypes, ["effect.claimed", "effect.ambiguous"]);
   }).pipe(Effect.provide(testLayer(sender)));
+});
+
+it.effect("marks a send as ambiguous when interrupted just after its marker commits", () => {
+  const sender = fakeSender({ sends: ["hang"] });
+  const gate = {
+    armed: false,
+    committed: Deferred.makeUnsafe<void>(),
+    release: Deferred.makeUnsafe<void>(),
+  };
+  // The dispatcher's client pauses once, right after the next transaction commits.
+  const pausingSql = Layer.effect(
+    SqlClient.SqlClient,
+    Effect.map(
+      SqlClient.SqlClient,
+      (real) =>
+        new Proxy(real, {
+          get: (target, property) =>
+            property === "withTransaction"
+              ? <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+                  real.withTransaction(effect).pipe(
+                    Effect.tap(() => {
+                      if (!gate.armed) return Effect.void;
+                      gate.armed = false;
+                      return Deferred.succeed(gate.committed, undefined).pipe(
+                        Effect.andThen(Deferred.await(gate.release)),
+                      );
+                    }),
+                  )
+              : Reflect.get(target, property),
+        }),
+    ),
+  );
+  const layer = OutboundDispatcher.layerWith({
+    sendTimeoutMs: OutboundDispatcher.DEFAULT_SEND_TIMEOUT_MS,
+  }).pipe(Layer.provide(pausingSql), Layer.provideMerge(testLayer(sender)));
+  return Effect.gen(function* () {
+    const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+    yield* dispatcher.claim(request());
+    gate.armed = true;
+    const fiber = yield* dispatcher.dispatch(effectKey).pipe(Effect.forkChild);
+    yield* Deferred.await(gate.committed);
+    const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber), {
+      startImmediately: true,
+    });
+    yield* Deferred.succeed(gate.release, undefined);
+    yield* Fiber.join(interrupting);
+    assert.strictEqual((yield* effectState)?.state, "ambiguous");
+  }).pipe(Effect.provide(layer));
 });
 
 it.effect("keeps an effect ambiguous when the remote rejects its idempotent resend", () => {

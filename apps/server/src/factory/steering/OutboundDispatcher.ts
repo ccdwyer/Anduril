@@ -350,92 +350,106 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   const dispatch: OutboundDispatcher["Service"]["dispatch"] = Effect.fn(
     "OutboundDispatcher.dispatch",
   )(function* (effectKey) {
-    const started = yield* store(
-      sql.withTransaction(
-        Effect.gen(function* () {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          const [row] = yield* sql<EffectRow>`
+    // From the committed send marker to the handler below nothing may interrupt; the send and
+    // its result are interruptible again, under that handler.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const started = yield* store(
+          sql.withTransaction(
+            Effect.gen(function* () {
+              const now = DateTime.formatIso(yield* DateTime.now);
+              const [row] = yield* sql<EffectRow>`
             UPDATE factory_steering_effects SET send_started_at = ${now}
             WHERE effect_key = ${effectKey} AND state = 'claimed' AND send_started_at IS NULL
             RETURNING effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
                       fence_json, payload_json, state, claim, idempotent_retry
           `;
-          if (row === undefined) {
-            const current = yield* readEffect(effectKey);
-            return { _tag: "NotDispatchable", state: current?.state ?? null } as const;
-          }
-          // A hold or intent change since the claim stops a send that has not begun.
-          const { refusal } = yield* refusalFor({
-            requestId: FactoryRequestId.make(row.request_id),
-            stepId: FactoryStepId.make(row.step_id),
-            attemptId: FactoryAttemptId.make(row.attempt_id),
-            intentRevision: row.intent_revision,
-            fence: null,
-          });
-          if (refusal === null) return { _tag: "Send", row } as const;
-          // A stopped resend leaves the earlier send's outcome as unknown as it was.
-          if (row.idempotent_retry === null) {
-            yield* settle(row, "claimed", "not_sent", "send_check", null);
-          } else {
-            yield* markAmbiguous(row, row.idempotent_retry);
-          }
-          yield* blockedEvent(row, effectKey, refusal);
-          return { _tag: "Refused", reason: refusal } as const;
-        }),
-      ),
-    );
-    if (started._tag !== "Send") return started;
-    const row = started.row;
+              if (row === undefined) {
+                const current = yield* readEffect(effectKey);
+                return { _tag: "NotDispatchable", state: current?.state ?? null } as const;
+              }
+              // A hold or intent change since the claim stops a send that has not begun.
+              const { refusal } = yield* refusalFor({
+                requestId: FactoryRequestId.make(row.request_id),
+                stepId: FactoryStepId.make(row.step_id),
+                attemptId: FactoryAttemptId.make(row.attempt_id),
+                intentRevision: row.intent_revision,
+                fence: null,
+              });
+              if (refusal === null) return { _tag: "Send", row } as const;
+              // A stopped resend leaves the earlier send's outcome as unknown as it was.
+              if (row.idempotent_retry === null) {
+                yield* settle(row, "claimed", "not_sent", "send_check", null);
+              } else {
+                yield* markAmbiguous(row, row.idempotent_retry);
+              }
+              yield* blockedEvent(row, effectKey, refusal);
+              return { _tag: "Refused", reason: refusal } as const;
+            }),
+          ),
+        );
+        if (started._tag !== "Send") return started;
+        const row = started.row;
 
-    return yield* Effect.gen(function* () {
-      const result = yield* sender.send(effectOf(row)).pipe(
-        Effect.timeoutOption(Duration.millis(options.sendTimeoutMs)),
-        Effect.map(Option.getOrElse(() => ({ _tag: "Unanswered" }) as const)),
-        Effect.catchTags({
-          OutboundSendError: () => Effect.succeed({ _tag: "Unanswered" } as const),
-        }),
-      );
-
-      return yield* store(
-        sql.withTransaction(
+        return yield* restore(
           Effect.gen(function* () {
-            const now = DateTime.formatIso(yield* DateTime.now);
-            switch (result._tag) {
-              case "Confirmed": {
-                const changed = yield* sql`
+            const result = yield* sender.send(effectOf(row)).pipe(
+              Effect.timeoutOption(Duration.millis(options.sendTimeoutMs)),
+              Effect.map(Option.getOrElse(() => ({ _tag: "Unanswered" }) as const)),
+              Effect.catchTags({
+                OutboundSendError: () => Effect.succeed({ _tag: "Unanswered" } as const),
+              }),
+            );
+
+            return yield* store(
+              sql.withTransaction(
+                Effect.gen(function* () {
+                  const now = DateTime.formatIso(yield* DateTime.now);
+                  switch (result._tag) {
+                    case "Confirmed": {
+                      const changed = yield* sql`
                 UPDATE factory_steering_effects
                 SET state = 'confirmed', remote_ref = ${result.remoteRef}, finished_at = ${now}
                 WHERE effect_key = ${effectKey} AND state = 'claimed' AND claim = ${row.claim}
                 RETURNING effect_key
               `;
-                if (changed.length > 0) {
-                  yield* appendEvent({
-                    ...eventFor(row),
-                    payload: { type: "effect.confirmed", effectKey, remoteRef: result.remoteRef },
-                  });
-                }
-                return { _tag: "Confirmed", remoteRef: result.remoteRef } as const;
-              }
-              case "Rejected":
-                // Refusing a resend says nothing about the earlier send it repeats.
-                if (row.idempotent_retry !== null) {
-                  yield* markAmbiguous(row, "rejected");
-                  return { _tag: "Ambiguous" } as const;
-                }
-                yield* settle(row, "claimed", "not_sent", "remote_rejected", null);
-                return { _tag: "Rejected" } as const;
-              case "Unanswered":
-                yield* markAmbiguous(row, row.idempotent_retry);
-                return { _tag: "Ambiguous" } as const;
-            }
+                      if (changed.length > 0) {
+                        yield* appendEvent({
+                          ...eventFor(row),
+                          payload: {
+                            type: "effect.confirmed",
+                            effectKey,
+                            remoteRef: result.remoteRef,
+                          },
+                        });
+                      }
+                      return { _tag: "Confirmed", remoteRef: result.remoteRef } as const;
+                    }
+                    case "Rejected":
+                      // Refusing a resend says nothing about the earlier send it repeats.
+                      if (row.idempotent_retry !== null) {
+                        yield* markAmbiguous(row, "rejected");
+                        return { _tag: "Ambiguous" } as const;
+                      }
+                      yield* settle(row, "claimed", "not_sent", "remote_rejected", null);
+                      return { _tag: "Rejected" } as const;
+                    case "Unanswered":
+                      yield* markAmbiguous(row, row.idempotent_retry);
+                      return { _tag: "Ambiguous" } as const;
+                  }
+                }),
+              ),
+            );
           }),
-        ),
-      );
-    }).pipe(
-      // Interrupted or failed once the send began, before its result is stored: ambiguous now.
-      Effect.onError(() =>
-        store(sql.withTransaction(markAmbiguous(row, row.idempotent_retry))).pipe(Effect.ignore),
-      ),
+        ).pipe(
+          // Interrupted or failed once the send began, before its result is stored: ambiguous now.
+          Effect.onError(() =>
+            store(sql.withTransaction(markAmbiguous(row, row.idempotent_retry))).pipe(
+              Effect.ignore,
+            ),
+          ),
+        );
+      }),
     );
   });
 
