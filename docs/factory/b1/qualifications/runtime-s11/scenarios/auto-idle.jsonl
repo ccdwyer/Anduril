@@ -1,0 +1,6 @@
+// S11: send mode auto to an idle thread.
+{"op":"call","tool":"t3_thread_launch","args":{"projectId":"%PROJECT%","title":"S11 auto idle","message":"Reply with exactly the word ECHO and nothing else.","runtimeMode":"full-access","modelSelection":{"instanceId":"%INSTANCE%","model":"%MODEL%"}}}
+{"op":"waitIdle","threadId":"$thread","timeoutMs":240000,"pollMs":500}
+{"op":"call","tool":"t3_thread_send","args":{"threadId":"$thread","message":"Now reply with the single word DELTA.","mode":"auto"}}
+{"op":"waitIdle","threadId":"$thread","timeoutMs":240000,"pollMs":500}
+{"op":"call","tool":"t3_thread_read","args":{"threadId":"$thread","view":"activity","limit":100}}
