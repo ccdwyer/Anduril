@@ -180,3 +180,45 @@ pilot preset. They are rehearsal figures and are never entered as D5 samples.
    project is "the pilot project" in the register, with no name, path or output.
 5. The adjustment is applied mechanically: warning = max(proposed, 2 × largest sample), deadline =
    max(proposed, 3 × largest sample).
+
+## Step deadline and handshake (Fable, 2026-12-06 15:36 UTC)
+
+**Repeated-failure step deadline: signed.** It is the `build_link` deadline in force (600 s today), so it follows
+any D5 adjustment. Two clarifications for the fixtures:
+
+1. Signatures before the deadline count. At or after the breach, the shape is flagged as soon as the latest three
+   failure signatures are identical. Fable corrected the reset rule at 15:38 (below): "a success in between
+   resets" was too broad.
+2. The 120 s detection window runs from the breach when the latest three are already identical at that moment.
+
+The R4 fixtures read the deadline from configuration, or their hashes are recorded again after D5 closes.
+
+**Epoch-opening handshake: the § 11 row is closed.** It is built and matches § 3.1 (Fable read the code and tests
+at `f8f355efaf`). The shared fold now also has the test Fable asked for: a late handshake naming a newer epoch
+sets no contact and ends no loss.
+
+Neither ruling gives permission to score. Both go into the register amendment before B1 scoring.
+
+## Step deadline in the live fold (Fable, 2026-12-06 15:38 UTC)
+
+The live fold had no step deadline, so a repeated-failure loop with no open wait could not be flagged. Fable
+ruled how it works:
+
+- **Clock.** It runs from the start of the step's current attempt. Only a new attempt or a re-lease restarts it;
+  a continuation turn does not. A re-lease always mints a new attempt id, so the fold keys the clock on the
+  attempt id. An ended attempt drops the clock.
+- **Streak.** Per command label: the latest three closed waits of that label, all failed with one signature.
+  - A success of a different label does not break it.
+  - A success of the same label resets it, and so does a different signature on that label.
+  - No open wait is needed.
+  - It does not carry across attempts.
+- **When it fires.** At or after the step deadline, while any turn or wait of the run is open. Before the
+  deadline, repetition shows nothing new. The existing rule (a breached wait plus three no-progress probes)
+  stays.
+- **The flag clears** when a later closed wait of that label succeeds or fails with another signature, or when a
+  new attempt starts. Edits do not clear it.
+- **Recorded limitation.** A loop spread across many short attempts is not flagged.
+
+Built in the shared fold (`FACTORY_STEP_DEADLINE_MS`, the projection's `stepAttempts`) with Fable's six tests in
+`packages/shared/src/factoryActivity.test.ts`. It goes into the register amendment, which needs Fable's
+signature. It does not give permission to score.

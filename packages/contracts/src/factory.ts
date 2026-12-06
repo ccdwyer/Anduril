@@ -299,11 +299,22 @@ export const FactoryActivityProjection = Schema.Struct({
     }),
   ),
   closedWaits: Schema.Array(Schema.String),
-  /** Per step id: consecutive equal failure signatures of the same work (wait label) at the tail. */
+  /**
+   * Per step id and command label, within the step's current attempt: consecutive equal failure
+   * signatures at that label's tail (Fable, 2026-12-06 15:38 UTC).
+   */
   failureStreaks: Schema.Record(
     Schema.String,
     Schema.Struct({ label: Schema.String, signature: Schema.String, count: PositiveInt }),
   ),
+  /**
+   * Per step id: its current attempt and when the fold first saw it. The step deadline runs from
+   * there; only a new attempt restarts it. Older projections decode as none.
+   */
+  stepAttempts: Schema.Record(
+    Schema.String,
+    Schema.Struct({ attemptId: Schema.String, startedAt: Schema.Number }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Open "needs you" items keyed by command, hold or decision id, with their label. */
   needsYou: Schema.Record(Schema.String, Schema.String),
   /** Open blocked items keyed by command id, with their label. */
