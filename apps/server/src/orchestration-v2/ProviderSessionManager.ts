@@ -285,6 +285,11 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /** The thread's harness process on a live session, read without counting as activity. */
+  readonly harnessProcess?: (
+    providerSessionId: ProviderSessionId,
+    threadId: ThreadId,
+  ) => Effect.Effect<{ readonly pid: number; readonly sharedAcrossThreads: boolean } | undefined>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -3862,6 +3867,14 @@ export const layerWithOptions = (
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
+          ),
+        harnessProcess: (providerSessionId, threadId) =>
+          Ref.get(sessions).pipe(
+            Effect.flatMap((current) => {
+              const harnessProcess = current.get(sessionKey(providerSessionId))?.exposedRuntime
+                .harnessProcess;
+              return harnessProcess === undefined ? Effect.undefined : harnessProcess(threadId);
+            }),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId) {

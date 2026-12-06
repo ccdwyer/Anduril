@@ -1721,6 +1721,10 @@ export interface CodexAppServerClientFactoryShape {
     ProviderAdapter.ProviderAdapterOpenSessionError,
     Scope.Scope
   >;
+  /** The app-server's pid for a client this factory opened; the factory's CPU probe reads it. */
+  readonly processIdOf?: (
+    client: CodexClient.CodexAppServerClient["Service"],
+  ) => number | undefined;
 }
 
 export class CodexAppServerClientFactory extends Context.Service<
@@ -2103,8 +2107,10 @@ export const layerAppServerClientFactory: Layer.Layer<
     const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
     const agentScope = yield* AgentScope;
     const portDiscovery = yield* PortScanner.PortDiscovery;
+    const processIds = new WeakMap<CodexClient.CodexAppServerClient["Service"], number>();
 
     return CodexAppServerClientFactory.of({
+      processIdOf: (client) => processIds.get(client),
       open: Effect.fn("CodexAdapterV2.open")(function* (input) {
         const scope = yield* Scope.Scope;
         const environment = {
@@ -2154,9 +2160,11 @@ export const layerAppServerClientFactory: Layer.Layer<
                 logger: protocolLogger,
               };
         const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
-        return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+        const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
           Effect.provide(context),
         );
+        processIds.set(client, handle.pid);
+        return client;
       }),
     });
   }),
@@ -8835,6 +8843,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
           backgroundTasksEndWithProcess: true,
+          // One app-server runs every thread's commands on this session.
+          harnessProcess: () =>
+            Effect.sync(() => {
+              const pid = clientFactory.processIdOf?.(client);
+              return pid === undefined ? undefined : { pid, sharedAcrossThreads: true };
+            }),
           // Idle release can beat delayed subagent resumes: Codex reports them completed between turns with no resume-expected signal.
           hasPendingBackgroundWork: Effect.gen(function* () {
             for (const items of (yield* Ref.get(runningCommandItemsByTurn)).values()) {

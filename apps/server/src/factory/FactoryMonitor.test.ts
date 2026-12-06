@@ -5,10 +5,11 @@ import {
   type OrchestrationV2StoredEvent,
   type ThreadId,
 } from "@t3tools/contracts";
-import { factoryActivityViewAt } from "@t3tools/shared/factoryActivity";
+import { factoryActivityViewAt, factoryProbeCoverage } from "@t3tools/shared/factoryActivity";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -19,7 +20,12 @@ import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import { ingestStoredEvent } from "./FactoryIngestor.ts";
 import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
-import { type FactoryMonitorSources, makeLiveSources, monitorTick } from "./FactoryMonitor.ts";
+import {
+  type FactoryCpuSample,
+  type FactoryMonitorSources,
+  makeLiveSources,
+  monitorTick,
+} from "./FactoryMonitor.ts";
 
 let sequence = 0;
 const stored = (type: string, threadId: string, payload: unknown) =>
@@ -189,6 +195,187 @@ it.layer(layer)("FactoryMonitor", (it) => {
       const projection = yield* coordinator.readProjection("unseen" as FactoryRequestId);
       const view = factoryActivityViewAt(projection, yield* coordinator.now);
       assert.strictEqual(view.state, "longer_than_usual");
+    }),
+  );
+
+  it.effect("reads a quiet build that uses CPU as progress and a hang as stuck (B1-4 CPU)", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      yield* startTestRun("quiet", 70_000);
+      let cpu: FactoryCpuSample = { measured: false, cause: "no_baseline" };
+      const { sources } = scripted({ live: true, progressed: false });
+      const withCpu: FactoryMonitorSources = {
+        ...sources,
+        sampleCpu: (targets) =>
+          Effect.succeed(new Map(targets.map((target) => [target.threadId, cpu]))),
+      };
+      // First tick: fresh output watch and no CPU baseline, so unknown.
+      yield* monitorTick(withCpu);
+      cpu = { measured: true, deltaNs: 9_800_000_000, sharedAcrossThreads: false, sinceMs: 0 };
+      yield* monitorTick(withCpu);
+      yield* monitorTick(withCpu);
+      // The build hangs: an idle sibling still ticks over, below the 0.10 s floor.
+      cpu = { measured: true, deltaNs: 20_000_000, sharedAcrossThreads: false, sinceMs: 0 };
+      for (let tick = 0; tick < 3; tick++) yield* monitorTick(withCpu);
+
+      const events = yield* coordinator.readEvents({
+        requestId: "quiet" as FactoryRequestId,
+        afterSeq: 0,
+      });
+      const probes = events.flatMap((event) =>
+        event.payload.type === "probe" ? [[event.label, event.payload] as const] : [],
+      );
+      assert.deepStrictEqual(
+        probes.map(([label, payload]) => [
+          label,
+          payload.probe,
+          payload.measuredSignals,
+          payload.grewSignals,
+          payload.cpuDeltaMs ?? payload.cpuUnknownCause,
+        ]),
+        [
+          ["Output not visible yet", "unknown", [], [], "no_baseline"],
+          ["Still using CPU", "progress", ["output", "cpu"], ["cpu"], 9_800],
+          ["Still using CPU", "progress", ["output", "cpu"], ["cpu"], 9_800],
+          ["No new output or CPU use", "no_progress", ["output", "cpu"], [], 20],
+          ["No new output or CPU use", "no_progress", ["output", "cpu"], [], 20],
+          ["No new output or CPU use", "no_progress", ["output", "cpu"], [], 20],
+        ],
+      );
+      const projection = yield* coordinator.readProjection("quiet" as FactoryRequestId);
+      assert.strictEqual(
+        factoryActivityViewAt(projection, yield* coordinator.now).state,
+        "appears_stuck",
+      );
+      assert.strictEqual(factoryProbeCoverage(projection, "quiet-run"), "with_cpu");
+    }),
+  );
+
+  it.effect("never reads no progress while the CPU signal applies but is unknown", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      yield* startTestRun("blind", 70_000);
+      const { sources } = scripted({ live: true, progressed: false });
+      const withCpu: FactoryMonitorSources = {
+        ...sources,
+        sampleCpu: (targets) =>
+          Effect.succeed(
+            new Map(
+              targets.map((target) => [
+                target.threadId,
+                { measured: false, cause: "cpu_helper_unavailable" } as const,
+              ]),
+            ),
+          ),
+      };
+      for (let tick = 0; tick < 5; tick++) yield* monitorTick(withCpu);
+      const events = yield* coordinator.readEvents({
+        requestId: "blind" as FactoryRequestId,
+        afterSeq: 0,
+      });
+      const probes = events.flatMap((event) =>
+        event.payload.type === "probe" ? [event.payload] : [],
+      );
+      assert.deepStrictEqual(
+        [
+          ...new Set(
+            probes.map(
+              (payload) => `${payload.probe}:${payload.cpuDeltaMs}:${payload.cpuUnknownCause}`,
+            ),
+          ),
+        ],
+        ["unknown:null:cpu_helper_unavailable"],
+      );
+      const projection = yield* coordinator.readProjection("blind" as FactoryRequestId);
+      assert.strictEqual(
+        factoryActivityViewAt(projection, yield* coordinator.now).state,
+        "longer_than_usual",
+      );
+    }),
+  );
+
+  it.effect("reads CPU as unknown while another thread on a shared harness runs a command", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const sql = yield* SqlClient.SqlClient;
+      yield* startTestRun("shared", 70_000);
+      let cpu: FactoryCpuSample = {
+        measured: false,
+        cause: "no_baseline",
+        sharedAcrossThreads: true,
+      };
+      const { sources } = scripted({ live: true, progressed: false });
+      const withCpu: FactoryMonitorSources = {
+        ...sources,
+        sampleCpu: (targets) =>
+          Effect.succeed(new Map(targets.map((target) => [target.threadId, cpu]))),
+      };
+      const lastProbe = Effect.gen(function* () {
+        const events = yield* coordinator.readEvents({
+          requestId: "shared" as FactoryRequestId,
+          afterSeq: 0,
+        });
+        const probe = events
+          .flatMap((event) => (event.payload.type === "probe" ? [event.payload] : []))
+          .at(-1);
+        return [probe?.probe, probe?.cpuDeltaMs, probe?.cpuUnknownCause];
+      });
+      // A thread that once ran on this session and now runs a command on another one.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_threads
+          (provider_thread_id, thread_id, provider, provider_session_id, status, updated_at,
+           payload_json)
+        VALUES ('pt-old', 'moved', 'codex', 'shared-session', 'closed', '', '{}'),
+          ('pt-new', 'moved', 'codex', 'other-session', 'active', '', '{}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, provider_thread_id, ordinal, type, status, updated_at,
+           payload_json)
+        VALUES ('moved-cmd', 'moved', 'pt-new', 1, 'command_execution', 'running', '', '{}')
+      `;
+      yield* monitorTick(withCpu);
+      cpu = { measured: true, deltaNs: 0, sharedAcrossThreads: true, sinceMs: 20_000 };
+      yield* monitorTick(withCpu);
+      assert.deepStrictEqual(yield* lastProbe, ["no_progress", 0, undefined]);
+      // A sibling command that finished before the interval does not count; one that finished
+      // during it (after the CPU read too) does, since its CPU may be in the delta.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_threads
+          (provider_thread_id, thread_id, provider, provider_session_id, status, updated_at,
+           payload_json)
+        VALUES ('pt-done', 'done', 'codex', 'shared-session', 'active', '', '{}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, provider_thread_id, ordinal, type, status, updated_at,
+           payload_json)
+        VALUES ('done-cmd', 'done', 'pt-done', 1, 'command_execution', 'completed',
+          '1970-01-01T00:00:15.000Z', '{}')
+      `;
+      yield* monitorTick(withCpu);
+      assert.deepStrictEqual(yield* lastProbe, ["no_progress", 0, undefined]);
+      cpu = { measured: true, deltaNs: 9_000_000_000, sharedAcrossThreads: true, sinceMs: 10_000 };
+      yield* monitorTick(withCpu);
+      assert.deepStrictEqual(yield* lastProbe, ["unknown", null, "shared_harness_busy"]);
+      // Another thread on this session's app-server is running a command, before a baseline too.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_threads
+          (provider_thread_id, thread_id, provider, provider_session_id, status, updated_at,
+           payload_json)
+        VALUES ('pt-other', 'other', 'codex', 'shared-session', 'active', '', '{}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, provider_thread_id, ordinal, type, status, updated_at,
+           payload_json)
+        VALUES ('other-cmd', 'other', 'pt-other', 1, 'command_execution', 'running', '', '{}')
+      `;
+      yield* monitorTick(withCpu);
+      assert.deepStrictEqual(yield* lastProbe, ["unknown", null, "shared_harness_busy"]);
+      cpu = { measured: false, cause: "no_baseline", sharedAcrossThreads: true };
+      yield* monitorTick(withCpu);
+      assert.deepStrictEqual(yield* lastProbe, ["unknown", null, "shared_harness_busy"]);
     }),
   );
 

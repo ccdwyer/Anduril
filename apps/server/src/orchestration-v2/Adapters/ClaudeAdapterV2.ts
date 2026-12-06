@@ -870,6 +870,8 @@ export interface ClaudeAgentSdkQuerySession {
   readonly backgroundTasks: (
     toolUseId: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
+  /** The CLI's pid while it runs; the factory's CPU probe reads its descendants. */
+  readonly processId?: () => number | undefined;
   readonly mcpServerStatus: Effect.Effect<
     ReadonlyArray<ClaudeMcpServerStatus>,
     ClaudeAgentSdkQueryRunnerError
@@ -2349,6 +2351,13 @@ export const layerQueryRunner: Layer.Layer<
             }),
           ),
         ),
+        processId: () => {
+          const pid =
+            spawnedProcess !== undefined && "pid" in spawnedProcess
+              ? spawnedProcess.pid
+              : undefined;
+          return processExited || typeof pid !== "number" ? undefined : pid;
+        },
         // A job started since the last poll is recorded before the CLI is told to exit.
         close: Effect.suspend(() =>
           processExited || descendants === undefined ? Effect.void : descendants.refresh,
@@ -15961,6 +15970,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
+          // One live CLI per session, which runs only this session's tool commands.
+          harnessProcess: () =>
+            Ref.get(queryContext).pipe(
+              Effect.map((live) => {
+                const pid = live?.query.processId?.();
+                return pid === undefined ? undefined : { pid, sharedAcrossThreads: false };
+              }),
+            ),
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
             if (
