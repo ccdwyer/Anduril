@@ -154,8 +154,9 @@ function readSteeringChecks(
         "SELECT request_id AS requestId, sequence FROM factory_steering_unheld_sends ORDER BY sequence",
       )
       .all() as Array<{ requestId: string; sequence: number }>;
-    // FactoryAgentSendGate.unrecordedAgentMessages' query. A pilot home holds one request, so its
-    // membership lookup is not needed. The delegation prefix is IdAllocator's delegatedTaskMessage.
+    // FactoryAgentSendGate.unrecordedAgentMessages' query for a one-request pilot home. As in
+    // d062f9ba88, a root thread's launch prompt (message id = thread id, and that thread is the
+    // request id of an attempt) is not a send into a request.
     const unrecorded = db
       .prepare(
         `SELECT COUNT(*) AS count FROM orchestration_v2_projection_messages m
@@ -167,7 +168,11 @@ function readSteeringChecks(
              WHERE s.message_id = m.message_id AND s.outcome = 'allowed'
            )
            AND json_extract(m.payload_json, '$.scheduledTaskId') IS NULL
-           AND m.message_id NOT LIKE 'message:delegated-task:%'`,
+           AND m.message_id NOT LIKE 'message:delegated-task:%'
+           AND NOT (
+             m.message_id = m.thread_id
+             AND EXISTS (SELECT 1 FROM factory_attempts a WHERE a.request_id = m.thread_id)
+           )`,
       )
       .get() as { count: number };
     const gaps = db
