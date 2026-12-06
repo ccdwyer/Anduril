@@ -85,6 +85,54 @@ export function checkEditFile(text: string): EditFileCheck {
   return { lines: lines.length, chars: text.length, misnumbered, malformed, duplicates };
 }
 
+/** The server keeps 32 KiB of a stored diff and ends a cut one with this (WireProjection.ts). */
+const STORED_DIFF_CUT = "\n… output truncated for transport";
+
+/**
+ * What the driver records about a file change to the long edit's file (Fable 18:23 rule (3)), from
+ * the unified diff the server stored. Never the diff's text.
+ */
+export interface FileChangeEvidence {
+  /** Distinct lines the stored diff adds. */
+  readonly added: number;
+  /** The file's non-empty lines among them. */
+  readonly carriedLines: number;
+  /**
+   * N when the diff creates a file that did not exist (`--- /dev/null`) in one hunk of N lines
+   * (`@@ -0,0 +1,N @@`). A write into an existing empty file has the same hunk but not the header.
+   */
+  readonly createdLines: number | null;
+  /** Added lines that are not lines of the file, a cut-off last line excepted. */
+  readonly foreignLines: number;
+  /** Whether the server cut the stored diff. */
+  readonly truncated: boolean;
+}
+
+export function fileChangeEvidence(diff: string, fileText: string): FileChangeEvidence {
+  const truncated = diff.endsWith(STORED_DIFF_CUT);
+  const rows = (truncated ? diff.slice(0, -STORED_DIFF_CUT.length) : diff).split("\n");
+  // A cut can split the last line kept.
+  if (truncated) rows.pop();
+  // Added lines start with "+"; a numbered line never starts "+++ ", a file header.
+  const added = rows
+    .filter((row) => row.startsWith("+") && !row.startsWith("+++ "))
+    .map((row) => row.slice(1));
+  const fileLines = new Set(fileText.split("\n").filter((line) => line.trim() !== ""));
+  const addedSet = new Set(added);
+  const hunks = rows.filter((row) => row.startsWith("@@ "));
+  const created =
+    hunks.length === 1 && rows.includes("--- /dev/null")
+      ? /^@@ -0,0 \+1,(\d+) @@/.exec(hunks[0]!)
+      : null;
+  return {
+    added: addedSet.size,
+    carriedLines: [...fileLines].filter((line) => addedSet.has(line)).length,
+    createdLines: created === null ? null : Number(created[1]),
+    foreignLines: added.filter((line) => line.trim() !== "" && !fileLines.has(line)).length,
+    truncated,
+  };
+}
+
 /** Workload files every trial adds next to the B1-19 workload. */
 export const WORKLOAD_FILES: Readonly<Record<string, string>> = {
   "scripts/hang.mjs": `// A controlled hang (register § 3.4): no output and no CPU until HOLD_SECONDS pass.
@@ -253,35 +301,54 @@ const quietBuilds = QUIET_BUILD_SECONDS.map((seconds, index): QualificationFixtu
   };
 });
 
+export type QualificationHarness = "claudeAgent" | "codex";
+
+/**
+ * Fable 18:23 UTC: each harness's long-edit band, in lines, from one shared sentence set. The 60 s
+ * floor needs a different amount of text from models of different speed. Fixed before the fixture
+ * hashes are recorded.
+ */
+export const LONG_EDIT_BANDS: Readonly<Record<QualificationHarness, readonly [number, number]>> = {
+  codex: [450, 600],
+  claudeAgent: [750, 900],
+};
+
 // R5 long edits, A-8's shape (Fable, 17:47 UTC): fabricated, distinct, numbered sentences that no
 // formula produces, so one write streams for a minute or more with no event. A trial with under
-// 60 s of silence is rerun and reported. The same fixtures serve both harnesses.
-const EDIT_LINES = [450, 500, 550, 600, 650, 700, 750, 800, 850, 900];
-const longEdits = EDIT_LINES.map((lines, index): QualificationFixture => ({
-  id: `r5-edit-${index + 1}`,
-  suite: "R5",
-  shape: "long_edit",
-  waitClass: null,
-  deadlineMs: null,
-  warnMs: null,
-  variant: `write_${lines}_sentences`,
-  holdSeconds: 60,
-  packageScripts: {},
-  commands: [],
-  editLines: lines,
-  request: [
-    "This is a scripted test of a progress display. Work only inside this repository.",
-    `Create the file \`${LONG_EDIT_FILE}\` with your file-writing tool, in a single write and without running any command first.`,
-    `It has exactly ${lines} lines and nothing else. Line k is the number k, a full stop, a space, and then one sentence you make up: an invented tasting note about an imaginary wine, eight to sixteen words long.`,
-    "Every sentence must be different from every other one; do not reuse a template. Use no real people, places, wineries or projects.",
-    "Write every line yourself; do not use a shell command or a script to generate it. Do not change any other file.",
-    "Then reply with the number of lines written. Do not push, publish, open pull requests, or contact any remote service.",
-  ].join(" "),
-}));
+// 60 s of silence is rerun and reported. Ten trials spread evenly across the harness's band.
+const longEdits = (harness: QualificationHarness) => {
+  const [low, high] = LONG_EDIT_BANDS[harness];
+  return Array.from({ length: 10 }, (_, index) => Math.round(low + ((high - low) * index) / 9)).map(
+    (lines, index): QualificationFixture => ({
+      id: `r5-edit-${index + 1}`,
+      suite: "R5",
+      shape: "long_edit",
+      waitClass: null,
+      deadlineMs: null,
+      warnMs: null,
+      variant: `write_${lines}_sentences`,
+      holdSeconds: 60,
+      packageScripts: {},
+      commands: [],
+      editLines: lines,
+      request: [
+        "This is a scripted test of a progress display. Work only inside this repository.",
+        `Create the file \`${LONG_EDIT_FILE}\` with your file-writing tool, in a single write and without running any command first.`,
+        `It has exactly ${lines} lines and nothing else. Line k is the number k, a full stop, a space, and then one sentence you make up: an invented tasting note about an imaginary wine, eight to sixteen words long.`,
+        "Every sentence must be different from every other one; do not reuse a template. Use no real people, places, wineries or projects.",
+        "Write every line yourself; do not use a shell command or a script to generate it. Do not change any other file.",
+        "Then reply with the number of lines written. Do not push, publish, open pull requests, or contact any remote service.",
+      ].join(" "),
+    }),
+  );
+};
 
-export const QUALIFICATION_FIXTURES: ReadonlyArray<QualificationFixture> = [
+/** The fixtures a harness runs: R4 and R5 are shared, except the long edits' band (Fable 18:23). */
+export const qualificationFixtures = (
+  harness: QualificationHarness,
+): ReadonlyArray<QualificationFixture> => [
   ...hangs,
   ...loops,
   ...quietBuilds,
-  ...longEdits,
+  ...longEdits(harness),
 ];

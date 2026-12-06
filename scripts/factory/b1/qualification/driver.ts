@@ -16,9 +16,12 @@ import type { FactoryEvent } from "@t3tools/contracts";
 import { type DisplayRecord, type DisplaySession, openDisplay } from "./display.ts";
 import {
   checkEditFile,
+  type FileChangeEvidence,
+  fileChangeEvidence,
   LONG_EDIT_FILE,
-  QUALIFICATION_FIXTURES,
   type QualificationFixture,
+  type QualificationHarness,
+  qualificationFixtures,
   WORKLOAD_FILES,
 } from "./fixtures.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
@@ -415,6 +418,35 @@ async function runTrial(
         };
       }
     }
+    // Fable 18:23 rule (3): each completed file change to the edit file, in order, as counts from
+    // its stored diff. Never its text.
+    const fileChanges: Array<FileChangeEvidence> = [];
+    if (fixture.shape === "long_edit") {
+      const name = LONG_EDIT_FILE.split("/").at(-1);
+      const items = db
+        .prepare(
+          "SELECT payload_json AS payload FROM orchestration_v2_projection_turn_items WHERE type = 'file_change' AND status = 'completed' ORDER BY ordinal, rowid",
+        )
+        .all() as Array<{ payload: string }>;
+      for (const item of items) {
+        const change = JSON.parse(item.payload) as {
+          fileName?: unknown;
+          diffStr?: unknown;
+          changes?: ReadonlyArray<{ path?: unknown; oldPath?: unknown }>;
+        };
+        // Sol B7 S1: Codex names a multi-file change after its first path, so every path counts.
+        const paths = [
+          change.fileName,
+          ...(change.changes ?? []).flatMap((each) => [each.path, each.oldPath]),
+        ];
+        if (!paths.some((path) => typeof path === "string" && path.split("/").at(-1) === name)) {
+          continue;
+        }
+        fileChanges.push(
+          fileChangeEvidence(typeof change.diffStr === "string" ? change.diffStr : "", text ?? ""),
+        );
+      }
+    }
     db.close();
     const ordinals = new Map<string, string>();
     const events = rows.map((row) => {
@@ -438,7 +470,7 @@ async function runTrial(
       status,
       events,
       ...(displayRecord === undefined ? {} : { display: displayRecord }),
-      ...(editFile === undefined ? {} : { editFile, commands }),
+      ...(editFile === undefined ? {} : { editFile, commands, fileChanges }),
       steering,
     };
     NodeFS.mkdirSync(NodePath.join(outDir, harness), { recursive: true });
@@ -504,22 +536,27 @@ async function guarded(script: string, home: string): Promise<boolean> {
   return false;
 }
 
-const selectFixtures = (selector: string) =>
-  selector
+const selectFixtures = (selector: string, harness: QualificationHarness) => {
+  const fixtures = qualificationFixtures(harness);
+  return selector
     .split(",")
     .flatMap((part) =>
       part === "all"
-        ? QUALIFICATION_FIXTURES
+        ? fixtures
         : part === "R4" || part === "R5"
-          ? QUALIFICATION_FIXTURES.filter((fixture) => fixture.suite === part)
-          : QUALIFICATION_FIXTURES.filter((fixture) => fixture.id === part),
+          ? fixtures.filter((fixture) => fixture.suite === part)
+          : fixtures.filter((fixture) => fixture.id === part),
     );
+};
 
 async function main(argv: ReadonlyArray<string>) {
   const [command, ...rest] = argv;
   if (command === "hashes") {
-    for (const fixture of QUALIFICATION_FIXTURES)
-      console.log(`${fixtureHash(fixture)}  ${fixture.id}`);
+    // Fable 18:23: the long edits differ by harness, so each harness's fixtures are hashed.
+    for (const harness of ["claudeAgent", "codex"] as const) {
+      for (const fixture of qualificationFixtures(harness))
+        console.log(`${fixtureHash(fixture)}  ${harness}  ${fixture.id}`);
+    }
     return;
   }
   if (command === "report") {
@@ -534,7 +571,9 @@ async function main(argv: ReadonlyArray<string>) {
             JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as TrialRecord,
         )
         .map((record) => {
-          const fixture = QUALIFICATION_FIXTURES.find((each) => each.id === record.fixtureId);
+          const fixture = qualificationFixtures(record.harness).find(
+            (each) => each.id === record.fixtureId,
+          );
           if (fixture === undefined) throw new Error(`unknown fixture ${record.fixtureId}`);
           if (fixtureHash(fixture) !== record.fixtureHash) {
             throw new Error(`${record.fixtureId}: ran a different fixture than the one registered`);
@@ -563,7 +602,7 @@ async function main(argv: ReadonlyArray<string>) {
   const concurrency = option("--concurrency", 1);
   const basePort = option("--base-port", 47_500);
   const display = rest.includes("--display");
-  const queue = [...selectFixtures(selector)];
+  const queue = [...selectFixtures(selector, harness)];
   await Promise.all(
     Array.from({ length: concurrency }, async (_unused, lane) => {
       for (let fixture = queue.shift(); fixture !== undefined; fixture = queue.shift()) {
