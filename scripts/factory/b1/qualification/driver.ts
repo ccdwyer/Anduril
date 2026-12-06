@@ -1102,23 +1102,75 @@ function readSteerEvents(home: string, requestId: string | null): Array<FactoryE
   }
 }
 
-/** Steering's Applied verdicts for these commands (slice 4a), one row per hand-off. */
+/**
+ * Steering's Applied verdicts for one command (slice 4a), one row per hand-off. `bound` is
+ * rebuilt as of the verdict (Sol S1) from the events before the verdict's own event: a material
+ * revision and an immaterial verdict each release their holds in the same transaction, and a hold
+ * is created held at receipt.
+ */
+export function applicationRows(db: NodeSqlite.DatabaseSync, commandId: string) {
+  return db
+    .prepare(
+      `WITH a AS (
+         SELECT x.*, c.request_id,
+           COALESCE(
+             (SELECT MIN(v.seq) FROM factory_events v
+              WHERE v.request_id = c.request_id
+                AND json_extract(v.event_json, '$.payload.type')
+                      IN ('steer.applied', 'steer.not_applied')
+                AND json_extract(v.event_json, '$.payload.deliveryId') = x.delivery_id),
+             9e18) AS verdict_seq
+         FROM factory_steering_applications x
+         JOIN factory_steering_commands c ON c.command_id = x.command_id
+         WHERE x.command_id = ?
+       ),
+       e AS (
+         SELECT request_id, seq, json_extract(event_json, '$.payload.type') AS type,
+           json_extract(event_json, '$.payload.commandId') AS command_id,
+           json_extract(event_json, '$.payload.holdId') AS hold_id,
+           json_extract(event_json, '$.payload.classification') AS classification
+         FROM factory_events
+         WHERE json_extract(event_json, '$.payload.type') LIKE 'hold.%'
+       )
+       SELECT a.command_id AS commandId, a.delivery_id AS deliveryId, t.step_id AS stepId,
+         a.state, a.verdict, a.cause, a.blind_source AS blindSource,
+         a.read_only_skipped AS readOnlySkipped,
+         a.deciding_action_id IS NULL AS atClose,
+         CASE
+           WHEN EXISTS (SELECT 1 FROM e
+                        WHERE e.request_id = a.request_id AND e.seq < a.verdict_seq
+                          AND e.command_id = a.command_id AND e.type = 'hold.released'
+                          AND e.classification = 'material') THEN 'material'
+           WHEN (SELECT e.classification FROM e
+                 WHERE e.request_id = a.request_id AND e.seq < a.verdict_seq
+                   AND e.command_id = a.command_id
+                   AND e.type IN ('hold.released', 'hold.ambiguous')
+                 ORDER BY e.seq DESC LIMIT 1) = 'immaterial'
+             AND NOT EXISTS (
+               SELECT 1 FROM factory_steering_holds h
+               WHERE h.command_id = a.command_id
+                 AND COALESCE(
+                   (SELECT e.type FROM e
+                    WHERE e.request_id = a.request_id AND e.seq < a.verdict_seq
+                      AND e.hold_id = h.hold_id
+                    ORDER BY e.seq DESC LIMIT 1),
+                   'created') NOT IN ('hold.released', 'hold.withdrawn'))
+             THEN 'immaterial'
+         END AS bound,
+         (SELECT COUNT(DISTINCT k.item_id) FROM factory_steering_citations k
+          WHERE k.command_id = a.command_id AND k.attempt_id = a.attempt_id) AS citations
+       FROM a
+       LEFT JOIN factory_attempts t ON t.attempt_id = a.attempt_id
+       ORDER BY a.opened_at`,
+    )
+    .all(commandId)
+    .map((row) => ({ ...row, atClose: row.atClose === 1 })) as unknown as Array<ApplicationRow>;
+}
+
 function readApplications(home: string, commandIds: ReadonlyArray<string>): Array<ApplicationRow> {
   const db = openDb(home);
   try {
-    return commandIds.flatMap(
-      (commandId) =>
-        db
-          .prepare(
-            `SELECT a.command_id AS commandId, a.delivery_id AS deliveryId, t.step_id AS stepId,
-               a.state, a.verdict, a.cause, a.blind_source AS blindSource,
-               a.read_only_skipped AS readOnlySkipped
-             FROM factory_steering_applications a
-             LEFT JOIN factory_attempts t ON t.attempt_id = a.attempt_id
-             WHERE a.command_id = ? ORDER BY a.opened_at`,
-          )
-          .all(commandId) as unknown as Array<ApplicationRow>,
-    );
+    return commandIds.flatMap((commandId) => applicationRows(db, commandId));
   } finally {
     db.close();
   }

@@ -2,12 +2,13 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import type { FactoryEvent } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
 import type { ApplicationRow } from "./applied.ts";
-import { removeClaudeTranscripts } from "./driver.ts";
+import { applicationRows, removeClaudeTranscripts } from "./driver.ts";
 import { checkWorkload, raceOutcome, type RaceTrialRecord, renderRaceReport } from "./races.ts";
 import { type SendRecord, type SteerTrialRecord, summarizeSteering } from "./steering.ts";
 
@@ -24,6 +25,9 @@ const verdict = (commandId: string, overrides: Partial<ApplicationRow> = {}): Ap
   cause: null,
   blindSource: null,
   readOnlySkipped: 0,
+  atClose: false,
+  bound: "immaterial",
+  citations: 1,
   ...overrides,
 });
 
@@ -110,6 +114,12 @@ describe("race matrix outcomes (register § 3.6, Fable Q4 condition 4)", () => {
             cause: "not_determined",
             blindSource: "start",
           }),
+          verdict("race-test", {
+            deliveryId: "d2",
+            verdict: "not_applied",
+            cause: "not_determined",
+            blindSource: "unclassified",
+          }),
         ],
         blindPeriods: [
           { scope: "global", source: "start", throughMs: 1_000 },
@@ -119,12 +129,45 @@ describe("race matrix outcomes (register § 3.6, Fable Q4 condition 4)", () => {
     ]);
     assert.include(
       report,
-      "Not determined (not Applied), by blind source: start 1, prune 0, deletion 0",
+      "Not determined (not Applied), by blind source: start 1, prune 0, deletion 0, unclassified 1.",
     );
     assert.include(report, "Prunes overlapping a trial: race-test (pruned through");
     assert.include(report, "Applied proves acknowledgement only");
-    assert.include(report, "Not applied, by cause: not_determined 1.");
+    assert.include(report, "Not applied, by cause: not_determined 2.");
     assert.include(report, "Read-only actions skipped, per trial: race-test 0.");
+  });
+
+  it("says an ignored verdict at an unbound close is not the agent ignoring it", () => {
+    const unbound = race({
+      applications: [
+        verdict("race-test", {
+          verdict: "not_applied",
+          cause: "ignored",
+          atClose: true,
+          bound: null,
+        }),
+      ],
+    });
+    assert.deepInclude(raceOutcome(unbound).holds, {
+      part: "Applied",
+      ok: false,
+      why: "not applied (ignored at an unbound close; the agent cited it)",
+    });
+    assert.include(
+      renderRaceReport([unbound]),
+      "Ignored at an unbound close: 1, of which the agent cited 1.",
+    );
+    // Sol S1: an action decided it, so the agent's action named nothing, whatever binds it later.
+    const byAction = race({
+      applications: [
+        verdict("race-test", { verdict: "not_applied", cause: "ignored", bound: null }),
+      ],
+    });
+    assert.deepInclude(raceOutcome(byAction).holds, {
+      part: "Applied",
+      ok: false,
+      why: "not applied (ignored)",
+    });
   });
 
   it("fails a trial whose workload check fails, even when delivery held", () => {
@@ -282,5 +325,68 @@ describe("Claude transcript clean-up", () => {
     } finally {
       NodeFS.rmSync(projects, { recursive: true, force: true });
     }
+  });
+});
+
+describe("binding as of the verdict (Sol S1)", () => {
+  // One command closed as ignored at seq `verdict`; `events` are its other events, by seq.
+  const bindingAt = (verdict: number, events: ReadonlyArray<[number, Record<string, unknown>]>) => {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    db.exec(`
+      CREATE TABLE factory_events (request_id TEXT, seq INTEGER, event_json TEXT);
+      CREATE TABLE factory_attempts (attempt_id TEXT, step_id TEXT);
+      CREATE TABLE factory_steering_commands (command_id TEXT, request_id TEXT);
+      CREATE TABLE factory_steering_applications (command_id TEXT, delivery_id TEXT,
+        attempt_id TEXT, state TEXT, verdict TEXT, cause TEXT, blind_source TEXT,
+        read_only_skipped INTEGER, deciding_action_id TEXT, opened_at TEXT);
+      CREATE TABLE factory_steering_holds (hold_id TEXT, command_id TEXT);
+      CREATE TABLE factory_steering_citations (item_id TEXT, command_id TEXT, revision INTEGER,
+        attempt_id TEXT);
+      INSERT INTO factory_attempts VALUES ('a1', 'step:1');
+      INSERT INTO factory_steering_commands VALUES ('c1', 'r1');
+      INSERT INTO factory_steering_applications VALUES ('c1', 'd1', 'a1', 'decided',
+        'not_applied', 'ignored', NULL, 0, NULL, '2026-12-06T00:00:02Z');
+      INSERT INTO factory_steering_holds VALUES ('h1', 'c1');
+      INSERT INTO factory_steering_citations VALUES ('m1', 'c1', 0, 'a1'), ('m1', 'c1', 3, 'a1');
+    `);
+    const insert = db.prepare("INSERT INTO factory_events VALUES ('r1', ?, ?)");
+    for (const [seq, payload] of [
+      ...events,
+      [verdict, { type: "steer.not_applied", commandId: "c1", deliveryId: "d1" }] as const,
+    ]) {
+      insert.run(seq, JSON.stringify({ kind: "steer", payload }));
+    }
+    try {
+      return applicationRows(db, "c1")[0]!;
+    } finally {
+      db.close();
+    }
+  };
+  const released = (classification: string) =>
+    ({ type: "hold.released", holdId: "h1", commandId: "c1", classification }) as const;
+  const reopened = { type: "hold.reopened", holdId: "h1", commandId: "c1" } as const;
+
+  it("keeps an immaterial close bound when its hold reopens only afterwards", () => {
+    const row = bindingAt(2, [
+      [1, released("immaterial")],
+      [3, reopened],
+    ]);
+    assert.strictEqual(row.bound, "immaterial");
+    assert.isTrue(row.atClose);
+    assert.isNull(
+      bindingAt(3, [
+        [1, released("immaterial")],
+        [2, reopened],
+      ]).bound,
+    );
+  });
+
+  it("orders a material revision against the verdict by seq, not by time", () => {
+    assert.isNull(bindingAt(1, [[2, released("material")]]).bound);
+    assert.strictEqual(bindingAt(2, [[1, released("material")]]).bound, "material");
+  });
+
+  it("counts one message naming the command and a revision once (Sol S3)", () => {
+    assert.strictEqual(bindingAt(1, []).citations, 1);
   });
 });
