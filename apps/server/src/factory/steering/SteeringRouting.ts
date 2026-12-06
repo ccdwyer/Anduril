@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import * as SteeringDeliveryAdapter from "./SteeringDeliveryAdapter.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
@@ -35,7 +36,10 @@ export class SteeringRoutingStoreError extends Schema.TaggedError<SteeringRoutin
   }
 }
 
-type RoutingError = SteeringRoutingStoreError | SteeringCoordinatorPort.SteeringCoordinatorError;
+type RoutingError =
+  | SteeringRoutingStoreError
+  | SteeringCoordinatorPort.SteeringCoordinatorError
+  | FactoryDrainControl.FactoryDrainControlError;
 
 export type SteeringRouteOutcome =
   /** Not in `received`: already routed, waiting on confirmation, or finished. */
@@ -45,6 +49,8 @@ export type SteeringRouteOutcome =
   | { readonly _tag: "Offered"; readonly nextTurn: boolean }
   | { readonly _tag: "WaitingOnTool"; readonly waitId: string; readonly deadlineAtMs: number }
   | { readonly _tag: "Blocked"; readonly reason: SteeringBlockedReason }
+  /** B1-18 freeze: it would start a new turn, so it stays received until the control lifts. */
+  | { readonly _tag: "Frozen" }
   /** A verdict or withdrawal moved the command while it was being handed off. */
   | { readonly _tag: "Moved"; readonly deliveryState: string };
 
@@ -75,8 +81,13 @@ export class SteeringRouting extends Context.Service<
       readonly attemptId: FactoryAttemptId;
       readonly turnEpoch: number;
     }) => Effect.Effect<{ readonly continued: number }, RoutingError>;
-    /** At startup: starts each recorded continuation a crash left unstarted. Returns the count. */
+    /**
+     * At startup, and when a freeze lifts: starts each recorded continuation not yet started.
+     * Returns the count.
+     */
     readonly resumeContinuations: () => Effect.Effect<number, RoutingError>;
+    /** After a freeze lifts: routes the Sends it held, in receipt order. Returns the count. */
+    readonly releaseFrozen: () => Effect.Effect<number, RoutingError>;
   }
 >()("t3/factory/steering/SteeringRouting") {}
 
@@ -104,6 +115,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
   const adapter = yield* SteeringDeliveryAdapter.SteeringDeliveryAdapter;
+  const control = yield* FactoryDrainControl.FactoryDrainControl;
   const appendEvent = yield* makeAppendSteeringEvent;
 
   const store = <A, E, R>(
@@ -300,6 +312,9 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         row.kind !== "queue" && capabilities?.sameTurn === true
           ? yield* coordinator.openTurnEpoch(target.attemptId)
           : null;
+      // Fable Q5: a steer into the open turn still goes under freeze; a new turn does not.
+      const frozen = !(yield* control.admitsNewWork);
+      if (frozen && openTurnEpoch === null) return { _tag: "Frozen" } as const;
       if (openTurnEpoch === null && capabilities?.nextTurn !== true) {
         return (yield* block(row, "received", null, "adapter_cannot_deliver"))
           ? blocked("adapter_cannot_deliver")
@@ -333,6 +348,10 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                   delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
                   wait_deadline_ms = NULL, blocked_reason = NULL
               WHERE command_id = ${commandId} AND delivery_state = 'received'
+                AND NOT (${frozen ? 1 : 0} = 1 AND EXISTS (
+                  SELECT 1 FROM factory_steering_turn_ends
+                  WHERE attempt_id = ${target.attemptId} AND turn_epoch = ${openTurnEpoch}
+                ))
               RETURNING delivery_id, delivery_turn_epoch
             `;
             if (claimed === undefined) return null;
@@ -351,7 +370,11 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           }),
         ),
       );
-      if (claim === null) return yield* notRoutable;
+      if (claim === null) {
+        const now = yield* store(readCommand(commandId));
+        if (frozen && now?.delivery_state === "received") return { _tag: "Frozen" } as const;
+        return yield* notRoutable;
+      }
       const deliveryId = claim.delivery_id;
       const turnEpoch = claim.delivery_turn_epoch;
       const sameTurn = turnEpoch !== null;
@@ -482,6 +505,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   // mark leaves it pending for resumeContinuations; the adapter starts at most one per key.
   const startContinuation = Effect.fn("SteeringRouting.startContinuation")(
     function* (attemptId: FactoryAttemptId, turnEpoch: number) {
+      // Under freeze it stays pending; resumeContinuations starts it once the control lifts.
+      if (!(yield* control.admitsNewWork)) return;
       const moved = yield* store(sql<CommandRow>`
         SELECT command_id, request_id, step_id, kind, target_attempt_id, payload_json,
                delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms,
@@ -624,12 +649,30 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     return pending.length;
   });
 
+  const releaseFrozen: SteeringRouting["Service"]["releaseFrozen"] = Effect.fn(
+    "SteeringRouting.releaseFrozen",
+  )(function* () {
+    if (!(yield* control.admitsNewWork)) return 0;
+    const held = yield* store(sql<{ readonly command_id: string }>`
+      SELECT command_id FROM factory_steering_commands
+      WHERE delivery_state = 'received' AND target_attempt_id IS NOT NULL
+      ORDER BY receipt_order
+    `);
+    let released = 0;
+    for (const row of held) {
+      const outcome = yield* route(CommandId.make(row.command_id));
+      if (outcome._tag !== "NotRoutable" && outcome._tag !== "Frozen") released += 1;
+    }
+    return released;
+  });
+
   return SteeringRouting.of({
     route,
     acknowledge,
     expireToolWaits,
     turnEnded,
     resumeContinuations,
+    releaseFrozen,
   });
 });
 

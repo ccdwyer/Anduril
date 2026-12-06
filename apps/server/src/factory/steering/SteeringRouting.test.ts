@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as SteeringDeliveryAdapter from "./SteeringDeliveryAdapter.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
@@ -88,6 +89,7 @@ const testLayer = (
     SteeringRouting.layerWith({ toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS }),
     SteeringReceipts.layer,
   ).pipe(
+    Layer.provideMerge(FactoryDrainControl.layer),
     Layer.provideMerge(
       Layer.effect(
         SteeringDeliveryAdapter.SteeringDeliveryAdapter,
@@ -888,5 +890,76 @@ it.effect("keeps a fresh claim out of an earlier continuation's recovery", () =>
     adapter.continueAck = { _tag: "Acknowledged", level: "turn_started" };
     yield* routing.resumeContinuations();
     assert.strictEqual(adapter.continued.length, 1);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+const setControl = (mode: FactoryDrainControl.FactoryControlMode) =>
+  Effect.flatMap(FactoryDrainControl.FactoryDrainControl, (control) =>
+    control.set({ mode, setBy: "owner:test", role: "owner", reason: "drill" }),
+  );
+
+it.effect("under freeze, steers into the open turn but starts no new turn", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+  };
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* setControl("freeze");
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Offered", nextTurn: false });
+    yield* receive(makeSend({ commandId: CommandId.make("command:b") }));
+    // The open turn ends: the unread steer's continuation and a next-turn Send both wait.
+    state.turnEpoch = null;
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    assert.deepStrictEqual(yield* routing.route(CommandId.make("command:b")), { _tag: "Frozen" });
+    assert.strictEqual(adapter.continued.length, 0);
+    assert.strictEqual(adapter.delivered.length, 1);
+    assert.strictEqual(yield* routing.resumeContinuations(), 1);
+    assert.strictEqual(yield* routing.releaseFrozen(), 0);
+    assert.strictEqual(adapter.continued.length, 0);
+
+    // Lifting starts the continuation, then routes the held Send.
+    yield* setControl("open");
+    assert.strictEqual(yield* routing.resumeContinuations(), 1);
+    assert.strictEqual(adapter.continued.length, 1);
+    assert.strictEqual(yield* routing.releaseFrozen(), 1);
+    assert.deepStrictEqual(
+      adapter.delivered.map((input) => [input.commandId, input.turnEpoch]),
+      [
+        [commandId, 7],
+        [CommandId.make("command:b"), null],
+      ],
+    );
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("under freeze, holds a Send whose open turn has already ended", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* setControl("freeze");
+    yield* receive();
+    // The coordinator still reports turn 7 open; steering has already seen it end.
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Frozen" });
+    assert.strictEqual(adapter.delivered.length, 0);
+    assert.strictEqual((yield* commandState)?.delivery_state, "received");
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("under drain, delivers as usual", () => {
+  const adapter = fakeAdapter({
+    capabilities: { sameTurn: false, nextTurn: true, waitsForTools: false },
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* setControl("drain");
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "Delivered",
+      level: "recorded",
+    });
   }).pipe(Effect.provide(testLayer(adapter)));
 });

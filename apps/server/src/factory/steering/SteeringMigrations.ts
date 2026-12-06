@@ -271,6 +271,22 @@ const migration0010 = Effect.gen(function* () {
   `;
 });
 
+const migration0011 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-18: the rollback control's history; the latest row is the current mode, none means open.
+  yield* sql`
+    CREATE TABLE factory_steering_control_changes (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      mode TEXT NOT NULL,
+      previous_mode TEXT NOT NULL,
+      set_by TEXT NOT NULL,
+      role TEXT NOT NULL,
+      set_at TEXT NOT NULL,
+      reason TEXT NOT NULL
+    )
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -282,6 +298,7 @@ const loader = Migrator.fromRecord({
   "8_SteeringToolWaitClass": migration0008,
   "9_SteeringApplication": migration0009,
   "10_SteeringContinuation": migration0010,
+  "11_SteeringDrainControl": migration0011,
 });
 
 const run = Migrator.make({});

@@ -99,6 +99,44 @@ that is not read-only decides. The outcomes are:
 6. Reports give not-applied counts by cause, and the number of read-only actions skipped per trial, beside the
    applied rate.
 
+## Q5. What freeze stops (2026-12-06 00:49 UTC)
+
+**Ruling.** The modes stand as proposed: `open`; `drain` (no new factory request starts); `freeze` (drain, and no new
+work inside active runs). Receipts, holds, classification, confirm and withdraw, acknowledgments of hand-offs
+already made, effect reconciliation, hold escalation and Stop keep working in every mode. Freeze never interrupts a
+running turn.
+
+- (a) Steers into the open turn of a running agent still go under freeze.
+- (b) Tightening: the project owner or the pilot lead. Loosening: the project owner only. Each change records
+  who, when, why and the previous mode; the current mode is visible to the PM on every active run.
+- (c) Freeze also stops:
+  - new attempts, new steps, and automatic retries or reassignments;
+  - publication release (the hold stays held and says why);
+  - new effect claims. A request under freeze gets a recorded refusal and is kept. An effect already `claimed`
+    completes. Reconciliation is readback only.
+- Nothing fires automatically on lift without a fresh check. Held hand-offs deliver in `seq` order. Held effect
+  requests and releases are checked again against the current revision and fence before any claim.
+- A frozen run is still active and must be ended with Stop before the modules are turned off. Contact and wait
+  states show freeze as the reason.
+- Tests: under freeze no new turn, attempt, claim or release starts; a `claimed` effect still settles; lifting
+  delivers held hand-offs in order.
+
+## Q6. Credential separation (2026-12-06 00:55 UTC)
+
+**Ruling.** Build items 1–4 now with fabricated credentials and disposable fixtures:
+
+1. an allow-listed builder environment, tested so that a new variable is absent by default;
+2. builder worktrees with an empty credential helper and a failing push URL;
+3. no publication or PR/issue MCP families in builder threads;
+4. the fixture test.
+
+Also build a run-as-builder configuration switch. A separate uid is the required design, but the machine change
+waits for Chris to supply the admin step and a builder sign-in that is not his own. Until then B1-16 stays open:
+part one passes, part two is a miss. Every report says "a builder on this Mac can still read other projects'
+credential files". Conditions for the uid step: reads are attempted from the builder user against fabricated
+files at the usual locations; the user is unprivileged; sudoers allows running only as that user; worktrees are
+not readable across projects; the commands to add and remove it are documented.
+
 ## Where the code stands
 
 The status is on `factory/b1-agent-steering`, updated with the B1-17 slice.
