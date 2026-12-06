@@ -452,3 +452,70 @@ the file's lines, and ran 151.8 s before the file change. Sol's S6 applies condi
 because a command could generate a file that a later file change only touches. The question is whether any command
 before the write voids the trial, or only one that could have produced the file. The record holds everything needed
 to decide again without rerunning.
+
+Fable ruled on this at 18:23 UTC; see the next section.
+
+## Long-edit silence window and per-harness bands (Fable, 2026-12-06 18:23 UTC)
+
+Fable ruled as Chris's single delegate, from the manager's table, with no second reviewer. The ruling permits
+changing the driver and fixtures. It does not permit scoring.
+
+1. **The § 11 second Codex long-edit turn is closed** by the formal Codex 450-line trial above: 151.8 s of silence
+   and 450 of 450 lines verified. It is unscored, and it is no precedent for changing rules after scored runs.
+2. **Validity, for both write forms.** This replaces 17:47 condition 3(1). A long edit counts if:
+   1. the silence from the last event of any kind to the write is at least 60 s (a command that ended before the
+      silence began does not matter);
+   2. nothing happens inside the silence: no command, file change or other item;
+   3. the write itself carries the content. For a file change, the lines it adds account for the file; for a
+      command, its length is close to the file's size, as ruled at 17:47;
+   4. the file passes the driver's verification.
+3. **Per-harness bands from one shared sentence set.** Codex writes 450 to 600 lines and Claude 750 to 900, ten
+   trials spread across each band. The bands are fixed before the fixture hashes are recorded. The report gives
+   each harness's band with the reason: the 60 s floor needs a different amount of text from models of different
+   speed. The invalid-trial counts keep their reasons (Claude 900: valid; Codex 900: no write, invalid, 0 false
+   stalls).
+
+**Why Codex stops at 600.** Codex missed the 900-line write twice. The formal run was silent for 248 s and ended
+the turn with no write. An exploratory run (old fixture hash, 2026-12-06 17:54–18:33 UTC) replied at +7.2 s, sent
+no event for about 2,300 s, and then failed with `Incomplete response returned, reason: max_output_tokens`. It wrote
+no file. Codex tries to produce the whole file in one response, and 900 lines exceeds its output-token cap. At 450
+lines it wrote the file both times, after 151.8 s and 272 s of silence.
+
+### How it is built
+
+- **Fixtures.** `qualificationFixtures(harness)` replaces the single list. R4 and R5 are shared; `r5-edit-1` to
+  `r5-edit-10` ask for 450, 467, 483, … 600 lines for Codex, and 750, 767, 783, … 900 for Claude. `driver.ts hashes`
+  prints each harness's hashes. The long-edit hashes moved; the others did not.
+- **File-change evidence.** For each completed file change to `tasting-notes.txt`, in order, the driver records
+  counts from the item's stored unified diff, never its text:
+  - how many lines it adds, and how many of the file's lines are among them;
+  - N, when the diff creates a file that did not exist (`--- /dev/null`) in one hunk of N lines (`@@ -0,0 +1,N @@`).
+    A write into an existing empty file has the same hunk but not that header;
+  - how many added lines are not lines of the file;
+  - whether the server cut the diff.
+
+  The server keeps only 32 KiB of a stored diff, less than a 450-line file. A cut diff that creates the file with
+  its exact line count, and whose kept lines are all the file's, counts as writing it in full. This is Fable's
+  "created in full by that file change and not pre-existing". For the record (Fable, 19:08 UTC): when a diff is cut at 32 KiB, the
+  content-carrying check rests on that single-hunk `/dev/null` creation check together with the driver's
+  verification of the file.
+
+- **Which write counts.** First, the file change "Edited tasting-notes.txt", paired with the first recorded file
+  change. Failing that, a completed command that holds at least 90 % of the file's lines verbatim: the one that
+  ran when the file was last written, otherwise the first. The trial is invalid if any of these holds:
+  - the file change neither adds 90 % of the file's lines nor creates the file as above, or it was not recorded;
+  - the file was last modified outside the silence or after the file change completed (±1 s), so something after
+    the change could have rewritten it;
+  - a command began after the file change and within 1 s of that last modification;
+  - another change touched the file: it is known only when it completes, so it could have written the file at any
+    time. The driver checks every path of each change, since Codex names a multi-file change after its first path;
+  - the command's length is outside 0.9–1.5 × the file's;
+  - the file was last modified outside the command's run (±1 s);
+  - another command ran within 1 s of that last modification;
+  - a command or tool opened before the silence was still open when the silence began.
+
+  A command before the silence that had ended no longer voids the trial. The 90 % is this builder's reading of
+  "account for the file".
+
+- **The request is unchanged.** It still asks for one write with the file-writing tool and no command first. The
+  18:23 rule decides what counts, not what is asked.

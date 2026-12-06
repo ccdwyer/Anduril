@@ -3,7 +3,13 @@ import { FACTORY_STEP_DEADLINE_MS, FACTORY_WAIT_THRESHOLDS } from "@t3tools/shar
 import { assert, describe, it } from "@effect/vitest";
 
 import { fixtureHash } from "./driver.ts";
-import { checkEditFile, QUALIFICATION_FIXTURES, type QualificationFixture } from "./fixtures.ts";
+import {
+  checkEditFile,
+  fileChangeEvidence,
+  LONG_EDIT_BANDS,
+  type QualificationFixture,
+  qualificationFixtures,
+} from "./fixtures.ts";
 import {
   analyzeDisplay,
   analyzeTrial,
@@ -13,16 +19,17 @@ import {
   type TrialRecord,
 } from "./report.ts";
 
+// The test records are Codex's, so its fixtures, with its long-edit band.
 const fixture = (id: string): QualificationFixture => {
-  const found = QUALIFICATION_FIXTURES.find((each) => each.id === id);
+  const found = qualificationFixtures("codex").find((each) => each.id === id);
   if (found === undefined) throw new Error(id);
   return found;
 };
 
 describe("B1-20 fixtures (register § 3.4)", () => {
   it("has the 20 + 20 composition per harness with deadlines from the signed thresholds", () => {
-    const r4 = QUALIFICATION_FIXTURES.filter((each) => each.suite === "R4");
-    const r5 = QUALIFICATION_FIXTURES.filter((each) => each.suite === "R5");
+    const r4 = qualificationFixtures("codex").filter((each) => each.suite === "R4");
+    const r5 = qualificationFixtures("codex").filter((each) => each.suite === "R5");
     assert.strictEqual(r4.length, 20);
     assert.strictEqual(r5.length, 20);
     for (const waitClass of ["lint", "test_run", "build_link"] as const) {
@@ -55,7 +62,23 @@ describe("B1-20 fixtures (register § 3.4)", () => {
       3,
     );
     assert.strictEqual(r5.filter((each) => each.shape === "long_edit").length, 10);
-    assert.strictEqual(new Set(QUALIFICATION_FIXTURES.map((each) => each.id)).size, 40);
+    assert.strictEqual(new Set(qualificationFixtures("codex").map((each) => each.id)).size, 40);
+  });
+
+  it("spreads each harness's ten long edits across its band, sharing everything else (Fable 18:23)", () => {
+    const lines = (harness: "claudeAgent" | "codex") =>
+      qualificationFixtures(harness)
+        .filter((each) => each.shape === "long_edit")
+        .map((each) => each.editLines);
+    assert.deepStrictEqual(LONG_EDIT_BANDS, { codex: [450, 600], claudeAgent: [750, 900] });
+    assert.deepStrictEqual(lines("codex"), [450, 467, 483, 500, 517, 533, 550, 567, 583, 600]);
+    assert.deepStrictEqual(
+      lines("claudeAgent"),
+      [750, 767, 783, 800, 817, 833, 850, 867, 883, 900],
+    );
+    const shared = (harness: "claudeAgent" | "codex") =>
+      qualificationFixtures(harness).filter((each) => each.shape !== "long_edit");
+    assert.deepStrictEqual(shared("codex"), shared("claudeAgent"));
   });
 
   it("hashes each fixture deterministically, moving with its deadline", () => {
@@ -464,6 +487,10 @@ describe("B1-20 report", () => {
     sha256: "0".repeat(64),
     mtimeMs: T0 + 70_050,
   });
+  // Fable 18:23 rule (3): the file change added the file's lines.
+  const wrote = (lines: number) => [
+    { added: lines, carriedLines: lines, createdLines: lines, foreignLines: 0, truncated: false },
+  ];
 
   it("asks for a rerun when a long edit stays under 60 s of silence, and says why", () => {
     seq = 0;
@@ -475,7 +502,8 @@ describe("B1-20 report", () => {
     );
     const analysis = analyzeTrial(fixture("r5-edit-1"), {
       ...record(events),
-      editFile: goodFile(450),
+      editFile: { ...goodFile(450), mtimeMs: T0 + 45_000 },
+      fileChanges: wrote(450),
     });
     assert.deepStrictEqual(analysis.invalid, []);
     assert.strictEqual(analysis.writtenBy, "file_change");
@@ -551,6 +579,7 @@ describe("B1-20 report", () => {
     const analysis = analyzeTrial(fixture("r5-edit-1"), {
       ...record(events),
       editFile: { ...checkEditFile(text), sha256: "0".repeat(64), mtimeMs: T0 + 80_000 },
+      fileChanges: wrote(9),
     });
     assert.deepStrictEqual(analysis.invalid, [
       "9 lines, not 450",
@@ -560,8 +589,14 @@ describe("B1-20 report", () => {
     ]);
   });
 
-  // Fable 17:47 option (a): the turn's first command may write the file if it carries it.
-  const command = (at: number, waitId: string, key: string) => [
+  // Fable 17:47 option (a): a single command may write the file if it carries it.
+  const command = (
+    at: number,
+    waitId: string,
+    key: string,
+    closeAfter = 100,
+    outcome = "completed",
+  ) => [
     ev("wait_opened", at, {
       type: "wait_opened",
       waitId,
@@ -571,12 +606,7 @@ describe("B1-20 report", () => {
       deadlineMs: null,
       commandKey: key,
     }),
-    ev("wait_closed", at + 100, {
-      type: "wait_closed",
-      waitId,
-      outcome: "completed",
-      commandKey: key,
-    }),
+    ev("wait_closed", at + closeAfter, { type: "wait_closed", waitId, outcome, commandKey: key }),
   ];
   type Commands = Record<string, { length: number; carriedLines: number }>;
   const commandTrial = (commands: Commands, before = false) => {
@@ -596,25 +626,30 @@ describe("B1-20 report", () => {
   };
   const carries = { length: 30_400, carriedLines: 450 };
 
-  it("counts a first command that carries the file, but not a short, generating or later one", () => {
+  it("counts a command that carries the file, but not a short or generating one", () => {
     const carried = commandTrial({ "item:write": carries });
     assert.deepStrictEqual(carried.invalid, []);
     assert.strictEqual(carried.writtenBy, "command");
     assert.strictEqual(carried.longestSilenceMs, 70_000);
 
-    assert.deepStrictEqual(
-      commandTrial({ "item:write": { length: 200, carriedLines: 0 } }).invalid,
-      ["the write command does not carry the file (200 characters for 30000)"],
-    );
-    // Sol S2: the right length is not enough; the command must hold the file's lines.
-    assert.deepStrictEqual(
-      commandTrial({ "item:write": { length: 30_400, carriedLines: 12 } }).invalid,
-      ["the write command does not carry the file (12 of its 450 lines)"],
-    );
+    // A command that holds few of the file's lines is not a write (Sol S2): it generated the file.
+    for (const generating of [
+      { length: 200, carriedLines: 0 },
+      { length: 30_400, carriedLines: 12 },
+    ]) {
+      assert.deepStrictEqual(commandTrial({ "item:write": generating }).invalid, [
+        "no completed write of data/tasting-notes.txt",
+      ]);
+    }
     assert.deepStrictEqual(commandTrial({}).invalid, [
-      "the write command's length could not be compared with the file",
+      "no completed write of data/tasting-notes.txt",
     ]);
-    // Sol S2: a command that only printed the file, before another wrote it, does not count.
+    // The lines with a padded length are not the file either.
+    assert.deepStrictEqual(
+      commandTrial({ "item:write": { length: 90_000, carriedLines: 450 } }).invalid,
+      ["the write command does not carry the file (90000 characters for 30000)"],
+    );
+    // Sol S2: a command that only printed the file, after it was written, does not count.
     assert.deepStrictEqual(
       analyzeTrial(fixture("r5-edit-1"), {
         ...record(
@@ -630,7 +665,7 @@ describe("B1-20 report", () => {
       }).invalid,
       ["the file was not last written while the write command ran"],
     );
-    // Sol S2: a second command that opens just as the first closes, and writes the file, is caught.
+    // Sol S2 and B7 S2: a second command that ran as the file was last written could have written it.
     assert.deepStrictEqual(
       analyzeTrial(fixture("r5-edit-1"), {
         ...record(
@@ -645,49 +680,213 @@ describe("B1-20 report", () => {
         editFile: { ...goodFile(450), mtimeMs: T0 + 70_200 },
         commands: { "item:write": carries, "item:tee": { length: 40, carriedLines: 0 } },
       }).invalid,
-      ["a command ran before the file was last written"],
+      ["another command ran when the file was last written"],
     );
-    // Condition 1: a command before the write makes the first command the candidate, and it is short.
-    assert.deepStrictEqual(
-      commandTrial({ "item:ls": { length: 20, carriedLines: 0 }, "item:write": carries }, true)
-        .invalid,
-      ["the write command does not carry the file (20 characters for 30000)"],
+    // Sol B7 S3: a failed attempt that carried the file does not hide the write after it.
+    seq = 0;
+    const retried = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(
+        merge(
+          opening(T0),
+          checkIns(T0 + 10_000, T0 + 160_000),
+          command(T0 + 5_000, "item:first", "command-1", 100, "failed"),
+          command(T0 + 70_000, "item:write", "command-2"),
+          [attemptEnded(T0 + 160_000)],
+        ),
+      ),
+      editFile: goodFile(450),
+      commands: { "item:first": carries, "item:write": carries },
+    });
+    assert.deepStrictEqual(retried.invalid, []);
+    assert.strictEqual(retried.longestSilenceMs, 70_000 - 5_100);
+    // Fable 18:23 rule (1): a command that ended before the silence opened does not matter.
+    const after = commandTrial(
+      { "item:ls": { length: 20, carriedLines: 0 }, "item:write": carries },
+      true,
     );
+    assert.deepStrictEqual(after.invalid, []);
+    assert.strictEqual(after.longestSilenceMs, 70_000 - 2_100);
   });
 
-  it("does not count a file change after a command, which may have made the file (Sol S6)", () => {
+  it("counts a file change only when its added lines carry the file (Fable 18:23)", () => {
+    const trial = (
+      fileChanges: TrialRecord["fileChanges"],
+      before: ReadonlyArray<FactoryEvent> = command(T0 + 5_000, "item:ls", "command-1"),
+    ) => {
+      seq = 0;
+      return analyzeTrial(fixture("r5-edit-1"), {
+        ...record(
+          merge(
+            opening(T0),
+            checkIns(T0 + 10_000, T0 + 90_000),
+            before,
+            [edit(T0 + 80_000)],
+            [attemptEnded(T0 + 90_000)],
+          ),
+        ),
+        editFile: goodFile(450),
+        commands: { "item:ls": { length: 20, carriedLines: 0 } },
+        ...(fileChanges === undefined ? {} : { fileChanges }),
+      });
+    };
+    // Rule (1): the command before the silence ended before it; 74.9 s of silence.
+    const valid = trial(wrote(450));
+    assert.strictEqual(valid.writtenBy, "file_change");
+    assert.deepStrictEqual(valid.invalid, []);
+    assert.strictEqual(valid.longestSilenceMs, 74_900);
+    // Rule (3): a file change that only touched a file something else made.
+    const touched = {
+      added: 3,
+      carriedLines: 3,
+      createdLines: null,
+      foreignLines: 0,
+      truncated: false,
+    };
+    assert.deepStrictEqual(trial([touched]).invalid, [
+      "the file change does not carry the file (3 of its 450 lines)",
+    ]);
+    assert.deepStrictEqual(trial(undefined).invalid, [
+      "the file change's added lines could not be compared with the file",
+    ]);
+    // Sol B7 S1: the server keeps 32 KiB of a diff. A cut diff that created the file with its line
+    // count, and whose kept lines are all the file's, wrote it in full.
+    const text = Array.from(
+      { length: 900 },
+      (_, index) =>
+        `${index + 1}. An invented red of plum, cedar and violet, number ${index + 1}, quite long.`,
+    ).join("\n");
+    const body = `@@ -0,0 +1,900 @@\n${text
+      .split("\n")
+      .map((line) => `+${line}`)
+      .join("\n")}\n`;
+    const full = `--- /dev/null\n+++ b/data/tasting-notes.txt\n${body}`;
+    const cut = `${full.slice(0, 32_768 - 40)}\n… output truncated for transport`;
+    const evidence = fileChangeEvidence(cut, text);
+    assert.strictEqual(evidence.truncated, true);
+    assert.strictEqual(evidence.createdLines, 900);
+    assert.strictEqual(evidence.foreignLines, 0);
+    assert.isBelow(evidence.carriedLines, 810);
     seq = 0;
-    const events = merge(
-      opening(T0),
-      checkIns(T0 + 10_000, T0 + 90_000),
-      command(T0 + 5_000, "item:gen", "command-1"),
-      [edit(T0 + 80_000)],
-      [attemptEnded(T0 + 90_000)],
-    );
-    const analysis = analyzeTrial(fixture("r5-edit-1"), {
-      ...record(events),
-      editFile: goodFile(450),
-      commands: { "item:gen": { length: 90, carriedLines: 0 } },
-    });
-    assert.strictEqual(analysis.writtenBy, "file_change");
-    assert.deepStrictEqual(analysis.invalid, ["a command ran before the write"]);
-
-    // Sol S9: the reverse, a file change and then a command that made the final file.
-    seq = 0;
-    const reverse = analyzeTrial(fixture("r5-edit-1"), {
+    const long = analyzeTrial(fixture("r5-edit-1"), {
       ...record(
         merge(
           opening(T0),
           checkIns(T0 + 10_000, T0 + 90_000),
-          [edit(T0 + 70_000)],
-          command(T0 + 80_000, "item:gen", "command-1"),
+          [edit(T0 + 80_000)],
           [attemptEnded(T0 + 90_000)],
         ),
       ),
-      editFile: { ...goodFile(450), mtimeMs: T0 + 80_050 },
-      commands: { "item:gen": { length: 90, carriedLines: 0 } },
+      editFile: { ...checkEditFile(text), sha256: "0".repeat(64), mtimeMs: T0 + 80_000 },
+      fileChanges: [evidence],
     });
-    assert.deepStrictEqual(reverse.invalid, ["a command ran before the file was last written"]);
+    // Codex's r5-edit-1 asks for 450 lines; the only reason left is the length, not the carry.
+    assert.deepStrictEqual(long.invalid, ["900 lines, not 450"]);
+    // Sol B7 S1: a write into an existing empty file has the same hunk, but did not create it.
+    const intoEmpty = `--- a/data/tasting-notes.txt\n+++ b/data/tasting-notes.txt\n${body}`;
+    assert.strictEqual(
+      fileChangeEvidence(
+        `${intoEmpty.slice(0, 32_768 - 40)}\n… output truncated for transport`,
+        text,
+      ).createdLines,
+      null,
+    );
+    // Sol B7 S1: the file was last written after the change: a later command could have repaired
+    // the part the cut diff no longer shows.
+    seq = 0;
+    const repaired = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(
+        merge(
+          opening(T0),
+          checkIns(T0 + 10_000, T0 + 90_000),
+          [edit(T0 + 80_000)],
+          command(T0 + 85_000, "item:fix", "command-1"),
+          [attemptEnded(T0 + 90_000)],
+        ),
+      ),
+      editFile: { ...checkEditFile(text), sha256: "0".repeat(64), mtimeMs: T0 + 85_050 },
+      commands: { "item:fix": { length: 60, carriedLines: 0 } },
+      fileChanges: [evidence],
+    });
+    assert.deepStrictEqual(repaired.invalid, [
+      "the file was not last written by the file change",
+      "900 lines, not 450",
+    ]);
+    // Sol B7 S1: the same repair 500 ms after the change, inside the clock slack.
+    seq = 0;
+    const quickRepair = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(
+        merge(
+          opening(T0),
+          checkIns(T0 + 10_000, T0 + 90_000),
+          [edit(T0 + 80_000)],
+          command(T0 + 80_500, "item:fix", "command-1"),
+          [attemptEnded(T0 + 90_000)],
+        ),
+      ),
+      editFile: { ...checkEditFile(text), sha256: "0".repeat(64), mtimeMs: T0 + 80_550 },
+      commands: { "item:fix": { length: 60, carriedLines: 0 } },
+      fileChanges: [evidence],
+    });
+    assert.deepStrictEqual(quickRepair.invalid, [
+      "another command ran when the file was last written",
+      "900 lines, not 450",
+    ]);
+    // Sol B7 S1: a second change that wrote at +80.55 s but completed at +82 s.
+    seq = 0;
+    const secondEdit = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(
+        merge(
+          opening(T0),
+          checkIns(T0 + 10_000, T0 + 90_000),
+          [edit(T0 + 80_000), edit(T0 + 82_000)],
+          [attemptEnded(T0 + 90_000)],
+        ),
+      ),
+      editFile: { ...checkEditFile(text), sha256: "0".repeat(64), mtimeMs: T0 + 80_550 },
+      fileChanges: [evidence, { ...evidence, createdLines: null }],
+    });
+    assert.deepStrictEqual(secondEdit.invalid, [
+      "another file change touched the file",
+      "900 lines, not 450",
+    ]);
+    // Sol B7 S1: a multi-file change named after another file, with this one listed second, shows
+    // no second "Edited tasting-notes.txt" event; the driver still records it.
+    seq = 0;
+    const hidden = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(
+        merge(
+          opening(T0),
+          checkIns(T0 + 10_000, T0 + 90_000),
+          [edit(T0 + 80_000)],
+          [
+            ev(
+              "action",
+              T0 + 82_000,
+              { type: "action", itemKind: "file_change" },
+              { label: "Edited README.md" },
+            ),
+          ],
+          [attemptEnded(T0 + 90_000)],
+        ),
+      ),
+      editFile: { ...checkEditFile(text), sha256: "0".repeat(64), mtimeMs: T0 + 80_550 },
+      fileChanges: [evidence, { ...evidence, createdLines: null }],
+    });
+    assert.deepStrictEqual(hidden.invalid, [
+      "another file change touched the file",
+      "900 lines, not 450",
+    ]);
+    // The same cut diff, against a file it did not make, is not the write.
+    assert.strictEqual(fileChangeEvidence(cut, `${text}\nextra`).createdLines, 900);
+    assert.isAbove(
+      fileChangeEvidence(cut, "1. Something else entirely, eight words or more.").foreignLines,
+      0,
+    );
+    // Rule (2): a command still running through the silence.
+    assert.deepStrictEqual(
+      trial(wrote(450), command(T0 + 5_000, "item:ls", "command-1", 82_000)).invalid,
+      ["a command or tool was still running during the silence"],
+    );
   });
 
   it("treats a command that opens twice (pending, then running) as one command (Sol S2)", () => {

@@ -15,9 +15,11 @@ import {
 import type { DisplayRecord } from "./display.ts";
 import {
   type EditFileCheck,
+  type FileChangeEvidence,
+  LONG_EDIT_BANDS,
   LONG_EDIT_FILE,
-  QUALIFICATION_FIXTURES,
   type QualificationFixture,
+  qualificationFixtures,
 } from "./fixtures.ts";
 
 /** One exported trial. Command keys are already replaced by per-trial ordinals. */
@@ -51,6 +53,8 @@ export interface TrialRecord {
   readonly commands?: Readonly<
     Record<string, { readonly length: number; readonly carriedLines: number }>
   >;
+  /** Long edits: each completed file change to the file, in order (Fable 18:23 rule (3)). */
+  readonly fileChanges?: ReadonlyArray<FileChangeEvidence>;
   /** Steering's detection in the trial's home (Fable 16:53, 17:17, 17:24 UTC); null: no scan. */
   readonly steering?: SteeringChecks | null;
 }
@@ -94,7 +98,8 @@ const LONG_EDIT_LABEL = `Edited ${LONG_EDIT_FILE.split("/").at(-1)}`;
  */
 const WRITE_COMMAND_MIN_RATIO = 0.9;
 const WRITE_COMMAND_MAX_RATIO = 1.5;
-const WRITE_COMMAND_MIN_CARRIED = 0.9;
+/** Fable 18:23 rule (3): the write, command or file change, holds this share of the file's lines. */
+const WRITE_MIN_CARRIED = 0.9;
 /** The file's last write must fall while the command ran, within this much clock slack. */
 const WRITE_COMMAND_MTIME_SLACK_MS = 1_000;
 
@@ -389,82 +394,145 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
     const work = events.filter(
       (event) => isRunner(event) && event.kind !== "liveness" && event.receivedAt <= end,
     );
+    const isWait = (event: FactoryEvent) =>
+      event.kind === "wait_opened" && event.attemptId !== null;
+    const waitIdOf = (event: FactoryEvent) => String(payloadOf(event)["waitId"]);
     const isCommand = (event: FactoryEvent) =>
-      event.kind === "wait_opened" &&
-      event.attemptId !== null &&
-      typeof payloadOf(event)["commandKey"] === "string";
-    const writtenAt =
-      record.editFile === undefined || "missing" in record.editFile
-        ? undefined
-        : record.editFile.mtimeMs;
+      isWait(event) && typeof payloadOf(event)["commandKey"] === "string";
+    const file =
+      record.editFile !== undefined && !("missing" in record.editFile)
+        ? record.editFile
+        : undefined;
+    // Fable 18:23 rule (3): the write itself carries the file. A command before the silence that
+    // ended before it opened does not matter.
+    const carries = (lines: number) =>
+      file !== undefined && file.lines > 0 && lines >= file.lines * WRITE_MIN_CARRIED;
     let write = work.findIndex(
       (event) => payloadOf(event)["itemKind"] === "file_change" && event.label === LONG_EDIT_LABEL,
     );
     if (write !== -1) {
       writtenBy = "file_change";
-      // Condition (1) holds for either form (Sol S6): a command before the write could have made
-      // the file that a later file change only touches.
-      if (work.slice(0, write).some(isCommand)) invalid.push("a command ran before the write");
-      else if (
-        // Sol S9: nor after it, before the file's last write: that command could have made it.
-        writtenAt !== undefined &&
-        work.some(
-          (event) =>
-            isCommand(event) && event.receivedAt <= writtenAt + WRITE_COMMAND_MTIME_SLACK_MS,
-        )
+      // The first such event is the first completed file change to the file the driver recorded.
+      const change = record.fileChanges?.[0];
+      if (change === undefined || file === undefined) {
+        invalid.push("the file change's added lines could not be compared with the file");
+      } else if (
+        !carries(change.carriedLines) &&
+        // Sol B7 S1: the server keeps 32 KiB of the diff. A diff that creates the file with its
+        // exact line count, whose kept lines are all the file's, wrote the file in full.
+        !(change.createdLines === file.lines && change.foreignLines === 0)
       ) {
-        invalid.push("a command ran before the file was last written");
+        invalid.push(
+          `the file change does not carry the file (${change.carriedLines} of its ${file.lines} lines)`,
+        );
+      } else if (
+        // Sol B7 S1: the verified file is the one this change wrote. It was last modified within
+        // the silence, by the change's completion, so nothing after it (a command, another
+        // change) rewrote it, nor a part the stored diff no longer shows.
+        file.mtimeMs < (work[write - 1]?.receivedAt ?? -Infinity) - WRITE_COMMAND_MTIME_SLACK_MS ||
+        file.mtimeMs > work[write]!.receivedAt + WRITE_COMMAND_MTIME_SLACK_MS
+      ) {
+        invalid.push("the file was not last written by the file change");
+      } else if (
+        // Sol B7 S1: nor by a command that began after this change, as close to the last
+        // modification as the clock slack allows.
+        work
+          .slice(write + 1)
+          .some(
+            (event) =>
+              isCommand(event) && event.receivedAt <= file.mtimeMs + WRITE_COMMAND_MTIME_SLACK_MS,
+          )
+      ) {
+        invalid.push("another command ran when the file was last written");
+      } else if (
+        // Sol B7 S1: another change to the file is known only when it completes, so it could have
+        // written the file at any time. The driver records every change that touched the file,
+        // whatever its label.
+        (record.fileChanges?.length ?? 0) > 1 ||
+        work
+          .slice(write + 1)
+          .some(
+            (event) =>
+              payloadOf(event)["itemKind"] === "file_change" && event.label === LONG_EDIT_LABEL,
+          )
+      ) {
+        invalid.push("another file change touched the file");
       }
     } else {
-      // Fable 17:47 option (a): the turn's first command may write the file if it carries the
-      // content itself and completes.
-      write = work.findIndex(isCommand);
+      // Fable 17:47 option (a): a single command may write the file if it carries the content
+      // itself and completes. Of the completed commands that hold the file's lines, the write is
+      // the one that ran when the file was last written, else the first (Sol B7 S3).
+      const ranAtWrite = (event: FactoryEvent) => {
+        const closed = waitClose(waitIdOf(event));
+        return (
+          file !== undefined &&
+          closed !== undefined &&
+          file.mtimeMs >= event.receivedAt - WRITE_COMMAND_MTIME_SLACK_MS &&
+          file.mtimeMs <= closed.receivedAt + WRITE_COMMAND_MTIME_SLACK_MS
+        );
+      };
+      const completed = (event: FactoryEvent) => {
+        const closed = waitClose(waitIdOf(event));
+        return closed !== undefined && payloadOf(closed)["outcome"] === "completed";
+      };
+      const candidates = work
+        .map((event, index) => ({ event, index }))
+        .filter(
+          ({ event }) =>
+            isCommand(event) &&
+            carries(record.commands?.[waitIdOf(event)]?.carriedLines ?? 0) &&
+            completed(event),
+        );
+      write = (candidates.find(({ event }) => ranAtWrite(event)) ?? candidates[0])?.index ?? -1;
       const opened = work[write];
-      if (opened !== undefined) {
-        const waitId = String(payloadOf(opened)["waitId"]);
-        const command = record.commands?.[waitId];
-        const length = command?.length;
-        const file =
-          record.editFile !== undefined && !("missing" in record.editFile)
-            ? record.editFile
-            : undefined;
-        const fileChars = file?.chars;
-        const closed = waitClose(waitId);
-        if (closed === undefined || payloadOf(closed)["outcome"] !== "completed") {
-          write = -1;
-        } else if (length === undefined || fileChars === undefined || fileChars === 0) {
+      if (opened !== undefined && file !== undefined) {
+        const waitId = waitIdOf(opened);
+        const length = record.commands?.[waitId]?.length;
+        if (length === undefined || file.chars === 0) {
           invalid.push("the write command's length could not be compared with the file");
         } else if (
-          length < fileChars * WRITE_COMMAND_MIN_RATIO ||
-          length > fileChars * WRITE_COMMAND_MAX_RATIO
+          length < file.chars * WRITE_COMMAND_MIN_RATIO ||
+          length > file.chars * WRITE_COMMAND_MAX_RATIO
         ) {
           invalid.push(
-            `the write command does not carry the file (${length} characters for ${fileChars})`,
+            `the write command does not carry the file (${length} characters for ${file.chars})`,
           );
-        } else if (command!.carriedLines < file!.lines * WRITE_COMMAND_MIN_CARRIED) {
-          invalid.push(
-            `the write command does not carry the file (${command!.carriedLines} of its ${file!.lines} lines)`,
-          );
-        } else if (
+        } else if (!ranAtWrite(opened)) {
           // Sol S2: the file was last written while this command ran, not by a later one.
-          file!.mtimeMs < opened.receivedAt - WRITE_COMMAND_MTIME_SLACK_MS ||
-          file!.mtimeMs > closed!.receivedAt + WRITE_COMMAND_MTIME_SLACK_MS
-        ) {
           invalid.push("the file was not last written while the write command ran");
         } else if (
-          // Sol S2: no other command opened before the file's last write, so none could write it.
-          // By wait: a pending command opens again with the same wait when it starts running.
-          work.some(
-            (event) =>
-              isCommand(event) &&
-              String(payloadOf(event)["waitId"]) !== waitId &&
-              event.receivedAt <= file!.mtimeMs + WRITE_COMMAND_MTIME_SLACK_MS,
-          )
+          // Sol B7 S2: nor while another command ran, which could have written it instead. A
+          // command that ended before the silence cannot.
+          work.some((event) => {
+            if (!isCommand(event) || waitIdOf(event) === waitId) return false;
+            const closedAt = waitClose(waitIdOf(event))?.receivedAt ?? Infinity;
+            return (
+              event.receivedAt <= file.mtimeMs + WRITE_COMMAND_MTIME_SLACK_MS &&
+              closedAt >= file.mtimeMs - WRITE_COMMAND_MTIME_SLACK_MS
+            );
+          })
         ) {
-          invalid.push("a command ran before the file was last written");
+          invalid.push("another command ran when the file was last written");
         }
-        if (write !== -1) writtenBy = "command";
+        writtenBy = "command";
       }
+    }
+    // Fable 18:23 rule (2): nothing happens inside the silence. Its events are consecutive, so only
+    // a command or tool opened before it and still open could; the write's own wait is the write.
+    const before = work[write - 1];
+    const writeWait = writtenBy === "command" ? waitIdOf(work[write]!) : undefined;
+    if (
+      before !== undefined &&
+      work
+        .slice(0, write)
+        .some(
+          (event) =>
+            isWait(event) &&
+            waitIdOf(event) !== writeWait &&
+            (waitClose(waitIdOf(event))?.receivedAt ?? Infinity) > before.receivedAt,
+        )
+    ) {
+      invalid.push("a command or tool was still running during the silence");
     }
     if (write === -1) invalid.push(`no completed write of ${LONG_EDIT_FILE}`);
     else if (write > 0) longestSilenceMs = work[write]!.receivedAt - work[write - 1]!.receivedAt;
@@ -744,7 +812,7 @@ const CLAUDE_DEFAULT_BASH_MAX_MS = 600_000;
 
 /** Fable 15:55 condition 3: the raised Claude timeouts, and what the defaults would have done. */
 export function claudeTimeoutNote(): string {
-  const cut = QUALIFICATION_FIXTURES.filter(
+  const cut = qualificationFixtures("claudeAgent").filter(
     (fixture) =>
       fixture.holdSeconds * 1000 > CLAUDE_DEFAULT_BASH_MAX_MS && fixture.commands.length === 1,
   );
@@ -814,6 +882,8 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
       `## ${harness}`,
       "",
       ...(harness === "claudeAgent" ? [`- ${claudeTimeoutNote()}`] : []),
+      // Fable 18:23: each harness's long-edit band, with the reason.
+      `- Long-edit band: ${LONG_EDIT_BANDS[harness][0]} to ${LONG_EDIT_BANDS[harness][1]} lines, ten trials spread across it. The 60 s floor needs a different amount of text from models of different speed (Fable 18:23).`,
       ...(settings.size > 1
         ? [
             `- **Mixed harness settings (${settings.size}).** R4 and R5 must use the same settings, so no totals are given; ${reruns} long edits to rerun (under 60 s of silence).`,
