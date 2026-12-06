@@ -1016,3 +1016,64 @@ it.effect("on lift, applies the step's current state to each held Send", () => {
     assert.strictEqual(adapter.delivered.length, 1);
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
+
+it.effect("under freeze, holds a next-turn Send the adapter cannot deliver yet", () => {
+  const adapter = fakeAdapter({
+    capabilities: { sameTurn: false, nextTurn: false, waitsForTools: false },
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* setControl("freeze");
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Frozen" });
+    assert.strictEqual((yield* commandState)?.delivery_state, "received");
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("resumes continuations in the receipt order of the Sends they carry", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  // Sorts before attempt:1, so neither key nor time order can pass by accident.
+  const attempt2 = FactoryAttemptId.make("attempt:0");
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+  };
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    state.step = { _tag: "Active", currentAttemptId: attempt2 };
+    const later = CommandId.make("command:later");
+    yield* receive(makeSend({ commandId: later, target: { stepId, seenAttemptId: attempt2 } }));
+    yield* routing.route(later);
+    yield* setControl("freeze");
+    // The later Send's turn ends first.
+    yield* routing.turnEnded({ attemptId: attempt2, turnEpoch: 7 });
+    yield* TestClock.adjust(1_000);
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* setControl("open");
+    assert.strictEqual(yield* routing.resumeContinuations(), 2);
+    assert.deepStrictEqual(
+      adapter.continued.map((input) => input.attemptId),
+      [attempt1, attempt2],
+    );
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("counts only continuations the adapter accepted", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: { _tag: "Refused" },
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* setControl("freeze");
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* setControl("open");
+    assert.strictEqual(yield* routing.resumeContinuations(), 0);
+    assert.strictEqual(adapter.continued.length, 1);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});

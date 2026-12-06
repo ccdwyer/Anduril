@@ -170,11 +170,13 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
 
   // `deliveryId` null blocks a Send before any hand-off; otherwise only the hand-off it names,
   // so a stale result changes nothing once a newer claim has replaced it.
+  // `unlessFrozen`: a Send that would need a new turn stays received under freeze instead.
   const block = (
     row: CommandRow,
     from: string,
     deliveryId: string | null,
     reason: SteeringBlockedReason,
+    unlessFrozen = false,
   ) =>
     store(
       sql.withTransaction(
@@ -185,6 +187,10 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             SET delivery_state = 'blocked', blocked_reason = ${reason}
             WHERE command_id = ${row.command_id} AND delivery_state = ${from}
               AND (${deliveryId} IS NULL OR delivery_id = ${deliveryId})
+              AND NOT (${unlessFrozen ? 1 : 0} = 1 AND COALESCE(
+                (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1),
+                'open'
+              ) = 'freeze')
             RETURNING command_id
           `;
           if (changed.length === 0) return false;
@@ -313,9 +319,14 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           ? yield* coordinator.openTurnEpoch(target.attemptId)
           : null;
       if (openTurnEpoch === null && capabilities?.nextTurn !== true) {
-        return (yield* block(row, "received", null, "adapter_cannot_deliver"))
-          ? blocked("adapter_cannot_deliver")
-          : yield* notRoutable;
+        if (yield* block(row, "received", null, "adapter_cannot_deliver", true)) {
+          return blocked("adapter_cannot_deliver");
+        }
+        const now = yield* store(readCommand(commandId));
+        if (now?.delivery_state === "received" && !(yield* control.admitsNewWork)) {
+          return { _tag: "Frozen" } as const;
+        }
+        return yield* notRoutable;
       }
 
       // Each claim is a new numbered hand-off: a Send confirmed after a speculative delivery goes
@@ -532,6 +543,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         ORDER BY receipt_order
       `);
       const first = moved[0];
+      let accepted = false;
       if (first !== undefined) {
         const ack = yield* adapter
           .continueTurn({
@@ -550,6 +562,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               SteeringDeliveryError: () => Effect.succeed({ _tag: "Error" } as const),
             }),
           );
+        accepted = ack._tag === "Acknowledged" || ack._tag === "Pending";
         for (const row of moved) {
           const deliveryId = row.delivery_id ?? "";
           switch (ack._tag) {
@@ -575,7 +588,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
           AND continuation = 'starting'
       `);
-      return true;
+      return accepted;
     },
     Effect.catchCause((cause) =>
       Effect.as(Effect.logError("Steering continuation could not be started", cause), false),
@@ -655,9 +668,13 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     "SteeringRouting.resumeContinuations",
   )(function* () {
     const pending = yield* store(sql<{ readonly attempt_id: string; readonly turn_epoch: number }>`
-      SELECT attempt_id, turn_epoch FROM factory_steering_turn_ends
-      WHERE continuation IN ('pending', 'starting')
-      ORDER BY ended_at
+      SELECT t.attempt_id, t.turn_epoch FROM factory_steering_turn_ends t
+      WHERE t.continuation IN ('pending', 'starting')
+      -- In receipt order of the earliest Send each continuation carries.
+      ORDER BY (
+        SELECT MIN(c.receipt_order) FROM factory_steering_commands c
+        WHERE c.target_attempt_id = t.attempt_id AND c.continued_from_epoch = t.turn_epoch
+      )
     `);
     let started = 0;
     for (const row of pending) {
