@@ -24354,6 +24354,51 @@
   "b1df288442116b29": "Żaden krok nie może teraz otrzymać korekty.",
   "2efea45e110e46f8": "Tura zakończyła się, zanim agent ją przeczytał, więc kontynuowano w nowej turze.",
   "c75d35c56a9de824": "Krok został uruchomiony ponownie, więc trafiło to do jego nowej próby.",
+  "1bf8e55fe4a042ee": "Poza sterowaniem factory",
+  "cfd6d3ac399b34a0": [
+    [
+      "unheldCount",
+      "plural",
+      {
+        "one": [["unheldCount"], " wiadomość weszła bez potwierdzenia odbioru ani wstrzymania"],
+        "few": [["unheldCount"], " wiadomości weszły bez potwierdzenia odbioru ani wstrzymania"],
+        "many": [["unheldCount"], " wiadomości weszło bez potwierdzenia odbioru ani wstrzymania"],
+        "other": [["unheldCount"], " wiadomości weszło bez potwierdzenia odbioru ani wstrzymania"]
+      }
+    ]
+  ],
+  "eba26ff735957911": [
+    [
+      "agentCount",
+      "plural",
+      {
+        "one": [["agentCount"], " wiadomość agenta nie ma zapisanego wysłania"],
+        "few": [["agentCount"], " wiadomości agenta nie mają zapisanego wysłania"],
+        "many": [["agentCount"], " wiadomości agenta nie ma zapisanego wysłania"],
+        "other": [["agentCount"], " wiadomości agenta nie ma zapisanego wysłania"]
+      }
+    ]
+  ],
+  "c30f50cc1cbbc8ea": [
+    [
+      "gapCount",
+      "plural",
+      {
+        "one": ["Sprawdzenie nie widziało ", ["gapCount"], " okresu"],
+        "few": ["Sprawdzenie nie widziało ", ["gapCount"], " okresów"],
+        "many": ["Sprawdzenie nie widziało ", ["gapCount"], " okresów"],
+        "other": ["Sprawdzenie nie widziało ", ["gapCount"], " okresu"]
+      }
+    ]
+  ],
+  "62fb5d750b994fb0": "Czasy są przybliżone, z dokładnością do kilku sekund. To ograniczenie sprawdzenia, nie błąd uruchomienia.",
+  "d85be5d3285d8058": [["time"], ", w tym wątku"],
+  "6d36d456cf91f58c": [["time"], ", w innym wątku tego żądania:"],
+  "cf4726825a3edca0": "Otwórz ten wątek",
+  "98c4e12e2cf4ae58": ["Do około ", ["end"], ", w całej factory"],
+  "4707bfc745270b57": ["Do około ", ["end"], ", w usuniętym wątku tego żądania"],
+  "5c22b8f58e3dda3f": ["Około ", ["start"], " do ", ["end"], ", w całej factory"],
+  "8a24ef28eac92b50": ["Około ", ["start"], " do ", ["end"], ", w usuniętym wątku tego żądania"],
   "79183ccad52902e4": "Wejście terminala",
   "44d5235a44eca3e1": "Historia przewijania terminala",
   "b10c32722fb81062": ["Slajd ", ["number"]],

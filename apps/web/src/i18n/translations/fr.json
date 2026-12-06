@@ -22825,6 +22825,51 @@
   "b1df288442116b29": "Aucune étape ne peut recevoir de correction pour le moment.",
   "2efea45e110e46f8": "Le tour s’est terminé avant que l’agent la lise ; elle a donc été reprise dans un nouveau tour.",
   "c75d35c56a9de824": "L’étape a redémarré ; ceci a donc été envoyé à sa nouvelle tentative.",
+  "1bf8e55fe4a042ee": "Hors réorientation de la factory",
+  "cfd6d3ac399b34a0": [
+    [
+      "unheldCount",
+      "plural",
+      {
+        "one": [["unheldCount"], " message est entré sans accusé de réception ni suspension"],
+        "other": [["unheldCount"], " messages sont entrés sans accusé de réception ni suspension"]
+      }
+    ]
+  ],
+  "eba26ff735957911": [
+    [
+      "agentCount",
+      "plural",
+      {
+        "one": [["agentCount"], " message d’agent n’a aucun envoi enregistré"],
+        "other": [["agentCount"], " messages d’agent n’ont aucun envoi enregistré"]
+      }
+    ]
+  ],
+  "c30f50cc1cbbc8ea": [
+    [
+      "gapCount",
+      "plural",
+      {
+        "one": ["La vérification n’a pas pu voir ", ["gapCount"], " période"],
+        "other": ["La vérification n’a pas pu voir ", ["gapCount"], " périodes"]
+      }
+    ]
+  ],
+  "62fb5d750b994fb0": "Les heures sont approximatives, à quelques secondes près. C’est une limite de la vérification, pas une erreur de l’exécution.",
+  "d85be5d3285d8058": [["time"], ", dans ce fil"],
+  "6d36d456cf91f58c": [["time"], ", dans un autre fil de cette demande :"],
+  "cf4726825a3edca0": "Ouvrir ce fil",
+  "98c4e12e2cf4ae58": ["Jusqu’à environ ", ["end"], ", dans toute la factory"],
+  "4707bfc745270b57": ["Jusqu’à environ ", ["end"], ", dans un fil supprimé de cette demande"],
+  "5c22b8f58e3dda3f": ["Environ de ", ["start"], " à ", ["end"], ", dans toute la factory"],
+  "8a24ef28eac92b50": [
+    "Environ de ",
+    ["start"],
+    " à ",
+    ["end"],
+    ", dans un fil supprimé de cette demande"
+  ],
   "79183ccad52902e4": "Saisie du terminal",
   "44d5235a44eca3e1": "Historique du terminal",
   "b10c32722fb81062": ["Diapositive ", ["number"]],

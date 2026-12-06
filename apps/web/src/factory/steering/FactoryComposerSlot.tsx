@@ -16,6 +16,8 @@ export interface FactoryComposerConnection {
   readonly author: SteeringAuthorId | null;
   readonly transport: FactorySteeringTransport;
   readonly formatServerTime: (serverMs: number) => string;
+  /** The server's time as recorded, with the date and seconds, for entries that outlast the run. */
+  readonly formatServerDateTime: (serverMs: number) => string;
 }
 
 /**

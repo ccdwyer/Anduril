@@ -2,7 +2,9 @@ import type {
   FactoryControlMode,
   FactoryIntentRevision,
   SteeringComposerTarget,
+  SteeringDetectionGap,
   SteeringSend,
+  SteeringUnheldMessage,
   ThreadId,
 } from "@t3tools/contracts";
 
@@ -51,6 +53,12 @@ export interface FactoryComposerSnapshot {
   /** The root's agent is not running, so it cannot be named; the composer says so. */
   readonly rootNotRunning: boolean;
   readonly records: ReadonlyArray<FactoryComposerRecord>;
+  /** Q10 (Fable): a person's stock Sends that went in while the request ran. Oldest first. */
+  readonly unheldSends: ReadonlyArray<SteeringUnheldMessage>;
+  /** Q10 agent rule: agent messages with no send on record; empty when the gate held. */
+  readonly unrecordedAgentMessages: ReadonlyArray<SteeringUnheldMessage>;
+  /** Periods the check could not see (Fable, 17:17 UTC); permanent, never a fault in the run. */
+  readonly detectionGaps: ReadonlyArray<SteeringDetectionGap>;
 }
 
 export interface FactorySendOptions {

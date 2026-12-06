@@ -22784,6 +22784,51 @@
   "b1df288442116b29": "Gerade kann kein Schritt eine Korrektur erhalten.",
   "2efea45e110e46f8": "Die Runde endete, bevor der Agent sie gelesen hat, daher ging es in einer neuen Runde weiter.",
   "c75d35c56a9de824": "Der Schritt wurde neu gestartet, daher ging dies an seinen neuen Versuch.",
+  "1bf8e55fe4a042ee": "Außerhalb der Factory-Umlenkung",
+  "cfd6d3ac399b34a0": [
+    [
+      "unheldCount",
+      "plural",
+      {
+        "one": [["unheldCount"], " Nachricht kam ohne Empfangsbestätigung oder Anhalten an"],
+        "other": [["unheldCount"], " Nachrichten kamen ohne Empfangsbestätigung oder Anhalten an"]
+      }
+    ]
+  ],
+  "eba26ff735957911": [
+    [
+      "agentCount",
+      "plural",
+      {
+        "one": [["agentCount"], " Agent-Nachricht hat keinen erfassten Versand"],
+        "other": [["agentCount"], " Agent-Nachrichten haben keinen erfassten Versand"]
+      }
+    ]
+  ],
+  "c30f50cc1cbbc8ea": [
+    [
+      "gapCount",
+      "plural",
+      {
+        "one": ["Die Prüfung konnte ", ["gapCount"], " Zeitraum nicht sehen"],
+        "other": ["Die Prüfung konnte ", ["gapCount"], " Zeiträume nicht sehen"]
+      }
+    ]
+  ],
+  "62fb5d750b994fb0": "Die Zeiten sind ungefähr, auf wenige Sekunden genau. Das ist eine Grenze der Prüfung, kein Fehler im Lauf.",
+  "d85be5d3285d8058": [["time"], ", in diesem Thread"],
+  "6d36d456cf91f58c": [["time"], ", in einem anderen Thread dieser Anfrage:"],
+  "cf4726825a3edca0": "Diesen Thread öffnen",
+  "98c4e12e2cf4ae58": ["Bis etwa ", ["end"], ", in der gesamten Factory"],
+  "4707bfc745270b57": ["Bis etwa ", ["end"], ", in einem gelöschten Thread dieser Anfrage"],
+  "5c22b8f58e3dda3f": ["Etwa ", ["start"], " bis ", ["end"], ", in der gesamten Factory"],
+  "8a24ef28eac92b50": [
+    "Etwa ",
+    ["start"],
+    " bis ",
+    ["end"],
+    ", in einem gelöschten Thread dieser Anfrage"
+  ],
   "79183ccad52902e4": "Terminal-Eingabe",
   "44d5235a44eca3e1": "Terminal-Verlauf",
   "b10c32722fb81062": ["Folie ", ["number"]],

@@ -7,7 +7,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { forkParked } from "../../serverActivation.ts";
 import { FactoryAdmission, FactoryAdmissionError } from "../FactoryAdmission.ts";
 import { FactoryTurnHookError, FactoryTurnHooks } from "../FactoryTurnHooks.ts";
+import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
+import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
 import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
 import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
@@ -73,6 +75,8 @@ export const layerAdmission = Layer.effect(
 ).pipe(Layer.provide(layerRouting));
 
 const TOOL_WAIT_SWEEP = "10 seconds";
+/** Fable Q10 (15:52 UTC) needs no synchronous detection; the composer also scans on read. */
+const UNHELD_SCAN = "5 seconds";
 
 /** Off unless T3CODE_FACTORY=1, like the ingestor. */
 export const layerWorkers = Layer.effectDiscard(
@@ -80,6 +84,7 @@ export const layerWorkers = Layer.effectDiscard(
     const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
     if (!enabled) return;
     const routing = yield* SteeringRouting.SteeringRouting;
+    const unheld = yield* FactoryUnheldSends.FactoryUnheldSends;
     yield* SteeringSignals.startAcknowledger;
     const logFailure = (task: string) =>
       Effect.catchCause((cause: unknown) =>
@@ -92,8 +97,15 @@ export const layerWorkers = Layer.effectDiscard(
         .expireToolWaits()
         .pipe(logFailure("expireToolWaits"), Effect.repeat(Schedule.spaced(TOOL_WAIT_SWEEP))),
     );
+    yield* forkParked(
+      unheld.scan.pipe(logFailure("scanUnheldSends"), Effect.repeat(Schedule.spaced(UNHELD_SCAN))),
+    );
   }),
-).pipe(Layer.provide(Layer.merge(layerRouting, SteeringSignals.layerReceipts)));
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(layerRouting, SteeringSignals.layerReceipts, FactoryUnheldSends.layer),
+  ),
+);
 
 /** B1-12: the composer's calls, on the same routing as delivery. */
 export const layerRpc = SteeringRpc.layer.pipe(
@@ -102,6 +114,8 @@ export const layerRpc = SteeringRpc.layer.pipe(
       SteeringReceipts.layer,
       SteeringStops.layer,
       SteeringResolution.layerWith(SteeringResolution.DEFAULT_ESCALATION_DEADLINES),
+      FactoryUnheldSends.layer,
+      FactoryAgentSendGate.layer,
     ).pipe(
       Layer.provideMerge(SteeringClassification.layer),
       Layer.provideMerge(SteeringClassifierModel.layerUnconfigured),

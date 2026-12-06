@@ -4,6 +4,7 @@ import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { FactoryActivityPanel } from "../factory/activity/FactoryActivityPanel";
 import { FactoryComposerSlot, usesFactoryComposer } from "../factory/steering/FactoryComposerSlot";
+import { FactoryUnheldNotice } from "../factory/steering/FactoryUnheldNotice";
 import { useFactoryComposerConnection } from "../factory/steering/useFactoryComposerConnection";
 import {
   draftRuntimeModeLimitsInstance,
@@ -4118,6 +4119,18 @@ export default function ChatView(props: ChatViewProps) {
                                     />
                                   ) : null
                                 }
+                              />
+                            ) : null}
+                            {/* Q10: shown with either composer, so it outlasts the run. */}
+                            {composerMounted &&
+                            activeThread &&
+                            factoryComposer !== null &&
+                            factoryComposer !== "checking" ? (
+                              <FactoryUnheldNotice
+                                snapshot={factoryComposer.snapshot}
+                                environmentId={activeThread.environmentId}
+                                viewedThreadId={activeThread.id}
+                                formatServerDateTime={factoryComposer.formatServerDateTime}
                               />
                             ) : null}
                             {!composerMounted ? null : activeThread &&

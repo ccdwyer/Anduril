@@ -22564,6 +22564,51 @@
   "b1df288442116b29": "Inget steg kan ta emot en korrigering just nu.",
   "2efea45e110e46f8": "Omgången tog slut innan agenten läste den, så den fortsatte i en ny omgång.",
   "c75d35c56a9de824": "Steget startades om, så detta gick till dess nya försök.",
+  "1bf8e55fe4a042ee": "Utanför factory-omstyrningen",
+  "cfd6d3ac399b34a0": [
+    [
+      "unheldCount",
+      "plural",
+      {
+        "one": [["unheldCount"], " meddelande gick in utan mottagningskvitto eller uppehåll"],
+        "other": [["unheldCount"], " meddelanden gick in utan mottagningskvitto eller uppehåll"]
+      }
+    ]
+  ],
+  "eba26ff735957911": [
+    [
+      "agentCount",
+      "plural",
+      {
+        "one": [["agentCount"], " agentmeddelande har inget registrerat utskick"],
+        "other": [["agentCount"], " agentmeddelanden har inget registrerat utskick"]
+      }
+    ]
+  ],
+  "c30f50cc1cbbc8ea": [
+    [
+      "gapCount",
+      "plural",
+      {
+        "one": ["Kontrollen kunde inte se ", ["gapCount"], " period"],
+        "other": ["Kontrollen kunde inte se ", ["gapCount"], " perioder"]
+      }
+    ]
+  ],
+  "62fb5d750b994fb0": "Tiderna är ungefärliga, på några sekunder när. Det är en begränsning i kontrollen, inte ett fel i körningen.",
+  "d85be5d3285d8058": [["time"], ", i den här tråden"],
+  "6d36d456cf91f58c": [["time"], ", i en annan tråd i den här förfrågan:"],
+  "cf4726825a3edca0": "Öppna den tråden",
+  "98c4e12e2cf4ae58": ["Fram till ungefär ", ["end"], ", i hela factoryn"],
+  "4707bfc745270b57": ["Fram till ungefär ", ["end"], ", i en borttagen tråd i den här förfrågan"],
+  "5c22b8f58e3dda3f": ["Ungefär ", ["start"], " till ", ["end"], ", i hela factoryn"],
+  "8a24ef28eac92b50": [
+    "Ungefär ",
+    ["start"],
+    " till ",
+    ["end"],
+    ", i en borttagen tråd i den här förfrågan"
+  ],
   "79183ccad52902e4": "Terminalinmatning",
   "44d5235a44eca3e1": "Terminalens rullningshistorik",
   "b10c32722fb81062": ["Bild ", ["number"]],

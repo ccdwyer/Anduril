@@ -1,12 +1,18 @@
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 /** Upstream run states that mean the request is running, or about to: a queued run starts next. */
-const ACTIVE_RUN_STATES = ["queued", "preparing", "starting", "running", "waiting"];
+export const ACTIVE_RUN_STATES = ["queued", "preparing", "starting", "running", "waiting"];
+
+const decodeThreadIds = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 
 export interface ThreadRequest {
   readonly requestId: string;
   readonly running: boolean;
+  readonly threadIds: ReadonlyArray<string>;
 }
 
 /**
@@ -17,7 +23,11 @@ export interface ThreadRequest {
 export const makeRequestOf = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return Effect.fn("FactoryRequestMembership.requestOf")(function* (threadId: string) {
-    const [row] = yield* sql<{ readonly request_id: string; readonly running: number }>`
+    const [row] = yield* sql<{
+      readonly request_id: string;
+      readonly running: number;
+      readonly thread_ids: string;
+    }>`
       WITH RECURSIVE up (thread_id, payload_json) AS (
         SELECT thread_id, payload_json
         FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
@@ -57,16 +67,22 @@ export const makeRequestOf = Effect.gen(function* () {
           SELECT 1 FROM orchestration_v2_projection_runs r
           WHERE r.thread_id IN (SELECT thread_id FROM request_threads)
             AND r.status IN ${sql.in(ACTIVE_RUN_STATES)}
-        ) AS running
+        ) AS running,
+        (SELECT json_group_array(thread_id) FROM request_threads) AS thread_ids
       FROM root
       -- A root the drain kept stock is no factory request.
       WHERE NOT EXISTS (
         SELECT 1 FROM factory_stock_threads s WHERE s.thread_id = root.thread_id
       )
     `;
-    return row === undefined
-      ? null
-      : ({ requestId: row.request_id, running: row.running === 1 } satisfies ThreadRequest);
+    if (row === undefined) return null;
+    // SQLite's own json_group_array: a failure here is a bug, not a state to handle.
+    const threadIds = yield* Effect.orDie(decodeThreadIds(row.thread_ids));
+    return {
+      requestId: row.request_id,
+      running: row.running === 1,
+      threadIds,
+    } satisfies ThreadRequest;
   });
 });
 
