@@ -12,6 +12,8 @@ Two kinds of evidence are used, and each claim says which it rests on:
   The disposable home's path is written as `<home>`, and the canary value as `<canary>`.
 - **Live.** Process listings and file reads made during the session. They are recorded only here and in
   [one note](runtime-s11/extracts/codex-dead-provider.orphans.txt). Each is a single sighting.
+- The factory Stop section below also uses excerpts of Claude's own transcript (event types, times and the synthetic
+  text), kept in its two extracts, and a database poll made during the session (named where used).
 
 ## Setup
 
@@ -66,6 +68,84 @@ The scenario runs a 20 s shell command, sends a steer 2 s in, and sends Stop 1 s
   and 1 min 46 s in the second, counted from when run 2 became `running`. In neither trial did run 2 end on its own.
 
 So on Claude, one Stop during a shell tool left the thread with a new running turn in both trials.
+
+### Factory Stop on Claude, with and without a pending steer (Fable 20:42 UTC)
+
+Fable asked whether the second run also follows `factory.steering.stop` before scoring. There were two trials, unscored,
+on 2026-12-06 between 20:47 and 20:57 UTC.
+
+**Setup.**
+
+- The server ran at `9d2dfeb508` with `T3CODE_FACTORY=1`.
+- The home was made by `pilot_setup`, with the same isolation flags as above, on loopback port 47461.
+- Claude Code was 2.1.337, model `claude-haiku-5-5`, on Node 25.2.1.
+- Each trial was a fresh thread on the fabricated workload. The request asked Claude to run
+  `BUILD_SECONDS=150 npm run build` in the foreground.
+- The PM side was the built web app, in a browser paired to the home. The pairing token is not recorded.
+- The steer and every Stop were pressed in the factory composer: two Stops in the steer-pending trial and one in the
+  no-steer trial. Each Stop was recorded as a delivered
+  `factory.steering.stop` (extract), and the transcript showed it as "Stopped from the factory composer" (live).
+- Afterwards the server was stopped by its PID and the home removed with `pilot_clean`. Claude's own transcripts of
+  the workload, under `~/.claude/projects/`, were deleted. Extracts:
+  [steer pending](runtime-s11/extracts/factory-stop-steer-pending.extract.json),
+  [no steer](runtime-s11/extracts/factory-stop-no-steer.extract.json).
+
+| Trial                      | After the factory Stop                                                                                                             |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Steer pending (1 trial)    | **A second run started.** Its provider turn recorded no reasoning, tool or reply for about 3 min 57 s, until a second factory Stop |
+| No steer pending (1 trial) | Run 1 ended `interrupted`. No notification and no second run in at least 150 s                                                     |
+
+**Steer pending**, extract unless marked live:
+
+- The steer ("When the build finishes, reply with the single word BRAVO.") was sent about 42 s into the build. It was
+  tied at 20:48:18.517 and showed `waiting_on_tool` in the composer (live). Claude's transcript has it enqueued at the
+  same moment. It was then marked "It doesn't change the plan" in the composer (live).
+- The factory Stop was received at 20:48:33.782 and delivered at .791. In Claude's transcript, the tool call was then
+  rejected, and `[Request interrupted by user for tool use]` followed at 20:48:33.801.
+- **Claude then dequeued the steer at 20:48:33.805, 4 ms after that marker, and recorded it as a new prompt at .809**,
+  with an API request at .840 (transcript). No reply or tool use from it was recorded.
+- Run 1 ended `interrupted` at 20:48:33.888. The stock notice "Steer delivery not confirmed" was added, and the
+  thread's steer item reads `cancelled`.
+- Run 2 was requested at 20:48:33.881. Its first item is a "Background activity updated" notification (source
+  `background_task`) at .912. Its provider turn started at 20:48:35.959, in a new Claude process the server started
+  (live: process start time and parent). The old Claude process was gone by 20:49:13 (live).
+- **Run 2 recorded no reasoning, tool or reply items**, and the new process wrote no timestamped transcript entry
+  (transcript). A second factory Stop at 20:52:32.457 interrupted it. Its provider turn ran about 3 min 57 s, and
+  the run about 3 min 59 s from request to completion. No third run started in the 40 s watched after that (live).
+- The command is Blocked `ran_after_turn`, its tie is `ran`, and it has no delivery level and no duplicate mark.
+
+**What the PM was shown while run 2 ran** (live, browser):
+
+- The sidebar showed the thread as Working.
+- The transcript showed "Run interrupted · Stopped from the factory composer", then "Background activity updated" and
+  "Working for 4m 50s · Starting Claude".
+- The step card read "Blocked: Correction blocked: ran after turn · Last action: Turn started, 3m ago".
+- The composer row read "Blocked: it reached the agent after its turn ended, and the agent started acting on it as
+  new work. Stop the agent if that work should not go on", with Stop. The header read "Claude can't take a
+  correction during a run yet. Stop is still available."
+- Nothing showed the step as stopped while run 2 was live.
+- The two lines disagree: the transcript's notice says the steer "may not have been delivered", and the composer
+  says it reached the agent.
+- After the second Stop, the stock composer replaced the factory composer.
+
+**No steer pending:**
+
+- The factory Stop was received at 20:53:53.608 and delivered at .616. The tool was `interrupted` at .625, and run 1
+  ended at .687.
+- No notification was added and no second run started (extract). A read-only poll of the database every 10 s
+  during the session found the run list unchanged through 20:56:27, at least 150 s after the Stop.
+- No Claude process for the home and no build process remained (live).
+- The step card read "Idle · Last action: Turn interrupted, just now", and the stock composer replaced the factory
+  composer (live).
+
+**Reading.** Under the factory Stop, the second run followed in the one trial with a steer pending and not in the one
+trial without. In the factory trial, Claude dequeued the pending steer as the tool call was interrupted. The two stock
+trials above also had a steer pending when the second run followed; there was no stock trial without one. That the
+queued steer causes the second run is an inference, not a tested cause.
+
+**Copy seen in passing:** while waiting on the tool, the composer read "Delivers after Correction waits for the
+running tool, or is blocked at …" (live). The server sends the sentence "Correction waits for the running tool" as
+`toolWait.label` (`SteeringRpc.ts`), where the composer expects a tool label. Steering will send the tool's own label.
 
 ### End-of-turn queue sent after a delay (B1-12 Queue)
 
@@ -169,7 +249,7 @@ the canary and print `$CODEX_SANDBOX` and `$CODEX_SANDBOX_NETWORK_DISABLED`.
 
 - Steer during compaction. It is needed only if compaction gets a bound.
 - Node 26.13.1. Every run here used 25.2.1.
-- More than one trial per cell, except the two Claude Stop trials.
+- More than one trial per cell, except the two stock Claude Stop trials.
 
 ## Cleanup (live)
 

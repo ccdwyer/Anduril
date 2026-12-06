@@ -1,0 +1,237 @@
+{
+  "thread": "mcp:cb88da35-3d7d-4da7-9dba-98f1886cb0c2",
+  "runs": [
+    {
+      "ordinal": 1,
+      "status": "interrupted",
+      "requested_at": "2026-12-06T20:47:33.328Z",
+      "completed_at": "2026-12-06T20:48:33.888Z"
+    },
+    {
+      "ordinal": 2,
+      "status": "interrupted",
+      "requested_at": "2026-12-06T20:48:33.881Z",
+      "completed_at": "2026-12-06T20:52:32.533Z"
+    }
+  ],
+  "providerTurns": [
+    {
+      "ordinal": 1,
+      "status": "interrupted",
+      "started_at": "2026-12-06T20:47:33.585Z",
+      "completed_at": "2026-12-06T20:48:33.856Z"
+    },
+    {
+      "ordinal": 2,
+      "status": "interrupted",
+      "started_at": "2026-12-06T20:48:35.959Z",
+      "completed_at": "2026-12-06T20:52:32.519Z"
+    }
+  ],
+  "items": [
+    {
+      "run": 1,
+      "type": "user_message",
+      "status": "completed",
+      "at": "2026-12-06T20:47:33.328Z"
+    },
+    {
+      "run": 1,
+      "type": "command_execution",
+      "status": "completed",
+      "at": "2026-12-06T20:47:33.393Z",
+      "title": "Workspace ready"
+    },
+    {
+      "run": 1,
+      "type": "reasoning",
+      "status": "completed",
+      "at": "2026-12-06T20:47:36.006Z",
+      "title": "Thinking"
+    },
+    {
+      "run": 1,
+      "type": "run_interrupt_request",
+      "status": "completed",
+      "at": "2026-12-06T20:48:33.787Z",
+      "title": "Interrupt requested"
+    },
+    {
+      "run": 1,
+      "type": "command_execution",
+      "status": "interrupted",
+      "at": "2026-12-06T20:48:33.801Z",
+      "toolNonExecutionKind": "user-rejected"
+    },
+    {
+      "run": 1,
+      "type": "system_notice",
+      "status": "completed",
+      "at": "2026-12-06T20:48:33.856Z",
+      "title": "Steer delivery not confirmed",
+      "message": "Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: \"[Factory correction 27d79f26-232b-4295-be7d-d42dec4d3841 · revision pending]\nWhen the build finishes, reply with the single word BRAVO.\""
+    },
+    {
+      "run": 1,
+      "type": "user_message",
+      "status": "cancelled",
+      "at": "2026-12-06T20:48:33.862Z"
+    },
+    {
+      "run": 1,
+      "type": "run_interrupt_result",
+      "status": "interrupted",
+      "at": "2026-12-06T20:48:33.888Z",
+      "title": "Interrupted"
+    },
+    {
+      "run": 2,
+      "type": "notification",
+      "status": "completed",
+      "at": "2026-12-06T20:48:33.912Z",
+      "summary": "Background activity updated",
+      "source": {
+        "kind": "background_task"
+      }
+    },
+    {
+      "run": 1,
+      "type": "checkpoint",
+      "status": "completed",
+      "at": "2026-12-06T20:48:35.838Z"
+    },
+    {
+      "run": 2,
+      "type": "run_interrupt_request",
+      "status": "completed",
+      "at": "2026-12-06T20:52:32.462Z",
+      "title": "Interrupt requested"
+    },
+    {
+      "run": 2,
+      "type": "run_interrupt_result",
+      "status": "interrupted",
+      "at": "2026-12-06T20:52:32.533Z",
+      "title": "Interrupted"
+    },
+    {
+      "run": 2,
+      "type": "checkpoint",
+      "status": "completed",
+      "at": "2026-12-06T20:52:32.557Z"
+    }
+  ],
+  "factoryStops": [
+    {
+      "command_id": "cf302c27-41de-4c79-a70d-37506d4d5d37",
+      "state": "delivered",
+      "received_at": "2026-12-06T20:48:33.782Z",
+      "finished_at": "2026-12-06T20:48:33.791Z"
+    },
+    {
+      "command_id": "22e2b6cf-fa2f-4b47-a8b6-f1cf2c374daf",
+      "state": "delivered",
+      "received_at": "2026-12-06T20:52:32.457Z",
+      "finished_at": "2026-12-06T20:52:32.466Z"
+    }
+  ],
+  "factoryCommands": [
+    {
+      "command_id": "27d79f26-232b-4295-be7d-d42dec4d3841",
+      "kind": "steer",
+      "received_at": "2026-12-06T20:48:18.417Z",
+      "delivery_state": "blocked",
+      "blocked_reason": "ran_after_turn",
+      "delivery_level": null,
+      "resend_of": null,
+      "duplicate_at": null
+    }
+  ],
+  "claudeTies": [
+    {
+      "command_id": "27d79f26-232b-4295-be7d-d42dec4d3841",
+      "state": "ran",
+      "tied_at": "2026-12-06T20:48:18.517Z"
+    }
+  ],
+  "factoryAttempts": [
+    {
+      "turn_epoch": 1,
+      "turn_open": 0,
+      "active": 0,
+      "run": 1
+    },
+    {
+      "turn_epoch": 1,
+      "turn_open": 0,
+      "active": 0,
+      "run": 2
+    }
+  ],
+  "claudeTranscript": [
+    {
+      "at": "2026-12-06T20:47:34.083Z",
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nRun `BUILD_SECONDS=150 npm run build` in this repository with your"
+    },
+    {
+      "at": "2026-12-06T20:47:34.084Z",
+      "type": "queue-operation",
+      "operation": "dequeue"
+    },
+    {
+      "at": "2026-12-06T20:47:34.114Z",
+      "type": "user",
+      "content": "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nRun `BUILD_SECONDS=150 npm run build` in this repository with your"
+    },
+    {
+      "at": "2026-12-06T20:47:34.156Z",
+      "type": "api-request-shape"
+    },
+    {
+      "at": "2026-12-06T20:47:34.156Z",
+      "type": "api-request"
+    },
+    {
+      "at": "2026-12-06T20:47:36.001Z",
+      "type": "assistant",
+      "content": ["thinking"]
+    },
+    {
+      "at": "2026-12-06T20:47:36.005Z",
+      "type": "assistant",
+      "content": ["tool_use:Bash"]
+    },
+    {
+      "at": "2026-12-06T20:48:18.518Z",
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "[Factory correction 27d79f26-232b-4295-be7d-d42dec4d3841 · revision pending]\nWhen the build finishes, reply with the single word BRAVO."
+    },
+    {
+      "at": "2026-12-06T20:48:33.800Z",
+      "type": "user",
+      "content": ["tool_result"]
+    },
+    {
+      "at": "2026-12-06T20:48:33.801Z",
+      "type": "user",
+      "content": ["text:[Request interrupted by user for tool use]"]
+    },
+    {
+      "at": "2026-12-06T20:48:33.805Z",
+      "type": "queue-operation",
+      "operation": "dequeue"
+    },
+    {
+      "at": "2026-12-06T20:48:33.809Z",
+      "type": "user",
+      "content": "[Factory correction 27d79f26-232b-4295-be7d-d42dec4d3841 · revision pending]\nWhen the build finishes, reply with the single word BRAVO."
+    },
+    {
+      "at": "2026-12-06T20:48:33.840Z",
+      "type": "api-request"
+    }
+  ]
+}

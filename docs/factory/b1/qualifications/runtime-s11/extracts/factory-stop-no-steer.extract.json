@@ -1,0 +1,120 @@
+{
+  "thread": "mcp:fa651c5c-65e6-495d-a232-5f0ac74c80ad",
+  "runs": [
+    {
+      "ordinal": 1,
+      "status": "interrupted",
+      "requested_at": "2026-12-06T20:53:27.227Z",
+      "completed_at": "2026-12-06T20:53:53.687Z"
+    }
+  ],
+  "providerTurns": [
+    {
+      "ordinal": 1,
+      "status": "interrupted",
+      "started_at": "2026-12-06T20:53:27.345Z",
+      "completed_at": "2026-12-06T20:53:53.672Z"
+    }
+  ],
+  "items": [
+    {
+      "run": 1,
+      "type": "user_message",
+      "status": "completed",
+      "at": "2026-12-06T20:53:27.227Z"
+    },
+    {
+      "run": 1,
+      "type": "command_execution",
+      "status": "completed",
+      "at": "2026-12-06T20:53:27.248Z",
+      "title": "Workspace ready"
+    },
+    {
+      "run": 1,
+      "type": "run_interrupt_request",
+      "status": "completed",
+      "at": "2026-12-06T20:53:53.614Z",
+      "title": "Interrupt requested"
+    },
+    {
+      "run": 1,
+      "type": "command_execution",
+      "status": "interrupted",
+      "at": "2026-12-06T20:53:53.625Z",
+      "toolNonExecutionKind": "user-rejected"
+    },
+    {
+      "run": 1,
+      "type": "run_interrupt_result",
+      "status": "interrupted",
+      "at": "2026-12-06T20:53:53.687Z",
+      "title": "Interrupted"
+    },
+    {
+      "run": 1,
+      "type": "checkpoint",
+      "status": "completed",
+      "at": "2026-12-06T20:53:53.709Z"
+    }
+  ],
+  "factoryStops": [
+    {
+      "command_id": "7247577c-561b-4f08-bb8e-35918ac6bcee",
+      "state": "delivered",
+      "received_at": "2026-12-06T20:53:53.608Z",
+      "finished_at": "2026-12-06T20:53:53.616Z"
+    }
+  ],
+  "factoryCommands": [],
+  "claudeTies": [],
+  "factoryAttempts": [
+    {
+      "turn_epoch": 1,
+      "turn_open": 0,
+      "active": 0,
+      "run": 1
+    }
+  ],
+  "claudeTranscript": [
+    {
+      "at": "2026-12-06T20:53:27.751Z",
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nRun `BUILD_SECONDS=150 npm run build` in this repository with your"
+    },
+    {
+      "at": "2026-12-06T20:53:27.752Z",
+      "type": "queue-operation",
+      "operation": "dequeue"
+    },
+    {
+      "at": "2026-12-06T20:53:27.787Z",
+      "type": "user",
+      "content": "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nRun `BUILD_SECONDS=150 npm run build` in this repository with your"
+    },
+    {
+      "at": "2026-12-06T20:53:27.831Z",
+      "type": "api-request-shape"
+    },
+    {
+      "at": "2026-12-06T20:53:27.831Z",
+      "type": "api-request"
+    },
+    {
+      "at": "2026-12-06T20:53:29.173Z",
+      "type": "assistant",
+      "content": ["tool_use:Bash"]
+    },
+    {
+      "at": "2026-12-06T20:53:53.624Z",
+      "type": "user",
+      "content": ["tool_result"]
+    },
+    {
+      "at": "2026-12-06T20:53:53.625Z",
+      "type": "user",
+      "content": ["text:[Request interrupted by user for tool use]"]
+    }
+  ]
+}
