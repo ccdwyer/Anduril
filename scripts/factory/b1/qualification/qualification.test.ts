@@ -203,6 +203,36 @@ describe("B1-20 report", () => {
     assert.strictEqual(analysis.probes.afterDeadline, 2);
   });
 
+  it("renders unknown probes and CPU-unknown probes by cause, summed per harness", () => {
+    seq = 0;
+    const events = merge(
+      opening(T0),
+      [openTest(T0 + 5_000)],
+      checkIns(T0 + 10_000, T0 + 200_000),
+      [
+        probe(T0 + 66_000, "progress", "no_baseline"),
+        probe(T0 + 76_000, "unknown", "shared_harness_busy"),
+      ],
+      [testClosed(T0 + 199_000), attemptEnded(T0 + 200_000)],
+    );
+    const analysis = analyzeTrial(testHang, record(events));
+    assert.deepStrictEqual(analysis.probes.cpuUnknownByCause, {
+      no_baseline: 1,
+      shared_harness_busy: 1,
+    });
+    const report = renderReport([analysis, analysis, { ...analysis, harness: "claudeAgent" }]);
+    const [codex, claude] = report.split("## claudeAgent");
+    assert.include(codex, "- Unknown probes by cause: shared_harness_busy 2.");
+    assert.include(
+      codex,
+      "- Probes with CPU unknown, by cause: no_baseline 2, shared_harness_busy 2.",
+    );
+    assert.include(
+      claude,
+      "- Probes with CPU unknown, by cause: no_baseline 1, shared_harness_busy 1.",
+    );
+  });
+
   it("flags a shared-label loop at the step deadline, keyed per command", () => {
     seq = 0;
     // Both commands show as "npm run"; only the failing one's key (command-2) builds the streak.

@@ -170,6 +170,43 @@ it.effect("re-reads once when a process exits between ps and the helper (Fable c
   }),
 );
 
+it.effect("re-reads a spoiled read against an existing baseline and measures the delta", () =>
+  Effect.gen(function* () {
+    // Tick 1 reads 31 alive (3 ns). On tick 2 it exits mid-read; the re-read finds it reaped into
+    // 30's children time (8 ns), so the probe measures 5 ns instead of reading process_changed.
+    const ps = "10 1\n20 10\n30 10\n31 30\n";
+    const settled = "10 1\n20 10\n30 10\n";
+    const spawner = scriptedSpawner({
+      "/bin/ps": [ps, ps, settled],
+      "/helper": [
+        "10 7 0 0\n20 8 0 0\n30 9 0 0\n31 11 3 0\n",
+        "10 7 0 0\n20 8 0 0\n30 9 0 0\n31 -\n",
+        "10 7 0 0\n20 8 0 0\n30 9 0 8\n",
+      ],
+    });
+    const sessions = {
+      harnessProcess: () => Effect.succeed({ pid: 10, sharedAcrossThreads: false }),
+    } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"];
+    const sample = yield* makeCpuSampler("/helper").pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(ProviderSessionManager.ProviderSessionManagerV2, sessions),
+        ),
+      ),
+    );
+    const target = [{ providerSessionId: "s", threadId: "t" }];
+    assert.deepStrictEqual(
+      yield* sample(target),
+      new Map([["t", { measured: false, cause: "no_baseline", sharedAcrossThreads: false }]]),
+    );
+    assert.deepStrictEqual(
+      yield* sample(target),
+      new Map([["t", { measured: true, deltaNs: 5, sharedAcrossThreads: false, sinceMs: 0 }]]),
+    );
+  }),
+);
+
 it.layer(layer)("FactoryMonitor", (it) => {
   it.effect("checks in on a live runner without moving the last useful action", () =>
     Effect.gen(function* () {

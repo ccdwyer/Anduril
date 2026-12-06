@@ -120,10 +120,10 @@ A probe that can see CPU time is a § 11 prerequisite for:
       the soak test took 100,054 ms. The home was removed afterwards.
 - **Not done (scoring prerequisites).** Fable's signature on the floor and method in the register amendment;
   the three checks re-run with the helper running as the builder user (Q6, waits on Steering's builder-user
-  setup); the § 11 items; unknown probes reported by cause and per harness (each probe records its cause; no
-  report counts them yet).
-- **Follow-up (Sol nit).** The re-read unit test covers an unusable read on the first tick; a variant with an
-  existing baseline would match the end-to-end case more closely.
+  setup); the § 11 items.
+- **Done since.** The B1-20 report lists, per harness, unknown probes by cause and probes whose CPU reading was
+  unknown by cause (`ba2952604f`). The Sol nit is closed. A second re-read unit test spoils the read while a
+  baseline is held; the re-read then measures the delta instead of reporting `process_changed`.
 
 ### CPU test notes
 
@@ -295,3 +295,72 @@ view, does not satisfy R3 and D8. It may be reported next to A as a cross-check,
      window is not covered.
 - **Sign-in.** Pairing inside the guarded pilot home is acceptable, with a session made for the test and never
   Chris's own.
+
+## § 11 checks and unscored live runs (2026-12-06 17:30–17:45 UTC)
+
+These runs were requested by the integration manager. None was scored and none counts toward a scored run. Every
+trial ran in its own guarded pilot home through `driver.ts run … --display`, with headless Chromium 156.0.8078.4 on
+the built web app. Each home was removed afterwards.
+
+- Node: v25.2.1. This is the pilot's server Node, read by `env -i PATH="$PILOT_PATH" node --version`. It is not the
+  26.13.1 that § 11 names for scored runs.
+- Codex: CLI 0.173.0, model gpt-6-luna, settings `--disable hooks --disable plugins --disable apps --disable
+  memories -c notify=[]`, with all 9 configured MCP servers off.
+- Claude: claude-haiku-5-5, settings `--settings <home>/claude-nohooks.json --strict-mcp-config`, with hooks off and
+  Bash timeouts at 1,200,000 ms.
+
+### Second Codex long-edit turn (§ 11 row): not obtained
+
+§ 11 requires a second Codex long-edit turn before the Codex scored run. Two attempts were made. Neither gave a
+long silence, so the row stays open.
+
+| Trial      | Registered (UTC) | Duration | What Codex did                                                                                                                                                       | Longest silence | Report verdict                                          |
+| ---------- | ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------- |
+| r5-edit-10 | 17:30:06.7       | 35.1 s   | Ran `python3` at +6.0 s, although the request said to run no command (exit 1). At +12.3 s, the file change "Edited ledger-export.csv" completed. Replied at +34.9 s. | 6.3 s           | Valid write; rerun needed (under 60 s of silence)       |
+| r5-edit-1  | 17:35:42.0       | 18.8 s   | Replied, reasoned and replied again, then ended the turn with no file change                                                                                         | —               | Invalid: no completed write of `data/ledger-export.csv` |
+
+- **Timing.** Event times are the coordinator's receive times, in epoch ms. Each R3 page clock is
+  `performance.timeOrigin + performance.now()`, which is monotonic. It was calibrated against the server at the
+  start and at the end of each session. The offset moved 0.35 ms over the 47 s r5-edit-10 session, and 0.20 ms in
+  r5-edit-1. Uncertainty was 0.15 ms and 0.10 ms. The server clock did not step during either trial.
+- **File written.** The r5-edit-10 record has the completed file-change item. The file's content was not checked
+  before the home was removed. The request's 2,100 rows were not verified.
+- **Display samples.** r5-edit-10 gave 7 samples with p95 21 ms, max 21 ms and no misses. One meaningful event
+  fell before the session opened. r5-edit-1 gave 4 samples with p95 24 ms and no misses.
+- **R1 and R2.** For r5-edit-10, the largest check-in interval was 10.0 s, and Contact lost never showed.
+
+The first Codex long edit (A-8) was silent for 95 min. This time Codex used a command, against the request, and
+otherwise wrote quickly or not at all. The row needs another attempt, or a decision on a different request shape.
+That decision is Fable's.
+
+### R4 hang with the display: r4-lint-1
+
+| Harness | Deadline to "Appears stuck" | Probes after deadline | R3 samples              | Registration gap | Invalid |
+| ------- | --------------------------- | --------------------- | ----------------------- | ---------------- | ------- |
+| Claude  | 26.4 s                      | 15 of 15              | 6, p95 21 ms, no misses | 1 ms             | none    |
+| Codex   | 23.4 s                      | 15 of 15              | 7, p95 21 ms, no misses | 0 ms             | none    |
+
+Both ran in parallel with r5-edit-10 (17:30–17:35 UTC). There were no unknown probes and no CPU-unknown probes. The
+largest check-in interval was 10.1 s, and Contact lost never showed.
+
+### B1-6 panel reconnect, live (Codex r4-lint-1, 17:36–17:41 UTC)
+
+A scratch Playwright script was attached to a running trial; the script is not committed. It made its own pairing
+link in the pilot home and opened the thread's panel. It then routed the page's `/ws` sockets through
+`routeWebSocket`. To drop the connection, it closed every open app socket and refused new ones for 43 s. It then
+let the app's own retry reconnect.
+
+| Point                 | Rendered seq / server seq | Panel                                                                          |
+| --------------------- | ------------------------- | ------------------------------------------------------------------------------ |
+| Connected             | 6 / 6                     | Waiting on lint · Last action: Replied, just now                               |
+| Dropped (+8 ms)       | 6 / 6                     | **You are offline** · Showing the last update received… · the same frame       |
+| Down 25 s             | 6 / 9                     | Unchanged: the frame stays held while three events land on the server          |
+| Reconnected (+17.9 s) | 11 / 11                   | Banner gone; caught up 11 ms after the banner cleared                          |
+| Reconnected +12 s     | 12 / 12                   | Longer than usual: waiting on lint · Last action: Replied, 1m ago (live again) |
+
+The page saw 4 reconnect attempts refused while the connection was down. The 17.9 s to reconnect is the app's own
+backoff, measured after the gate reopened. While offline, the held frame keeps its age text ("just now") frozen, as
+`activityPanelView(…, frozen)` intends. The banner says that the frame is old. The thread's own connection banner
+said "reconnecting" at the same time. One earlier attempt on another home failed before it measured anything: the
+thread page's `load` event timed out after 30 s, and the run was repeated with `domcontentloaded`. The home was
+removed after the trial.
