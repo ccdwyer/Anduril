@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off globalDate:off globalFetch:off - A host-side trial driver; plain Node keeps it small.
 /**
  * B1-20 live trials, unscored, one guarded pilot home per trial. Commands: `run` (R4/R5), `steer`
- * (R8/R9/R10/N6 Sends), `race` (§ 3.6 classes), `hashes`, and `report`, `steer-report` and
- * `race-report <out>`. Run without arguments for each command's usage.
+ * (R8/R9/R10/N6 Sends), `race` (§ 3.6 classes), `drill` (§ 3.7), `hashes`, and the reports
+ * `report`, `steer-report`, `race-report` and `drill-report <out>`. No arguments shows usage.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -40,6 +40,15 @@ import {
   RECONNECT_AWAY_MS,
   renderRaceReport,
 } from "./races.ts";
+import {
+  COMPETING_ADVANCE_WAIT_MS,
+  COMPETING_WITHIN_MS,
+  type CompetingSend,
+  type CompetingTrialRecord,
+  DRILL_TRIALS,
+  mentionsOf,
+  renderDrillReport,
+} from "./drills.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 import {
   type Calibration,
@@ -1038,6 +1047,57 @@ export const raceWorkloadHash = () =>
     )
     .digest("hex");
 
+/** A Send's answer for the race and drill records: its state and order, or a refusal's tag. */
+const toRaceAnswer = (exit: { _tag: string; value?: unknown; cause?: unknown }): RaceAnswer => {
+  const receipt = exit.value as { deliveryState?: unknown; receiptOrder?: unknown } | undefined;
+  return exit._tag === "Success"
+    ? {
+        deliveryState: String(receipt?.deliveryState),
+        ...(typeof receipt?.receiptOrder === "number"
+          ? { receiptOrder: receipt.receiptOrder }
+          : {}),
+        answeredAtMs: Date.now(),
+      }
+    : { refused: refusalOf(exit.cause), answeredAtMs: Date.now() };
+};
+
+/** The fixture's `node` tool wait open on the target attempt (Sol B15 S3), or that one wait. */
+const fixtureToolWait = (read: ReturnType<typeof readSendSnapshot>, waitId?: string) =>
+  read?.snapshot.waits.find(
+    (each) =>
+      each.attemptId === read.attemptId &&
+      each.waitClass === "tool" &&
+      each.label === "node" &&
+      (waitId === undefined || each.id === waitId),
+  );
+
+/** The workload's check file, or null when it is missing or not a plain file. */
+function readCheckFile(home: string): string | null {
+  const checkPath = NodePath.join(home, "workload", CHECK_FILE);
+  try {
+    const stat = NodeFS.lstatSync(checkPath, { throwIfNoEntry: false });
+    return stat?.isFile() === true ? NodeFS.readFileSync(checkPath, "utf8") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Every steer event of the request, in `seq` order. */
+function readSteerEvents(home: string, requestId: string | null): Array<FactoryEvent> {
+  const db = openDb(home);
+  try {
+    return (
+      db
+        .prepare(
+          "SELECT event_json FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.kind') = 'steer' ORDER BY seq",
+        )
+        .all(requestId ?? "") as Array<{ event_json: string }>
+    ).map((row) => JSON.parse(row.event_json) as FactoryEvent);
+  } finally {
+    db.close();
+  }
+}
+
 /** The first request registered in the home, or null once the thread has finished. */
 async function waitForRequest(home: string, finished: () => boolean) {
   for (let tries = 0; tries < 240 && !finished(); tries += 1) {
@@ -1083,20 +1143,8 @@ async function runRaceTrial(
   let written = false;
   const sentAtMs: Array<number> = [];
   const answers: Array<RaceAnswer> = [];
-  const toAnswer = (exit: { _tag: string; value?: unknown; cause?: unknown }): RaceAnswer => {
-    const receipt = exit.value as { deliveryState?: unknown; receiptOrder?: unknown } | undefined;
-    return exit._tag === "Success"
-      ? {
-          deliveryState: String(receipt?.deliveryState),
-          ...(typeof receipt?.receiptOrder === "number"
-            ? { receiptOrder: receipt.receiptOrder }
-            : {}),
-          answeredAtMs: Date.now(),
-        }
-      : { refused: refusalOf(exit.cause), answeredAtMs: Date.now() };
-  };
   const answerOf = (reply: ReturnType<NonNullable<typeof client>["call"]>) =>
-    reply.then(toAnswer, (cause: unknown) => ({
+    reply.then(toRaceAnswer, (cause: unknown) => ({
       refused: redactToken(String(cause), token),
       answeredAtMs: null,
     }));
@@ -1104,15 +1152,9 @@ async function runRaceTrial(
     let events: Array<FactoryEvent> = [];
     let commandRows = 0;
     try {
+      events = readSteerEvents(home, requestId);
       const db = openDb(home);
       try {
-        events = (
-          db
-            .prepare(
-              "SELECT event_json FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.kind') = 'steer' ORDER BY seq",
-            )
-            .all(requestId ?? "") as Array<{ event_json: string }>
-        ).map((row) => JSON.parse(row.event_json) as FactoryEvent);
         commandRows = (
           db
             .prepare("SELECT COUNT(*) AS n FROM factory_steering_commands WHERE command_id = ?")
@@ -1124,14 +1166,7 @@ async function runRaceTrial(
     } catch {
       // A partial record keeps what was sent.
     }
-    const checkPath = NodePath.join(home, "workload", CHECK_FILE);
-    let text: string | null = null;
-    try {
-      const stat = NodeFS.lstatSync(checkPath, { throwIfNoEntry: false });
-      text = stat?.isFile() === true ? NodeFS.readFileSync(checkPath, "utf8") : null;
-    } catch {
-      text = null;
-    }
+    const text = readCheckFile(home);
     const record: RaceTrialRecord = {
       trialId,
       raceClass,
@@ -1179,20 +1214,12 @@ async function runRaceTrial(
     requestId = await waitForRequest(home, () => finished);
 
     // Every class sends into a running tool: the fixture's first `node` wait on the target attempt.
-    const holdWait = (read: ReturnType<typeof readSendSnapshot>, waitId?: string) =>
-      read?.snapshot.waits.find(
-        (each) =>
-          each.attemptId === read.attemptId &&
-          each.waitClass === "tool" &&
-          each.label === "node" &&
-          (waitId === undefined || each.id === waitId),
-      );
     for (
       let tries = 0;
       tries < 480 && tool === null && requestId !== null && !finished;
       tries += 1
     ) {
-      const wait = holdWait(readSendSnapshot(home, requestId));
+      const wait = fixtureToolWait(readSendSnapshot(home, requestId));
       if (wait !== undefined) tool = { waitId: wait.id, openedAt: wait.openedAt };
       else await sleep(250);
     }
@@ -1206,7 +1233,7 @@ async function runRaceTrial(
       const read = readSendSnapshot(home, requestId);
       if (read === null) {
         notSent = "no active attempt";
-      } else if (holdWait(read, tool.waitId) === undefined) {
+      } else if (fixtureToolWait(read, tool.waitId) === undefined) {
         notSent = "tool closed before Send";
       } else {
         commandId = trialId;
@@ -1295,6 +1322,191 @@ async function runRaceTrial(
     throw cause;
   } finally {
     client?.close();
+    await stopPilot(trialId, home, server);
+  }
+}
+
+/**
+ * B1-20 drill (§ 3.7), two competing Sends: one trial. Two sessions each send a `scope_change`
+ * to the step running the fixture's tool; the second goes once the first has advanced the
+ * revision (at most 900 ms on), still expecting the old one. Texts and tokens are never logged.
+ */
+async function runCompetingTrial(
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+): Promise<void> {
+  const trialId = `drill-competing-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const tokens = ["first", "second"].map(
+    () => `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`,
+  );
+  const { home, server } = startPilot(trialId, port);
+  const origin = `http://127.0.0.1:${port}`;
+  const sessions: Array<string> = [];
+  const clients: Array<Awaited<ReturnType<typeof steeringClient>>> = [];
+  let requestId: string | null = null;
+  let notSent: string | undefined;
+  let revisionBefore: number | null = null;
+  let revisionAtSecond: number | null = null;
+  let status = "unknown";
+  let written = false;
+  const sends: Array<CompetingSend> = [];
+  const redactAll = (message: string) =>
+    sessions.reduce((out, session) => redactToken(out, session), message);
+  const revisionNow = () => {
+    const db = openDb(home);
+    try {
+      return (
+        (
+          db
+            .prepare(
+              "SELECT intent_revision AS revision FROM factory_requests WHERE request_id = ?",
+            )
+            .get(requestId ?? "") as { revision: number } | undefined
+        )?.revision ?? null
+      );
+    } finally {
+      db.close();
+    }
+  };
+  const write = (incomplete?: string) => {
+    let events: Array<FactoryEvent> = [];
+    const finalStates: Record<string, string | null> = {};
+    try {
+      events = readSteerEvents(home, requestId);
+      const db = openDb(home);
+      try {
+        for (const send of sends) {
+          finalStates[send.commandId] =
+            (
+              db
+                .prepare(
+                  "SELECT delivery_state AS state FROM factory_steering_commands WHERE command_id = ?",
+                )
+                .get(send.commandId) as { state: string } | undefined
+            )?.state ?? null;
+        }
+      } finally {
+        db.close();
+      }
+    } catch {
+      // A partial record keeps what was sent.
+    }
+    const text = readCheckFile(home);
+    const record: CompetingTrialRecord = {
+      trialId,
+      drill: "competing_sends",
+      workloadHash: raceWorkloadHash(),
+      harness,
+      model,
+      ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
+      status,
+      ...(notSent === undefined ? {} : { notSent }),
+      revisionBefore,
+      revisionAtSecond,
+      sends,
+      finalStates,
+      events,
+      checks: {
+        first: sends.length > 0 ? checkWorkload(text, tokens[0]!) : null,
+        second: sends.length > 1 ? mentionsOf(text, tokens[1]!) : null,
+      },
+      ...(incomplete === undefined ? {} : { incomplete }),
+    };
+    NodeFS.mkdirSync(NodePath.join(outDir, "drill", harness), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(outDir, "drill", harness, `${trialId}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    written = true;
+  };
+  try {
+    const workload = NodePath.join(home, "workload");
+    writeFiles(workload, RACE_WORKLOAD_FILES);
+    commitWorkload(workload, "Drill workload");
+    await addProject(trialId, home, port);
+    for (const author of ["A", "B"]) {
+      sessions.push(
+        pilot(
+          `pilot_t3 "$0" auth session issue --token-only --label "B1 drill author ${author}"`,
+          home,
+        ).trim(),
+      );
+      clients.push(await steeringClient(origin, sessions.at(-1)!));
+    }
+    const thread = pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, trialId, harness, model],
+      RACE_REQUEST,
+    );
+    let finished = false;
+    void thread.then(() => (finished = true));
+    requestId = await waitForRequest(home, () => finished);
+    let read: ReturnType<typeof readSendSnapshot> = null;
+    for (let tries = 0; tries < 480 && requestId !== null && !finished; tries += 1) {
+      read = readSendSnapshot(home, requestId);
+      if (fixtureToolWait(read) !== undefined) break;
+      read = null;
+      await sleep(250);
+    }
+    if (requestId === null || read === null) {
+      notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
+    } else {
+      revisionBefore = read.revision;
+      const send = (index: number, sentAtMs = Date.now()) => {
+        const commandId = `${trialId}-${index + 1}`;
+        const answer = clients[index]!.call("factory.steering.send", {
+          commandId,
+          requestId,
+          target: { stepId: read.stepId, seenAttemptId: read.attemptId },
+          expectedIntentRevision: read.revision,
+          kind: "scope_change",
+          content: correctionText(tokens[index]!),
+        }).then(toRaceAnswer, (cause: unknown) => ({
+          refused: redactAll(String(cause)),
+          answeredAtMs: null,
+        }));
+        return { commandId, expectedRevision: read.revision, sentAtMs, answer };
+      };
+      // Sol B16 S2: the revision is watched while the first's reply is pending, and the second
+      // goes only once it has advanced, so the second is stale by construction.
+      const first = send(0);
+      const by = first.sentAtMs + COMPETING_ADVANCE_WAIT_MS;
+      while ((revisionNow() ?? read.revision) <= read.revision && Date.now() < by) await sleep(20);
+      revisionAtSecond = revisionNow();
+      const pending = [first];
+      if ((revisionAtSecond ?? read.revision) <= read.revision) {
+        notSent = `the first did not advance the revision within ${COMPETING_ADVANCE_WAIT_MS} ms`;
+      } else {
+        // Sol B16 S4/S5: one clock read both guards the window and stamps the second Send.
+        const at = Date.now();
+        if (at - first.sentAtMs > COMPETING_WITHIN_MS) {
+          notSent = `the ${COMPETING_WITHIN_MS} ms window passed before the second Send`;
+        } else {
+          pending.push(send(1, at));
+        }
+      }
+      for (const each of pending) sends.push({ ...each, answer: await each.answer });
+    }
+    const started = await thread;
+    status = (() => {
+      try {
+        return String((JSON.parse(started.stdout) as { status?: unknown }).status ?? "unknown");
+      } catch {
+        return `exit ${started.code}`;
+      }
+    })();
+    write();
+    console.log(
+      `${trialId}: ${status}, ${notSent === undefined ? "sent" : `not sent (${notSent})`}`,
+    );
+  } catch (cause) {
+    if (!written) write(redactAll(String(cause)));
+    throw cause;
+  } finally {
+    for (const client of clients) client.close();
     await stopPilot(trialId, home, server);
   }
 }
@@ -1437,6 +1649,48 @@ async function main(argv: ReadonlyArray<string>) {
     console.log(renderRaceReport(records));
     return;
   }
+  if (command === "drill-report") {
+    const outDir = rest[0]!;
+    const records = ["claudeAgent", "codex"].flatMap((harness) => {
+      const dir = NodePath.join(outDir, "drill", harness);
+      if (!NodeFS.existsSync(dir)) return [];
+      return NodeFS.readdirSync(dir)
+        .filter((name) => name.endsWith(".json"))
+        .map(
+          (name) =>
+            JSON.parse(
+              NodeFS.readFileSync(NodePath.join(dir, name), "utf8"),
+            ) as CompetingTrialRecord,
+        );
+    });
+    for (const record of records) {
+      if (record.workloadHash !== raceWorkloadHash()) {
+        throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+      }
+    }
+    console.log(renderDrillReport(records));
+    return;
+  }
+  if (command === "drill") {
+    const [outDir, harness, model, given] = rest;
+    if (outDir === undefined || model === undefined) {
+      throw new Error(
+        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends] [--trials N]",
+      );
+    }
+    if (harness !== "claudeAgent" && harness !== "codex")
+      throw new Error(`unknown harness ${harness}`);
+    if (given !== undefined && !given.startsWith("--") && given !== "competing_sends")
+      throw new Error(`unknown drill ${given}`);
+    const option = (name: string, fallback: number) => {
+      const index = rest.indexOf(name);
+      return index === -1 ? fallback : Number(rest[index + 1]);
+    };
+    for (let trial = 0; trial < option("--trials", DRILL_TRIALS); trial += 1) {
+      await runCompetingTrial(harness, model, option("--base-port", 47_500), outDir);
+    }
+    return;
+  }
   if (command === "race") {
     const [outDir, harness, model, given] = rest;
     const selector = given === undefined || given.startsWith("--") ? "all" : given;
@@ -1478,7 +1732,9 @@ async function main(argv: ReadonlyArray<string>) {
     return;
   }
   if (command !== "run")
-    throw new Error("usage: driver.ts run|steer|race|hashes|report|steer-report|race-report ...");
+    throw new Error(
+      "usage: driver.ts run|steer|race|drill|hashes|report|steer-report|race-report|drill-report ...",
+    );
   const [outDir, harness, model, selector] = rest;
   if (outDir === undefined || model === undefined || selector === undefined) {
     throw new Error("usage: driver.ts run <out-dir> <claudeAgent|codex> <model> <fixtures>");

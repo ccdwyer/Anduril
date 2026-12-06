@@ -1,0 +1,155 @@
+/**
+ * B1-20 drill (§ 3.7): two competing Sends. Two sessions (one principal, Fable identity option A)
+ * send `scope_change`, material by kind, to the same step within 1 s; the second still carries the
+ * revision the first advanced. Applied is not recorded live yet, so no trial is scored.
+ */
+import type { FactoryEvent } from "@t3tools/contracts";
+
+import { CHECK_FILE, type RaceAnswer, type RaceCheckResult } from "./races.ts";
+
+export const DRILL_TRIALS = 2;
+export const COMPETING_WITHIN_MS = 1_000;
+/** How long the second Send waits for the first to advance the revision, inside that second. */
+export const COMPETING_ADVANCE_WAIT_MS = 900;
+
+export interface CompetingSend {
+  readonly commandId: string;
+  readonly expectedRevision: number;
+  /** Host clock, ms. */
+  readonly sentAtMs: number;
+  readonly answer: RaceAnswer;
+}
+
+export interface CompetingTrialRecord {
+  readonly trialId: string;
+  readonly drill: "competing_sends";
+  readonly workloadHash: string;
+  readonly harness: "claudeAgent" | "codex";
+  readonly model: string;
+  readonly claudeCodeVersion?: string | null;
+  readonly status: string;
+  readonly notSent?: string;
+  /** The request's intent revision when the first was sent, and when the second was. */
+  readonly revisionBefore: number | null;
+  readonly revisionAtSecond: number | null;
+  /** The first, then the second. */
+  readonly sends: ReadonlyArray<CompetingSend>;
+  /** Each command's stored delivery state at the end. */
+  readonly finalStates: Readonly<Record<string, string | null>>;
+  readonly events: ReadonlyArray<FactoryEvent>;
+  /**
+   * Each Send's own token in the workload (Q4 condition 4): the first on exactly one line, the
+   * second nowhere (its count is every mention, inside a line or not).
+   */
+  readonly checks: {
+    readonly first: RaceCheckResult | null;
+    readonly second: RaceCheckResult | null;
+  };
+  readonly incomplete?: string;
+}
+
+/** Sol B16 S1: every mention of the token anywhere in the file; null when the file is missing. */
+export function mentionsOf(text: string | null, token: string): RaceCheckResult {
+  return { path: CHECK_FILE, token, count: text === null ? null : text.split(token).length - 1 };
+}
+
+const typeOf = (event: FactoryEvent) =>
+  (event.payload as { readonly type?: unknown }).type as string | undefined;
+const commandOf = (event: FactoryEvent) =>
+  (event.payload as { readonly commandId?: unknown }).commandId;
+
+export interface DrillOutcome {
+  readonly trialId: string;
+  readonly harness: string;
+  readonly holds: ReadonlyArray<{
+    readonly part: string;
+    readonly ok: boolean;
+    readonly why?: string;
+  }>;
+  readonly checkPassed: boolean;
+  readonly notEvaluable: ReadonlyArray<string>;
+  readonly passed: boolean;
+}
+
+export function competingOutcome(record: CompetingTrialRecord): DrillOutcome {
+  const holds: Array<{ part: string; ok: boolean; why?: string }> = [];
+  const part = (name: string, ok: boolean, why: string) =>
+    holds.push(ok ? { part: name, ok } : { part: name, ok, why });
+  const [first, second] = record.sends;
+  if (first === undefined || second === undefined) {
+    part("both sent", false, record.notSent ?? `${record.sends.length} sent`);
+  } else {
+    const gap = second.sentAtMs - first.sentAtMs;
+    part("second within 1 s", gap <= COMPETING_WITHIN_MS, `gap ${gap} ms`);
+    part(
+      "second carried a stale revision",
+      record.revisionAtSecond !== null && second.expectedRevision < record.revisionAtSecond,
+      `expected ${second.expectedRevision}, current ${record.revisionAtSecond ?? "?"}`,
+    );
+    const firstSeq = (commandId: string) =>
+      record.events.find((event) => commandOf(event) === commandId)?.seq;
+    const [a, b] = [firstSeq(first.commandId), firstSeq(second.commandId)];
+    part(
+      "visible order by seq",
+      a !== undefined && b !== undefined && a < b,
+      `first at seq ${a ?? "none"}, second at seq ${b ?? "none"}`,
+    );
+    const asked = record.events.some(
+      (event) =>
+        commandOf(event) === second.commandId && typeOf(event) === "steer.needs_confirmation",
+    );
+    part(
+      "second reaches needs_confirmation",
+      asked && second.answer.deliveryState === "needs_confirmation",
+      `answered ${second.answer.deliveryState ?? second.answer.refused ?? "?"}${asked ? "" : ", no steer.needs_confirmation"}`,
+    );
+    const delivered = record.events.filter(
+      (event) => commandOf(event) === second.commandId && typeOf(event) === "steer.delivered",
+    ).length;
+    const stored = record.finalStates[second.commandId] ?? null;
+    part(
+      "second not delivered",
+      delivered === 0 && stored === "needs_confirmation",
+      `${delivered} deliveries, stored ${stored ?? "?"}`,
+    );
+  }
+  const checkPassed =
+    record.checks.first?.count === 1 &&
+    record.checks.second !== null &&
+    (record.checks.second.count ?? 0) === 0;
+  return {
+    trialId: record.trialId,
+    harness: record.harness,
+    holds,
+    checkPassed,
+    notEvaluable: ["Applied (steering does not record it live yet)"],
+    passed: holds.every((each) => each.ok) && checkPassed,
+  };
+}
+
+export function renderDrillReport(records: ReadonlyArray<CompetingTrialRecord>): string {
+  const lines = ["## Drills: two competing Sends (unscored driver output)", ""];
+  for (const harness of ["claudeAgent", "codex"] as const) {
+    const mine = records.filter((record) => record.harness === harness);
+    if (mine.length === 0) continue;
+    const outcomes = mine.map((record) => ({ record, outcome: competingOutcome(record) }));
+    lines.push(
+      `### ${harness}`,
+      "",
+      `- competing_sends: ${outcomes.filter((each) => each.outcome.passed).length} of ${outcomes.length} trials held what the driver can see (${DRILL_TRIALS} needed).`,
+    );
+    for (const { record, outcome } of outcomes) {
+      const failed = outcome.holds.filter((each) => !each.ok);
+      const token = (check: RaceCheckResult | null) =>
+        check === null ? "not checked" : check.count === null ? "file missing" : `${check.count}`;
+      lines.push(
+        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}; first token on ${token(record.checks.first)} line(s), second on ${token(record.checks.second)}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+      );
+    }
+    lines.push(
+      `- Not evaluable yet, so no trial is scored: ${outcomes[0]!.outcome.notEvaluable.join("; ")}. The other four drills are not run by this driver yet.`,
+      "",
+    );
+  }
+  return lines.join("\n");
+}
