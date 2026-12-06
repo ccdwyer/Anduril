@@ -259,7 +259,9 @@ describe("FactorySteeringComposerView", () => {
     );
     await expect
       .element(
-        screen.getByText("Factory frozen: corrections are received and delivered when it resumes"),
+        screen.getByText(
+          "Factory frozen: a correction still reaches a turn that is open. One that needs a new turn is held during the freeze",
+        ),
       )
       .toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Steer iOS build" }));

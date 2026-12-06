@@ -22689,7 +22689,7 @@
   "28446ef38d63c20f": "Die Factory konnte das nicht speichern. Versuche es erneut.",
   "ed8feddc65f7360e": "Die Factory hat nicht geantwortet. Versuche es erneut.",
   "83fd6bced59b975d": "Factory-Umlenkung",
-  "03c73b2bb4b8c8d9": "Factory eingefroren: Korrekturen werden angenommen und zugestellt, sobald sie fortgesetzt wird",
+  "7cde19d70c1eee34": "Factory eingefroren: Eine Korrektur erreicht einen offenen Zug weiterhin. Eine, die einen neuen Zug braucht, wird während des Einfrierens zurückgehalten",
   "deef9ae7414ecf18": "Factory läuft aus: Korrekturen werden angenommen; es beginnen keine neuen Anfragen",
   "fc13b98c9e67b944": "Korrektur",
   "14861b9522f0ec88": ["Korrektur für ", ["label"]],

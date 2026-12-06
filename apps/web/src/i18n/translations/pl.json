@@ -24247,7 +24247,7 @@
   "28446ef38d63c20f": "Factory nie mogła tego zapisać. Spróbuj ponownie.",
   "ed8feddc65f7360e": "Factory nie odpowiedziała. Spróbuj ponownie.",
   "83fd6bced59b975d": "Sterowanie factory",
-  "03c73b2bb4b8c8d9": "Factory zamrożona: korekty są przyjmowane i dostarczane po wznowieniu",
+  "7cde19d70c1eee34": "Factory zamrożona: korekta nadal trafia do otwartej tury. Korekta, która wymaga nowej tury, jest wstrzymana na czas zamrożenia",
   "deef9ae7414ecf18": "Factory w trybie opróżniania: korekty są przyjmowane; żadne nowe żądania się nie zaczynają",
   "fc13b98c9e67b944": "Korekta",
   "14861b9522f0ec88": ["Korekta dla ", ["label"]],

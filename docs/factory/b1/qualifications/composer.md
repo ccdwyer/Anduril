@@ -81,11 +81,22 @@ One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
 - A message in another thread links to that thread; one in the viewed thread says so. A deleted thread is not
   linked.
 
+## Q5(a): what the freeze banner says
+
+- Under freeze the composer's banner reads "Factory frozen: a correction still reaches a turn that is open. One that
+  needs a new turn is held during the freeze". It used to say every correction was delivered when the factory
+  resumed. That was wrong for a steer into an open turn (Fable Q5(a), 00:49 UTC), and it promised a release on lift
+  that is not wired yet (steering's Q5 wiring). Freeze and drain do not stop the factory accepting an otherwise valid
+  Send.
+
 ## Not done
 
 Open, not scoring prerequisites unless a later ruling says so:
 
-- Escalation has no command yet. Claude targets cannot take an in-flight correction.
+- Escalate on a Blocked delivery (`factory.steering.escalate`, B1-13) is a scoring prerequisite (Fable, 06:16 UTC,
+  restated 18:08 UTC). Steering builds the command; the composer adds the button and the escalated line with it.
+  Until then a Blocked row offers Stop.
+- Claude targets cannot take an in-flight correction yet (Q8).
 - Sends kept for retry live in one browser's storage. Another browser or device does not retry them.
 - S17 (declined nit): a queued-run edit draft would share the viewed thread's recipient entry. The steering composer
   has no queued-run edit path today.

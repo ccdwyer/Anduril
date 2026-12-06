@@ -22322,7 +22322,7 @@
   "28446ef38d63c20f": "The factory could not save that. Try again.",
   "ed8feddc65f7360e": "The factory did not answer. Try again.",
   "83fd6bced59b975d": "Factory steering",
-  "03c73b2bb4b8c8d9": "Factory frozen: corrections are received and delivered when it resumes",
+  "7cde19d70c1eee34": "Factory frozen: a correction still reaches a turn that is open. One that needs a new turn is held during the freeze",
   "deef9ae7414ecf18": "Factory draining: corrections are received; no new requests start",
   "fc13b98c9e67b944": "Correction",
   "14861b9522f0ec88": ["Correction for ", ["label"]],

@@ -84,7 +84,7 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
       {props.controlMode === "open" ? null : (
         <p className="mb-2 text-xs font-medium text-warning">
           {props.controlMode === "freeze"
-            ? gt`Factory frozen: corrections are received and delivered when it resumes`
+            ? gt`Factory frozen: a correction still reaches a turn that is open. One that needs a new turn is held during the freeze`
             : gt`Factory draining: corrections are received; no new requests start`}
         </p>
       )}
