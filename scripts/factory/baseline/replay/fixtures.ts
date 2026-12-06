@@ -87,11 +87,13 @@ export const writeSilence: Fixture = {
   expect: [
     { at_s: 15, state: "working", last_action: "write: began editing", action_age_s: 15 },
     { at_s: 30, state: "waiting_unknown", last_action: "write: began editing", action_age_s: 30 },
+    { at_s: 120, state: "waiting_unknown", last_action: "write: began editing", action_age_s: 120 },
+    // Register § 3.3: unclassified silence warns at 240 s.
     {
-      at_s: 120,
+      at_s: 240,
       state: "longer_than_usual",
       last_action: "write: began editing",
-      action_age_s: 120,
+      action_age_s: 240,
     },
   ],
 };
@@ -371,7 +373,7 @@ export const deliveryEdgeCases: Fixture = {
     { at_s: 30, state: "working", last_action: "push: confirmed", action_age_s: "unknown" },
     {
       at_s: 120,
-      state: "longer_than_usual",
+      state: "waiting_unknown",
       last_action: "push: confirmed",
       action_age_s: "unknown",
     },

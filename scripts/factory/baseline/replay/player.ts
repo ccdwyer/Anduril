@@ -85,8 +85,8 @@ export interface Fixture {
 export const CONTACT_STALE_MS = 30_000;
 /** NEW: a current useful action older than this no longer counts as Working. */
 export const QUIET_AFTER_MS = 30_000;
-/** NEW: conservative cold-start warning for silence with no classified wait. */
-export const UNKNOWN_WAIT_WARN_MS = 90_000;
+/** Register § 3.3 (A-11): cold-start warning for silence with no classified wait; no deadline. */
+export const UNKNOWN_WAIT_WARN_MS = 240_000;
 /** NEW: largest runner clock offset for which a corrected action age is shown. */
 export const CLOCK_TOLERANCE_MS = 2_000;
 /** NEW: occurrences of one failure signature that count as repeated. */

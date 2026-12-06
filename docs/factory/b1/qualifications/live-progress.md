@@ -159,3 +159,24 @@ if r != 0: print("err", r, ctypes.get_errno()); sys.exit(1)
 ns = lambda v: v * t.numer / t.denom / 1e9
 print("self=%.2fs children=%.2fs" % (ns(ru.user_time+ru.system_time), ns(ru.child_user_time+ru.child_system_time)))
 ```
+
+## D5 pilot samples (Fable, 2026-12-06 15:31 UTC)
+
+**Ruling.** The B1-19 sanitized workload does not count for the D5 samples: its timings are numbers we chose.
+"The pilot project" is the project the pilot will actually run on, and only Chris can name it. Until he does,
+the D5 amendment stays open and Fable cannot sign it. No lint step is added to the B1-19 workload for D5.
+
+**Meanwhile.** Timings from a public project, named before the run, may exercise the sampling path under the
+pilot preset. They are rehearsal figures and are never entered as D5 samples.
+
+**Conditions on the real samples:**
+
+1. At least one `build_link` sample from a clean state; each sample is marked cold or warm.
+2. Taken through the harness under the pilot preset, in a guarded home, timed on the coordinator's monotonic
+   clock (wait opened to wait closed).
+3. A class the project has no step for is recorded as such (for example "no lint step in the pilot project")
+   and keeps its cold-start values. No step is added to produce a sample.
+4. Only what sizing needs is recorded: wait class, duration, cold or warm, tool family and date. A private
+   project is "the pilot project" in the register, with no name, path or output.
+5. The adjustment is applied mechanically: warning = max(proposed, 2 × largest sample), deadline =
+   max(proposed, 3 × largest sample).
