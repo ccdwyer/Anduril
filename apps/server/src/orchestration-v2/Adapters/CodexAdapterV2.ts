@@ -179,6 +179,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { isFactorySteerMessage } from "../../factory/steering/SteeringMessageIds.ts";
 import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
@@ -2742,7 +2743,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const steer = clientId == null ? undefined : context.pendingSteers?.get(clientId);
           if (clientId == null || steer === undefined) return Effect.void;
           context.pendingSteers?.delete(clientId);
-          return emitProviderEvent({ ...steer, status: "completed", atPromptStart: true });
+          return emitProviderEvent({
+            ...steer,
+            status: "completed",
+            atPromptStart: true,
+            nativeReceipt: true,
+          });
         };
 
         // Every Codex thread shares this session, so a phase names the one thread it describes.
@@ -9163,6 +9169,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               while (activeTurn?.capacityRetryPending !== undefined) {
                 activeTurn = yield* Deferred.await(activeTurn.capacityRetryPending);
               }
+              // B1 Steering: a factory steer joins the turn it names, never a later one.
+              if (
+                isFactorySteerMessage(turnInput.message.messageId) &&
+                activeTurn?.providerTurnId !== turnInput.providerTurnId
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver: CODEX_PROVIDER,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              }
               if (activeTurn === undefined) {
                 return yield* toProtocolError(
                   `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
@@ -9229,14 +9246,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             },
             (effect, turnInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterSteerRunError({
-                      driver: CODEX_PROVIDER,
-                      providerThreadId: turnInput.providerThread.id,
-                      providerTurnId: turnInput.providerTurnId,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterSteerRunError({
+                        driver: CODEX_PROVIDER,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId: turnInput.providerTurnId,
+                        cause,
+                      }),
                 ),
               ),
           ),

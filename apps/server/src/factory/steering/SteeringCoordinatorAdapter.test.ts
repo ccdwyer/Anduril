@@ -1,0 +1,288 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryEventId,
+  type FactoryEventInput,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  FactoryWaitId,
+  SteeringAuthorId,
+  SteeringEffectKey,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
+import * as SteeringIdentity from "./SteeringIdentity.ts";
+import { SteeringCoordinatorPort } from "./SteeringCoordinatorPort.ts";
+
+const requestId = FactoryRequestId.make("thread-pm");
+const stepId = FactoryStepId.make("step:thread-child");
+const attempt1 = FactoryAttemptId.make("attempt-1");
+const attempt2 = FactoryAttemptId.make("attempt-2");
+
+// The memory database runs every migrator, steering's included.
+const layer = SteeringCoordinatorAdapter.layer.pipe(
+  Layer.provideMerge(SteeringIdentity.layer),
+  Layer.provideMerge(FactoryCoordinator.layer),
+  Layer.provideMerge(Sqlite.layerMemory),
+);
+
+const register = (attemptId: FactoryAttemptId) =>
+  Effect.flatMap(FactoryCoordinator.FactoryCoordinator, (coordinator) =>
+    coordinator.registerAttempt({
+      requestId,
+      runId: FactoryRunId.make(`run-${attemptId}`),
+      stepId,
+      parentStepId: null,
+      attemptId,
+      label: "Child",
+    }),
+  );
+
+let seq = 0;
+const openWait = (
+  attemptId: FactoryAttemptId,
+  waitClass: "approval" | "build_link" | "tool",
+  deadlineMs: number | null,
+) =>
+  Effect.flatMap(FactoryCoordinator.FactoryCoordinator, (coordinator) => {
+    seq += 1;
+    return coordinator.appendEvent({
+      eventId: FactoryEventId.make(`wait-${seq}`),
+      requestId,
+      runId: null,
+      stepId,
+      attemptId,
+      turnEpoch: null,
+      leaseFence: null,
+      emitterId: FactoryEmitterId.make("coordinator:test:thread-pm"),
+      emitterEpoch: FactoryEmitterEpoch.make(1),
+      sourceSeq: seq,
+      observedAt: 1_000,
+      replayed: false,
+      kind: "wait_opened",
+      label: `Waiting ${seq}`,
+      payload: {
+        type: "wait_opened",
+        waitId: FactoryWaitId.make(`item:wait-${seq}`),
+        waitClass,
+        unblocker: "the tool",
+        warnMs: 1_000,
+        deadlineMs,
+      },
+    } satisfies FactoryEventInput);
+  });
+
+it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
+  it.effect("reads the step's current attempt, its open turn and the active requests", () =>
+    Effect.gen(function* () {
+      const port = yield* SteeringCoordinatorPort;
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      assert.deepEqual(yield* port.stepTarget({ requestId, stepId }), { _tag: "Unknown" });
+      yield* register(attempt1);
+      assert.deepEqual(yield* port.stepTarget({ requestId, stepId }), {
+        _tag: "Active",
+        currentAttemptId: attempt1,
+      });
+      assert.deepEqual(yield* port.activeRequests(), [{ requestId, attemptId: attempt1 }]);
+      assert.isNull(yield* port.openTurnEpoch(attempt1));
+      const epoch = yield* coordinator.beginTurn(attempt1, "turn-a");
+      assert.equal(yield* port.openTurnEpoch(attempt1), epoch);
+      yield* coordinator.endTurn({ attemptId: attempt1, turnEpoch: epoch, reason: "completed" });
+      assert.isNull(yield* port.openTurnEpoch(attempt1));
+      yield* coordinator.endAttempt(attempt1);
+      assert.deepEqual(yield* port.stepTarget({ requestId, stepId }), { _tag: "Ended" });
+      assert.deepEqual(yield* port.activeRequests(), []);
+    }),
+  );
+
+  it.effect(
+    "takes the attempt's tool waits only, latest deadline first, unknown counted last",
+    () =>
+      Effect.gen(function* () {
+        const port = yield* SteeringCoordinatorPort;
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+        yield* register(attempt2);
+        assert.isNull(yield* port.openToolWait(attempt2));
+        yield* openWait(attempt2, "approval", null);
+        yield* openWait(attempt1, "build_link", 900_000);
+        assert.isNull(yield* port.openToolWait(attempt2));
+        yield* openWait(attempt2, "build_link", 300_000);
+        yield* openWait(attempt2, "build_link", 600_000);
+        const projection = yield* coordinator.readProjection(requestId);
+        const latest = projection.openWaits[`item:wait-${seq}`]!;
+        assert.deepEqual(yield* port.openToolWait(attempt2), {
+          waitId: `item:wait-${seq}`,
+          waitClass: "build_link",
+          label: latest.label,
+          deadlineAtMs: latest.openedAt + 600_000,
+        });
+        // No frozen deadline: routing's own bound applies, so it waits for all of them.
+        yield* openWait(attempt2, "tool", null);
+        assert.include(yield* port.openToolWait(attempt2), {
+          waitId: `item:wait-${seq}`,
+          deadlineAtMs: null,
+        });
+      }),
+  );
+
+  it.effect("appends steering events under their kind with a PM-readable label", () =>
+    Effect.gen(function* () {
+      const port = yield* SteeringCoordinatorPort;
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const before = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).length;
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId: null,
+        attemptId: null,
+        sourceSeq: 1,
+        payload: {
+          type: "control.changed",
+          mode: "freeze",
+          previousMode: "open",
+          setBy: SteeringAuthorId.make("owner:chris"),
+          reason: "release",
+        },
+      });
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId,
+        attemptId: attempt2,
+        sourceSeq: 2,
+        payload: {
+          type: "steer.blocked",
+          commandId: CommandId.make("command:a"),
+          deliveryState: "blocked",
+          reason: "adapter_cannot_deliver",
+        },
+      });
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId,
+        attemptId: attempt2,
+        sourceSeq: 3,
+        payload: {
+          type: "effect.blocked",
+          effectKey: SteeringEffectKey.make("effect:pr"),
+          reason: "frozen",
+        },
+      });
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId,
+        attemptId: attempt2,
+        sourceSeq: 5,
+        payload: {
+          type: "steer.blocked",
+          commandId: CommandId.make("command:b"),
+          deliveryState: "blocked",
+          reason: "no_open_turn",
+        },
+      });
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId,
+        attemptId: attempt2,
+        sourceSeq: 6,
+        payload: {
+          type: "steer.blocked",
+          commandId: CommandId.make("command:c"),
+          deliveryState: "blocked",
+          reason: "no_next_turn",
+        },
+      });
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId,
+        attemptId: attempt2,
+        sourceSeq: 7,
+        payload: {
+          type: "steer.routed",
+          commandId: CommandId.make("command:d"),
+          deliveryState: "routed",
+          attemptId: attempt2,
+          deliveryId: "command:d#1",
+          nextTurn: false,
+        },
+      });
+      const reason = "r".repeat(200);
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId: null,
+        attemptId: null,
+        sourceSeq: 4,
+        payload: {
+          type: "control.changed",
+          mode: "drain",
+          previousMode: "freeze",
+          setBy: SteeringAuthorId.make("owner:chris"),
+          reason,
+        },
+      });
+      const events = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).slice(before);
+      const long = events.pop()!;
+      // Routing is not delivery; the receipt says when it reached the agent (Sol S14).
+      assert.equal(events.pop()!.label, "Sending the correction to the agent");
+      assert.equal(
+        events.pop()!.label,
+        "Correction not sent: agents can't carry a correction into their next turn yet",
+      );
+      // Another harness only had no turn open: not that it can't take corrections at all.
+      assert.equal(
+        events.pop()!.label,
+        "Correction not sent: the agent had no turn open to take it",
+      );
+      assert.equal(long.label.length, 160);
+      assert.isTrue(long.label.startsWith("Factory draining by owner:chris: rrr"));
+      assert.equal(JSON.stringify(long.payload).includes(reason), true);
+      assert.deepEqual(
+        events.map((event) => [event.kind, event.label, event.emitterId]),
+        [
+          ["steer", "Factory frozen by owner:chris: release", "coordinator:steering:thread-pm"],
+          [
+            "steer",
+            "Correction not sent: this agent can't take corrections during a run yet",
+            "coordinator:steering:thread-pm",
+          ],
+          ["effect", "Publication refused: frozen", "coordinator:steering:thread-pm"],
+        ],
+      );
+      const projection = yield* coordinator.readProjection(requestId);
+      assert.equal(projection.controlMode, "drain");
+      assert.equal(
+        projection.blocked["command:a"],
+        "Correction not sent: this agent can't take corrections during a run yet",
+      );
+    }),
+  );
+
+  it.effect("reports a lost revision race as stale", () =>
+    Effect.gen(function* () {
+      const port = yield* SteeringCoordinatorPort;
+      const commandId = CommandId.make("command:revision");
+      const current = yield* port.currentIntentRevision(requestId);
+      assert.equal(
+        yield* port.advanceIntentRevision({ requestId, expected: current, commandId }),
+        current + 1,
+      );
+      const stale = yield* Effect.exit(
+        port.advanceIntentRevision({
+          requestId,
+          expected: FactoryIntentRevision.make(current),
+          commandId,
+        }),
+      );
+      assert.isTrue(Exit.isFailure(stale));
+      assert.include(JSON.stringify(stale), "SteeringStaleRevision");
+    }),
+  );
+});

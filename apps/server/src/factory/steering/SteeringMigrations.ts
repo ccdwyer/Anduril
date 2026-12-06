@@ -317,6 +317,151 @@ const migration0012 = Effect.gen(function* () {
   `;
 });
 
+const migration0013 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable's identity ruling, condition 4: who made each committed transition, as principal and
+  // session. One row per transition, so a second confirmation keeps its own.
+  yield* sql`
+    CREATE TABLE factory_steering_actors (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      command_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      principal TEXT NOT NULL,
+      session_subject TEXT NOT NULL,
+      recorded_at TEXT NOT NULL
+    )
+  `;
+});
+
+const migration0014 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable, 2026-12-06 15:29 UTC: an answer to the agent's own question in an active factory
+  // request is not held, but the factory record keeps who answered, when and in which request.
+  // Written before dispatch; the command's upstream receipt says whether it was accepted.
+  yield* sql`
+    CREATE TABLE factory_steering_answers (
+      command_id TEXT PRIMARY KEY NOT NULL,
+      request_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      runtime_request_id TEXT NOT NULL,
+      principal TEXT,
+      session_id TEXT NOT NULL,
+      session_subject TEXT NOT NULL,
+      submitted_at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+});
+
+const migration0015 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable, 2026-12-06 15:29 UTC: every agent send into a factory request, allowed or refused.
+  // Written before dispatch, keyed by command; the upstream receipt says whether it landed.
+  yield* sql`
+    CREATE TABLE factory_steering_agent_sends (
+      command_id TEXT PRIMARY KEY NOT NULL,
+      command_type TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      target_thread_id TEXT NOT NULL,
+      target_step_id TEXT,
+      message_id TEXT,
+      sender_thread_id TEXT,
+      outcome TEXT NOT NULL,
+      refusal TEXT,
+      -- A queue change: who wrote the queued item (an agent's thread, else upstream's createdBy).
+      item_author TEXT,
+      -- An answer: 'approval' or 'question'.
+      answer_kind TEXT,
+      sender_intent_revision INTEGER,
+      current_intent_revision INTEGER NOT NULL,
+      stale INTEGER NOT NULL,
+      recorded_at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE INDEX factory_steering_agent_sends_message
+    ON factory_steering_agent_sends (message_id) WHERE message_id IS NOT NULL
+  `;
+});
+
+const migration0016 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable, 2026-12-06 15:52 UTC: a person's stock Send that committed while another run of its
+  // request was active, which the stock-Send gate cannot see.
+  yield* sql`
+    CREATE TABLE factory_steering_unheld_sends (
+      message_id TEXT PRIMARY KEY NOT NULL,
+      thread_id TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      -- Upstream's event sequence of the commit, and its time.
+      sequence INTEGER NOT NULL,
+      committed_at TEXT NOT NULL,
+      active_run_id TEXT NOT NULL,
+      detected_at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  // The last upstream event sequence the scan has read.
+  yield* sql`
+    CREATE TABLE factory_steering_unheld_scan (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      scanned_through INTEGER NOT NULL
+    )
+  `;
+  // The scan's own state, since upstream prunes old events: runs active at the cursor, and every
+  // person's client message seen, so a later edit is never taken for a first commit.
+  yield* sql`
+    CREATE TABLE factory_steering_unheld_runs (
+      run_id TEXT PRIMARY KEY NOT NULL,
+      thread_id TEXT NOT NULL,
+      user_message_id TEXT
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_steering_unheld_runs_thread ON factory_steering_unheld_runs (thread_id)`;
+  yield* sql`
+    CREATE TABLE factory_steering_unheld_seen (message_id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID
+  `;
+  // Events pruned before the scan read them: a deleted thread's, in its request, or (NULL) all.
+  yield* sql`
+    CREATE TABLE factory_steering_unheld_gaps (
+      gap_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cause TEXT NOT NULL,
+      thread_id TEXT,
+      request_id TEXT,
+      after_sequence INTEGER NOT NULL,
+      through_sequence INTEGER NOT NULL,
+      detected_at TEXT NOT NULL
+    )
+  `;
+});
+
+// Fable 17:24: each gap shows the period it covers. Upstream stamps, for display; the voiding
+// rule decides on the exact sequence range.
+const migration0017 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_steering_unheld_gaps ADD COLUMN start_at TEXT`;
+  yield* sql`ALTER TABLE factory_steering_unheld_gaps ADD COLUMN end_at TEXT`;
+  yield* backfillUnheldGapPeriods;
+});
+
+/** Gaps recorded before migration 17 get the period the scan records now, ending at worst at detection. */
+export const backfillUnheldGapPeriods = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Only a database with gaps has upstream's event log; steering alone runs without it.
+  const unset = yield* sql`SELECT 1 FROM factory_steering_unheld_gaps WHERE end_at IS NULL LIMIT 1`;
+  if (unset.length === 0) return;
+  yield* sql`
+    UPDATE factory_steering_unheld_gaps SET
+      start_at = (
+        SELECT occurred_at FROM orchestration_events e WHERE e.sequence <= after_sequence
+        ORDER BY e.sequence DESC LIMIT 1
+      ),
+      end_at = COALESCE(
+        (SELECT occurred_at FROM orchestration_events e WHERE e.sequence = through_sequence),
+        detected_at
+      )
+    WHERE end_at IS NULL
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -330,9 +475,31 @@ const loader = Migrator.fromRecord({
   "10_SteeringContinuation": migration0010,
   "11_SteeringDrainControl": migration0011,
   "12_SteeringFreezeHolds": migration0012,
+  "13_SteeringActors": migration0013,
+  "14_SteeringAnswers": migration0014,
+  "15_SteeringAgentSends": migration0015,
+  "16_SteeringUnheldSends": migration0016,
+  "17_SteeringUnheldGapPeriods": migration0017,
 });
 
+const LATEST_STEERING_MIGRATION_ID = 17;
+
 const run = Migrator.make({});
+
+/** Read-only, so a current database never takes the write lock (CLI startup runs it too). */
+export const hasPendingFactorySteeringMigrations = Effect.fn("hasPendingFactorySteeringMigrations")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const ledger = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${MIGRATIONS_TABLE}
+  `;
+    if (ledger.length === 0) return true;
+    const [latest] = yield* sql<{ readonly id: number | null }>`
+    SELECT MAX(migration_id) AS id FROM factory_steering_sql_migrations
+  `;
+    return (latest?.id ?? 0) < LATEST_STEERING_MIGRATION_ID;
+  },
+);
 
 export const runFactorySteeringMigrations = Effect.fn("runFactorySteeringMigrations")(function* () {
   return yield* run({ loader, table: MIGRATIONS_TABLE });

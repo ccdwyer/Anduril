@@ -397,6 +397,64 @@ it.layer(layer)("FactoryIngestor", (it) => {
     }),
   );
 
+  it.effect("ends an open turn, hook included, when its attempt is cancelled first", () =>
+    Effect.gen(function* () {
+      const ended: TurnEnded[] = [];
+      const recording = {
+        turnEnded: (input: TurnEnded) => Effect.sync(() => void ended.push(input)),
+      };
+      // Startup recovery publishes the attempt's cancellation before its turn's.
+      for (const event of [
+        thread("recover"),
+        attempt("recover", "recover-a1"),
+        session("recover", "recover-s1"),
+        turn("recover", "recover-p1", "recover-a1", "running"),
+        attempt("recover", "recover-a1", "cancelled"),
+        turn("recover", "recover-p1", "recover-a1", "cancelled"),
+      ]) {
+        yield* ingest(event).pipe(
+          Effect.provideService(FactoryTurnHooks.FactoryTurnHooks, recording),
+        );
+      }
+      assert.deepStrictEqual(
+        ended.map(({ attemptId, turnEpoch, reason }) => [attemptId, turnEpoch, reason]),
+        [["recover-a1", 1, "interrupted"]],
+      );
+    }),
+  );
+
+  it.effect("ends the superseded attempt's open turn, hook included, before its replacement", () =>
+    Effect.gen(function* () {
+      const ended: TurnEnded[] = [];
+      const recording = {
+        turnEnded: (input: TurnEnded) => Effect.sync(() => void ended.push(input)),
+      };
+      for (const event of [
+        thread("replace"),
+        attempt("replace", "replace-a1"),
+        session("replace", "replace-s1"),
+        turn("replace", "replace-p1", "replace-a1", "running"),
+        attempt("replace", "replace-a2", "running", "run-replace-2"),
+        // The old turn's own end arrives after the replacement and is ignored.
+        turn("replace", "replace-p1", "replace-a1", "completed"),
+        turn("replace", "replace-p2", "replace-a2", "running"),
+        // A replay of the superseded attempt changes nothing: a2's turn stays open.
+        attempt("replace", "replace-a1"),
+      ]) {
+        yield* ingest(event).pipe(
+          Effect.provideService(FactoryTurnHooks.FactoryTurnHooks, recording),
+        );
+      }
+      assert.deepStrictEqual(
+        ended.map(({ attemptId, turnEpoch, reason }) => [attemptId, turnEpoch, reason]),
+        [["replace-a1", 1, "interrupted"]],
+      );
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const [target] = yield* coordinator.currentTargets("replace" as FactoryRequestId);
+      assert.deepStrictEqual([target?.attemptId, target?.turnOpen], ["replace-a2", true]);
+    }),
+  );
+
   it.effect("keeps a thread stock when draining refuses its new request, even after a lift", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

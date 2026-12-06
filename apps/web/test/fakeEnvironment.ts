@@ -32,6 +32,8 @@ import {
   type OrchestrationV2TurnItem,
   type TerminalMetadataStreamEvent,
   type ResolvedKeybindingsConfig,
+  FACTORY_STEERING_WS_METHODS,
+  FactoryIntentRevision,
 } from "@t3tools/contracts";
 import type {
   ConnectionAttemptError,
@@ -522,6 +524,19 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [WS_METHODS.subscribeServerConfig]: subscribeConfig,
+  // No factory run on any request: the stock composer sends, as without the factory.
+  [FACTORY_STEERING_WS_METHODS.getComposerState]: () =>
+    Effect.succeed({
+      active: false,
+      author: null,
+      intentRevision: FactoryIntentRevision.make(0),
+      controlMode: "open",
+      targets: [],
+      receipts: [],
+      unheldSends: [],
+      unrecordedAgentMessages: [],
+      detectionGaps: [],
+    }),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.

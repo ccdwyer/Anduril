@@ -1,0 +1,343 @@
+import {
+  CommandId,
+  type EnvironmentId,
+  type FactoryIntentRevision,
+  type FactoryRequestId,
+  type FactoryStepId,
+  type SteeringAuthorId,
+  type SteeringSend,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { useEffect, useEffectEvent, useRef } from "react";
+
+import {
+  type ComposerThreadTarget,
+  useComposerDraftStore,
+  useComposerThreadDraft,
+} from "../../composerDraftStore";
+import { toastManager } from "../../components/ui/toast";
+import { randomUUID } from "../../lib/utils";
+import { type FactoryComposerSnapshot, type FactoryComposerTarget } from "./factoryComposerModel";
+import { FactorySteeringComposerView } from "./FactorySteeringComposerView";
+import { isSteeringCommandOpen } from "./steeringCommandView";
+import {
+  buildSteeringSend,
+  joinCorrectionText,
+  resolveSteeringComposer,
+  selectSteeringTarget,
+  splitCorrectionText,
+} from "./steeringComposer.logic";
+import {
+  SteeringRefusal,
+  type SteeringRefusalReason,
+  type SteeringStopOutcome,
+} from "./steeringConnection";
+import * as Schema from "effect/Schema";
+import { dispatchSteeringSend } from "./steeringDispatch";
+import {
+  enqueueSteeringSend,
+  mergeSteeringRecords,
+  type SteeringSendOutcome,
+  unsentSteeringCommands,
+} from "./steeringOutbox";
+import {
+  NO_RECIPIENT,
+  selectSteeringOutbox,
+  steeringOutboxKey,
+  steeringRecipientKey,
+  type SteeringRecipient,
+  useSteeringOutboxStore,
+} from "./steeringOutboxStore";
+
+/** The steering RPCs, as the composer needs them. Errors other than a send's are toasts. */
+export interface FactorySteeringTransport {
+  /** `signal` aborts a request that got no reply in time. */
+  readonly send: (send: SteeringSend, signal?: AbortSignal) => Promise<SteeringSendOutcome>;
+  readonly confirm: (input: {
+    readonly commandId: CommandId;
+    readonly seenIntentRevision: FactoryIntentRevision;
+  }) => Promise<void>;
+  readonly withdraw: (commandId: CommandId) => Promise<void>;
+  readonly clarify: (
+    commandId: CommandId,
+    classification: "immaterial" | "material",
+  ) => Promise<void>;
+  /** Never classified or held. A resend with the same command id retries a failed interrupt. */
+  readonly stop: (
+    input: {
+      readonly commandId: CommandId;
+      readonly requestId: FactoryRequestId;
+      readonly stepId: FactoryStepId;
+    },
+    /** Aborts a Stop with no reply in time, which then ends as `unanswered`. */
+    signal?: AbortSignal,
+  ) => Promise<SteeringStopOutcome>;
+}
+
+const newCommandId = () => CommandId.make(randomUUID());
+/** A Stop with no reply by then is aborted and reported as unanswered. */
+const STOP_REPLY_TIMEOUT_MS = 15_000;
+const isSteeringRefusal = Schema.is(SteeringRefusal);
+
+export function FactorySteeringComposer(props: {
+  readonly environmentId: EnvironmentId;
+  readonly requestId: FactoryRequestId;
+  readonly viewedThreadId: ThreadId | null;
+  /** The stock composer's draft: text carries over in both directions on the swap. */
+  readonly draftTarget: ComposerThreadTarget;
+  readonly snapshot: FactoryComposerSnapshot;
+  readonly author: SteeringAuthorId | null;
+  readonly offline: boolean;
+  readonly transport: FactorySteeringTransport;
+  readonly formatServerTime: (serverMs: number) => string;
+}) {
+  const gt = useGT();
+  const { snapshot, transport, requestId } = props;
+  const key = steeringOutboxKey(props.environmentId, requestId);
+  const outbox = useSteeringOutboxStore(selectSteeringOutbox(key));
+  const updateOutbox = useSteeringOutboxStore((state) => state.update);
+  const draft = useComposerThreadDraft(props.draftTarget);
+  const setPrompt = useComposerDraftStore((state) => state.setPrompt);
+  const recipientKey = steeringRecipientKey(props.environmentId, requestId, props.viewedThreadId);
+  const { selection, autoPinned, picking } = useSteeringOutboxStore(
+    (store) => store.recipients[recipientKey] ?? NO_RECIPIENT,
+  );
+  const setRecipientFor = useSteeringOutboxStore((store) => store.setRecipient);
+  const setRecipient = (change: Partial<SteeringRecipient>) =>
+    setRecipientFor(recipientKey, change);
+  // Each step's Stop keeps its command id from the press until that Stop is delivered, so pressing
+  // Stop again while one is pending, unanswered or failed retries that same Stop (Sol W4).
+  const stopIds = useRef(new Map<FactoryStepId, CommandId>());
+
+  const targets = snapshot.targets;
+  // Fable: the only default is the viewed child; the root and anything else wait for a pick.
+  const viewedStepId =
+    targets.find((target) => target.role === "child" && target.threadId === props.viewedThreadId)
+      ?.stepId ?? null;
+  const state = resolveSteeringComposer({
+    targets,
+    selection,
+    defaultStepId: picking ? null : viewedStepId,
+  });
+  const heldAttachmentCount =
+    draft.images.length +
+    draft.files.length +
+    draft.persistedAttachments.length +
+    draft.terminalContexts.length +
+    draft.previewAnnotations.length +
+    draft.reviewComments.length +
+    draft.threadContexts.length +
+    draft.environmentContexts.length;
+
+  const { text: correctionText, references: contextReferences } = splitCorrectionText(draft.prompt);
+  const withContextReferences = (text: string) => joinCorrectionText(text, contextReferences);
+  // A draft is written for the recipient shown with it, typed here or carried over from the stock
+  // composer: pin it, so if that step ends the PM picks again instead of the text moving silently.
+  // The pin lasts as long as its draft: once sent or emptied, the next draft resolves afresh.
+  const hasDraft = correctionText.trim().length > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the draft's recipient in the per-thread store
+  useEffect(() => {
+    if (selection === null && state.kind === "ready" && hasDraft) {
+      setRecipientFor(recipientKey, {
+        selection: selectSteeringTarget(state.target),
+        autoPinned: true,
+      });
+    } else if (autoPinned && !hasDraft) {
+      setRecipientFor(recipientKey, { selection: null, autoPinned: false });
+    }
+  }, [autoPinned, hasDraft, recipientKey, selection, setRecipientFor, state]);
+
+  const labelFor = (send: SteeringSend) =>
+    targets.find((target) => target.stepId === send.target.stepId)?.label ?? send.target.stepId;
+
+  const mergeRecords = useEffectEvent(
+    (outboxKey: string, records: FactoryComposerSnapshot["records"]) =>
+      updateOutbox(outboxKey, (current) =>
+        mergeSteeringRecords(current, records, { now: Date.now(), labelFor }),
+      ),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- folds the server's command records into the outbox store
+  useEffect(() => {
+    mergeRecords(key, snapshot.records);
+  }, [key, snapshot.records]);
+
+  const dispatch = (commandId: CommandId) => dispatchSteeringSend(key, commandId, transport.send);
+
+  // B1-9: every Send without a known receipt goes again under its own command id. The app-wide
+  // retry (SteeringOutboxCoordinator) covers every thread; this one only adds the reconnect.
+  const resendUnsent = useEffectEvent((outboxKey: string) => {
+    const current = selectSteeringOutbox(outboxKey)(useSteeringOutboxStore.getState());
+    for (const commandId of unsentSteeringCommands(current)) dispatch(commandId);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resends unsent commands once the connection is back
+  useEffect(() => {
+    if (props.offline) return;
+    resendUnsent(key);
+  }, [props.offline, key]);
+
+  const enqueue = (send: SteeringSend, targetLabel: string) => {
+    updateOutbox(key, (current) =>
+      enqueueSteeringSend(current, { send, targetLabel, now: Date.now() }),
+    );
+    if (!props.offline) dispatch(send.commandId);
+  };
+
+  const report = (promise: Promise<void>) =>
+    void promise.catch((error: unknown) =>
+      toastManager.add({
+        type: "error",
+        title: gt`The factory did not accept that`,
+        description: isSteeringRefusal(error)
+          ? refusalText(error.reason, gt)
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      }),
+    );
+
+  const entryFor = (commandId: CommandId) =>
+    outbox.find((entry) => entry.send.commandId === commandId);
+
+  // A new, deliberate Send to the same step against what the author sees now, its current attempt
+  // included; the blocked one stays as it is. A step that has ended comes back undeliverable,
+  // never re-targeted elsewhere.
+  const resendAs = (commandId: CommandId, kind: "steer" | "queue") => {
+    const entry = entryFor(commandId);
+    if (entry === undefined || props.author === null) return;
+    const current = targets.find((target) => target.stepId === entry.send.target.stepId);
+    enqueue(
+      {
+        ...entry.send,
+        commandId: newCommandId(),
+        target:
+          current === undefined
+            ? entry.send.target
+            : { stepId: current.stepId, seenAttemptId: current.attemptId },
+        author: props.author,
+        kind,
+        expectedIntentRevision: snapshot.intentRevision,
+      },
+      entry.targetLabel,
+    );
+  };
+
+  return (
+    <FactorySteeringComposerView
+      state={state}
+      targets={targets}
+      rootTargetable={!snapshot.rootNotRunning}
+      controlMode={snapshot.controlMode}
+      text={correctionText}
+      heldAttachmentCount={heldAttachmentCount}
+      offline={props.offline}
+      canSend={props.author !== null}
+      entries={outbox.filter(isSteeringCommandOpen)}
+      formatServerTime={props.formatServerTime}
+      onTextChange={(text) => setPrompt(props.draftTarget, withContextReferences(text))}
+      onPick={(target: FactoryComposerTarget) => {
+        setRecipient({
+          selection: selectSteeringTarget(target),
+          autoPinned: false,
+          picking: false,
+        });
+      }}
+      onChangeTarget={() => {
+        setRecipient({ selection: null, autoPinned: false, picking: true });
+      }}
+      onSend={(kind) => {
+        if (props.author === null || state.kind !== "ready") return;
+        const send = buildSteeringSend({
+          state,
+          kind,
+          commandId: newCommandId(),
+          author: props.author,
+          requestId,
+          expectedIntentRevision: snapshot.intentRevision,
+          content: correctionText.trim(),
+        });
+        if (send === null) return;
+        // The text now lives in the outbox entry, shown as unsent until its receipt arrives.
+        setPrompt(props.draftTarget, withContextReferences(""));
+        // The recipient belonged to the sent draft; the next draft resolves its own.
+        setRecipient(NO_RECIPIENT);
+        enqueue(send, state.target.label);
+      }}
+      onStop={(stepId) => {
+        const commandId = stopIds.current.get(stepId) ?? newCommandId();
+        stopIds.current.set(stepId, commandId);
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(), STOP_REPLY_TIMEOUT_MS);
+        report(
+          transport.stop({ commandId, requestId, stepId }, deadline.signal).then((result) => {
+            clearTimeout(timer);
+            // Sol W8/W9: once this Stop was delivered through another press, a late reply of this
+            // call neither brings its id back nor asks the PM to press Stop again.
+            if (stopIds.current.get(stepId) !== commandId) return;
+            if (result === "delivered") {
+              stopIds.current.delete(stepId);
+            } else {
+              toastManager.add({
+                type: "error",
+                title:
+                  result === "failed"
+                    ? gt`Stop did not reach the agent`
+                    : result === "unanswered"
+                      ? gt`The factory did not answer the Stop`
+                      : gt`The factory could not save the Stop`,
+                description:
+                  result === "unanswered"
+                    ? gt`The agent may have stopped. Press Stop again to make sure.`
+                    : gt`Press Stop again to retry.`,
+              });
+            }
+          }),
+        );
+      }}
+      onConfirm={(commandId, seenIntentRevision) =>
+        report(transport.confirm({ commandId, seenIntentRevision }))
+      }
+      onWithdraw={(commandId) => report(transport.withdraw(commandId))}
+      onClarify={(commandId, classification) =>
+        report(transport.clarify(commandId, classification))
+      }
+      onQueueNextTurn={(commandId) => resendAs(commandId, "queue")}
+      onResend={(commandId) => resendAs(commandId, "steer")}
+      onChooseTarget={(commandId) => {
+        const entry = entryFor(commandId);
+        if (entry === undefined) return;
+        // The undeliverable text comes back for a new Send; it is never re-sent to another child.
+        // Text already in the box stays; the correction is added below it for the PM to review.
+        const draftText = correctionText.trimEnd();
+        setPrompt(
+          props.draftTarget,
+          withContextReferences(
+            draftText.length === 0 ? entry.send.content : `${draftText}\n\n${entry.send.content}`,
+          ),
+        );
+        setRecipient({ selection: null, autoPinned: false, picking: true });
+      }}
+    />
+  );
+}
+
+function refusalText(reason: SteeringRefusalReason, gt: ReturnType<typeof useGT>): string {
+  switch (reason) {
+    case "not_found":
+      return gt`The factory has no record of that correction.`;
+    case "not_permitted":
+      return gt`You can't do that on this request.`;
+    case "wrong_state":
+      return gt`That correction has already moved on.`;
+    case "revision_moved":
+      return gt`The request changed again. Review the latest change, then confirm.`;
+    case "step_not_active":
+      return gt`That step is no longer running.`;
+    case "command_id_reused":
+      return gt`This conflicts with an earlier action.`;
+    case "store":
+      return gt`The factory could not save that. Try again.`;
+    case "no_answer":
+      return gt`The factory did not answer. Try again.`;
+  }
+}

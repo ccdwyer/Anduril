@@ -54,7 +54,7 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
       `;
       yield* sql`
         CREATE TABLE IF NOT EXISTS fake_events (
-          request_id TEXT NOT NULL, source_seq INTEGER NOT NULL, step_id TEXT,
+          request_id TEXT NOT NULL, source_seq INTEGER NOT NULL, step_id TEXT, attempt_id TEXT,
           payload_json TEXT NOT NULL,
           UNIQUE (request_id, source_seq)
         )
@@ -101,10 +101,10 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
             return FactoryIntentRevision.make(current + 1);
           }),
         activeRequests: () => Effect.sync(() => state.active ?? []),
-        appendSteeringEvent: ({ requestId, stepId, sourceSeq, payload }) =>
+        appendSteeringEvent: ({ requestId, stepId, attemptId, sourceSeq, payload }) =>
           sql`
-            INSERT INTO fake_events (request_id, source_seq, step_id, payload_json)
-            VALUES (${requestId}, ${sourceSeq}, ${stepId}, ${encodePayload(payload)})
+            INSERT INTO fake_events (request_id, source_seq, step_id, attempt_id, payload_json)
+            VALUES (${requestId}, ${sourceSeq}, ${stepId}, ${attemptId}, ${encodePayload(payload)})
           `.pipe(Effect.asVoid, Effect.mapError(fail("appendSteeringEvent"))),
       });
     }),
@@ -117,6 +117,15 @@ export const events = Effect.gen(function* () {
     SELECT payload_json FROM fake_events ORDER BY rowid
   `;
   return rows.map((row) => decodePayload(row.payload_json));
+});
+
+/** Event types with the attempt each was attributed to, in append order. */
+export const eventAttempts = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly payload_json: string; readonly attempt_id: string | null }>`
+    SELECT payload_json, attempt_id FROM fake_events ORDER BY rowid
+  `;
+  return rows.map((row) => [decodePayload(row.payload_json).type, row.attempt_id] as const);
 });
 
 /** Event types with the step each was attributed to, in append order. */

@@ -3,6 +3,9 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { FactoryActivityPanel } from "../factory/activity/FactoryActivityPanel";
+import { FactoryComposerSlot, usesFactoryComposer } from "../factory/steering/FactoryComposerSlot";
+import { FactoryUnheldNotice } from "../factory/steering/FactoryUnheldNotice";
+import { useFactoryComposerConnection } from "../factory/steering/useFactoryComposerConnection";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -1422,6 +1425,15 @@ export default function ChatView(props: ChatViewProps) {
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =
     activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
+  // The request's factory composer state; null keeps the stock composer (Fable, 2026-12-06).
+  const factoryComposer = useFactoryComposerConnection(
+    activeThread
+      ? {
+          environmentId: activeThread.environmentId,
+          requestId: activeThread.lineage.rootThreadId,
+        }
+      : null,
+  );
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
   const activeEnvironmentUnavailableState = (() => {
     if (!activeEnvironmentUnavailable || !activeEnvironmentUnavailableLabel || !activeEnvironment) {
@@ -4109,7 +4121,29 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
-                            {!composerMounted ? null : (
+                            {/* Q10: shown with either composer, so it outlasts the run. */}
+                            {composerMounted &&
+                            activeThread &&
+                            factoryComposer !== null &&
+                            factoryComposer !== "checking" ? (
+                              <FactoryUnheldNotice
+                                snapshot={factoryComposer.snapshot}
+                                environmentId={activeThread.environmentId}
+                                viewedThreadId={activeThread.id}
+                                formatServerDateTime={factoryComposer.formatServerDateTime}
+                              />
+                            ) : null}
+                            {!composerMounted ? null : activeThread &&
+                              usesFactoryComposer(factoryComposer) ? (
+                              <FactoryComposerSlot
+                                connection={factoryComposer}
+                                environmentId={activeThread.environmentId}
+                                requestId={activeThread.lineage.rootThreadId}
+                                viewedThreadId={activeThread.id}
+                                draftTarget={composerDraftTarget}
+                                offline={activeEnvironmentUnavailable}
+                              />
+                            ) : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
@@ -4154,21 +4188,23 @@ export default function ChatView(props: ChatViewProps) {
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
-                                    : ((missingWorkspace && !queuedRunEdit.isEditing
-                                        ? gt`Workspace folder missing`
-                                        : null) ??
-                                      threadHandoffSendBlockReason(activeThreadShell, messages) ??
-                                      (isEnvironmentChanging
-                                        ? gt`Preparing machine`
-                                        : isRevertingCheckpoint
-                                          ? gt`Rewinding conversation`
-                                          : feedbackUploading
-                                            ? gt`Sending feedback`
-                                            : threadDetailLoading
-                                              ? gt`Messages loading`
-                                              : worktreeSetupBlocksSend
-                                                ? gt`Preparing worktree`
-                                                : projectCloneSendBlockReason))
+                                    : factoryComposer === "checking"
+                                      ? gt`Checking for a factory run`
+                                      : ((missingWorkspace && !queuedRunEdit.isEditing
+                                          ? gt`Workspace folder missing`
+                                          : null) ??
+                                        threadHandoffSendBlockReason(activeThreadShell, messages) ??
+                                        (isEnvironmentChanging
+                                          ? gt`Preparing machine`
+                                          : isRevertingCheckpoint
+                                            ? gt`Rewinding conversation`
+                                            : feedbackUploading
+                                              ? gt`Sending feedback`
+                                              : threadDetailLoading
+                                                ? gt`Messages loading`
+                                                : worktreeSetupBlocksSend
+                                                  ? gt`Preparing worktree`
+                                                  : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 bannerItems={

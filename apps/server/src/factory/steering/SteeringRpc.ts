@@ -1,0 +1,465 @@
+import {
+  CommandId,
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  type FactoryRequestId,
+  FactoryStepId,
+  MessageId,
+  FactorySteeringResolutionRefused,
+  FactorySteeringSendRefused,
+  FactorySteeringStateError,
+  FactorySteeringStopRefused,
+  type SteeringAuthorId,
+  type SteeringClarifyInput,
+  type SteeringComposerReceipt,
+  type SteeringComposerState,
+  type SteeringComposerStateInput,
+  type SteeringComposerTargetView,
+  type SteeringConfirmation,
+  type SteeringConfirmationChange,
+  type SteeringConfirmInput,
+  type SteeringReceipt,
+  SteeringReceiptStatus,
+  SteeringSend,
+  type SteeringSendRequest,
+  type SteeringStopInput,
+  type SteeringDetectionGap,
+  type SteeringUnheldMessage,
+  type SteeringWithdrawInput,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as Config from "effect/Config";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
+import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
+import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
+import { SteeringSessionSubject } from "./SteeringAttribution.ts";
+import * as SteeringClassification from "./SteeringClassification.ts";
+import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
+import * as SteeringIdentity from "./SteeringIdentity.ts";
+import * as SteeringReceipts from "./SteeringReceipts.ts";
+import * as SteeringResolution from "./SteeringResolution.ts";
+import * as SteeringRouting from "./SteeringRouting.ts";
+import * as SteeringStops from "./SteeringStops.ts";
+import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
+
+export type SteeringRpcSession = Pick<AuthenticatedSession, "scopes" | "subject">;
+
+type ResolveResult = { readonly alreadyDone: boolean };
+
+/**
+ * B1-12: the PM composer's calls. Every actor comes from the session through SteeringIdentity;
+ * each committed transition records the principal and the session subject (Fable's identity ruling).
+ */
+export class SteeringRpc extends Context.Service<
+  SteeringRpc,
+  {
+    readonly getComposerState: (
+      input: typeof SteeringComposerStateInput.Type,
+      session: SteeringRpcSession,
+    ) => Effect.Effect<SteeringComposerState, FactorySteeringStateError>;
+    readonly send: (
+      input: SteeringSendRequest,
+      session: SteeringRpcSession,
+    ) => Effect.Effect<SteeringReceipt, FactorySteeringSendRefused>;
+    readonly confirm: (
+      input: typeof SteeringConfirmInput.Type,
+      session: SteeringRpcSession,
+    ) => Effect.Effect<ResolveResult, FactorySteeringResolutionRefused>;
+    readonly withdraw: (
+      input: typeof SteeringWithdrawInput.Type,
+      session: SteeringRpcSession,
+    ) => Effect.Effect<ResolveResult, FactorySteeringResolutionRefused>;
+    readonly clarify: (
+      input: typeof SteeringClarifyInput.Type,
+      session: SteeringRpcSession,
+    ) => Effect.Effect<ResolveResult, FactorySteeringResolutionRefused>;
+    readonly stop: (
+      input: typeof SteeringStopInput.Type,
+      session: SteeringRpcSession,
+    ) => Effect.Effect<SteeringStops.StopResult, FactorySteeringStopRefused>;
+  }
+>()("t3/factory/steering/SteeringRpc") {}
+
+const decodeSend = Schema.decodeUnknownSync(Schema.fromJsonString(SteeringSend));
+// Rows are written only by steering; a row that fails to decode is a defect.
+const decodeStatus = Schema.decodeUnknownSync(SteeringReceiptStatus);
+
+interface TargetRow {
+  readonly thread_id: string;
+  readonly step_id: string;
+  readonly parent_step_id: string | null;
+  readonly label: string;
+  readonly attempt_id: string | null;
+}
+
+interface CommandRow {
+  readonly command_id: string;
+  readonly payload_json: string;
+  readonly delivery_state: string;
+  readonly expected_intent_revision: number;
+  readonly blocked_reason: string | null;
+  readonly wait_class: string | null;
+  readonly wait_deadline_ms: number | null;
+  readonly delivery_level: string | null;
+  readonly continued_from_epoch: number | null;
+  readonly not_applied: string | null;
+  readonly checks: number;
+  readonly failed_checks: number;
+  readonly escalation: number | null;
+}
+
+const statusOf = (row: CommandRow): SteeringReceiptStatus =>
+  decodeStatus({
+    blockedReason: row.delivery_state === "blocked" ? row.blocked_reason : null,
+    toolWait:
+      row.delivery_state === "waiting_on_tool" && row.wait_deadline_ms !== null
+        ? {
+            label: "Correction waits for the running tool",
+            waitClass: row.wait_class ?? "tool",
+            deadlineAtMs: row.wait_deadline_ms,
+          }
+        : null,
+    deliveryLevel: row.delivery_level,
+    continued: row.continued_from_epoch !== null,
+    notApplied: row.not_applied,
+    verified: row.checks === 0 ? null : { passed: row.failed_checks === 0 },
+    escalation: row.escalation === 2 ? "owner" : row.escalation === 1 ? "author" : null,
+  });
+
+const epochMillis = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
+
+const unheldMessage = (
+  threadId: string,
+  messageId: string,
+  committedAt: string,
+): SteeringUnheldMessage => ({
+  threadId: ThreadId.make(threadId),
+  messageId: MessageId.make(messageId),
+  atMs: epochMillis(committedAt),
+});
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
+  const identity = yield* SteeringIdentity.SteeringIdentity;
+  const receipts = yield* SteeringReceipts.SteeringReceipts;
+  const routing = yield* SteeringRouting.SteeringRouting;
+  const classification = yield* SteeringClassification.SteeringClassification;
+  const resolution = yield* SteeringResolution.SteeringResolution;
+  const stops = yield* SteeringStops.SteeringStops;
+  const control = yield* FactoryDrainControl.FactoryDrainControl;
+  const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
+  const port = yield* SteeringUpstreamDelivery.makePort;
+  const unheld = yield* FactoryUnheldSends.FactoryUnheldSends;
+  const agentSends = yield* FactoryAgentSendGate.FactoryAgentSendGate;
+
+  // With the factory off nobody acts, so no stray receipt is written for a request that is not.
+  const actorOf = (session: SteeringRpcSession): SteeringAuthorId | null =>
+    enabled ? identity.actorOf(session) : null;
+
+  // The services record each transition with this session, inside the transition's transaction.
+  const asSession =
+    (session: SteeringRpcSession) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.provideService(effect, SteeringSessionSubject, session.subject);
+
+  // Delivery owns its own recovery: a failure leaves the command for a resend to route again.
+  // Every route re-resolves the step first, so a confirm and a replayed Send agree on the attempt.
+  const routeLogged = (commandId: CommandId) =>
+    routing.routeToCurrent(commandId).pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        Effect.logWarning("factory.steering.route-failed", { commandId, cause }),
+      ),
+    );
+
+  const targetOf = Effect.fn("SteeringRpc.targetOf")(function* (row: TargetRow) {
+    const role = row.parent_step_id === null ? ("root" as const) : ("child" as const);
+    const upstream =
+      row.attempt_id === null ? null : yield* port.target(FactoryAttemptId.make(row.attempt_id));
+    const harness = upstream === null ? null : yield* port.driverOf(upstream);
+    const capabilities = SteeringUpstreamDelivery.capabilitiesOf(harness);
+    const sameTurn = capabilities?.sameTurn === true;
+    const nextTurn = capabilities?.nextTurn === true;
+    const label = row.label.trim();
+    return {
+      stepId: FactoryStepId.make(row.step_id),
+      attemptId: row.attempt_id === null ? null : FactoryAttemptId.make(row.attempt_id),
+      parentStepId: row.parent_step_id === null ? null : FactoryStepId.make(row.parent_step_id),
+      label: TrimmedNonEmptyString.make(label === "" ? row.step_id : label),
+      threadId: ThreadId.make(row.thread_id),
+      role,
+      harness,
+      capabilities: { sameTurn, nextTurn },
+      unavailable:
+        row.attempt_id === null
+          ? "not_running"
+          : sameTurn || nextTurn
+            ? null
+            : "harness_cannot_take_corrections",
+    } satisfies SteeringComposerTargetView;
+  });
+
+  const getComposerState: SteeringRpc["Service"]["getComposerState"] = Effect.fn(
+    "SteeringRpc.getComposerState",
+  )(
+    function* ({ requestId }, session) {
+      yield* unheld.scan;
+      // One read snapshot, so a receipt and its folded status always agree.
+      return yield* sql.withTransaction(readState(requestId, session));
+    },
+    Effect.mapError(
+      (cause) =>
+        new FactorySteeringStateError({ message: `Steering state unavailable: ${cause._tag}` }),
+    ),
+  );
+
+  const readState = Effect.fn("SteeringRpc.readState")(function* (
+    requestId: FactoryRequestId,
+    session: SteeringRpcSession,
+  ) {
+    // The root always; a child only while an attempt runs it.
+    const targetRows = yield* sql<TargetRow>`
+        SELECT t.thread_id, t.step_id, t.parent_step_id, t.label,
+               (SELECT a.attempt_id FROM factory_attempts a
+                WHERE a.request_id = t.request_id AND a.step_id = t.step_id AND a.active = 1
+                ORDER BY a.lease_fence DESC LIMIT 1) AS attempt_id
+        FROM factory_threads t
+        WHERE t.request_id = ${requestId}
+        ORDER BY t.parent_step_id IS NOT NULL, t.step_id
+      `;
+    const targets = yield* Effect.forEach(
+      targetRows.filter((row) => row.parent_step_id === null || row.attempt_id !== null),
+      targetOf,
+    );
+    const [activeRow] = yield* sql<{ readonly active: number }>`
+        SELECT EXISTS (
+          SELECT 1 FROM factory_attempts WHERE request_id = ${requestId} AND active = 1
+        ) AS active
+      `;
+    const commandRows = yield* sql<CommandRow>`
+        SELECT c.command_id, c.payload_json, c.delivery_state, c.expected_intent_revision,
+               c.blocked_reason, c.wait_class,
+               c.wait_deadline_ms, c.delivery_level, c.continued_from_epoch,
+               (SELECT a.cause FROM factory_steering_applications a
+                WHERE a.command_id = c.command_id AND a.delivery_id = c.delivery_id
+                  AND a.verdict = 'not_applied') AS not_applied,
+               (SELECT COUNT(*) FROM factory_steering_verifications v
+                WHERE v.command_id = c.command_id AND v.delivery_id = c.delivery_id) AS checks,
+               (SELECT COUNT(*) FROM factory_steering_verifications v
+                WHERE v.command_id = c.command_id AND v.delivery_id = c.delivery_id
+                  AND v.passed = 0) AS failed_checks,
+               (SELECT MAX(CASE h.escalation_level WHEN 'owner' THEN 2 WHEN 'author' THEN 1
+                           ELSE 0 END)
+                FROM factory_steering_holds h
+                WHERE h.command_id = c.command_id AND h.state = 'held') AS escalation
+        FROM factory_steering_commands c
+        WHERE c.request_id = ${requestId}
+        ORDER BY c.receipt_order
+      `;
+    const intentRevision = yield* coordinator.currentIntentRevision(requestId);
+    // Fable Q1: the author sees each change made since the Send was written before confirming.
+    const confirmationOf = Effect.fn("SteeringRpc.confirmationOf")(function* (row: CommandRow) {
+      if (row.delivery_state !== "needs_confirmation") return null;
+      const seenRevision = FactoryIntentRevision.make(row.expected_intent_revision);
+      const changeRows = yield* sql<{
+        readonly intent_revision: number;
+        readonly created_at: string;
+        readonly payload_json: string;
+      }>`
+        SELECT r.intent_revision, r.created_at, c.payload_json
+        FROM factory_steering_revisions r
+        JOIN factory_steering_commands c ON c.command_id = r.command_id
+        WHERE r.request_id = ${requestId}
+          AND r.intent_revision > ${seenRevision} AND r.intent_revision <= ${intentRevision}
+        ORDER BY r.intent_revision
+      `;
+      const changes = changeRows.map((change): SteeringConfirmationChange => {
+        const made = decodeSend(change.payload_json);
+        return {
+          revision: FactoryIntentRevision.make(change.intent_revision),
+          summary: made.content,
+          author: made.author,
+          atMs: DateTime.toEpochMillis(DateTime.makeUnsafe(change.created_at)),
+        };
+      });
+      return {
+        seenRevision,
+        currentRevision: intentRevision,
+        changes,
+        omittedCount: Math.max(0, intentRevision - seenRevision - changes.length),
+      } satisfies SteeringConfirmation;
+    });
+    const entries = yield* Effect.forEach(commandRows, (row) =>
+      Effect.gen(function* () {
+        const receipt = yield* receipts.get(CommandId.make(row.command_id));
+        if (Option.isNone(receipt)) return Option.none<SteeringComposerReceipt>();
+        const confirmation = yield* confirmationOf(row);
+        return Option.some<SteeringComposerReceipt>({
+          ...receipt.value,
+          // The receipt keeps the revision it was held at; Confirm checks the live one.
+          ...(confirmation === null ? {} : { currentIntentRevision: confirmation.currentRevision }),
+          status: statusOf(row),
+          send: decodeSend(row.payload_json),
+          confirmation,
+        });
+      }),
+    );
+    // Fable Q10: what reached the request's threads outside steering, for the PM to see.
+    const threadIds = new Set(targetRows.map((row) => row.thread_id));
+    const unheldSends = (yield* unheld.all).flatMap((row) =>
+      threadIds.has(row.threadId)
+        ? [unheldMessage(row.threadId, row.messageId, row.committedAt)]
+        : [],
+    );
+    const unrecordedAgentMessages = (yield* agentSends.unrecordedAgentMessages).flatMap((row) =>
+      threadIds.has(row.threadId)
+        ? [unheldMessage(row.threadId, row.messageId, row.createdAt)]
+        : [],
+    );
+    // Fable 17:17 condition 3. A factory-wide gap concerns this request only if it ends after the
+    // request's first thread began; upstream keeps every thread's creation event.
+    const [first] =
+      threadIds.size === 0
+        ? []
+        : yield* sql<{ readonly sequence: number | null }>`
+            SELECT MIN(sequence) AS sequence FROM orchestration_events
+            WHERE aggregate_kind = 'thread' AND event_type = 'thread.created'
+              AND stream_id IN ${sql.in([...threadIds])}
+          `;
+    const startedAt = first?.sequence ?? null;
+    const detectionGaps = (yield* unheld.gaps).flatMap((gap): Array<SteeringDetectionGap> => {
+      const concerns =
+        gap.requestId === null
+          ? startedAt === null || gap.throughSequence >= startedAt
+          : threadIds.has(gap.requestId) || (gap.threadId !== null && threadIds.has(gap.threadId));
+      if (!concerns) return [];
+      const endMs = epochMillis(gap.endAt);
+      return [
+        {
+          cause: gap.cause,
+          threadId:
+            gap.requestId === null || gap.threadId === null ? null : ThreadId.make(gap.threadId),
+          // Upstream stamps a message before it commits, so the two can cross by seconds.
+          startMs: gap.startAt === null ? null : Math.min(epochMillis(gap.startAt), endMs),
+          endMs,
+          detectedAtMs: epochMillis(gap.detectedAt),
+        },
+      ];
+    });
+    return {
+      // With the factory off its composer never shows: nobody could act in it.
+      active: enabled && activeRow?.active === 1,
+      author: actorOf(session),
+      intentRevision,
+      controlMode: yield* control.mode,
+      targets,
+      receipts: entries.flatMap((entry) => (Option.isSome(entry) ? [entry.value] : [])),
+      unheldSends,
+      unrecordedAgentMessages,
+      detectionGaps,
+    } satisfies SteeringComposerState;
+  });
+
+  const send: SteeringRpc["Service"]["send"] = Effect.fn("SteeringRpc.send")(
+    function* (input, session) {
+      const refuse = (reason: FactorySteeringSendRefused["reason"]) =>
+        new FactorySteeringSendRefused({ commandId: input.commandId, reason });
+      const author = actorOf(session);
+      if (author === null) return yield* refuse("not_permitted");
+      const { receipt } = yield* receipts.receive({ ...input, author }).pipe(
+        asSession(session),
+        Effect.catchTags({
+          SteeringCommandIdReused: () => Effect.fail(refuse("command_id_reused")),
+          SteeringFutureRevision: () => Effect.fail(refuse("future_revision")),
+          SteeringReceiptStoreError: () => Effect.fail(refuse("store")),
+          SteeringCoordinatorError: () => Effect.fail(refuse("store")),
+        }),
+      );
+      // Delivery first; the publication track runs beside it, never before it (B1-10).
+      yield* routeLogged(input.commandId);
+      yield* classification.start(input.commandId);
+      const latest = yield* receipts
+        .get(input.commandId)
+        .pipe(Effect.catchTags({ SteeringReceiptStoreError: () => Effect.succeedNone }));
+      return Option.getOrElse(latest, () => receipt);
+    },
+  );
+
+  const resolve = <A extends { readonly commandId: CommandId }>(
+    action: "confirm" | "withdraw" | "clarify",
+    run: (
+      input: A,
+      actor: SteeringAuthorId,
+    ) => Effect.Effect<
+      ResolveResult,
+      | SteeringResolution.SteeringResolutionRefused
+      | SteeringResolution.SteeringResolutionStoreError
+      | SteeringCoordinatorPort.SteeringCoordinatorError
+    >,
+  ) =>
+    Effect.fn(`SteeringRpc.${action}`)(function* (input: A, session: SteeringRpcSession) {
+      const refuse = (reason: FactorySteeringResolutionRefused["reason"]) =>
+        new FactorySteeringResolutionRefused({ commandId: input.commandId, reason });
+      const actor = actorOf(session);
+      if (actor === null) return yield* refuse("not_permitted");
+      return yield* run(input, actor).pipe(
+        asSession(session),
+        Effect.catchTags({
+          SteeringResolutionRefused: (error) => Effect.fail(refuse(error.reason)),
+          SteeringResolutionStoreError: () => Effect.fail(refuse("store")),
+          SteeringCoordinatorError: () => Effect.fail(refuse("store")),
+        }),
+      );
+    });
+
+  const confirm: SteeringRpc["Service"]["confirm"] = (input, session) =>
+    resolve("confirm", (command: typeof input, actor) => resolution.confirm({ ...command, actor }))(
+      input,
+      session,
+    ).pipe(
+      // A confirmed Send is received again and goes back to delivery, to the step's current attempt.
+      Effect.tap(() => routeLogged(input.commandId)),
+    );
+
+  const withdraw: SteeringRpc["Service"]["withdraw"] = resolve(
+    "withdraw",
+    (input: typeof SteeringWithdrawInput.Type, actor) => resolution.withdraw({ ...input, actor }),
+  );
+
+  const clarify: SteeringRpc["Service"]["clarify"] = resolve(
+    "clarify",
+    (input: typeof SteeringClarifyInput.Type, actor) => resolution.clarify({ ...input, actor }),
+  );
+
+  const stop: SteeringRpc["Service"]["stop"] = Effect.fn("SteeringRpc.stop")(
+    function* (input, session) {
+      const refuse = (reason: FactorySteeringStopRefused["reason"]) =>
+        new FactorySteeringStopRefused({ commandId: input.commandId, reason });
+      const actor = actorOf(session);
+      if (actor === null) return yield* refuse("not_permitted");
+      return yield* stops.stop({ ...input, actor }).pipe(
+        asSession(session),
+        Effect.catchTags({
+          SteeringStopRefused: (error) => Effect.fail(refuse(error.reason)),
+          SteeringStopStoreError: () => Effect.fail(refuse("store")),
+          SteeringCoordinatorError: () => Effect.fail(refuse("store")),
+        }),
+      );
+    },
+  );
+
+  return SteeringRpc.of({ getComposerState, send, confirm, withdraw, clarify, stop });
+});
+
+export const layer = Layer.effect(SteeringRpc, make);

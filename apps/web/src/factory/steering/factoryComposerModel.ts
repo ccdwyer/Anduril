@@ -1,0 +1,100 @@
+import type {
+  FactoryControlMode,
+  FactoryIntentRevision,
+  SteeringComposerTarget,
+  SteeringDetectionGap,
+  SteeringSend,
+  SteeringUnheldMessage,
+  ThreadId,
+} from "@t3tools/contracts";
+
+import type { SteeringCommandRecord } from "./steeringCommandView";
+import type { SteeringComposerState } from "./steeringComposer.logic";
+
+/** What the server's routing says this target can take right now (B1-13 capability detection). */
+export interface FactoryTargetCapabilities {
+  readonly sameTurn: boolean;
+  readonly nextTurn: boolean;
+}
+
+/**
+ * Why the server says a target cannot take a correction; null when its capabilities decide.
+ * `not_running`: only the root is listed without an active run; children are listed while active.
+ */
+export type FactoryTargetUnavailable = "harness_cannot_take_corrections" | "not_running";
+
+export type FactoryComposerTarget = SteeringComposerTarget & {
+  /** The thread that shows this step; the viewed one is the only default target. */
+  readonly threadId: ThreadId;
+  readonly role: "root" | "child";
+  /** The provider driver id, e.g. "claudeAgent". Wording only, never what is offered. */
+  readonly harness: string;
+  readonly capabilities: FactoryTargetCapabilities;
+  readonly unavailable: FactoryTargetUnavailable | null;
+};
+
+/**
+ * A command as the server records it, with its original Send. After a step ends, `send.target`
+ * still names the old step: it is what the Send said, never the current target.
+ */
+export type FactoryComposerRecord = SteeringCommandRecord & { readonly send: SteeringSend };
+
+/**
+ * One request's composer state from the server (`factory.steering.getComposerState`). `active`
+ * alone decides whether the factory composer replaces the stock one: a request whose children
+ * cannot take a steer still closes the hold-free stock path (Fable, 2026-12-06).
+ */
+export interface FactoryComposerSnapshot {
+  readonly active: boolean;
+  readonly intentRevision: FactoryIntentRevision;
+  readonly controlMode: FactoryControlMode;
+  /** Threads with an active attempt, the root's included while its agent runs. */
+  readonly targets: ReadonlyArray<FactoryComposerTarget>;
+  /** The root's agent is not running, so it cannot be named; the composer says so. */
+  readonly rootNotRunning: boolean;
+  readonly records: ReadonlyArray<FactoryComposerRecord>;
+  /** Q10 (Fable): a person's stock Sends that went in while the request ran. Oldest first. */
+  readonly unheldSends: ReadonlyArray<SteeringUnheldMessage>;
+  /** Q10 agent rule: agent messages with no send on record; empty when the gate held. */
+  readonly unrecordedAgentMessages: ReadonlyArray<SteeringUnheldMessage>;
+  /** Periods the check could not see (Fable, 17:17 UTC); permanent, never a fault in the run. */
+  readonly detectionGaps: ReadonlyArray<SteeringDetectionGap>;
+}
+
+export interface FactorySendOptions {
+  readonly steer: boolean;
+  readonly queue: boolean;
+  /** The resolved target takes neither: shown before the author types. */
+  readonly limitation: {
+    readonly harness: string;
+    readonly unavailable: FactoryTargetUnavailable | null;
+  } | null;
+}
+
+/** Steer and Queue follow the target's reported capabilities; nothing is offered without one. */
+export const factorySendOptions = (
+  state: SteeringComposerState<FactoryComposerTarget>,
+): FactorySendOptions => {
+  if (state.kind !== "ready") return { steer: false, queue: false, limitation: null };
+  const { capabilities, harness, unavailable } = state.target;
+  const steer = capabilities.sameTurn && unavailable === null;
+  const queue = capabilities.nextTurn && unavailable === null;
+  return {
+    steer,
+    queue,
+    limitation: steer || queue ? null : { harness, unavailable },
+  };
+};
+
+/** The driver id as a PM reads it. */
+export const harnessDisplayName = (harness: string): string => {
+  switch (harness) {
+    case "claudeAgent":
+    case "claude":
+      return "Claude";
+    case "codex":
+      return "Codex";
+    default:
+      return harness;
+  }
+};

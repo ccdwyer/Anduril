@@ -13,6 +13,23 @@ import {
   FactorySubscribeActivityInput,
 } from "./factory.ts";
 import {
+  FACTORY_STEERING_WS_METHODS,
+  FactorySteeringResolutionRefused,
+  FactorySteeringSendRefused,
+  FactorySteeringStateError,
+  FactorySteeringStopRefused,
+  SteeringClarifyInput,
+  SteeringComposerState,
+  SteeringComposerStateInput,
+  SteeringConfirmInput,
+  SteeringResolveResult,
+  SteeringSendRequest,
+  SteeringStopInput,
+  SteeringStopResult,
+  SteeringWithdrawInput,
+} from "./factorySteeringRpc.ts";
+import { SteeringReceipt } from "./factorySteering.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -2674,6 +2691,45 @@ const WsFactorySubscribeActivityRpc = Rpc.make(FACTORY_WS_METHODS.subscribeActiv
   stream: true,
 });
 
+// B1 steering: the PM composer.
+const WsFactorySteeringGetComposerStateRpc = Rpc.make(
+  FACTORY_STEERING_WS_METHODS.getComposerState,
+  {
+    payload: SteeringComposerStateInput,
+    success: SteeringComposerState,
+    error: Schema.Union([FactorySteeringStateError, EnvironmentAuthorizationError]),
+  },
+);
+const WsFactorySteeringSendRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.send, {
+  payload: SteeringSendRequest,
+  success: SteeringReceipt,
+  error: Schema.Union([FactorySteeringSendRefused, EnvironmentAuthorizationError]),
+});
+const steeringResolutionError = Schema.Union([
+  FactorySteeringResolutionRefused,
+  EnvironmentAuthorizationError,
+]);
+const WsFactorySteeringConfirmRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.confirm, {
+  payload: SteeringConfirmInput,
+  success: SteeringResolveResult,
+  error: steeringResolutionError,
+});
+const WsFactorySteeringWithdrawRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.withdraw, {
+  payload: SteeringWithdrawInput,
+  success: SteeringResolveResult,
+  error: steeringResolutionError,
+});
+const WsFactorySteeringClarifyRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.clarify, {
+  payload: SteeringClarifyInput,
+  success: SteeringResolveResult,
+  error: steeringResolutionError,
+});
+const WsFactorySteeringStopRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.stop, {
+  payload: SteeringStopInput,
+  success: SteeringStopResult,
+  error: Schema.Union([FactorySteeringStopRefused, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2956,4 +3012,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   // B1 live progress
   WsFactorySubscribeActivityRpc,
+  // B1 steering
+  WsFactorySteeringGetComposerStateRpc,
+  WsFactorySteeringSendRpc,
+  WsFactorySteeringConfirmRpc,
+  WsFactorySteeringWithdrawRpc,
+  WsFactorySteeringClarifyRpc,
+  WsFactorySteeringStopRpc,
 ).middleware(RpcScopeAuthorization);
