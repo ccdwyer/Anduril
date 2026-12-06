@@ -173,6 +173,33 @@ and owner rules stay in code behind one replaceable lookup, `SteeringIdentity`.
 - The boundary also rests on Q6: a builder running as the same macOS user can read the desktop session's
   credentials.
 
+## Q10. Stock Sends and agent sends into a running request (2026-12-06 15:29 UTC)
+
+**Clients.** While a factory request has a running run, the server refuses a client's stock Send to any of its
+threads, root included (composer ruling, condition 1). `FactoryStockSendGate` sits on the client dispatch path
+only.
+
+- **Refused:** a message, an edited, started or promoted queued message, a guest's message, and a retried launch.
+  The refusal says to use the factory composer.
+- **Still open:** Stop and interrupt, answers to the agent's own questions and approvals, and cancelling a queued
+  message.
+- **Running is decided at dispatch** from upstream's thread and run projection, never from the factory's ingest.
+  The request is the thread's lineage root, or for a workflow step the whole workflow run, with every subagent
+  under it. A root the drain kept stock is exempt.
+- **Server origin comes from the code path.** A client that claims a server origin is still refused.
+- **Answers are recorded, not held.** An answer to the agent's question in a running request records who answered,
+  from which session and when, and in which request (`factory_steering_answers`). The record is written before
+  dispatch; the command's upstream receipt shows whether the answer was accepted.
+- **Running includes a queued run**, which starts before the Send is decided.
+
+**Agents.** An agent in the request may send only to its own descendants, and each send is recorded as
+agent-authored. Sends up or across the tree, and every send from outside the request, are refused. Membership and
+ancestry come from a synchronous source, never `factory_threads`. An agent send is never a PM command. Its record
+holds the sender thread, target step, command id and the sender's intent revision, marked stale when behind. A
+consistency check reports a landed agent message with no record. Refusals are recorded, with a clear error. Under
+freeze agent sends are refused; under drain they are allowed. The down-the-tree rule goes into the register
+amendment before B1 scoring.
+
 ## Where the code stands
 
 The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
@@ -269,8 +296,13 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   apart when its session starts.
 - Q8: Claude prompt binding is not built, so B1 cannot score on Claude yet. Codex steers reach only the exact
   open provider turn.
-- Q9: the agent-authored rule for thread-tool sends and the stock-Send refusal are not built. Both are scoring
-  prerequisites.
+- Q10: the agent-send rule is not built. It is a scoring prerequisite. The stock-Send refusal for clients is built.
+- Q10: a root the drain refuses is refused stock Sends until the ingest records it stock (it fails closed).
+- Q10 (Fable, 2026-12-06 15:52 UTC, accepted exception): the refusal is checked just before queueing, and a run
+  started by another actor in the few milliseconds after that check is not seen.
+- Q10 follow-up, a scoring prerequisite: detect afterwards any client message committed to a thread while its
+  request had an active run, record it as an unheld Send (thread, message, time), show it to the PM and count it in
+  every qualification report. Any unheld Send voids a scored trial. Its test injects the interleaving. Not built.
 - Escalate on a Blocked delivery has no command; Fable has not ruled. The composer shows Stop only.
 - No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with

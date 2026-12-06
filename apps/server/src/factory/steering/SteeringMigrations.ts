@@ -333,6 +333,25 @@ const migration0013 = Effect.gen(function* () {
   `;
 });
 
+const migration0014 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable, 2026-12-06 15:29 UTC: an answer to the agent's own question in an active factory
+  // request is not held, but the factory record keeps who answered, when and in which request.
+  // Written before dispatch; the command's upstream receipt says whether it was accepted.
+  yield* sql`
+    CREATE TABLE factory_steering_answers (
+      command_id TEXT PRIMARY KEY NOT NULL,
+      request_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      runtime_request_id TEXT NOT NULL,
+      principal TEXT,
+      session_id TEXT NOT NULL,
+      session_subject TEXT NOT NULL,
+      submitted_at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -347,9 +366,10 @@ const loader = Migrator.fromRecord({
   "11_SteeringDrainControl": migration0011,
   "12_SteeringFreezeHolds": migration0012,
   "13_SteeringActors": migration0013,
+  "14_SteeringAnswers": migration0014,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 13;
+const LATEST_STEERING_MIGRATION_ID = 14;
 
 const run = Migrator.make({});
 
