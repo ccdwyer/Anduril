@@ -24369,6 +24369,8 @@
   ],
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
   "59152414d300d60b": "Postęp na żywo",
+  "b800168bde95c8de": "Factory zamrożona: żadna nowa praca się nie zaczyna",
+  "4f564a0d983b4083": "Factory w trybie opróżniania: żadne nowe żądania się nie zaczynają",
   "3b189076e7bb6542": "Wyświetlana jest ostatnia aktualizacja otrzymana przed utratą połączenia.",
   "b134f0b607456aad": "Ostatnia aktywność",
   "318cc5fe290cd291": ["Czeka na: ", ["detail"]],
@@ -24379,6 +24381,7 @@
   "78527993512f3ffd": "Utracono kontakt",
   "a9d5dc18fbdd6a54": ["Wymaga Twojej uwagi: ", ["detail"]],
   "1256eae5cf44cf3b": ["Zablokowane: ", ["detail"]],
+  "ed47ca0a82d0e786": "Wstrzymano: factory jest zamrożona",
   "d679b961cc443b19": ["Ostatnia akcja: ", ["label"], ", czas nieznany"],
   "3e06c51c4ea88e1f": ["Ostatnia akcja: ", ["label"], ", ", ["elapsed"]],
   "e140442e8b4cb6a5": [

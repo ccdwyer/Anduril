@@ -215,6 +215,8 @@ export const FactoryActivityState = Schema.Literals([
   "needs_you",
   "blocked",
   "idle",
+  /** B1-18: no open turn while the factory is frozen; freeze is the reason, not a stall. */
+  "paused",
 ]);
 export type FactoryActivityState = typeof FactoryActivityState.Type;
 
@@ -306,6 +308,10 @@ export const FactoryActivityProjection = Schema.Struct({
       since: Schema.Number,
     }),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** B1-18: the factory's mode as last announced to this request. Older projections are open. */
+  controlMode: Schema.Literals(["open", "drain", "freeze"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed("open" as const)),
+  ),
   lateCount: NonNegativeInt,
   unknownCount: NonNegativeInt,
 });

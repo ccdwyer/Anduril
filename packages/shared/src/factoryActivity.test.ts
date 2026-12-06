@@ -709,6 +709,68 @@ describe("factoryActivity corrections (B1-13, B1-17)", () => {
   });
 });
 
+describe("factoryActivity factory mode (B1-18)", () => {
+  const control = (at: number, mode: string, label = `Factory ${mode}`) =>
+    ev({
+      kind: "steer",
+      receivedAt: at,
+      emitterId: "coordinator:steering:thread",
+      label,
+      payload: { type: "control.changed", mode, previousMode: "open", setBy: "pm", reason: "test" },
+    });
+
+  it("shows the mode on the run and pauses a run with nothing open under freeze", () => {
+    const between = [
+      handshake(T0),
+      turnStarted(T0),
+      ev({
+        kind: "action",
+        receivedAt: T0 + 1_000,
+        label: "Turn finished",
+        payload: { type: "action", itemKind: FACTORY_TURN_ENDED },
+      }),
+    ];
+    assert.strictEqual(view([...between, control(T0 + 2_000, "drain")], T0 + 3_000).state, "idle");
+    assert.strictEqual(
+      view([...between, control(T0 + 2_000, "drain")], T0 + 3_000).controlMode,
+      "drain",
+    );
+    const frozen = foldFactoryEvents([...between, control(T0 + 2_000, "freeze", "Factory frozen")]);
+    assert.strictEqual(frozen.recentActions.at(-1)?.label, "Factory frozen");
+    assert.deepStrictEqual(
+      [
+        factoryActivityViewAt(frozen, T0 + 3_000).state,
+        factoryActivityViewAt(frozen, T0 + 3_000).controlMode,
+      ],
+      ["paused", "freeze"],
+    );
+    // A hold kept by freeze is a row only: no one needs to act on it.
+    const held = foldFactoryEvents(
+      [
+        ev({
+          kind: "steer",
+          receivedAt: T0 + 2_500,
+          emitterId: "coordinator:steering:thread",
+          label: "Held: the factory is frozen",
+          payload: { type: "hold.frozen", holdId: "hold-1", commandId: "cmd-1" },
+        }),
+      ],
+      frozen,
+    );
+    assert.strictEqual(held.recentActions.at(-1)?.label, "Held: the factory is frozen");
+    assert.strictEqual(factoryActivityViewAt(held, T0 + 3_000).state, "paused");
+    // Freeze never interrupts a running turn: it keeps its own state.
+    const running = [handshake(T0), turnStarted(T0), control(T0 + 1_000, "freeze")];
+    assert.strictEqual(view(running, T0 + 2_000).state, "working");
+    // Lifting returns the run to its plain state, with no mode shown.
+    const lifted = [...between, control(T0 + 2_000, "freeze"), control(T0 + 2_500, "open")];
+    assert.deepStrictEqual(
+      [view(lifted, T0 + 3_000).state, view(lifted, T0 + 3_000).controlMode],
+      ["idle", undefined],
+    );
+  });
+});
+
 describe("factoryActivity reconnect (B1-6)", () => {
   it("matches uninterrupted playback after a JSON round trip at any cut", () => {
     const events = [

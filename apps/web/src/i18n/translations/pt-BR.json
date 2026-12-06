@@ -22748,6 +22748,8 @@
   ],
   "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
   "59152414d300d60b": "Progresso ao vivo",
+  "b800168bde95c8de": "Factory congelada: nenhum trabalho novo começa",
+  "4f564a0d983b4083": "Factory em esvaziamento: nenhuma solicitação nova começa",
   "3b189076e7bb6542": "Mostrando a última atualização recebida antes da queda da conexão.",
   "b134f0b607456aad": "Atividade recente",
   "318cc5fe290cd291": ["Aguardando: ", ["detail"]],
@@ -22758,6 +22760,7 @@
   "78527993512f3ffd": "Contato perdido",
   "a9d5dc18fbdd6a54": ["Precisa de você: ", ["detail"]],
   "1256eae5cf44cf3b": ["Bloqueado: ", ["detail"]],
+  "ed47ca0a82d0e786": "Pausado: a factory está congelada",
   "d679b961cc443b19": ["Última ação: ", ["label"], ", tempo desconhecido"],
   "3e06c51c4ea88e1f": ["Última ação: ", ["label"], ", ", ["elapsed"]],
   "e140442e8b4cb6a5": [

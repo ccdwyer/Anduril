@@ -22585,6 +22585,8 @@
   ],
   "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
   "59152414d300d60b": "Liveförlopp",
+  "b800168bde95c8de": "Factory fryst: inget nytt arbete startar",
+  "4f564a0d983b4083": "Factory töms: inga nya förfrågningar startar",
   "3b189076e7bb6542": "Visar den senaste uppdateringen som togs emot innan anslutningen bröts.",
   "b134f0b607456aad": "Senaste aktivitet",
   "318cc5fe290cd291": ["Väntar på ", ["detail"]],
@@ -22595,6 +22597,7 @@
   "78527993512f3ffd": "Kontakten förlorad",
   "a9d5dc18fbdd6a54": ["Behöver dig: ", ["detail"]],
   "1256eae5cf44cf3b": ["Blockerad: ", ["detail"]],
+  "ed47ca0a82d0e786": "Pausad: factoryn är fryst",
   "d679b961cc443b19": ["Senaste åtgärd: ", ["label"], ", okänd ålder"],
   "3e06c51c4ea88e1f": ["Senaste åtgärd: ", ["label"], ", ", ["elapsed"]],
   "e140442e8b4cb6a5": [

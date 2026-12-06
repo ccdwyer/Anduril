@@ -51,13 +51,19 @@ export function FactoryActivityPanel(props: {
   const frozen = offline || (data !== null && data.receivedAt === heldFrameAt);
   const view =
     data === null || data.projection.cursor === 0 ? null : activityPanelView(data, now, frozen);
-  // Spoken text carries no durations, so it changes only with the state or the connection.
+  const modeLine =
+    view?.controlMode === "freeze"
+      ? gt`Factory frozen: no new work starts`
+      : view?.controlMode === "drain"
+        ? gt`Factory draining: no new requests start`
+        : null;
+  // Spoken text carries no durations, so it changes only with the state, mode or connection.
   const spoken =
     view === null
       ? null
-      : offline
-        ? `${gt`You are offline`}. ${stateLabel(view, gt)}`
-        : stateLabel(view, gt);
+      : [offline ? gt`You are offline` : null, modeLine, stateLabel(view, gt)]
+          .filter((part) => part !== null)
+          .join(". ");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the state to the aria-live region after commit
   useEffect(() => {
@@ -81,6 +87,7 @@ export function FactoryActivityPanel(props: {
               </span>
             </p>
           ) : null}
+          {modeLine === null ? null : <p className="mb-2 font-medium text-warning">{modeLine}</p>}
           <p className="font-medium">{stateLabel(view, gt)}</p>
           <CheckInGap view={view} now={now} />
           <Corrections view={view} now={now} />
@@ -115,6 +122,8 @@ function stateLabel(view: FactoryActivityView, gt: Translate): string {
       return gt`Blocked: ${{ detail }}`;
     case "idle":
       return gt`Idle`;
+    case "paused":
+      return gt`Paused: the factory is frozen`;
   }
 }
 

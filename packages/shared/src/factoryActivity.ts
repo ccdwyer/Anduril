@@ -70,6 +70,7 @@ export const emptyFactoryActivityProjection: FactoryActivityProjection = {
   needsYou: {},
   blocked: {},
   corrections: {},
+  controlMode: "open",
   lateCount: 0,
   unknownCount: 0,
 };
@@ -190,6 +191,12 @@ function applySteering(
       return open("needsYou", decisionId);
     case "decision.closed":
       return close("needsYou", decisionId);
+    case "control.changed": {
+      const mode = payloadString(event, "mode");
+      return mode === "open" || mode === "drain" || mode === "freeze"
+        ? { ...projection, controlMode: mode }
+        : projection;
+    }
     case "steer.blocked":
     case "stop.failed":
       return open("blocked", commandId);
@@ -514,16 +521,18 @@ export function applyFactoryEvent(
     }
     if (supersedes(result, result.lastUseful, event)) result = { ...result, lastUseful: latest };
   }
-  // Rows, not states: a reopened hold ("Re-checking against revision N"), a correction's verdict,
-  // check or move to a continuation turn (B1-14, B1-17), and a refused publication, which is
-  // terminal for its effect (B1-15).
+  // Rows: a reopened hold ("Re-checking against revision N"), a correction's verdict, check or move
+  // to a continuation turn (B1-14, B1-17), a mode change or a hold kept by freeze (B1-18), and a
+  // refused publication, which is terminal for its effect (B1-15).
   const type = payloadType(event);
   const informational =
     (event.kind === "steer" &&
       (type === "hold.reopened" ||
         type === "steer.not_applied" ||
         type === "steer.verified" ||
-        type === "steer.continued")) ||
+        type === "steer.continued" ||
+        type === "control.changed" ||
+        type === "hold.frozen")) ||
     (event.kind === "effect" && type === "effect.blocked");
   if (
     isBuilderWork(event) ||
@@ -554,6 +563,8 @@ export interface FactoryActivityView {
   readonly actionReceivedAt?: number;
   /** Contact lost only: time since the last check-in, counting up. */
   readonly sinceCheckInMs?: number;
+  /** B1-18: the factory's mode when it is not open, shown on every active run (Fable Q5). */
+  readonly controlMode?: "drain" | "freeze";
   /** Corrections handed off and not yet decided, oldest first, with their age. */
   readonly corrections?: ReadonlyArray<{
     readonly commandId: string;
@@ -568,7 +579,12 @@ export function factoryActivityViewAt(
   projection: FactoryActivityProjection,
   now: number,
 ): FactoryActivityView {
-  const view = activityStateAt(projection, now);
+  const state = activityStateAt(projection, now);
+  const mode = projection.controlMode;
+  // Freeze never interrupts a running turn, so only a run with nothing open is paused by it.
+  const paused: FactoryActivityView =
+    mode === "freeze" && state.state === "idle" ? { ...state, state: "paused" } : state;
+  const view: FactoryActivityView = mode === "open" ? paused : { ...paused, controlMode: mode };
   const corrections = Object.entries(projection.corrections)
     .sort(([, left], [, right]) => left.since - right.since)
     .map(([commandId, { phase, label, since }]) => ({
