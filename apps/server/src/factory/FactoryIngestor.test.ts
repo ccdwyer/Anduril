@@ -593,4 +593,66 @@ it.layer(layer)("FactoryIngestor", (it) => {
       assert.deepStrictEqual(yield* labels("r"), [...beforeFailure, ["Replied", false]]);
     }),
   );
+
+  it.effect("keys repeated failures on an HMAC of the command, never its text (Fable 15:55)", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const sql = yield* SqlClient.SqlClient;
+      const run = (threadId: string, id: string, input: string) =>
+        item(threadId, `p-${threadId}`, {
+          id,
+          type: "command_execution",
+          status: "completed",
+          input,
+          exitCode: 1,
+        });
+      for (const threadId of ["hk1", "hk2"]) {
+        yield* ingest(thread(threadId));
+        yield* ingest(attempt(threadId, `a-${threadId}`));
+        yield* ingest(session(threadId, `s-${threadId}`));
+        yield* ingest(turn(threadId, `p-${threadId}`, `a-${threadId}`, "running"));
+      }
+      yield* ingest(run("hk1", "c1", "npm run verify"));
+      yield* ingest(run("hk1", "c2", "/bin/zsh -lc '  npm run verify  '"));
+      yield* ingest(run("hk1", "c3", "npm run build:link"));
+      yield* ingest(run("hk2", "c4", "npm run verify"));
+
+      const keys = (requestId: string) =>
+        coordinator
+          .readEvents({ requestId: requestId as FactoryRequestId, afterSeq: 0 })
+          .pipe(
+            Effect.map((events) =>
+              events
+                .filter((event) => event.kind === "wait_closed")
+                .map((event) => [
+                  event.label,
+                  (event.payload as { commandKey?: string }).commandKey,
+                ]),
+            ),
+          );
+      const [verify, wrapped, build] = yield* keys("hk1");
+      // The label stays coarse; the key tells the commands apart and matches after trimming.
+      assert.deepStrictEqual(
+        [verify?.[0], wrapped?.[0], build?.[0]],
+        ["npm run", "npm run", "npm run"],
+      );
+      assert.match(String(verify?.[1]), /^[0-9a-f]{64}$/);
+      assert.strictEqual(wrapped?.[1], verify?.[1]);
+      assert.notStrictEqual(build?.[1], verify?.[1]);
+      // Another request has its own secret, so the same command gets a different key.
+      const [other] = yield* keys("hk2");
+      assert.notStrictEqual(other?.[1], verify?.[1]);
+      // Neither the command text nor the secret reaches a stored event.
+      const secrets = yield* sql<{ readonly secret: string }>`
+        SELECT secret FROM factory_request_secrets WHERE request_id IN ('hk1', 'hk2')
+      `;
+      assert.strictEqual(secrets.length, 2);
+      const stored = JSON.stringify(
+        yield* sql`SELECT event_json FROM factory_events WHERE request_id IN ('hk1', 'hk2')`,
+      );
+      for (const text of ["verify", "build:link", ...secrets.map((row) => row.secret)]) {
+        assert.notInclude(stored, text);
+      }
+    }),
+  );
 });

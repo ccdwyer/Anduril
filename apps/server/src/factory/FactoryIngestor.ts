@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- a synchronous HMAC inside the ingest transaction; Effect's Mac is a service the ingestor does not take.
+import * as NodeCrypto from "node:crypto";
+
 import type {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -179,6 +182,27 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
    * names a turn takes the tuple that turn ran under, or none when the turn is unknown, so the
    * coordinator stores a superseded or unknown turn's event as late.
    */
+  /**
+   * Fable 15:55: repeated failures count per command, keyed by an HMAC of its trimmed text under a
+   * random secret made for the request. The secret stays in its table; only the key is stored.
+   */
+  const commandKey = Effect.fn("FactoryIngestor.commandKey")(function* (
+    requestId: FactoryRequestId,
+    command: string,
+  ) {
+    yield* sql`
+      INSERT INTO factory_request_secrets (request_id, secret)
+      VALUES (${requestId}, ${NodeCrypto.randomBytes(32).toString("hex")})
+      ON CONFLICT (request_id) DO NOTHING
+    `;
+    const rows = yield* sql<{ readonly secret: string }>`
+      SELECT secret FROM factory_request_secrets WHERE request_id = ${requestId}
+    `;
+    const secret = rows[0]?.secret;
+    if (secret === undefined) return undefined;
+    return NodeCrypto.createHmac("sha256", secret).update(command).digest("hex");
+  });
+
   const appendRunner = Effect.fn("FactoryIngestor.appendRunner")(function* (
     place: Placement,
     event: Pick<FactoryEventInput, "kind" | "label" | "payload" | "observedAt">,
@@ -394,10 +418,12 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           }
           if (!changed) return;
         }
+        const key =
+          op.command === undefined ? undefined : yield* commandKey(place.requestId, op.command);
         const event = {
           kind: op.kind,
           label: op.label,
-          payload: op.payload,
+          payload: key === undefined ? op.payload : { ...op.payload, commandKey: key },
           observedAt: op.observedAt,
         };
         if (op.kind === "unknown") return yield* appendUnknown(place, event);

@@ -54,6 +54,11 @@ export type FactoryMapOp =
       readonly label: string;
       readonly payload: FactoryEventPayload;
       readonly observedAt: number;
+      /**
+       * A command wait's trimmed text, which the ingestor turns into the request-keyed command key
+       * (Fable 15:55). It never reaches an event.
+       */
+      readonly command?: string;
     };
 
 const MAX_LABEL = 160;
@@ -284,10 +289,18 @@ function turnItemOps(item: OrchestrationV2TurnItem, observedAt: number): Factory
     waitClass: FactoryWaitClass,
     status: string = item.status,
     signature?: string,
+    command?: string,
   ) => {
+    const keyed = command === undefined ? {} : { command };
     if (ACTIVE.has(status)) {
       return [
-        { ...base, kind: "wait_opened" as const, label, payload: waitOpened(waitId, waitClass) },
+        {
+          ...base,
+          ...keyed,
+          kind: "wait_opened" as const,
+          label,
+          payload: waitOpened(waitId, waitClass),
+        },
       ];
     }
     if (!DONE.has(status)) return [];
@@ -295,6 +308,7 @@ function turnItemOps(item: OrchestrationV2TurnItem, observedAt: number): Factory
     return [
       {
         ...base,
+        ...keyed,
         kind: "wait_closed" as const,
         label,
         payload: {
@@ -323,6 +337,7 @@ function turnItemOps(item: OrchestrationV2TurnItem, observedAt: number): Factory
         waitClass,
         status,
         `${waitClass}:${label} exit ${item.exitCode ?? "?"}`,
+        unwrapShell(item.input).trim(),
       );
     }
     case "dynamic_tool":

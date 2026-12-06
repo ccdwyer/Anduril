@@ -86,5 +86,10 @@ describe("FactoryEventMapping labels (B1-2)", () => {
         ["action", "vp test run failed", { type: "action", itemKind: "command_execution" }],
       ],
     );
+    // The wait carries the trimmed command for the ingestor to key; the action does not.
+    assert.deepStrictEqual(
+      ops.map((op) => (op.op === "event" ? op.command : undefined)),
+      ["vp test run", undefined],
+    );
   });
 });

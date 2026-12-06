@@ -102,6 +102,8 @@ export const FactoryWaitOpenedPayload = Schema.Struct({
   warnMs: PositiveInt,
   /** Null: the class has no preregistered deadline, so it can never read "Appears stuck". */
   deadlineMs: Schema.NullOr(PositiveInt),
+  /** A command's key: an HMAC of its trimmed text under the request's secret. Never shown. */
+  commandKey: Schema.optional(TrimmedNonEmptyString),
 });
 
 export const FactoryWaitClosedPayload = Schema.Struct({
@@ -110,6 +112,8 @@ export const FactoryWaitClosedPayload = Schema.Struct({
   outcome: Schema.Literals(["completed", "failed", "cancelled"]),
   /** A normalized failure signature; three equal ones in a row count as repeated (A-11 3.3). */
   failureSignature: Schema.optional(TrimmedNonEmptyString),
+  /** As on the opening: repeated failures are counted per command key (Fable 15:55). */
+  commandKey: Schema.optional(TrimmedNonEmptyString),
 });
 
 /** The epoch-opening handshake, a current-epoch check-in, or a probe of an open wait. */
@@ -286,6 +290,8 @@ export const FactoryActivityProjection = Schema.Struct({
       unblocker: Schema.String,
       /** What is being waited on, e.g. the command. */
       label: Schema.String,
+      /** The command's key, when the wait is a command. Never shown. */
+      commandKey: Schema.optional(Schema.String),
       emitterId: FactoryEmitterId,
       attemptId: Schema.NullOr(FactoryAttemptId),
       stepId: Schema.NullOr(FactoryStepId),
@@ -299,11 +305,23 @@ export const FactoryActivityProjection = Schema.Struct({
     }),
   ),
   closedWaits: Schema.Array(Schema.String),
-  /** Per step id: consecutive equal failure signatures of the same work (wait label) at the tail. */
+  /**
+   * Per step id and command, within the step's current attempt: consecutive equal failure
+   * signatures at that command's tail (Fable 15:38, keyed by command key per 15:55; a wait with no
+   * key falls back to its label). The value's label is the coarse one shown.
+   */
   failureStreaks: Schema.Record(
     Schema.String,
     Schema.Struct({ label: Schema.String, signature: Schema.String, count: PositiveInt }),
   ),
+  /**
+   * Per step id: its current attempt and when the fold first saw it. The step deadline runs from
+   * there; only a new attempt restarts it. Older projections decode as none.
+   */
+  stepAttempts: Schema.Record(
+    Schema.String,
+    Schema.Struct({ attemptId: Schema.String, startedAt: Schema.Number }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Open "needs you" items keyed by command, hold or decision id, with their label. */
   needsYou: Schema.Record(Schema.String, Schema.String),
   /** Open blocked items keyed by command id, with their label. */

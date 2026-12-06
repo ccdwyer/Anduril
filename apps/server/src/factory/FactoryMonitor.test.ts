@@ -9,6 +9,8 @@ import { factoryActivityViewAt, factoryProbeCoverage } from "@t3tools/shared/fac
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { ChildProcessSpawner } from "effect/process";
+import * as Sink from "effect/Sink";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -23,6 +25,7 @@ import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
 import {
   type FactoryCpuSample,
   type FactoryMonitorSources,
+  makeCpuSampler,
   makeLiveSources,
   monitorTick,
 } from "./FactoryMonitor.ts";
@@ -106,6 +109,66 @@ const layer = Layer.mergeAll(
   FactoryTurnHooks.layerNoop,
   FactoryAdmission.layerAdmitAll,
 ).pipe(Layer.provideMerge(Sqlite.layerMemory));
+
+/** Scripted `ps` and helper output, one entry per call, in call order. */
+const scriptedSpawner = (outputs: Record<string, Array<string>>) =>
+  ChildProcessSpawner.make((command) =>
+    Effect.sync(() => {
+      const stdout = outputs[(command as unknown as { command: string }).command]!.shift()!;
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(0),
+        } as const),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.encodeText(Stream.make(stdout)),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      });
+    }),
+  );
+
+it.effect("re-reads once when a process exits between ps and the helper (Fable check 2)", () =>
+  Effect.gen(function* () {
+    // Harness 10 runs a hung command (20) beside a loop (30) whose short child 31 exits mid-read.
+    const ps = "10 1\n20 10\n30 10\n31 30\n";
+    const settled = "10 1\n20 10\n30 10\n";
+    const reaped = "10 7 0 0\n20 8 0 0\n30 9 0 5\n";
+    const spawner = scriptedSpawner({
+      "/bin/ps": [ps, settled, settled],
+      // 31's 5 ns land in 30's children time once 30 reaps it.
+      "/helper": ["10 7 0 0\n20 8 0 0\n30 9 0 0\n31 -\n", reaped, reaped],
+    });
+    const sessions = {
+      harnessProcess: () => Effect.succeed({ pid: 10, sharedAcrossThreads: false }),
+    } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"];
+    const sample = yield* makeCpuSampler("/helper").pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(ProviderSessionManager.ProviderSessionManagerV2, sessions),
+        ),
+      ),
+    );
+    const target = [{ providerSessionId: "s", threadId: "t" }];
+    // The spoiled read is retried, so this tick sets a baseline instead of reading process_changed.
+    assert.deepStrictEqual(
+      yield* sample(target),
+      new Map([["t", { measured: false, cause: "no_baseline", sharedAcrossThreads: false }]]),
+    );
+    assert.deepStrictEqual(
+      yield* sample(target),
+      new Map([["t", { measured: true, deltaNs: 0, sharedAcrossThreads: false, sinceMs: 0 }]]),
+    );
+  }),
+);
 
 it.layer(layer)("FactoryMonitor", (it) => {
   it.effect("checks in on a live runner without moving the last useful action", () =>

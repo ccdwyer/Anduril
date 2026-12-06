@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import {
   FACTORY_ATTEMPT_ENDED,
   FACTORY_CONTACT_STALE_MS,
+  FACTORY_STEP_DEADLINE_MS,
   FACTORY_TURN_ENDED,
   FACTORY_TURN_STARTED,
   FACTORY_WAIT_THRESHOLDS,
@@ -152,6 +153,19 @@ describe("factoryActivity liveness and freshness (B1-3)", () => {
       { emitterId: "session:a", lostAt: T0 + FACTORY_CONTACT_STALE_MS, restoredAt: T0 + 50_000 },
     ]);
     assert.strictEqual(newer.contact["session:a"]?.emitterEpoch, 2);
+  });
+
+  it("ignores a late handshake that names a newer epoch (Fable, 15:36 UTC)", () => {
+    // A fenced-off runner's handshake is stored late: it neither sets contact nor ends the loss.
+    const fenced = foldFactoryEvents([
+      handshake(T0),
+      turnStarted(T0),
+      ev({ ...handshake(T0 + 50_000, 2), late: true }),
+    ]);
+    assert.strictEqual(fenced.contactGaps.length, 0);
+    assert.strictEqual(fenced.contact["session:a"]?.lastContactAt, T0);
+    assert.strictEqual(fenced.contact["session:a"]?.emitterEpoch, 1);
+    assert.strictEqual(factoryActivityViewAt(fenced, T0 + 51_000).state, "contact_lost");
   });
 
   it("keeps a fresh decision or evidence from hiding stale builder work", () => {
@@ -375,6 +389,223 @@ describe("factoryActivity waits (B1-4)", () => {
     }
     events.push(openTest(T0 + 5_000), ...checkIns(T0 + 10_000, T0 + 70_000));
     assert.strictEqual(view(events, T0 + 65_000).state, "longer_than_usual");
+  });
+
+  describe("step deadline (Fable, 2026-12-06 15:38 UTC)", () => {
+    const DEADLINE = FACTORY_STEP_DEADLINE_MS;
+    const closed = (
+      at: number,
+      label: string,
+      outcome: "succeeded" | "failed",
+      extra: Readonly<Record<string, unknown>> = {},
+      signature = "verify:npm run verify exit 1",
+    ) =>
+      ev({
+        kind: "wait_closed",
+        receivedAt: at,
+        label,
+        payload: {
+          type: "wait_closed",
+          waitId: `c${at}`,
+          outcome,
+          ...(outcome === "failed" ? { failureSignature: signature } : {}),
+        },
+        ...extra,
+      });
+    // Contact at `now`, from a check-in that names no attempt, so it never moves the step clock.
+    const stateAt = (events: ReadonlyArray<FactoryEvent>, now: number) =>
+      view([...events, ev({ ...checkIn(now - 1_000), attemptId: null })], now).state;
+    const BUILD = "npm run build:link";
+    const VERIFY = "npm run verify";
+    // Build succeeds, then verify fails three times with one signature.
+    const buildThenVerifyLoop = () => [
+      handshake(T0),
+      turnStarted(T0),
+      closed(T0 + 10_000, BUILD, "succeeded"),
+      closed(T0 + 60_000, VERIFY, "failed"),
+      closed(T0 + 120_000, VERIFY, "failed"),
+      closed(T0 + 180_000, VERIFY, "failed"),
+    ];
+
+    it("flags the loop at the deadline, from the attempt start, with no open wait", () => {
+      const events = buildThenVerifyLoop();
+      assert.notStrictEqual(stateAt(events, T0 + DEADLINE - 1), "appears_stuck");
+      const at = view(
+        [...events, ev({ ...checkIn(T0 + DEADLINE), attemptId: null })],
+        T0 + DEADLINE,
+      );
+      assert.strictEqual(at.state, "appears_stuck");
+      assert.strictEqual(at.detail, VERIFY);
+    });
+
+    it("shows nothing new for the same streak before the deadline", () => {
+      const healthy = [
+        handshake(T0),
+        turnStarted(T0),
+        closed(T0 + 10_000, BUILD, "succeeded"),
+        closed(T0 + 60_000, VERIFY, "succeeded"),
+        closed(T0 + 120_000, VERIFY, "succeeded"),
+        closed(T0 + 180_000, VERIFY, "succeeded"),
+      ];
+      for (const now of [T0 + 190_000, T0 + 300_000, T0 + DEADLINE - 1]) {
+        assert.strictEqual(stateAt(buildThenVerifyLoop(), now), stateAt(healthy, now));
+      }
+    });
+
+    it("resets on a success of the same label, not of a different label", () => {
+      const start = [handshake(T0), turnStarted(T0)];
+      const otherSuccess = [
+        ...start,
+        closed(T0 + 60_000, VERIFY, "failed"),
+        closed(T0 + 120_000, VERIFY, "failed"),
+        closed(T0 + 150_000, BUILD, "succeeded"),
+        closed(T0 + 180_000, VERIFY, "failed"),
+      ];
+      assert.strictEqual(stateAt(otherSuccess, T0 + DEADLINE), "appears_stuck");
+      const sameSuccess = [
+        ...start,
+        closed(T0 + 60_000, VERIFY, "failed"),
+        closed(T0 + 120_000, VERIFY, "failed"),
+        closed(T0 + 150_000, VERIFY, "succeeded"),
+        closed(T0 + 180_000, VERIFY, "failed"),
+      ];
+      assert.notStrictEqual(stateAt(sameSuccess, T0 + DEADLINE), "appears_stuck");
+      // A later success of that label clears a raised flag; an edit does not.
+      const flagged = buildThenVerifyLoop();
+      flagged.push(action(T0 + DEADLINE + 1_000, "Edited src/verify.ts"));
+      assert.strictEqual(stateAt(flagged, T0 + DEADLINE + 2_000), "appears_stuck");
+      flagged.push(closed(T0 + DEADLINE + 3_000, VERIFY, "succeeded"));
+      assert.notStrictEqual(stateAt(flagged, T0 + DEADLINE + 4_000), "appears_stuck");
+    });
+
+    it("resets on a different signature for the same label", () => {
+      const events = [
+        handshake(T0),
+        turnStarted(T0),
+        closed(T0 + 60_000, VERIFY, "failed"),
+        closed(T0 + 120_000, VERIFY, "failed"),
+        closed(T0 + 180_000, VERIFY, "failed", {}, "verify:npm run verify exit 2"),
+      ];
+      assert.notStrictEqual(stateAt(events, T0 + DEADLINE), "appears_stuck");
+      const flagged = buildThenVerifyLoop();
+      flagged.push(closed(T0 + DEADLINE + 1_000, VERIFY, "failed", {}, "other"));
+      assert.notStrictEqual(stateAt(flagged, T0 + DEADLINE + 2_000), "appears_stuck");
+    });
+
+    it("restarts the clock and the streak on a new attempt, not on a continuation turn", () => {
+      const second = { attemptId: "attempt-2" };
+      const reassigned = [
+        ...buildThenVerifyLoop(),
+        ev({ ...turnStarted(T0 + 300_000), ...second }),
+        closed(T0 + 310_000, VERIFY, "failed", second),
+        closed(T0 + 320_000, VERIFY, "failed", second),
+      ];
+      // The first attempt's failures do not carry over, and its clock no longer counts.
+      assert.notStrictEqual(stateAt(reassigned, T0 + DEADLINE), "appears_stuck");
+      assert.notStrictEqual(stateAt(reassigned, T0 + 300_000 + DEADLINE), "appears_stuck");
+      // A monitor probe for the replaced attempt, stored late, neither restarts nor clears this one.
+      reassigned.push(
+        ev({
+          kind: "liveness",
+          receivedAt: T0 + 325_000,
+          emitterId: "coordinator:monitor",
+          payload: { type: "probe", waitId: "w-old", probe: "no_progress" },
+        }),
+      );
+      reassigned.push(closed(T0 + 330_000, VERIFY, "failed", second));
+      assert.notStrictEqual(stateAt(reassigned, T0 + 300_000 + DEADLINE - 1), "appears_stuck");
+      assert.strictEqual(stateAt(reassigned, T0 + 300_000 + DEADLINE), "appears_stuck");
+      // A new attempt also clears a raised flag.
+      const cleared = [...buildThenVerifyLoop(), ev({ ...turnStarted(T0 + DEADLINE), ...second })];
+      assert.notStrictEqual(stateAt(cleared, T0 + DEADLINE + 1_000), "appears_stuck");
+
+      const continued = [
+        ...buildThenVerifyLoop(),
+        ev({
+          kind: "action",
+          receivedAt: T0 + 300_000,
+          label: "Turn finished",
+          payload: { type: "action", itemKind: FACTORY_TURN_ENDED },
+        }),
+        turnStarted(T0 + 310_000),
+      ];
+      assert.strictEqual(stateAt(continued, T0 + DEADLINE), "appears_stuck");
+    });
+
+    it("counts per command key, not per coarse label (Fable 15:55)", () => {
+      // `npm run build:link` and `npm run verify` share the label "npm run".
+      const keyed = (at: number, key: string, outcome: "succeeded" | "failed") =>
+        ev({
+          ...closed(at, "npm run", outcome),
+          payload: {
+            ...closed(at, "npm run", outcome).payload,
+            commandKey: key,
+          },
+        });
+      const loop = [handshake(T0), turnStarted(T0)];
+      for (let index = 0; index < 3; index += 1) {
+        loop.push(keyed(T0 + 60_000 * (2 * index + 1), "build", "succeeded"));
+        loop.push(keyed(T0 + 60_000 * (2 * index + 2), "verify", "failed"));
+      }
+      const at = view([...loop, ev({ ...checkIn(T0 + DEADLINE), attemptId: null })], T0 + DEADLINE);
+      assert.strictEqual(at.state, "appears_stuck");
+      assert.strictEqual(at.detail, "npm run");
+      // A success of the same command still resets it.
+      loop.push(keyed(T0 + DEADLINE + 1_000, "verify", "succeeded"));
+      assert.notStrictEqual(stateAt(loop, T0 + DEADLINE + 2_000), "appears_stuck");
+    });
+
+    it("flags a breached wait only for the command whose key failed (Fable 15:55)", () => {
+      const withKey = (key: string) => {
+        const events = [handshake(T0), turnStarted(T0)];
+        for (let index = 0; index < 3; index += 1) {
+          const failure = closed(T0 + index * 1_000, "npm run", "failed");
+          events.push(ev({ ...failure, payload: { ...failure.payload, commandKey: "verify" } }));
+        }
+        events.push(
+          ev({
+            kind: "wait_opened",
+            receivedAt: T0 + 5_000,
+            label: "npm run",
+            payload: {
+              type: "wait_opened",
+              waitId: "w-keyed",
+              waitClass: "test_run",
+              unblocker: "tests",
+              commandKey: key,
+              ...FACTORY_WAIT_THRESHOLDS.test_run,
+            },
+          }),
+        );
+        return events;
+      };
+      // Well before the step deadline: only the breached wait's own command counts.
+      assert.strictEqual(stateAt(withKey("verify"), T0 + 70_000), "appears_stuck");
+      assert.notStrictEqual(stateAt(withKey("build"), T0 + 70_000), "appears_stuck");
+    });
+
+    it("never flags a healthy quiet build", () => {
+      const events = [
+        handshake(T0),
+        turnStarted(T0),
+        closed(T0 + 30_000, "npm test", "succeeded"),
+        ev({
+          kind: "wait_opened",
+          receivedAt: T0 + 60_000,
+          label: BUILD,
+          payload: {
+            type: "wait_opened",
+            waitId: "build",
+            waitClass: "build_link",
+            unblocker: "the build",
+            ...FACTORY_WAIT_THRESHOLDS.build_link,
+          },
+        }),
+      ];
+      for (const now of [T0 + DEADLINE, T0 + 60_000 + DEADLINE, T0 + 2 * DEADLINE]) {
+        assert.strictEqual(stateAt(events, now), "longer_than_usual");
+      }
+    });
   });
 
   it("never reads stuck for a class without a deadline", () => {
