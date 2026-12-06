@@ -36,6 +36,8 @@ type ApplicationError =
 export interface SteeringObservedAction extends SteeringActionKind {
   readonly attemptId: FactoryAttemptId;
   readonly actionId: string;
+  /** When the action started, on the coordinator clock; it orders the action against delivery. */
+  readonly startedAtMs: number;
   readonly citations: ReadonlyArray<{
     readonly commandId: CommandId;
     readonly intentRevision: number | null;
@@ -64,7 +66,7 @@ export class SteeringApplication extends Context.Service<
       ReadonlyArray<{ readonly commandId: CommandId; readonly effect: SteeringActionEffect }>,
       ApplicationError
     >;
-    /** The turn or attempt ended: a bound hand-off with no deciding action is ignored. */
+    /** The turn or attempt ended: every open hand-off with no deciding action is ignored. */
     readonly closeWindow: (attemptId: FactoryAttemptId) => Effect.Effect<number, ApplicationError>;
     /** The bound revision of a material command reached the agent; from now on it can decide. */
     readonly recordRevisionDelivered: (input: {
@@ -73,6 +75,7 @@ export class SteeringApplication extends Context.Service<
     }) => Effect.Effect<{ readonly recorded: boolean }, ApplicationError>;
     readonly recordVerification: (input: {
       readonly commandId: CommandId;
+      readonly deliveryId: string;
       readonly checkRef: string;
       readonly passed: boolean;
     }) => Effect.Effect<{ readonly recorded: boolean }, ApplicationError>;
@@ -85,7 +88,9 @@ interface CandidateRow {
   readonly step_id: string;
   readonly target_attempt_id: string;
   readonly delivery_id: string;
+  readonly delivered_at: string;
   readonly revision_delivered: number | null;
+  readonly revision_delivered_ms: number | null;
 }
 
 type Binding =
@@ -113,7 +118,7 @@ const make = Effect.gen(function* () {
   // Hand-offs to the attempt that reached the agent and still await their verdict.
   const candidates = (attemptId: string) => sql<CandidateRow>`
     SELECT c.command_id, c.request_id, c.step_id, c.target_attempt_id, c.delivery_id,
-           c.revision_delivered
+           c.delivered_at, c.revision_delivered, c.revision_delivered_ms
     FROM factory_steering_commands c
     LEFT JOIN factory_steering_applications a
       ON a.command_id = c.command_id AND a.delivery_id = c.delivery_id
@@ -123,7 +128,8 @@ const make = Effect.gen(function* () {
     ORDER BY c.receipt_order
   `;
 
-  // A material command binds through its revision; an immaterial one through its latest verdict.
+  // A material command binds through its revision; an immaterial one through its latest verdict,
+  // unless a hold reopened for re-classification since (Fable Q1).
   const bindingOf = Effect.fn("SteeringApplication.bindingOf")(function* (commandId: string) {
     const [revision] = yield* sql<{
       readonly intent_revision: number;
@@ -147,6 +153,11 @@ const make = Effect.gen(function* () {
       WHERE command_id = ${commandId} ORDER BY attempt DESC LIMIT 1
     `;
     if (latest?.classification !== "immaterial") return null;
+    const reopened = yield* sql`
+      SELECT 1 AS held FROM factory_steering_holds
+      WHERE command_id = ${commandId} AND state = 'held' LIMIT 1
+    `;
+    if (reopened.length > 0) return null;
     return {
       kind: "immaterial",
       constraints: [...decodeStringsJson(latest.constraints_json)],
@@ -248,10 +259,17 @@ const make = Effect.gen(function* () {
     } as const;
   };
 
-  // Bound, and for a material command its revision has reached the agent.
-  const decidable = (row: CandidateRow, binding: Binding | null): binding is Binding =>
+  // Bound, and for a material command the action began after its revision reached the agent.
+  const decidable = (
+    row: CandidateRow,
+    binding: Binding | null,
+    startedAtMs: number,
+  ): binding is Binding =>
     binding !== null &&
-    (binding.kind === "immaterial" || row.revision_delivered === binding.revision);
+    (binding.kind === "immaterial" ||
+      (row.revision_delivered === binding.revision &&
+        row.revision_delivered_ms !== null &&
+        startedAtMs >= row.revision_delivered_ms));
 
   const observeAction: SteeringApplication["Service"]["observeAction"] = Effect.fn(
     "SteeringApplication.observeAction",
@@ -261,6 +279,8 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const results: Array<{ commandId: CommandId; effect: SteeringActionEffect }> = [];
           for (const row of yield* candidates(action.attemptId)) {
+            // An action that began before the correction reached the agent is not a response.
+            if (action.startedAtMs < Date.parse(row.delivered_at)) continue;
             const counted = yield* sql`
               INSERT INTO factory_steering_application_actions (command_id, delivery_id, action_id)
               VALUES (${row.command_id}, ${row.delivery_id}, ${action.actionId})
@@ -280,7 +300,7 @@ const make = Effect.gen(function* () {
               continue;
             }
             const binding = yield* bindingOf(row.command_id);
-            if (!decidable(row, binding)) {
+            if (!decidable(row, binding, action.startedAtMs)) {
               yield* sql`
                 UPDATE factory_steering_applications
                 SET speculative_actions = speculative_actions + 1
@@ -312,8 +332,6 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           let count = 0;
           for (const row of yield* candidates(attemptId)) {
-            // The window for an unbound command has not opened; its bound delivery decides.
-            if (!decidable(row, yield* bindingOf(row.command_id))) continue;
             yield* openRow(row);
             if (yield* decide(row, { applied: false, cause: "ignored" }, null)) count += 1;
           }
@@ -325,8 +343,10 @@ const make = Effect.gen(function* () {
 
   const recordRevisionDelivered: SteeringApplication["Service"]["recordRevisionDelivered"] =
     Effect.fn("SteeringApplication.recordRevisionDelivered")(function* (input) {
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const changed = yield* store(sql`
-        UPDATE factory_steering_commands SET revision_delivered = ${input.intentRevision}
+        UPDATE factory_steering_commands
+        SET revision_delivered = ${input.intentRevision}, revision_delivered_ms = ${nowMs}
         WHERE command_id = ${input.commandId}
           AND EXISTS (
             SELECT 1 FROM factory_steering_revisions
@@ -343,40 +363,49 @@ const make = Effect.gen(function* () {
     return yield* store(
       sql.withTransaction(
         Effect.gen(function* () {
-          const [command] = yield* sql<{
+          // The attempt the checked hand-off went to, from its verdict row or the live command.
+          const [handOff] = yield* sql<{
             readonly request_id: string;
             readonly step_id: string;
-            readonly target_attempt_id: string | null;
+            readonly attempt_id: string;
           }>`
-            SELECT request_id, step_id, target_attempt_id FROM factory_steering_commands
-            WHERE command_id = ${input.commandId}
+            SELECT c.request_id, c.step_id, COALESCE(a.attempt_id, c.target_attempt_id) AS attempt_id
+            FROM factory_steering_commands c
+            LEFT JOIN factory_steering_applications a
+              ON a.command_id = c.command_id AND a.delivery_id = ${input.deliveryId}
+            WHERE c.command_id = ${input.commandId}
+              AND (a.command_id IS NOT NULL OR c.delivery_id = ${input.deliveryId})
+              AND COALESCE(a.attempt_id, c.target_attempt_id) IS NOT NULL
           `;
-          if (command === undefined) return { recorded: false };
+          if (handOff === undefined) return { recorded: false };
           const now = DateTime.formatIso(yield* DateTime.now);
           const inserted = yield* sql`
-            INSERT INTO factory_steering_verifications (command_id, check_ref, passed, recorded_at)
-            VALUES (${input.commandId}, ${input.checkRef}, ${input.passed ? 1 : 0}, ${now})
-            ON CONFLICT (command_id, check_ref) DO NOTHING
+            INSERT INTO factory_steering_verifications (
+              command_id, delivery_id, check_ref, passed, recorded_at
+            ) VALUES (
+              ${input.commandId}, ${input.deliveryId}, ${input.checkRef}, ${input.passed ? 1 : 0},
+              ${now}
+            )
+            ON CONFLICT (command_id, delivery_id, check_ref) DO NOTHING
             RETURNING check_ref
           `;
           if (inserted.length === 0) return { recorded: false };
-          // Verified only follows Applied; a passing check alone never implies it.
+          // Verified only follows Applied on the same hand-off; a passing check never implies it.
           if (input.passed) {
             yield* sql`
               UPDATE factory_steering_commands SET delivery_state = 'verified'
-              WHERE command_id = ${input.commandId} AND delivery_state = 'applied'
+              WHERE command_id = ${input.commandId} AND delivery_id = ${input.deliveryId}
+                AND delivery_state = 'applied'
             `;
           }
           yield* appendEvent({
-            requestId: FactoryRequestId.make(command.request_id),
-            stepId: FactoryStepId.make(command.step_id),
-            attemptId:
-              command.target_attempt_id === null
-                ? null
-                : FactoryAttemptId.make(command.target_attempt_id),
+            requestId: FactoryRequestId.make(handOff.request_id),
+            stepId: FactoryStepId.make(handOff.step_id),
+            attemptId: FactoryAttemptId.make(handOff.attempt_id),
             payload: {
               type: "steer.verified",
               commandId: input.commandId,
+              deliveryId: input.deliveryId,
               checkRef: input.checkRef,
               passed: input.passed,
             },

@@ -201,6 +201,7 @@ const migration0009 = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // B1-17. A material command is decided only once its bound revision has reached the agent.
   yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN revision_delivered INTEGER`;
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN revision_delivered_ms INTEGER`;
   // One verdict per hand-off, decided once by the first non-read-only action (Fable Q4).
   yield* sql`
     CREATE TABLE factory_steering_applications (
@@ -231,10 +232,11 @@ const migration0009 = Effect.gen(function* () {
   yield* sql`
     CREATE TABLE factory_steering_verifications (
       command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      delivery_id TEXT NOT NULL,
       check_ref TEXT NOT NULL,
       passed INTEGER NOT NULL,
       recorded_at TEXT NOT NULL,
-      PRIMARY KEY (command_id, check_ref)
+      PRIMARY KEY (command_id, delivery_id, check_ref)
     ) WITHOUT ROWID
   `;
 });

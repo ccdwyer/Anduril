@@ -125,12 +125,14 @@ The status is on `factory/b1-agent-steering`, updated with the B1-17 slice.
 
   The read-only list (condition 2) is closed, in `readOnlyActions.ts`:
 
-  | Harness                | Read-only actions                                                                                                   |
-  | ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
-  | Claude (`claudeAgent`) | the `dynamic_tool` items Read, Glob, Grep and LS; `web_search` only for WebSearch (WebFetch decides); `file_search` |
-  | Codex (`codex`)        | `file_search`, `web_search`                                                                                         |
+  | Harness                | Read-only actions                                               |
+  | ---------------------- | --------------------------------------------------------------- |
+  | Claude (`claudeAgent`) | the `dynamic_tool` items Read, Glob, Grep and LS; `file_search` |
+  | Codex (`codex`)        | `file_search`, `web_search`                                     |
 
-  Every other action decides, including every shell command (`command_execution`).
+  Every other action decides, including every shell command (`command_execution`). Claude's
+  `web_search` decides too: Claude projects WebSearch and WebFetch alike, with no tool name, so a
+  WebSearch cannot be shown read-only.
 
 **Not done**
 
@@ -141,7 +143,7 @@ The status is on `factory/b1-agent-steering`, updated with the B1-17 slice.
   adjustments carry over. The adapter is not yet wired.
 - Q3 condition 5: the pilot's distribution of steer waits by class is B1-20 reporting.
 - Q4 wiring:
-  - feed upstream turn items, with their citations and touched paths, into `observeAction`;
+  - feed upstream turn items, with their start time, citations and touched paths, into `observeAction`;
   - call `closeWindow` at turn and attempt end;
   - deliver the bound revision to the agent and call `recordRevisionDelivered`;
   - provide a constraint checker.

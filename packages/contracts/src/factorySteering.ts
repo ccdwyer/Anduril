@@ -354,6 +354,8 @@ export const SteeringEventPayload = Schema.Union([
     /** An acceptance check's result: a later fact, separate from Applied. */
     type: Schema.Literal("steer.verified"),
     commandId: CommandId,
+    /** The hand-off whose resulting behavior was checked. */
+    deliveryId: TrimmedNonEmptyString,
     checkRef: TrimmedNonEmptyString,
     passed: Schema.Boolean,
   }),

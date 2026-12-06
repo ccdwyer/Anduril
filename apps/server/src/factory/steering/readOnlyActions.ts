@@ -11,8 +11,8 @@ export interface SteeringActionKind {
 /**
  * Fable Q4 condition 2 (2026-12-05 23:48 UTC): the closed list of read-only actions per harness.
  * These never decide Applied. Anything else decides, shell commands included, since none can be
- * shown read-only. Claude's list follows its read-only tool set; `web_search` there also covers
- * WebFetch, so only WebSearch is listed.
+ * shown read-only. Claude's list follows its read-only tool set. Claude projects WebSearch and
+ * WebFetch alike as `web_search` with no tool name, so neither can be shown read-only.
  */
 const READ_ONLY_ACTIONS: Readonly<
   Record<
@@ -22,7 +22,6 @@ const READ_ONLY_ACTIONS: Readonly<
 > = {
   claudeAgent: [
     { itemType: "dynamic_tool", toolNames: ["read", "glob", "grep", "ls"] },
-    { itemType: "web_search", toolNames: ["websearch"] },
     { itemType: "file_search", toolNames: "any" },
   ],
   codex: [

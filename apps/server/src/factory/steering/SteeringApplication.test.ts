@@ -7,9 +7,11 @@ import {
   FactoryStepId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import { isReadOnlyAction } from "./readOnlyActions.ts";
 import * as SteeringApplication from "./SteeringApplication.ts";
@@ -44,21 +46,22 @@ const testLayer = SteeringApplication.layer.pipe(
 );
 
 // A Send to the attempt whose hand-off `deliveryId` has reached the agent.
-const delivered = (deliveryId = `${commandId}#1`, id: string = commandId) =>
+const delivered = (deliveryId = `${commandId}#1`, deliveredAtMs = 0) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const deliveredAt = DateTime.formatIso(DateTime.makeUnsafe(deliveredAtMs));
     yield* sql`
       INSERT INTO factory_steering_commands (
         command_id, payload_json, request_id, author, kind, step_id, seen_attempt_id,
         expected_intent_revision, received_at, delivery_state, target_attempt_id, delivery_id,
         delivered_at
       ) VALUES (
-        ${id}, '{}', ${requestId}, 'pm:alice', 'steer', ${stepId}, ${attempt1}, 0,
-        '1970-01-01T00:00:00.000Z', 'delivered', ${attempt1}, ${deliveryId},
-        '1970-01-01T00:00:00.000Z'
+        ${commandId}, '{}', ${requestId}, 'pm:alice', 'steer', ${stepId}, ${attempt1}, 0,
+        '1970-01-01T00:00:00.000Z', 'delivered', ${attempt1}, ${deliveryId}, ${deliveredAt}
       )
       ON CONFLICT (command_id) DO UPDATE SET
-        delivery_id = excluded.delivery_id, delivery_state = 'delivered'
+        delivery_id = excluded.delivery_id, delivered_at = excluded.delivered_at,
+        delivery_state = 'delivered'
     `;
   });
 
@@ -96,6 +99,7 @@ const action = (
 ): SteeringApplication.SteeringObservedAction => ({
   attemptId: attempt1,
   actionId,
+  startedAtMs: 0,
   harness: "claudeAgent",
   itemType: "file_change",
   toolName: "Edit",
@@ -216,7 +220,6 @@ it.effect("decides a material command only after its bound revision reaches the 
       yield* application.observeAction(action("a2", { citations: cites(1) })),
       [{ commandId, effect: { _tag: "Speculative" } }],
     );
-    assert.strictEqual(yield* application.closeWindow(attempt1), 0);
     assert.deepStrictEqual(
       yield* application.recordRevisionDelivered({
         commandId,
@@ -224,14 +227,20 @@ it.effect("decides a material command only after its bound revision reaches the 
       }),
       { recorded: false },
     );
+    yield* TestClock.adjust(1_000);
     yield* application.recordRevisionDelivered({
       commandId,
       intentRevision: FactoryIntentRevision.make(1),
     });
-    assert.deepStrictEqual(
-      yield* application.observeAction(action("a3", { citations: cites(1) })),
-      [{ commandId, effect: { _tag: "Applied" } }],
-    );
+    // Begun before the revision reached the agent: still speculative.
+    const early = action("a3", { citations: cites(1), startedAtMs: 500 });
+    assert.deepStrictEqual(yield* application.observeAction(early), [
+      { commandId, effect: { _tag: "Speculative" } },
+    ]);
+    const after = action("a4", { citations: cites(1), startedAtMs: 1_000 });
+    assert.deepStrictEqual(yield* application.observeAction(after), [
+      { commandId, effect: { _tag: "Applied" } },
+    ]);
     const applied = (yield* steerEvents).at(-1);
     assert.strictEqual(
       applied?.type === "steer.applied" && applied.intentRevision,
@@ -252,6 +261,76 @@ it.effect("reports a material command cited without its revision as speculative"
     assert.deepStrictEqual(yield* application.observeAction(action("a1", { citations: cites() })), [
       { commandId, effect: { _tag: "NotApplied", cause: "speculative" } },
     ]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "does not decide on an immaterial verdict whose hold reopened for re-classification",
+  () =>
+    Effect.gen(function* () {
+      const application = yield* SteeringApplication.SteeringApplication;
+      const sql = yield* SqlClient.SqlClient;
+      yield* delivered();
+      yield* immaterial();
+      // An earlier command turned material: the hold is pending again (Fable Q1).
+      yield* sql`
+      INSERT INTO factory_steering_holds (
+        hold_id, command_id, request_id, step_id, state, classification, created_at
+      ) VALUES ('hold:1', ${commandId}, ${requestId}, ${stepId}, 'held', 'pending', '1970-01-01')
+    `;
+      assert.deepStrictEqual(
+        yield* application.observeAction(action("a1", { citations: cites() })),
+        [{ commandId, effect: { _tag: "Speculative" } }],
+      );
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("ignores an action that began before the correction reached the agent", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered(`${commandId}#1`, 2_000);
+    yield* immaterial();
+    assert.deepStrictEqual(
+      yield* application.observeAction(action("a1", { startedAtMs: 1_000 })),
+      [],
+    );
+    assert.deepStrictEqual(
+      yield* application.observeAction(action("a2", { startedAtMs: 2_000, citations: cites() })),
+      [{ commandId, effect: { _tag: "Applied" } }],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("reports a material correction ignored when the window ends before its revision", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered();
+    yield* material(1);
+    assert.strictEqual(yield* application.closeWindow(attempt1), 1);
+    const event = (yield* steerEvents).at(-1);
+    assert.strictEqual(event?.type === "steer.not_applied" && event.cause, "ignored");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("verifies only the hand-off that was checked", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered();
+    yield* immaterial();
+    yield* application.observeAction(action("a1"));
+    yield* delivered(`${commandId}#2`);
+    yield* application.observeAction(action("a2", { citations: cites() }));
+    assert.strictEqual(yield* deliveryState, "applied");
+    // A late pass for the first, not-applied hand-off does not verify the second.
+    yield* application.recordVerification({
+      commandId,
+      deliveryId: `${commandId}#1`,
+      checkRef: "check:late",
+      passed: true,
+    });
+    assert.strictEqual(yield* deliveryState, "applied");
+    const event = (yield* steerEvents).at(-1);
+    assert.strictEqual(event?.type === "steer.verified" && event.deliveryId, `${commandId}#1`);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -295,16 +374,19 @@ it.effect("records Verified separately: an applied correction can fail its check
     yield* immaterial();
     yield* application.observeAction(action("a1", { citations: cites() }));
     assert.deepStrictEqual(
-      yield* application.recordVerification({ commandId, checkRef: "check:1", passed: false }),
+      yield* application.recordVerification({
+        commandId,
+        deliveryId: `${commandId}#1`,
+        checkRef: "check:1",
+        passed: false,
+      }),
       { recorded: true },
     );
     assert.strictEqual(yield* deliveryState, "applied");
-    yield* application.recordVerification({ commandId, checkRef: "check:2", passed: true });
+    const passing = { commandId, deliveryId: `${commandId}#1`, checkRef: "check:2", passed: true };
+    yield* application.recordVerification(passing);
     assert.strictEqual(yield* deliveryState, "verified");
-    assert.deepStrictEqual(
-      yield* application.recordVerification({ commandId, checkRef: "check:2", passed: true }),
-      { recorded: false },
-    );
+    assert.deepStrictEqual(yield* application.recordVerification(passing), { recorded: false });
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -314,7 +396,12 @@ it.effect("never marks a correction verified that was not applied", () =>
     yield* delivered();
     yield* immaterial();
     yield* application.observeAction(action("a1"));
-    yield* application.recordVerification({ commandId, checkRef: "check:1", passed: true });
+    yield* application.recordVerification({
+      commandId,
+      deliveryId: `${commandId}#1`,
+      checkRef: "check:1",
+      passed: true,
+    });
     assert.strictEqual(yield* deliveryState, "delivered");
   }).pipe(Effect.provide(testLayer)),
 );
@@ -325,7 +412,8 @@ it("keeps the read-only list closed per harness", () => {
   assert.isTrue(kind("claudeAgent", "dynamic_tool", "Read"));
   assert.isTrue(kind("claudeAgent", "dynamic_tool", "Grep"));
   assert.isFalse(kind("claudeAgent", "dynamic_tool", "TodoWrite"));
-  assert.isFalse(kind("claudeAgent", "web_search", "WebFetch"));
+  // Claude projects WebSearch and WebFetch alike, with no tool name.
+  assert.isFalse(kind("claudeAgent", "web_search", null));
   assert.isFalse(kind("claudeAgent", "command_execution", "Bash"));
   assert.isTrue(kind("codex", "file_search", null));
   assert.isFalse(kind("codex", "command_execution", null));
