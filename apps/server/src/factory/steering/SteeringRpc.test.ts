@@ -382,3 +382,87 @@ it.effect("a Stop retried from another session records who committed its outcome
     );
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
+
+it.effect("shows a held Send's author every change made since it was written", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+    yield* seed;
+    const plan = CommandId.make("command:plan");
+    yield* rpc.send({ ...sendTo(plan), content: "Ship the dark icons only." }, bob);
+    // Classification found Bob's Send material: it made revision 1.
+    yield* coordinator.advanceIntentRevision({
+      requestId,
+      expected: FactoryIntentRevision.make(0),
+      commandId: plan,
+    });
+    yield* sql`
+      INSERT INTO factory_steering_revisions (
+        request_id, intent_revision, command_id, affected_step_ids_json, constraints_json,
+        created_at
+      ) VALUES (${requestId}, 1, ${plan}, '[]', '[]', '2026-12-06T07:00:00.000Z')
+    `;
+    const stale = CommandId.make("command:stale");
+    assert.equal((yield* rpc.send(sendTo(stale), alice)).deliveryState, "needs_confirmation");
+
+    const entryFor = (commandId: CommandId) =>
+      Effect.map(rpc.getComposerState({ requestId }, alice), (state) =>
+        state.receipts.find((entry) => entry.commandId === commandId),
+      );
+    assert.equal((yield* entryFor(plan))?.confirmation, null);
+    assert.deepEqual((yield* entryFor(stale))?.confirmation, {
+      seenRevision: FactoryIntentRevision.make(0),
+      currentRevision: FactoryIntentRevision.make(1),
+      changes: [
+        {
+          revision: FactoryIntentRevision.make(1),
+          summary: "Ship the dark icons only.",
+          author: SteeringAuthorId.make("pm:bob"),
+          atMs: Date.UTC(2026, 11, 6, 7),
+        },
+      ],
+      omittedCount: 0,
+    });
+
+    // A later revision with no recorded change: counted, and Confirm takes the live revision.
+    yield* coordinator.advanceIntentRevision({
+      requestId,
+      expected: FactoryIntentRevision.make(1),
+      commandId: "outside-change",
+    });
+    // Then a second recorded change: both are listed, oldest first.
+    const later = CommandId.make("command:later");
+    yield* rpc.send({ ...sendTo(later), content: "Keep the old icon for Settings." }, olga);
+    yield* coordinator.advanceIntentRevision({
+      requestId,
+      expected: FactoryIntentRevision.make(2),
+      commandId: later,
+    });
+    yield* sql`
+      INSERT INTO factory_steering_revisions (
+        request_id, intent_revision, command_id, affected_step_ids_json, constraints_json,
+        created_at
+      ) VALUES (${requestId}, 3, ${later}, '[]', '[]', '2026-12-06T07:05:00.000Z')
+    `;
+    const moved = yield* entryFor(stale);
+    assert.deepEqual(
+      moved?.confirmation?.changes.map((change) => [change.revision, change.author]),
+      [
+        [1, "pm:bob"],
+        [3, "owner:olga"],
+      ],
+    );
+    assert.equal(moved?.confirmation?.currentRevision, 3);
+    assert.equal(moved?.confirmation?.omittedCount, 1);
+    assert.equal(moved?.currentIntentRevision, 3);
+    assert.deepEqual(
+      yield* rpc.confirm(
+        { commandId: stale, seenIntentRevision: FactoryIntentRevision.make(3) },
+        alice,
+      ),
+      { alreadyDone: false },
+    );
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});

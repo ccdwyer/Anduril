@@ -76,11 +76,35 @@ export const SteeringReceiptStatus = Schema.Struct({
 });
 export type SteeringReceiptStatus = typeof SteeringReceiptStatus.Type;
 
+/** One intent change the author has not seen: the material Send that made it (Fable Q1). */
+export const SteeringConfirmationChange = Schema.Struct({
+  revision: FactoryIntentRevision,
+  /** That Send's text, as its author wrote it. */
+  summary: Schema.String,
+  author: SteeringAuthorId,
+  atMs: NonNegativeInt,
+});
+export type SteeringConfirmationChange = typeof SteeringConfirmationChange.Type;
+
+/** What changed between the revision a held Send was written against and the current one. */
+export const SteeringConfirmation = Schema.Struct({
+  seenRevision: FactoryIntentRevision,
+  /** The live revision; Confirm takes exactly this as `seenIntentRevision`. */
+  currentRevision: FactoryIntentRevision,
+  /** Ascending by revision. Never capped. */
+  changes: Schema.Array(SteeringConfirmationChange),
+  /** Revisions in the range with no recorded change; 0 unless the record is incomplete. */
+  omittedCount: NonNegativeInt,
+});
+export type SteeringConfirmation = typeof SteeringConfirmation.Type;
+
 export const SteeringComposerReceipt = Schema.Struct({
   ...SteeringReceipt.fields,
   status: SteeringReceiptStatus,
   /** The Send as received. Its target may name a step that has since ended. */
   send: SteeringSend,
+  /** Set only while the Send needs confirmation. */
+  confirmation: Schema.NullOr(SteeringConfirmation),
 });
 export type SteeringComposerReceipt = typeof SteeringComposerReceipt.Type;
 

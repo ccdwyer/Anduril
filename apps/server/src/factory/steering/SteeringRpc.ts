@@ -1,6 +1,7 @@
 import {
   CommandId,
   FactoryAttemptId,
+  FactoryIntentRevision,
   type FactoryRequestId,
   FactoryStepId,
   FactorySteeringResolutionRefused,
@@ -13,6 +14,8 @@ import {
   type SteeringComposerState,
   type SteeringComposerStateInput,
   type SteeringComposerTargetView,
+  type SteeringConfirmation,
+  type SteeringConfirmationChange,
   type SteeringConfirmInput,
   type SteeringReceipt,
   SteeringReceiptStatus,
@@ -25,6 +28,7 @@ import {
 } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -97,6 +101,7 @@ interface CommandRow {
   readonly command_id: string;
   readonly payload_json: string;
   readonly delivery_state: string;
+  readonly expected_intent_revision: number;
   readonly blocked_reason: string | null;
   readonly wait_class: string | null;
   readonly wait_deadline_ms: number | null;
@@ -223,7 +228,8 @@ const make = Effect.gen(function* () {
         ) AS active
       `;
     const commandRows = yield* sql<CommandRow>`
-        SELECT c.command_id, c.payload_json, c.delivery_state, c.blocked_reason, c.wait_class,
+        SELECT c.command_id, c.payload_json, c.delivery_state, c.expected_intent_revision,
+               c.blocked_reason, c.wait_class,
                c.wait_deadline_ms, c.delivery_level, c.continued_from_epoch,
                (SELECT a.cause FROM factory_steering_applications a
                 WHERE a.command_id = c.command_id AND a.delivery_id = c.delivery_id
@@ -241,22 +247,59 @@ const make = Effect.gen(function* () {
         WHERE c.request_id = ${requestId}
         ORDER BY c.receipt_order
       `;
+    const intentRevision = yield* coordinator.currentIntentRevision(requestId);
+    // Fable Q1: the author sees each change made since the Send was written before confirming.
+    const confirmationOf = Effect.fn("SteeringRpc.confirmationOf")(function* (row: CommandRow) {
+      if (row.delivery_state !== "needs_confirmation") return null;
+      const seenRevision = FactoryIntentRevision.make(row.expected_intent_revision);
+      const changeRows = yield* sql<{
+        readonly intent_revision: number;
+        readonly created_at: string;
+        readonly payload_json: string;
+      }>`
+        SELECT r.intent_revision, r.created_at, c.payload_json
+        FROM factory_steering_revisions r
+        JOIN factory_steering_commands c ON c.command_id = r.command_id
+        WHERE r.request_id = ${requestId}
+          AND r.intent_revision > ${seenRevision} AND r.intent_revision <= ${intentRevision}
+        ORDER BY r.intent_revision
+      `;
+      const changes = changeRows.map((change): SteeringConfirmationChange => {
+        const made = decodeSend(change.payload_json);
+        return {
+          revision: FactoryIntentRevision.make(change.intent_revision),
+          summary: made.content,
+          author: made.author,
+          atMs: DateTime.toEpochMillis(DateTime.makeUnsafe(change.created_at)),
+        };
+      });
+      return {
+        seenRevision,
+        currentRevision: intentRevision,
+        changes,
+        omittedCount: Math.max(0, intentRevision - seenRevision - changes.length),
+      } satisfies SteeringConfirmation;
+    });
     const entries = yield* Effect.forEach(commandRows, (row) =>
-      receipts.get(CommandId.make(row.command_id)).pipe(
-        Effect.map(
-          Option.map((receipt): SteeringComposerReceipt => ({
-            ...receipt,
-            status: statusOf(row),
-            send: decodeSend(row.payload_json),
-          })),
-        ),
-      ),
+      Effect.gen(function* () {
+        const receipt = yield* receipts.get(CommandId.make(row.command_id));
+        if (Option.isNone(receipt)) return Option.none<SteeringComposerReceipt>();
+        const confirmation = yield* confirmationOf(row);
+        return Option.some<SteeringComposerReceipt>({
+          ...receipt.value,
+          // The receipt keeps the revision it was held at; Confirm checks the live one.
+          ...(confirmation === null ? {} : { currentIntentRevision: confirmation.currentRevision }),
+          status: statusOf(row),
+          send: decodeSend(row.payload_json),
+          confirmation,
+        });
+      }),
     );
     return {
       // With the factory off its composer never shows: nobody could act in it.
       active: enabled && activeRow?.active === 1,
       author: actorOf(session),
-      intentRevision: yield* coordinator.currentIntentRevision(requestId),
+      intentRevision,
       controlMode: yield* control.mode,
       targets,
       receipts: entries.flatMap((entry) => (Option.isSome(entry) ? [entry.value] : [])),
