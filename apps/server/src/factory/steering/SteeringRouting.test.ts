@@ -734,3 +734,45 @@ it.effect("leaves a hand-off that went back to the author out of the continuatio
     assert.strictEqual((yield* commandState)?.delivery_state, "needs_confirmation");
   }).pipe(Effect.provide(testLayer(adapter)));
 });
+
+it.effect("starts the continuation only once the turn-end transaction commits", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const sql = yield* SqlClient.SqlClient;
+    yield* receive();
+    yield* routing.route(commandId);
+    // The coordinator's endTurn and steering's record share one transaction; this one fails.
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+          return yield* Effect.fail("ingest failed" as const);
+        }),
+      )
+      .pipe(Effect.flip);
+    assert.strictEqual(adapter.continued.length, 0);
+    assert.strictEqual((yield* commandState)?.delivery_state, "routed");
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+        assert.strictEqual(adapter.continued.length, 0);
+      }),
+    );
+    assert.strictEqual(adapter.continued.length, 1);
+    assert.strictEqual(adapter.continued[0]?.deliveries[0]?.deliveryId, secondDelivery);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("keeps no late receipt for a hand-off that was never issued", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const sql = yield* SqlClient.SqlClient;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.acknowledge({ commandId, deliveryId: `${commandId}#9`, level: "accepted" });
+    yield* routing.acknowledge({ commandId, deliveryId: `${commandId}#01`, level: "accepted" });
+    assert.deepStrictEqual(yield* sql`SELECT * FROM factory_steering_late_receipts`, []);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});

@@ -66,9 +66,10 @@ export class SteeringRouting extends Context.Service<
     /** Blocks tool waits past their deadline, offering Stop and escalation. Returns the count. */
     readonly expireToolWaits: () => Effect.Effect<number, RoutingError>;
     /**
-     * B1-14: the coordinator confirmed this turn ended. Hand-offs bound to it that the agent never
-     * read move to one checkpointed continuation in the same step and attempt; an acknowledgment
-     * for a replaced hand-off is stored late. Repeating the call for the same turn does nothing.
+     * B1-14: call in the same transaction as the coordinator's endTurn for this turn. Hand-offs
+     * bound to it that the agent never read move to one checkpointed continuation in the same step
+     * and attempt, started once that transaction commits; an acknowledgment for a replaced hand-off
+     * is stored late. Repeating the call for the same turn does nothing.
      */
     readonly turnEnded: (input: {
       readonly attemptId: FactoryAttemptId;
@@ -190,11 +191,17 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           const now = yield* DateTime.now;
           if (row.delivery_id !== deliveryId) {
             // A receipt for a hand-off that was replaced: kept as late, and it changes nothing.
-            if (deliveryId.startsWith(`${commandId}#`)) {
+            const seq = deliveryId.startsWith(`${commandId}#`)
+              ? deliveryId.slice(commandId.length + 1)
+              : "";
+            if (/^[1-9][0-9]*$/.test(seq)) {
               yield* sql`
                 INSERT INTO factory_steering_late_receipts (
                   command_id, delivery_id, level, received_at
-                ) VALUES (${commandId}, ${deliveryId}, ${level}, ${DateTime.formatIso(now)})
+                )
+                SELECT command_id, ${deliveryId}, ${level}, ${DateTime.formatIso(now)}
+                FROM factory_steering_commands
+                WHERE command_id = ${commandId} AND delivery_seq > ${Number(seq)}
                 ON CONFLICT DO NOTHING
               `;
             }
@@ -468,64 +475,15 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     return count;
   });
 
-  const turnEnded: SteeringRouting["Service"]["turnEnded"] = Effect.fn("SteeringRouting.turnEnded")(
-    function* ({ attemptId, turnEpoch }) {
-      const moved = yield* store(
-        sql.withTransaction(
-          Effect.gen(function* () {
-            const now = DateTime.formatIso(yield* DateTime.now);
-            yield* sql`
-            INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at)
-            VALUES (${attemptId}, ${turnEpoch}, ${now})
-            ON CONFLICT DO NOTHING
-          `;
-            // Unread: no proof of receipt arrived while the turn was open. A Blocked or
-            // needs_confirmation hand-off is already in front of the author and stays there.
-            const missed = yield* sql<CommandRow>`
-            SELECT command_id, request_id, step_id, kind, target_attempt_id, payload_json,
-                   delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms,
-                   wait_class, wait_started_ms
-            FROM factory_steering_commands
-            WHERE target_attempt_id = ${attemptId} AND delivery_turn_epoch = ${turnEpoch}
-              AND delivered_at IS NULL AND delivery_state IN ('routed', 'waiting_on_tool')
-            ORDER BY receipt_order
-          `;
-            const continued: Array<{ readonly row: CommandRow; readonly deliveryId: string }> = [];
-            for (const row of missed) {
-              const [claimed] = yield* sql<{ readonly delivery_id: string }>`
-              UPDATE factory_steering_commands
-              SET delivery_state = 'routed', routed_at = ${now},
-                  delivery_seq = delivery_seq + 1,
-                  delivery_id = command_id || '#' || (delivery_seq + 1),
-                  delivery_turn_epoch = NULL,
-                  delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
-                  wait_deadline_ms = NULL, blocked_reason = NULL
-              WHERE command_id = ${row.command_id} AND delivery_id = ${row.delivery_id}
-                AND delivered_at IS NULL
-              RETURNING delivery_id
-            `;
-              if (claimed === undefined || row.delivery_id === null) continue;
-              yield* appendEvent({
-                ...eventFor(row),
-                payload: {
-                  type: "steer.continued",
-                  commandId: CommandId.make(row.command_id),
-                  deliveryState: "routed",
-                  attemptId,
-                  fromDeliveryId: row.delivery_id,
-                  deliveryId: claimed.delivery_id,
-                  fromTurnEpoch: turnEpoch,
-                },
-              });
-              continued.push({ row, deliveryId: claimed.delivery_id });
-            }
-            return continued;
-          }),
-        ),
-      );
+  // After the turn-end transaction commits: a rolled-back or retried attempt starts nothing.
+  const startContinuation = Effect.fn("SteeringRouting.startContinuation")(
+    function* (
+      attemptId: FactoryAttemptId,
+      turnEpoch: number,
+      moved: ReadonlyArray<{ readonly row: CommandRow; readonly deliveryId: string }>,
+    ) {
       const first = moved[0];
-      if (first === undefined) return { continued: 0 };
-
+      if (first === undefined) return;
       const ack = yield* adapter
         .continueTurn({
           requestId: FactoryRequestId.make(first.row.request_id),
@@ -561,7 +519,72 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             break;
         }
       }
-      return { continued: moved.length };
+    },
+    Effect.catchCause((cause) =>
+      Effect.logError("Steering continuation could not be started", cause),
+    ),
+  );
+
+  // Runs in the caller's transaction when there is one: the coordinator's endTurn and this
+  // record commit together, so no Send can be claimed for a turn that has closed unrecorded.
+  const turnEnded: SteeringRouting["Service"]["turnEnded"] = Effect.fn("SteeringRouting.turnEnded")(
+    function* ({ attemptId, turnEpoch }) {
+      return yield* store(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const now = DateTime.formatIso(yield* DateTime.now);
+            yield* sql`
+          INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at)
+          VALUES (${attemptId}, ${turnEpoch}, ${now})
+          ON CONFLICT DO NOTHING
+        `;
+            // Unread: no proof of receipt arrived while the turn was open. A Blocked or
+            // needs_confirmation hand-off is already in front of the author and stays there.
+            const missed = yield* sql<CommandRow>`
+          SELECT command_id, request_id, step_id, kind, target_attempt_id, payload_json,
+                 delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms,
+                 wait_class, wait_started_ms
+          FROM factory_steering_commands
+          WHERE target_attempt_id = ${attemptId} AND delivery_turn_epoch = ${turnEpoch}
+            AND delivered_at IS NULL AND delivery_state IN ('routed', 'waiting_on_tool')
+          ORDER BY receipt_order
+        `;
+            const continued: Array<{ readonly row: CommandRow; readonly deliveryId: string }> = [];
+            for (const row of missed) {
+              const [claimed] = yield* sql<{ readonly delivery_id: string }>`
+            UPDATE factory_steering_commands
+            SET delivery_state = 'routed', routed_at = ${now},
+                delivery_seq = delivery_seq + 1,
+                delivery_id = command_id || '#' || (delivery_seq + 1),
+                delivery_turn_epoch = NULL,
+                delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
+                wait_deadline_ms = NULL, blocked_reason = NULL
+            WHERE command_id = ${row.command_id} AND delivery_id = ${row.delivery_id}
+              AND delivered_at IS NULL
+            RETURNING delivery_id
+          `;
+              if (claimed === undefined || row.delivery_id === null) continue;
+              yield* appendEvent({
+                ...eventFor(row),
+                payload: {
+                  type: "steer.continued",
+                  commandId: CommandId.make(row.command_id),
+                  deliveryState: "routed",
+                  attemptId,
+                  fromDeliveryId: row.delivery_id,
+                  deliveryId: claimed.delivery_id,
+                  fromTurnEpoch: turnEpoch,
+                },
+              });
+              continued.push({ row, deliveryId: claimed.delivery_id });
+            }
+            if (continued.length > 0) {
+              yield* sql.afterCommit(startContinuation(attemptId, turnEpoch, continued));
+            }
+            return { continued: continued.length };
+          }),
+        ),
+      );
     },
   );
 
