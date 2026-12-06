@@ -619,13 +619,14 @@ export function applyFactoryEvent(
     }
     if (supersedes(result, result.lastUseful, event)) result = { ...result, lastUseful: latest };
   }
-  // Rows: a reopened hold ("Re-checking against revision N"), a correction's verdict, check or move
+  // Rows: a reopened hold ("Re-checking against revision N"), a correction's verdict (Applied or not), check or move
   // to a continuation turn (B1-14, B1-17), a mode change or a hold kept by freeze (B1-18), and a
   // refused publication, which is terminal for its effect (B1-15).
   const type = payloadType(event);
   const informational =
     (event.kind === "steer" &&
       (type === "hold.reopened" ||
+        type === "steer.applied" ||
         type === "steer.not_applied" ||
         type === "steer.verified" ||
         type === "steer.continued" ||
