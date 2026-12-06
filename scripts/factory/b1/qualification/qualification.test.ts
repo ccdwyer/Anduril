@@ -4,7 +4,13 @@ import { assert, describe, it } from "@effect/vitest";
 
 import { fixtureHash } from "./driver.ts";
 import { QUALIFICATION_FIXTURES, type QualificationFixture } from "./fixtures.ts";
-import { analyzeTrial, renderReport, type TrialRecord } from "./report.ts";
+import {
+  analyzeDisplay,
+  analyzeTrial,
+  displaySummary,
+  renderReport,
+  type TrialRecord,
+} from "./report.ts";
 
 const fixture = (id: string): QualificationFixture => {
   const found = QUALIFICATION_FIXTURES.find((each) => each.id === id);
@@ -417,5 +423,97 @@ describe("B1-20 report", () => {
     const analysis = analyzeTrial(fixture("r5-edit-1"), record(events));
     assert.deepStrictEqual(analysis.invalid, ["no completed write of data/ledger-export.csv"]);
     assert.strictEqual(analysis.longestSilenceMs, null);
+  });
+});
+
+describe("B1-20 R3 display latency (Fable 16:59)", () => {
+  const action = (at: number, label: string) =>
+    ev("action", at, { type: "action", itemKind: "file_change" }, { label });
+  // Server clock 1 s ahead of the page; the session starts at T0 + 5 s on the server clock.
+  const session = (paints: ReadonlyArray<{ seq: number; at: number }>, endOffsetMs = 1_000) => ({
+    setting: "headless Chromium 156, page in the foreground, pilot Mac",
+    refusedPreflights: 1,
+    start: { offsetMs: 1_000, uncertaintyMs: 20, at: T0 + 4_000 },
+    end: { offsetMs: endOffsetMs, uncertaintyMs: 30, at: T0 + 109_000 },
+    cutoffAt: T0 + 94_000,
+    paintDeadlineAt: T0 + 104_000,
+    paints,
+  });
+  const trial = () => {
+    seq = 0;
+    return merge(opening(T0), checkIns(T0 + 10_000, T0 + 90_000), [
+      action(T0 + 20_000, "Edited a.ts"),
+      action(T0 + 40_000, "Edited b.ts"),
+    ]);
+  };
+
+  it("samples only events that change the panel, ending each at the first paint that reaches it", () => {
+    const events = trial();
+    const first = events.find((event) => event.label === "Edited a.ts")!;
+    const second = events.find((event) => event.label === "Edited b.ts")!;
+    // a.ts paints 300 ms after it was received (page clock is server minus 1 s); b.ts never does.
+    const analysis = analyzeDisplay({
+      ...record(events),
+      display: session([{ seq: first.seq, at: first.receivedAt - 1_000 + 300 }]),
+    })!;
+    assert.strictEqual(analysis.status, "ok");
+    // The opening's turn start is meaningful but before the session: excluded by time alone.
+    assert.strictEqual(analysis.excluded, 1);
+    assert.deepStrictEqual(analysis.samples, [
+      { seq: first.seq, label: "Edited a.ts", receivedAt: first.receivedAt, latencyMs: 330 },
+      { seq: second.seq, label: "Edited b.ts", receivedAt: second.receivedAt, latencyMs: null },
+    ]);
+    assert.deepStrictEqual(analysis.paintTrace, [{ seq: first.seq, at: first.receivedAt + 300 }]);
+
+    // A paint after the grace deadline (page clock T0 + 104 s) cannot turn the miss into a hit.
+    const late = analyzeDisplay({
+      ...record(events),
+      display: session([
+        { seq: first.seq, at: first.receivedAt - 1_000 + 300 },
+        { seq: second.seq, at: T0 + 105_000 },
+      ]),
+    })!;
+    assert.strictEqual(late.samples[1]?.latencyMs, null);
+    const summary = displaySummary([analysis]);
+    assert.strictEqual(summary.misses, 1);
+    assert.strictEqual(summary.p95Ms, Number.POSITIVE_INFINITY);
+    assert.strictEqual(summary.refusedPreflights, 1);
+  });
+
+  it("counts a repeat of the same label, and reports each miss with its trace", () => {
+    seq = 0;
+    const events = merge(opening(T0), checkIns(T0 + 10_000, T0 + 90_000), [
+      action(T0 + 20_000, "Edited a.ts"),
+      action(T0 + 40_000, "Edited a.ts"),
+    ]);
+    const analysis = analyzeDisplay({ ...record(events), display: session([]) })!;
+    assert.deepStrictEqual(
+      analysis.samples.map((sample) => sample.label),
+      ["Edited a.ts", "Edited a.ts"],
+    );
+    const report = renderReport([
+      { ...analyzeTrial(fixture("r5-build-1"), record(events)), display: analysis },
+    ]);
+    assert.include(report, `R3 miss: r5-build-1 seq ${analysis.samples[1]!.seq} "Edited a.ts"`);
+  });
+
+  it("voids a session whose offset moved more than 250 ms, and refuses one never calibrated", () => {
+    const events = trial();
+    const moved = analyzeDisplay({ ...record(events), display: session([], 1_300) })!;
+    assert.strictEqual(moved.status, "void");
+    assert.deepStrictEqual(moved.samples, []);
+    const refused = analyzeDisplay({
+      ...record(events),
+      display: {
+        ...session([]),
+        start: null,
+        end: null,
+        cutoffAt: null,
+        paintDeadlineAt: null,
+        refusedPreflights: 3,
+      },
+    })!;
+    assert.strictEqual(refused.status, "refused");
+    assert.strictEqual(analyzeDisplay(record(events)), null);
   });
 });

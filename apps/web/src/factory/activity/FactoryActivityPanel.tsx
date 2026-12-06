@@ -76,6 +76,9 @@ export function FactoryActivityPanel(props: {
       <div ref={regionRef} aria-live="polite" className="sr-only" />
       {data === null || view === null ? null : (
         <section
+          // R3 (Fable, 16:59 UTC): the highest event sequence this render shows, for the display
+          // latency harness. A number only.
+          data-factory-rendered-seq={data.projection.cursor}
           aria-label={gt`Live progress`}
           className="mb-2 rounded-lg border border-border bg-background p-3 text-xs"
         >

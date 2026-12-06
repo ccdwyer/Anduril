@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off - A host-side trial driver; plain Node keeps it small.
 /**
  * B1-20: runs R4/R5 fixtures as unscored live trials, one guarded pilot home and server per trial,
- * and writes TrialRecords whose command keys are per-trial ordinals. Usage: `run <out> <claudeAgent|
- * codex> <model> <ids|R4|R5|all> [--concurrency N] [--base-port P]`, `hashes`, or `report <out>`.
+ * and writes TrialRecords whose command keys are per-trial ordinals. Usage: `run <out> <harness>
+ * <model> <ids|R4|R5|all> [--concurrency N] [--base-port P] [--display]`, `hashes`, `report <out>`.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -13,6 +13,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import type { FactoryEvent } from "@t3tools/contracts";
 
+import { type DisplayRecord, type DisplaySession, openDisplay } from "./display.ts";
 import { QUALIFICATION_FIXTURES, type QualificationFixture, WORKLOAD_FILES } from "./fixtures.ts";
 import { analyzeTrial, renderReport, type TrialRecord } from "./report.ts";
 
@@ -138,6 +139,7 @@ async function runTrial(
   model: string,
   port: number,
   outDir: string,
+  display: boolean,
 ): Promise<void> {
   const home = pilot("pilot_setup").trim().split("\n").at(-1)!;
   console.log(`${fixture.id}: home ${home}, port ${port}`);
@@ -146,6 +148,8 @@ async function runTrial(
     ["-c", `source "${PILOT}" && pilot_serve "$0" "$1"`, home, String(port)],
     { stdio: ["ignore", "ignore", "ignore"] },
   );
+  // R3: the panel, opened in a browser once the request registers, closed when the thread ends.
+  let session: Promise<DisplaySession> | null = null;
   try {
     prepareWorkload(NodePath.join(home, "workload"), fixture);
     // `project add` works without a server, so readiness is the server's port accepting.
@@ -160,18 +164,51 @@ async function runTrial(
       [home],
     );
     if (added.code !== 0) throw new Error(`${fixture.id}: project add exited ${added.code}`);
+    // A pairing link made for this test inside the pilot home (Fable 16:59); never logged.
+    const origin = `http://127.0.0.1:${port}`;
+    // A pairing setup failure is a display failure; the R4/R5 trial still runs and is exported.
+    let pairUrl = "";
+    let displayFailure: string | undefined;
+    if (display) {
+      try {
+        pairUrl = String(
+          (
+            JSON.parse(
+              pilot(
+                'pilot_t3 "$0" auth pairing create --base-url "$1" --label "B1 R3 display client" --json',
+                home,
+                origin,
+              ),
+            ) as { pairUrl?: unknown }
+          ).pairUrl ?? "",
+        );
+        if (!pairUrl.startsWith(`${origin}/pair`)) throw new Error("no pairing link");
+      } catch {
+        displayFailure = "pairing link could not be made";
+      }
+    }
 
-    // Registration time: the attempt row's first-read timestamp, polled while the thread runs.
+    // Registration time: the attempt row's first-read timestamp, polled while the thread runs. Its
+    // request is the thread the panel shows.
     let registeredAt: number | null = null;
     const poll = setInterval(() => {
       if (registeredAt !== null) return;
       try {
         const db = openDb(home);
-        const row = db.prepare("SELECT MIN(updated_at) AS at FROM factory_attempts").get() as
-          | { at: number | null }
-          | undefined;
+        const row = db
+          .prepare(
+            "SELECT request_id AS requestId, updated_at AS at FROM factory_attempts ORDER BY updated_at LIMIT 1",
+          )
+          .get() as { requestId: string; at: number } | undefined;
         db.close();
-        if (row?.at !== null && row?.at !== undefined) registeredAt = row.at;
+        if (row === undefined) return;
+        registeredAt = row.at;
+        if (display && displayFailure === undefined) {
+          const opening = openDisplay({ home, origin, pairUrl, threadId: row.requestId });
+          // Handled where it is awaited; this only keeps an early failure from crashing the run.
+          opening.catch(() => undefined);
+          session = opening;
+        }
       } catch {
         // Not created yet.
       }
@@ -192,8 +229,18 @@ async function runTrial(
         return `exit ${started.code}`;
       }
     })();
-    // Let the attempt's closing events land.
+    // Let the attempt's closing events land; closing the panel then gives them time to paint.
     await sleep(5_000);
+    let displayRecord: DisplayRecord | { readonly error: string } | undefined =
+      displayFailure === undefined ? undefined : { error: displayFailure };
+    if (session !== null) {
+      const opened: Promise<DisplaySession> = session;
+      session = null;
+      // A failed session, opening or closing, is recorded; the R4/R5 trial is still exported.
+      displayRecord = await opened
+        .then((each) => each.close())
+        .catch((cause: unknown) => ({ error: redact(String(cause), pairUrl) }));
+    }
 
     const db = openDb(home);
     const rows = db.prepare("SELECT event_json FROM factory_events ORDER BY seq").all() as Array<{
@@ -221,6 +268,7 @@ async function runTrial(
       registeredAt,
       status,
       events,
+      ...(displayRecord === undefined ? {} : { display: displayRecord }),
     };
     NodeFS.mkdirSync(NodePath.join(outDir, harness), { recursive: true });
     NodeFS.writeFileSync(
@@ -229,6 +277,12 @@ async function runTrial(
     );
     console.log(`${fixture.id}: ${status}`);
   } finally {
+    if (session !== null) {
+      await (session as Promise<DisplaySession>).then(
+        (each) => each.close(),
+        () => undefined,
+      );
+    }
     const exited = new Promise((resolve) =>
       server.exitCode === null ? server.on("exit", resolve) : resolve(null),
     );
@@ -241,6 +295,15 @@ async function runTrial(
       throw new Error(`${fixture.id}: pilot_clean refused ${home}; check it before removing it`);
     }
   }
+}
+
+/** The pairing link and its token never reach a trial record. */
+function redact(message: string, pairUrl: string): string {
+  const token =
+    pairUrl === "" ? "" : new URLSearchParams(new URL(pairUrl).hash.slice(1)).get("token");
+  let out = pairUrl === "" ? message : message.replaceAll(pairUrl, "<pairing link>");
+  if (token) out = out.replaceAll(token, "<pairing token>");
+  return out;
 }
 
 /**
@@ -317,11 +380,12 @@ async function main(argv: ReadonlyArray<string>) {
   };
   const concurrency = option("--concurrency", 1);
   const basePort = option("--base-port", 47_500);
+  const display = rest.includes("--display");
   const queue = [...selectFixtures(selector)];
   await Promise.all(
     Array.from({ length: concurrency }, async (_unused, lane) => {
       for (let fixture = queue.shift(); fixture !== undefined; fixture = queue.shift()) {
-        await runTrial(fixture, harness, model, basePort + lane, outDir);
+        await runTrial(fixture, harness, model, basePort + lane, outDir, display);
       }
     }),
   );
