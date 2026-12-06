@@ -14,7 +14,13 @@ import * as NodeSqlite from "node:sqlite";
 import type { FactoryEvent } from "@t3tools/contracts";
 
 import { type DisplayRecord, type DisplaySession, openDisplay } from "./display.ts";
-import { QUALIFICATION_FIXTURES, type QualificationFixture, WORKLOAD_FILES } from "./fixtures.ts";
+import {
+  checkEditFile,
+  LONG_EDIT_FILE,
+  QUALIFICATION_FIXTURES,
+  type QualificationFixture,
+  WORKLOAD_FILES,
+} from "./fixtures.ts";
 import { analyzeTrial, renderReport, type TrialRecord } from "./report.ts";
 
 const REPO = NodePath.resolve(import.meta.dirname, "../../../..");
@@ -80,6 +86,7 @@ const listening = (port: number) =>
 /** The workload for this fixture: its scripts and package scripts, committed. */
 function prepareWorkload(workload: string, fixture: QualificationFixture) {
   for (const [path, body] of Object.entries(WORKLOAD_FILES)) {
+    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(workload, path)), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(workload, path), body);
   }
   const manifestPath = NodePath.join(workload, "package.json");
@@ -246,6 +253,50 @@ async function runTrial(
     const rows = db.prepare("SELECT event_json FROM factory_events ORDER BY seq").all() as Array<{
       event_json: string;
     }>;
+    // Fable 17:47 condition 3: the written file is checked before the home is removed. The hash
+    // covers the file's own bytes.
+    let editFile: TrialRecord["editFile"];
+    let text: string | undefined;
+    if (fixture.shape === "long_edit") {
+      const path = NodePath.join(home, "workload", LONG_EDIT_FILE);
+      // A directory or an unreadable path counts as missing; the trial is still exported (Sol S8).
+      let read: { bytes: Buffer; mtimeMs: number } | undefined;
+      try {
+        const stat = NodeFS.statSync(path, { throwIfNoEntry: false });
+        if (stat?.isFile() === true)
+          read = { bytes: NodeFS.readFileSync(path), mtimeMs: stat.mtimeMs };
+      } catch {
+        read = undefined;
+      }
+      text = read?.bytes.toString("utf8");
+      editFile =
+        read === undefined || text === undefined
+          ? { missing: true }
+          : {
+              ...checkEditFile(text),
+              sha256: NodeCrypto.createHash("sha256").update(read.bytes).digest("hex"),
+              mtimeMs: read.mtimeMs,
+            };
+    }
+    // Condition 5: a long edit's commands are read here, keyed by the wait each opened, for their
+    // length and how many of the file's lines each carries verbatim (condition 4). Never their text.
+    const commands: Record<string, { length: number; carriedLines: number }> = {};
+    if (fixture.shape === "long_edit") {
+      const lines = (text ?? "").split("\n").filter((line) => line.trim() !== "");
+      const items = db
+        .prepare(
+          "SELECT turn_item_id AS id, payload_json AS payload FROM orchestration_v2_projection_turn_items WHERE type = 'command_execution'",
+        )
+        .all() as Array<{ id: string; payload: string }>;
+      for (const item of items) {
+        const input = (JSON.parse(item.payload) as { input?: unknown }).input;
+        if (typeof input !== "string") continue;
+        commands[`item:${item.id}`] = {
+          length: input.length,
+          carriedLines: lines.filter((line) => input.includes(line)).length,
+        };
+      }
+    }
     db.close();
     const ordinals = new Map<string, string>();
     const events = rows.map((row) => {
@@ -269,12 +320,24 @@ async function runTrial(
       status,
       events,
       ...(displayRecord === undefined ? {} : { display: displayRecord }),
+      ...(editFile === undefined ? {} : { editFile, commands }),
     };
     NodeFS.mkdirSync(NodePath.join(outDir, harness), { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(outDir, harness, `${fixture.id}.json`),
-      `${JSON.stringify(record, null, 2)}\n`,
-    );
+    // Every attempt keeps its own record: a rerun never replaces the trial it reruns (Fable 17:47
+    // rule 4(2) counts a false stall in any trial).
+    for (let attempt = 1; ; attempt += 1) {
+      const name = attempt === 1 ? `${fixture.id}.json` : `${fixture.id}.attempt-${attempt}.json`;
+      try {
+        NodeFS.writeFileSync(
+          NodePath.join(outDir, harness, name),
+          `${JSON.stringify(record, null, 2)}\n`,
+          { flag: "wx" },
+        );
+        break;
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
+      }
+    }
     console.log(`${fixture.id}: ${status}`);
   } finally {
     if (session !== null) {

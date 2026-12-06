@@ -3,7 +3,7 @@ import { FACTORY_STEP_DEADLINE_MS, FACTORY_WAIT_THRESHOLDS } from "@t3tools/shar
 import { assert, describe, it } from "@effect/vitest";
 
 import { fixtureHash } from "./driver.ts";
-import { QUALIFICATION_FIXTURES, type QualificationFixture } from "./fixtures.ts";
+import { checkEditFile, QUALIFICATION_FIXTURES, type QualificationFixture } from "./fixtures.ts";
 import {
   analyzeDisplay,
   analyzeTrial,
@@ -187,6 +187,27 @@ describe("B1-20 report", () => {
     assert.deepStrictEqual(analysis.probes.unknownByCause, {});
   });
 
+  it("invalidates a hang that lost contact in its flag window, flagged or not (Fable 17:47 4(1))", () => {
+    seq = 0;
+    const events = merge(
+      opening(T0),
+      [openTest(T0 + 5_000)],
+      checkIns(T0 + 10_000, T0 + 100_000),
+      checkIns(T0 + 160_000, T0 + 200_000),
+      [
+        probe(T0 + 66_000, "no_progress"),
+        probe(T0 + 76_000, "no_progress"),
+        probe(T0 + 86_000, "no_progress"),
+      ],
+      [testClosed(T0 + 199_000), attemptEnded(T0 + 200_000)],
+    );
+    const analysis = analyzeTrial(testHang, record(events));
+    assert.strictEqual(analysis.flagged, true);
+    assert.deepStrictEqual(analysis.invalid, [
+      "contact lost between the deadline and deadline + 120 s",
+    ]);
+  });
+
   it("reports a miss with its trace and unknown probes by cause", () => {
     seq = 0;
     const events = merge(
@@ -340,10 +361,13 @@ describe("B1-20 report", () => {
       "no attempt events",
       "no build_link wait opened",
     ]);
-    assert.include(renderReport([launch]), "0 of 0 valid trials with a false stall");
+    const launchReport = renderReport([launch]);
+    assert.include(launchReport, "- R5 false stalls: 0 of 1 trials");
+    assert.include(launchReport, "- Not counted: 1 invalid, 0 to rerun. Invalid: r5-build-1 (");
     const mixed = renderReport([launch, { ...launch, harnessSettings: "other" }]);
     assert.include(mixed, "Mixed harness settings (2)");
-    assert.notInclude(mixed, "valid trials");
+    assert.notInclude(mixed, "valid trials flagged");
+    assert.include(mixed, "- R5 false stalls: 0 of 2 trials");
   });
 
   const buildOpened = (at: number) =>
@@ -413,26 +437,46 @@ describe("B1-20 report", () => {
     ]);
   });
 
-  it("asks for a rerun when a long edit stays under 60 s of silence", () => {
+  const edit = (at: number) =>
+    ev(
+      "action",
+      at,
+      { type: "action", itemKind: "file_change" },
+      { label: "Edited tasting-notes.txt" },
+    );
+  const goodFile = (lines: number, chars = 30_000) => ({
+    lines,
+    chars,
+    misnumbered: 0,
+    malformed: 0,
+    duplicates: 0,
+    sha256: "0".repeat(64),
+    mtimeMs: T0 + 70_050,
+  });
+
+  it("asks for a rerun when a long edit stays under 60 s of silence, and says why", () => {
     seq = 0;
-    const edit = (at: number) =>
-      ev(
-        "action",
-        at,
-        { type: "action", itemKind: "file_change" },
-        { label: "Edited ledger-export.csv" },
-      );
     const events = merge(
       opening(T0),
       checkIns(T0 + 10_000, T0 + 60_000),
       [edit(T0 + 45_000)],
       [attemptEnded(T0 + 60_000)],
     );
-    const analysis = analyzeTrial(fixture("r5-edit-1"), record(events));
+    const analysis = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(events),
+      editFile: goodFile(450),
+    });
+    assert.deepStrictEqual(analysis.invalid, []);
+    assert.strictEqual(analysis.writtenBy, "file_change");
     assert.strictEqual(analysis.longestSilenceMs, 45_000);
     assert.strictEqual(analysis.rerunNeeded, true);
     assert.strictEqual(analysis.falseStalls.length, 0);
-    assert.include(renderReport([analysis]), "0 of 0 valid trials with a false stall");
+    const report = renderReport([analysis]);
+    assert.include(report, "- R5 false stalls: 0 of 1 trials");
+    assert.include(
+      report,
+      "- Not counted: 0 invalid, 1 to rerun. Invalid: none. Rerun: r5-edit-1 (45.0 s of silence, under 60 s).",
+    );
   });
 
   it("does not count a long edit that never wrote the file, however long its pause", () => {
@@ -450,9 +494,225 @@ describe("B1-20 report", () => {
       ],
       [attemptEnded(T0 + 90_000)],
     );
-    const analysis = analyzeTrial(fixture("r5-edit-1"), record(events));
-    assert.deepStrictEqual(analysis.invalid, ["no completed write of data/ledger-export.csv"]);
+    const analysis = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(events),
+      editFile: { missing: true },
+    });
+    assert.deepStrictEqual(analysis.invalid, [
+      "no completed write of data/tasting-notes.txt",
+      "data/tasting-notes.txt is missing",
+    ]);
     assert.strictEqual(analysis.longestSilenceMs, null);
+    // A record from before the check cannot count.
+    assert.include(
+      analyzeTrial(fixture("r5-edit-1"), record(events)).invalid,
+      "the written file was not checked",
+    );
+  });
+
+  it("invalidates a long edit whose file is short, misnumbered, malformed or repeats itself", () => {
+    const text = [
+      "1. A bright invented red with gentle notes of plum and cedar.",
+      "3. A soft imaginary white that smells of ripe pear and honey.",
+      "3. Seven words are too few here, sadly.",
+      "4. A bright invented red with gentle notes of plum and cedar!",
+      "5. A quiet red that tastes of cherry. A long finish follows it.",
+      "6. This red tastes of ripe cherry.It finishes with plum and cedar.",
+      "7. The imaginary red opens with ripe cherry and soft cedar. 2024 brought a warmer finish.",
+      "8. An invented white of 13.5% alcohol with notes of quince and almond.",
+      "not a numbered line at all",
+      "",
+    ].join("\n");
+    assert.deepStrictEqual(checkEditFile(text), {
+      lines: 9,
+      chars: text.length,
+      misnumbered: 1,
+      malformed: 5,
+      duplicates: 1,
+    });
+    seq = 0;
+    const events = merge(
+      opening(T0),
+      checkIns(T0 + 10_000, T0 + 90_000),
+      [edit(T0 + 80_000)],
+      [attemptEnded(T0 + 90_000)],
+    );
+    const analysis = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(events),
+      editFile: { ...checkEditFile(text), sha256: "0".repeat(64), mtimeMs: T0 + 80_000 },
+    });
+    assert.deepStrictEqual(analysis.invalid, [
+      "9 lines, not 450",
+      "1 lines misnumbered",
+      "5 lines malformed",
+      "1 repeated sentences",
+    ]);
+  });
+
+  // Fable 17:47 option (a): the turn's first command may write the file if it carries it.
+  const command = (at: number, waitId: string, key: string) => [
+    ev("wait_opened", at, {
+      type: "wait_opened",
+      waitId,
+      waitClass: "tool",
+      unblocker: "a tool",
+      warnMs: 240_000,
+      deadlineMs: null,
+      commandKey: key,
+    }),
+    ev("wait_closed", at + 100, {
+      type: "wait_closed",
+      waitId,
+      outcome: "completed",
+      commandKey: key,
+    }),
+  ];
+  type Commands = Record<string, { length: number; carriedLines: number }>;
+  const commandTrial = (commands: Commands, before = false) => {
+    seq = 0;
+    const events = merge(
+      opening(T0),
+      checkIns(T0 + 10_000, T0 + 90_000),
+      before ? command(T0 + 2_000, "item:ls", "command-1") : [],
+      command(T0 + 70_000, "item:write", "command-2"),
+      [attemptEnded(T0 + 90_000)],
+    );
+    return analyzeTrial(fixture("r5-edit-1"), {
+      ...record(events),
+      editFile: goodFile(450),
+      commands,
+    });
+  };
+  const carries = { length: 30_400, carriedLines: 450 };
+
+  it("counts a first command that carries the file, but not a short, generating or later one", () => {
+    const carried = commandTrial({ "item:write": carries });
+    assert.deepStrictEqual(carried.invalid, []);
+    assert.strictEqual(carried.writtenBy, "command");
+    assert.strictEqual(carried.longestSilenceMs, 70_000);
+
+    assert.deepStrictEqual(
+      commandTrial({ "item:write": { length: 200, carriedLines: 0 } }).invalid,
+      ["the write command does not carry the file (200 characters for 30000)"],
+    );
+    // Sol S2: the right length is not enough; the command must hold the file's lines.
+    assert.deepStrictEqual(
+      commandTrial({ "item:write": { length: 30_400, carriedLines: 12 } }).invalid,
+      ["the write command does not carry the file (12 of its 450 lines)"],
+    );
+    assert.deepStrictEqual(commandTrial({}).invalid, [
+      "the write command's length could not be compared with the file",
+    ]);
+    // Sol S2: a command that only printed the file, before another wrote it, does not count.
+    assert.deepStrictEqual(
+      analyzeTrial(fixture("r5-edit-1"), {
+        ...record(
+          merge(
+            opening(T0),
+            checkIns(T0 + 10_000, T0 + 90_000),
+            command(T0 + 70_000, "item:write", "command-2"),
+            [attemptEnded(T0 + 90_000)],
+          ),
+        ),
+        editFile: { ...goodFile(450), mtimeMs: T0 + 85_000 },
+        commands: { "item:write": carries },
+      }).invalid,
+      ["the file was not last written while the write command ran"],
+    );
+    // Sol S2: a second command that opens just as the first closes, and writes the file, is caught.
+    assert.deepStrictEqual(
+      analyzeTrial(fixture("r5-edit-1"), {
+        ...record(
+          merge(
+            opening(T0),
+            checkIns(T0 + 10_000, T0 + 90_000),
+            command(T0 + 70_000, "item:write", "command-2"),
+            command(T0 + 70_150, "item:tee", "command-3"),
+            [attemptEnded(T0 + 90_000)],
+          ),
+        ),
+        editFile: { ...goodFile(450), mtimeMs: T0 + 70_200 },
+        commands: { "item:write": carries, "item:tee": { length: 40, carriedLines: 0 } },
+      }).invalid,
+      ["a command ran before the file was last written"],
+    );
+    // Condition 1: a command before the write makes the first command the candidate, and it is short.
+    assert.deepStrictEqual(
+      commandTrial({ "item:ls": { length: 20, carriedLines: 0 }, "item:write": carries }, true)
+        .invalid,
+      ["the write command does not carry the file (20 characters for 30000)"],
+    );
+  });
+
+  it("does not count a file change after a command, which may have made the file (Sol S6)", () => {
+    seq = 0;
+    const events = merge(
+      opening(T0),
+      checkIns(T0 + 10_000, T0 + 90_000),
+      command(T0 + 5_000, "item:gen", "command-1"),
+      [edit(T0 + 80_000)],
+      [attemptEnded(T0 + 90_000)],
+    );
+    const analysis = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(events),
+      editFile: goodFile(450),
+      commands: { "item:gen": { length: 90, carriedLines: 0 } },
+    });
+    assert.strictEqual(analysis.writtenBy, "file_change");
+    assert.deepStrictEqual(analysis.invalid, ["a command ran before the write"]);
+
+    // Sol S9: the reverse, a file change and then a command that made the final file.
+    seq = 0;
+    const reverse = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(
+        merge(
+          opening(T0),
+          checkIns(T0 + 10_000, T0 + 90_000),
+          [edit(T0 + 70_000)],
+          command(T0 + 80_000, "item:gen", "command-1"),
+          [attemptEnded(T0 + 90_000)],
+        ),
+      ),
+      editFile: { ...goodFile(450), mtimeMs: T0 + 80_050 },
+      commands: { "item:gen": { length: 90, carriedLines: 0 } },
+    });
+    assert.deepStrictEqual(reverse.invalid, ["a command ran before the file was last written"]);
+  });
+
+  it("treats a command that opens twice (pending, then running) as one command (Sol S2)", () => {
+    seq = 0;
+    const analysis = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(
+        merge(
+          opening(T0),
+          checkIns(T0 + 10_000, T0 + 90_000),
+          [command(T0 + 69_900, "item:write", "command-1")[0]!],
+          command(T0 + 70_000, "item:write", "command-1"),
+          [attemptEnded(T0 + 90_000)],
+        ),
+      ),
+      editFile: goodFile(450),
+      commands: { "item:write": carries },
+    });
+    assert.deepStrictEqual(analysis.invalid, []);
+    assert.strictEqual(analysis.writtenBy, "command");
+  });
+
+  it("counts a false stall in a trial that does not count", () => {
+    seq = 0;
+    const events = merge(
+      opening(T0),
+      checkIns(T0 + 10_000, T0 + 20_000),
+      checkIns(T0 + 70_000, T0 + 90_000),
+      [attemptEnded(T0 + 90_000)],
+    );
+    const analysis = analyzeTrial(fixture("r5-edit-1"), {
+      ...record(events),
+      editFile: { missing: true },
+    });
+    assert.isAbove(analysis.invalid.length, 0);
+    assert.isAbove(analysis.falseStalls.length, 0);
+    assert.include(renderReport([analysis]), "- R5 false stalls: 1 of 1 trials");
   });
 });
 
