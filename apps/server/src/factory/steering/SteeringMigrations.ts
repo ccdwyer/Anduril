@@ -241,6 +241,32 @@ const migration0009 = Effect.gen(function* () {
   `;
 });
 
+const migration0010 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-14. The open turn a hand-off was bound to; NULL for the attempt's next turn.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_turn_epoch INTEGER`;
+  // A turn the coordinator confirmed ended. A hand-off is never bound to it afterwards, and its
+  // unread hand-offs move to one continuation turn.
+  yield* sql`
+    CREATE TABLE factory_steering_turn_ends (
+      attempt_id TEXT NOT NULL,
+      turn_epoch INTEGER NOT NULL,
+      ended_at TEXT NOT NULL,
+      PRIMARY KEY (attempt_id, turn_epoch)
+    ) WITHOUT ROWID
+  `;
+  // An acknowledgment for a hand-off that was already replaced: kept, and it changes nothing.
+  yield* sql`
+    CREATE TABLE factory_steering_late_receipts (
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      delivery_id TEXT NOT NULL,
+      level TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      PRIMARY KEY (command_id, delivery_id)
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -251,6 +277,7 @@ const loader = Migrator.fromRecord({
   "7_SteeringOutboundEffects": migration0007,
   "8_SteeringToolWaitClass": migration0008,
   "9_SteeringApplication": migration0009,
+  "10_SteeringContinuation": migration0010,
 });
 
 const run = Migrator.make({});

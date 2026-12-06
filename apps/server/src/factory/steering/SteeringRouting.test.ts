@@ -50,6 +50,9 @@ const codex: SteeringDeliveryAdapter.SteeringDeliveryCapabilities = {
 type DeliverInput = Parameters<
   SteeringDeliveryAdapter.SteeringDeliveryAdapter["Service"]["deliver"]
 >[0];
+type ContinueInput = Parameters<
+  SteeringDeliveryAdapter.SteeringDeliveryAdapter["Service"]["continueTurn"]
+>[0];
 
 interface FakeAdapter {
   capabilities: SteeringDeliveryAdapter.SteeringDeliveryCapabilities | null | "error";
@@ -57,12 +60,16 @@ interface FakeAdapter {
   /** Runs inside the hand-off, before the ack is returned. */
   onDeliver?: (input: DeliverInput) => Effect.Effect<void>;
   delivered: Array<DeliverInput>;
+  continueAck: SteeringDeliveryAdapter.SteeringDeliveryAck | "error";
+  continued: Array<ContinueInput>;
 }
 
 const fakeAdapter = (overrides: Partial<FakeAdapter> = {}): FakeAdapter => ({
   capabilities: codex,
   ack: { _tag: "Acknowledged", level: "recorded" },
   delivered: [],
+  continueAck: { _tag: "Acknowledged", level: "turn_started" },
+  continued: [],
   ...overrides,
 });
 
@@ -95,6 +102,12 @@ const testLayer = (
                 if (adapter.onDeliver !== undefined) yield* adapter.onDeliver(input);
                 if (adapter.ack === "error") return yield* fail("deliver");
                 return adapter.ack;
+              }),
+            continueTurn: (input) =>
+              Effect.gen(function* () {
+                adapter.continued.push(input);
+                if (adapter.continueAck === "error") return yield* fail("continueTurn");
+                return adapter.continueAck;
               }),
           });
         }),
@@ -581,3 +594,143 @@ it.effect(
     );
   },
 );
+
+it.effect("moves a steer the turn never read to one continuation in the same attempt", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Offered", nextTurn: false });
+    assert.deepStrictEqual(yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 }), {
+      continued: 1,
+    });
+    assert.deepStrictEqual(adapter.continued, [
+      {
+        requestId,
+        stepId,
+        attemptId: attempt1,
+        fromTurnEpoch: 7,
+        deliveries: [{ commandId, deliveryId: secondDelivery, content: "Use the new icon." }],
+      },
+    ]);
+    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+    const events = yield* deliveryEvents;
+    assert.deepStrictEqual(events.slice(1), [
+      {
+        type: "steer.continued",
+        commandId,
+        deliveryState: "routed",
+        attemptId: attempt1,
+        fromDeliveryId: firstDelivery,
+        deliveryId: secondDelivery,
+        fromTurnEpoch: 7,
+      },
+      {
+        type: "steer.delivered",
+        commandId,
+        deliveryState: "delivered",
+        attemptId: attempt1,
+        deliveryId: secondDelivery,
+        level: "turn_started",
+      },
+    ]);
+    // The same turn end, reported again, starts nothing.
+    assert.deepStrictEqual(yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 }), {
+      continued: 0,
+    });
+    assert.strictEqual(adapter.continued.length, 1);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("stores a receipt from the old turn as late, and it changes nothing", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: { _tag: "Pending" },
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const sql = yield* SqlClient.SqlClient;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    assert.deepStrictEqual(
+      yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" }),
+      { recorded: false },
+    );
+    assert.deepStrictEqual(
+      yield* sql`SELECT command_id, delivery_id, level FROM factory_steering_late_receipts`,
+      [{ command_id: commandId, delivery_id: firstDelivery, level: "accepted" }],
+    );
+    assert.deepStrictEqual(yield* commandState, {
+      delivery_state: "routed",
+      delivered_at: null,
+      blocked_reason: null,
+    });
+    assert.deepStrictEqual(
+      yield* routing.acknowledge({ commandId, deliveryId: secondDelivery, level: "accepted" }),
+      { recorded: true },
+    );
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("leaves a steer the agent acknowledged in its turn where it is", () => {
+  const adapter = fakeAdapter({ capabilities: claude });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    assert.deepStrictEqual(yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 }), {
+      continued: 0,
+    });
+    assert.strictEqual(adapter.continued.length, 0);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("binds a steer that races the turn end to the next turn, not the ended one", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    // The coordinator still reports turn 7 open; steering has already seen it end.
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Offered", nextTurn: true });
+    assert.strictEqual(adapter.delivered[0]?.turnEpoch, null);
+    // A hand-off for the next turn is not the ended turn's to continue.
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 8 });
+    assert.strictEqual(adapter.continued.length, 0);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("shows Blocked when the continuation is refused", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: { _tag: "Refused" },
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    assert.deepStrictEqual(yield* commandState, {
+      delivery_state: "blocked",
+      delivered_at: null,
+      blocked_reason: "adapter_refused",
+    });
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("leaves a hand-off that went back to the author out of the continuation", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* setState("needs_confirmation");
+    assert.deepStrictEqual(yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 }), {
+      continued: 0,
+    });
+    assert.strictEqual((yield* commandState)?.delivery_state, "needs_confirmation");
+  }).pipe(Effect.provide(testLayer(adapter)));
+});

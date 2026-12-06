@@ -267,6 +267,19 @@ export const SteeringEventPayload = Schema.Union([
     /** True when it goes to the attempt's next turn instead of the open one. */
     nextTurn: Schema.Boolean,
   }),
+  /**
+   * B1-14 fallback: the open turn ended before the agent read the hand-off, so it moves to a
+   * checkpointed continuation, a new turn in the same step and attempt.
+   */
+  Schema.Struct({
+    type: Schema.Literal("steer.continued"),
+    commandId: CommandId,
+    deliveryState: SteeringDeliveryState,
+    attemptId: FactoryAttemptId,
+    fromDeliveryId: TrimmedNonEmptyString,
+    deliveryId: TrimmedNonEmptyString,
+    fromTurnEpoch: NonNegativeInt,
+  }),
   Schema.Struct({
     type: Schema.Literal("steer.delivered"),
     commandId: CommandId,

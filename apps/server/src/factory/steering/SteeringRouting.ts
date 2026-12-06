@@ -65,6 +65,15 @@ export class SteeringRouting extends Context.Service<
     }) => Effect.Effect<{ readonly recorded: boolean }, RoutingError>;
     /** Blocks tool waits past their deadline, offering Stop and escalation. Returns the count. */
     readonly expireToolWaits: () => Effect.Effect<number, RoutingError>;
+    /**
+     * B1-14: the coordinator confirmed this turn ended. Hand-offs bound to it that the agent never
+     * read move to one checkpointed continuation in the same step and attempt; an acknowledgment
+     * for a replaced hand-off is stored late. Repeating the call for the same turn does nothing.
+     */
+    readonly turnEnded: (input: {
+      readonly attemptId: FactoryAttemptId;
+      readonly turnEpoch: number;
+    }) => Effect.Effect<{ readonly continued: number }, RoutingError>;
   }
 >()("t3/factory/steering/SteeringRouting") {}
 
@@ -177,10 +186,21 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       sql.withTransaction(
         Effect.gen(function* () {
           const row = yield* readCommand(commandId);
-          if (row === undefined || row.delivery_id !== deliveryId || row.delivered_at !== null) {
+          if (row === undefined) return false;
+          const now = yield* DateTime.now;
+          if (row.delivery_id !== deliveryId) {
+            // A receipt for a hand-off that was replaced: kept as late, and it changes nothing.
+            if (deliveryId.startsWith(`${commandId}#`)) {
+              yield* sql`
+                INSERT INTO factory_steering_late_receipts (
+                  command_id, delivery_id, level, received_at
+                ) VALUES (${commandId}, ${deliveryId}, ${level}, ${DateTime.formatIso(now)})
+                ON CONFLICT DO NOTHING
+              `;
+            }
             return false;
           }
-          const now = yield* DateTime.now;
+          if (row.delivered_at !== null) return false;
           if (
             row.delivery_state === "waiting_on_tool" &&
             row.wait_deadline_ms !== null &&
@@ -267,12 +287,11 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           : yield* notRoutable;
       }
       // A queued Send always waits for the next turn; a steer uses the open turn when it can.
-      const turnEpoch =
+      const openTurnEpoch =
         row.kind !== "queue" && capabilities?.sameTurn === true
           ? yield* coordinator.openTurnEpoch(target.attemptId)
           : null;
-      const sameTurn = turnEpoch !== null;
-      if (!sameTurn && capabilities?.nextTurn !== true) {
+      if (openTurnEpoch === null && capabilities?.nextTurn !== true) {
         return (yield* block(row, "received", null, "adapter_cannot_deliver"))
           ? blocked("adapter_cannot_deliver")
           : yield* notRoutable;
@@ -280,19 +299,31 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
 
       // Each claim is a new numbered hand-off: a Send confirmed after a speculative delivery goes
       // again, as executable. The earlier delivery stays in the event log.
-      const deliveryId = yield* store(
+      // B1-14: a turn already recorded as ended is never bound, checked in the claim itself, so
+      // a Send racing the turn end goes to the next turn instead of a turn nobody will read.
+      const claim = yield* store(
         sql.withTransaction(
           Effect.gen(function* () {
             const now = DateTime.formatIso(yield* DateTime.now);
-            const [claimed] = yield* sql<{ readonly delivery_id: string }>`
+            const [claimed] = yield* sql<{
+              readonly delivery_id: string;
+              readonly delivery_turn_epoch: number | null;
+            }>`
               UPDATE factory_steering_commands
               SET delivery_state = 'routed', routed_at = ${now},
                   delivery_seq = delivery_seq + 1,
                   delivery_id = command_id || '#' || (delivery_seq + 1),
+                  delivery_turn_epoch = CASE
+                    WHEN EXISTS (
+                      SELECT 1 FROM factory_steering_turn_ends
+                      WHERE attempt_id = ${target.attemptId} AND turn_epoch = ${openTurnEpoch}
+                    ) THEN NULL
+                    ELSE ${openTurnEpoch}
+                  END,
                   delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
                   wait_deadline_ms = NULL, blocked_reason = NULL
               WHERE command_id = ${commandId} AND delivery_state = 'received'
-              RETURNING delivery_id
+              RETURNING delivery_id, delivery_turn_epoch
             `;
             if (claimed === undefined) return null;
             yield* appendEvent({
@@ -303,14 +334,22 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 deliveryState: "routed",
                 attemptId: target.attemptId,
                 deliveryId: claimed.delivery_id,
-                nextTurn: !sameTurn,
+                nextTurn: claimed.delivery_turn_epoch === null,
               },
             });
-            return claimed.delivery_id;
+            return claimed;
           }),
         ),
       );
-      if (deliveryId === null) return yield* notRoutable;
+      if (claim === null) return yield* notRoutable;
+      const deliveryId = claim.delivery_id;
+      const turnEpoch = claim.delivery_turn_epoch;
+      const sameTurn = turnEpoch !== null;
+      if (!sameTurn && capabilities?.nextTurn !== true) {
+        return (yield* block(row, "routed", deliveryId, "adapter_cannot_deliver"))
+          ? blocked("adapter_cannot_deliver")
+          : yield* settled(commandId, deliveryId);
+      }
 
       const ack = yield* adapter
         .deliver({
@@ -429,7 +468,104 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     return count;
   });
 
-  return SteeringRouting.of({ route, acknowledge, expireToolWaits });
+  const turnEnded: SteeringRouting["Service"]["turnEnded"] = Effect.fn("SteeringRouting.turnEnded")(
+    function* ({ attemptId, turnEpoch }) {
+      const moved = yield* store(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const now = DateTime.formatIso(yield* DateTime.now);
+            yield* sql`
+            INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at)
+            VALUES (${attemptId}, ${turnEpoch}, ${now})
+            ON CONFLICT DO NOTHING
+          `;
+            // Unread: no proof of receipt arrived while the turn was open. A Blocked or
+            // needs_confirmation hand-off is already in front of the author and stays there.
+            const missed = yield* sql<CommandRow>`
+            SELECT command_id, request_id, step_id, kind, target_attempt_id, payload_json,
+                   delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms,
+                   wait_class, wait_started_ms
+            FROM factory_steering_commands
+            WHERE target_attempt_id = ${attemptId} AND delivery_turn_epoch = ${turnEpoch}
+              AND delivered_at IS NULL AND delivery_state IN ('routed', 'waiting_on_tool')
+            ORDER BY receipt_order
+          `;
+            const continued: Array<{ readonly row: CommandRow; readonly deliveryId: string }> = [];
+            for (const row of missed) {
+              const [claimed] = yield* sql<{ readonly delivery_id: string }>`
+              UPDATE factory_steering_commands
+              SET delivery_state = 'routed', routed_at = ${now},
+                  delivery_seq = delivery_seq + 1,
+                  delivery_id = command_id || '#' || (delivery_seq + 1),
+                  delivery_turn_epoch = NULL,
+                  delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
+                  wait_deadline_ms = NULL, blocked_reason = NULL
+              WHERE command_id = ${row.command_id} AND delivery_id = ${row.delivery_id}
+                AND delivered_at IS NULL
+              RETURNING delivery_id
+            `;
+              if (claimed === undefined || row.delivery_id === null) continue;
+              yield* appendEvent({
+                ...eventFor(row),
+                payload: {
+                  type: "steer.continued",
+                  commandId: CommandId.make(row.command_id),
+                  deliveryState: "routed",
+                  attemptId,
+                  fromDeliveryId: row.delivery_id,
+                  deliveryId: claimed.delivery_id,
+                  fromTurnEpoch: turnEpoch,
+                },
+              });
+              continued.push({ row, deliveryId: claimed.delivery_id });
+            }
+            return continued;
+          }),
+        ),
+      );
+      const first = moved[0];
+      if (first === undefined) return { continued: 0 };
+
+      const ack = yield* adapter
+        .continueTurn({
+          requestId: FactoryRequestId.make(first.row.request_id),
+          stepId: FactoryStepId.make(first.row.step_id),
+          attemptId,
+          fromTurnEpoch: turnEpoch,
+          deliveries: moved.map(({ row, deliveryId }) => ({
+            commandId: CommandId.make(row.command_id),
+            deliveryId,
+            content: decodeSendJson(row.payload_json).content,
+          })),
+        })
+        .pipe(
+          Effect.catchTags({
+            SteeringDeliveryError: () => Effect.succeed({ _tag: "Error" } as const),
+          }),
+        );
+      for (const { row, deliveryId } of moved) {
+        switch (ack._tag) {
+          case "Acknowledged":
+            yield* recordDelivered(row.command_id, deliveryId, ack.level);
+            break;
+          case "Error":
+          case "Refused":
+            yield* block(
+              row,
+              "routed",
+              deliveryId,
+              ack._tag === "Error" ? "adapter_error" : "adapter_refused",
+            );
+            break;
+          case "Pending":
+            break;
+        }
+      }
+      return { continued: moved.length };
+    },
+  );
+
+  return SteeringRouting.of({ route, acknowledge, expireToolWaits, turnEnded });
 });
 
 export const layerWith = (options: { readonly toolWaitBoundMs: number }) =>

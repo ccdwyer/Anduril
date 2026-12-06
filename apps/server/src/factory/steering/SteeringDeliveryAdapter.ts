@@ -57,5 +57,22 @@ export class SteeringDeliveryAdapter extends Context.Service<
       readonly deliveryId: string;
       readonly content: string;
     }) => Effect.Effect<SteeringDeliveryAck, SteeringDeliveryError>;
+    /**
+     * B1-14: called only after the coordinator confirmed turn `fromTurnEpoch` ended. Starts one
+     * checkpointed continuation, a new turn in the same step and attempt that carries the pending
+     * work and these hand-offs. The provider's own steer follow-up must not also run them. The
+     * acknowledgment covers every hand-off; a later one names each `deliveryId`.
+     */
+    readonly continueTurn: (input: {
+      readonly requestId: FactoryRequestId;
+      readonly stepId: FactoryStepId;
+      readonly attemptId: FactoryAttemptId;
+      readonly fromTurnEpoch: number;
+      readonly deliveries: ReadonlyArray<{
+        readonly commandId: CommandId;
+        readonly deliveryId: string;
+        readonly content: string;
+      }>;
+    }) => Effect.Effect<SteeringDeliveryAck, SteeringDeliveryError>;
   }
 >()("t3/factory/steering/SteeringDeliveryAdapter") {}

@@ -60,6 +60,10 @@ export type SteeringActionEffect =
 export class SteeringApplication extends Context.Service<
   SteeringApplication,
   {
+    /**
+     * Only actions the coordinator accepted as current (plan 3.1 N2). One stored late, such as
+     * old-turn output after a B1-14 continuation, is never passed in, so it changes nothing.
+     */
     readonly observeAction: (
       action: SteeringObservedAction,
     ) => Effect.Effect<
