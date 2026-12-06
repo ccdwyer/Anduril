@@ -62,6 +62,8 @@ interface FakeAdapter {
   delivered: Array<DeliverInput>;
   /** "die" stands in for the process exiting during the call. */
   continueAck: SteeringDeliveryAdapter.SteeringDeliveryAck | "error" | "die";
+  /** Replaces continueAck when set. */
+  onContinue?: (input: ContinueInput) => Effect.Effect<SteeringDeliveryAdapter.SteeringDeliveryAck>;
   continued: Array<ContinueInput>;
 }
 
@@ -107,6 +109,7 @@ const testLayer = (
             continueTurn: (input) =>
               Effect.gen(function* () {
                 adapter.continued.push(input);
+                if (adapter.onContinue !== undefined) return yield* adapter.onContinue(input);
                 if (adapter.continueAck === "error") return yield* fail("continueTurn");
                 if (adapter.continueAck === "die") return yield* Effect.die("process exited");
                 return adapter.continueAck;
@@ -839,4 +842,51 @@ it.effect("drops the old tool wait from a continued hand-off", () => {
       ],
     );
   }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("recovers the receipt of a continuation started just before a crash", () => {
+  // The adapter keeps one continuation per key and replays its acknowledgment on a repeat call.
+  const started = new Set<string>();
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    onContinue: (input) =>
+      Effect.gen(function* () {
+        const key = `${input.attemptId}#${input.fromTurnEpoch}`;
+        if (started.has(key)) return { _tag: "Acknowledged", level: "turn_started" } as const;
+        started.add(key);
+        // The turn started; the process exits before steering records the acknowledgment.
+        return yield* Effect.die("process exited");
+      }),
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    assert.strictEqual((yield* commandState)?.delivery_state, "routed");
+    assert.strictEqual(yield* routing.resumeContinuations(), 1);
+    assert.strictEqual(started.size, 1);
+    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("keeps a fresh claim out of an earlier continuation's recovery", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    // The command goes back to the author and is confirmed: a fresh claim, a new hand-off.
+    yield* setState("received");
+    yield* routing.route(commandId);
+    adapter.continueAck = { _tag: "Acknowledged", level: "turn_started" };
+    yield* routing.resumeContinuations();
+    assert.strictEqual(adapter.continued.length, 1);
+  }).pipe(Effect.provide(testLayer(adapter)));
 });

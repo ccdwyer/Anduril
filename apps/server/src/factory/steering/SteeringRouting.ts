@@ -322,6 +322,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               SET delivery_state = 'routed', routed_at = ${now},
                   delivery_seq = delivery_seq + 1,
                   delivery_id = command_id || '#' || (delivery_seq + 1),
+                  continued_from_epoch = NULL,
                   delivery_turn_epoch = CASE
                     WHEN EXISTS (
                       SELECT 1 FROM factory_steering_turn_ends

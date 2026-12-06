@@ -60,8 +60,8 @@ export class SteeringDeliveryAdapter extends Context.Service<
     /**
      * B1-14, after turn `fromTurnEpoch` is confirmed ended: one checkpointed continuation in the
      * same step and attempt, carrying the pending work and these hand-offs (never also the stock
-     * steer follow-up). At most one per `attemptId` and `fromTurnEpoch`, however often called.
-     * The acknowledgment covers every hand-off; a later one names each `deliveryId`.
+     * steer follow-up). At most one per `attemptId` and `fromTurnEpoch`: a repeat call starts
+     * nothing and returns that continuation's acknowledgment again. It covers every hand-off.
      */
     readonly continueTurn: (input: {
       readonly requestId: FactoryRequestId;
