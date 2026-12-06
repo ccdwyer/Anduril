@@ -364,3 +364,91 @@ backoff, measured after the gate reopened. While offline, the held frame keeps i
 said "reconnecting" at the same time. One earlier attempt on another home failed before it measured anything: the
 thread page's `load` event timed out after 30 s, and the run was repeated with `domcontentloaded`. The home was
 removed after the trial.
+
+## Long-edit shape and invalid trials (Fable, 2026-12-06 17:47 UTC)
+
+Fable ruled as Chris's single delegate, from the manager's table of the Claude and Codex long-edit attempts, with no
+second reviewer. The ruling permits changing the fixtures, driver and report. It does not permit scoring. The
+invalid-trial rules and the new fixture hashes go into the register amendment.
+
+1. **The 60 s silence floor stays.**
+2. **A-8's prose shape replaces the formulaic CSV.** One fixture set serves both harnesses: 450 to 900 fabricated,
+   distinct, numbered sentences, with nothing from a real project. The driver verifies the file before cleanup:
+   line count, distinctness, shape and sha256. A missing, short or malformed file invalidates the trial.
+3. **Write tool, option (a).** Either a `file_change` write or a single command that writes the verified file
+   counts, if:
+   1. no command ran before it in the turn;
+   2. the silence before the write is at least 60 s;
+   3. the file passes verification;
+   4. the command carries the content itself, so its length is close to the file's size (a short command that
+      generates the file invalidates the trial);
+   5. the driver reads the raw command only to check condition 4, and records the result and the two lengths,
+      never the command text.
+4. **Invalid trials and false stalls.**
+   1. Validity criteria are fixed before the run and never look at whether a stall was flagged.
+   2. A false stall counts wherever it happens. "Appears stuck" or Contact lost during a healthy wait in any trial
+      (valid, rerun or invalid) is reported and counts against the "0 of 20" row. Only the trial's use as a silence
+      sample is discarded.
+   3. The report gives the number of invalid and rerun trials per harness, with the reason for each.
+5. **If a harness cannot reach 60 s at the top of the 450–900 range,** the fixture is not enlarged for that harness
+   alone; the figures go to Fable.
+6. **The § 11 second Codex long-edit turn** stays open until it is captured and verified on this shape, with the
+   updated fixture hashes in the register amendment.
+
+### How it is built
+
+- **Fixtures.** `r5-edit-1` to `r5-edit-10` ask for 450, 500, … 900 lines in `data/tasting-notes.txt`. Line k is
+  `k. ` and one invented tasting note about an imaginary wine, eight to sixteen words long, each different. The
+  workload now contains `data/` (`data/.gitkeep`), so a single command can write the file without a separate
+  `mkdir`. Every fixture hash moved.
+- **File check** (`checkEditFile`, before the home is removed). It records:
+  - lines and characters;
+  - misnumbered lines;
+  - malformed lines: not `N. sentence`, under 8 or over 24 words, or more than one sentence on the line;
+  - repeated sentences, ignoring case, spacing and final punctuation;
+  - the sha256 of the file's raw bytes, and its modification time.
+
+  A directory, missing path or unreadable file counts as missing. The trial is still exported.
+
+- **Command evidence.** For each command, the driver records only two numbers: its length, and how many of the
+  file's lines it contains verbatim. It records no text.
+- **Which write counts.** First, the file change "Edited tasting-notes.txt"; failing that, the attempt's first
+  command, provided it completed. The trial is invalid if any of these holds:
+  - a command opened before the write, or before the file's last modification (+1 s);
+  - the command's length is outside 0.9–1.5 × the file's;
+  - the command carries under 90 % of the file's lines verbatim;
+  - the file was last modified outside the command's run (±1 s).
+
+  The 0.9–1.5 band and the 90 % are this builder's reading of "close". Both lengths are recorded, so Fable can
+  revisit them.
+
+- **Report.**
+  - The R4 contact-lost check uses the fixed window [deadline, deadline + 120 s], never the flag time (rule 4(1)).
+  - "R5 false stalls" counts every R5 trial, whatever its validity or the harness settings (rule 4(2)).
+  - "Not counted" lists each invalid trial and each rerun with its reason (rule 4(3)).
+  - A rerun never replaces an earlier record: the driver writes `<id>.attempt-N.json`.
+
+### First trials on the prose shape (2026-12-06 17:54–18:21 UTC, unscored)
+
+Every trial ran with `--display` in a guarded pilot home, and each home was removed. Two runs were exploratory:
+they started before Sol's fixes, so their fixture hash is the old one and they are not formal. The formal runs used
+`cc2f6d9bb4`.
+
+| Harness, lines | Kind        | Silence before the write              | Write                                            | File check                            | Verdict                                                              |
+| -------------- | ----------- | ------------------------------------- | ------------------------------------------------ | ------------------------------------- | -------------------------------------------------------------------- |
+| Codex, 450     | exploratory | 272 s                                 | file change at +278.1 s                          | 450 lines, no problems                | would count                                                          |
+| Claude, 900    | exploratory | 81.8 s (after 175 s of reasoning)     | file change at +258.1 s                          | 900 lines, no problems                | would count                                                          |
+| Codex, 450     | formal      | 151.8 s, after a 16-character command | file change at +155.4 s                          | 450 lines, no problems; mtime matches | invalid: "a command ran before the write" (Sol S6), a call for Fable |
+| Codex, 900     | formal      | 248 s, then the turn ended            | none                                             | missing                               | invalid: no write                                                    |
+| Claude, 900    | formal      | 86.2 s                                | file change at +275.5 s; one check command after | 900 lines, no problems                | counts                                                               |
+
+No trial showed a false stall. R3 gave p95 18 ms with no misses where the display ran. The first formal Codex
+450-line run never started: the pilot guard refused the home during `project add`. This is the same race with the
+server's SQLite journal that the driver already retries for `pilot_stop` and `pilot_clean`. It was rerun.
+
+**Open for Fable.** The formal Codex 450-line run is the § 11 second Codex long-edit turn under the literal 17:47
+ruling, where condition (1) is set on the command form. Its only command was 16 characters long, carried none of
+the file's lines, and ran 151.8 s before the file change. Sol's S6 applies condition (1) to file-change writes too,
+because a command could generate a file that a later file change only touches. The question is whether any command
+before the write voids the trial, or only one that could have produced the file. The record holds everything needed
+to decide again without rerunning.
