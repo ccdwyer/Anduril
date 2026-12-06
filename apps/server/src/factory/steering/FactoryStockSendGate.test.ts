@@ -189,6 +189,21 @@ it.effect("counts a queued run as running: it starts before the Send is decided"
   }).pipe(Effect.provide(layerWith())),
 );
 
+it.effect("refuses every edit, start or promote of a queued item: the item itself is active", () =>
+  Effect.gen(function* () {
+    // Nothing else runs: upstream changes only a run that is still queued, so the gate always
+    // sees one, and these never slip through the window between check and commit.
+    yield* thread("waiting");
+    yield* run("waiting", "queued");
+    const queuedRunId = "run:waiting:queued";
+    assert.isFalse(yield* admits(command("queued-run.edit", "waiting", { runId: queuedRunId })));
+    assert.isFalse(yield* admits(command("queued-run.start", "waiting", { runId: queuedRunId })));
+    assert.isFalse(
+      yield* admits(command("queued-message.promote-to-steer", "waiting", { queuedRunId })),
+    );
+  }).pipe(Effect.provide(layerWith())),
+);
+
 it.effect("keeps a fork or side chat out of its source's request", () =>
   Effect.gen(function* () {
     yield* runningRequest;
