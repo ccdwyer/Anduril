@@ -21,7 +21,7 @@ import {
   type QualificationFixture,
   WORKLOAD_FILES,
 } from "./fixtures.ts";
-import { analyzeTrial, renderReport, type TrialRecord } from "./report.ts";
+import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 
 const REPO = NodePath.resolve(import.meta.dirname, "../../../..");
 const PILOT = NodePath.join(REPO, "docs/factory/b1/pilot/pilot.sh");
@@ -82,6 +82,99 @@ const listening = (port: number) =>
     });
     socket.on("error", () => resolve(false));
   });
+
+/** The last upstream event sequence in this home, or 0. */
+function headSequence(home: string): number {
+  const db = openDb(home);
+  try {
+    return (
+      db.prepare("SELECT COALESCE(MAX(sequence), 0) AS head FROM orchestration_events").get() as {
+        head: number;
+      }
+    ).head;
+  } finally {
+    db.close();
+  }
+}
+
+/** Whether steering's unheld-Send scan has seeded its cursor in this home. */
+function hasScanCursor(home: string): boolean {
+  const db = openDb(home);
+  try {
+    return (
+      db.prepare("SELECT 1 FROM factory_steering_unheld_scan WHERE id = 1").get() !== undefined
+    );
+  } catch {
+    // No steering tables, or not migrated yet.
+    return false;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Fable 16:53, 17:17 and 17:24 UTC: what steering's detection found in this home. The trial's own
+ * upstream event range, (setupThrough, last], unheld Sends, agent messages with no allowed send on
+ * record, and detection gaps by their exact sequence range. Null when the server has no
+ * unheld-Send scan.
+ */
+function readSteeringChecks(
+  home: string,
+  trial: { readonly setupThrough: number; readonly last: number },
+): SteeringChecks | null {
+  const db = openDb(home);
+  try {
+    const has = (table: string) =>
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !==
+      undefined;
+    if (!has("factory_steering_unheld_scan") || !has("factory_steering_agent_sends")) return null;
+    const { setupThrough, last } = trial;
+    const scan = db
+      .prepare("SELECT scanned_through AS through FROM factory_steering_unheld_scan WHERE id = 1")
+      .get() as { through: number } | undefined;
+    const unheldSends = db
+      .prepare(
+        "SELECT request_id AS requestId, sequence FROM factory_steering_unheld_sends ORDER BY sequence",
+      )
+      .all() as Array<{ requestId: string; sequence: number }>;
+    // FactoryAgentSendGate.unrecordedAgentMessages' query. A pilot home holds one request, so its
+    // membership lookup is not needed. The delegation prefix is IdAllocator's delegatedTaskMessage.
+    const unrecorded = db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM orchestration_v2_projection_messages m
+         WHERE m.role = 'user'
+           AND json_extract(m.payload_json, '$.createdBy') = 'agent'
+           AND json_extract(m.payload_json, '$.creationSource') = 'mcp'
+           AND NOT EXISTS (
+             SELECT 1 FROM factory_steering_agent_sends s
+             WHERE s.message_id = m.message_id AND s.outcome = 'allowed'
+           )
+           AND json_extract(m.payload_json, '$.scheduledTaskId') IS NULL
+           AND m.message_id NOT LIKE 'message:delegated-task:%'`,
+      )
+      .get() as { count: number };
+    const gaps = db
+      .prepare(
+        "SELECT cause, request_id AS requestId, after_sequence AS afterSequence, through_sequence AS throughSequence FROM factory_steering_unheld_gaps ORDER BY gap_id",
+      )
+      .all() as Array<{
+      cause: string;
+      requestId: string | null;
+      afterSequence: number;
+      throughSequence: number;
+    }>;
+    return {
+      trialSequences: last <= setupThrough ? null : { first: setupThrough + 1, last },
+      scannedThrough: scan?.through ?? null,
+      scanCovered: scan !== undefined && scan.through >= last,
+      unheldSends,
+      unrecordedAgentMessages: unrecorded.count,
+      gaps,
+    };
+  } finally {
+    db.close();
+  }
+}
 
 /** The workload for this fixture: its scripts and package scripts, committed. */
 function prepareWorkload(workload: string, fixture: QualificationFixture) {
@@ -166,10 +259,15 @@ async function runTrial(
       if (!ready) await sleep(500);
     }
     if (!ready) throw new Error(`${fixture.id}: the server never listened on ${port}`);
-    const added = await pilotAsync(
-      'pilot_t3 "$0" project add "$0/workload" --title "Qualification fixture"',
-      [home],
-    );
+    // The guard can race the server's own files here too, so `project add` gets three tries.
+    let added = { code: null as number | null };
+    for (let tries = 1; tries <= 3 && added.code !== 0; tries += 1) {
+      if (tries > 1) await sleep(1_000);
+      added = await pilotAsync(
+        'pilot_t3 "$0" project add "$0/workload" --title "Qualification fixture"',
+        [home],
+      );
+    }
     if (added.code !== 0) throw new Error(`${fixture.id}: project add exited ${added.code}`);
     // A pairing link made for this test inside the pilot home (Fable 16:59); never logged.
     const origin = `http://127.0.0.1:${port}`;
@@ -220,6 +318,15 @@ async function runTrial(
         // Not created yet.
       }
     }, 250);
+    // Sol B6 S4: the scan seeds its cursor at the head when it first runs and never reads what came
+    // before, so the thread starts only once the cursor exists. Without it the check is not recorded.
+    let scanSeeded = false;
+    for (let tries = 0; tries < 40 && !scanSeeded; tries += 1) {
+      scanSeeded = hasScanCursor(home);
+      if (!scanSeeded) await sleep(500);
+    }
+    // Sol B6 S1: setup's own events (the project, the server's start) are not the trial's.
+    const setupThrough = headSequence(home);
     const started = await pilotAsync(
       'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
       [home, fixture.id, harness, model],
@@ -248,6 +355,17 @@ async function runTrial(
         .then((each) => each.close())
         .catch((cause: unknown) => ({ error: redact(String(cause), pairUrl) }));
     }
+
+    // Fable 16:53 and 17:17: the unheld-Send scan must have read through the trial before its
+    // findings count. It scans every 5 s; give it up to 20 s past the drain. The trial ends at the
+    // drain, so later events are not its own (Sol B6 S1).
+    const trial = { setupThrough, last: headSequence(home) };
+    for (let tries = 0; tries < 40 && scanSeeded; tries += 1) {
+      const checks = readSteeringChecks(home, trial);
+      if (checks === null || checks.scanCovered) break;
+      await sleep(500);
+    }
+    const steering = scanSeeded ? readSteeringChecks(home, trial) : null;
 
     const db = openDb(home);
     const rows = db.prepare("SELECT event_json FROM factory_events ORDER BY seq").all() as Array<{
@@ -321,6 +439,7 @@ async function runTrial(
       events,
       ...(displayRecord === undefined ? {} : { display: displayRecord }),
       ...(editFile === undefined ? {} : { editFile, commands }),
+      steering,
     };
     NodeFS.mkdirSync(NodePath.join(outDir, harness), { recursive: true });
     // Every attempt keeps its own record: a rerun never replaces the trial it reruns (Fable 17:47

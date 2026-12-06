@@ -51,6 +51,25 @@ export interface TrialRecord {
   readonly commands?: Readonly<
     Record<string, { readonly length: number; readonly carriedLines: number }>
   >;
+  /** Steering's detection in the trial's home (Fable 16:53, 17:17, 17:24 UTC); null: no scan. */
+  readonly steering?: SteeringChecks | null;
+}
+
+export interface SteeringChecks {
+  /** The trial's upstream event sequences, first and last. */
+  readonly trialSequences: { readonly first: number; readonly last: number } | null;
+  /** The last upstream sequence the unheld-Send scan had read when the driver looked. */
+  readonly scannedThrough: number | null;
+  readonly scanCovered: boolean;
+  readonly unheldSends: ReadonlyArray<{ readonly requestId: string; readonly sequence: number }>;
+  readonly unrecordedAgentMessages: number;
+  /** Periods detection could not see, by exact sequence range (after, through]. */
+  readonly gaps: ReadonlyArray<{
+    readonly cause: string;
+    readonly requestId: string | null;
+    readonly afterSequence: number;
+    readonly throughSequence: number;
+  }>;
 }
 
 export interface Segment {
@@ -174,6 +193,14 @@ export interface TrialAnalysis {
   };
   /** R3, when the trial ran with the panel open. */
   readonly display: DisplayAnalysis | null;
+  /** Steering's detection for this trial: what it found, and the gaps that void it. */
+  readonly steering: {
+    readonly unheldSends: number;
+    readonly unrecordedAgentMessages: number;
+    /** Every gap detection recorded in the trial's home, whether or not it voids the trial. */
+    readonly gaps: number;
+    readonly overlappingGaps: number;
+  } | null;
   /** Kept for any R4 miss or R5 false stall: the state timeline. */
   readonly trace?: ReadonlyArray<Segment>;
 }
@@ -444,6 +471,45 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
     invalid.push(...editFileProblems(fixture, record.editFile));
   }
 
+  // Fable 16:53: an unheld Send voids the trial. Fable 17:17 and 17:24: so does a gap, by exact
+  // sequence range, that is the trial's request's or has no request. A scan that had not read
+  // through the trial saw none of it, so it voids the trial too.
+  let steering: TrialAnalysis["steering"] = null;
+  const checks = record.steering;
+  if (checks === undefined || checks === null) {
+    invalid.push("steering's unheld-Send detection was not recorded");
+  } else {
+    const requestId = attemptEvents[0]?.requestId;
+    const range = checks.trialSequences;
+    const mine = (id: string | null) => id === null || id === requestId;
+    // Sol B6 S5: only Sends inside the trial's range; the scan may have read past its end.
+    const unheld =
+      range === null
+        ? 0
+        : checks.unheldSends.filter(
+            (send) =>
+              mine(send.requestId) && send.sequence >= range.first && send.sequence <= range.last,
+          ).length;
+    const overlapping =
+      range === null
+        ? 0
+        : checks.gaps.filter(
+            (gap) =>
+              mine(gap.requestId) &&
+              gap.afterSequence < range.last &&
+              gap.throughSequence >= range.first,
+          ).length;
+    steering = {
+      unheldSends: unheld,
+      unrecordedAgentMessages: checks.unrecordedAgentMessages,
+      gaps: checks.gaps.length,
+      overlappingGaps: overlapping,
+    };
+    if (!checks.scanCovered) invalid.push("the unheld-Send scan had not read through the trial");
+    if (unheld > 0) invalid.push(`${unheld} unheld Sends`);
+    if (overlapping > 0) invalid.push(`${overlapping} detection gaps overlap the trial`);
+  }
+
   const deadlines = new Map<string, { readonly at: number; readonly until: number }>();
   for (const event of events) {
     const payload = payloadOf(event);
@@ -513,6 +579,7 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
       expectedAfterDeadline,
     },
     display: analyzeDisplay(record),
+    steering,
     ...(missed ? { trace: segments } : {}),
   };
 }
@@ -726,6 +793,11 @@ function causes(
     : entries.map(([cause, count]) => `${cause} ${count}`).join(", ");
 }
 
+const sum = (
+  analyses: ReadonlyArray<TrialAnalysis>,
+  key: keyof NonNullable<TrialAnalysis["steering"]>,
+) => analyses.reduce((total, analysis) => total + (analysis.steering?.[key] ?? 0), 0);
+
 /** A Markdown summary per harness: R4 and R5 counts over valid trials, then one row per trial. */
 export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
   const lines = ["# B1-20 qualification report (unscored)", ""];
@@ -753,6 +825,8 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
       // Fable 17:47 rule 4(2): a false stall counts in any trial, valid, rerun or invalid, and
       // whatever the settings (Sol S7).
       `- R5 false stalls: ${allR5.filter((analysis) => analysis.falseStalls.length > 0).length} of ${allR5.length} trials, counted in every trial whether it counts or not.`,
+      // Fable 16:53, 17:17 and 17:24: steering's detection, counted in every trial.
+      `- Steering checks: ${sum(mine, "unheldSends")} unheld Sends, ${sum(mine, "unrecordedAgentMessages")} agent messages with no allowed send on record, ${sum(mine, "gaps")} detection gaps (${sum(mine, "overlappingGaps")} overlapping a trial); ${mine.filter((analysis) => analysis.steering === null).length} trials without the check. A trial with an unheld Send or an overlapping gap is void. The trials issue no edit, start or promote of a queued item (Fable 16:53).`,
       // Fable 17:47 rule 4(3): every trial that does not count, with its reason.
       `- Not counted: ${invalid.length} invalid, ${reruns} to rerun. Invalid: ${
         invalid.length === 0
