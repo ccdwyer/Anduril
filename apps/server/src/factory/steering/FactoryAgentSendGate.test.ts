@@ -29,9 +29,17 @@ const layerWith = (factory = true) =>
   );
 
 /** One upstream thread as its projection stores it; `parent` makes it a subagent. */
-const thread = (threadId: string, parent?: { readonly id: string; readonly root: string }) =>
+const thread = (
+  threadId: string,
+  parent?: { readonly id: string; readonly root: string },
+  createdBy: { readonly createdBy: string; readonly creationSource: string } = {
+    createdBy: "user",
+    creationSource: "web",
+  },
+) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => {
     const payload = {
+      ...createdBy,
       lineage: {
         relationshipToParent: parent === undefined ? null : "subagent",
         rootThreadId: parent?.root ?? threadId,
@@ -329,6 +337,37 @@ it.effect("reports an agent message that landed in a factory request with no rec
     assert.deepEqual(
       unrecorded.map((row) => row.messageId),
       ["message:unrecorded"],
+    );
+  }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect("skips the prompt an agent launched its own request with, never a later send", () =>
+  Effect.gen(function* () {
+    yield* tree;
+    const sql = yield* SqlClient.SqlClient;
+    const gate = yield* FactoryAgentSendGate.FactoryAgentSendGate;
+    const byAgent = { createdBy: "agent", creationSource: "mcp" };
+    const at = "2026-12-06T00:00:01.000Z";
+    const message = (messageId: string, threadId: string) => sql`
+      INSERT INTO orchestration_v2_projection_messages (
+        message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
+        payload_json
+      ) VALUES (
+        ${messageId}, ${threadId}, NULL, NULL, 'user', 0, ${at}, ${at}, ${JSON.stringify(byAgent)}
+      )
+    `;
+    // Launched over MCP, as `pilot_t3 thread start` does: the prompt takes the thread's id.
+    yield* thread("mcp:launch:1", undefined, byAgent);
+    yield* message("mcp:launch:1", "mcp:launch:1");
+    // A later send there at the same instant, under an id that sorts first, still counts.
+    yield* message("a-later", "mcp:launch:1");
+    // The same id inside a running request (a subagent here) is a send into that request.
+    yield* thread("launched-child", { id: "root", root: "root" }, byAgent);
+    yield* message("launched-child", "launched-child");
+    const unrecorded = yield* gate.unrecordedAgentMessages;
+    assert.deepEqual(
+      unrecorded.map((row) => row.messageId),
+      ["a-later", "launched-child"],
     );
   }).pipe(Effect.provide(layerWith())),
 );

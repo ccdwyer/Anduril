@@ -359,7 +359,12 @@ export const layer = Layer.effect(
       `;
       const unrecorded: Array<UnrecordedAgentMessage> = [];
       for (const row of rows) {
-        if ((yield* requestOf(row.thread_id)) === null) continue;
+        const request = yield* requestOf(row.thread_id);
+        if (request === null) continue;
+        // t3_thread_launch gives its prompt the thread's own id (as CLI-started trials use it).
+        // That prompt founds its own request, so it is no send into one (Sol L1: by id, never by
+        // order). Into a subagent or a workflow step, which join a request, it still counts.
+        if (row.message_id === row.thread_id && request.requestId === row.thread_id) continue;
         unrecorded.push({
           threadId: row.thread_id,
           messageId: row.message_id,

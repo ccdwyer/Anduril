@@ -344,7 +344,10 @@ checks MCP calls only; the sender is the calling thread the server attached to t
 - **An agent send is never a PM command.** It goes to the agent as an ordinary message and never through steering's
   intent revision, holds or Applied.
 - **Consistency check:** `unrecordedAgentMessages` lists agent messages sent through MCP into a factory request (by
-  lineage) with no allowed send on record. A delegation's first prompt is not such a send.
+  lineage) with no allowed send on record. A delegation's first prompt is not such a send, nor is the prompt `t3_thread_launch` starts a thread with, which takes the thread's own id, when that
+  thread starts its own request (a CLI-started trial, through `pilot_t3 thread start`). Into a subagent or a
+  workflow step, which join a request, it still counts. It is matched by id, never by order. Limit: a `create_threads` prompt gets an id
+  of its own, so it still counts, which over-reports and hides nothing.
 
 **Unheld Sends (Fable, 15:52 UTC).** The stock-Send gate checks just before queueing, so a run that another actor
 starts in the next few milliseconds is not seen. `FactoryUnheldSends` finds such Sends afterwards.
