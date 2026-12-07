@@ -978,6 +978,18 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     its base directory is a home the pilot helper made (`/tmp/t3-pilot.XXXXXXXX` by real path, with the helper's
     `pilot-marker`), per Fable 15:14 UTC. The claim delay is the "claim-time fence check", not the stale-turn
     drill (see the register amendment).
+  - Under the claim delay, the claim and its send run on a detached worker. A cancelled call does not stop
+    the worker. It still claims after the delay, and a turn that has ended by then refuses it as `stale_fence`.
+    The delay is capped at 60 s. Known limits (Fable, 2026-12-07 16:14 and 17:00 UTC):
+    - Cancelled before the claim: a request cancelled before its claim leaves no effect event. The factory's
+      record then does not show that the agent tried to publish.
+    - Shutdown: the delayed worker is not tied to the fixture's scope. If the server stops while a delayed claim
+      is sleeping or dispatching, the listener or database may close under it.
+    - Unlogged failure: if the caller cancels and the worker then fails for a reason other than interruption,
+      nothing logs it.
+  - Review ledger (manager's Confirm 2 of the fixture, nit; Fable 17:00 UTC: no more fixture code changes):
+    - The open-turn cancellation test does not assert `Exit.hasInterrupts`.
+    - The cancellation tests wait with 50 scheduler yields rather than a condition.
 - No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with
   `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. The sweep routes it again up to 3
