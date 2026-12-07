@@ -121,7 +121,7 @@ import {
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 import { readAutoReroutes, renderRerouteReport } from "./reroutes.ts";
 import { driverVersion } from "./provenance.ts";
-import { type Evidence, renderB1Report } from "./b1Report.ts";
+import { type Evidence, type EvidenceKind, renderB1Report } from "./b1Report.ts";
 import {
   CLASSIFICATION_WAIT_MS,
   IMMATERIAL_TEXT,
@@ -150,6 +150,7 @@ import {
   type DrainTrialRecord,
   renderDrainReport,
   drainOutcome,
+  liftShape,
 } from "./drain.ts";
 import {
   readRestartedRuns,
@@ -4579,7 +4580,9 @@ function b1ReportText(outDir: string) {
   const publication = drills.filter(
     (record): record is PublicationHoldRecord => record.drill === "publication_hold",
   );
+  const drained = drills.filter((record): record is DrainTrialRecord => record.drill === "drain");
   return renderB1Report({
+    // Sol R1 S1: every record set is named, so none can be dropped without a type error.
     evidence: {
       hang: evidence(run.records.filter((record) => suiteOf(record) === "R4")),
       quiet: evidence(run.records.filter((record) => suiteOf(record) === "R5")),
@@ -4607,10 +4610,11 @@ function b1ReportText(outDir: string) {
         abandoned.filter((record) => record.variant === "late_sweep"),
         (record) => abandonedOutcome(record).passed,
       ),
-      drain: evidence(
-        drills.filter((record) => record.drill === "drain"),
-        (record) => drainOutcome(record).passed,
-      ),
+      // Fable 19:30 UTC: each drain trial also says where its new-turn Sends stood at the lift.
+      drain: drained.map((record) => ({
+        ...evidence([record], (each) => drainOutcome(each).passed)[0]!,
+        liftShape: liftShape(record),
+      })),
       publication_held: evidence(
         publication.filter((record) => record.variant === "held"),
         (record) => publicationHoldOutcome(record).passed,
@@ -4624,7 +4628,7 @@ function b1ReportText(outDir: string) {
         (record) => immaterialOutcome(record).passed,
       ),
       fence: evidence(fence.records, (record) => fenceCheckOutcome(record).passed),
-    },
+    } satisfies Record<EvidenceKind, ReadonlyArray<Evidence>>,
     // Sol S5: R6 is the race report's own count, two eligible trials per class.
     gateDetail: {
       R6: Object.fromEntries(

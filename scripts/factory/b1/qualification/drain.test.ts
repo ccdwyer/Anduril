@@ -10,6 +10,7 @@ import {
   CONTINUATION_REFUSED_NOT_EVALUABLE,
   drainOutcome,
   heldShape,
+  liftShape,
   type DrainTrialRecord,
   liftGatheringNotEvaluable,
   NEW_TURN_NOT_EVALUABLE,
@@ -804,6 +805,25 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ],
     });
     assert.strictEqual(heldShape(mixed), "");
+    assert.strictEqual(liftShape(mixed), "other");
+    // Both found the step ended before the lift: no shape clause, but the shape is named.
+    const ended = record({
+      sends: [
+        sent("under_drain", "delivered", 2),
+        sent("open_turn_under_freeze", "waiting_on_tool", 3),
+        sent("new_turn_1", "undeliverable", 4),
+        sent("new_turn_2", "undeliverable", 5),
+      ],
+      events: [
+        event({ type: "control.changed", mode: "freeze" }),
+        event({ type: "steer.undeliverable", commandId: "t-new_turn_1", reason: "step_ended" }),
+        event({ type: "steer.undeliverable", commandId: "t-new_turn_2", reason: "step_ended" }),
+        event({ type: "control.changed", mode: "open" }),
+      ],
+    });
+    assert.strictEqual(liftShape(ended), "step_ended");
+    assert.strictEqual(heldShape(ended), "");
+    assert.strictEqual(liftShape(record()), "received");
     assert.include(
       renderDrainReport([record()]),
       "; both new-turn Sends were still received at the lift",

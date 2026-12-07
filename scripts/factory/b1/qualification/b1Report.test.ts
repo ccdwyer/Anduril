@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   B1_16_WORDING,
   type B1ReportInput,
+  EVIDENCE_KINDS,
   type Evidence,
   GATES,
   Q6_SENTENCE,
@@ -10,7 +11,18 @@ import {
   renderB1Report,
   UNSCORED_HEADLINE,
 } from "./b1Report.ts";
-import { driverLine } from "./races.ts";
+import type { AbandonedTrialRecord } from "./abandoned.ts";
+import type { DrainTrialRecord } from "./drain.ts";
+import type { CompetingTrialRecord } from "./drills.ts";
+import type { ImmaterialTrialRecord } from "./immaterial.ts";
+import type { FenceCheckRecord, PublicationHoldRecord } from "./publication.ts";
+import { driverLine, type RaceTrialRecord } from "./races.ts";
+import type { TrialRecord } from "./report.ts";
+import type { SteerTrialRecord } from "./steering.ts";
+import type { StopTrialRecord } from "./stopTrials.ts";
+
+/** Compiles only when the record type declares `driver` (Sol R1 S1). */
+const declaresDriver = <T>(_: "driver" extends keyof T ? true : false): void => undefined;
 
 const trials = (harness: Evidence["harness"], held: Array<boolean | undefined>): Array<Evidence> =>
   held.map((each) => ({
@@ -219,6 +231,84 @@ describe("B1-20 qualification report", () => {
       report,
       "- **Mixed drivers:** the trials ran on 2 driver commits. Each is listed above; a scored report names the one build it scores.",
     );
+  });
+
+  it("reads its driver from every record type b1-report loads (a type check)", () => {
+    // driver.ts names every record set in b1-report (`satisfies Record<EvidenceKind, …>`), and
+    // maps each record's own `driver`; a record type without the field would read as unrecorded.
+    declaresDriver<TrialRecord>(true);
+    declaresDriver<SteerTrialRecord>(true);
+    declaresDriver<StopTrialRecord>(true);
+    declaresDriver<RaceTrialRecord>(true);
+    declaresDriver<CompetingTrialRecord>(true);
+    declaresDriver<AbandonedTrialRecord>(true);
+    declaresDriver<DrainTrialRecord>(true);
+    declaresDriver<PublicationHoldRecord>(true);
+    declaresDriver<ImmaterialTrialRecord>(true);
+    declaresDriver<FenceCheckRecord>(true);
+    // @ts-expect-error a type without `driver` is refused.
+    declaresDriver<{ readonly harness: string }>(true);
+  });
+
+  it("reads the driver of every record set: a clean run on one commit flags nothing", () => {
+    const clean = Object.fromEntries(
+      EVIDENCE_KINDS.map((kind) => [kind, both([true, true, true])]),
+    ) as B1ReportInput["evidence"];
+    const report = renderB1Report({ ...full(), evidence: clean });
+    assert.notInclude(report, "not clean committed evidence");
+    assert.notInclude(report, "Mixed drivers");
+    // 14 record sets with 6 trials each; end_of_turn repeats race and is counted once.
+    assert.include(report, "- Driver: `1818bc90fa` (84).");
+    // Each set is read: one dirty trial in any of them is flagged under that set.
+    for (const kind of EVIDENCE_KINDS.filter((each) => each !== "end_of_turn")) {
+      const dirty = renderB1Report({
+        ...full(),
+        evidence: {
+          ...clean,
+          [kind]: [
+            ...trials("claudeAgent", [true]),
+            {
+              harness: "codex",
+              held: true,
+              driver: { commit: "1818bc90fa376f70150edab5a0ab96535fb10f6c", uncommitted: true },
+            },
+          ],
+        },
+      });
+      assert.include(
+        missingLines(dirty),
+        `- not clean committed evidence: ${kind} on codex, 1 with uncommitted driver changes`,
+      );
+    }
+  });
+
+  it("states where the drain trials' new-turn Sends stood at the lift (Fable 19:30 UTC)", () => {
+    const shaped = (
+      harness: Evidence["harness"],
+      shapes: Array<NonNullable<Evidence["liftShape"]> | null>,
+    ): Array<Evidence> =>
+      shapes.map((liftShape) => ({ ...trials(harness, [true])[0]!, liftShape }));
+    const report = renderB1Report({
+      ...full(),
+      evidence: {
+        ...full().evidence,
+        drain: [
+          ...shaped("claudeAgent", ["received", "joined"]),
+          ...shaped("codex", ["joined", "step_ended", null]),
+        ],
+      },
+    });
+    assert.include(
+      report,
+      "- Drain at the lift, claudeAgent (Fable 19:30 UTC): still received 1, joined a continuation 1, found the step ended 0, other recorded state 0.\n",
+    );
+    assert.include(
+      report,
+      "- Drain at the lift, codex (Fable 19:30 UTC): still received 0, joined a continuation 1, found the step ended 1, other recorded state 0. No lift recorded: 1 trial. No trial left both new-turn Sends received at the lift; at a lift, live trials reached only: joined a continuation, found the step ended.",
+    );
+    // No drain records: no line, the drill row already says so.
+    const none = renderB1Report({ ...full(), evidence: { ...full().evidence, drain: [] } });
+    assert.notInclude(none, "Drain at the lift");
   });
 
   it("counts each trial once in the provenance line, and older records as not recorded", () => {

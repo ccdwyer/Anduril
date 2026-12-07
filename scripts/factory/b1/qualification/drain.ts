@@ -42,28 +42,55 @@ export const DRAIN_TEXT =
 /** How long the turn-end trigger waits, after DONE, for the factory to record the turn's end. */
 export const TURN_END_WAIT_MS = 30_000;
 
-/** Where the two new-turn Sends stood before the lift, when both stood the same way. */
-export function heldShape(record: DrainTrialRecord): string {
+/**
+ * Where both new-turn Sends stood at the lift (Fable 19:30 UTC): all still `received`, all joined a
+ * continuation under freeze, all found the step ended, or `other` (any other recorded state). Null when no
+ * lift was recorded, so neither stood "at the lift" (Sol R2 S5).
+ */
+export type LiftShape = "received" | "joined" | "step_ended" | "other";
+
+export function liftShape(record: DrainTrialRecord): LiftShape | null {
   const sends = (["new_turn_1", "new_turn_2"] as const).map((label) =>
     record.sends.find((each) => each.label === label),
   );
-  // Sol R2 S5: with no recorded lift, neither shape stood "at the lift".
   const lift = record.events.find(
     (event) => payloadOf(event).type === "control.changed" && payloadOf(event).mode === "open",
   );
-  if (lift === undefined) return "";
-  if (sends.every((each) => each?.stateBeforeLift === "received"))
-    return "; both new-turn Sends were still received at the lift";
-  // Sol S2: routed alone does not say joined; each needs its own continuation before the lift.
-  const joined = (commandId: string | undefined) =>
-    record.events.some(
+  if (lift === undefined) return null;
+  const own = (commandId: string | undefined, type: string) =>
+    record.events.filter(
       (event) =>
         event.seq < lift.seq &&
-        payloadOf(event).type === "steer.continued" &&
+        payloadOf(event).type === type &&
         payloadOf(event).commandId === commandId,
     );
-  if (sends.every((each) => each?.stateBeforeLift === "routed" && joined(each.commandId)))
-    return "; both new-turn Sends had joined a continuation under freeze";
+  if (sends.every((each) => each?.stateBeforeLift === "received")) return "received";
+  // Sol S2: routed alone does not say joined; each needs its own continuation before the lift.
+  if (
+    sends.every(
+      (each) =>
+        each?.stateBeforeLift === "routed" && own(each.commandId, "steer.continued").length > 0,
+    )
+  )
+    return "joined";
+  if (
+    sends.every(
+      (each) =>
+        each?.stateBeforeLift === "undeliverable" &&
+        own(each.commandId, "steer.undeliverable").some(
+          (event) => payloadOf(event).reason === "step_ended",
+        ),
+    )
+  )
+    return "step_ended";
+  return "other";
+}
+
+/** The report's clause for the two shapes Fable 19:30 UTC asks about; empty otherwise. */
+export function heldShape(record: DrainTrialRecord): string {
+  const shape = liftShape(record);
+  if (shape === "received") return "; both new-turn Sends were still received at the lift";
+  if (shape === "joined") return "; both new-turn Sends had joined a continuation under freeze";
   return "";
 }
 
