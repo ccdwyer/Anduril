@@ -84,6 +84,8 @@ interface FakeAdapter {
   continued: Array<ContinueInput>;
   /** Whether the continuation's run has ended upstream. */
   runEnded?: boolean;
+  /** Runs while upstream is asked whether the continuation's run ended. */
+  onContinuationEnded?: Effect.Effect<void>;
 }
 
 const fakeAdapter = (overrides: Partial<FakeAdapter> = {}): FakeAdapter => ({
@@ -161,7 +163,10 @@ const testLayer = (
                 if (adapter.continueAck === "die") return yield* Effect.die("process exited");
                 return adapter.continueAck;
               }),
-            continuationEnded: () => Effect.succeed(adapter.runEnded ?? false),
+            continuationEnded: () =>
+              Effect.suspend(() => adapter.onContinuationEnded ?? Effect.void).pipe(
+                Effect.andThen(Effect.sync(() => adapter.runEnded ?? false)),
+              ),
           });
         }),
       ),
@@ -2008,6 +2013,453 @@ it.effect("on lift, applies the step's current state to each held Send", () => {
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
 
+const commandB = CommandId.make("command:b");
+const commandC = CommandId.make("command:c");
+
+/** Attempt 1's turn 7 ends with nothing unread; no turn is open after it. */
+const turnSevenEnded = (state: FakeSteeringCoordinator.FakeCoordinatorState) =>
+  Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    state.turnEpoch = null;
+    state.latestTurnEpoch = 7;
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+  });
+
+const continuedAs = (adapter: FakeAdapter) =>
+  adapter.continued.map((input) => [
+    input.attemptId,
+    input.fromTurnEpoch,
+    input.deliveries.map((delivery) => delivery.commandId),
+  ]);
+
+const stateOf = (id: CommandId) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql<{
+      readonly delivery_state: string;
+      readonly blocked_reason: string | null;
+      readonly auto_reroutes: number;
+      readonly target_attempt_id: string | null;
+    }>`
+      SELECT delivery_state, blocked_reason, auto_reroutes, target_attempt_id
+      FROM factory_steering_commands WHERE command_id = ${id}
+    `.pipe(
+      Effect.orDie,
+      Effect.map(([row]) => row),
+    ),
+  );
+
+/** The control changes the owed lift covers, as FactoryControlLift passes them to its steps. */
+const liftSeq = Effect.flatMap(FactoryDrainControl.FactoryDrainControl, (control) =>
+  control.pendingLift.pipe(
+    Effect.orDie,
+    Effect.map((seq) => seq ?? undefined),
+  ),
+);
+
+/** The lift finished its steps (FactoryControlLift marks it done). */
+const liftDone = Effect.gen(function* () {
+  const control = yield* FactoryDrainControl.FactoryDrainControl;
+  const through = yield* control.pendingLift;
+  assert.isNotNull(through);
+  assert.isTrue(yield* control.markLifted(through ?? 0));
+});
+
+/**
+ * Two Sends held by a freeze after attempt 1's turn 7 ended, then the lift; the run ends during
+ * the freeze when `state` is given, as in drain trial 9a875fcf.
+ */
+const liftTwoHeld = (state?: FakeSteeringCoordinator.FakeCoordinatorState) =>
+  Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* setControl("freeze");
+    yield* receive();
+    yield* receive(makeSend({ commandId: commandB }));
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Frozen" });
+    assert.deepStrictEqual(yield* routing.route(commandB), { _tag: "Frozen" });
+    if (state !== undefined) yield* endAttempt(state);
+    yield* setControl("open");
+    return yield* routing.releaseFrozen();
+  });
+
+it.effect("at a lift after the run ended, one continuation carries every held Send", () => {
+  const adapter = fakeAdapter();
+  const state = activeState();
+  return Effect.gen(function* () {
+    yield* turnSevenEnded(state);
+    // Fable 17:51 UTC (drain trial 9a875fcf): the second held Send no longer finds the
+    // continuation already started by the first.
+    assert.strictEqual(yield* liftTwoHeld(state), 2);
+    assert.deepStrictEqual(continuedAs(adapter), [[attempt1, 7, [commandId, commandB]]]);
+    assert.strictEqual((yield* stateOf(commandB))?.delivery_state, "routed");
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect(
+  "at a lift while the run is still ending, one continuation carries every held Send",
+  () => {
+    const adapter = fakeAdapter();
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* turnSevenEnded(state);
+      assert.strictEqual(yield* liftTwoHeld(), 2);
+      // Condition (i)4: nothing starts while the attempt's run is going, and the lift is done.
+      assert.lengthOf(adapter.continued, 0);
+      yield* liftDone;
+      yield* endAttempt(state);
+      assert.strictEqual(yield* routing.resumeContinuations(), 0);
+      assert.deepStrictEqual(continuedAs(adapter), [[attempt1, 7, [commandId, commandB]]]);
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect("at a lift, a run ending between two held Sends still starts one continuation", () => {
+  const adapter = fakeAdapter();
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* turnSevenEnded(state);
+    let asked = 0;
+    // Sol L2: at the lift (the third and fourth asks), the run ends after the first held Send
+    // joined, before the second is claimed.
+    adapter.onCapabilities = Effect.suspend(() =>
+      (asked += 1) === 4 ? endAttempt(state).pipe(Effect.orDie) : Effect.void,
+    ).pipe(Effect.provideService(SteeringRouting.SteeringRouting, routing));
+    assert.strictEqual(yield* liftTwoHeld(), 2);
+    assert.deepStrictEqual(continuedAs(adapter), [[attempt1, 7, [commandId, commandB]]]);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect(
+  "a run ending after the lift is owed, before its held Sends route, waits for them",
+  () => {
+    const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
+    const state = activeState();
+    const earlier = CommandId.make("command:earlier");
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      // An unread steer already waits on turn 7's continuation when the freeze starts.
+      yield* receive(makeSend({ commandId: earlier }));
+      yield* routing.route(earlier);
+      yield* turnSevenEnded(state);
+      yield* setControl("freeze");
+      yield* receive();
+      yield* receive(makeSend({ commandId: commandB }));
+      yield* routing.route(commandId);
+      yield* routing.route(commandB);
+      yield* setControl("open");
+      // Sol L2, round 2: the run ends between the lift's control change and its routing.
+      yield* endAttempt(state);
+      assert.lengthOf(adapter.continued, 0);
+      assert.strictEqual(yield* routing.releaseFrozen(), 2);
+      assert.deepStrictEqual(continuedAs(adapter), [[attempt1, 7, [earlier, commandId, commandB]]]);
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect("a lift starts nothing once a newer lift is owed (Sol L4)", () => {
+  const adapter = fakeAdapter();
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const receipts = yield* SteeringReceipts.SteeringReceipts;
+    yield* turnSevenEnded(state);
+    yield* setControl("freeze");
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* setControl("open");
+    const first = yield* liftSeq;
+    // While the first lift routes its held Send: frozen again, a Send held, the run ends, lifted.
+    let asked = 0;
+    adapter.onCapabilities = Effect.suspend(() =>
+      (asked += 1) === 1
+        ? Effect.gen(function* () {
+            yield* setControl("freeze");
+            yield* receipts.receive(makeSend({ commandId: commandB }));
+            yield* routing.route(commandB);
+            yield* endAttempt(state);
+            yield* setControl("open");
+          }).pipe(Effect.provideService(SteeringRouting.SteeringRouting, routing), Effect.orDie)
+        : Effect.void,
+    );
+    assert.strictEqual(yield* routing.releaseFrozen(first), 1);
+    assert.lengthOf(adapter.continued, 0);
+    assert.strictEqual(yield* routing.releaseFrozen(yield* liftSeq), 1);
+    assert.deepStrictEqual(continuedAs(adapter), [[attempt1, 7, [commandId, commandB]]]);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("starts one continuation per attempt and turn, also when its start is retried", () => {
+  const adapter = fakeAdapter({ continueAck: "die" });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* turnSevenEnded(state);
+    // The process stops while the continuation is being dispatched: started once, at the end.
+    assert.strictEqual(yield* liftTwoHeld(state), 2);
+    assert.lengthOf(adapter.continued, 1);
+    adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
+    assert.strictEqual(yield* routing.releaseFrozen(), 0);
+    assert.lengthOf(adapter.continued, 1);
+    // Recovery replays the same continuation, for the same turn, once.
+    assert.strictEqual(yield* routing.resumeContinuations(), 1);
+    assert.strictEqual(yield* routing.resumeContinuations(), 0);
+    assert.deepStrictEqual(continuedAs(adapter), [
+      [attempt1, 7, [commandId, commandB]],
+      [attempt1, 7, [commandId, commandB]],
+    ]);
+    const recorded = yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      sql`
+        SELECT 1 FROM factory_steering_continuations
+        WHERE attempt_id = ${attempt1} AND turn_epoch = 7
+      `.pipe(Effect.orDie),
+    );
+    assert.lengthOf(recorded, 1);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+/**
+ * Both received while attempt 1 ran; its continuation, carrying command:a, starts when the run
+ * ends, and command:c is routed only after that.
+ */
+const continuationStarted = (state: FakeSteeringCoordinator.FakeCoordinatorState) =>
+  Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* turnSevenEnded(state);
+    yield* receive();
+    yield* receive(makeSend({ commandId: commandC }));
+    assert.deepStrictEqual(yield* routing.route(commandId), { _tag: "Offered", nextTurn: true });
+    yield* endAttempt(state);
+    assert.deepStrictEqual(yield* routing.route(commandC), {
+      _tag: "Blocked",
+      reason: "target_kept_changing",
+    });
+  });
+
+it.effect("routes a Send that found the continuation started once it links, no retry spent", () => {
+  const adapter = fakeAdapter();
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* continuationStarted(state);
+    // Still linking: the sweep leaves it for the link.
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+    assert.deepStrictEqual(yield* stateOf(commandC), {
+      delivery_state: "blocked",
+      blocked_reason: "target_kept_changing",
+      auto_reroutes: 0,
+      target_attempt_id: attempt1,
+    });
+    // The continuation's run registers as the step's next attempt, its first turn open.
+    state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+    state.turnEpoch = 1;
+    yield* registerNext;
+    assert.deepStrictEqual(
+      adapter.delivered.map((input) => [input.commandId, input.attemptId, input.turnEpoch]),
+      [[commandC, nextAttempt, 1]],
+    );
+    assert.deepStrictEqual(yield* stateOf(commandC), {
+      delivery_state: "delivered",
+      blocked_reason: null,
+      auto_reroutes: 0,
+      target_attempt_id: nextAttempt,
+    });
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("spends no retry while the continuation is still being dispatched", () => {
+  const adapter = fakeAdapter({ continueAck: "die" });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* continuationStarted(state);
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+    assert.strictEqual((yield* stateOf(commandC))?.auto_reroutes, 0);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("holds a Send its continuation's link reopens under freeze, for the lift", () => {
+  const adapter = fakeAdapter();
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* continuationStarted(state);
+    yield* setControl("freeze");
+    state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+    // Its first turn has already ended, so nothing new starts under freeze (Q5).
+    yield* registerNext;
+    assert.strictEqual((yield* stateOf(commandC))?.delivery_state, "received");
+    state.turnEpoch = 1;
+    yield* setControl("open");
+    assert.strictEqual(yield* routing.releaseFrozen(), 1);
+    assert.deepStrictEqual(
+      adapter.delivered.map((input) => [input.commandId, input.attemptId]),
+      [[commandC, nextAttempt]],
+    );
+    assert.strictEqual((yield* stateOf(commandC))?.auto_reroutes, 0);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect(
+  "under freeze, a link still steers the waiting Send into a turn already open (Q5)",
+  () => {
+    const adapter = fakeAdapter();
+    const state = activeState();
+    return Effect.gen(function* () {
+      yield* continuationStarted(state);
+      yield* setControl("freeze");
+      state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+      state.turnEpoch = 1;
+      yield* registerNext;
+      assert.deepStrictEqual(
+        adapter.delivered.map((input) => [input.commandId, input.turnEpoch]),
+        [[commandC, 1]],
+      );
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect("waits for the linked attempt's first turn before routing the Send (Sol L1)", () => {
+  const adapter = fakeAdapter();
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* continuationStarted(state);
+    // The run registers before upstream reports its first turn: no turn to join yet.
+    state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+    state.latestTurnEpoch = null;
+    yield* routing.attemptRegistered({ attemptId: nextAttempt, runId: run2 });
+    assert.strictEqual((yield* stateOf(commandC))?.blocked_reason, "target_kept_changing");
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+    state.turnEpoch = 1;
+    state.latestTurnEpoch = 1;
+    yield* routing.turnStarted({
+      attemptId: nextAttempt,
+      turnEpoch: 1,
+      observedAtMs: nextTurnAtMs,
+    });
+    assert.deepStrictEqual(
+      adapter.delivered.map((input) => [input.commandId, input.attemptId, input.turnEpoch]),
+      [[commandC, nextAttempt, 1]],
+    );
+    assert.strictEqual((yield* stateOf(commandC))?.auto_reroutes, 0);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("trusts only the factory's record once the continuation's run is an attempt", () => {
+  const adapter = fakeAdapter();
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* continuationStarted(state);
+    state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+    state.latestTurnEpoch = null;
+    yield* routing.attemptRegistered({ attemptId: nextAttempt, runId: run2 });
+    // Sol L1, round 2: upstream reports the run ended before the factory took in its first turn.
+    adapter.runEnded = true;
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+    assert.strictEqual((yield* stateOf(commandC))?.auto_reroutes, 0);
+    // The factory sees the attempt end with no first turn: retried as before.
+    state.step = { _tag: "Ended", lastAttemptId: nextAttempt };
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 1);
+    assert.strictEqual((yield* stateOf(commandC))?.auto_reroutes, 1);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect(
+  "never routes a Send into a continuation's attempt before its first turn (Sol L1)",
+  () => {
+    const adapter = fakeAdapter();
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* continuationStarted(state);
+      state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+      state.latestTurnEpoch = null;
+      // The run registers while upstream is asked whether it ended, which it then says it has.
+      adapter.runEnded = true;
+      adapter.onContinuationEnded = routing
+        .attemptRegistered({ attemptId: nextAttempt, runId: run2 })
+        .pipe(Effect.orDie);
+      assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+      delete adapter.onContinuationEnded;
+      assert.deepStrictEqual(yield* stateOf(commandC), {
+        delivery_state: "blocked",
+        blocked_reason: "target_kept_changing",
+        auto_reroutes: 0,
+        target_attempt_id: attempt1,
+      });
+      // Whatever routes it before that first turn leaves it waiting for the turn, not no_open_turn.
+      yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        sql`
+        UPDATE factory_steering_commands SET delivery_state = 'received', blocked_reason = NULL
+        WHERE command_id = ${commandC}
+      `.pipe(Effect.orDie),
+      );
+      yield* routing.routeToCurrent(commandC);
+      assert.strictEqual((yield* stateOf(commandC))?.blocked_reason, "target_kept_changing");
+      state.turnEpoch = 1;
+      state.latestTurnEpoch = 1;
+      yield* routing.turnStarted({
+        attemptId: nextAttempt,
+        turnEpoch: 1,
+        observedAtMs: nextTurnAtMs,
+      });
+      assert.deepStrictEqual(
+        adapter.delivered.map((input) => [input.commandId, input.attemptId]),
+        [[commandC, nextAttempt]],
+      );
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect("retries as before a Send whose continuation's run ended without linking", () => {
+  const adapter = fakeAdapter();
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* continuationStarted(state);
+    adapter.runEnded = true;
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 1);
+    assert.strictEqual((yield* stateOf(commandC))?.auto_reroutes, 1);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("continues a Send whose continuation's run finished before it was routed again", () => {
+  const adapter = fakeAdapter();
+  const state = activeState();
+  const run3 = RunId.make("run:3");
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* continuationStarted(state);
+    // The continuation's run took its turn and ended before the factory linked it.
+    state.step = { _tag: "Ended", lastAttemptId: nextAttempt };
+    state.latestTurnEpoch = 1;
+    yield* routing.turnStarted({
+      attemptId: nextAttempt,
+      turnEpoch: 1,
+      observedAtMs: nextTurnAtMs,
+    });
+    yield* routing.turnEnded({ attemptId: nextAttempt, turnEpoch: 1 });
+    yield* routing.attemptEnded({ attemptId: nextAttempt });
+    adapter.continueAck = { _tag: "Dispatched", runId: run3, queuedAheadRunIds: [] };
+    yield* routing.attemptRegistered({ attemptId: nextAttempt, runId: run2 });
+    // Received in time, so not step_ended: the next attempt's last turn carries it on.
+    assert.deepStrictEqual(continuedAs(adapter), [
+      [attempt1, 7, [commandId]],
+      [nextAttempt, 1, [commandC]],
+    ]);
+    assert.deepStrictEqual(yield* stateOf(commandC), {
+      delivery_state: "routed",
+      blocked_reason: null,
+      auto_reroutes: 0,
+      target_attempt_id: nextAttempt,
+    });
+    assert.strictEqual((yield* stateOf(commandId))?.delivery_state, "delivered");
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
 it.effect("under freeze, holds a next-turn Send the adapter cannot deliver yet", () => {
   const adapter = fakeAdapter({
     capabilities: { sameTurn: false, nextTurn: false, waitsForTools: false },
@@ -2049,7 +2501,7 @@ it.effect("resumes continuations in the receipt order of the Sends they carry", 
     yield* TestClock.adjust(1_000);
     yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
     yield* setControl("open");
-    assert.strictEqual(yield* routing.resumeContinuations(), 2);
+    assert.strictEqual(yield* routing.resumeContinuations(yield* liftSeq), 2);
     assert.deepStrictEqual(
       adapter.continued.map((input) => input.attemptId),
       [attempt1, attempt2],
@@ -2072,7 +2524,7 @@ it.effect("counts only continuations the adapter accepted", () => {
     yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
     yield* endAttempt(state);
     yield* setControl("open");
-    assert.strictEqual(yield* routing.resumeContinuations(), 0);
+    assert.strictEqual(yield* routing.resumeContinuations(yield* liftSeq), 0);
     assert.strictEqual(adapter.continued.length, 1);
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
@@ -2106,7 +2558,7 @@ it.effect("orders resumed continuations by the Sends they still carry", () => {
     // The earliest Send is withdrawn during the freeze; attempt 1 now carries only the third.
     yield* setState("withdrawn");
     yield* setControl("open");
-    yield* routing.resumeContinuations();
+    yield* routing.resumeContinuations(yield* liftSeq);
     assert.deepStrictEqual(
       adapter.continued.map((input) => input.attemptId),
       [attempt0, attempt1],
@@ -2536,7 +2988,7 @@ it.effect("waits under freeze after the run ends, and starts on the lift (drain 
     assert.deepStrictEqual(adapter.continued, []);
     assert.strictEqual(yield* routing.resumeContinuations(), 0);
     yield* setControl("drain");
-    assert.strictEqual(yield* routing.resumeContinuations(), 1);
+    assert.strictEqual(yield* routing.resumeContinuations(yield* liftSeq), 1);
     assert.strictEqual(adapter.continued.length, 1);
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });

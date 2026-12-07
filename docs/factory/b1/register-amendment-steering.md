@@ -110,8 +110,11 @@ Known limits:
   gets one continuation; refused under a Stop hold (`step_stopped`), held under freeze, allowed under drain.
   Change B: runs queued ahead are recorded. What it carries: the thread's history and one fixed line. Slice 2
   adds Claude under the one-owner rule: a hand-off in Claude's own queue is Claude's, and the factory carries on
-  only one that never reached it, that Claude dropped, or that its session ended without running. Detail and
-  limits in
+  only one that never reached it, that Claude dropped, or that its session ended without running. Lift
+  gathering (Fable, 2026-12-07 17:51 UTC): at a lift, every held Send joins before the continuation starts, so
+  one continuation carries them; a Send that found a continuation started is routed once its run links and
+  begins its first turn, with no retry spent until then, and is continued rather than `step_ended` if that run has already ended.
+  Detail and limits in
   [steering.md](qualifications/steering.md#where-the-code-stands).
 - Known defect (Fable, 2026-12-07 15:14 UTC): an effect request cannot be tied to the turn that issued it. An MCP
   tool call carries no turn, so a late request from an old turn can be claimed under a newer turn's fence. No
