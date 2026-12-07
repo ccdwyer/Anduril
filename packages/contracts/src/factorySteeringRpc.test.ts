@@ -41,6 +41,7 @@ describe("steering command ids (Fable 19:55)", () => {
         "factory.steering.withdraw.commandId",
         "factory.steering.clarify.commandId",
         "factory.steering.stop.commandId",
+        "factory.steering.escalate.commandId",
       ]),
     );
     for (const { tag, commandId } of named) {

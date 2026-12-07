@@ -83,6 +83,9 @@ const labelOf = (payload: SteeringEventPayload): string => {
       return "Correction confirmed";
     case "steer.withdrawn":
       return "Correction withdrawn";
+    case "steer.escalated":
+      // It only records and shows; nothing is resent (B1-13).
+      return `Blocked correction escalated to the project owner: ${payload.reason.replaceAll("_", " ")}`;
     case "steer.retargeted":
       return "Correction moved to the step's current attempt";
     case "steer.undeliverable":

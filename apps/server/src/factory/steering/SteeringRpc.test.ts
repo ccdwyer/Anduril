@@ -295,6 +295,7 @@ const writes = {
       { commandId: CommandId.make("stop:x"), requestId, stepId: stepOf(child.thread) },
       session,
     ),
+  escalate: (rpc, session) => rpc.escalate({ commandId: x }, session),
 } satisfies Record<keyof typeof FACTORY_STEERING_WS_METHODS, Write | null>;
 const mcp: Session = { subject: "mcp-client", scopes: operate };
 const readOnly: Session = { subject: "desktop", scopes: [AuthOrchestrationReadScope] };
@@ -775,3 +776,143 @@ it.effect("a server shutdown still stops a Send stalled in routing", () => {
     assert.isTrue(Exit.hasInterrupts(exit));
   });
 });
+
+const block = (commandId: string, reason = "tool_wait_deadline") =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`
+      UPDATE factory_steering_commands SET delivery_state = 'blocked', blocked_reason = ${reason}
+      WHERE command_id = ${commandId}
+    `,
+  );
+
+it.effect("escalates a Blocked command to the project owner once, and shows it", () => {
+  const { upstream, dispatched } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+    yield* seed;
+    const commandId = CommandId.make("command:blocked");
+    yield* rpc.send(sendTo(commandId), alice);
+    const sent = dispatched.length;
+    // Not Blocked, though a reason from an earlier Blocked state is still on the row.
+    yield* sql`
+      UPDATE factory_steering_commands SET blocked_reason = 'no_open_turn'
+      WHERE command_id = ${commandId}
+    `;
+    assert.equal((yield* Effect.flip(rpc.escalate({ commandId }, alice))).reason, "not_blocked");
+    yield* block(commandId);
+    // Only the author or the project owner.
+    assert.equal((yield* Effect.flip(rpc.escalate({ commandId }, bob))).reason, "not_permitted");
+    const first = yield* rpc.escalate({ commandId }, alice);
+    assert.deepInclude(first, {
+      by: SteeringAuthorId.make("pm:alice"),
+      recipient: SteeringAuthorId.make("owner:olga"),
+      reason: "tool_wait_deadline",
+      existing: false,
+    });
+    // A repeat, even by the owner, returns the first record unchanged.
+    assert.deepEqual(yield* rpc.escalate({ commandId }, olga), { ...first, existing: true });
+    const status = (yield* rpc.getComposerState({ requestId }, alice)).receipts.find(
+      (receipt) => receipt.commandId === commandId,
+    )?.status;
+    assert.deepEqual(status?.blockedEscalation, {
+      by: SteeringAuthorId.make("pm:alice"),
+      recipient: SteeringAuthorId.make("owner:olga"),
+      reason: "tool_wait_deadline",
+      atMs: first.atMs,
+    });
+    // The hold ladder is a different thing and stays empty.
+    assert.isNull(status?.escalation);
+    // One event and one attributed transition; nothing was resent.
+    const events = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).filter(
+      (event) => event.payload.type === "steer.escalated",
+    );
+    assert.deepEqual(
+      events.map((event) => event.payload),
+      [
+        {
+          type: "steer.escalated",
+          commandId,
+          reason: "tool_wait_deadline",
+          by: SteeringAuthorId.make("pm:alice"),
+          recipient: SteeringAuthorId.make("owner:olga"),
+        },
+      ],
+    );
+    assert.deepEqual(
+      yield* sql`
+        SELECT principal, session_subject FROM factory_steering_actors
+        WHERE command_id = ${commandId} AND action = 'escalate'
+      `,
+      [{ principal: "pm:alice", session_subject: "alice-device" }],
+    );
+    assert.equal(dispatched.length, sent);
+    // Still the first record once the command has moved on.
+    yield* sql`UPDATE factory_steering_commands SET delivery_state = 'delivered' WHERE command_id = ${commandId}`;
+    assert.deepEqual(yield* rpc.escalate({ commandId }, alice), { ...first, existing: true });
+    // The receipt keeps the reason it was escalated with, though the command is no longer Blocked.
+    const moved = (yield* rpc.getComposerState({ requestId }, alice)).receipts.find(
+      (receipt) => receipt.commandId === commandId,
+    )?.status;
+    assert.isNull(moved?.blockedReason);
+    assert.equal(moved?.blockedEscalation?.reason, "tool_wait_deadline");
+    assert.equal(
+      (yield* Effect.flip(rpc.escalate({ commandId: CommandId.make("command:nope") }, alice)))
+        .reason,
+      "unknown_command",
+    );
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect("the owner escalates any Blocked reason, under freeze too", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    yield* rpc.send(sendTo("command:frozen"), alice);
+    yield* block("command:frozen", "session_ended_unrun");
+    yield* sql`
+      INSERT INTO factory_steering_control_changes (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES ('freeze', 'open', 'owner:olga', 'owner', '2026-12-06T20:00:00.000Z', 'incident')
+    `;
+    assert.equal((yield* rpc.getComposerState({ requestId }, alice)).controlMode, "freeze");
+    const result = yield* rpc.escalate({ commandId: CommandId.make("command:frozen") }, olga);
+    assert.deepInclude(result, {
+      by: SteeringAuthorId.make("owner:olga"),
+      recipient: SteeringAuthorId.make("owner:olga"),
+      reason: "session_ended_unrun",
+      existing: false,
+    });
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect(
+  "a correction Blocked past its tool's deadline still names the tool after a reload",
+  () => {
+    const { upstream } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed;
+      yield* rpc.send(sendTo("command:waited"), alice);
+      yield* sql`
+      UPDATE factory_steering_commands
+      SET delivery_state = 'blocked', blocked_reason = 'tool_wait_deadline',
+          wait_class = 'build_link', wait_label = 'the build', wait_deadline_ms = 30000
+      WHERE command_id = 'command:waited'
+    `;
+      const status = (yield* rpc.getComposerState({ requestId }, alice)).receipts.find(
+        (receipt) => receipt.commandId === CommandId.make("command:waited"),
+      )?.status;
+      assert.equal(status?.blockedReason, "tool_wait_deadline");
+      assert.deepEqual(status?.toolWait, {
+        label: "the build",
+        waitClass: "build_link",
+        deadlineAtMs: 30_000,
+      });
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);

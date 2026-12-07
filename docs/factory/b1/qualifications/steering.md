@@ -677,11 +677,23 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q10 unheld Sends, owners of what is not built (Fable, 16:53 UTC): steering reads `FactoryUnheldSends.all` in its
   drill evidence and voids any scored steering trial with a non-zero count or an overlapping gap; Live Progress shows the count and the
   voiding rule in the B1-20 report once this lands on `factory/integration`.
-- Escalate on a Blocked delivery (Fable, 06:16 UTC, restated 18:08 UTC; a B1-13 scoring prerequisite, not built):
+- Escalate on a Blocked delivery (Fable, 06:16 UTC, restated 18:08 UTC; a B1-13 scoring prerequisite, built):
   `factory.steering.escalate`. It only records and shows, with the blocked reason and the recipient; it applies to
   every Blocked reason; the author or the project owner may use it; one per command, a repeat returning the
   existing record; the owner sees it where hold escalations appear; never automatic; works under drain and
   freeze; survives a restart. Under Q9 one principal holds every role, and the report says so.
+  - `SteeringEscalations.ts` keeps one row per command in `factory_steering_blocked_escalations` (migration 23)
+    and appends `steer.escalated` with the reason, who escalated it and the recipient (the project owner), in the
+    same transaction, with the actor recorded. Nothing is resent, released or retried.
+  - The receipt carries `blockedEscalation` (`by`, `recipient`, the Blocked `reason` it was escalated with, which
+    stays after the command moves on, and `atMs`), apart from the hold ladder's
+    `escalation`. A hold escalation is shown on its command's row, so a Blocked one is shown there too (Composer,
+    2026-12-06): no separate owner list.
+  - Refusals: `not_blocked` (the command is not Blocked now; a reason left on the row from an earlier Blocked
+    state does not count), `not_permitted`, `unknown_command`, `store`. A repeat returns the first record with
+    `existing: true`, even after the command has moved on. Drain and freeze are not read.
+  - A receipt Blocked past its tool's deadline keeps `toolWait` (label, class, deadline), so the composer names the
+    tool it waited for after a reload (Composer, 2026-12-06).
 - Q5(b) (Fable, 18:08 UTC): the PM sees the current mode, its reason and when it was set; `setBy` is not shown in
   B1, and `previousMode` stays in the event log. Still to do: the composer state carries `controlReason` and
   `controlSetAtMs`, with `frozen` per Send and `holdFrozen`, in the Q5 wiring slice.
