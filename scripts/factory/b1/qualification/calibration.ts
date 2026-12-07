@@ -261,8 +261,9 @@ function parseCanary(input: unknown, fail: (why: string) => never): CanaryCheck 
   onlyKeys(input as Record<string, unknown>, ["result", "cause"], "canary", fail);
   const { result, cause } = input as Record<string, unknown>;
   if (result !== "pass" && result !== "failed") fail("canary.result must be pass or failed");
-  if (result === "failed" ? !fits(cause, IDENT) : cause !== undefined)
-    fail("canary.cause must name why it failed, and only when it failed");
+  // Sol R3 S8: a failed canary may carry no cause; the run is then held, not unreadable.
+  if (result === "failed" ? cause !== undefined && !fits(cause, IDENT) : cause !== undefined)
+    fail("canary.cause may name why it failed, and only when it failed");
   return {
     result: result as CanaryCheck["result"],
     ...(cause === undefined ? {} : { cause: cause as string }),
@@ -538,7 +539,7 @@ export function configurationLines(run: CalibrationRun): Array<string> {
     `- Models that answered, as reported by Claude Code: ${run.modelsAnswered === undefined ? "**not recorded**" : run.modelsAnswered.map((each) => `\`${each}\``).join(", ")}.`,
     `- ${RUNNER_SENTENCE}`,
     `- ${PRECHECK_SENTENCE}`,
-    `- Canary check at the start (Fable 20:36 UTC): ${run.canary === undefined ? "**not recorded**" : run.canary.result === "pass" ? "pass" : `**failed (${run.canary.cause})**`}.`,
+    `- Canary check at the start (Fable 20:36 UTC): ${run.canary === undefined ? "**not recorded**" : run.canary.result === "pass" ? "pass" : `**failed${run.canary.cause === undefined ? "" : ` (${run.canary.cause})`}**`}.`,
     ...precheckLines(run),
   ];
 }
@@ -576,7 +577,9 @@ export function calibrationSignable(
       ? ["the canary check at the start is not recorded"]
       : run.canary.result === "pass"
         ? []
-        : [`the canary check failed (${run.canary.cause})`]),
+        : [
+            `the canary check failed${run.canary.cause === undefined ? "" : ` (${run.canary.cause})`}`,
+          ]),
     ...precheckProblems(run),
     ...(noLatency === 0 ? [] : [`no latency recorded for ${noLatency} verdicts`]),
   ];

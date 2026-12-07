@@ -314,7 +314,14 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     bad(at({ result: "refused" }));
     bad(at({ templateHash: "" }));
     bad({ canary: { result: "pass", reply: "marker text" } });
-    bad({ canary: { result: "failed" } });
+    // Sol R3 S8: a failed canary with no cause is read, and holds the run.
+    const noCause = parseCalibrationRun({ ...good, canary: { result: "failed" } });
+    assert.include(calibrationSignable(noCause).reasons, "the canary check failed");
+    assert.include(
+      renderCalibrationReport(noCause),
+      "- Canary check at the start (Fable 20:36 UTC): **failed**.",
+    );
+    bad({ canary: { result: "failed", cause: "Not A Name" } });
     bad({ canary: { result: "pass", cause: "x" } });
     bad({ modelsAnswered: [] });
     bad({ modelsAnswered: ["a model with spaces"] });
