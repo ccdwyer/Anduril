@@ -422,6 +422,15 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
         keeps the provider's completion time (`observedAt` in `FactoryEventMapping.ts`); the turn-end hook does not
         pass it on. Until this is fixed, `run_ended_at` overstates Stop timing by the ingest lag, so no Stop timing
         sample may be scored from it. Stop settlement gets its own full Sol review slice.
+      - **Known defect S1 (security review of `faad4a2e2a`, open; Fable 04:21 UTC: fixed in the Stop-settlement
+        slice):** a Send naming a Stop in `releasesStop` lifts the hold for anyone who may Send. `releaseStop` and
+        Stop require the request's PM or project owner (`mayStop`). Under Q9 option A everyone who may Send passes
+        that check, so B1 is not exposed today.
+      - **Known defect S2 (same review, open; same slice):** a scheduled task's `message.dispatch` on the server
+        path passes neither gate, so it can start a turn on a held step. The sweep stops that turn once and a
+        second makes the hold `not_holding`, so it is caught, but it spends the one automatic stop.
+      - The composer state carries each hold's `settledBy` (Fable 04:19 UTC). Whether a Stop still runs comes
+        from `runLive`, not from a timestamp.
       - The server never carries them into a new turn, before or after a lift.
       - A first restart after 30 s is unprompted.
     - **Points 1 to 3:** a sweep, about once a second, finds a turn on the held step after the last one it

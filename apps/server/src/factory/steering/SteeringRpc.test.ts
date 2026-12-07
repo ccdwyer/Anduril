@@ -1779,6 +1779,8 @@ it.effect("a Stop upstream only queued reads sent, never stopped, until its run 
     yield* seed;
     yield* rpc.stop(stopChild("stop:held"), alice);
     assert.equal(yield* settledByOf("stop:held"), "interrupt_requested");
+    // The composer reads how it settled from its own state (Fable 04:19 UTC).
+    assert.equal((yield* holdsOf)[0]?.settledBy, "interrupt_requested");
     assert.deepEqual(yield* stopLabels, [
       "Stop requested",
       "Stop sent: the factory asked the run to stop",
@@ -1825,6 +1827,7 @@ it.effect("a Stop records how it settled; only its own interrupt is a timing sam
     yield* rpc.stop(stopChild("stop:held"), alice);
     // Upstream says the run had already ended: the turn's end settled it, not the interrupt.
     assert.equal(yield* settledByOf("stop:held"), "turn_end");
+    assert.equal((yield* holdsOf)[0]?.settledBy, "turn_end");
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
 

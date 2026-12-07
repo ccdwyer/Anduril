@@ -30,6 +30,7 @@ import {
   type SteeringStopInput,
   type SteeringDetectionGap,
   type SteeringStopHoldView,
+  SteeringStopSettledBy,
   type SteeringUnheldMessage,
   type SteeringWithdrawInput,
   ThreadId,
@@ -111,6 +112,7 @@ export class SteeringRpc extends Context.Service<
 const decodeSend = Schema.decodeUnknownSync(Schema.fromJsonString(SteeringSend));
 // Rows are written only by steering; a row that fails to decode is a defect.
 const decodeStatus = Schema.decodeUnknownSync(SteeringReceiptStatus);
+const decodeSettledBy = Schema.decodeUnknownSync(SteeringStopSettledBy);
 
 interface TargetRow {
   readonly thread_id: string;
@@ -428,6 +430,7 @@ const make = Effect.gen(function* () {
       readonly step_id: string;
       readonly label: string | null;
       readonly stopped_at: string;
+      readonly settled_by: string;
       readonly state: "holding" | "not_holding" | "released";
       readonly inferred_attempt_id: string | null;
       readonly inferred_at: string | null;
@@ -446,6 +449,9 @@ const make = Effect.gen(function* () {
                h.inferred_at, h.reapplied_attempt_id, h.reapplied_at, h.not_holding_at,
                h.released_by_command, h.released_by_actor, h.released_at, h.escalated_by,
                h.escalation_recipient, h.escalated_at,
+               -- Set in the transaction that inserts the hold (deliverStop).
+               (SELECT s.settled_by FROM factory_steering_stops s
+                WHERE s.command_id = h.command_id) AS settled_by,
                (SELECT t.label FROM factory_threads t
                 WHERE t.request_id = h.request_id AND t.step_id = h.step_id
                 ORDER BY t.thread_id LIMIT 1) AS label,
@@ -492,6 +498,7 @@ const make = Effect.gen(function* () {
         stepId: FactoryStepId.make(row.step_id),
         label: TrimmedNonEmptyString.make(label === "" ? row.step_id : label),
         stoppedAtMs: epochMillis(row.stopped_at),
+        settledBy: decodeSettledBy(row.settled_by),
         state: row.state,
         reapplied: [
           ...factoryStop(row.inferred_attempt_id, row.inferred_at, true),
