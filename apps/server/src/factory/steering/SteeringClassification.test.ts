@@ -23,6 +23,7 @@ import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
+import * as FakeSteeringClassifierModel from "./testing/FakeSteeringClassifierModel.ts";
 import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
 
 const requestId = FactoryRequestId.make("request:1");
@@ -57,10 +58,7 @@ const testLayer = (
     Layer.provideMerge(
       Layer.succeed(
         SteeringClassifierModel.SteeringClassifierModel,
-        SteeringClassifierModel.SteeringClassifierModel.of({
-          classify,
-          version: { model: "test-model", promptTemplate: "classifier@1" },
-        }),
+        FakeSteeringClassifierModel.make(classify),
       ),
     ),
     Layer.provideMerge(FactoryDrainControl.layer),
@@ -186,6 +184,15 @@ it.effect("holds when the classifier times out", () =>
     assert.strictEqual(outcome.classification, "ambiguous");
     assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
     assert.deepStrictEqual(yield* causes, ["timeout"]);
+    // Counted with the runner's refusals (Sol R1 S3).
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ readonly refusal: string | null }>`
+      SELECT refusal FROM factory_steering_classifications
+    `;
+    assert.deepStrictEqual(
+      rows.map((row) => row.refusal),
+      ["timeout"],
+    );
   }).pipe(Effect.provide(testLayer(() => Effect.never))),
 );
 
@@ -645,4 +652,151 @@ it.effect("still holds an ambiguous verdict as ambiguous under freeze", () =>
     assert.deepStrictEqual([outcome.classification, outcome.frozen], ["ambiguous", false]);
     assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
   }).pipe(Effect.provide(returning(verdict("ambiguous")))),
+);
+
+// Fable 21:03 UTC (Sol R1 S1): a stored model verdict releases a hold only when it names the model
+// that answered, that model matches the one asked for now, and the Claude Code version is the one
+// running now. Otherwise the Send is judged again. No such row is known to exist; this is a guard.
+const storedVerdicts: ReadonlyArray<{
+  readonly name: string;
+  readonly answeredModel: string | null;
+  readonly runtimeVersion: string | null;
+  readonly judgedAgain: boolean;
+}> = [
+  {
+    name: "no model that answered",
+    answeredModel: null,
+    runtimeVersion: "0.0.0-test",
+    judgedAgain: true,
+  },
+  {
+    name: "another model",
+    answeredModel: "claude-sonnet-5-5",
+    runtimeVersion: "0.0.0-test",
+    judgedAgain: true,
+  },
+  {
+    name: "another Claude Code version",
+    answeredModel: "test-model",
+    runtimeVersion: "0.0.0-old",
+    judgedAgain: true,
+  },
+  { name: "no version", answeredModel: "test-model", runtimeVersion: null, judgedAgain: true },
+  {
+    name: "the model and version running now",
+    answeredModel: "test-model",
+    runtimeVersion: "0.0.0-test",
+    judgedAgain: false,
+  },
+];
+
+it.effect.each(storedVerdicts)(
+  "a stored immaterial verdict from $name, frozen then lifted: judged again unless attested",
+  (stored) => {
+    let calls = 0;
+    return Effect.gen(function* () {
+      const receipts = yield* SteeringReceipts.SteeringReceipts;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      const sql = yield* SqlClient.SqlClient;
+      yield* setControl("freeze");
+      yield* receipts.receive(makeSend());
+      yield* sql`
+        INSERT INTO factory_steering_classifications (
+          command_id, attempt, evaluated_revision, classification, cause, confidence,
+          affected_step_ids_json, constraints_json, model, prompt_template, runtime_version,
+          answered_model, classified_at
+        ) VALUES (
+          'command:a', 1, 0, 'immaterial', 'model', 0.99, '[]', '[]', 'test-model',
+          'classifier@1', ${stored.runtimeVersion}, ${stored.answeredModel},
+          '2026-12-07T20:00:00.000Z'
+        )
+      `;
+      yield* setControl("open");
+      yield* classification.classifyPending;
+      assert.strictEqual(calls, stored.judgedAgain ? 1 : 0);
+      // Judged again, the fresh answer decides, and it is ambiguous: the hold stays.
+      assert.deepStrictEqual(
+        yield* holds,
+        stored.judgedAgain ? [["held", "ambiguous"]] : [["released", "immaterial"]],
+      );
+    }).pipe(
+      Effect.provide(
+        testLayer(() =>
+          Effect.sync(() => {
+            calls += 1;
+            return verdict("ambiguous");
+          }),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect("a fresh low-confidence answer from another model is refused as unattested", () =>
+  Effect.gen(function* () {
+    yield* receiveAndClassify();
+    const sql = yield* SqlClient.SqlClient;
+    assert.deepStrictEqual(
+      (yield* sql<{ readonly cause: string; readonly refusal: string | null }>`
+        SELECT cause, refusal FROM factory_steering_classifications
+      `).map((row) => [row.cause, row.refusal]),
+      [["error", "unattested"]],
+    );
+  }).pipe(
+    Effect.provide(
+      testLayer(() =>
+        Effect.succeed({ ...verdict("immaterial", 0.5), answeredModel: "claude-sonnet-5-5" }),
+      ),
+    ),
+  ),
+);
+
+it.effect("a fresh answer that names no model, or another, is recorded as a refusal", () =>
+  Effect.gen(function* () {
+    const outcome = yield* receiveAndClassify();
+    assert.strictEqual(outcome.classification, "ambiguous");
+    assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+    const sql = yield* SqlClient.SqlClient;
+    assert.deepStrictEqual(
+      (yield* sql<{ readonly cause: string; readonly refusal: string | null }>`
+        SELECT cause, refusal FROM factory_steering_classifications
+      `).map((row) => [row.cause, row.refusal]),
+      [["error", "unattested"]],
+    );
+  }).pipe(
+    Effect.provide(
+      testLayer(() =>
+        Effect.succeed({ ...verdict("immaterial"), answeredModel: "claude-sonnet-5-5" }),
+      ),
+    ),
+  ),
+);
+
+it.effect("another Send's unattested verdict is not applied by this Send's drain", () =>
+  Effect.gen(function* () {
+    const classification = yield* SteeringClassification.SteeringClassification;
+    const sql = yield* SqlClient.SqlClient;
+    yield* receiveBoth;
+    // Sent second, its stored verdict names no model that answered.
+    yield* sql`
+      INSERT INTO factory_steering_classifications (
+        command_id, attempt, evaluated_revision, classification, cause, confidence,
+        affected_step_ids_json, constraints_json, model, prompt_template, classified_at
+      ) VALUES (
+        'command:b', 1, 0, 'immaterial', 'model', 0.99, '[]', '[]', 'test-model', 'classifier@1',
+        '2026-12-07T20:00:00.000Z'
+      )
+    `;
+    yield* classification.classify(CommandId.make("command:a"));
+    assert.deepStrictEqual(yield* holdsOf(CommandId.make("command:a")), [
+      ["released", "immaterial"],
+    ]);
+    assert.notDeepEqual(yield* holdsOf(sendB.commandId), [["released", "immaterial"]]);
+  }).pipe(
+    Effect.provide(
+      testLayer((input) =>
+        Effect.succeed(verdict(input.content === "first" ? "immaterial" : "ambiguous")),
+      ),
+    ),
+  ),
 );

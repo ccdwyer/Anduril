@@ -11,6 +11,7 @@ import {
   type SteeringSendKind,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -24,6 +25,7 @@ import type * as SqlError from "effect/sql/SqlError";
 
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
+import * as SteeringClassifierRunner from "./SteeringClassifierRunner.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 
@@ -119,6 +121,12 @@ const AMBIGUOUS: SteeringClassifierVerdict = {
 interface Judged {
   readonly verdict: SteeringClassifierVerdict;
   readonly cause: SteeringClassificationCause;
+  /** The Claude Code version that ran, when one did. */
+  readonly runtimeVersion?: string | null;
+  /** The model that answered, as Claude Code reports it. */
+  readonly answeredModel?: string | null;
+  /** Why the classifier gave no verdict, when it refused. */
+  readonly refusal?: string | null;
 }
 
 interface CommandRow {
@@ -138,6 +146,10 @@ interface HoldRow {
 }
 
 interface ClassificationRow {
+  readonly attempt: number;
+  readonly cause: SteeringClassificationCause;
+  readonly answered_model: string | null;
+  readonly runtime_version: string | null;
   readonly evaluated_revision: number;
   readonly classification: SteeringClassifierVerdict["classification"];
   readonly confidence: number;
@@ -150,12 +162,32 @@ interface ClassificationRow {
 const isStale = (row: ClassificationRow, current: number) =>
   row.classification === "immaterial" && row.evaluated_revision < current;
 
+type Attestation = SteeringClassifierModel.SteeringClassifierAttestation | null;
+
+/**
+ * Fable 21:03 UTC: a model verdict releases a hold only when it names the model that answered,
+ * that model matches the one asked for now, and it came from the Claude Code version running
+ * now. Any other is classified again. Other causes carry no model and are not affected.
+ */
+const isAttested = (
+  row: Pick<ClassificationRow, "cause" | "answered_model" | "runtime_version">,
+  now: Attestation,
+) =>
+  row.cause !== "model" ||
+  (now !== null &&
+    row.answered_model !== null &&
+    SteeringClassifierRunner.modelsMatch(now.model, [row.answered_model]) &&
+    row.runtime_version === now.runtimeVersion);
+
 interface Applied {
   /** "stale": the verdict must be evaluated again against the current revision. */
   readonly outcome: ClassificationOutcome | "stale" | undefined;
   /** Later commands whose released immaterial holds this material change reopened. */
   readonly reopened: ReadonlyArray<string>;
 }
+
+// The model's answer is checked again here: whatever produced it, an invalid verdict holds.
+const decodeVerdict = Schema.decodeEffect(SteeringClassifierVerdict);
 
 const NOTHING: Applied = { outcome: undefined, reopened: [] };
 
@@ -173,6 +205,7 @@ const make = Effect.gen(function* () {
   const judge = Effect.fn("SteeringClassification.judge")(function* (
     command: CommandRow,
     intentRevision: number,
+    now: Attestation,
   ) {
     const stepId = FactoryStepId.make(command.step_id);
     if (command.kind === "scope_change") {
@@ -212,31 +245,67 @@ const make = Effect.gen(function* () {
         })),
       }),
     ).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(SteeringClassifierVerdict)),
-      Effect.map((verdict): Judged =>
-        verdict.classification !== "ambiguous" && verdict.confidence < MIN_CONFIDENCE
-          ? fallback("low_confidence")
-          : { verdict, cause: "model" },
+      Effect.flatMap((answer) =>
+        Effect.map(decodeVerdict(answer), (verdict): Judged => ({
+          // An answer from another model or version is refused first, whatever it says, so a
+          // fresh model verdict is never stale at once (Sol R2 S1).
+          ...(!isAttested(
+            {
+              cause: "model",
+              answered_model: answer.answeredModel ?? null,
+              runtime_version: answer.runtimeVersion ?? null,
+            },
+            now,
+          )
+            ? { ...fallback("error"), refusal: "unattested" }
+            : verdict.classification !== "ambiguous" && verdict.confidence < MIN_CONFIDENCE
+              ? fallback("low_confidence")
+              : { verdict, cause: "model" }),
+          runtimeVersion: answer.runtimeVersion ?? null,
+          answeredModel: answer.answeredModel ?? null,
+        })),
       ),
       // An error, a defect, an invalid verdict or a timeout holds; it never releases.
-      Effect.catchCause(() => Effect.succeed(fallback("error"))),
+      Effect.catchCause((cause) => {
+        // A refusal is recorded with its cause, and with the version that ran (Sol R2 S7).
+        const error = Option.filter(
+          Cause.findErrorOption(cause),
+          SteeringClassifierModel.isModelError,
+        );
+        return Effect.succeed({
+          ...fallback("error"),
+          runtimeVersion: Option.getOrNull(
+            Option.flatMap(error, (e) => Option.fromNullishOr(e.runtimeVersion)),
+          ),
+          refusal: Option.getOrNull(Option.flatMap(error, (e) => Option.fromNullishOr(e.refusal))),
+          answeredModel: Option.getOrNull(
+            Option.flatMap(error, (e) => Option.fromNullishOr(e.answeredModel)),
+          ),
+        });
+      }),
       Effect.timeoutOption(CLASSIFIER_TIMEOUT),
-      Effect.map(Option.getOrElse(() => fallback("timeout"))),
+      // Counted with the runner's refusals too (Sol R1 S3).
+      Effect.map(Option.getOrElse((): Judged => ({ ...fallback("timeout"), refusal: "timeout" }))),
     );
   });
 
-  // Appends one classification unless one already exists for this revision or a later one.
+  // Appends one classification unless another was recorded, for this revision or a later one,
+  // after the one this judgment replaces (`seenAttempt`).
   const record = Effect.fn("SteeringClassification.record")(function* (
     command: CommandRow,
     judged: Judged,
     intentRevision: number,
+    seenAttempt: number,
   ) {
     const versioned = judged.cause !== "scope_change";
+    const runtimeVersion = versioned ? (judged.runtimeVersion ?? null) : null;
+    const answeredModel = versioned ? (judged.answeredModel ?? null) : null;
     const now = DateTime.formatIso(yield* DateTime.now);
     yield* sql`
         INSERT INTO factory_steering_classifications (
           command_id, attempt, evaluated_revision, classification, cause, confidence,
-          affected_step_ids_json, constraints_json, model, prompt_template, classified_at
+          affected_step_ids_json, constraints_json, model, prompt_template, runtime_version,
+          answered_model, refusal, classified_at
         )
         SELECT
           ${command.command_id},
@@ -246,10 +315,12 @@ const make = Effect.gen(function* () {
           ${judged.verdict.confidence}, ${encodeStepIdsJson(judged.verdict.affectedStepIds)},
           ${encodeStringsJson(judged.verdict.constraints)},
           ${versioned ? model.version.model : null},
-          ${versioned ? model.version.promptTemplate : null}, ${now}
+          ${versioned ? model.version.promptTemplate : null}, ${runtimeVersion}, ${answeredModel},
+          ${judged.refusal ?? null}, ${now}
         WHERE NOT EXISTS (
           SELECT 1 FROM factory_steering_classifications
           WHERE command_id = ${command.command_id} AND evaluated_revision >= ${intentRevision}
+            AND attempt > ${seenAttempt}
         )
       `;
   });
@@ -257,7 +328,7 @@ const make = Effect.gen(function* () {
   // One judgment per command and revision at a time: a concurrent caller waits for the running
   // one instead of calling the model again. The entry lives until the verdict is recorded.
   const inFlight = new Map<string, Deferred.Deferred<void, SqlError.SqlError>>();
-  const judgeAndRecord = (command: CommandRow, intentRevision: number) =>
+  const judgeAndRecord = (command: CommandRow, intentRevision: number, now: Attestation) =>
     Effect.suspend(() => {
       const key = `${intentRevision}:${command.command_id}`;
       const running = inFlight.get(key);
@@ -267,8 +338,19 @@ const make = Effect.gen(function* () {
       return Effect.gen(function* () {
         // A caller that read the stale verdict before the last judgment finished finds it here.
         const [latest] = yield* latestClassification(command.command_id);
-        if (latest !== undefined && latest.evaluated_revision >= intentRevision) return;
-        yield* record(command, yield* judge(command, intentRevision), intentRevision);
+        if (
+          latest !== undefined &&
+          latest.evaluated_revision >= intentRevision &&
+          isAttested(latest, now)
+        ) {
+          return;
+        }
+        yield* record(
+          command,
+          yield* judge(command, intentRevision, now),
+          intentRevision,
+          latest?.attempt ?? 0,
+        );
       }).pipe(
         Effect.onExit((exit) => Deferred.done(done, exit)),
         Effect.ensuring(Effect.sync(() => inFlight.delete(key))),
@@ -276,7 +358,8 @@ const make = Effect.gen(function* () {
     });
 
   const latestClassification = (commandId: string) => sql<ClassificationRow>`
-    SELECT evaluated_revision, classification, confidence, affected_step_ids_json, constraints_json
+    SELECT attempt, cause, answered_model, runtime_version, evaluated_revision, classification,
+      confidence, affected_step_ids_json, constraints_json
     FROM factory_steering_classifications WHERE command_id = ${commandId}
     ORDER BY attempt DESC LIMIT 1
   `;
@@ -502,7 +585,7 @@ const make = Effect.gen(function* () {
   // One transaction per command, so a failure leaves earlier commits in place. A material
   // verdict waits while any earlier receipt is still pending, so the revision follows receipt
   // order; other verdicts apply at once.
-  const applyIfReady = (commandId: string) =>
+  const applyIfReady = (commandId: string, now: Attestation) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const [command] = yield* selectCommand(commandId);
@@ -510,6 +593,7 @@ const make = Effect.gen(function* () {
         if ((yield* pendingHolds(CommandId.make(commandId))).length === 0) return NOTHING;
         const [latest] = yield* latestClassification(commandId);
         if (latest === undefined) return NOTHING;
+        if (!isAttested(latest, now)) return { outcome: "stale", reopened: [] } satisfies Applied;
         if (latest.classification === "immaterial") {
           const current = yield* coordinator.currentIntentRevision(
             FactoryRequestId.make(command.request_id),
@@ -552,6 +636,7 @@ const make = Effect.gen(function* () {
   const drain = Effect.fn("SteeringClassification.drain")(function* (
     requestId: string,
     commandId: CommandId,
+    now: Attestation,
   ) {
     const rows = yield* sql<{ readonly command_id: string }>`
       SELECT c.command_id FROM factory_steering_commands c
@@ -570,8 +655,8 @@ const make = Effect.gen(function* () {
     for (const row of rows) {
       const applied =
         row.command_id === commandId
-          ? yield* applyIfReady(row.command_id)
-          : yield* applyIfReady(row.command_id).pipe(
+          ? yield* applyIfReady(row.command_id, now)
+          : yield* applyIfReady(row.command_id, now).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("factory.steering.classification-failed", {
                   commandId: row.command_id,
@@ -598,12 +683,14 @@ const make = Effect.gen(function* () {
       const current = yield* coordinator.currentIntentRevision(
         FactoryRequestId.make(command.request_id),
       );
+      // Read once, outside any transaction: it runs `claude --version`.
+      const now = yield* model.attestation;
       const [latest] = yield* latestClassification(commandId);
-      if (latest === undefined || isStale(latest, current)) {
+      if (latest === undefined || isStale(latest, current) || !isAttested(latest, now)) {
         // The model call runs outside any transaction so it never holds the write lock.
-        yield* judgeAndRecord(command, current);
+        yield* judgeAndRecord(command, current, now);
       }
-      const { mine, again } = yield* drain(command.request_id, commandId);
+      const { mine, again } = yield* drain(command.request_id, commandId, now);
       yield* Effect.forEach(again, (id) => start(CommandId.make(id)), { discard: true });
       // The revision moved while this verdict was judged: judge again against the new one.
       if (mine === "stale") return yield* classify(commandId);

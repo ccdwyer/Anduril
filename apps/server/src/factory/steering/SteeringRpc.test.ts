@@ -1,3 +1,4 @@
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
@@ -158,7 +159,7 @@ const layerWith = (
     Layer.merge(SteeringRuntime.layerTurnHooks),
     Layer.provideMerge(FactoryCoordinator.layer),
     Layer.provideMerge(sqlite),
-    Layer.provide(Layer.mergeAll(identity, upstream)),
+    Layer.provide(Layer.mergeAll(identity, upstream, NodeFileSystem.layer)),
     Layer.provide(
       Layer.succeed(
         ConfigProvider.ConfigProvider,
