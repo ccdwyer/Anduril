@@ -963,3 +963,8 @@ Stop and 2 interrupt trials per harness, each with a 15000 ms claim delay.
 - **Controls.** Each control's call completed, and the target listed the publication once.
 - **No silent worker failure or shutdown fault** was seen, and the `pilot.sh` guard refused no home in this run.
   Every pilot home was removed.
+- **`pilot.sh` guard fix (Fable 17:09 UTC, after this run).** The guard's link scan is now one Python scan,
+  `no-links-inside.py`, in place of `find`. It skips an entry the server removed between listing and checking, and it
+  is never retried, so a later clean scan cannot override an earlier finding (Sol R4 and R5 on `5fe54e8497`). Any
+  other error, such as an unreadable directory, still refuses the home, and the guard never falls back to `~/.t3`.
+  `test-guard.sh` adds a churn case and a nested symlink case; the old guard refused 9 of the churn case's 20 checks.

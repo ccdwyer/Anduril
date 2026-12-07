@@ -85,6 +85,29 @@ else
   echo "FAIL S19 ~/.t3 changed or repo missing"; failures=$((failures + 1))
 fi
 
+new_home && deep="$made_home"
+mkdir -p "$deep/userdata/a/b" && ln -s "$fixture_home/.t3" "$deep/userdata/a/b/t3"
+expect reject "a symlink deep inside the home" 'pilot_home_ok "$1"' "$deep"
+
+# Fable 17:09 UTC: files the server removes mid-scan (SQLite journals, t3-write-* files) do not refuse
+# the home. The old find scan refused about one check in three under this churn.
+new_home && churn="$made_home"
+mkdir -p "$churn/userdata/a" && for i in $(seq 1 300); do : >"$churn/userdata/a/f$i"; done
+python3 -I -c '
+import os, sys, time
+d, end, i = sys.argv[1], time.time() + 60, 0
+while time.time() < end and os.path.isdir(d):
+    p = os.path.join(d, "t3-write-%d" % i); open(p, "w").close(); os.unlink(p)
+    s = os.path.join(d, "sub%d" % (i % 50)); os.mkdir(s); open(os.path.join(s, "j"), "w").close()
+    os.unlink(os.path.join(s, "j")); os.rmdir(s); i += 1
+' "$churn/userdata/a" 2>/dev/null &
+churner=$!
+refused=0
+for _ in $(seq 1 20); do in_fixture 'pilot_home_ok "$1"' "$churn" || refused=$((refused + 1)); done
+kill "$churner" 2>/dev/null; wait "$churner" 2>/dev/null
+if [ "$refused" -eq 0 ]; then echo "PASS files removed mid-scan (20 checks)"; else
+  echo "FAIL files removed mid-scan ($refused of 20 refused)"; failures=$((failures + 1)); fi
+
 expect reject "pilot_clean without the marker" 'pilot_clean "$1"' "$bare"
 [ -d "$bare" ] && echo "PASS the unmarked home is still there" ||
   { echo "FAIL the unmarked home was removed"; failures=$((failures + 1)); }
