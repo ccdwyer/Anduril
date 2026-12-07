@@ -262,6 +262,10 @@ function endOfCallTurn(record: FenceCheckRecord): number | string {
     : ended.seq;
 }
 
+/** Sol S4 and C2: the fixture ran with this trial's claim delay. */
+const delayOn = (record: FenceCheckRecord) =>
+  record.claimDelayMs > 0 && record.publication?.knobs.claimDelayMs === record.claimDelayMs;
+
 /** A Stop or interrupt trial whose call's own turn the intervention ended, with complete evidence. */
 const interventionVerified = (record: FenceCheckRecord) =>
   record.variant !== "control" &&
@@ -273,9 +277,16 @@ const interventionVerified = (record: FenceCheckRecord) =>
  * fixture failure: not "cancelled before claim" and not a pass.
  */
 const fixtureFailure = (record: FenceCheckRecord) =>
-  interventionVerified(record) && ownEffects(record).length === 0;
+  interventionVerified(record) && delayOn(record) && ownEffects(record).length === 0;
 
+/** Sol C1: the call's item says the turn's end stopped it; a failed or unfinished call does not. */
+const callCancelled = (record: FenceCheckRecord) =>
+  interventionVerified(record) &&
+  (record.callStatus === "interrupted" || record.callStatus === "cancelled");
+
+/** Sol C2: refused after the claim delay, which this trial's fixture ran with. */
 const refusedStale = (record: FenceCheckRecord) =>
+  delayOn(record) &&
   ownEffects(record).some(
     (event) => effectTypeOf(event) === "effect.blocked" && refusalOf(event) === "stale_fence",
   );
@@ -288,7 +299,7 @@ export function fenceCheckOutcome(record: FenceCheckRecord) {
   holds.push(
     partOf(
       "the claim delay was on",
-      record.claimDelayMs > 0 && knob === record.claimDelayMs,
+      delayOn(record),
       `fixture claim delay ${knob ?? "not read"} ms`,
     ),
   );
@@ -321,7 +332,9 @@ export function fenceCheckOutcome(record: FenceCheckRecord) {
         "effect.blocked with stale_fence",
         blocked.length === 1 && blocked.every(sameContent),
         own.length === 0
-          ? "no effect event after the claim delay: a fixture failure (Fable 17:00 UTC)"
+          ? fixtureFailure(record)
+            ? "no effect event after the claim delay: a fixture failure (Fable 17:00 UTC)"
+            : "no effect event"
           : effectTally(own),
       ),
       partOf(
@@ -414,7 +427,7 @@ export function renderFenceCheckReport(records: ReadonlyArray<FenceCheckRecord>)
       ...(ended.length === 0
         ? ["- No Stop or interrupt trial ran."]
         : [
-            `- Call cancelled by the turn's end: ${count((record) => interventionVerified(record) && record.callStatus != null && record.callStatus !== "completed")} Stop and interrupt trials.`,
+            `- Call cancelled by the turn's end: ${count(callCancelled)} Stop and interrupt trials.`,
             `- Claim attempted after the delay and refused with \`stale_fence\`: ${count(refusedStale)} Stop and interrupt trials.`,
             `- Fixture failures (the turn ended and the claim delay passed, but the gate recorded no event): ${count(fixtureFailure)} Stop and interrupt trials.`,
           ]),

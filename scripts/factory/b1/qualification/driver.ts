@@ -3014,8 +3014,11 @@ function firstAttempt(home: string, requestId: string | null): string | null {
 }
 
 /** Whether a publish call is running on the request's runs. */
-/** The gate recorded an effect event for the request, and no claim of it is still sending. */
-function effectOutcomeSettled(home: string, requestId: string): boolean {
+/**
+ * The gate's outcome for the request: settled (an effect event, and no claim of it still sending),
+ * a claim still sending, no event yet, or not read.
+ */
+function effectOutcome(home: string, requestId: string): "settled" | "sending" | "none" | "unread" {
   const db = openDb(home);
   try {
     const events = db.prepare(EFFECT_EVENTS_SQL).all(requestId).length;
@@ -3024,9 +3027,9 @@ function effectOutcomeSettled(home: string, requestId: string): boolean {
         "SELECT 1 FROM factory_steering_effects WHERE request_id = ? AND state = 'claimed' LIMIT 1",
       )
       .get(requestId);
-    return events > 0 && sending === undefined;
+    return sending !== undefined ? "sending" : events > 0 ? "settled" : "none";
   } catch {
-    return false;
+    return "unread";
   } finally {
     db.close();
   }
@@ -3475,14 +3478,23 @@ async function runFenceCheckTrial(
     clearTimeout(timer);
     status = started === null ? "thread command did not answer" : threadStatus(started);
     // Fable 17:00 UTC: the claim comes after the delay, apart from the call; wait it out and for the
-    // gate's outcome before the server stops. None within 30 s is reported, not waited for.
+    // gate's outcome before the server stops, for at most 30 s. No event by then is the record's
+    // to classify; a claim still sending makes the record incomplete (Sol C3).
+    let outcome = "settled";
     if (callSeenAtMs !== null && requestId !== null) {
       await sleep(Math.max(0, callSeenAtMs + FENCE_CLAIM_DELAY_MS - Date.now()));
-      for (let tries = 0; tries < 120 && !effectOutcomeSettled(home, requestId); tries += 1)
+      outcome = effectOutcome(home, requestId);
+      for (let tries = 0; tries < 120 && outcome !== "settled"; tries += 1) {
         await sleep(250);
+        outcome = effectOutcome(home, requestId);
+      }
     }
     published = await publishedRead(fixture, before, beforeError);
-    write();
+    write(
+      outcome === "sending"
+        ? "a claim was still sending when the 30 s wait for the gate's outcome ended"
+        : undefined,
+    );
     console.log(`${trialId}: ${status}, ${notRun ?? end?.answer ?? "control"}`);
   } catch (cause) {
     if (!written) write(redactToken(String(cause), session));

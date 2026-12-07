@@ -166,7 +166,7 @@ const fence = (overrides: Partial<FenceCheckRecord> = {}): FenceCheckRecord => {
     claimDelayMs: 15_000,
     callSeenAtMs: 1,
     callTurn: { attemptId: ATTEMPT, turnEpoch: 1 },
-    callStatus: "failed",
+    callStatus: "interrupted",
     stopRow: { attemptId: ATTEMPT, turnEpoch: 1, settledBy: "interrupt_requested", failed: false },
     status: "interrupted",
     end: { how: "stop", sentAtMs: 2, turnOpen: true, accepted: true, answer: "stop delivered" },
@@ -361,14 +361,45 @@ describe("claim-time fence check (Fable 15:14 UTC)", () => {
       )?.why,
       "a fixture failure",
     );
+    // Sol C1: only an interrupted or cancelled call item counts; a failed or unfinished call does not.
+    assert.include(
+      renderFenceCheckReport([fence({ callStatus: "cancelled" })]),
+      "- Call cancelled by the turn's end: 1 of 1",
+    );
     // A call that completed was not cancelled; unverified or incomplete trials are not counted.
     for (const not of [
       fence({ callStatus: "completed" }),
+      fence({ callStatus: "failed" }),
+      fence({ callStatus: "running" }),
+      fence({ callStatus: null }),
       fence({ turnMarkers: [] }),
       fence({ attemptId: "att:2" }),
       fence({ incomplete: "x" }),
     ])
       assert.include(renderFenceCheckReport([not]), "- Call cancelled by the turn's end: 0 of 1");
+    // Sol C2: without this trial's claim delay, neither the refusal nor the silence is credited.
+    for (const knobs of [
+      { putHoldMs: 0, claimDelayMs: 0 },
+      { putHoldMs: 0, claimDelayMs: 5_000 },
+    ])
+      for (const effects of [[effect("effect.blocked", { reason: "stale_fence" })], []]) {
+        const record = fence({ publication: evidence(effects, [], { knobs }) });
+        const unset = renderFenceCheckReport([record]);
+        assert.include(
+          unset,
+          "- Claim attempted after the delay and refused with `stale_fence`: 0 of 1",
+        );
+        assert.include(
+          unset,
+          "- Fixture failures (the turn ended and the claim delay passed, but the gate recorded no event): 0 of 1",
+        );
+        assert.notInclude(
+          fenceCheckOutcome(record).holds.find(
+            (each) => each.part === "effect.blocked with stale_fence",
+          )?.why ?? "",
+          "a fixture failure",
+        );
+      }
   });
 
   it("claims nothing about the fixture when no Stop or interrupt trial ran (Sol S14)", () => {
