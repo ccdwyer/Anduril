@@ -1145,3 +1145,46 @@ record names the driver commit; the race and continuation records keep no driver
     started. This is recorded as a fact, not a pass (Fable 17:47 UTC).
 - **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
   the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## § 7 `_meta` live captures (Fable 18:51 UTC; 2026-12-07 19:12 UTC, unscored)
+
+Fable allowed two live captures on the disposable pilot fixture so that Steering can build § 7. This is
+evidence for § 7 and gives no permission to score.
+
+- **What ran.** One `factory_fixture_publish` call per harness, each in its own disposable pilot home:
+  - The fixture target was the disposable local one, with a fabricated per-run bearer value.
+  - Each run made one tools/call, and both answered `published` on the fixture.
+  - A temporary capture hook in the `/mcp` middleware wrote only inside the pilot home. It was reverted and never
+    committed.
+  - Raw captures were kept outside git and deleted after this summary. The pilot homes and the Claude
+    transcript folder were removed.
+- **What is recorded here.** HTTP header names only, never values. `params._meta` keys and the shape of their values.
+  Tool-item timing against `orchestration_v2_projection_turn_items`.
+- **CLI versions run:** Claude Code 2.1.337 (this settles 2.1.337 over 2.1.321 for the pilot) and codex-cli 0.173.0.
+  Models: `claude-haiku-5-5` and `gpt-6-luna`.
+
+|                                    | Claude Code 2.1.337                                                                                                                                                                | codex-cli 0.173.0                                                                                                                                                   |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Header names                       | `accept`, `accept-encoding`, `authorization`, `connection`, `content-length`, `content-type`, `host`, `mcp-method`, `mcp-name`, `mcp-protocol-version`, `user-agent`               | `accept`, `accept-encoding`, `authorization`, `content-length`, `content-type`, `host`, `mcp-protocol-version`, `mcp-session-id`, `user-agent`                      |
+| Call id in `_meta`                 | `claudecode/toolUseId`, a string `toolu_` plus 24 characters                                                                                                                       | `callId`, a string `exec-<uuid>`                                                                                                                                    |
+| Matches the projection's tool item | Yes: the running `dynamic_tool` item is `turn-item:provider:claudeAgent:native-item:<toolUseId>`, and its `nativeItemRef.nativeId` (strong) equals it                              | Yes: the running `dynamic_tool` item is `turn-item:provider:codex:native-item:<callId>`, and its `nativeItemRef.nativeId` (strong) equals it                        |
+| Other `_meta` keys                 | `io.modelcontextprotocol/protocolVersion` (string), `io.modelcontextprotocol/clientInfo` (object), `io.modelcontextprotocol/clientCapabilities` (object), `progressToken` (number) | `x-codex-turn-metadata` (object), `threadId` and `sessionId` (one uuid string), `windowId` (string `<uuid>:0`), `itemId` (string `ctc_…`), `progressToken` (number) |
+| Tool item at arrival               | Already present: written 6 ms before `/mcp` received the request                                                                                                                   | Already present: written 2–3 ms before `/mcp` received the request                                                                                                  |
+
+- **Codex turn metadata.**
+  - `x-codex-turn-metadata.turn_id` equals the native turn in the item's `providerTurnId`.
+  - `_meta.itemId` (`ctc_…`) matches no projection id, so the call id to use is `callId`.
+  - The object's keys are:
+    - `session_id`, `thread_id`, `turn_id`, `model`, `reasoning_effort`, `thread_source`
+    - `sandbox`, `sandbox_mode`, `auto_review_enabled`, `node_repl_auto_review_required`, `node_repl_disabled`
+    - `workspaces`, `turn_started_at_unix_ms`, `codex_version`, `user_input_requested_during_turn`
+  - `workspaces` is keyed by the local workspace path and holds a git commit hash. Under D5, `_meta` must never be
+    logged or stored raw.
+- **Claude's ToolSearch.** Before the call, the Claude agent ran a ToolSearch to load the deferred tool. It is a
+  separate, completed `dynamic_tool` item whose payload also names the tool. A lookup must key on `toolUseId`, never
+  on the tool name.
+- **Steering's 2 s wait bound.** On both harnesses the running tool item was already in the projection when the
+  request arrived, so the wait was never used. This is one sample per harness on a quiet machine. Ordering under
+  load is not shown.
+- **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
+  the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
