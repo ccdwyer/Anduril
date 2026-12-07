@@ -1346,8 +1346,8 @@ open at the claim, the call was claimed and confirmed once with no refusal, and 
 - **The queued Send's clarify.** In all four stale trials the queued Send was `routed` with no hold, so the driver's
   clarify ("immaterial") was refused `wrong_state`. The continuation carried the Send anyway. The clarify is best
   effort and not part of the pass condition.
-- **The 15:14 UTC known defect** closes on each harness when Fable accepts these trials (Fable 19:59 UTC). The driver
-  saw the drill hold on both harnesses; that is not acceptance.
+- **The 15:14 UTC known defect is closed on both harnesses (Fable 20:25 UTC).** See the next section for the
+  conditions.
 - **Driver fix on the way.** The first smoke trials published at once: the pilot helper starts the server with a
   list of allowed variables, and the bind delay was not on it. `8e215e6249` adds it. Smoke trials after the fix
   (unscored, not counted) matched the results above.
@@ -1356,3 +1356,65 @@ open at the claim, the call was claimed and confirmed once with no refusal, and 
 - The driver removed all six pilot homes.
 - **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
   the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Fable 20:25, 20:33 and 20:36 UTC: stale turn, drain trigger, classifier configuration (2026-12-07)
+
+**Stale turn (Fable 20:25 UTC).** The 15:14 UTC known defect is closed on both harnesses, and the § 3.7 stale-turn
+drill is evaluable. Conditions, as recorded here:
+
+1. Every refusal in the four stale trials above was `unbound_turn` with cause `item_not_running`. None reached
+   `stale_fence`. The 17:25 UTC claim-time fence check stays separate evidence.
+2. The matching path (no call id) was not exercised live. A scored trial that uses
+   the matching path names it and goes to Fable.
+3. "The old turn's action stored late" is "Not evaluable", never a pass. The scored drill passes on the fence half:
+   one refusal per stale call, zero claims, zero publications, and the control publishes exactly once.
+4. The scored shape is 2 stale trials and 1 control per harness. Each `item_mismatch` is listed on its own. A
+   control with zero effect events is a fixture failure.
+5. The `wrong_state` clarify above is an observation only. The immaterial drill is separate.
+6. This lifts the 17:25 UTC hold for this defect only. A real dispatcher still goes to Fable, and the
+   outbound-effect bound still waits on Chris's credential.
+
+**Drain trigger (Fable 20:25 UTC).** Scored drain trials use the default trigger, `done`.
+
+- Each drain trial now records its trigger (`done` or `turn_end`). The drain report names it per trial.
+- The B1 report counts triggers per harness and lists any trial not on `done`.
+- The S11 fix (Fable 15:46 UTC: a case-sensitive `DONE` match, and `hold.mjs 20 3` matched whole) is in this
+  branch at `a3df086d63`, with its tests. No change was needed.
+- The B1 report states that the `received`-at-lift shape is covered by Steering's unit test and by the accepted
+  unscored trials `drill-drain-766c3f0f` and `drill-drain-badb9ae8`, not by the scored trials.
+
+**Classifier configuration (Fable 20:33 UTC, amended at 20:36 UTC).** The calibration verdicts file and both
+reports now carry:
+
+- the model requested and the models that answered, as reported by Claude Code;
+- the template hash;
+- the canary check at the run's start;
+- the precheck at the run's start and end: the sources checked, by name, and the result. A refusal also gives its
+  cause. Each also gives the Claude Code version, model requested and template hash it ran on.
+
+The run is not signable if any of these holds:
+
+- the precheck is missing, refused, or ran on another configuration;
+- the canary check is missing or failed;
+- the template hash is missing;
+- a model other than the one requested answered.
+
+A precheck refusal is listed in the B1 report with its cause. The reports also say:
+
+- the runner uses the server's `claude` binary and environment, and the report records the version, never the
+  binary's path;
+- classifications are not bit-reproducible;
+- the precheck does not see a policy delivered another way, such as an MDM profile, and this limit applies to this
+  Mac only.
+
+**Still open:**
+
+- Live calibration waits for Steering's runner to merge and pass its canary check.
+- Fable's 20:24 UTC question (user-level memory, plugins and hooks) is unanswered, so no calibration result is
+  accepted yet.
+- A precheck refusal during a scored trial cannot be listed from trial records yet. Steering records it as cause
+  `error`, and the driver will list it once Steering records a distinct cause.
+- The canary check at the start of a scored run is in the checklist. No trial record carries it yet.
+
+**Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).

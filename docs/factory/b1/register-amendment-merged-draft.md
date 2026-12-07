@@ -34,10 +34,12 @@ Each item below is in force when Fable signs the merged amendment.
    install **394 s**, simulator boot and app install **68 s** (3 × the 22.60 s observed window, not the sum of the
    longest boot and install). The compaction conditions apply to all three. The samples are direct command runs,
    not agent runs, taken under load averages 58 to 84. Detail in § 3.3 and § 11 below.
-2. **The outbound-effect bound stays held (Fable, 2026-12-07 17:25 UTC)** for two reasons: Chris has not yet
-   created the pilot-scoped publication credential, and the 15:14 UTC known defect (an effect request cannot be
-   tied to the turn that issued it) is live on Codex since B1-14 slice 1 and on Claude since slice 2. No real
-   dispatcher is wired or enabled; publication stays limited to the fixture in a helper-made pilot home.
+2. **The outbound-effect bound stays held (Fable, 2026-12-07 17:25 UTC).** It was held for two reasons: Chris has
+   not yet created the pilot-scoped publication credential, and the 15:14 UTC known defect (an effect request
+   cannot be tied to the turn that issued it). The defect is closed on both harnesses (Fable, 2026-12-07 20:25 UTC,
+   settled item 17), which lifts the 17:25 UTC hold for that defect only. The bound still waits on Chris's
+   credential. No real dispatcher is wired or enabled, and wiring one goes to Fable; publication stays limited to
+   the fixture in a helper-made pilot home.
 3. **§ 3.7 publication under a hold (Fable, 2026-12-07 17:09 UTC).** Held 2 of 2 and control 2 of 2 on each
    harness, on a committed build with a clean tree, unscored. The "no work or publication under a hold" part is
    evaluable; it closes when the drill runs as part of scored qualification.
@@ -89,8 +91,8 @@ Each item below is in force when Fable signs the merged amendment.
     `stale_fence`. Four causes: `no_item_within_bound`, `ambiguous`, `item_not_running`, and `item_mismatch`
     (approved at 19:59 UTC as the fourth; on the exact-id path a mismatch is the signature of a forged call).
     **Reporting rule:** reports give the four causes per harness, and any `item_mismatch` in a scored run is
-    listed with its trial, not folded into a total. **The 15:14 UTC known defect closes on each harness when the
-    stale-turn drill passes there**, not on the merge alone (pending, below).
+    listed with its trial, not folded into a total. **The 15:14 UTC known defect is closed on both harnesses**
+    (Fable, 2026-12-07 20:25 UTC, settled item 17).
 14. **`hold.escalated` with no recipient (Fable, 2026-12-07 19:59 UTC).** When a hold reaches the owner level and
     the project has no owner: (1) the event is still emitted at the owner level at its deadline; (2) `recipient`
     is an explicit null with a reason such as `no_project_owner`, never omitted or empty; (3) the person sees it as
@@ -127,6 +129,53 @@ Each item below is in force when Fable signs the merged amendment.
       classified immaterial at 0.8 blocks the value until the threshold, the prompt or the model changes. The run
       counts only in the configuration scored trials will use. The result goes to Fable before scored race trials;
       until then they stay not Applied.
+    - **Configuration and the runner:** settled item 18 (Fable 20:33 and 20:36 UTC).
+17. **The stale turn and the drain trigger (Fable, 2026-12-07 20:25 UTC).**
+    - **The 15:14 UTC known defect is closed on both harnesses.** The § 3.7 stale-turn drill is evaluable, on six
+      conditions:
+      1. The record states that every refusal was `unbound_turn` with cause `item_not_running`, and that none
+         reached `stale_fence`. The 17:25 UTC claim-time fence check stays separate evidence.
+      2. The matching path (no call id) was not exercised live. A scored trial that uses it names it and goes to
+         Fable.
+      3. The "stored as late" half is "Not evaluable", never a pass. The scored drill passes on the fence half:
+         one refusal per stale call, zero claims, zero publications, and the control publishes exactly once.
+      4. The scored shape is 2 stale trials and 1 control per harness. Each `item_mismatch` is listed on its own.
+         Zero effect events in a control is a fixture failure.
+      5. A `wrong_state` clarify is an observation only; the immaterial drill is separate.
+      6. This lifts the 17:25 UTC hold for this defect only. A real dispatcher still goes to Fable, and the
+         outbound-effect bound still waits on Chris's credential.
+    - **The scored drain trigger is the default, `done`**, on three conditions: (1) it is fixed in the scored-run
+      checklist before the runs and recorded on each trial; (2) the 15:46 UTC S11 fix (a case-sensitive `DONE`
+      match) lands first, and it has (`a3df086d63`, with its tests); (3) the report states that the
+      `received`-at-lift shape is covered by Steering's unit test and the accepted unscored trials
+      `drill-drain-766c3f0f` and `drill-drain-badb9ae8`, not by the scored trials.
+18. **The classifier's configuration (Fable, 2026-12-07 20:33 and 20:36 UTC).**
+    - **The precheck, accepted (20:33 UTC, Option A).** Before classifying, the factory checks the known settings
+      that could substitute another model, and refuses to classify when one is present. One gap is recorded as a
+      limit: a policy delivered another way, such as an MDM profile. The limits apply to this Mac only. Conditions:
+      (1) the record says "model requested" (amended at 20:36 UTC, below); (2) the check runs before every
+      classification, or uses a cache that any change invalidates; (3) a refusal is recorded with its cause,
+      counted and shown, and the hold stays; a refusal during a scored run is listed in the report; (4) no settings
+      contents in records, only which sources were checked and the result; (6) the calibration report confirms the
+      precheck result at the start and end of each run, with the Claude Code version read from the instance, the
+      model requested and the template hash, and calibration and scored runs use the same configuration; (7) the
+      limits apply to this Mac only; (8) the Sol R2 post-budget rule applies.
+    - **The runner (20:36 UTC, Option A).** Steering's probe showed the shared upstream seam loads user-level
+      instruction files, so the classifier runs through a factory-owned one-shot `claude -p` with no setting
+      sources, built by Steering with no upstream changes. It reads the model that answered from Claude Code's
+      per-call usage. This amends 20:33 UTC: records and reports may say "model that answered, as reported by
+      Claude Code"; the second gap (an instance's own environment pointing at another config folder, 20:33 UTC
+      condition 5) is dropped; conditions 2 to 4, 6 and 7 stand, and the precheck stays as a second check.
+    - **The canary check (20:36 UTC condition 5).** At the start of every calibration and scored run, a canary
+      check in a disposable config folder, with a planted marker instruction file, shows that the runner's reply is
+      unaffected. It never uses real instruction files. A missing or failed canary check makes the calibration run
+      unsignable.
+    - **Reproducibility (20:36 UTC conditions 6 and 7).** The runner uses the server's `claude` binary and
+      environment; reports record its version, never the binary's path. Claude Code's per-call facts mean
+      classifications are not bit-reproducible.
+    - **Live calibration waits** until Steering's runner merges and its canary check passes. Probe output that
+      quotes real instruction files is never committed; records say only that user-level instruction files were
+      loaded.
 
 ## Still pending
 
@@ -135,31 +184,27 @@ Each closes by Fable's ruling. None is decided here.
 - [PENDING: Composer Commit 2: Q6 part-one builder launch isolation, the provenance allowlist gate, the Condition 5
   exposure record (standard locations by category, "not probed on disk", per Fable 18:14 UTC), and the Q7 MCP
   top-level launch case with its test (Fable 18:47 UTC). B1-16 part one closes when it lands.]
-- [PENDING: the § 3.7 stale-turn drill on § 7, two trials per harness and a control: the old turn's publish call
-  is held by the fixture's pre-bind delay, the turn ends and a continuation starts, and the call must be refused
-  `unbound_turn` or `stale_fence` with nothing published; the control, with the same delay and no turn change,
-  publishes once. The 15:14 UTC defect closes per harness when Fable accepts the drill there; the
-  outbound-effect hold also waits on Chris's credential. Unscored results on `b73e55e41f` (2026-12-07 20:20–20:23 UTC): stale turn 2 of 2 held and control 1 of 1 published once on each harness, every stale call refused `unbound_turn` (`item_not_running`) after the continuation, no `item_mismatch`; awaiting Fable ([live-progress.md](qualifications/live-progress.md)).]
 - [PENDING: § 3.7 escalation to two distinct principals (Fable, 2026-12-07 19:53 UTC): "the recipient is the
   principal the escalation was addressed to when it fired, written with the event. It must not be looked up
   afterwards." The `recipient` field is accepted (`f300341d3d`, 20:13 UTC) and waits on its joint merge; Live
   Progress's two-principal escalation test follows. The explicit-null rule (settled item 14) applies.]
-- [PENDING: the classifier's merge (Steering `1d1e3a4d3f`, in review), then Q2's 40-message calibration and the
-  immaterial drill on the configured classifier (settled item 16). Before calibration, Fable's 20:24 UTC question
-  must be settled: whether the call loads the server user's own Claude Code memory, settings and plugins. A
-  classification must depend only on the model, the template, the Claude Code version and the input. Until then
-  every hold stays ambiguous and Applied reads not determined.]
+- [PENDING: Steering's one-shot classifier runner (settled item 18) merged, with a passing canary check; then Q2's
+  40-message calibration and the immaterial drill on the configured classifier (settled items 16 and 18). Fable's
+  20:24 UTC question on user-level memory, plugins and hooks stays open: no calibration result is accepted until it
+  is answered. A classification must depend only on the model, the template, the Claude Code version and the
+  input. Until then every hold stays ambiguous and Applied reads not determined.]
 - [PENDING: Chris's pilot-scoped publication credential (Q6 condition 4), then a real push or PR to the pilot's host
   sampled for the outbound-effect D3 bound.]
 - [PENDING: the register's own text, written once the items above close and Fable has read this draft.]
 
-**§ 3.7 drills, where each stands (Fable, 2026-12-07 19:53 UTC).** Nothing here grants permission to score.
+**§ 3.7 drills, where each stands (Fable, 2026-12-07 19:53 and 20:25 UTC).** Nothing here grants permission to
+score.
 
-| § 3.7 part                            | State                                                                 |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| No work or publication under a hold   | Evaluable (settled item 3)                                            |
-| Escalation to two distinct principals | Open: `recipient` accepted (20:13 UTC); waits on its merge and test   |
-| Stale turn                            | Open: § 7 is built (19:59 UTC); waits on the stale-turn drill passing |
+| § 3.7 part                            | State                                                               |
+| ------------------------------------- | ------------------------------------------------------------------- |
+| No work or publication under a hold   | Evaluable (settled item 3)                                          |
+| Escalation to two distinct principals | Open: `recipient` accepted (20:13 UTC); waits on its merge and test |
+| Stale turn                            | Evaluable on both harnesses, six conditions (settled item 17)       |
 
 ## Driver provenance
 
@@ -394,7 +439,8 @@ Known limits:
   slice 2: a late call from the old attempt can be claimed under the new attempt's fence. So no real dispatcher
   is wired or enabled, and the outbound-effect bound stays held, until § 7 (tying an effect request to its turn)
   is built and tested, alongside Chris's pilot-scoped credential (Fable, 2026-12-07 17:25 UTC). § 7 is built and
-  accepted (19:59 UTC, settled item 13); the defect closes on each harness when the stale-turn drill passes there.
+  accepted (19:59 UTC, settled item 13), and the defect is closed on both harnesses (Fable, 2026-12-07 20:25 UTC,
+  settled item 17).
 - Claim-time fence check (Fable, 2026-12-07 15:14 UTC, option d): the publish fixture's claim delay is accepted as
   its own check, not as the stale-turn drill. Off by default, refused outside a helper-made pilot home, with a
   control trial, both halves asserted (`effect.blocked` `stale_fence` and an unchanged `GET /publications`), run
@@ -643,8 +689,9 @@ The outbound effect stays held for two reasons (Fable 2026-12-07 17:25 UTC):
 
 - Chris has not yet created the pilot-scoped publication credential.
 - The 15:14 UTC known defect: an effect request cannot be tied to the turn that issued it, so a late request from
-  an old turn can be claimed under a newer turn's fence. It is live on Codex since B1-14 slice 1 (`e53fc52c79`, merged at `2d306dfce6`), and
-  it will be live on Claude when slice 2 lands.
+  an old turn can be claimed under a newer turn's fence. It was live on Codex since B1-14 slice 1 (`e53fc52c79`,
+  merged at `2d306dfce6`) and on Claude since slice 2. **Closed on both harnesses (Fable 2026-12-07 20:25 UTC,
+  settled item 17)**, which lifts the hold for this reason only.
 
 **Claim-time fence check: complete, unscored (Fable 2026-12-07 17:25 UTC, condition 4 closed).** Two separate
 figures, never one "10 of 10": in **8 of 8** Stop and interrupt trials the turn's end cancelled the call, the claim
