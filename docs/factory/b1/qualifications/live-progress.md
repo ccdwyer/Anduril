@@ -927,10 +927,12 @@ all with a 15000 ms claim delay. Nothing is scored, and it does not count toward
   `interrupt_requested`, each run ended `interrupted`, and no later turn started. After the delay the gate recorded
   exactly one `effect.blocked` with `stale_fence` for that attempt's publication, made no claim, and
   `GET /publications` was unchanged.
-- **The report gives only what the trials recorded** (Fable 16:42 and 17:00 UTC), per harness:
-  - cancelled before claim: the turn's end cancelled the publish call (its item ended `interrupted`) in 4 of 4;
-  - refused with `stale_fence`: 4 of 4;
+- **The report gives only what the trials recorded** (Fable 16:42, 17:00 and 17:09 UTC), per harness:
+  - call cancelled by the turn's end (its item ended `interrupted`): 4 of 4;
+  - claim attempted after the delay and refused with `stale_fence`: 4 of 4;
   - fixture failures (the turn ended and the delay passed, but the gate recorded no event): 0 of 4.
+- **Limit, kept in the report (Fable 17:09 UTC).** Wherever the claim-delay knob is unset, a publish call cancelled
+  before its claim leaves no effect event, so the factory's record does not show that the agent tried to publish.
 - **The driver waits out the delay (Fable 17:00 UTC, limit 1).** After the claim delay it polls until the gate has
   recorded an effect event and no claim of the request is still sending, for at most 30 s, before it reads the
   target and stops the server.

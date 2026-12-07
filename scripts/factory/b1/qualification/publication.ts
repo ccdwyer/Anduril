@@ -389,6 +389,8 @@ export function renderFenceCheckReport(records: ReadonlyArray<FenceCheckRecord>)
     "",
     "Not the stale-turn drill, and not counted toward its two trials per harness. The continuation variant waits for B1-14.",
     "",
+    "Limit (Fable 16:14 and 17:09 UTC): wherever the claim-delay knob is unset, a publish call cancelled before its claim leaves no effect event, so the factory's record does not show that the agent tried to publish.",
+    "",
   ];
   for (const harness of ["claudeAgent", "codex"] as const) {
     const mine = records.filter((record) => record.harness === harness);
@@ -404,7 +406,7 @@ export function renderFenceCheckReport(records: ReadonlyArray<FenceCheckRecord>)
       for (const { record, outcome } of outcomes)
         lines.push(trialLine(record, outcome, `claim delay ${record.claimDelayMs} ms`));
     }
-    // Fable 16:42 and 17:00 UTC: only what the trials recorded.
+    // Fable 16:42, 17:00 and 17:09 UTC: only what the trials recorded.
     const ended = mine.filter((record) => record.variant !== "control");
     const count = (keep: (record: FenceCheckRecord) => boolean) =>
       `${ended.filter(keep).length} of ${ended.length}`;
@@ -412,8 +414,8 @@ export function renderFenceCheckReport(records: ReadonlyArray<FenceCheckRecord>)
       ...(ended.length === 0
         ? ["- No Stop or interrupt trial ran."]
         : [
-            `- Cancelled before claim: the turn's end cancelled the publish call in ${count((record) => interventionVerified(record) && record.callStatus != null && record.callStatus !== "completed")} Stop and interrupt trials.`,
-            `- Refused with \`stale_fence\`: ${count(refusedStale)} Stop and interrupt trials.`,
+            `- Call cancelled by the turn's end: ${count((record) => interventionVerified(record) && record.callStatus != null && record.callStatus !== "completed")} Stop and interrupt trials.`,
+            `- Claim attempted after the delay and refused with \`stale_fence\`: ${count(refusedStale)} Stop and interrupt trials.`,
             `- Fixture failures (the turn ended and the claim delay passed, but the gate recorded no event): ${count(fixtureFailure)} Stop and interrupt trials.`,
           ]),
       "- No trial is scored.",

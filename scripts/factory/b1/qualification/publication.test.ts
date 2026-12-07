@@ -325,7 +325,7 @@ describe("claim-time fence check (Fable 15:14 UTC)", () => {
     const cancelled = fence({ ...laterTurn, publication: fenceEvidence([]) });
     assert.include(
       renderFenceCheckReport([cancelled]),
-      "- Cancelled before claim: the turn's end cancelled the publish call in 0 of 1",
+      "- Call cancelled by the turn's end: 0 of 1",
     );
     // Sol S12: a Stop record from before the Stop row was read is unverified, not a crash.
     const { stopRow: _, ...older } = fence();
@@ -335,21 +335,25 @@ describe("claim-time fence check (Fable 15:14 UTC)", () => {
     );
   });
 
-  it("reports only what the trials recorded (Fable 16:42 and 17:00 UTC)", () => {
+  it("reports only what the trials recorded (Fable 16:42, 17:00 and 17:09 UTC)", () => {
     const refused = fence();
     const silent = fence({ publication: fenceEvidence([]) });
     const report = renderFenceCheckReport([refused, silent]);
+    assert.include(report, "- Call cancelled by the turn's end: 2 of 2");
     assert.include(
       report,
-      "- Cancelled before claim: the turn's end cancelled the publish call in 2 of 2",
+      "- Claim attempted after the delay and refused with `stale_fence`: 1 of 2 Stop and interrupt trials.",
     );
-    assert.include(report, "- Refused with `stale_fence`: 1 of 2 Stop and interrupt trials.");
     assert.include(
       report,
       "- Fixture failures (the turn ended and the claim delay passed, but the gate recorded no event): 1 of 2",
     );
     assert.notInclude(report, "pending");
-    assert.notInclude(report, "Limit (Fable 16:14 UTC)");
+    assert.include(
+      report,
+      "Limit (Fable 16:14 and 17:09 UTC): wherever the claim-delay knob is unset, a publish call cancelled before its claim leaves no effect event",
+    );
+    assert.notInclude(report, "Cancelled before claim");
     // Zero effect events after the delay is a fixture failure, not a pass.
     assert.include(
       fenceCheckOutcome(silent).holds.find(
@@ -364,16 +368,13 @@ describe("claim-time fence check (Fable 15:14 UTC)", () => {
       fence({ attemptId: "att:2" }),
       fence({ incomplete: "x" }),
     ])
-      assert.include(
-        renderFenceCheckReport([not]),
-        "- Cancelled before claim: the turn's end cancelled the publish call in 0 of 1",
-      );
+      assert.include(renderFenceCheckReport([not]), "- Call cancelled by the turn's end: 0 of 1");
   });
 
   it("claims nothing about the fixture when no Stop or interrupt trial ran (Sol S14)", () => {
     const report = renderFenceCheckReport([fence({ variant: "control", end: null })]);
     assert.include(report, "- No Stop or interrupt trial ran.");
-    assert.notInclude(report, "Cancelled before claim");
+    assert.notInclude(report, "Call cancelled by the turn's end");
   });
 
   it("reports under its own heading with the delay value", () => {
