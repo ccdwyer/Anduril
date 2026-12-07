@@ -85,6 +85,9 @@ Known limits:
      person's action, never lifts a hold and does not use the one automatic stop. The slice also checks whether a
      scheduled task can dispatch into a factory thread whose run is active but not held, and closes that if it
      is open.
+  - Sol approved the slice in its third round (2026-12-07). The review added: Stops on a step rank by receipt
+    time, then id, so only the latest failed one shows a notice; the notice keeps its own failure's `settledBy`;
+    a refused scheduled task is recorded by thread and shown once that thread is mapped to a step.
 
 **Conditions (Fable, 20:08 UTC).** The R10 driver enforces each one:
 
@@ -163,8 +166,9 @@ listed separately where it is still to do. Detail and limits are in
 - Q8: both live checks satisfied their conditions (Fable, 20:42 UTC), with the Claude Code version recorded for
   every scored run. A factory Stop with a steer queued in Claude let a second run start (Composer's live check);
   Fable's Stop-hold guard, with its 02:44 and 02:47 UTC rulings, is committed locally (`faad4a2e2a`,
-  `3562d94ce9`) with known defects F1, S1 and S2. It stays a prerequisite until the Stop settlement slice has no
-  open blocker and the composer's part has landed (Fable 04:19 UTC), and it needs a live recheck on Claude.
+  `3562d94ce9`). The Stop settlement slice fixes known defects F1, S1 and S2. The guard stays a prerequisite until
+  that slice has no open blocker and the composer's part has landed (Fable 04:19 UTC), and it needs a live recheck
+  on Claude.
 - § 3.7, abandoned holds: escalation to two distinct principals (see the drill limit above).
 - Q2's 40-message calibration.
 - Q3, Q4 and Q5 wiring, Q6 and Q7 wiring, and the provenance allowlist gate.

@@ -655,6 +655,37 @@ const migration0024 = Effect.gen(function* () {
   `;
 });
 
+// Sol F1 (Fable 04:19 UTC): `run_ended_at` is upstream's completion time, or null when upstream
+// gave none ("end time unknown"); `run_end_recorded_at` is when the factory saw the turn end.
+const migration0025 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_steering_stops ADD COLUMN run_end_recorded_at TEXT`;
+  // A failed Stop's notice (Fable 04:19 UTC): open from its latest failure until it is cleared.
+  yield* sql`ALTER TABLE factory_steering_stops ADD COLUMN failed_at TEXT`;
+  yield* sql`ALTER TABLE factory_steering_stops ADD COLUMN failure_cleared_at TEXT`;
+  yield* sql`ALTER TABLE factory_steering_stops ADD COLUMN failure_cleared_cause TEXT`;
+  // Who settled the failure (Sol H4): `settled_by` moves on if the same Stop is delivered later.
+  yield* sql`ALTER TABLE factory_steering_stops ADD COLUMN failure_settled_by TEXT`;
+  // A scheduled task's message the factory refused (Fable 04:21 UTC); the sweep shows it on the
+  // thread's step (`surfaced_at`) once the thread has one, since the gate runs below the
+  // coordinator and before the factory may have mapped the thread (Sol H3).
+  yield* sql`
+    CREATE TABLE factory_steering_schedule_refusals (
+      command_id TEXT PRIMARY KEY NOT NULL,
+      scheduled_task_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      refused_at TEXT NOT NULL,
+      surfaced_at TEXT
+    ) WITHOUT ROWID
+  `;
+  // Ends recorded before this were ingest times, not upstream's: their end time is unknown.
+  yield* sql`
+    UPDATE factory_steering_stops SET run_end_recorded_at = run_ended_at, run_ended_at = NULL
+    WHERE run_ended_at IS NOT NULL
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -680,9 +711,10 @@ const loader = Migrator.fromRecord({
   "22_SteeringCitationSeen": migration0022,
   "23_SteeringBlockedEscalations": migration0023,
   "24_SteeringStopHolds": migration0024,
+  "25_SteeringStopSettlement": migration0025,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 24;
+const LATEST_STEERING_MIGRATION_ID = 25;
 
 const run = Migrator.make({});
 

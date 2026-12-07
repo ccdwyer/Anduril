@@ -329,8 +329,13 @@ const make = Effect.gen(function* () {
             yield* recordTransition(sql, send.commandId, "send", send.author);
             // Fable 02:44 UTC: only a Send naming the Stop holding its step lifts it, at receipt.
             const named = send.releasesStop ?? null;
+            // Sol S1 (Fable 04:21 UTC): a Send lifts only for someone who may Stop, as releaseStop.
+            const mayLift =
+              named !== null &&
+              (send.author === (yield* coordinator.requestPm(send.requestId)) ||
+                send.author === (yield* coordinator.projectOwner(send.requestId)));
             const lifted =
-              named === null
+              named === null || !mayLift
                 ? null
                 : yield* liftStopHold({
                     stopCommandId: named,
@@ -342,13 +347,15 @@ const make = Effect.gen(function* () {
                   });
             const heldBy = yield* heldByOf(sql, send.requestId, send.target.stepId);
             const outcome =
-              lifted === null
-                ? heldBy === null
-                  ? null
-                  : ("missing" as const)
-                : lifted.outcome === "already_released"
-                  ? ("stale" as const)
-                  : lifted.outcome;
+              named !== null && !mayLift
+                ? ("not_permitted" as const)
+                : lifted === null
+                  ? heldBy === null
+                    ? null
+                    : ("missing" as const)
+                  : lifted.outcome === "already_released"
+                    ? ("stale" as const)
+                    : lifted.outcome;
             if (outcome !== null) {
               yield* sql`
                 UPDATE factory_steering_commands

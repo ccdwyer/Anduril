@@ -408,27 +408,36 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
         - `interrupt_requested` means upstream accepted the interrupt request, not that the run stopped; upstream
           may only queue it. Nothing calls this state stopped. Its card reads "Stop sent: the factory asked the run
           to stop", and the hold, with Sends blocked, is in force from that moment.
-        - When the Stop's turn then ends, the factory records `run_ended_at` and `stop.run_ended`, and the card
-          reads "Stopped". Stops settled any other way read "Stopped" when delivered.
+        - When the Stop's turn then ends, the factory records `stop.run_ended`, and the card reads "Stopped".
+          Stops settled any other way read "Stopped" when delivered.
+        - The turn's end time is upstream's completion time (`run_ended_at`), not when the factory saw it
+          (`run_end_recorded_at`) (Sol F1, Fable 04:19 UTC). With no completion time from upstream,
+          `run_ended_at` stays null: "end time unknown". A sample whose turn never ended has
+          `run_end_recorded_at` null too; one with an unknown end time has it set (Sol H5).
         - If that turn is still open 30 s after the request, the hold turns `not_holding` ("Stop is not holding")
           and may be escalated as any other.
         - Only `interrupt_requested` Stops are interrupt-delivery timing samples, measured from the Stop's receipt
-          to its turn's actual end (`run_ended_at`). Over 30 s, or never, is a miss: counted, not dropped. Stops
-          settled by `turn_end`, `startup` or `no_open_turn` are not samples (Fable 03:51 UTC).
+          to its turn's actual end (`run_ended_at`). Over 30 s, or never, is a miss: counted, not dropped. An end
+          time unknown is neither a hit nor a miss; those are counted separately and reported. Stops settled by
+          `turn_end`, `startup` or `no_open_turn` are not samples (Fable 03:51 and 04:19 UTC).
       - The factory's own later stops on the held step read "Stop sent again", since they too are requests.
-      - **Known defect (Sol confirm E4/F1, open; Fable 04:05 UTC rule: recorded, not fixed in this slice):**
-        `run_ended_at` is the server's clock when the turn's end is ingested, not upstream's completion time. A
-        turn that ends 25 s after the Stop and is ingested at 35 s is recorded as a miss. The event mapper already
-        keeps the provider's completion time (`observedAt` in `FactoryEventMapping.ts`); the turn-end hook does not
-        pass it on. Until this is fixed, `run_ended_at` overstates Stop timing by the ingest lag, so no Stop timing
-        sample may be scored from it. Stop settlement gets its own full Sol review slice.
-      - **Known defect S1 (security review of `faad4a2e2a`, open; Fable 04:21 UTC: fixed in the Stop-settlement
-        slice):** a Send naming a Stop in `releasesStop` lifts the hold for anyone who may Send. `releaseStop` and
-        Stop require the request's PM or project owner (`mayStop`). Under Q9 option A everyone who may Send passes
-        that check, so B1 is not exposed today.
-      - **Known defect S2 (same review, open; same slice):** a scheduled task's `message.dispatch` on the server
-        path passes neither gate, so it can start a turn on a held step. The sweep stops that turn once and a
-        second makes the hold `not_holding`, so it is caught, but it spends the one automatic stop.
+      - A failed Stop, of any cause, is listed in the composer state (`failedStops`) as the step's latest failed
+        Stop until a newer Stop is received on that step or no run is live there; then `stop.failure_cleared`
+        records which. It says the Stop did not take and the step may still be running, and offers Stop again. A
+        later delivery of the same Stop does not close it; its run ending does (Fable 04:19 UTC). It keeps the
+        failure's own `settledBy` (Sol H4). A Stop that fails after a newer Stop on its step was received opens
+        no notice: it is closed with `newer_stop` as it fails (Sol H1).
+      - A Send lifts a hold only if its author may Stop: the request's PM or project owner, as `releaseStop`.
+        Otherwise its receipt says `not_permitted`, the hold stays, and the Send is Blocked with `step_stopped`
+        (Sol S1, Fable 04:21 UTC).
+      - A scheduled task's message, which fires on the server path with no session, is refused into a held step
+        (`step_stopped`) or a running request (`request_running`); a replay of an accepted command passes. It
+        never counts as a person's action, never lifts a hold, and uses no automatic stop. The gate records the
+        refusal by thread, reading the hold and the request in one transaction, and the sweep shows it on the
+        thread's step as `schedule.refused`, once the factory has mapped the thread to one (Sol S2, H2, H3; Fable
+        04:21 UTC). Before this,
+        nothing refused a scheduled task's message into a running factory request either; the same check closes
+        it.
       - The composer state carries each hold's `settledBy` (Fable 04:19 UTC). Whether a Stop still runs comes
         from `runLive`, not from a timestamp.
       - The server never carries them into a new turn, before or after a lift.

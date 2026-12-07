@@ -1128,6 +1128,24 @@ it.effect("a factory stop that does not end its turn within the bound is not hol
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
 
+it.effect("a Send lifts a Stop only for the request's PM or owner (Sol S1, Fable 04:21)", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    yield* seed;
+    yield* rpc.stop(stopChild("stop:held"), alice);
+    const held = CommandId.make("stop:held");
+    // Bob may Send but may not Stop: naming the Stop lifts nothing.
+    const refused = yield* rpc.send(naming("command:bob", "stop:held"), bob);
+    assert.deepEqual(refused.stopRelease, { outcome: "not_permitted", named: held, heldBy: held });
+    assert.equal((yield* receiptOf("command:bob"))?.status.blockedReason, "step_stopped");
+    assert.equal((yield* holdsOf)[0]?.state, "holding");
+    // The PM's Send naming it does.
+    const lifted = yield* rpc.send(naming("command:alice", "stop:held"), alice);
+    assert.equal(lifted.stopRelease?.outcome, "released");
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
 it.effect(
   "only a Send naming the Stop holding its step lifts it; any other says why and is never sent",
   () => {
@@ -1717,6 +1735,7 @@ it.effect("a Stop cut off mid-wait with its turn still open fails at startup (Fa
     assert.equal(yield* guard.settleUnfinished(yield* DateTime.now), 1);
     assert.deepEqual(yield* stopTypes, ["stop.failed"]);
     assert.equal(yield* settledByOf("stop:held"), "startup");
+    assert.deepEqual(yield* failedOf, [["stop:held", "startup"]]);
     assert.deepEqual(yield* holdsOf, []);
     // Nothing was held, so the turn's end carries the hand-off on, as after any failed Stop.
     const turnEnd = {
@@ -1794,6 +1813,221 @@ it.effect("a Stop upstream only queued reads sent, never stopped, until its run 
     yield* coordinator.endTurn(turnEnd);
     yield* hooks.turnEnded(turnEnd);
     assert.deepEqual((yield* stopLabels).slice(2), ["Stopped"]);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+const runEndOf = (commandId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const [row] = yield* sql<{
+      readonly received_at: string;
+      readonly run_ended_at: string | null;
+      readonly run_end_recorded_at: string | null;
+    }>`
+      SELECT received_at, run_ended_at, run_end_recorded_at FROM factory_steering_stops
+      WHERE command_id = ${commandId}
+    `;
+    const ms = (iso: string | null | undefined) =>
+      iso === null || iso === undefined ? null : DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
+    const received = ms(row?.received_at) ?? 0;
+    const after = (iso: string | null | undefined) => {
+      const at = ms(iso);
+      return at === null ? null : at - received;
+    };
+    return { endedMs: after(row?.run_ended_at), recordedMs: after(row?.run_end_recorded_at) };
+  });
+
+const endChildTurn = Effect.gen(function* () {
+  const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+  const hooks = yield* FactoryTurnHooks;
+  const turnEnd = {
+    attemptId: child.attempt,
+    turnEpoch: 1 as never,
+    reason: "interrupted" as const,
+  };
+  yield* coordinator.endTurn(turnEnd);
+  yield* hooks.turnEnded(turnEnd);
+});
+
+it.effect(
+  "a Stop's run ends when upstream says the turn completed, not when it was seen (Sol F1)",
+  () => {
+    const { upstream } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed;
+      yield* rpc.stop(stopChild("stop:held"), alice);
+      // Upstream completes the turn 25 s after the Stop; the factory ingests it at 35 s.
+      const completedAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 25 }));
+      yield* sql`
+      INSERT INTO orchestration_v2_projection_provider_turns (
+        provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, started_at,
+        completed_at, payload_json
+      ) VALUES (
+        'provider-turn:child', ${child.thread}, 'provider-thread:child', 'node', 1, 'interrupted',
+        ${DateTime.formatIso(yield* DateTime.now)}, ${completedAt}, '{}'
+      )
+    `;
+      yield* TestClock.adjust("35 seconds");
+      yield* endChildTurn;
+      assert.deepEqual(yield* runEndOf("stop:held"), { endedMs: 25_000, recordedMs: 35_000 });
+      assert.equal((yield* stopLabels).at(-1), "Stopped");
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);
+
+it.effect(
+  "a Stop's run end with no time from upstream is recorded as unknown (Fable 04:19)",
+  () => {
+    const { upstream } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const guard = yield* SteeringStopHolds.SteeringStopHolds;
+      yield* seed;
+      yield* rpc.stop(stopChild("stop:held"), alice);
+      yield* TestClock.adjust("10 seconds");
+      yield* endChildTurn;
+      // Seen ended, so it reads stopped, but its sample is neither a hit nor a miss.
+      assert.deepEqual(yield* runEndOf("stop:held"), { endedMs: null, recordedMs: 10_000 });
+      assert.equal((yield* stopLabels).at(-1), "Stopped");
+      // Seen once: a later end of the same turn changes nothing.
+      yield* TestClock.adjust("5 seconds");
+      yield* endChildTurn;
+      assert.deepEqual(yield* runEndOf("stop:held"), { endedMs: null, recordedMs: 10_000 });
+      assert.lengthOf(
+        (yield* stopLabels).filter((label) => label === "Stopped"),
+        1,
+      );
+      // Its turn ended, so an unknown end time never makes the hold "not holding".
+      yield* TestClock.adjust("30 seconds");
+      yield* guard.sweep;
+      assert.equal((yield* holdsOf)[0]?.state, "holding");
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);
+
+const failedOf = Effect.gen(function* () {
+  const rpc = yield* SteeringRpc.SteeringRpc;
+  return (yield* rpc.getComposerState({ requestId }, alice)).failedStops.map((failed) => [
+    failed.commandId,
+    failed.settledBy,
+  ]);
+});
+
+const clearedOf = Effect.gen(function* () {
+  const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+  return (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).flatMap((event) =>
+    event.payload.type === "stop.failure_cleared"
+      ? [[event.payload.commandId, event.payload.cause]]
+      : [],
+  );
+});
+
+it.effect("a failed Stop is listed until a newer Stop on its step (Fable 04:19)", () => {
+  const { upstream, onInterrupt } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const guard = yield* SteeringStopHolds.SteeringStopHolds;
+    yield* seed;
+    onInterrupt.next = Effect.die("interrupt failed");
+    assert.equal((yield* rpc.stop(stopChild("stop:first"), alice)).state, "failed");
+    assert.deepEqual(yield* failedOf, [["stop:first", "interrupt_requested"]]);
+    // Its turn is still open: the sweep leaves the notice.
+    yield* TestClock.adjust("5 seconds");
+    yield* guard.sweep;
+    assert.deepEqual(yield* failedOf, [["stop:first", "interrupt_requested"]]);
+    yield* rpc.stop(stopChild("stop:second"), alice);
+    assert.deepEqual(yield* failedOf, []);
+    assert.deepEqual(yield* clearedOf, [["stop:first", "newer_stop"]]);
+    assert.include(yield* stopLabels, "Failed Stop closed: a newer Stop was sent");
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect("a Stop failing after a newer Stop was received opens no notice (Sol H1)", () => {
+  const { upstream, onInterrupt } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    yield* seed;
+    // The newer Stop is received while the first is still asking upstream; then the first fails.
+    onInterrupt.next = rpc
+      .stop(stopChild("stop:second"), alice)
+      .pipe(Effect.orDie, Effect.andThen(Effect.die("interrupt failed")));
+    assert.equal((yield* rpc.stop(stopChild("stop:first"), alice)).state, "failed");
+    assert.deepEqual(yield* failedOf, []);
+    assert.deepEqual(yield* clearedOf, [["stop:first", "newer_stop"]]);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect("Stops received in the same millisecond rank by id, both ways alike (Sol R2-1)", () => {
+  const { upstream, onInterrupt } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    yield* seed;
+    onInterrupt.next = Effect.die("interrupt failed");
+    assert.equal((yield* rpc.stop(stopChild("stop:b"), alice)).state, "failed");
+    // Received at the same time with a lower id, it ranks older: the notice stays.
+    yield* rpc.stop(stopChild("stop:a"), alice);
+    assert.deepEqual(yield* failedOf, [["stop:b", "interrupt_requested"]]);
+    assert.deepEqual(yield* clearedOf, []);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect("a failed Stop closes once no run is live, never on its own later delivery", () => {
+  const { upstream, onInterrupt } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const guard = yield* SteeringStopHolds.SteeringStopHolds;
+    yield* seed;
+    onInterrupt.next = Effect.die("interrupt failed");
+    assert.equal((yield* rpc.stop(stopChild("stop:held"), alice)).state, "failed");
+    // The same Stop sent again is delivered; its notice stays while the run is live.
+    assert.equal((yield* rpc.stop(stopChild("stop:held"), alice)).state, "delivered");
+    yield* guard.sweep;
+    assert.deepEqual(yield* failedOf, [["stop:held", "interrupt_requested"]]);
+    assert.deepEqual(yield* clearedOf, []);
+    yield* endChildTurn;
+    yield* guard.sweep;
+    assert.deepEqual(yield* failedOf, []);
+    assert.deepEqual(yield* clearedOf, [["stop:held", "no_run_live"]]);
+    // At most once per failure.
+    yield* guard.sweep;
+    assert.lengthOf(yield* clearedOf, 1);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect("a refused scheduled task shows on its step once (Sol S2, Fable 04:21)", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const guard = yield* SteeringStopHolds.SteeringStopHolds;
+    const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+    yield* seed;
+    // The gate recorded it; it runs below the coordinator, so the sweep shows it. One on a
+    // thread with no step yet waits for it (Sol H3).
+    yield* sql`
+      INSERT INTO factory_steering_schedule_refusals (
+        command_id, scheduled_task_id, thread_id, reason, refused_at
+      ) VALUES
+        ('scheduled-task:1', 'schedule-1', ${child.thread}, 'step_stopped',
+         '2026-12-07T00:00:00.000Z'),
+        ('scheduled-task:2', 'schedule-1', 'thread:unmapped', 'request_running',
+         '2026-12-07T00:00:00.000Z')
+    `;
+    yield* guard.sweep;
+    yield* guard.sweep;
+    assert.deepEqual(
+      yield* sql`
+        SELECT command_id FROM factory_steering_schedule_refusals WHERE surfaced_at IS NULL
+      `,
+      [{ command_id: "scheduled-task:2" }],
+    );
+    const refused = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).filter(
+      (event) => event.payload.type === "schedule.refused",
+    );
+    assert.lengthOf(refused, 1);
+    assert.equal(refused[0]?.stepId, stepOf(child.thread));
+    assert.equal(refused[0]?.label, "Scheduled task not sent: a person stopped this step");
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
 
@@ -1884,6 +2118,92 @@ it.effect("startup leaves alone a Stop a retry claimed after boot (Sol E3)", () 
     assert.deepEqual(yield* stopTypes, ["stop.delivered"]);
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
+
+/** A Stop cut off mid-wait, its turn still open upstream, left for startup to settle. */
+const cutOffMidWait = (onShell: { next: Effect.Effect<void> }) =>
+  Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    yield* seed;
+    const pause = yield* pauseAtShell(onShell);
+    const stopping = yield* Effect.forkChild(rpc.stop(stopChild("stop:held"), alice));
+    yield* Deferred.await(pause.reached);
+    yield* Fiber.interrupt(stopping);
+    yield* upstreamRunLive;
+    yield* TestClock.adjust("1 second");
+  });
+
+it.effect(
+  "a Stop failed at startup keeps that cause when sent again and delivered (Sol H4)",
+  () => {
+    const { upstream, onShell } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const guard = yield* SteeringStopHolds.SteeringStopHolds;
+      yield* cutOffMidWait(onShell);
+      assert.equal(yield* guard.settleUnfinished(yield* DateTime.now), 1);
+      assert.equal((yield* rpc.stop(stopChild("stop:held"), alice)).state, "delivered");
+      assert.equal(yield* settledByOf("stop:held"), "interrupt_requested");
+      assert.deepEqual(yield* failedOf, [["stop:held", "startup"]]);
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);
+
+it.effect(
+  "a Stop failed at startup after a newer Stop was received opens no notice (Sol H1)",
+  () => {
+    const { upstream, onShell } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const guard = yield* SteeringStopHolds.SteeringStopHolds;
+      yield* cutOffMidWait(onShell);
+      const startedAt = yield* DateTime.now;
+      yield* rpc.stop(stopChild("stop:newer"), alice);
+      assert.equal(yield* guard.settleUnfinished(startedAt), 1);
+      assert.equal(yield* settledByOf("stop:held"), "startup");
+      assert.deepEqual(yield* failedOf, []);
+      assert.deepEqual(yield* clearedOf, [["stop:held", "newer_stop"]]);
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);
+
+const claimedInTheGap = (runLive: boolean) => {
+  const { upstream, onShell } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const guard = yield* SteeringStopHolds.SteeringStopHolds;
+    yield* seed;
+    yield* rpc.send(sendTo("command:queued"), alice);
+    const lost = yield* pauseAtShell(onShell);
+    const stopping = yield* Effect.forkChild(rpc.stop(stopChild("stop:held"), alice));
+    yield* Deferred.await(lost.reached);
+    yield* Fiber.interrupt(stopping);
+    if (runLive) yield* upstreamRunLive;
+    yield* TestClock.adjust("1 second");
+    const startedAt = yield* DateTime.now;
+    // The scan reads the Stop as left by the last process; a retry claims it before the
+    // Stop's own transaction, so the scan's read is stale by then.
+    const retryPause = yield* pauseAtShell(onShell);
+    const retry = yield* Effect.forkChild(rpc.stop(stopChild("stop:held"), alice));
+    const claimRetry = () => Deferred.await(retryPause.reached);
+    const settled = yield* guard
+      .settleUnfinished(startedAt)
+      .pipe(Effect.provideService(SteeringStopHolds.StartupSettleGap, claimRetry));
+    assert.equal(settled, 0);
+    assert.deepEqual(yield* stopTypes, []);
+    yield* Deferred.succeed(retryPause.release, undefined);
+    assert.equal((yield* Fiber.join(retry)).state, "delivered");
+    assert.deepEqual(yield* stopTypes, ["stop.delivered"]);
+    assert.equal(yield* settledByOf("stop:held"), "interrupt_requested");
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+};
+
+it.effect("startup leaves alone a Stop a retry claims after the scan read it, run live", () =>
+  claimedInTheGap(true),
+);
+
+it.effect("startup leaves alone a Stop a retry claims after the scan read it, run ended", () =>
+  claimedInTheGap(false),
+);
 
 it.effect("a second call for a Stop in progress shares its outcome, failed (Sol D2)", () => {
   const { upstream, onShell, onInterrupt, interrupted } = harness();

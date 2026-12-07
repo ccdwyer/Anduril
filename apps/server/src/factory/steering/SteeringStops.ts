@@ -19,7 +19,12 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { recordTransition } from "./SteeringAttribution.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
-import { heldByOf, makeDeliverStop, makeLiftStopHold } from "./SteeringStopHolds.ts";
+import {
+  closeIfSuperseded,
+  heldByOf,
+  makeDeliverStop,
+  makeLiftStopHold,
+} from "./SteeringStopHolds.ts";
 import * as SteeringTurnControl from "./SteeringTurnControl.ts";
 
 export class SteeringStopRefused extends Schema.TaggedError<SteeringStopRefused>()(
@@ -179,6 +184,29 @@ const make = Effect.gen(function* () {
               attemptId: step.currentAttemptId,
             },
           });
+          // Fable 04:19 UTC: a newer Stop on the step closes an earlier failed Stop's notice,
+          // older by the order `closeIfSuperseded` uses (Sol R2-1).
+          const superseded = yield* sql<{ readonly command_id: string }>`
+              UPDATE factory_steering_stops
+              SET failure_cleared_at = ${now}, failure_cleared_cause = 'newer_stop'
+              WHERE request_id = ${command.requestId}
+                AND json_extract(payload_json, '$.stepId') = ${command.stepId}
+                AND failed_at IS NOT NULL AND failure_cleared_at IS NULL
+                AND (received_at < ${now}
+                  OR (received_at = ${now} AND command_id < ${command.commandId}))
+              RETURNING command_id
+            `;
+          for (const row of superseded) {
+            yield* appendEvent({
+              ...event,
+              attemptId: step.currentAttemptId,
+              payload: {
+                type: "stop.failure_cleared",
+                commandId: CommandId.make(row.command_id),
+                cause: "newer_stop",
+              },
+            });
+          }
           return { attemptId: step.currentAttemptId, turnEpoch, delivered: false, attempt: 1 };
         }),
       )
@@ -220,7 +248,9 @@ const make = Effect.gen(function* () {
           const failed = yield* sql`
               UPDATE factory_steering_stops
               SET state = 'failed', finished_at = ${DateTime.formatIso(nowUtc)},
-                  settled_by = 'interrupt_requested'
+                  settled_by = 'interrupt_requested', failed_at = ${DateTime.formatIso(nowUtc)},
+                  failure_settled_by = 'interrupt_requested', failure_cleared_at = NULL,
+                  failure_cleared_cause = NULL
               WHERE command_id = ${command.commandId} AND state = 'received'
                 AND attempt = ${receipt.attempt}
               RETURNING state
@@ -244,6 +274,17 @@ const make = Effect.gen(function* () {
               settledBy: "interrupt_requested",
             },
           });
+          if (yield* closeIfSuperseded(sql, command.commandId, DateTime.formatIso(nowUtc))) {
+            yield* appendEvent({
+              ...event,
+              attemptId: receipt.attemptId,
+              payload: {
+                type: "stop.failure_cleared",
+                commandId: command.commandId,
+                cause: "newer_stop",
+              },
+            });
+          }
           return { state: "failed", duplicate: false } satisfies StopResult;
         }),
       )
