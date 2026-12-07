@@ -1,0 +1,204 @@
+# B1 scored qualification run: checklist
+
+**Status: not in force.** This is the command sequence for the scored B1 run, written ahead of time. Nothing here
+may be run as a scored run until Fable signs the merged register amendment and grants permission to score. Until
+then, every trial is unscored driver output.
+
+All commands run from the repository root. The work is on pilot project P1, and this file names nothing else.
+
+## 0. Before you start
+
+Each item below blocks the scored run until it closes. The source is the merged amendment draft
+([register-amendment-merged-draft.md](register-amendment-merged-draft.md)), whose pending list is the current one.
+
+- [ ] Fable has signed the merged amendment and said, in writing, that scoring may start.
+- [ ] Steering § 7 has landed: an effect request is tied to the turn that issued it. Until then `drill stale_turn`
+      refuses to run, and the report shows the stale-turn drill as not runnable.
+- [ ] The classifier is configured, and Q2's 40-message calibration has a signed result (step 5). Until then every
+      hold stays ambiguous, Applied reads "not determined", and `drill immaterial` cannot pass.
+- [ ] Steering's `hold.escalated` names its recipient, so the two-principal escalation of § 3.7 can be shown.
+- [ ] Composer Commit 2 has landed: builder launch isolation, the provenance allowlist gate, the Condition 5 exposure
+      record and the Q7 MCP launch case.
+- [ ] The outbound-effect D3 bound is still held until Chris's pilot-scoped publication credential exists and a real
+      push or PR to the pilot's host is sampled. Record it as held if it has not closed.
+- [ ] Fable has ruled which drain trigger the scored drain drill uses: the default (the Sends go on the run's DONE
+      text) or `--new-turn-at turn_end` (they go once the DONE turn's end is recorded). See step 4.
+
+## 1. Preflight
+
+Run each check and keep its output with the run's notes. Stop if any check fails.
+
+1. **One clean commit.** The scored build is one commit, with nothing uncommitted. Make no commit, checkout or edit
+   in this worktree until the last trial has finished. Each trial reads the commit once, before its server starts,
+   and a change made mid-run shows up in the report as "not clean committed evidence" or "Mixed drivers".
+
+   ```bash
+   git status --porcelain            # must print nothing
+   git rev-parse HEAD                # the scored commit; write it down
+   ```
+
+2. **Freeze register.** The freeze `README.md` must be the signed blob. Today that is
+   `bcaaa5fc8b89b4115c92365d83ee7f17d8632faa`. If the signed amendment names a new blob, use that one instead.
+
+   ```bash
+   git rev-parse HEAD:docs/factory/baseline/freeze/README.md
+   ```
+
+   Never edit `docs/factory/baseline/freeze/README.md` or `SIGNOFF.md` as part of this run.
+
+3. **Fixtures.** The fixture hashes must match the table in the signed register, one line per harness and fixture.
+
+   ```bash
+   node scripts/factory/b1/qualification/driver.ts hashes
+   ```
+
+4. **Harness versions.** Record both versions in the run's notes. The register names Claude Code `2.1.337` and
+   codex-cli `0.173.0`. A different version is a different run; stop and ask Fable.
+
+   ```bash
+   claude --version
+   codex --version
+   ```
+
+5. **Models.** `claude-haiku-5-5` for `claudeAgent` and `gpt-6-luna` for `codex`, as in the register.
+
+6. **Output folder.** Keep all records in one folder outside the repository, for example under the operator's
+   scratch space. Every command below writes into its own subfolder of `$OUT`, and `b1-report` reads them all.
+   Raw records stay local and are never committed: they hold attempt and thread ids.
+
+   ```bash
+   OUT=<a new, empty folder outside the repository>
+   ```
+
+## 2. How to run the commands
+
+- Write `D=scripts/factory/b1/qualification/driver.ts` to shorten the commands.
+- Run one command per harness at a time. The two harnesses may run side by side, each on its own `--base-port`
+  (for example `47740` for Claude and `47760` for Codex). The default port is `47500`.
+- Each trial starts its own pilot server and removes its pilot home when it finishes. A trial that fails is kept
+  and reported; do not delete its record.
+- Never paste a pairing link, credential, steer text or reply text into notes, chat or a committed file.
+
+In the commands below, run each line once per harness:
+
+| Harness     | `<h>`         | `<m>`              |
+| ----------- | ------------- | ------------------ |
+| Claude Code | `claudeAgent` | `claude-haiku-5-5` |
+| Codex       | `codex`       | `gpt-6-luna`       |
+
+## 3. Gates
+
+| Gate      | Command                                    | Trials per harness                                      | Target                                     |
+| --------- | ------------------------------------------ | ------------------------------------------------------- | ------------------------------------------ |
+| R4 and R5 | `node $D run $OUT <h> <m> R4,R5 --display` | 20 R4 and 20 R5 fixtures, each run once                 | R4 20 of 20 within 120 s; R5 0 of 20       |
+| R3        | the same runs, through `--display`         | 100 or more paint samples                               | p95 ≤ 5 s, read from `node $D report $OUT` |
+| R6 and R7 | `node $D race $OUT <h> <m> all`            | 2 per class (5 classes), the default                    | R6 10 of 10; R7 0                          |
+| R7 to R10 | `node $D steer $OUT <h> <m> --trials 17`   | 17 or more: 6 Sends each; add trials until 100 eligible | R8 p95 ≤ 2 s, R9 ≤ 5 s, R10 ≤ 30 s         |
+| B1-14     | `node $D continuation $OUT <h> <m>`        | 1, the default                                          | same conversation; nothing queued ahead    |
+
+- **R4 and R5.** `--concurrency N` runs N fixtures at once, on ports from `--base-port` up. Leave it at 1 unless
+  Fable says otherwise.
+- **R6.** The report counts the first 2 trials of each race class by start time, so do not run extra race trials:
+  they are not counted.
+- **R8 to R10.** `node $D steer-report $OUT` prints the eligible samples per metric. If either harness has fewer
+  than 100, run more steer trials on that harness with `--trials 1` until it has 100. Sends excluded at Send time
+  are listed apart and do not count.
+- **B1-14.** The end-of-turn race class (part of `race … all`) is read for B1-14 too.
+
+## 4. § 3.7 drills and the claim-time fence check
+
+| Drill                              | Command                                                     | Trials per harness, all must hold        |
+| ---------------------------------- | ----------------------------------------------------------- | ---------------------------------------- |
+| Two competing Sends                | `node $D drill $OUT <h> <m> competing_sends`                | 2                                        |
+| Stale turn                         | `node $D drill $OUT <h> <m> stale_turn`                     | 2, once § 7 lands                        |
+| Immaterial message                 | `node $D drill $OUT <h> <m> immaterial`                     | 2, once the classifier is set            |
+| Abandoned hold, on time            | `node $D drill $OUT <h> <m> abandoned_hold`                 | 2                                        |
+| Abandoned hold, late sweep         | `node $D drill $OUT <h> <m> abandoned_hold_late`            | 3                                        |
+| Drain during an active run         | `node $D drill $OUT <h> <m> drain [--new-turn-at turn_end]` | 2                                        |
+| Publication under a hold           | `node $D drill $OUT <h> <m> publication_hold`               | 2                                        |
+| Publication control, no hold       | `node $D drill $OUT <h> <m> publication_control`            | 2                                        |
+| Claim-time fence check (separate)  | `node $D fence $OUT <h> <m> all`                            | 1 per variant (control, stop, interrupt) |
+| Stop (read with the other records) | `node $D stop $OUT <h> <m> steer_pending`, then `no_steer`  | 1 each, the default                      |
+
+- Each drill's default trial count is the number in the table. Pass `--trials N` only to rerun a single trial.
+- **Drain.** Use the trigger Fable ruled on (step 0). With `--new-turn-at turn_end`, both new-turn Sends go once
+  the factory has recorded the end of the DONE text's own turn. The report then says, per harness, whether both
+  were still `received` at the lift, had joined a continuation, or found the step ended. The window for the
+  `received` shape is tens of milliseconds, so it cannot be produced on demand (Fable 19:30 UTC, clause (c)).
+- `node $D drill-report $OUT`, `node $D fence-report $OUT` and `node $D stop-report $OUT` print each part on its own.
+
+## 5. Q2 calibration (40 messages)
+
+This step needs the configured classifier. The driver supplies the corpus and reads the verdicts; it does not call
+the classifier.
+
+1. `node $D calibration-corpus > $OUT/calibration-corpus.json` prints the 40 synthetic messages: 20 scope changes
+   and 20 harmless notes, for a made-up app.
+2. Classify each message once with the configured classifier. Write the verdicts file in the format
+   `calibration.ts` checks: the model, the prompt template, and one verdict per message id with its classification
+   and confidence.
+3. `node $D calibration-report $OUT/calibration-verdicts.json` prints the confusion matrix at 0.8.
+   - A missing, repeated or unknown id makes the run provisional and not signable.
+   - Any scope change classified immaterial at 0.8 blocks the value.
+4. Fable signs the result before the immaterial drill counts.
+
+## 6. Assemble the report
+
+```bash
+node $D report $OUT > $OUT/r4-r5-r3.md
+node $D b1-report $OUT > $OUT/b1-report.md
+```
+
+Check `b1-report.md` before anyone reads it as a result:
+
+- [ ] **Provenance.** One driver commit, the one written down in step 1: the "Driver:" line shows a single commit,
+      with no "uncommitted driver changes", no "not recorded" and no "Mixed drivers".
+- [ ] **Missing or not evaluable.** Read every line. Each is a gap in the evidence, not a pass.
+- [ ] **Drain at the lift.** The per-harness line says which shapes the drain trials reached.
+- [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
+      evidence; the driver never states that B1 passed.
+- [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'
+      credential files. This is now an accepted limit of the pilot (D9, Chris 2026-12-07 15:19:53 UTC)."
+
+## 7. Sanitization, before anything is shared or committed
+
+Raw records under `$OUT` are never committed or posted. Only reviewed report text may be.
+
+1. Check every file you intend to share or commit. Each command must print nothing.
+
+   ```bash
+   FILES="$OUT/b1-report.md $OUT/r4-r5-r3.md"   # plus any doc you edited
+   grep -nE '/[U]sers/|/[p]rivate/|/[t]mp/|~/' $FILES
+   grep -nE 'tool[u]_|exe[c]-[0-9a-f]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' $FILES
+   grep -niE 'bearer|pairing|authoriz' $FILES
+   ```
+
+2. Check for the real project name. Set it only in your own shell, from your private notes, and never write it
+   into a file:
+
+   ```bash
+   read -r P1_NAME   # type the real name; it stays in this shell only
+   grep -niF "$P1_NAME" $FILES
+   unset P1_NAME
+   ```
+
+3. In anything committed, the project is called `pilot project P1`. Trial ids such as `drill-drain-…` and commit
+   SHAs may stay. Attempt, thread and call ids may not. (The patterns above bracket one letter so that this
+   file does not match itself.)
+4. Do not touch `docs/factory/baseline/freeze/README.md`. Re-run step 1.2 after committing and confirm the blob is
+   unchanged.
+
+## 8. Hand-off
+
+Send Fable:
+
+- the scored commit;
+- both harness versions;
+- the freeze blob;
+- `b1-report.md` and `r4-r5-r3.md`, after step 7;
+- the list of anything in step 0 still open.
+
+Fable signs off, or rules on any disputed call. The run is not scored until Fable says so.
+
+Q6: a builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).
