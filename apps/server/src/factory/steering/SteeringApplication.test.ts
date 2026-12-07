@@ -311,15 +311,134 @@ it.effect("ignores an action that began before the correction reached the agent"
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("reports a material correction ignored when the window ends before its revision", () =>
+it.effect(
+  "closes a material correction whose revision never reached the agent, never ignored",
+  () =>
+    Effect.gen(function* () {
+      const application = yield* SteeringApplication.SteeringApplication;
+      yield* delivered();
+      yield* material(1);
+      assert.strictEqual(
+        yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED }),
+        1,
+      );
+      const event = (yield* steerEvents).at(-1);
+      // Fable 05:14 UTC: not Applied, with a cause saying the revision did not reach the agent.
+      assert.strictEqual(
+        event?.type === "steer.not_applied" && event.cause,
+        "revision_not_delivered",
+      );
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("reads a revision that arrived only after the window closed as never delivered", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered();
+    yield* material(1);
+    yield* TestClock.adjust(CLOSED + 1);
+    yield* application.recordRevisionDelivered({
+      commandId,
+      intentRevision: FactoryIntentRevision.make(1),
+    });
+    yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED });
+    const event = (yield* steerEvents).at(-1);
+    assert.strictEqual(
+      event?.type === "steer.not_applied" && event.cause,
+      "revision_not_delivered",
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a blind period leaves an undelivered revision for its close to name (Sol K3)", () =>
   Effect.gen(function* () {
     const application = yield* SteeringApplication.SteeringApplication;
     yield* delivered();
     yield* material(1);
     assert.strictEqual(
-      yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED }),
+      yield* application.markUndetermined({ requestId: null, throughMs: CLOSED, source: "prune" }),
+      0,
+    );
+    yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED });
+    const event = (yield* steerEvents).at(-1);
+    assert.strictEqual(
+      event?.type === "steer.not_applied" && event.cause,
+      "revision_not_delivered",
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "a blind period while classification is pending leaves the close to decide (Sol K3)",
+  () =>
+    Effect.gen(function* () {
+      const application = yield* SteeringApplication.SteeringApplication;
+      yield* delivered();
+      assert.strictEqual(
+        yield* application.markUndetermined({
+          requestId: null,
+          throughMs: CLOSED,
+          source: "prune",
+        }),
+        0,
+      );
+      // Classified material before the turn closed; its revision never reached the agent.
+      yield* material(1);
+      yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED });
+      const event = (yield* steerEvents).at(-1);
+      assert.strictEqual(
+        event?.type === "steer.not_applied" && event.cause,
+        "revision_not_delivered",
+      );
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a blind period that ended before the revision arrived decides nothing (Sol K3)", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered();
+    yield* material(1);
+    yield* TestClock.adjust(2_000);
+    yield* application.recordRevisionDelivered({
+      commandId,
+      intentRevision: FactoryIntentRevision.make(1),
+    });
+    // Every action that could decide it began after the revision, past the blind period.
+    assert.strictEqual(
+      yield* application.markUndetermined({ requestId: null, throughMs: 1_000, source: "prune" }),
+      0,
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a blind period after the revision arrived is not determined (Sol K3)", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered();
+    yield* material(1);
+    yield* TestClock.adjust(1_000);
+    yield* application.recordRevisionDelivered({
+      commandId,
+      intentRevision: FactoryIntentRevision.make(1),
+    });
+    assert.strictEqual(
+      yield* application.markUndetermined({ requestId: null, throughMs: CLOSED, source: "prune" }),
       1,
     );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("closes a material correction ignored once its revision reached the agent", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    yield* delivered();
+    yield* material(1);
+    yield* TestClock.adjust(1_000);
+    yield* application.recordRevisionDelivered({
+      commandId,
+      intentRevision: FactoryIntentRevision.make(1),
+    });
+    yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED });
     const event = (yield* steerEvents).at(-1);
     assert.strictEqual(event?.type === "steer.not_applied" && event.cause, "ignored");
   }).pipe(Effect.provide(testLayer)),

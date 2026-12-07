@@ -69,6 +69,8 @@ const notAppliedLabel = (
       return "Correction not followed: the agent's action broke one of its rules";
     case "not_determined":
       return undeterminedLabel(source);
+    case "revision_not_delivered":
+      return "Correction not applied: the changed plan did not reach the agent";
   }
 };
 

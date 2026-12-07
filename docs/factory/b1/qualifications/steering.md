@@ -115,7 +115,7 @@ that is not read-only decides. The outcomes are:
 - **The "mid-step corrections, 10 of 10" row is not scored from Applied alone.** Each scored correction needs an
   outcome the trial driver can verify in the fabricated workload; a trial counts only when Applied and that check
   both hold.
-- **A bound revision reaches the agent by one follow-up** (slice 4b, not built). When a delivered command is
+- **A bound revision reaches the agent by one follow-up** (slice 4b, built). When a delivered command is
   classified material, steering sends into the same attempt the header and a fixed line binding it to the
   revision, which also tells the agent how to cite it. Ties are per delivery: the original and at most one
   follow-up, each by its whole text. An immaterial result sends nothing; an ambiguous one nothing until resolved.
@@ -688,6 +688,29 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - `SteeringConstraintChecker.layerUncheckable` answers `uncheckable` for every constraint.
   - Touched paths (`file_change.fileName`) go to the checker only; the scan never stores them.
 
+- Q4 wiring, slice 4b (Fable, 20:45 UTC and 05:14 UTC):
+  - A steer delivered with its revision in the header (`[Factory correction <id> · intent revision <n>]`) delivers
+    that revision with it: the hand-off's header revision is recorded by hand-off id, and its receipt records the
+    revision as reached at the receipt's time.
+  - A delivered steer classified material since, whose header did not carry that revision, gets one follow-up
+    into the turn it reached (`SteeringRouting.followUpRevisions`, swept about once a second): the header naming
+    the revision, "The correction above is now bound to intent revision <n>.", and the citation line. Its hand-off
+    id is `<commandId>#r<n>`, so the Codex receipt and the Claude observer's tie (by the follow-up's whole text)
+    map back to it. Its receipt records the revision as reached. At most one per command
+    (`factory_steering_revision_followups`); the steer's own hand-off is untouched. It ignores drain and freeze,
+    as a steer into an open turn does, and goes out whatever verdict the steer already has (Sol K2).
+  - The Claude observer ties a block that delivers a revision only under the header the server wrote for that
+    hand-off, so a block naming another revision, or none, ties nothing (Sol K1).
+  - A follow-up that cannot be sent (the turn ended, the adapter refused or failed, or the Claude observer saw it
+    only after its turn), or still has no receipt when its turn ends (`unanswered`, Sol K4), is recorded `failed`
+    with that reason, and nothing retries it.
+  - When the turn closes, a material steer whose bound revision did not reach the agent by then is not Applied
+    with cause `revision_not_delivered` ("Correction not applied: the changed plan did not reach the agent"),
+    never Ignored (Fable, 05:14 UTC). Ignored needs a bound revision that reached the agent and no action naming
+    it. A blind period gives "not determined" only to a steer bound by its end, and for a material one only when
+    the revision had reached the agent by then; otherwise no action in it could decide the steer, and the close
+    names the cause (Sol K3). A steer still unbound at the close is `unclassified`, as before.
+
   The read-only list (condition 2) is closed, in `readOnlyActions.ts`:
 
   | Harness                | Read-only actions                                               |
@@ -739,10 +762,7 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q3 condition 4: the coordinator adapter must take deadlines from the activity projection, so that D5
   adjustments carry over. The adapter is not yet wired.
 - Q3 condition 5: the pilot's distribution of steer waits by class is B1-20 reporting.
-- Q4 wiring (slice 4a built: feed, close, checker; see Q4 wiring below). Still to do:
-  - slice 4b: the revision follow-up and `recordRevisionDelivered`. Until then a material command's actions stay
-    Speculative, and its window ends Ignored. That is a known defect and a scoring prerequisite: a revision that
-    never reached the agent must close not Applied, with a cause saying so, never Ignored (Fable, 05:14 UTC);
+- Q4 wiring (slices 4a and 4b built; see Q4 wiring below). Still to do:
   - the composer and report wording of what Applied proves (Composer);
   - the trial driver's work-product check for the "10 of 10" row (the qualification driver);
   - an attempt that ends with no turn open closes no window. Routing delivers only into an open turn or a

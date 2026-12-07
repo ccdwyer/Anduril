@@ -13,7 +13,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import { deliveredSteerOf, providerSteerText } from "./SteeringDeliveredText.ts";
+import {
+  deliveredSteerOf,
+  providerSteerText,
+  revisionFollowUpBody,
+  steerHeader,
+} from "./SteeringDeliveredText.ts";
 import type { SteeringLateReason } from "./SteeringRouting.ts";
 import { makeObserve, layerReceipts, type SteerObservation } from "./SteeringSignals.ts";
 
@@ -168,9 +173,12 @@ export const makeObserver = Effect.gen(function* () {
       readonly delivery_id: string;
       readonly provider_turn_id: string;
       readonly payload_json: string;
+      readonly header_revision: number | null;
     }>`
-        SELECT c.delivery_id, t.native_turn_ref AS provider_turn_id, c.payload_json
+        SELECT c.delivery_id, t.native_turn_ref AS provider_turn_id, c.payload_json,
+               d.intent_revision AS header_revision
         FROM factory_steering_commands c
+        LEFT JOIN factory_steering_delivery_revisions d ON d.delivery_id = c.delivery_id
         JOIN factory_attempts a ON a.attempt_id = c.target_attempt_id
         JOIN factory_turns t
           ON t.attempt_id = c.target_attempt_id AND t.turn_epoch = c.delivery_turn_epoch
@@ -182,12 +190,44 @@ export const makeObserver = Effect.gen(function* () {
             WHERE k.command_id = c.command_id AND k.delivery_id = c.delivery_id
           )
       `;
-    if (row === undefined) return null;
+    // Q4 4b (Sol K1): a header that delivers a revision must be the one the server wrote.
+    const materialHeader = (revision: number) =>
+      steerHeader(commandId, { kind: "material", revision });
+    if (row !== undefined) {
+      return {
+        commandId,
+        delivery_id: row.delivery_id,
+        provider_turn_id: row.provider_turn_id,
+        content: Option.getOrNull(
+          Option.map(decodeSendContent(row.payload_json), (s) => s.content),
+        ),
+        header: row.header_revision === null ? null : materialHeader(row.header_revision),
+      };
+    }
+    // Q4 4b: the command's revision follow-up, sent into the turn its hand-off reached.
+    const [followUp] = yield* sql<{
+      readonly delivery_id: string;
+      readonly provider_turn_id: string;
+      readonly intent_revision: number;
+    }>`
+        SELECT f.delivery_id, t.native_turn_ref AS provider_turn_id, f.intent_revision
+        FROM factory_steering_revision_followups f
+        JOIN factory_attempts a ON a.attempt_id = f.attempt_id
+        JOIN factory_turns t ON t.attempt_id = f.attempt_id AND t.turn_epoch = f.turn_epoch
+        WHERE f.command_id = ${commandId} AND f.state = 'sent'
+          AND a.step_id = ${`step:${threadId}`}
+          AND NOT EXISTS (
+            SELECT 1 FROM factory_steering_claude_ties k
+            WHERE k.command_id = f.command_id AND k.delivery_id = f.delivery_id
+          )
+      `;
+    if (followUp === undefined) return null;
     return {
       commandId,
-      delivery_id: row.delivery_id,
-      provider_turn_id: row.provider_turn_id,
-      content: Option.getOrNull(Option.map(decodeSendContent(row.payload_json), (s) => s.content)),
+      delivery_id: followUp.delivery_id,
+      provider_turn_id: followUp.provider_turn_id,
+      content: revisionFollowUpBody(followUp.intent_revision),
+      header: materialHeader(followUp.intent_revision),
     };
   });
 
@@ -266,11 +306,18 @@ export const makeObserver = Effect.gen(function* () {
         INSERT INTO factory_steering_claude_ties (
           prompt_uuid, thread_id, command_id, delivery_id, provider_turn_id, state, tied_at
         )
-        SELECT ${uuid}, ${threadId}, c.command_id, c.delivery_id, ${handOff.provider_turn_id},
+        SELECT ${uuid}, ${threadId}, h.command_id, h.delivery_id, ${handOff.provider_turn_id},
           'offered', ${now}
-        FROM factory_steering_commands c
-        WHERE c.command_id = ${handOff.commandId} AND c.delivery_id = ${handOff.delivery_id}
-          AND c.delivered_at IS NULL AND c.delivery_state IN ('routed', 'waiting_on_tool')
+        FROM (
+          SELECT c.command_id, c.delivery_id FROM factory_steering_commands c
+          WHERE c.command_id = ${handOff.commandId} AND c.delivery_id = ${handOff.delivery_id}
+            AND c.delivered_at IS NULL AND c.delivery_state IN ('routed', 'waiting_on_tool')
+          UNION ALL
+          SELECT f.command_id, f.delivery_id FROM factory_steering_revision_followups f
+          WHERE f.command_id = ${handOff.commandId} AND f.delivery_id = ${handOff.delivery_id}
+            AND f.state = 'sent'
+        ) h
+        WHERE true
         ON CONFLICT DO NOTHING
         RETURNING prompt_uuid
       `.pipe(Effect.orElseSucceed(() => []));
@@ -305,6 +352,7 @@ export const makeObserver = Effect.gen(function* () {
         uuid === undefined ||
         handOff === null ||
         handOff.content === null ||
+        (handOff.header !== null && steer.header !== handOff.header) ||
         steer.text !== providerSteerText(steer.header, handOff.content) ||
         refused.has(handOff.delivery_id)
       ) {
