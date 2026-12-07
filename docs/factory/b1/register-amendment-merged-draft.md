@@ -226,7 +226,7 @@ Each closes by Fable's ruling. None is decided here.
 - [PENDING: Fable's acceptance of § 3.7 escalation to two distinct principals (Fable, 2026-12-07 19:53 UTC): "the
   recipient is the principal the escalation was addressed to when it fired, written with the event. It must not be
   looked up afterwards." Steering's `recipient` (`f300341d3d`) and Composer's receipt display (`0552bf955d`) are
-  merged at `2e21103ae0`. Live Progress's two-principal test (`62d48ceb8c`, `5a790bb71c`) shows it through the real steering
+  merged at `2e21103ae0`. Live Progress's two-principal test (`62d48ceb8c`..`2931838d01`, Sol approved) shows it through the real steering
   handlers, with the explicit-null rule (settled item 14):
   [live-progress.md](qualifications/live-progress.md#abandoned-hold-to-two-distinct-principals-test-2026-12-07).]
 - [PENDING: Steering's one-shot classifier runner (settled item 18) merged, with a passing canary check (A and B),
@@ -245,7 +245,7 @@ score.
 | § 3.7 part                            | State                                                         |
 | ------------------------------------- | ------------------------------------------------------------- |
 | No work or publication under a hold   | Evaluable (settled item 3)                                    |
-| Escalation to two distinct principals | Shown by test (`5a790bb71c`); awaiting Fable                  |
+| Escalation to two distinct principals | Shown by test (`2931838d01`); awaiting Fable                  |
 | Stale turn                            | Evaluable on both harnesses, six conditions (settled item 17) |
 
 ## Driver provenance

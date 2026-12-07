@@ -1439,7 +1439,7 @@ pilot (D9, Chris 2026-12-07 15:19:53 UTC).
 **What is shown.** Fable 03:16 and 19:53 UTC ask that an abandoned hold escalate to the author and then to a
 different principal, the project owner, each written with the event when it fired. Fable 19:59 UTC adds the
 explicit-null rule. Steering's `recipient` (`f300341d3d`) and Composer's receipt display (`0552bf955d`) are merged
-at `2e21103ae0`. `62d48ceb8c` and `5a790bb71c` add three tests to `SteeringTwoPrincipals.test.ts`. It is a
+at `2e21103ae0`. `62d48ceb8c`, `5a790bb71c` and `2931838d01` add three tests to `SteeringTwoPrincipals.test.ts`. It is a
 test-only change, with no Steering production code changed.
 
 **How.** Each test runs through:
@@ -1485,6 +1485,14 @@ The steer itself reaches the agent with its revision pending; the hold is on the
 stream, as the server wrote it.
 It counts two named recipients with no anomaly. With no owner, it counts one named recipient and one anomaly,
 listed with its trial, level and `no_project_owner`. With the unreadable author it gives `none` with `no_author`.
+
+**Review.** Sol (`gpt-6.2-sol`, medium) approved in round 3. Its findings were all fixed:
+
+- read each escalation as it fires;
+- change the owner after the last sweep before its deadline;
+- answer the owner for this request only;
+- match both events to the hold and the command;
+- give the reader the whole stream.
 
 **What this does not show.** It runs the sweep directly under a test clock, not the 5-second worker or a live
 agent. It uses the default deadlines, not the drill's shortened ones.

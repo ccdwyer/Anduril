@@ -23,7 +23,7 @@ Each item below blocks the scored run until it closes. The source is the merged 
       inconclusive canary is a failure, and the run does not start.
 - [ ] Fable has accepted the two-principal escalation of § 3.7. Steering's `recipient` (`f300341d3d`) and
       Composer's receipt display (`0552bf955d`) are merged at `2e21103ae0`, and Live Progress's test
-      (`62d48ceb8c`, `5a790bb71c`) shows each escalation addressed, when it fired, to the author and then to a different
+      (`62d48ceb8c`..`2931838d01`) shows each escalation addressed, when it fired, to the author and then to a different
       principal, the project owner (Fable 19:53 UTC). With no one to receive it, `recipient` is an explicit null
       with a reason such as `no_project_owner`, and the hold stays held (Fable 19:59 UTC).
 - [ ] Fable has signed Q6 part one and Condition 5 against the doc blob that records them (Q7 is closed, Fable 20:41
