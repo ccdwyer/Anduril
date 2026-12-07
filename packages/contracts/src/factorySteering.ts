@@ -120,6 +120,17 @@ export const SteeringStopSettledBy = Schema.Literals([
 ]);
 export type SteeringStopSettledBy = typeof SteeringStopSettledBy.Type;
 
+/**
+ * Why a failed Stop's notice closed (Fable 04:19 UTC): a newer Stop was received on its step, or
+ * no run is live on the step any more.
+ */
+export const SteeringStopFailureClearCause = Schema.Literals(["newer_stop", "no_run_live"]);
+export type SteeringStopFailureClearCause = typeof SteeringStopFailureClearCause.Type;
+
+/** Why a scheduled task's message into a factory thread was refused (Fable 04:21 UTC). */
+export const SteeringScheduleRefusal = Schema.Literals(["step_stopped", "request_running"]);
+export type SteeringScheduleRefusal = typeof SteeringScheduleRefusal.Type;
+
 export const SteeringStopReleaseOutcome = Schema.Literals([
   // It named the Stop holding the step: the hold is lifted.
   "released",
@@ -133,6 +144,8 @@ export const SteeringStopReleaseOutcome = Schema.Literals([
   "not_a_stop",
   // The command id was already received: nothing changed.
   "duplicate",
+  // Its author may not lift a Stop: only the request's PM or project owner may (Fable 04:21 UTC).
+  "not_permitted",
 ]);
 export type SteeringStopReleaseOutcome = typeof SteeringStopReleaseOutcome.Type;
 
@@ -577,6 +590,23 @@ export const SteeringEventPayload = Schema.Union([
     type: Schema.Literal("stop.not_holding"),
     commandId: CommandId,
     attemptId: FactoryAttemptId,
+  }),
+  /**
+   * A scheduled task's message into this step was refused, so its firing is not lost silently
+   * (Fable 04:21 UTC). It never counts as a person's action and never lifts a hold.
+   */
+  Schema.Struct({
+    type: Schema.Literal("schedule.refused"),
+    commandId: CommandId,
+    scheduledTaskId: TrimmedNonEmptyString,
+    threadId: ThreadId,
+    reason: SteeringScheduleRefusal,
+  }),
+  /** A failed Stop's notice closed, at most once per failure (Fable 04:19 UTC). */
+  Schema.Struct({
+    type: Schema.Literal("stop.failure_cleared"),
+    commandId: CommandId,
+    cause: SteeringStopFailureClearCause,
   }),
   /**
    * The hold ended: a Send naming this Stop, or a newer Stop on the step (`byCommandId`), or a

@@ -41,7 +41,8 @@ type Refusal =
   | "not_descendant"
   | "not_author"
   | "forged_header"
-  | "step_stopped";
+  | "step_stopped"
+  | "schedule_running";
 
 const REFUSALS: Record<Refusal | "unrecorded", string> = {
   frozen:
@@ -55,6 +56,8 @@ const REFUSALS: Record<Refusal | "unrecorded", string> = {
   forged_header: HEADER_REFUSED,
   step_stopped:
     "A person stopped this step. Only a person can let it run again, from the factory composer.",
+  schedule_running:
+    "This thread belongs to a running factory request, so a scheduled task cannot send to it.",
   unrecorded: "The send could not be recorded, so it was not sent. Try again.",
 };
 
@@ -318,9 +321,54 @@ export const layer = Layer.effect(
       return request !== null;
     });
 
+    /**
+     * Sol S2 (Fable 04:21 UTC): a schedule's prompt, sent with no session, may not reach a held step
+     * or a running request; a replay of an accepted command passes. The refusal is recorded by
+     * thread, for the sweep to show on its step once it has one (Sol H3). Run in one transaction (H2).
+     */
+    const scheduleRefusal = Effect.fn("FactoryAgentSendGate.scheduleRefusal")(function* (
+      command: DispatchedCommand,
+      scheduledTaskId: string,
+    ) {
+      const target = field(command, "threadId");
+      if (target === null) return null;
+      const replay = yield* sql`
+        SELECT 1 FROM orchestration_v2_command_receipts WHERE command_id = ${command.commandId}
+      `;
+      if (replay.length > 0) return null;
+      const reason =
+        (yield* heldThreadOf(target)) !== null
+          ? ("step_stopped" as const)
+          : (yield* requestOf(target))?.running === true
+            ? ("request_running" as const)
+            : null;
+      if (reason === null) return null;
+      const refusedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO factory_steering_schedule_refusals (
+          command_id, scheduled_task_id, thread_id, reason, refused_at
+        ) VALUES (${command.commandId}, ${scheduledTaskId}, ${target}, ${reason}, ${refusedAt})
+        ON CONFLICT (command_id) DO NOTHING
+      `;
+      return reason === "step_stopped" ? ("step_stopped" as const) : ("schedule_running" as const);
+    });
+
     const guard: FactoryAgentSendGate["Service"]["guard"] = (command) => (dispatch) =>
       Effect.gen(function* () {
         if (!enabled) return yield* dispatch;
+        const scheduledTaskId =
+          command.type === "message.dispatch" ? field(command, "scheduledTaskId") : null;
+        if (scheduledTaskId !== null) {
+          const refusal = yield* sql
+            .withTransaction(scheduleRefusal(command, scheduledTaskId))
+            .pipe(Effect.catchTags({ SqlError: () => Effect.succeed("unrecorded" as const) }));
+          if (refusal === null) return yield* dispatch;
+          return yield* new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: REFUSALS[refusal],
+          });
+        }
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
         if (Option.isNone(scope)) return yield* dispatch;
         // A message a person or the server wrote, or a schedule's prompt, is not an agent's send.

@@ -29,6 +29,7 @@ import {
   type SteeringSendRequest,
   type SteeringStopInput,
   type SteeringDetectionGap,
+  type SteeringFailedStopView,
   type SteeringStopHoldView,
   SteeringStopSettledBy,
   type SteeringUnheldMessage,
@@ -61,7 +62,7 @@ import * as SteeringResolution from "./SteeringResolution.ts";
 import * as SteeringRouting from "./SteeringRouting.ts";
 import * as SteeringStops from "./SteeringStops.ts";
 import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
-import { ACTIVE_RUN_STATES } from "./requestMembership.ts";
+import { stepRunLive } from "./SteeringStopHolds.ts";
 
 export type SteeringRpcSession = Pick<AuthenticatedSession, "scopes" | "subject">;
 
@@ -443,7 +444,7 @@ const make = Effect.gen(function* () {
       readonly escalated_by: string | null;
       readonly escalation_recipient: string | null;
       readonly escalated_at: string | null;
-      readonly run_live: number;
+      readonly request_id: string;
     }>`
         SELECT h.command_id, h.step_id, h.stopped_at, h.state, h.inferred_attempt_id,
                h.inferred_at, h.reapplied_attempt_id, h.reapplied_at, h.not_holding_at,
@@ -455,16 +456,7 @@ const make = Effect.gen(function* () {
                (SELECT t.label FROM factory_threads t
                 WHERE t.request_id = h.request_id AND t.step_id = h.step_id
                 ORDER BY t.thread_id LIMIT 1) AS label,
-               (EXISTS (
-                 SELECT 1 FROM factory_threads t
-                 JOIN orchestration_v2_projection_runs r ON r.thread_id = t.thread_id
-                 WHERE t.request_id = h.request_id AND t.step_id = h.step_id
-                   AND r.status IN ${sql.in(ACTIVE_RUN_STATES)}
-               ) OR EXISTS (
-                 SELECT 1 FROM factory_attempts a
-                 WHERE a.request_id = h.request_id AND a.step_id = h.step_id
-                   AND a.active = 1 AND a.turn_open = 1
-               )) AS run_live
+               h.request_id
         FROM factory_steering_stop_holds h
         WHERE h.request_id = ${requestId}
           -- A Stop a newer Stop replaced is not listed; one a person lifted is.
@@ -477,7 +469,11 @@ const make = Effect.gen(function* () {
           )
         ORDER BY h.stopped_at, h.command_id
       `;
-    const stopHolds = holdRows.map((row): SteeringStopHoldView => {
+    // The same rule closes a failed Stop's notice (Fable 04:19 UTC).
+    const runLive = yield* Effect.forEach(holdRows, (row) =>
+      stepRunLive(sql, row.request_id, row.step_id),
+    );
+    const stopHolds = holdRows.map((row, index): SteeringStopHoldView => {
       const factoryStop = (
         attemptId: string | null,
         at: string | null,
@@ -505,7 +501,7 @@ const make = Effect.gen(function* () {
           ...factoryStop(row.reapplied_attempt_id, row.reapplied_at, false),
         ],
         notHoldingAtMs: row.not_holding_at === null ? null : epochMillis(row.not_holding_at),
-        runLive: row.run_live === 1,
+        runLive: runLive[index] === true,
         released:
           row.released_by_actor === null || row.released_at === null
             ? null
@@ -527,6 +523,35 @@ const make = Effect.gen(function* () {
               },
       };
     });
+    // Fable 04:19 UTC: a failed Stop shows until a newer Stop or no live run closes it.
+    const failedRows = yield* sql<{
+      readonly command_id: string;
+      readonly step_id: string;
+      readonly label: string | null;
+      readonly failed_at: string;
+      readonly failure_settled_by: string;
+    }>`
+        SELECT s.command_id, json_extract(s.payload_json, '$.stepId') AS step_id, s.failed_at,
+               s.failure_settled_by,
+               (SELECT t.label FROM factory_threads t
+                WHERE t.request_id = s.request_id
+                  AND t.step_id = json_extract(s.payload_json, '$.stepId')
+                ORDER BY t.thread_id LIMIT 1) AS label
+        FROM factory_steering_stops s
+        WHERE s.request_id = ${requestId}
+          AND s.failed_at IS NOT NULL AND s.failure_cleared_at IS NULL
+        ORDER BY s.failed_at, s.command_id
+      `;
+    const failedStops = failedRows.map((row): SteeringFailedStopView => {
+      const label = row.label?.trim() ?? "";
+      return {
+        commandId: CommandId.make(row.command_id),
+        stepId: FactoryStepId.make(row.step_id),
+        label: TrimmedNonEmptyString.make(label === "" ? row.step_id : label),
+        failedAtMs: epochMillis(row.failed_at),
+        settledBy: decodeSettledBy(row.failure_settled_by),
+      };
+    });
     return {
       // With the factory off its composer never shows: nobody could act in it.
       active: enabled && activeRow?.active === 1,
@@ -539,6 +564,7 @@ const make = Effect.gen(function* () {
       unrecordedAgentMessages,
       detectionGaps,
       stopHolds,
+      failedStops,
     } satisfies SteeringComposerState;
   });
 

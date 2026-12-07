@@ -28,7 +28,7 @@ import {
   stopOutcome,
 } from "./steeringConnection";
 import { resendUnsentSteering } from "./steeringDispatch";
-import { enqueueSteeringSend } from "./steeringOutbox";
+import { claimSteeringResend, enqueueSteeringSend, settleSteeringSend } from "./steeringOutbox";
 import { steeringOutboxKey, useSteeringOutboxStore } from "./steeringOutboxStore";
 import { loadPendingSends, syncPendingSends } from "./steeringSendStorage";
 
@@ -129,6 +129,7 @@ describe("composer state from the server", () => {
       unrecordedAgentMessages: [],
       detectionGaps: [gap],
       stopHolds: [],
+      failedStops: [],
     };
     const snapshot = composerSnapshot(state);
     expect(snapshot.rootNotRunning).toBe(true);
@@ -262,13 +263,47 @@ describe("Sends with no receipt (S4)", () => {
       attempt: 2,
     }));
     syncPendingSends(storage, {}, { [key]: inFlight });
+    // It went out, so after a reload it still counts as sent (F3/F4).
     expect(loadPendingSends(storage)).toEqual({
-      [key]: [{ ...inFlight[0], transport: "unsent", attempt: 0 }],
+      [key]: [{ ...inFlight[0], transport: "unsent", attempt: 1 }],
     });
     // Its receipt arrives: nothing is left to send after a reload.
     const received = inFlight.map((entry) => ({ ...entry, transport: "received" as const }));
     syncPendingSends(storage, { [key]: inFlight }, { [key]: received });
     expect(loadPendingSends(storage)).toEqual({});
+  });
+
+  // F3/F4 (Fable 05:00 UTC): only a Send that never went out is dropped by Withdraw it alone, so
+  // its first attempt is stored; a copy stored before this was kept counts as sent.
+  it("keeps whether a Send went out across a reload", () => {
+    const storage = memoryStorage();
+    const waiting = pending(commandId);
+    syncPendingSends(storage, {}, { [key]: waiting });
+    expect(loadPendingSends(storage)[key]?.map((entry) => entry.attempt)).toEqual([0]);
+    const { outbox: claimed } = claimSteeringResend(waiting, commandId);
+    const lost = settleSteeringSend(claimed, commandId, { type: "unknown", attempt: 1 });
+    syncPendingSends(storage, { [key]: waiting }, { [key]: claimed });
+    syncPendingSends(storage, { [key]: claimed }, { [key]: lost });
+    expect(loadPendingSends(storage)[key]?.map((entry) => entry.attempt)).toEqual([1]);
+
+    const legacy = memoryStorage();
+    syncPendingSends(legacy, {}, { [key]: waiting });
+    const [item] = [...legacy.items];
+    if (item === undefined) throw new Error("nothing stored");
+    const { attempted: _, ...older } = JSON.parse(item[1]) as Record<string, unknown>;
+    legacy.setItem(item[0], JSON.stringify(older));
+    expect(loadPendingSends(legacy)[key]?.map((entry) => entry.attempt)).toEqual([1]);
+
+    // Sol S8: a withdrawal under way is never restored; its page is gone.
+    const pendingWithdrawal = JSON.parse(item[1]) as { entry: Record<string, unknown> };
+    legacy.setItem(
+      item[0],
+      JSON.stringify({
+        ...pendingWithdrawal,
+        entry: { ...pendingWithdrawal.entry, withdrawing: 3 },
+      }),
+    );
+    expect(loadPendingSends(legacy)[key]?.[0]).not.toHaveProperty("withdrawing");
   });
 
   // Sol W3: one tab's change never erases another tab's Send.

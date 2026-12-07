@@ -6,16 +6,23 @@ import {
   FactoryRequestId,
   FactoryStepId,
   SteeringAuthorId,
+  type SteeringFailedStopView,
   type SteeringSend,
   type SteeringStopHoldView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import type { FactoryComposerConnection } from "./FactoryComposerSlot";
 import { FactoryStopHolds } from "./FactoryStopHolds";
-import { enqueueSteeringSend, parkSteeringSends } from "./steeringOutbox";
+import { SteeringRefusal } from "./steeringConnection";
+import {
+  claimSteeringResend,
+  enqueueSteeringSend,
+  parkSteeringSends,
+  settleSteeringSend,
+} from "./steeringOutbox";
 import {
   selectSteeringOutbox,
   steeringOutboxKey,
@@ -48,6 +55,7 @@ const connection = (
   stopHolds: ReadonlyArray<SteeringStopHoldView>,
   transport: Partial<FactoryComposerConnection["transport"]> = {},
   author: SteeringAuthorId | null = pm,
+  failedStops: ReadonlyArray<SteeringFailedStopView> = [],
 ): FactoryComposerConnection => ({
   snapshot: {
     // Q1: the strip shows while nothing runs.
@@ -61,6 +69,7 @@ const connection = (
     unrecordedAgentMessages: [],
     detectionGaps: [],
     stopHolds,
+    failedStops,
   },
   author,
   transport: {
@@ -220,8 +229,13 @@ it("lists a parked correction with Send it anyway and Withdraw it under the stoc
     sends.push(sent);
     return { type: "unknown" as const };
   });
+  const withdraw = vi.fn(async () => {});
   await using screen = await render(
-    <FactoryStopHolds {...ids} requestId={requestId} connection={connection([hold()], { send })} />,
+    <FactoryStopHolds
+      {...ids}
+      requestId={requestId}
+      connection={connection([hold()], { send, withdraw })}
+    />,
   );
   const rows = screen.getByTestId("factory-parked-send");
   await expect
@@ -244,8 +258,9 @@ it("lists a parked correction with Send it anyway and Withdraw it under the stoc
       ),
     ).toEqual([CommandId.make("command:a")]),
   );
-  // Withdrawing sends nothing.
+  // A Send never attempted is dropped here alone: nothing is sent or withdrawn (F3/F4).
   expect(sends).toHaveLength(1);
+  expect(withdraw).not.toHaveBeenCalled();
 });
 
 // Sol confirm S1/S9: under the stock composer the list reads the server's records itself, so a
@@ -330,5 +345,247 @@ it("settles a parked Send from the server's record and offers Withdraw on its st
     ]),
   ).toEqual([[commandId, "received"]]);
   await expect.element(screen.getByRole("button", { name: "Withdraw it" })).not.toBeInTheDocument();
+  // Fable 05:06 UTC: a correction the server holds shows only buttons that do something.
+  await expect
+    .element(screen.getByRole("button", { name: /Send it anyway/ }))
+    .not.toBeInTheDocument();
   expect(send).not.toHaveBeenCalled();
+});
+
+// Fable 04:19 UTC: a Stop that did not take is listed until the server closes it; Stop again is a
+// new Stop, since a later delivery under the failed Stop's id never closes the notice (Steering H4).
+it("lists a Stop that did not take and sends Stop again as a new Stop", async () => {
+  const failedStop: SteeringFailedStopView = {
+    commandId: CommandId.make("stop:failed"),
+    stepId: hold().stepId,
+    label: "iOS build",
+    failedAtMs: 5,
+    settledBy: "startup",
+  };
+  const calls: Array<Parameters<FactoryComposerConnection["transport"]["stop"]>[0]> = [];
+  const stop = vi.fn(async (call: (typeof calls)[number]) => {
+    calls.push(call);
+    return "delivered" as const;
+  });
+  await using screen = await render(
+    <FactoryStopHolds {...ids} connection={connection([], { stop }, pm, [failedStop])} />,
+  );
+  await expect
+    .element(screen.getByTestId("factory-failed-stop"))
+    .toHaveTextContent(
+      "iOS buildThe Stop did not take at t5: the step may still be runningThe factory restarted before the Stop reached the runStop again",
+    );
+  await userEvent.click(screen.getByRole("button", { name: "Stop again" }));
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toMatchObject({ requestId: ids.requestId, stepId: failedStop.stepId });
+  expect(calls[0]?.commandId).not.toBe(failedStop.commandId);
+  await screen.unmount();
+
+  await using viewer = await render(
+    <FactoryStopHolds {...ids} connection={connection([], {}, null, [failedStop])} />,
+  );
+  await expect.element(viewer.getByTestId("factory-failed-stop")).toBeVisible();
+  await expect.element(viewer.getByRole("button", { name: "Stop again" })).not.toBeInTheDocument();
+});
+
+/** A parked Send that went out once with no reply: the server may have it on record. */
+const parkAttempted = (requestId: FactoryRequestId, commandIds: ReadonlyArray<string>) => {
+  const sends = commandIds.map((id): SteeringSend => ({
+    commandId: CommandId.make(id),
+    author: pm,
+    requestId,
+    target: { stepId: hold().stepId, seenAttemptId: FactoryAttemptId.make("attempt:1") },
+    expectedIntentRevision: FactoryIntentRevision.make(0),
+    kind: "steer",
+    content: `Use the red icon (${id})`,
+  }));
+  const outbox = sends.reduce(
+    (current, send) => {
+      const queued = enqueueSteeringSend(current, { send, targetLabel: "iOS build", now: 1 });
+      const { outbox: inFlight } = claimSteeringResend(queued, send.commandId);
+      return settleSteeringSend(inFlight, send.commandId, { type: "unknown", attempt: 1 });
+    },
+    [] as ReturnType<typeof enqueueSteeringSend>,
+  );
+  const key = steeringOutboxKey(ids.environmentId, requestId);
+  useSteeringOutboxStore
+    .getState()
+    .update(key, () => parkSteeringSends(outbox, new Map([[hold().stepId as string, stopId]])));
+  return { key, sends };
+};
+
+/** The server's record of a Send it blocked because its step is stopped. */
+const stepStoppedRecord = (sent: SteeringSend) => ({
+  send: sent,
+  receipt: {
+    commandId: sent.commandId,
+    requestId: sent.requestId,
+    kind: sent.kind,
+    receiptOrder: 0,
+    deliveryState: "blocked" as const,
+    targetAttemptId: FactoryAttemptId.make("attempt:1"),
+    retargetedFromAttemptId: null,
+    currentIntentRevision: null,
+    undeliverableReason: null,
+    holds: [],
+    stopRelease: { outcome: "missing" as const, named: null, heldBy: stopId },
+  },
+  status: {
+    blockedReason: "step_stopped" as const,
+    toolWait: null,
+    deliveryLevel: null,
+    continued: false,
+    notApplied: null,
+    verified: null,
+    escalation: null,
+    blockedEscalation: null,
+    duplicateAtMs: null,
+    stoppedBy: null,
+  },
+  confirmation: null,
+});
+
+// Fable 05:00 UTC (F3/F4), test (i): an attempted Send whose reply was lost, before its record
+// loads, is withdrawn on the server; one the server never got is dropped here.
+it("withdraws an attempted parked Send on the server before dropping it", async () => {
+  const requestId = FactoryRequestId.make("request-strip-attempted");
+  const { key } = parkAttempted(requestId, ["command:held", "command:never"]);
+  let confirmHeld = () => {};
+  const withdraw = vi.fn(async (commandId: CommandId) => {
+    if (commandId === CommandId.make("command:never")) {
+      throw new SteeringRefusal({ reason: "not_found" });
+    }
+    await new Promise<void>((resolve) => {
+      confirmHeld = resolve;
+    });
+  });
+  const send = vi.fn(async () => ({ type: "unknown" as const }));
+  await using screen = await render(
+    <FactoryStopHolds
+      {...ids}
+      requestId={requestId}
+      connection={connection([hold()], { withdraw, send })}
+    />,
+  );
+  const outboxIds = () =>
+    selectSteeringOutbox(key)(useSteeringOutboxStore.getState()).map(
+      (entry) => entry.send.commandId,
+    );
+  const heldRow = screen.getByTestId("factory-parked-send").first();
+  await userEvent.click(heldRow.getByRole("button", { name: "Withdraw it" }));
+  expect(withdraw).toHaveBeenCalledWith(CommandId.make("command:held"));
+  // Sol S2: until the server answers, neither action can move the row.
+  await expect
+    .element(heldRow.getByRole("button", { name: "Send it anyway and let the step run again" }))
+    .toBeDisabled();
+  await expect.element(heldRow.getByRole("button", { name: "Withdraw it" })).toBeDisabled();
+  confirmHeld();
+  await vi.waitFor(() => expect(outboxIds()).toEqual([CommandId.make("command:never")]));
+  await userEvent.click(screen.getByRole("button", { name: "Withdraw it" }));
+  expect(withdraw).toHaveBeenLastCalledWith(CommandId.make("command:never"));
+  await vi.waitFor(() => expect(outboxIds()).toEqual([]));
+  expect(send).not.toHaveBeenCalled();
+});
+
+// F3/F4 test (ii): with no answer from the server the row stays and says the withdrawal is not
+// confirmed; it is never shown as withdrawn.
+it("keeps an attempted parked Send when the server does not confirm its withdrawal", async () => {
+  const requestId = FactoryRequestId.make("request-strip-unreachable");
+  const {
+    key,
+    sends: [sent],
+  } = parkAttempted(requestId, ["command:unreachable"]);
+  const withdraw = vi.fn(async () => {
+    throw new SteeringRefusal({ reason: "no_answer" });
+  });
+  const base = connection([hold()], { withdraw });
+  await using screen = await render(
+    <FactoryStopHolds {...ids} requestId={requestId} connection={base} />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Withdraw it" }));
+  await expect
+    .element(screen.getByTestId("factory-parked-send"))
+    .toHaveTextContent(
+      "To iOS build: Use the red icon (command:unreachable)Not sent: you stopped this step after writing it" +
+        "Not withdrawn yet: the factory did not confirm the withdrawal, so it may still have this correction" +
+        "Send it anyway and let the step run againWithdraw it",
+    );
+  expect(
+    selectSteeringOutbox(key)(useSteeringOutboxStore.getState()).map((entry) => entry.transport),
+  ).toEqual(["parked"]);
+  await expect.element(screen.getByRole("button", { name: "Withdraw it" })).toBeEnabled();
+
+  // Sol S3: the server's record arrives; the row shows its state and still says so.
+  if (sent === undefined) throw new Error("nothing parked");
+  await screen.rerender(
+    <FactoryStopHolds
+      {...ids}
+      requestId={requestId}
+      connection={{
+        ...base,
+        snapshot: { ...base.snapshot, records: [stepStoppedRecord(sent)] },
+      }}
+    />,
+  );
+  await expect
+    .element(screen.getByTestId("factory-blocked-send"))
+    .toHaveTextContent(
+      "To iOS build: Use the red icon (command:unreachable)Blocked, not sent: the step is stopped" +
+        "Not withdrawn yet: the factory did not confirm the withdrawal, so it may still have this correction" +
+        "Withdraw",
+    );
+});
+
+// Sol S5, S6 and S8: a withdrawal with no reply reads as not confirmed at its deadline and both
+// actions come back; a late reply from that attempt never unlocks or marks a newer one, also after
+// the strip mounts again, yet a confirmed one still settles.
+it("reads a withdrawal with no reply as not confirmed, and lets only the latest attempt unlock", async () => {
+  const requestId = FactoryRequestId.make("request-strip-silent");
+  const { key } = parkAttempted(requestId, ["command:silent"]);
+  const replies: Array<{
+    readonly resolve: () => void;
+    readonly reject: (error: unknown) => void;
+  }> = [];
+  const withdraw = vi.fn(
+    () => new Promise<void>((resolve, reject) => replies.push({ resolve, reject })),
+  );
+  const strip = () => (
+    <FactoryStopHolds
+      {...ids}
+      requestId={requestId}
+      connection={connection([hold()], { withdraw })}
+    />
+  );
+  const first = await render(strip());
+  await expect.element(first.getByRole("button", { name: "Withdraw it" })).toBeVisible();
+  using _timers = fakeTimers();
+  await act(() =>
+    (first.getByRole("button", { name: "Withdraw it" }).element() as HTMLElement).click(),
+  );
+  await first.unmount();
+
+  // The thread is opened again while the withdrawal waits: the row is still locked.
+  await using screen = await render(strip());
+  const withdrawIt = screen.getByRole("button", { name: "Withdraw it" });
+  const sendAnyway = screen.getByRole("button", {
+    name: "Send it anyway and let the step run again",
+  });
+  const note = screen.getByTestId("factory-command-withdraw-unconfirmed");
+  await expect.element(withdrawIt).toBeDisabled();
+  await act(() => vi.advanceTimersByTimeAsync(15_000));
+  await expect.element(note).toBeVisible();
+  await expect.element(withdrawIt).toBeEnabled();
+  await expect.element(sendAnyway).toBeEnabled();
+
+  // A second attempt; the first one's late failure leaves it locked and unmarked.
+  await act(() => (withdrawIt.element() as HTMLElement).click());
+  await expect.element(note).not.toBeInTheDocument();
+  await act(() => replies[0]?.reject(new SteeringRefusal({ reason: "no_answer" })));
+  await expect.element(note).not.toBeInTheDocument();
+  await expect.element(withdrawIt).toBeDisabled();
+  await expect.element(sendAnyway).toBeDisabled();
+
+  // The second attempt is confirmed: the correction is withdrawn.
+  await act(() => replies[1]?.resolve());
+  expect(selectSteeringOutbox(key)(useSteeringOutboxStore.getState())).toEqual([]);
 });

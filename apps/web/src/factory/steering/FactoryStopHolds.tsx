@@ -2,6 +2,7 @@ import type {
   CommandId,
   EnvironmentId,
   FactoryRequestId,
+  SteeringFailedStopView,
   SteeringStopHoldView,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -12,13 +13,17 @@ import { Button } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
 import { currentStopHold, holdingStops } from "./factoryComposerModel";
 import type { FactoryComposerConnection } from "./FactoryComposerSlot";
-import { refusalText } from "./FactorySteeringComposer";
+import { WithdrawUnconfirmedText } from "./FactorySteeringComposerView";
+import { newCommandId, refusalText, reportStopOutcome, sendStop } from "./FactorySteeringComposer";
 import { SteeringRefusal } from "./steeringConnection";
 import { dispatchSteeringSend } from "./steeringDispatch";
-import { presentSteeringCommand } from "./steeringCommandView";
+import { presentSteeringCommand, type SteeringOutboxEntry } from "./steeringCommandView";
 import {
+  beginSteeringWithdrawal,
   discardSteeringSend,
+  endSteeringWithdrawal,
   mergeSteeringRecords,
+  nextSteeringWithdrawal,
   parkSteeringSends,
   sendParkedSteering,
 } from "./steeringOutbox";
@@ -33,6 +38,8 @@ type Translate = ReturnType<typeof useGT>;
 /** The server's author id for the environment's own session. */
 const ENVIRONMENT_OWNER = "environment-owner";
 const isSteeringRefusal = Schema.is(SteeringRefusal);
+/** A withdrawal with no reply by then reads as not confirmed (Sol S5). */
+const WITHDRAW_REPLY_TIMEOUT_MS = 15_000;
 
 /**
  * Fable 02:47 and 04:19 UTC (Q1): every thread of the request lists each stopped step's latest
@@ -47,7 +54,7 @@ export function FactoryStopHolds(props: {
 }) {
   const gt = useGT();
   const { connection } = props;
-  const { stopHolds } = connection.snapshot;
+  const { stopHolds, failedStops } = connection.snapshot;
   const key = steeringOutboxKey(props.environmentId, props.requestId);
   const outbox = useSteeringOutboxStore(selectSteeringOutbox(key));
   const updateOutbox = useSteeringOutboxStore((store) => store.update);
@@ -88,7 +95,14 @@ export function FactoryStopHolds(props: {
         const headline = presentSteeringCommand(entry).headline;
         return headline.kind === "blocked" && headline.reason === "step_stopped";
       });
-  if (stopHolds.length === 0 && parked.length === 0 && blocked.length === 0) return null;
+  if (
+    stopHolds.length === 0 &&
+    failedStops.length === 0 &&
+    parked.length === 0 &&
+    blocked.length === 0
+  ) {
+    return null;
+  }
 
   const failed = (error: unknown) =>
     toastManager.add({
@@ -115,12 +129,89 @@ export function FactoryStopHolds(props: {
       });
     }, failed);
 
+  // A failed Stop is listed under its own id, so Stop again is always a new Stop (Steering H4).
+  const stopAgain = (failedStop: SteeringFailedStopView) =>
+    void sendStop(connection.transport, {
+      commandId: newCommandId(),
+      requestId: props.requestId,
+      stepId: failedStop.stepId,
+    }).then((result) => reportStopOutcome(result, gt), failed);
+
+  const discard = (commandId: CommandId) =>
+    updateOutbox(key, (current) => discardSteeringSend(current, commandId));
+  // F3/F4 (Fable 05:00 UTC): only a Send never attempted is dropped here alone. One that went out
+  // may be on record although no reply came, so it is withdrawn on the server first; the server
+  // not knowing it means it never arrived.
+  const withdrawParked = (entry: SteeringOutboxEntry) => {
+    const { commandId } = entry.send;
+    if (entry.attempt === 0) {
+      discard(commandId);
+      return;
+    }
+    const withdrawal = nextSteeringWithdrawal();
+    updateOutbox(key, (current) => beginSteeringWithdrawal(current, commandId, withdrawal));
+    // Read from the shared outbox, so a strip mounted again still knows which attempt is latest.
+    const latest = () =>
+      selectSteeringOutbox(key)(useSteeringOutboxStore.getState()).some(
+        (candidate) =>
+          candidate.send.commandId === commandId && candidate.withdrawing === withdrawal,
+      );
+    const end = (unconfirmed: boolean) =>
+      updateOutbox(key, (current) =>
+        endSteeringWithdrawal(current, commandId, withdrawal, unconfirmed),
+      );
+    // Sol S5: with no reply by the deadline it reads as not confirmed and both actions come back;
+    // a late reply still settles it.
+    const deadline = setTimeout(() => end(true), WITHDRAW_REPLY_TIMEOUT_MS);
+    void connection.transport.withdraw(commandId).then(
+      () => {
+        clearTimeout(deadline);
+        discard(commandId);
+        end(false);
+      },
+      (error: unknown) => {
+        clearTimeout(deadline);
+        if (isSteeringRefusal(error) && error.reason === "not_found") {
+          discard(commandId);
+          end(false);
+          return;
+        }
+        if (latest()) failed(error);
+        end(true);
+      },
+    );
+  };
+
   return (
     <section
       aria-label={gt`Stopped steps`}
       className="mb-2 space-y-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs wrap-anywhere"
     >
       <p className="font-medium">{gt`Stopped steps`}</p>
+      {failedStops.length === 0 ? null : (
+        <ul aria-label={gt`Stops that did not take`} className="space-y-2">
+          {failedStops.map((failedStop) => (
+            <li
+              key={failedStop.commandId}
+              data-stop-command-id={failedStop.commandId}
+              data-testid="factory-failed-stop"
+            >
+              <p className="font-medium">{failedStop.label}</p>
+              <FailedStopText failedStop={failedStop} format={connection.formatServerDateTime} />
+              {connection.author === null ? null : (
+                <Button
+                  className="mt-1"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => stopAgain(failedStop)}
+                >
+                  {gt`Stop again`}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       <ul className="space-y-2">
         {stopHolds.map((hold) => (
           <li key={hold.commandId} data-stop-command-id={hold.commandId}>
@@ -159,6 +250,7 @@ export function FactoryStopHolds(props: {
               <li key={commandId} data-command-id={commandId} data-testid="factory-blocked-send">
                 <p className="truncate">{gt`To ${{ label }}: ${{ content }}`}</p>
                 <p className="font-medium">{gt`Blocked, not sent: the step is stopped`}</p>
+                {entry.withdrawUnconfirmed ? <WithdrawUnconfirmedText /> : null}
                 {connection.author === null ? null : (
                   <Button
                     className="mt-1"
@@ -181,11 +273,14 @@ export function FactoryStopHolds(props: {
               <li key={commandId} data-command-id={commandId} data-testid="factory-parked-send">
                 <p className="truncate">{gt`To ${{ label }}: ${{ content }}`}</p>
                 <p className="font-medium">{gt`Not sent: you stopped this step after writing it`}</p>
+                {entry.withdrawUnconfirmed ? <WithdrawUnconfirmedText /> : null}
                 {connection.author === null ? null : (
                   <div className="mt-1 flex flex-wrap gap-1.5">
                     <Button
                       size="xs"
                       variant="outline"
+                      // A withdrawal under way settles the row first (Sol S2).
+                      disabled={entry.withdrawing !== undefined}
                       onClick={() => {
                         // The same command id, naming the Stop holding the step now, if any.
                         updateOutbox(key, (current) =>
@@ -201,9 +296,8 @@ export function FactoryStopHolds(props: {
                     <Button
                       size="xs"
                       variant="outline"
-                      onClick={() =>
-                        updateOutbox(key, (current) => discardSteeringSend(current, commandId))
-                      }
+                      disabled={entry.withdrawing !== undefined}
+                      onClick={() => withdrawParked(entry)}
                     >
                       {gt`Withdraw it`}
                     </Button>
@@ -215,6 +309,22 @@ export function FactoryStopHolds(props: {
         </ul>
       )}
     </section>
+  );
+}
+
+function FailedStopText(props: {
+  readonly failedStop: SteeringFailedStopView;
+  readonly format: (serverMs: number) => string;
+}) {
+  const gt = useGT();
+  const time = props.format(props.failedStop.failedAtMs);
+  return (
+    <div className="text-muted-foreground" data-testid="factory-failed-stop-text">
+      <p>{gt`The Stop did not take at ${{ time }}: the step may still be running`}</p>
+      {props.failedStop.settledBy === "startup" ? (
+        <p>{gt`The factory restarted before the Stop reached the run`}</p>
+      ) : null}
+    </div>
   );
 }
 

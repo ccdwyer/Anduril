@@ -110,6 +110,7 @@ const factoryConnection = (
     unrecordedAgentMessages: [],
     detectionGaps: [],
     stopHolds: [],
+    failedStops: [],
   },
   author: SteeringAuthorId.make("pm:alice"),
   transport: {

@@ -13,6 +13,7 @@ import {
   FactoryWaitId,
   SteeringAuthorId,
   SteeringEffectKey,
+  SteeringHoldId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -304,6 +305,36 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
           "Stop sent: the factory asked the run to stop",
           "Stopped",
           "Stopped",
+        ],
+      );
+    }),
+  );
+
+  it.effect("names the level an abandoned hold was escalated to (Fable 03:16 UTC)", () =>
+    Effect.gen(function* () {
+      const port = yield* SteeringCoordinatorPort;
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const before = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).length;
+      for (const [index, level] of (["author", "owner"] as const).entries()) {
+        yield* port.appendSteeringEvent({
+          requestId,
+          stepId,
+          attemptId: attempt2,
+          sourceSeq: 170 + index,
+          payload: {
+            type: "hold.escalated",
+            holdId: SteeringHoldId.make("hold:abandoned"),
+            commandId: CommandId.make("command:held"),
+            level,
+          },
+        });
+      }
+      const events = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).slice(before);
+      assert.deepEqual(
+        events.map((event) => event.label),
+        [
+          "Publication held: needs your decision",
+          "Publication held: needs your decision (escalated to the project owner)",
         ],
       );
     }),

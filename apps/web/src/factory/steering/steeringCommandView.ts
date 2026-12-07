@@ -86,6 +86,16 @@ export interface SteeringOutboxEntry {
    * lifted nothing. Only that reply says so; the record keeps the first receipt.
    */
   readonly releaseDuplicate?: true;
+  /**
+   * F3/F4 (Fable 05:00 UTC): Withdraw it went to the server and was not confirmed. It stays with
+   * the entry when the server's record arrives, until a withdrawal is tried again.
+   */
+  readonly withdrawUnconfirmed?: true;
+  /**
+   * Sol S8: the withdrawal of this entry waiting for the server, so every view shares the lock and
+   * only that attempt's reply ends it. Never kept across a reload.
+   */
+  readonly withdrawing?: number;
 }
 
 export type SteeringCommandHeadline =
