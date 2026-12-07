@@ -2483,18 +2483,21 @@ async function main(argv: ReadonlyArray<string>) {
   }
   if (command === "report") {
     const outDir = rest[0]!;
-    const stopRecords: Array<TrialRecord> = [];
+    const stopRecords: Array<TrialRecord & { trialId: string }> = [];
     const analyses = ["claudeAgent", "codex"].flatMap((harness) => {
       const dir = NodePath.join(outDir, harness);
       if (!NodeFS.existsSync(dir)) return [];
       return NodeFS.readdirSync(dir)
         .filter((name) => name.endsWith(".json"))
-        .map(
-          (name) =>
-            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as TrialRecord,
-        )
+        .map((name) => {
+          const record = JSON.parse(
+            NodeFS.readFileSync(NodePath.join(dir, name), "utf8"),
+          ) as TrialRecord;
+          // A run record is named by its file, so a rerun's anomaly names that rerun (Sol S1).
+          stopRecords.push({ ...record, trialId: name.slice(0, -".json".length) });
+          return record;
+        })
         .map((record) => {
-          stopRecords.push(record);
           const fixture = qualificationFixtures(record.harness).find(
             (each) => each.id === record.fixtureId,
           );
