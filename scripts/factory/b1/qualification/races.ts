@@ -211,6 +211,22 @@ export interface EndOfTurnEvidence {
   readonly newTurnEpochs: ReadonlyArray<number>;
   /** Events of the ended turn received after its end, split by whether they were stored late. */
   readonly oldTurnAfterEnd: { readonly late: number; readonly notLate: number };
+  /** Q8 (Fable 15:39 UTC), Claude only: the hand-off's tie and where it ran; absent before Q8. */
+  readonly claudeTie?: ClaudeTieEvidence | null;
+}
+
+/**
+ * Q8: a Claude hand-off that missed its turn. Steering records no turn for the echo (the tie keeps
+ * the turn it was offered to), so the turn it ran in and its fence are not established (Sol S3).
+ */
+export interface ClaudeTieEvidence {
+  /** The tie's state: offered, received, queued, ran, ended or dropped. */
+  readonly state: string | null;
+  /** The step's turns started after the ended turn, in order; none is tied to the echo. */
+  readonly turnsAfterEnd: ReadonlyArray<{
+    readonly attemptId: string | null;
+    readonly turnEpoch: number | null;
+  }>;
 }
 
 /**
@@ -462,6 +478,41 @@ export function readEndOfTurnEvidence(
               : targetRun.threadId === nextRun.threadId &&
                 targetRun.providerThreadId === nextRun.providerThreadId,
         };
+  // Q8: the Claude tie, and the old attempt's turn that had started when the hand-off ran.
+  const tie = (() => {
+    try {
+      return db
+        .prepare(
+          "SELECT state FROM factory_steering_claude_ties WHERE command_id = ? ORDER BY tied_at DESC LIMIT 1",
+        )
+        .get(input.commandId) as { state: string } | undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  const ranEvent = events.find(
+    (event) =>
+      payloadOf(event).commandId === input.commandId &&
+      payloadOf(event).type === "steer.blocked" &&
+      (event.payload as { reason?: string }).reason === "ran_after_turn",
+  );
+  const startsAfterEnd = events.filter(
+    (event) =>
+      ended !== undefined &&
+      event.seq > ended.seq &&
+      event.stepId === ended.stepId &&
+      payloadOf(event).itemKind === "turn.started",
+  );
+  const claudeTie: ClaudeTieEvidence | null =
+    tie === undefined && ranEvent === undefined
+      ? null
+      : {
+          state: tie?.state ?? null,
+          turnsAfterEnd: startsAfterEnd.map((event) => ({
+            attemptId: event.attemptId ?? null,
+            turnEpoch: event.turnEpoch ?? null,
+          })),
+        };
   const after = events.filter(
     (event) =>
       ended !== undefined &&
@@ -511,6 +562,7 @@ export function readEndOfTurnEvidence(
       late: after.filter((event) => event.late).length,
       notLate: after.filter((event) => !event.late).length,
     },
+    claudeTie,
   };
 }
 
@@ -924,6 +976,74 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
  * B1-14 same-conversation trials (Fable 15:39 UTC; unscored): the end-of-turn parts, and the
  * codeword from the first message written once, which only a run with that history can do.
  */
+/** Q8 (Fable 15:39 UTC): how a Claude end-of-turn hand-off ended. */
+export type Q8Outcome =
+  | "factory_continuation"
+  | "own_turn"
+  | "ran_after_turn"
+  | "queued_after_turn"
+  | "session_ended_unrun"
+  | "adapter_refused"
+  | "other";
+
+export function q8Outcome(evidence: EndOfTurnEvidence | undefined): Q8Outcome {
+  const path = continuationPath(evidence);
+  if (path === "next_attempt") return "factory_continuation";
+  if (path === "own_turn") return "own_turn";
+  const reason = evidence?.deliveryState === "blocked" ? evidence.reason : null;
+  return reason === "ran_after_turn" ||
+    reason === "queued_after_turn" ||
+    reason === "session_ended_unrun" ||
+    reason === "adapter_refused"
+    ? reason
+    : "other";
+}
+
+const Q8_NAMES: Readonly<Record<Q8Outcome, string>> = {
+  factory_continuation: "factory continuation",
+  own_turn: "ordinary steer into a turn the old attempt opened (condition (i)4)",
+  ran_after_turn: "`ran_after_turn`",
+  queued_after_turn: "`queued_after_turn`",
+  session_ended_unrun: "`session_ended_unrun`",
+  adapter_refused: "`adapter_refused`",
+  other: "other",
+};
+
+/**
+ * Q8 (Fable 15:39 UTC), unscored: Claude end-of-turn trials, counted by how the hand-off ended. For
+ * each `ran_after_turn`, the turn Claude ran it in and what the factory stored of that turn.
+ */
+export function renderQ8Report(records: ReadonlyArray<RaceTrialRecord>): string {
+  const claude = records.filter(
+    (record) => record.harness === "claudeAgent" && record.raceClass === "end_of_turn",
+  );
+  const lines = ["## Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC, unscored)", ""];
+  if (claude.length === 0) return [...lines, "- No Claude end-of-turn trial.", ""].join("\n");
+  const outcomes = claude.map((record) => ({ record, outcome: q8Outcome(record.endOfTurn) }));
+  const count = (outcome: Q8Outcome) => outcomes.filter((each) => each.outcome === outcome).length;
+  lines.push(
+    `- Of ${claude.length} trials: ${(Object.keys(Q8_NAMES) as Array<Q8Outcome>).map((each) => `${Q8_NAMES[each]} ${count(each)}`).join(", ")}.`,
+  );
+  for (const { record, outcome } of outcomes) {
+    const tie = record.endOfTurn?.claudeTie;
+    // Sol S3: the tie keeps the turn it was offered to, not the one Claude ran it in. Sol S8: a
+    // record from before this field reads as not counted.
+    const later = tie?.turnsAfterEnd?.length;
+    const where =
+      outcome !== "ran_after_turn"
+        ? ""
+        : `; the turn it ran in and its fence not established (steering records no turn for the echo; the step started ${later ?? "an uncounted number of"} turns after the end)`;
+    lines.push(
+      `  - ${record.trialId}${record.variant === "same_conversation" ? " (same conversation)" : ""}: ${Q8_NAMES[outcome]}; ${endOfTurnEligibility(record.endOfTurn)}; tie ${tie?.state ?? "not read"}${where}${outcome === "other" ? ` (${record.endOfTurn?.deliveryState ?? "unknown"}${record.endOfTurn?.reason == null ? "" : `, ${record.endOfTurn.reason}`})` : ""}.`,
+    );
+  }
+  lines.push(
+    "- Under the 17:48 ruling of 2026-12-06 a `ran_after_turn` steer is Blocked, never Applied, and a miss. Fable rules from these counts whether a steer Claude carries into its own next turn can count as the continuation. Nothing is scored.",
+    "",
+  );
+  return lines.join("\n");
+}
+
 export function renderSameConversationReport(records: ReadonlyArray<RaceTrialRecord>): string {
   const lines = ["## B1-14 continuation in the same conversation (unscored driver output)", ""];
   for (const harness of ["claudeAgent", "codex"] as const) {

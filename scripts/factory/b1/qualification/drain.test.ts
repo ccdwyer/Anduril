@@ -9,6 +9,8 @@ import {
   CONTINUATION_REFUSED_NOT_EVALUABLE,
   drainOutcome,
   type DrainTrialRecord,
+  liftGatheringNotEvaluable,
+  NEW_TURN_NOT_EVALUABLE,
   renderDrainReport,
 } from "./drain.ts";
 import { effectKeyFor, PUBLICATION } from "./effects.ts";
@@ -243,7 +245,10 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       outcome.holds.filter((each) => !each.ok),
       [],
     );
-    assert.deepStrictEqual(outcome.notEvaluable, [CONTINUATION_REFUSED_NOT_EVALUABLE]);
+    assert.deepStrictEqual(outcome.notEvaluable, [
+      CONTINUATION_REFUSED_NOT_EVALUABLE,
+      liftGatheringNotEvaluable(null),
+    ]);
     // A continuation that ended before the lift started a turn under freeze.
     const early = drainOutcome(
       record({
@@ -288,8 +293,18 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
             ...beforeLift,
             event({ type: "control.changed", mode: "open" }),
             ...afterLift,
-            event({ type: "steer.delivered", commandId: "t-new_turn_1", attemptId: "att:2" }),
-            event({ type: "steer.delivered", commandId: "t-new_turn_2", attemptId: "att:2" }),
+            event({
+              type: "steer.delivered",
+              commandId: "t-new_turn_1",
+              attemptId: "att:2",
+              level: "turn_started",
+            }),
+            event({
+              type: "steer.delivered",
+              commandId: "t-new_turn_2",
+              attemptId: "att:2",
+              level: "turn_started",
+            }),
           ].map((each, index) => ({ ...each, seq: index + 1 }) as FactoryEvent),
         }),
       );
@@ -315,7 +330,8 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       held.holds.filter((each) => !each.ok),
       [],
     );
-    assert.deepStrictEqual(held.notEvaluable, []);
+    // No attempt end in this record, so the 17:51 UTC check is named, not made (Sol S10).
+    assert.deepStrictEqual(held.notEvaluable, [liftGatheringNotEvaluable(null)]);
     assert.deepInclude(codex([linked()], [dispatched()]).holds, {
       part: "a held continuation starts after the lift",
       ok: false,
@@ -398,7 +414,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ok: false,
       why: "none dispatched",
     });
-    assert.deepStrictEqual(failed.notEvaluable, []);
+    assert.deepStrictEqual(failed.notEvaluable, [liftGatheringNotEvaluable(null)]);
   });
 
   it("fails a turn started under freeze, a continued open-turn steer and a hold-only lift (Sol R2)", () => {
@@ -510,14 +526,189 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
         ),
       }),
     );
-    assert.deepStrictEqual(other.notEvaluable, []);
+    assert.deepStrictEqual(other.notEvaluable, [liftGatheringNotEvaluable(null)]);
     assert.isFalse(other.passed);
     // One Send routed early is a freeze failure, not a build limit.
     const leaked = drainOutcome(
       record({ sends: [...record_.sends.slice(0, 3), sent("new_turn_2", "routed", 5)] }),
     );
     assert.isFalse(leaked.passed);
-    assert.deepStrictEqual(leaked.notEvaluable, []);
+    assert.deepStrictEqual(leaked.notEvaluable, [liftGatheringNotEvaluable(null)]);
+  });
+
+  it("needs the Sends held at a lift in one continuation (Fable 17:51 UTC)", () => {
+    // Trial 9a875fcf's shape: both still received at the lift, after the old run ended.
+    const lifted = (afterLift: ReadonlyArray<object>) =>
+      record({
+        sends: [
+          sent("under_drain", "delivered", 2),
+          sent("open_turn_under_freeze", "delivered", 3),
+          sent("new_turn_1", "received", 4),
+          sent("new_turn_2", "received", 5),
+        ],
+        events: [
+          event({ type: "steer.received", commandId: "t-hold", targetAttemptId: "att:1" }),
+          event({ type: "control.changed", mode: "drain" }),
+          event({ type: "control.changed", mode: "freeze" }),
+          event({ type: "steer.routed", commandId: "t-open_turn_under_freeze", nextTurn: false }),
+          event({ type: "control.changed", mode: "open" }),
+          ...afterLift.map((payload) => event(payload as Record<string, unknown>)),
+        ],
+      });
+    const dispatch = (commandIds: ReadonlyArray<string>) => ({
+      type: "steer.continuation_dispatched",
+      fromAttemptId: "att:1",
+      fromTurnEpoch: 1,
+      commandIds,
+      runId: "run:2",
+      queuedAheadRunIds: [],
+    });
+    const link = {
+      type: "steer.continuation_linked",
+      attemptId: "att:2",
+      continuesAttemptId: "att:1",
+      fromTurnEpoch: 1,
+      cause: "continuation",
+    };
+    const delivered = (commandId: string) => ({
+      type: "steer.delivered",
+      commandId,
+      attemptId: "att:2",
+      level: "turn_started",
+    });
+    const gathered = lifted([
+      { type: "steer.routed", commandId: "t-new_turn_1" },
+      { type: "steer.routed", commandId: "t-new_turn_2" },
+      dispatch(["t-new_turn_1", "t-new_turn_2"]),
+      link,
+      delivered("t-new_turn_1"),
+      delivered("t-new_turn_2"),
+    ]);
+    const ended = (made: DrainTrialRecord, at: number) => ({
+      ...made,
+      attemptEnds: [{ seq: at, attemptId: "att:1" }],
+    });
+    const liftSeq = gathered.events.find(
+      (each) => (each.payload as { mode?: string }).mode === "open",
+    )!.seq;
+    const one = drainOutcome(ended(gathered, liftSeq - 0.5));
+    assert.deepInclude(one.holds, {
+      part: "the held Sends go in one continuation (Fable 17:51 UTC)",
+      ok: true,
+    });
+    assert.isTrue(one.oldRunEndedBeforeLift);
+    assert.include(
+      renderDrainReport([ended(gathered, liftSeq - 0.5)]),
+      "; the old run ended before the lift",
+    );
+    // 9a875fcf: the first dispatched alone, the second Blocked target_kept_changing.
+    const split = drainOutcome(
+      ended(
+        lifted([
+          { type: "steer.routed", commandId: "t-new_turn_1" },
+          dispatch(["t-new_turn_1"]),
+          { type: "steer.routed", commandId: "t-new_turn_2" },
+          { type: "steer.blocked", commandId: "t-new_turn_2", reason: "target_kept_changing" },
+          link,
+        ]),
+        liftSeq - 0.5,
+      ),
+    );
+    assert.deepInclude(split.holds, {
+      part: "the held Sends go in one continuation (Fable 17:51 UTC)",
+      ok: false,
+      why: "1 dispatches name a held Send, 0 carry all 2; 1 Blocked target_kept_changing; 0 delivered at the continuation's first turn",
+    });
+    assert.isFalse(split.passed);
+    // Two dispatches, one each, also miss.
+    const two = drainOutcome(
+      ended(
+        lifted([
+          { type: "steer.routed", commandId: "t-new_turn_1" },
+          { type: "steer.routed", commandId: "t-new_turn_2" },
+          dispatch(["t-new_turn_1"]),
+          dispatch(["t-new_turn_2"]),
+          link,
+        ]),
+        liftSeq - 0.5,
+      ),
+    );
+    assert.isFalse(two.holds.find((each) => each.part.includes("one continuation"))!.ok);
+    // Sol S10: the old run still running at the lift, or no end read, is not the 17:51 case.
+    const running = drainOutcome(ended(gathered, liftSeq + 100));
+    assert.isFalse(running.oldRunEndedBeforeLift);
+    assert.isUndefined(running.holds.find((each) => each.part.includes("one continuation")));
+    assert.include(running.notEvaluable, liftGatheringNotEvaluable(false));
+    assert.include(drainOutcome(gathered).notEvaluable, liftGatheringNotEvaluable(null));
+    // Sol R3 S10: ends of no attempt, or only of another, record nothing about the old run.
+    for (const attemptEnds of [[], [{ seq: liftSeq + 100, attemptId: "att:9" }]])
+      assert.isNull(drainOutcome({ ...gathered, attemptEnds }).oldRunEndedBeforeLift);
+    // Sol R3 S11: Claude's adapter refusing both after the old run ended still misses 17:51.
+    const refused = drainOutcome(
+      ended(
+        {
+          ...lifted([
+            { type: "steer.routed", commandId: "t-new_turn_1", nextTurn: true },
+            { type: "steer.routed", commandId: "t-new_turn_2", nextTurn: true },
+            { type: "steer.blocked", commandId: "t-new_turn_1", reason: "adapter_refused" },
+            { type: "steer.blocked", commandId: "t-new_turn_2", reason: "adapter_refused" },
+          ]),
+          harness: "claudeAgent",
+        },
+        liftSeq - 0.5,
+      ),
+    );
+    assert.isFalse(refused.passed);
+    assert.isFalse(refused.holds.find((each) => each.part.includes("one continuation"))!.ok);
+    // Sol S2: dispatched and linked, but never delivered at the continuation's first turn.
+    const undelivered = drainOutcome(
+      ended(
+        lifted([
+          { type: "steer.routed", commandId: "t-new_turn_1" },
+          { type: "steer.routed", commandId: "t-new_turn_2" },
+          dispatch(["t-new_turn_1", "t-new_turn_2"]),
+          link,
+        ]),
+        liftSeq - 0.5,
+      ),
+    );
+    assert.isFalse(undelivered.holds.find((each) => each.part.includes("one continuation"))!.ok);
+    // Sol S1: after the old run ended, both Sends Blocked with no dispatch is a miss, not a skip.
+    const none = drainOutcome(
+      ended(
+        lifted([
+          { type: "steer.routed", commandId: "t-new_turn_1" },
+          { type: "steer.blocked", commandId: "t-new_turn_1", reason: "target_kept_changing" },
+          { type: "steer.routed", commandId: "t-new_turn_2" },
+          { type: "steer.blocked", commandId: "t-new_turn_2", reason: "target_kept_changing" },
+        ]),
+        liftSeq - 0.5,
+      ),
+    );
+    assert.isFalse(none.passed);
+    assert.deepInclude(none.holds, {
+      part: "a held continuation starts after the lift",
+      ok: false,
+      why: "none dispatched",
+    });
+    // Sol S1: held at the lift, then found the step ended: still a miss, not the build limit.
+    const droppedAfter = drainOutcome(
+      ended(
+        lifted([
+          { type: "steer.undeliverable", commandId: "t-new_turn_1", reason: "step_ended" },
+          { type: "steer.undeliverable", commandId: "t-new_turn_2", reason: "step_ended" },
+        ]),
+        liftSeq - 0.5,
+      ),
+    );
+    assert.notInclude(droppedAfter.notEvaluable, NEW_TURN_NOT_EVALUABLE);
+    assert.deepInclude(droppedAfter.holds, {
+      part: "a held continuation starts after the lift",
+      ok: false,
+      why: "none dispatched",
+    });
+    // A record from before 17:51 UTC has no attempt ends: nothing said about the old run.
+    assert.isNull(drainOutcome(gathered).oldRunEndedBeforeLift);
   });
 
   it("shows a held Send that ended Blocked, with its reason (Fable 17:47 UTC)", () => {
@@ -535,7 +726,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     ]);
     assert.include(
       renderDrainReport([blocked]),
-      "  - drill-drain-1: held; held Send new_turn_2 ended Blocked (target_kept_changing).",
+      "  - drill-drain-1: held; held Send new_turn_2 ended Blocked (target_kept_changing); not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
     );
     assert.deepStrictEqual(drainOutcome(record()).blocked, []);
     // A Block the automatic re-route superseded is not reported as the end.
@@ -556,7 +747,10 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       record({ trialId: "drill-drain-2", notSent: "no tool wait seen", stock: null, sends: [] }),
     ]);
     assert.include(report, "- drain: 1 of 2 trials held what the driver can see (2 needed).");
-    assert.include(report, "  - drill-drain-1: held.");
+    assert.include(
+      report,
+      "  - drill-drain-1: held; not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
+    );
     assert.include(
       report,
       "  - drill-drain-2: **did not hold**; not sent: no tool wait seen; failed:",
