@@ -130,6 +130,39 @@ describe("Stop trials (Fable 06:02 UTC)", () => {
     assert.include(report, "## Stops (unscored driver output");
   });
 
+  it("shows smoke 7's release of the Stop's hold, with the hold before it (Fable 23:01 UTC)", () => {
+    const noSteer = { variant: "no_steer" as const, steer: null };
+    const report = renderStopTrialReport([
+      record({
+        ...noSteer,
+        hold: { state: "released", inferred: false, reapplied: false, notHolding: false },
+        release: {
+          sentAtMs: 9,
+          holdBefore: "holding",
+          answer: { outcome: "released", heldBy: null },
+        },
+      }),
+      record({
+        ...noSteer,
+        trialId: "stop-2",
+        release: { sentAtMs: 9, holdBefore: "holding", answer: { refused: "not_permitted" } },
+      }),
+      record({ ...noSteer, trialId: "stop-3", release: null }),
+    ]);
+    assert.include(
+      report,
+      "- stop-1 (no_steer): Stop delivered; no steer; hold released; release released, hold before holding; restarted runs 0;",
+    );
+    assert.include(
+      report,
+      "- stop-2 (no_steer): Stop delivered; no steer; hold holding; **release refused** (not_permitted), hold before holding;",
+    );
+    assert.include(
+      report,
+      "- stop-3 (no_steer): Stop delivered; no steer; hold holding; **release asked for but not sent**;",
+    );
+  });
+
   it("reads the runs requested after the Stop on its thread, with their items", () => {
     const db = new NodeSqlite.DatabaseSync(":memory:");
     db.exec(`

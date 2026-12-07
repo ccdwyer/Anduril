@@ -4457,6 +4457,8 @@ async function runStopTrial(
   port: number,
   outDir: string,
   variant: StopVariant,
+  /** Smoke 7 (Fable 23:01 UTC): release the Stop's hold with `releaseStop` after the watch. */
+  release = false,
 ): Promise<void> {
   const startedAtMs = Date.now();
   // Read once, before the server starts: a commit made mid-trial must not rename the driver.
@@ -4470,6 +4472,7 @@ async function runStopTrial(
   let steer: StopTrialRecord["steer"] = null;
   let steerReply: Promise<RaceAnswer> | null = null;
   let stop: StopTrialRecord["stop"] = null;
+  let released: Exclude<StopTrialRecord["release"], undefined> = null;
   let atStop: WorkloadState | null = null;
   let status = "unknown";
   let written = false;
@@ -4563,6 +4566,7 @@ async function runStopTrial(
       stop,
       restartedRuns,
       hold,
+      ...(release ? { release: released } : {}),
       runningAtEnd,
       workload: { atStop, atEnd },
       ...(incomplete === undefined ? {} : { incomplete }),
@@ -4677,6 +4681,39 @@ async function runStopTrial(
         };
         if (steer !== null && steerReply !== null) steer = { ...steer, answer: await steerReply };
         await sleep(Math.max(0, sentAtMs + STOP_WATCH_MS - Date.now()));
+        if (release && exit._tag === "Success") {
+          const holdDb = openDb(home);
+          let before: { state: string } | undefined;
+          try {
+            before = holdDb
+              .prepare("SELECT state FROM factory_steering_stop_holds WHERE command_id = ?")
+              .get(commandId) as { state: string } | undefined;
+          } finally {
+            holdDb.close();
+          }
+          const releaseAtMs = Date.now();
+          const answer = await client
+            .call("factory.steering.releaseStop", { stopCommandId: commandId })
+            .catch((cause: unknown): { _tag: string; value?: unknown; cause?: unknown } => ({
+              _tag: "Failure",
+              cause: redactToken(String(cause), session),
+            }));
+          const result = answer.value as { outcome?: unknown; heldBy?: unknown } | undefined;
+          released = {
+            sentAtMs: releaseAtMs,
+            holdBefore: before?.state ?? null,
+            answer:
+              answer._tag === "Success"
+                ? {
+                    outcome: String(result?.outcome),
+                    heldBy: typeof result?.heldBy === "string" ? result.heldBy : null,
+                  }
+                : {
+                    refused:
+                      typeof answer.cause === "string" ? answer.cause : refusalOf(answer.cause),
+                  },
+          };
+        }
       }
     }
     // Sol S2: after a Stop the evidence is read at the watch's end, whatever the thread command
@@ -5212,6 +5249,7 @@ function b1ReportText(outDir: string) {
         trialId: record.trialId,
         liftShape: liftShape(record),
         drainTrigger: drainTrigger(record),
+        drainPart2: drainOutcome(record).part2,
       })),
       publication_held: evidence(
         publication.filter((record) => record.variant === "held"),
@@ -5327,7 +5365,7 @@ async function main(argv: ReadonlyArray<string>) {
     const [outDir, harness, model, given] = rest;
     if (outDir === undefined || model === undefined) {
       throw new Error(
-        "usage: driver.ts stop <out-dir> <claudeAgent|codex> <model> [steer_pending|no_steer] [--trials N] [--base-port P]",
+        "usage: driver.ts stop <out-dir> <claudeAgent|codex> <model> [steer_pending|no_steer] [--trials N] [--base-port P] [--release]",
       );
     }
     if (harness !== "claudeAgent" && harness !== "codex")
@@ -5346,6 +5384,7 @@ async function main(argv: ReadonlyArray<string>) {
         option("--base-port", 47_500),
         outDir,
         variant as StopVariant,
+        rest.includes("--release"),
       );
     }
     return;

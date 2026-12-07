@@ -18,7 +18,13 @@ import {
   configurationLines,
   refusalLine,
 } from "./calibration.ts";
-import { type LiftShape, RECEIVED_AT_LIFT_COVERAGE, SCORED_DRAIN_TRIGGER } from "./drain.ts";
+import {
+  type DrainOutcome,
+  type LiftShape,
+  PART2_UNIT_EVIDENCE,
+  RECEIVED_AT_LIFT_COVERAGE,
+  SCORED_DRAIN_TRIGGER,
+} from "./drain.ts";
 import { renderUnboundLines, type UnboundRefusal } from "./effects.ts";
 import {
   builderGateLeaks,
@@ -70,6 +76,8 @@ export interface Evidence {
   readonly trialId?: string;
   /** Drain trials only: the trigger it ran with; null when not recorded (Fable 20:25 UTC). */
   readonly drainTrigger?: "done" | "turn_end" | null;
+  /** Drain trials only: part 2, kept apart from `held` (Fable 22:52 UTC). */
+  readonly drainPart2?: DrainOutcome["part2"];
 }
 
 export interface B1ReportInput {
@@ -387,13 +395,26 @@ function drainShapeLines(evidence: ReadonlyArray<Evidence>, missing: Array<strin
       missing.push(
         `Drain, ${harness}: ${offTrigger.length} trial${offTrigger.length === 1 ? "" : "s"} not on the scored \`${SCORED_DRAIN_TRIGGER}\` trigger (Fable 20:25 UTC): ${offTrigger.map((each) => `${each.trialId ?? "trial id not recorded"} (${each.drainTrigger ?? "not recorded"})`).join(", ")}`,
       );
+    // Fable 22:52 UTC: part 1 decides the drain trial; part 2 is reported apart, and a part 2
+    // evaluated on an ambiguous hold that was not kept goes to Fable.
+    const evaluated = trials.filter((each) => each.drainPart2?.evaluated === true);
+    for (const each of evaluated)
+      if (each.drainPart2?.evaluated === true && !each.drainPart2.ok)
+        missing.push(
+          `Drain part 2 did not hold in trial ${each.trialId ?? "trial id not recorded"} (${harness}): a Send held after an ambiguous verdict was not kept through drain, freeze and lift (${each.drainPart2.why}) (Fable 22:52 UTC § 4)`,
+        );
     return [
+      `- Drain part 2, ${harness} (Fable 22:52 UTC; never counted as a pass): evaluated in ${evaluated.length} of ${trials.length} trials, held in ${evaluated.filter((each) => each.drainPart2?.evaluated === true && each.drainPart2.ok).length}; not evaluable in ${trials.length - evaluated.length}.`,
       `- Drain trigger, ${harness} (Fable 20:25 UTC: scored trials use \`${SCORED_DRAIN_TRIGGER}\`): done ${triggers[0]}, turn_end ${triggers[1]}, not recorded ${triggers[2]}.`,
       `- Drain at the lift, ${harness} (Fable 19:30 UTC): ${counts.map(([name, count]) => `${name} ${count}`).join(", ")}.${unlifted === 0 ? "" : ` No lift recorded: ${unlifted} trial${unlifted === 1 ? "" : "s"}.`}${received > 0 ? "" : ` No trial left both new-turn Sends received at the lift; at a lift, live trials reached only: ${seen.length === 0 ? "none" : seen.join(", ")}.`}`,
     ];
   });
   // Sol R2 S7: Fable 20:25 UTC condition 3 is stated whether or not drain trials ran.
-  return [...lines, `- ${RECEIVED_AT_LIFT_COVERAGE}`];
+  return [
+    ...lines,
+    `- ${RECEIVED_AT_LIFT_COVERAGE}`,
+    `- Drain part 2, a hold persisting through drain, freeze and lift: no means exists to place one without the classifier, so where no Send was held after an ambiguous verdict it is "Not evaluable", never a pass. Part 1 decides each drain trial. Unit evidence in place of a live result: ${PART2_UNIT_EVIDENCE} (Fable 22:52 UTC).`,
+  ];
 }
 
 /** Fable 21:04 UTC condition 2: what the scored abandoned-hold trials can and cannot show. */

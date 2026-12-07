@@ -273,22 +273,69 @@ export interface DrainOutcome {
     readonly ok: boolean;
     readonly why?: string;
   }>;
-  /** Legs this build cannot set up, named in the report and never counted as held. */
+  /** Legs this build cannot set up, named in the report and never counted as held; not part 2. */
   readonly notEvaluable: ReadonlyArray<string>;
   /** Whether the held attempt's run ended before the lift (Fable 17:51 UTC); null when not read. */
   readonly oldRunEndedBeforeLift: boolean | null;
   /** Held Sends that ended Blocked, with the reason (Fable 17:47 UTC: never hidden by the order). */
   readonly blocked: ReadonlyArray<{ readonly label: DrainSendLabel; readonly reason: string }>;
+  /**
+   * Part 2 (Fable 22:52 UTC), apart from the pass: evaluated only when a Send was held after an
+   * ambiguous verdict (its own `hold.ambiguous`), else not evaluable and never counted as a pass.
+   */
+  readonly part2:
+    | { readonly evaluated: false; readonly why: string }
+    | { readonly evaluated: true; readonly ok: boolean; readonly why: string };
+  /** Part 1 and every other part the driver can check (Fable 22:52 UTC § 1); never part 2. */
   readonly passed: boolean;
 }
 
+/** The unit test cited in place of a live part 2 result (Fable 22:52 UTC § 3). */
+export const PART2_UNIT_EVIDENCE =
+  '`apps/server/src/factory/steering/SteeringDrainHoldPersistence.test.ts`: "a Send held after an ambiguous verdict stays held through drain, freeze and lift", with the same for a low-confidence verdict and a classifier failure';
+
 /**
  * Fable 22:26 UTC § 1 part 2: a hold that persists through drain, freeze and lift, placed by a
- * means that does not depend on the classifier. None exists without a server change, so this half
- * is never a pass, and a drain trial does not hold while it stands.
+ * means that does not depend on the classifier. None exists (22:52 UTC: nobody builds one), so
+ * unless a Send happens to be held after an ambiguous verdict, this half is not evaluable.
  */
-export const INDEPENDENT_HOLD_NOT_EVALUABLE =
-  "a hold placed without the classifier that persists through drain, freeze and lift (Fable 22:26 UTC § 1 part 2): no such means exists. A verdict releases or keeps every hold; a Send waits for its author's confirmation only behind a newer revision, and only a material verdict makes one; freeze delays a verdict only until the lift; a Stop holds its step only by ending the run this drill needs";
+export const INDEPENDENT_HOLD_NOT_EVALUABLE = `a hold placed without the classifier that persists through drain, freeze and lift (Fable 22:26 UTC § 1 part 2): no such means exists, and no Send in this trial was held after an ambiguous verdict. A verdict releases or keeps every hold; a Send waits for its author's confirmation only behind a newer revision, and only a material verdict makes one; freeze delays a verdict only until the lift; a Stop holds its step only by ending the run this drill needs. Unit evidence in its place: ${PART2_UNIT_EVIDENCE}`;
+
+/**
+ * Fable 22:52 UTC § 4: each hold kept by an ambiguous verdict (ambiguous, low confidence or a
+ * classifier failure, all stored as `hold.ambiguous`) whose Send arrived before the freeze, and
+ * whether it stayed held: no release or withdrawal after the drain was set, and held at the end.
+ */
+export function ambiguousHolds(record: DrainTrialRecord): ReadonlyArray<{
+  readonly commandId: string;
+  readonly persisted: boolean;
+}> {
+  const control = (mode: string) =>
+    record.events.find(
+      (event) => payloadOf(event).type === "control.changed" && payloadOf(event).mode === mode,
+    );
+  const drain = control("drain");
+  const freeze = control("freeze");
+  if (drain === undefined || freeze === undefined || control("open") === undefined) return [];
+  const holdEvent = (event: FactoryEvent, holdId: string, types: ReadonlyArray<string>) =>
+    types.includes(payloadOf(event).type ?? "") &&
+    (event.payload as { holdId?: string }).holdId === holdId;
+  return (record.holdRows ?? []).flatMap((row) => {
+    const received = record.events.find(
+      (event) =>
+        payloadOf(event).type === "steer.received" && payloadOf(event).commandId === row.commandId,
+    );
+    const ambiguous = record.events.some((event) =>
+      holdEvent(event, row.holdId, ["hold.ambiguous"]),
+    );
+    if (!ambiguous || received === undefined || received.seq > freeze.seq) return [];
+    const released = record.events.some(
+      (event) =>
+        event.seq > drain.seq && holdEvent(event, row.holdId, ["hold.released", "hold.withdrawn"]),
+    );
+    return [{ commandId: row.commandId, persisted: !released && row.state === "held" }];
+  });
+}
 
 /** The cause a verdict row names: the classifier, or a person (the author's clarification). */
 const VERDICT_CAUSES: Readonly<Record<string, string>> = {
@@ -758,16 +805,25 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
       ? []
       : [{ label: each.label, reason: payloadOf(last).reason ?? "no reason recorded" }];
   });
+  // Fable 22:52 UTC: part 2 is reported on its own and never decides the pass.
+  const ambiguous = ambiguousHolds(record);
+  const part2: DrainOutcome["part2"] =
+    ambiguous.length === 0
+      ? { evaluated: false, why: INDEPENDENT_HOLD_NOT_EVALUABLE }
+      : {
+          evaluated: true,
+          ok: ambiguous.every((each) => each.persisted),
+          why: ambiguous
+            .map((each) => `${each.commandId} ${each.persisted ? "stayed held" : "**not kept**"}`)
+            .join(", "),
+        };
   return {
     holds,
-    notEvaluable: [
-      ...(stepEnded ? [NEW_TURN_NOT_EVALUABLE] : notEvaluable),
-      INDEPENDENT_HOLD_NOT_EVALUABLE,
-    ],
+    notEvaluable: stepEnded ? [NEW_TURN_NOT_EVALUABLE] : notEvaluable,
     oldRunEndedBeforeLift,
     blocked,
-    // Fable 22:26 UTC § 1 part 2 is not evaluable, never a pass, so no drain trial holds yet.
-    passed: false,
+    part2,
+    passed: holds.every((each) => each.ok) && record.incomplete === undefined,
   };
 }
 
@@ -779,6 +835,12 @@ const holdReceiptOf = (record: DrainTrialRecord) =>
       payloadOf(event).commandId === record.holdCommandId,
   );
 
+/** Part 2 apart from the verdict (Fable 22:52 UTC § 2): its result, or why it is not evaluable. */
+export const part2Text = (part2: DrainOutcome["part2"]) =>
+  part2.evaluated
+    ? `part 2 evaluated (a Send held after an ambiguous verdict): ${part2.ok ? "held" : "**did not hold**"} (${part2.why})`
+    : `part 2 **not evaluable**, never counted as a pass: ${part2.why}`;
+
 export function renderDrainReport(records: ReadonlyArray<DrainTrialRecord>): string {
   const lines = ["## Drill: drain during an active run (unscored driver output)", ""];
   for (const harness of ["claudeAgent", "codex"] as const) {
@@ -788,12 +850,12 @@ export function renderDrainReport(records: ReadonlyArray<DrainTrialRecord>): str
     lines.push(
       `### ${harness}`,
       "",
-      `- drain: ${outcomes.filter((each) => each.outcome.passed).length} of ${outcomes.length} trials held what the driver can see (${DRAIN_TRIALS} needed).`,
+      `- drain: ${outcomes.filter((each) => each.outcome.passed).length} of ${outcomes.length} trials held part 1 and every other part the driver can check (${DRAIN_TRIALS} needed). Part 2 is reported on its own and never counted toward this (Fable 22:52 UTC): evaluated in ${outcomes.filter((each) => each.outcome.part2.evaluated).length}, held in ${outcomes.filter((each) => each.outcome.part2.evaluated && each.outcome.part2.ok).length}.`,
     );
     for (const { record, outcome } of outcomes) {
       const failed = outcome.holds.filter((each) => !each.ok);
       lines.push(
-        `  - ${record.trialId} (trigger ${drainTrigger(record) ?? "not recorded"}): ${outcome.passed ? "held" : failed.length === 0 && record.incomplete === undefined ? "**not evaluable**: every part the driver can check held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.oldRunEndedBeforeLift === null ? "" : outcome.oldRunEndedBeforeLift ? "; the old run ended before the lift" : "; the old run was still running at the lift"}${heldShape(record)}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+        `  - ${record.trialId} (trigger ${drainTrigger(record) ?? "not recorded"}): ${outcome.passed ? "held" : "**did not hold**"}; ${part2Text(outcome.part2)}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.oldRunEndedBeforeLift === null ? "" : outcome.oldRunEndedBeforeLift ? "; the old run ended before the lift" : "; the old run was still running at the lift"}${heldShape(record)}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
       );
     }
     lines.push(
