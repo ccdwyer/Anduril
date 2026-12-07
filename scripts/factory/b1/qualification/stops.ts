@@ -121,6 +121,10 @@ export function renderStopReport(
     const count = (kind: StopSample["kind"]) =>
       samples.filter((sample) => sample.kind === kind).length;
     const late = times.filter((time) => time > STOP_MISS_MS).length;
+    // Seen live on Codex: upstream's end time in whole seconds can fall before the receipt. Such a
+    // sample is counted, never used for the median or the max (Sol S4).
+    const early = times.filter((time) => time < 0).length;
+    const timed = times.filter((time) => time >= 0);
     const refusals = collected.flatMap((each) => each.scheduleRefusals);
     const mapped = refusals.filter((refusal) => refusal.mapped).length;
     const settled = [...SETTLED_BY, null]
@@ -131,7 +135,7 @@ export function renderStopReport(
       "",
       `- Stops: ${stops.length} (${settled}).`,
       `- Failed Stops: ${stops.filter((row) => row.failed).length}.`,
-      `- Interrupt timing, receipt to upstream's end of the turn: ${times.length} samples${times.length === 0 ? "" : ` (median ${times[Math.floor((times.length - 1) / 2)]} ms, max ${times.at(-1)} ms)`}; misses ${late + count("miss")} (over ${STOP_MISS_MS} ms ${late}, no end recorded ${count("miss")}); end time unknown ${count("end_time_unknown")} (end recorded without upstream's time; neither hit nor miss).`,
+      `- Interrupt timing, receipt to upstream's end of the turn: ${times.length} samples${timed.length === 0 ? "" : ` (median ${timed[Math.floor((timed.length - 1) / 2)]} ms, max ${timed.at(-1)} ms${early === 0 ? "" : `, of the ${timed.length} that end at or after the receipt`})`}; misses ${late + count("miss")} (over ${STOP_MISS_MS} ms ${late}, no end recorded ${count("miss")}); end time unknown ${count("end_time_unknown")} (end recorded without upstream's time; neither hit nor miss).${early === 0 ? "" : ` Ending before the Stop's receipt: ${early} (upstream's end time is coarser than the receipt; no delivery time).`}`,
       `- Inferred restarts: ${collected.reduce((sum, each) => sum + each.inferredRestarts, 0)}.`,
       `- Refused scheduled tasks: ${refusals.length} (shown on a step ${mapped}, not mapped to a step ${refusals.length - mapped}).`,
     );

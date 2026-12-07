@@ -1,8 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off globalDate:off globalFetch:off - A host-side trial driver; plain Node keeps it small.
 /**
  * B1-20 live trials, unscored, one guarded pilot home per trial. Commands: `run` (R4/R5), `steer`
- * (R8/R9/R10/N6 Sends), `race` (§ 3.6 classes), `drill` (§ 3.7), `hashes`, and the reports
- * `report`, `steer-report`, `race-report` and `drill-report <out>`. No arguments shows usage.
+ * (R8/R9/R10/N6 Sends), `race` (§ 3.6 classes), `drill` (§ 3.7), `stop` (Stop trials), `hashes`,
+ * and the reports `report`, `steer-report`, `race-report`, `drill-report` and `stop-report <out>`.
+ * No arguments shows usage.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -71,6 +72,18 @@ import {
 } from "./abandoned.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 import { readStops, renderStopReport, type StopEvidence } from "./stops.ts";
+import {
+  readRestartedRuns,
+  renderStopTrialReport,
+  STOP_AFTER_MS,
+  STOP_STEER_AFTER_MS,
+  STOP_STEER_TEXT,
+  STOP_VARIANTS,
+  STOP_WATCH_MS,
+  type StopTrialRecord,
+  type StopVariant,
+  type WorkloadState,
+} from "./stopTrials.ts";
 import {
   type Calibration,
   type CompactionWindow,
@@ -2109,6 +2122,303 @@ async function runAbandonedTrial(
   }
 }
 
+/** The Stop trial's workload: the race workload, its steer and its timing. */
+export const stopWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      canonical({
+        race: raceWorkloadHash(),
+        steer: STOP_STEER_TEXT,
+        timing: { STOP_STEER_AFTER_MS, STOP_AFTER_MS, STOP_WATCH_MS },
+      }),
+    )
+    .digest("hex");
+
+/** The workload's head, status and changed files' contents, hashed; paths only are kept. */
+function workloadState(workload: string): WorkloadState {
+  const git = (...args: string[]) =>
+    NodeChildProcess.execFileSync("git", ["-C", workload, ...args], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+    });
+  const head = git("rev-parse", "HEAD").trim();
+  const status = git("status", "--porcelain=v1", "-uall")
+    .split("\n")
+    .filter((line) => line !== "");
+  const hash = NodeCrypto.createHash("sha256").update(head).update(status.join("\n"));
+  for (const line of status) {
+    const file = NodePath.join(workload, line.slice(3));
+    const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false });
+    hash.update(stat?.isFile() === true ? NodeFS.readFileSync(file) : "<not a file>");
+  }
+  return { head, status, digest: hash.digest("hex") };
+}
+
+/**
+ * Stop trial: a factory Stop 8 s into the fixture's first tool, with a steer sent at 4 s or none.
+ * The trial then watches for 60 s and checks every run requested after the Stop (Fable 06:02
+ * UTC). Unscored. The steer's text and the session token are never written.
+ */
+async function runStopTrial(
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+  variant: StopVariant,
+): Promise<void> {
+  const startedAtMs = Date.now();
+  const trialId = `stop-${variant.replace("_", "-")}-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  let home: string | null = null;
+  let server: NodeChildProcess.ChildProcess | null = null;
+  let session = "";
+  let client: Awaited<ReturnType<typeof steeringClient>> | null = null;
+  let notSent: string | undefined;
+  let steer: StopTrialRecord["steer"] = null;
+  let steerReply: Promise<RaceAnswer> | null = null;
+  let stop: StopTrialRecord["stop"] = null;
+  let atStop: WorkloadState | null = null;
+  let status = "unknown";
+  let written = false;
+  const write = (failure?: string) => {
+    // Sol S3: each read stands alone, and one that fails is recorded as unknown, never as zero.
+    const unread: Array<string> = [];
+    const tryRead = <A>(what: string, read: (home: string) => A): A | null => {
+      try {
+        if (home === null) throw new Error("the pilot home was never set up");
+        return read(home);
+      } catch (cause) {
+        unread.push(`${what}: ${redactToken(String(cause), session)}`);
+        return null;
+      }
+    };
+    const attempt = <A>(what: string, read: (db: NodeSqlite.DatabaseSync) => A): A | null =>
+      tryRead(what, (at) => {
+        const db = openDb(at);
+        try {
+          return read(db);
+        } finally {
+          db.close();
+        }
+      });
+    // The workload is read from git, apart from the database.
+    const atEnd = tryRead("workload", (at) => workloadState(NodePath.join(at, "workload")));
+    const restartedRuns =
+      stop === null
+        ? []
+        : attempt("restarted runs", (db) => readRestartedRuns(db, stop!.commandId));
+    // The read is wrapped, so a hold that does not exist stays apart from one not read.
+    const holdRead =
+      stop === null
+        ? { value: null }
+        : attempt("hold", (db) => {
+            const row = db
+              .prepare(
+                `SELECT state, inferred_attempt_id AS inferred, reapplied_attempt_id AS reapplied,
+                   not_holding_at AS notHolding
+                 FROM factory_steering_stop_holds WHERE command_id = ?`,
+              )
+              .get(stop!.commandId) as
+              | {
+                  state: string;
+                  inferred: string | null;
+                  reapplied: string | null;
+                  notHolding: string | null;
+                }
+              | undefined;
+            return {
+              value:
+                row === undefined
+                  ? null
+                  : {
+                      state: row.state,
+                      inferred: row.inferred !== null,
+                      reapplied: row.reapplied !== null,
+                      notHolding: row.notHolding !== null,
+                    },
+            };
+          });
+    const hold: StopTrialRecord["hold"] = holdRead === null ? "not read" : holdRead.value;
+    const runningAtEnd = attempt(
+      "open runs",
+      (db) =>
+        (
+          db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs WHERE completed_at IS NULL",
+            )
+            .get() as { n: number }
+        ).n,
+    );
+    const incomplete =
+      failure ?? (unread.length === 0 ? undefined : `evidence not collected: ${unread.join("; ")}`);
+    const record: StopTrialRecord = {
+      stops: stopsOf(home),
+      trialId,
+      trial: "stop",
+      variant,
+      driver: driverVersion(),
+      workloadHash: stopWorkloadHash(),
+      harness,
+      model,
+      ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
+      status,
+      startedAtMs,
+      ...(notSent === undefined ? {} : { notSent }),
+      steer,
+      stop,
+      restartedRuns,
+      hold,
+      runningAtEnd,
+      workload: { atStop, atEnd },
+      ...(incomplete === undefined ? {} : { incomplete }),
+    };
+    NodeFS.mkdirSync(NodePath.join(outDir, "stop", harness), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(outDir, "stop", harness, `${trialId}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    written = true;
+  };
+  try {
+    const first = startPilot(trialId, port);
+    home = first.home;
+    server = first.server;
+    const workload = NodePath.join(home, "workload");
+    writeFiles(workload, RACE_WORKLOAD_FILES);
+    commitWorkload(workload, "Stop trial workload");
+    await addProject(trialId, home, port);
+    session = pilot(
+      'pilot_t3 "$0" auth session issue --token-only --label "B1 Stop trial client"',
+      home,
+    ).trim();
+    client = await steeringClient(`http://127.0.0.1:${port}`, session);
+    const thread = pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, trialId, harness, model],
+      RACE_REQUEST,
+    );
+    let finished = false;
+    void thread.then(() => (finished = true));
+    const requestId = await waitForRequest(home, () => finished);
+    let tool: { waitId: string; openedAt: number } | null = null;
+    for (
+      let tries = 0;
+      tries < 480 && tool === null && requestId !== null && !finished;
+      tries += 1
+    ) {
+      const wait = fixtureToolWait(readSendSnapshot(home, requestId));
+      if (wait !== undefined) tool = { waitId: wait.id, openedAt: wait.openedAt };
+      else await sleep(250);
+    }
+    if (requestId === null || tool === null) {
+      notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
+    } else {
+      if (variant === "steer_pending") {
+        await sleep(Math.max(0, tool.openedAt + STOP_STEER_AFTER_MS - Date.now()));
+        const read = readSendSnapshot(home, requestId);
+        if (read !== null && fixtureToolWait(read, tool.waitId) !== undefined) {
+          const commandId = `${trialId}-steer`;
+          // Sol S1: the Stop keeps its own time, whenever the steer's reply comes.
+          steerReply = client
+            .call("factory.steering.send", {
+              commandId,
+              requestId,
+              target: { stepId: read.stepId, seenAttemptId: read.attemptId },
+              expectedIntentRevision: read.revision,
+              kind: "steer",
+              content: STOP_STEER_TEXT,
+            })
+            .then(toRaceAnswer, (cause: unknown) => ({
+              refused: redactToken(String(cause), session),
+              answeredAtMs: null,
+            }));
+          steer = {
+            commandId,
+            answer: { refused: "no answer before collection", answeredAtMs: null },
+            tieAtStop: null,
+          };
+        } else {
+          notSent = "tool closed before the steer";
+        }
+      }
+      await sleep(Math.max(0, tool.openedAt + STOP_AFTER_MS - Date.now()));
+      const read = readSendSnapshot(home, requestId);
+      if (notSent !== undefined) {
+        // The steer could not go, so this is not the trial its variant names.
+      } else if (read === null || fixtureToolWait(read, tool.waitId) === undefined) {
+        notSent = "tool closed before the Stop";
+      } else {
+        if (steer !== null) {
+          const db = openDb(home);
+          try {
+            const tie = db
+              .prepare(
+                "SELECT state FROM factory_steering_claude_ties WHERE command_id = ? ORDER BY tied_at DESC LIMIT 1",
+              )
+              .get(steer.commandId) as { state: string } | undefined;
+            steer = { ...steer, tieAtStop: tie?.state ?? null };
+          } finally {
+            db.close();
+          }
+        }
+        atStop = workloadState(workload);
+        const commandId = `${trialId}-stop`;
+        const sentAtMs = Date.now();
+        const exit = await client
+          .call("factory.steering.stop", { commandId, requestId, stepId: read.stepId })
+          .catch((cause: unknown): { _tag: string; value?: unknown; cause?: unknown } => ({
+            _tag: "Failure",
+            cause: redactToken(String(cause), session),
+          }));
+        const value = exit.value as { state?: unknown; duplicate?: unknown } | undefined;
+        stop = {
+          commandId,
+          sentAtMs,
+          answer:
+            exit._tag === "Success"
+              ? { state: String(value?.state), duplicate: value?.duplicate === true }
+              : { refused: typeof exit.cause === "string" ? exit.cause : refusalOf(exit.cause) },
+        };
+        if (steer !== null && steerReply !== null) steer = { ...steer, answer: await steerReply };
+        await sleep(Math.max(0, sentAtMs + STOP_WATCH_MS - Date.now()));
+      }
+    }
+    // Sol S2: after a Stop the evidence is read at the watch's end, whatever the thread command
+    // does. Without one, the command gets a minute to answer.
+    const started =
+      stop === null
+        ? await Promise.race([thread, sleep(60_000).then(() => null)])
+        : await Promise.race([thread, sleep(0).then(() => null)]);
+    status =
+      started === null
+        ? stop === null
+          ? "thread command did not answer"
+          : "thread command still waiting at the watch's end"
+        : (() => {
+            try {
+              return String(
+                (JSON.parse(started.stdout) as { status?: unknown }).status ?? "unknown",
+              );
+            } catch {
+              return `exit ${started.code}`;
+            }
+          })();
+    write();
+    console.log(`${trialId}: ${status}, ${stop === null ? `no Stop (${notSent})` : "Stop sent"}`);
+  } catch (cause) {
+    if (!written) write(redactToken(String(cause), session));
+    throw cause;
+  } finally {
+    client?.close();
+    if (home !== null && server !== null) await stopPilot(trialId, home, server);
+  }
+}
+
 /** A refusal's tag and reason, never its message. */
 function refusalOf(cause: unknown): string {
   const failure = (Array.isArray(cause) ? cause : [cause]).find(
@@ -2227,6 +2537,53 @@ async function main(argv: ReadonlyArray<string>) {
       `${JSON.stringify(summaries, null, 2)}\n`,
     );
     console.log([renderSteeringReport(summaries), renderStopReport(records)].join("\n"));
+    return;
+  }
+  if (command === "stop-report") {
+    const outDir = rest[0]!;
+    const records = ["claudeAgent", "codex"].flatMap((harness) => {
+      const dir = NodePath.join(outDir, "stop", harness);
+      if (!NodeFS.existsSync(dir)) return [];
+      return NodeFS.readdirSync(dir)
+        .filter((name) => name.endsWith(".json"))
+        .map(
+          (name) =>
+            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as StopTrialRecord,
+        );
+    });
+    for (const record of records) {
+      if (record.workloadHash !== stopWorkloadHash()) {
+        throw new Error(`${record.trialId}: ran a different Stop workload than this one`);
+      }
+    }
+    console.log(renderStopTrialReport(records));
+    return;
+  }
+  if (command === "stop") {
+    const [outDir, harness, model, given] = rest;
+    if (outDir === undefined || model === undefined) {
+      throw new Error(
+        "usage: driver.ts stop <out-dir> <claudeAgent|codex> <model> [steer_pending|no_steer] [--trials N] [--base-port P]",
+      );
+    }
+    if (harness !== "claudeAgent" && harness !== "codex")
+      throw new Error(`unknown harness ${harness}`);
+    const variant = given === undefined || given.startsWith("--") ? "steer_pending" : given;
+    if (!STOP_VARIANTS.includes(variant as StopVariant))
+      throw new Error(`unknown Stop variant ${variant}`);
+    const option = (name: string, fallback: number) => {
+      const index = rest.indexOf(name);
+      return index === -1 ? fallback : Number(rest[index + 1]);
+    };
+    for (let trial = 0; trial < option("--trials", 1); trial += 1) {
+      await runStopTrial(
+        harness,
+        model,
+        option("--base-port", 47_500),
+        outDir,
+        variant as StopVariant,
+      );
+    }
     return;
   }
   if (command === "race-report") {
@@ -2425,7 +2782,7 @@ async function main(argv: ReadonlyArray<string>) {
   }
   if (command !== "run")
     throw new Error(
-      "usage: driver.ts run|steer|race|drill|hashes|report|steer-report|race-report|drill-report ...",
+      "usage: driver.ts run|steer|race|drill|stop|hashes|report|steer-report|race-report|drill-report|stop-report ...",
     );
   const [outDir, harness, model, selector] = rest;
   if (outDir === undefined || model === undefined || selector === undefined) {
