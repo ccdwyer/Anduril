@@ -52,6 +52,10 @@ export const factorySteeringEnvironment = {
     label: label("escalate"),
     tag: FACTORY_STEERING_WS_METHODS.escalate,
   }),
+  releaseStop: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: label("release-stop"),
+    tag: FACTORY_STEERING_WS_METHODS.releaseStop,
+  }),
 };
 
 // Failures are the composer's to show: it reads each outcome, so none is reported twice.

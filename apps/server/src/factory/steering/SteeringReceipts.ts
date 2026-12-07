@@ -5,6 +5,7 @@ import {
   SteeringHoldId,
   SteeringReceipt,
   SteeringSend,
+  SteeringStopRelease,
   type FactoryStepId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -20,6 +21,7 @@ import { decideReceiptRouting } from "./conflictRules.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { recordTransition } from "./SteeringAttribution.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
+import { heldByOf, makeLiftStopHold } from "./SteeringStopHolds.ts";
 
 export class SteeringCommandIdReused extends Schema.TaggedError<SteeringCommandIdReused>()(
   "SteeringCommandIdReused",
@@ -59,7 +61,8 @@ export class SteeringResendRefused extends Schema.TaggedError<SteeringResendRefu
 }
 
 // Fable 18:08 UTC: a Claude steer queued behind its turn, or seen running after it, offers only
-// Stop and escalate; it may still run, so a second copy is not sent.
+// Stop and escalate; it may still run, so a second copy is not sent. A hand-off a Stop caught in
+// flight may be sent again, through the release rule (Fable 02:47 UTC).
 const NO_RESEND_REASONS = new Set(["queued_after_turn", "ran_after_turn"]);
 
 export class SteeringReceiptStoreError extends Schema.TaggedError<SteeringReceiptStoreError>()(
@@ -108,6 +111,12 @@ const encodeSendJson = Schema.encodeSync(Schema.fromJsonString(SteeringSend));
 // Rows are written only by this module; a row that fails to decode is a defect.
 const decodeHold = Schema.decodeUnknownSync(SteeringHold);
 const decodeReceipt = Schema.decodeUnknownSync(SteeringReceipt);
+const encodeStopRelease = Schema.encodeSync(Schema.fromJsonString(SteeringStopRelease));
+const decodeStopRelease = Schema.decodeUnknownSync(Schema.fromJsonString(SteeringStopRelease));
+
+/** The command a reused id is compared on: `releasesStop` is not part of it (Fable, 02:44 UTC). */
+const storedSendJson = ({ releasesStop: _releasesStop, ...send }: SteeringSend) =>
+  encodeSendJson(send);
 
 // JSON keeps the pair unambiguous: both ids may contain the separator characters.
 const holdIdFor = (commandId: CommandId, stepId: FactoryStepId) =>
@@ -124,6 +133,7 @@ interface CommandRow {
   readonly retargeted_from_attempt_id: string | null;
   readonly current_intent_revision: number | null;
   readonly undeliverable_reason: string | null;
+  readonly stop_release_json: string | null;
 }
 
 interface HoldRow {
@@ -138,6 +148,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
   const appendEvent = yield* makeAppendSteeringEvent;
+  const liftStopHold = yield* makeLiftStopHold;
 
   const storeError = (operation: string, commandId: CommandId) => (cause: SqlError.SqlError) =>
     new SteeringReceiptStoreError({ operation, commandId, cause });
@@ -151,7 +162,7 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<CommandRow>`
         SELECT receipt_order, command_id, payload_json, request_id, kind, delivery_state,
                target_attempt_id, retargeted_from_attempt_id, current_intent_revision,
-               undeliverable_reason
+               undeliverable_reason, stop_release_json
         FROM factory_steering_commands
         WHERE command_id = ${commandId}
       `;
@@ -175,6 +186,8 @@ const make = Effect.gen(function* () {
         retargetedFromAttemptId: row.retargeted_from_attempt_id,
         currentIntentRevision: row.current_intent_revision,
         undeliverableReason: row.undeliverable_reason,
+        stopRelease:
+          row.stop_release_json === null ? null : decodeStopRelease(row.stop_release_json),
         holds: holds.map((hold) =>
           decodeHold({
             holdId: hold.hold_id,
@@ -223,6 +236,10 @@ const make = Effect.gen(function* () {
     if (resent !== undefined) {
       return yield* refuse("resend_exists", CommandId.make(resent.command_id));
     }
+    const caughtInFlight = yield* sql`
+      SELECT 1 FROM factory_steering_stop_in_flight WHERE command_id = ${oldCommandId}
+    `;
+    if (caughtInFlight.length > 0) return;
     if (old.delivery_state !== "blocked") return yield* refuse("resend_not_blocked");
     if (old.blocked_reason !== null && NO_RESEND_REASONS.has(old.blocked_reason)) {
       return yield* refuse("resend_not_allowed");
@@ -232,7 +249,7 @@ const make = Effect.gen(function* () {
   const receive: SteeringReceipts["Service"]["receive"] = Effect.fn("SteeringReceipts.receive")(
     function* (send) {
       yield* Effect.annotateCurrentSpan({ commandId: send.commandId, kind: send.kind });
-      const payloadJson = encodeSendJson(send);
+      const payloadJson = storedSendJson(send);
       return yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -241,7 +258,24 @@ const make = Effect.gen(function* () {
               if (existing.value.row.payload_json !== payloadJson) {
                 return yield* new SteeringCommandIdReused({ commandId: send.commandId });
               }
-              return { receipt: existing.value.receipt, duplicate: true };
+              const receipt = existing.value.receipt;
+              if (send.releasesStop === undefined) return { receipt, duplicate: true };
+              // A resend lifts nothing. It repeats the first answer only while that still holds:
+              // the same Stop named and the same Stop holding the step (Sol R2-6).
+              const heldBy = yield* heldByOf(sql, send.requestId, send.target.stepId);
+              if (
+                receipt.stopRelease?.named === send.releasesStop &&
+                receipt.stopRelease.heldBy === heldBy
+              ) {
+                return { receipt, duplicate: true };
+              }
+              return {
+                receipt: {
+                  ...receipt,
+                  stopRelease: { outcome: "duplicate" as const, named: send.releasesStop, heldBy },
+                },
+                duplicate: true,
+              };
             }
             if (send.resendOf !== undefined) yield* checkResend(send, send.resendOf);
 
@@ -293,6 +327,35 @@ const make = Effect.gen(function* () {
               )
             `;
             yield* recordTransition(sql, send.commandId, "send", send.author);
+            // Fable 02:44 UTC: only a Send naming the Stop holding its step lifts it, at receipt.
+            const named = send.releasesStop ?? null;
+            const lifted =
+              named === null
+                ? null
+                : yield* liftStopHold({
+                    stopCommandId: named,
+                    requestId: send.requestId,
+                    stepId: send.target.stepId,
+                    byCommandId: send.commandId,
+                    actor: send.author,
+                    at: receivedAt,
+                  });
+            const heldBy = yield* heldByOf(sql, send.requestId, send.target.stepId);
+            const outcome =
+              lifted === null
+                ? heldBy === null
+                  ? null
+                  : ("missing" as const)
+                : lifted.outcome === "already_released"
+                  ? ("stale" as const)
+                  : lifted.outcome;
+            if (outcome !== null) {
+              yield* sql`
+                UPDATE factory_steering_commands
+                SET stop_release_json = ${encodeStopRelease({ outcome, named, heldBy })}
+                WHERE command_id = ${send.commandId}
+              `;
+            }
             // An undeliverable Send reaches no agent, so there is nothing to hold; the author
             // picks a new target with a new command.
             if (routing._tag !== "Undeliverable") {

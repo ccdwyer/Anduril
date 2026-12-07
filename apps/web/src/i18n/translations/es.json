@@ -22616,6 +22616,8 @@
   "83fd6bced59b975d": "Redirección de la factory",
   "7cde19d70c1eee34": "Factory congelada: una corrección sigue llegando a un turno abierto. Una que necesita un turno nuevo queda retenida mientras dure la congelación",
   "deef9ae7414ecf18": "Factory en vaciado: las correcciones se reciben; no empiezan solicitudes nuevas",
+  "4721d1bc9cdd2892": ["Se envió una Detención a ", ["label"], "."],
+  "6471373e848ec107": [["label"], " está detenido."],
   "fc13b98c9e67b944": "Corrección",
   "14861b9522f0ec88": ["Corrección para ", ["label"]],
   "2f73e7ab823d88df": "Dile al agente qué debe cambiar",
@@ -22636,7 +22638,9 @@
     ]
   ],
   "2df1d6367cb1e300": ["Redirigir a ", ["label"]],
+  "e5c4e922a5b0da67": ["Redirigir a ", ["label"], " y dejar que vuelva a ejecutarse"],
   "9e40f6b26d9a2137": "Poner en cola para el próximo turno",
+  "91a5f3d84b6ca11c": "Poner en cola y dejar que vuelva a ejecutarse",
   "e3fcd929eb8ea654": ["Detener ", ["label"]],
   "7763a1d3bb47ddb8": [
     ["harness"],
@@ -22650,6 +22654,9 @@
   "19add2c04e8809aa": "Tus correcciones",
   "84442e4f5cce55d9": ["En cola para ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Para ", ["label"], ": ", ["content"]],
+  "88ad74134e63a1ac": "Esto dejó que el paso detenido vuelva a ejecutarse",
+  "495ca3609af7bcd3": "El paso se volvió a detener después de que escribieras esto, así que sigue detenido",
+  "0f1d6496b475d60f": "El paso sigue detenido",
   "9761c269f52d3724": ["Escalado al propietario del proyecto a las ", ["time"]],
   "77447ac730bb66a1": [
     "Escalado al propietario del proyecto, ",
@@ -22680,9 +22687,17 @@
   "4bca5f2ac70d97cf": "Cambia el plan",
   "e26237b42e8239d3": "No cambia el plan",
   "de5dd95927ea9cdb": "Enviar de nuevo",
+  "1f8743c2247cc8c8": "Enviarla de nuevo y dejar que el paso vuelva a ejecutarse",
+  "c8f1b3ef9d6a580e": "Enviarla de todos modos",
+  "4ab20eee2714c79f": "Enviarla de todos modos y dejar que el paso vuelva a ejecutarse",
+  "9d98f6ce4cc7486d": "Retirarla",
   "962f025b60e8d839": "Escalar al propietario del proyecto",
   "61fa4e93f166890e": "Elegir quién lo recibe",
+  "587e5f9f2456beb2": "Enviar esto deja que vuelva a ejecutarse.",
+  "454633509ab389ab": "Enviar esto deja que vuelva a ejecutarse; la congelación sigue vigente.",
+  "156556fc4b7aefbb": "Enviar esto deja que vuelva a ejecutarse; el vaciado sigue vigente.",
   "51defc08ac9c2a25": "Sin enviar: la factory todavía no lo ha recibido",
+  "26082f41edf9f2c7": "No enviado: detuviste este paso después de escribirla",
   "446987fe19be57f1": "Recibido por la factory",
   "1142af7d7aa21d37": "Recibido, enviándolo al agente",
   "93efd294d06e3d5a": "Requiere tu atención: el plan cambió después de que escribieras esto. Confirma que sigue siendo válido o retíralo",
@@ -22693,6 +22708,7 @@
   "504539d108329a1f": "Aplicado, pero su comprobación falló",
   "0626108ab74fb9ea": "Retirado",
   "f6bd45b274f3ff65": ["Enviándola de nuevo. La nueva: ", ["status"]],
+  "cc9f48e06b22c933": "Se volvió a enviar, pero la nueva no se envió: detuviste este paso después de escribirla",
   "ee92a15a9eb8e00a": "Ya se envió de nuevo",
   "77c475fb204869a9": ["Enviada de nuevo. La nueva: ", ["status"]],
   "c2c704446b391548": [
@@ -22710,6 +22726,9 @@
   "84122215a9594ae4": "Se escaló porque el turno del agente terminó antes de que la recibiera",
   "7b6155f6bff66a06": "Se escaló porque llegó al agente después de que terminara su turno",
   "0880a93bcf0eea06": "Se escaló porque la sesión del agente terminó con esto aún en cola",
+  "6e7a20400dba5f6e": "Se escaló porque el paso estaba detenido",
+  "33f56185dd76a801": "Detenido: tu Detención la interceptó de camino al agente. No se vuelve a enviar",
+  "cd843e227362b442": "Detención enviada: tu Detención la interceptó de camino al agente. No se vuelve a enviar",
   "a6912826bd6f0726": "No enviado: no puedes redirigir esta solicitud",
   "2f6d2f01e5c2491d": "No enviado: esta página va por delante del servidor. Recarga e inténtalo de nuevo",
   "89ada909f2e91d9f": "No enviado: esta corrección entra en conflicto con una anterior",
@@ -22746,6 +22765,7 @@
   "eb0c614acbf2f18e": "Bloqueado: el turno del agente terminó antes de que lo tomara. Sigue en la cola del agente y probablemente se ejecutará como trabajo nuevo. Detén al agente si ese trabajo no debe continuar",
   "fdc024507fc68e4d": "Bloqueado: llegó al agente después de que terminara su turno, y el agente empezó a tratarlo como trabajo nuevo. Detén al agente si ese trabajo no debe continuar",
   "bfc29ebcf1e06f67": "Bloqueado: la sesión del agente terminó con esto aún en cola, y no se ha ejecutado",
+  "7174f4394f4d2e90": "Bloqueado, no enviado: el paso está detenido",
   "620e2e679f4328ee": "No aplicado: la siguiente acción del agente no la siguió",
   "0d1f404dfd494941": "Aún no aplicado: el agente actuó antes de que se aplicara el cambio de plan",
   "67c39b02fa34655c": "No aplicado: la siguiente acción del agente la contradice",
@@ -22765,9 +22785,50 @@
   "d9ac644b97b92738": "Solo texto durante una ejecución de la factory: los adjuntos y la voz están desactivados.",
   "b75cbdc89155dd73": "Estás sin conexión. Las correcciones sin enviar se volverán a enviar cuando te reconectes.",
   "b1df288442116b29": "Ningún paso puede recibir correcciones ahora mismo.",
+  "161de8e4729de753": "La fábrica ya tenía esta corrección, así que enviarla de nuevo no cambió nada",
   "2efea45e110e46f8": "El turno terminó antes de que el agente la leyera, así que continuó en un turno nuevo.",
   "c75d35c56a9de824": "El paso se reinició, así que esto fue a su nuevo intento.",
   "088f5255397c681f": "Enviada de nuevo en lugar de una corrección anterior",
+  "c19eb958b5e38cba": "No se liberó nada",
+  "6b65f62f955c24b4": "Ahora una Detención más reciente retiene este paso. Libera esa en su lugar.",
+  "bfe0cafa290107c1": "La fábrica no tiene ninguna Detención que liberar aquí.",
+  "15711ad55491e203": "Pasos detenidos",
+  "5069df0a4574c7da": "Dejar que este paso vuelva a ejecutarse",
+  "c436e3059ad63140": [
+    "Detención enviada a las ",
+    ["time"],
+    ": la fábrica pidió a la ejecución que se detuviera. Las correcciones a este paso quedan retenidas"
+  ],
+  "ee96b92299f96d96": [
+    "Detenido. La Detención se envió a las ",
+    ["time"],
+    "; sigue detenido hasta que se libere"
+  ],
+  "3ae5ebba38f7f410": "La Detención no se mantiene: la ejecución se reinició, o siguió en marcha, después de que la fábrica le pidiera detenerse",
+  "5e5fba52e093711e": "La fábrica se reinició mientras esta Detención estaba en curso y la completó al arrancar",
+  "c6e42c23b8f2c141": "El agente no tenía ningún turno abierto cuando llegó la Detención",
+  "07582bf25afd59b7": ["La fábrica ya le había pedido que se detuviera a las ", ["time"]],
+  "29bd5aa83a919b81": [
+    "Probablemente un mensaje enviado antes de la Detención reinició el paso; la fábrica le volvió a pedir que se detuviera a las ",
+    ["time"]
+  ],
+  "daa3c6897ae55e3e": [
+    "Una ejecución se reinició después de la Detención; la fábrica le volvió a pedir que se detuviera a las ",
+    ["time"]
+  ],
+  "ca4ea78f8cd0968b": ["Liberada por ti a las ", ["time"], "; el paso puede volver a ejecutarse"],
+  "19a8a72b6f0a996e": [
+    "Liberada por el propietario del proyecto a las ",
+    ["time"],
+    "; el paso puede volver a ejecutarse"
+  ],
+  "2c42dec9b25f55c3": [
+    "Liberada por ",
+    ["who"],
+    " a las ",
+    ["time"],
+    "; el paso puede volver a ejecutarse"
+  ],
   "1bf8e55fe4a042ee": "Fuera de la redirección de la factory",
   "cfd6d3ac399b34a0": [
     [

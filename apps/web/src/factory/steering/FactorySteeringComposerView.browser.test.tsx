@@ -9,6 +9,7 @@ import {
   ThreadId,
   type SteeringConfirmation,
   type SteeringReceipt,
+  type SteeringStopHoldView,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -62,6 +63,7 @@ const props = (
     offline: false,
     canSend: true,
     entries: [],
+    stopHolds: [],
     formatServerTime: (ms) => `t+${ms}`,
     onTextChange: vi.fn(),
     onPick: vi.fn(),
@@ -74,6 +76,9 @@ const props = (
     onClarify: vi.fn(),
     onQueueNextTurn: vi.fn(),
     onResend: vi.fn(),
+    onResendRelease: vi.fn(),
+    onSendAnyway: vi.fn(),
+    onDiscard: vi.fn(),
     onChooseTarget: vi.fn(),
     ...overrides,
   };
@@ -115,6 +120,7 @@ const entry = (
             retargetedFromAttemptId: null,
             currentIntentRevision: null,
             undeliverableReason: null,
+            stopRelease: null,
             holds: [
               {
                 holdId: SteeringHoldId.make("hold:1"),
@@ -136,10 +142,27 @@ const entry = (
             escalation: null,
             blockedEscalation: null,
             duplicateAtMs: null,
+            stoppedBy: null,
             ...status,
           },
           confirmation,
         },
+});
+
+const stopId = CommandId.make("stop:1");
+const stopHold = (overrides: Partial<SteeringStopHoldView> = {}): SteeringStopHoldView => ({
+  commandId: stopId,
+  stepId: ios.stepId,
+  label: ios.label,
+  stoppedAtMs: 5,
+  settledBy: "turn_end",
+  state: "holding",
+  reapplied: [],
+  notHoldingAtMs: null,
+  runLive: false,
+  released: null,
+  escalation: null,
+  ...overrides,
 });
 
 describe("FactorySteeringComposerView", () => {
@@ -728,6 +751,179 @@ describe("FactorySteeringComposerView", () => {
       .toHaveTextContent(
         "Escalated to the project owner, pm:owner, at t+7It was escalated because the hand-off to the agent did not go through",
       );
+  });
+
+  it("says a Send to a stopped step lets it run again, and that a freeze still applies", async () => {
+    const onSend = vi.fn();
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({ text: "Use the new icon.", onSend, stopHolds: [stopHold()] })}
+      />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-send-releases"))
+      .toHaveTextContent("iOS build is stopped. Sending this lets it run again.");
+    // S2: Enter never lets a stopped step run again; only the labelled button does.
+    await userEvent.type(screen.getByRole("textbox"), "{Enter}");
+    expect(onSend).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Steer iOS build and let it run again" }),
+    );
+    expect(onSend).toHaveBeenCalledWith("steer");
+    await screen.unmount();
+
+    // A released hold no longer holds the step; a freeze is never lifted by a release.
+    await using released = await render(
+      <FactorySteeringComposerView
+        {...props({
+          text: "Use the new icon.",
+          stopHolds: [stopHold({ state: "released" })],
+        })}
+      />,
+    );
+    await expect.element(released.getByRole("button", { name: "Steer iOS build" })).toBeEnabled();
+    await released.unmount();
+    await using frozen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          controlMode: "freeze",
+          stopHolds: [stopHold({ state: "not_holding", runLive: true })],
+        })}
+      />,
+    );
+    await expect
+      .element(frozen.getByTestId("factory-send-releases"))
+      .toHaveTextContent(
+        "A Stop was sent to iOS build. Sending this lets it run again; the freeze still applies.",
+      );
+  });
+
+  it("parks a Send written before its step was stopped until the author decides", async () => {
+    const onSendAnyway = vi.fn();
+    const onDiscard = vi.fn();
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          onSendAnyway,
+          onDiscard,
+          stopHolds: [stopHold()],
+          entries: [entry(null, {}, "parked")],
+        })}
+      />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-command-status"))
+      .toHaveTextContent("Not sent: you stopped this step after writing it");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Send it anyway and let the step run again" }),
+    );
+    expect(onSendAnyway).toHaveBeenCalledWith(commandId);
+    await userEvent.click(screen.getByRole("button", { name: "Withdraw it" }));
+    expect(onDiscard).toHaveBeenCalledWith(commandId);
+  });
+
+  it("reads a hand-off the Stop caught as Stopped only once no run is live", async () => {
+    const onResendRelease = vi.fn();
+    const caught = entry({ deliveryState: "delivered" }, { stoppedBy: stopId });
+    await using live = await render(
+      <FactorySteeringComposerView
+        {...props({ onResendRelease, stopHolds: [stopHold({ runLive: true })], entries: [caught] })}
+      />,
+    );
+    await expect
+      .element(live.getByTestId("factory-command-status"))
+      .toHaveTextContent(
+        "Stop sent: your Stop caught this on its way to the agent. It is not sent again",
+      );
+    await userEvent.click(
+      live.getByRole("button", { name: "Send it again and let the step run again" }),
+    );
+    expect(onResendRelease).toHaveBeenCalledWith(commandId);
+    await live.unmount();
+
+    // S4: a newer Stop replaced the one that caught it; the step's run is what counts.
+    await using ended = await render(
+      <FactorySteeringComposerView
+        {...props({
+          stopHolds: [stopHold({ commandId: CommandId.make("stop:2") })],
+          entries: [caught],
+        })}
+      />,
+    );
+    await expect
+      .element(ended.getByTestId("factory-command-status"))
+      .toHaveTextContent(
+        "Stopped: your Stop caught this on its way to the agent. It is not sent again",
+      );
+  });
+
+  it("blocks a Send to a stopped step and offers it again with the release, never Queue", async () => {
+    const blocked = entry(
+      {
+        deliveryState: "blocked",
+        stopRelease: { outcome: "missing", named: null, heldBy: stopId },
+      },
+      { blockedReason: "step_stopped" },
+    );
+    await using held = await render(
+      <FactorySteeringComposerView {...props({ stopHolds: [stopHold()], entries: [blocked] })} />,
+    );
+    await expect
+      .element(held.getByTestId("factory-command-status"))
+      .toHaveTextContent("Blocked, not sent: the step is stopped");
+    // The Blocked headline already says it; the release line is not repeated.
+    await expect.element(held.getByTestId("factory-command-stop-release")).not.toBeInTheDocument();
+    await expect
+      .element(held.getByRole("button", { name: "Send it again and let the step run again" }))
+      .toBeVisible();
+    await expect
+      .element(held.getByRole("button", { name: "Escalate to the project owner" }))
+      .toBeVisible();
+    await expect
+      .element(held.getByRole("button", { name: "Queue for next turn" }))
+      .not.toBeInTheDocument();
+    await held.unmount();
+
+    // Released since: a plain Send again runs.
+    await using freed = await render(
+      <FactorySteeringComposerView
+        {...props({ stopHolds: [stopHold({ state: "released" })], entries: [blocked] })}
+      />,
+    );
+    await expect.element(freed.getByRole("button", { name: "Send again" })).toBeVisible();
+  });
+
+  it("says what a Send did to the Stop holding its step", async () => {
+    await using released = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [entry({ stopRelease: { outcome: "released", named: stopId, heldBy: null } })],
+        })}
+      />,
+    );
+    await expect
+      .element(released.getByTestId("factory-command-stop-release"))
+      .toHaveTextContent("This let the stopped step run again");
+    await released.unmount();
+
+    await using stale = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [
+            entry({
+              stopRelease: {
+                outcome: "stale",
+                named: stopId,
+                heldBy: CommandId.make("stop:2"),
+              },
+            }),
+          ],
+        })}
+      />,
+    );
+    await expect
+      .element(stale.getByTestId("factory-command-stop-release"))
+      .toHaveTextContent("The step was stopped again after you wrote this, so it is still stopped");
   });
 
   it("offers Send again when the agent had no turn open", async () => {

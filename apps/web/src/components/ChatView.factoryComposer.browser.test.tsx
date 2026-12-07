@@ -109,6 +109,7 @@ const factoryConnection = (
     unheldSends,
     unrecordedAgentMessages: [],
     detectionGaps: [],
+    stopHolds: [],
   },
   author: SteeringAuthorId.make("pm:alice"),
   transport: {
@@ -122,6 +123,7 @@ const factoryConnection = (
     clarify: async () => {},
     stop: async () => "delivered",
     escalate: async () => {},
+    releaseStop: async () => "released",
   },
   formatServerTime: (ms) => String(ms),
   formatServerDateTime: (ms) => String(ms),

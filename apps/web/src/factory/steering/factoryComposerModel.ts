@@ -1,9 +1,11 @@
 import type {
+  CommandId,
   FactoryControlMode,
   FactoryIntentRevision,
   SteeringComposerTarget,
   SteeringDetectionGap,
   SteeringSend,
+  SteeringStopHoldView,
   SteeringUnheldMessage,
   ThreadId,
 } from "@t3tools/contracts";
@@ -59,7 +61,26 @@ export interface FactoryComposerSnapshot {
   readonly unrecordedAgentMessages: ReadonlyArray<SteeringUnheldMessage>;
   /** Periods the check could not see (Fable, 17:17 UTC); permanent, never a fault in the run. */
   readonly detectionGaps: ReadonlyArray<SteeringDetectionGap>;
+  /** Each stopped step's latest Stop, also while nothing runs (Fable 02:47 UTC, Q1 C7). */
+  readonly stopHolds: ReadonlyArray<SteeringStopHoldView>;
 }
+
+/** Each held step's Stop, holding or not: a released hold no longer holds its step. */
+export const holdingStops = (
+  stopHolds: ReadonlyArray<SteeringStopHoldView>,
+): ReadonlyMap<string, CommandId> =>
+  new Map(
+    stopHolds
+      .filter((hold) => hold.state !== "released")
+      .map((hold) => [hold.stepId, hold.commandId] as const),
+  );
+
+/** The Stop holding a step now: a released hold no longer holds it. */
+export const currentStopHold = (
+  stopHolds: ReadonlyArray<SteeringStopHoldView>,
+  stepId: SteeringStopHoldView["stepId"],
+): SteeringStopHoldView | null =>
+  stopHolds.find((hold) => hold.stepId === stepId && hold.state !== "released") ?? null;
 
 export interface FactorySendOptions {
   readonly steer: boolean;

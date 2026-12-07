@@ -2,6 +2,7 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
   SteeringComposerState,
   SteeringReceipt,
+  SteeringReleaseStopResult,
   SteeringStopResult,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -47,6 +48,7 @@ export const composerSnapshot = (state: SteeringComposerState): FactoryComposerS
     unheldSends: state.unheldSends,
     unrecordedAgentMessages: state.unrecordedAgentMessages,
     detectionGaps: state.detectionGaps,
+    stopHolds: state.stopHolds,
   };
   snapshots.set(state, snapshot);
   return snapshot;
@@ -63,6 +65,7 @@ const NO_STATUS: SteeringCommandStatus = {
   escalation: null,
   blockedEscalation: null,
   duplicateAtMs: null,
+  stoppedBy: null,
 };
 
 const typedFailure = (result: AtomCommandResult<unknown, unknown>) =>
@@ -169,6 +172,17 @@ export const stopOutcome = (
   if (reason === "store") return "not_saved";
   if (reason === "no_answer") return "unanswered";
   throw new SteeringRefusal({ reason });
+};
+
+/**
+ * Let a stopped step run again (Fable 02:47 UTC). A Stop a newer one replaced, or an id that is no
+ * Stop, comes back as an outcome; only a refusal is thrown.
+ */
+export const releaseStopOutcome = (
+  result: AtomCommandResult<SteeringReleaseStopResult, unknown>,
+): SteeringReleaseStopResult["outcome"] => {
+  if (result._tag === "Success") return result.value.outcome;
+  throw new SteeringRefusal({ reason: refusalReason(typedFailure(result)) });
 };
 
 /** Confirm, Withdraw, Clarify and Escalate: any failure is reported to the author. */

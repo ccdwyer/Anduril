@@ -18,10 +18,12 @@ import {
   SteeringBlindSource,
   SteeringBlockedReason,
   SteeringDeliveryLevel,
+  SteeringEscalationReason,
   SteeringNotAppliedCause,
   SteeringReceipt,
   SteeringSend,
   SteeringSendKind,
+  SteeringStopSettledBy,
   SteeringTarget,
 } from "./factorySteering.ts";
 
@@ -34,6 +36,7 @@ export const FACTORY_STEERING_WS_METHODS = {
   clarify: "factory.steering.clarify",
   stop: "factory.steering.stop",
   escalate: "factory.steering.escalate",
+  releaseStop: "factory.steering.releaseStop",
 } as const;
 
 /**
@@ -56,6 +59,8 @@ export const SteeringSendRequest = Schema.Struct({
   content: Schema.String,
   /** Send again: the Blocked command this new one replaces, linked on record. */
   resendOf: Schema.optional(SteeringCommandId),
+  /** The Stop holding the target step that the person confirmed this Send lifts. */
+  releasesStop: Schema.optionalKey(SteeringCommandId),
 });
 export type SteeringSendRequest = typeof SteeringSendRequest.Type;
 
@@ -94,6 +99,61 @@ export const SteeringBlockedEscalation = Schema.Struct({
 });
 export type SteeringBlockedEscalation = typeof SteeringBlockedEscalation.Type;
 
+/**
+ * A step a person stopped, held until a Send names its Stop in `releasesStop` (Stop-hold guard,
+ * Fable 20:42 UTC; release, Fable 02:44 UTC).
+ * Show it as stopped only while `state` is "holding" and no run is live (point 4).
+ */
+export const SteeringStopHoldView = Schema.Struct({
+  /** The person's Stop. */
+  commandId: CommandId,
+  stepId: FactoryStepId,
+  /** The step's thread label, or its step id when it has none. */
+  label: TrimmedNonEmptyString,
+  stoppedAtMs: NonNegativeInt,
+  /**
+   * How the Stop was delivered (Fable 04:19 UTC). `interrupt_requested` is a request upstream
+   * accepted, not a stopped run: whether it still runs is `runLive`.
+   */
+  settledBy: SteeringStopSettledBy,
+  /**
+   * `not_holding`: a run restarted after the factory's one stop, or that stop did not end its
+   * turn; Blocked, may escalate. `released`: a person lifted it (see `released`).
+   */
+  state: Schema.Literals(["holding", "not_holding", "released"]),
+  /**
+   * The factory's own stops of restarted runs, oldest first. `inferredInFlight` (Fable 02:47 UTC):
+   * a first restart soon after the Stop, inferred from timing to be a hand-off already beyond
+   * reach; it does not use the one stop. So at most two, at most one not inferred.
+   */
+  reapplied: Schema.Array(
+    Schema.Struct({
+      attemptId: FactoryAttemptId,
+      atMs: NonNegativeInt,
+      inferredInFlight: Schema.Boolean,
+    }),
+  ),
+  notHoldingAtMs: Schema.NullOr(NonNegativeInt),
+  /** An attempt on the step has a turn open now. */
+  runLive: Schema.Boolean,
+  /**
+   * Who lifted it and when: a Send naming it (`sendCommandId`), or releaseStop (null). Null while
+   * it holds.
+   */
+  released: Schema.NullOr(
+    Schema.Struct({
+      by: SteeringAuthorId,
+      sendCommandId: Schema.NullOr(CommandId),
+      atMs: NonNegativeInt,
+    }),
+  ),
+  /** A person escalated the Stop that is not holding to the project owner; null until then. */
+  escalation: Schema.NullOr(
+    Schema.Struct({ by: SteeringAuthorId, recipient: SteeringAuthorId, atMs: NonNegativeInt }),
+  ),
+});
+export type SteeringStopHoldView = typeof SteeringStopHoldView.Type;
+
 /** The server's fold of a command's steer events, so a reload shows the same state. */
 export const SteeringReceiptStatus = Schema.Struct({
   blockedReason: Schema.NullOr(SteeringBlockedReason),
@@ -114,6 +174,12 @@ export const SteeringReceiptStatus = Schema.Struct({
    * (Fable Q8, 18:08 UTC). Null while it has not.
    */
   duplicateAtMs: Schema.NullOr(NonNegativeInt),
+  /**
+   * The Stop that caught this Send in flight, already handed to the agent (Fable 02:47 UTC): its
+   * card reads stopped on the held step. Never resent by the server; Send again goes through
+   * the release rule. Null otherwise.
+   */
+  stoppedBy: Schema.NullOr(CommandId),
 });
 export type SteeringReceiptStatus = typeof SteeringReceiptStatus.Type;
 
@@ -194,6 +260,11 @@ export const SteeringComposerState = Schema.Struct({
   unrecordedAgentMessages: Schema.Array(SteeringUnheldMessage),
   /** Periods the check could not see that concern this request; permanent. Oldest first. */
   detectionGaps: Schema.Array(SteeringDetectionGap),
+  /**
+   * Each stopped step's latest Stop, oldest first: holding, not holding, or lifted by a person.
+   * A Stop a newer one replaced is not listed.
+   */
+  stopHolds: Schema.Array(SteeringStopHoldView),
 });
 export type SteeringComposerState = typeof SteeringComposerState.Type;
 
@@ -271,6 +342,8 @@ export class FactorySteeringStopRefused extends Schema.TaggedError<FactorySteeri
 export const SteeringEscalateInput = Schema.Struct({ commandId: SteeringCommandId });
 export const SteeringEscalateResult = Schema.Struct({
   ...SteeringBlockedEscalation.fields,
+  /** A Blocked reason, or `stop_not_holding` for a Stop (Fable 20:42 UTC). */
+  reason: SteeringEscalationReason,
   /** It was already escalated: this is the first record, unchanged. */
   existing: Schema.Boolean,
 });
@@ -281,5 +354,34 @@ export class FactorySteeringEscalateRefused extends Schema.TaggedError<FactorySt
   {
     commandId: CommandId,
     reason: Schema.Literals(["not_blocked", "not_permitted", "unknown_command", "store"]),
+  },
+) {}
+
+/**
+ * Lift a Stop's hold without a Send (Fable 02:47 UTC, Q1): a person's client only, strict on a
+ * stale name. It starts nothing; the step runs on the next Send. A repeat changes nothing.
+ */
+export const SteeringReleaseStopInput = Schema.Struct({ stopCommandId: SteeringCommandId });
+export const SteeringReleaseStopResult = Schema.Struct({
+  outcome: Schema.Literals([
+    // It held the step: lifted now.
+    "released",
+    // A person already lifted it: nothing changed.
+    "already_released",
+    // A newer Stop on the step replaced it: nothing changed.
+    "stale",
+    // It names no delivered Stop.
+    "not_a_stop",
+  ]),
+  /** The Stop holding the step after this call; null when the step is not held. */
+  heldBy: Schema.NullOr(CommandId),
+});
+export type SteeringReleaseStopResult = typeof SteeringReleaseStopResult.Type;
+
+export class FactorySteeringReleaseStopRefused extends Schema.TaggedError<FactorySteeringReleaseStopRefused>()(
+  "FactorySteeringReleaseStopRefused",
+  {
+    stopCommandId: CommandId,
+    reason: Schema.Literals(["not_permitted", "store"]),
   },
 ) {}

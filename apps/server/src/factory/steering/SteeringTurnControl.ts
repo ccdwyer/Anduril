@@ -14,7 +14,9 @@ export class SteeringTurnControlError extends Schema.TaggedError<SteeringTurnCon
 
 /**
  * Ends one turn of an attempt; the adapter routes it to the provider's interrupt. It must touch
- * only that turn: if the turn already ended, it succeeds without interrupting a later one.
+ * only that turn: if the turn already ended, it succeeds without interrupting a later one, and
+ * may say so with "already_ended". With `stillWanted`, the adapter asks it last, just before it
+ * sends the interrupt, and sends nothing ("not_wanted") when it answers false.
  */
 export class SteeringTurnControl extends Context.Service<
   SteeringTurnControl,
@@ -24,6 +26,7 @@ export class SteeringTurnControl extends Context.Service<
       readonly stepId: FactoryStepId;
       readonly attemptId: FactoryAttemptId;
       readonly turnEpoch: number;
-    }) => Effect.Effect<void, SteeringTurnControlError>;
+      readonly stillWanted?: Effect.Effect<boolean>;
+    }) => Effect.Effect<void | "already_ended" | "not_wanted", SteeringTurnControlError>;
   }
 >()("t3/factory/steering/SteeringTurnControl") {}

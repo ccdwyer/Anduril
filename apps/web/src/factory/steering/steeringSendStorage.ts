@@ -23,6 +23,8 @@ const isPending = (entry: SteeringOutboxEntry) =>
   entry.record === null &&
   (entry.transport === "unsent" ||
     entry.transport === "sending" ||
+    // Condition 7: a parked Send stays parked after a reload; it is not sent again on its own.
+    entry.transport === "parked" ||
     (entry.transport === "rejected" && entry.rejection === "not_permitted"));
 
 const itemKey = (entry: SteeringOutboxEntry) => PREFIX + entry.send.commandId;
@@ -58,7 +60,7 @@ export const loadPendingSends = (storage: SendStorage | null): Record<string, St
       if (stored === null) continue;
       (outboxes[stored.outboxKey] ??= []).push({
         ...stored.entry,
-        transport: "unsent",
+        transport: stored.entry.transport === "parked" ? "parked" : "unsent",
         rejection: null,
         attempt: 0,
       });
@@ -80,14 +82,23 @@ export const syncPendingSends = (
   const before = pendingById(previous);
   const after = pendingById(next);
   for (const [key, stored] of after) {
-    if (before.has(key)) continue;
+    const earlier = before.get(key)?.entry;
+    // Parking and "Send it anyway" change what a reload must do with it, and the Send it names.
+    if (
+      earlier !== undefined &&
+      (earlier.transport === "parked") === (stored.entry.transport === "parked") &&
+      earlier.send === stored.entry.send
+    ) {
+      continue;
+    }
     const { outboxKey, entry } = stored;
+    const transport = entry.transport === "parked" ? "parked" : "unsent";
     attempt(() =>
       storage.setItem(
         key,
         JSON.stringify({
           outboxKey,
-          entry: { ...entry, transport: "unsent", rejection: null, attempt: 0 },
+          entry: { ...entry, transport, rejection: null, attempt: 0 },
         }),
       ),
     );

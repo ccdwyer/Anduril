@@ -9,7 +9,12 @@ import { useEnvironmentQuery } from "../../state/query";
 import { formatDateTimeTimestamp, formatShortTimestamp } from "../../timestampFormat";
 import { factoryActivityEnvironment } from "../activity/state";
 import type { FactoryComposerConnection } from "./FactoryComposerSlot";
-import { composerSnapshot, resolutionOutcome, stopOutcome } from "./steeringConnection";
+import {
+  composerSnapshot,
+  releaseStopOutcome,
+  resolutionOutcome,
+  stopOutcome,
+} from "./steeringConnection";
 import { factorySteeringEnvironment, QUIET, sendSteering } from "./steeringRpc";
 
 /** Sol W6: how long the stock composer waits for the first composer state before it may send. */
@@ -94,6 +99,11 @@ export function useFactoryComposerConnection(
         run(factorySteeringEnvironment.escalate, { environmentId, input: { commandId } }).then(
           resolutionOutcome,
         ),
+      releaseStop: (stopCommandId) =>
+        run(factorySteeringEnvironment.releaseStop, {
+          environmentId,
+          input: { stopCommandId },
+        }).then(releaseStopOutcome),
     },
     formatServerTime: (serverMs) =>
       formatShortTimestamp(new Date(serverMs - serverOffsetMs).toISOString(), timestampFormat),

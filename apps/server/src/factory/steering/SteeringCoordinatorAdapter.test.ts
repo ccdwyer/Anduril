@@ -265,6 +265,50 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
     }),
   );
 
+  it.effect("says plainly that a Stop settled at startup did not take (Fable 03:51 UTC)", () =>
+    Effect.gen(function* () {
+      const port = yield* SteeringCoordinatorPort;
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const before = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).length;
+      const commandId = CommandId.make("command:stop");
+      for (const [index, settledBy] of (["startup", "interrupt_requested"] as const).entries()) {
+        yield* port.appendSteeringEvent({
+          requestId,
+          stepId,
+          attemptId: attempt2,
+          sourceSeq: 150 + index,
+          payload: { type: "stop.failed", commandId, settledBy },
+        });
+      }
+      // Fable 04:05 UTC: an accepted request is "sent"; only an ended run is "stopped".
+      const payloads = [
+        { type: "stop.delivered", commandId, settledBy: "interrupt_requested" },
+        { type: "stop.run_ended", commandId, attemptId: attempt2 },
+        { type: "stop.delivered", commandId, settledBy: "turn_end" },
+      ] as const;
+      for (const [index, payload] of payloads.entries()) {
+        yield* port.appendSteeringEvent({
+          requestId,
+          stepId,
+          attemptId: attempt2,
+          sourceSeq: 160 + index,
+          payload,
+        });
+      }
+      const events = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).slice(before);
+      assert.deepEqual(
+        events.map((event) => event.label),
+        [
+          "Stop did not take: the server restarted before it reached the run. The step may continue; stop it again if needed",
+          "Stop failed",
+          "Stop sent: the factory asked the run to stop",
+          "Stopped",
+          "Stopped",
+        ],
+      );
+    }),
+  );
+
   it.effect("labels each Applied outcome by what the factory saw", () =>
     Effect.gen(function* () {
       const port = yield* SteeringCoordinatorPort;

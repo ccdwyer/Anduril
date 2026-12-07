@@ -57,6 +57,7 @@ const receipt: SteeringReceipt = {
   retargetedFromAttemptId: null,
   currentIntentRevision: null,
   undeliverableReason: null,
+  stopRelease: null,
   holds: [],
 };
 
@@ -127,6 +128,7 @@ describe("composer state from the server", () => {
       unheldSends: [unheld],
       unrecordedAgentMessages: [],
       detectionGaps: [gap],
+      stopHolds: [],
     };
     const snapshot = composerSnapshot(state);
     expect(snapshot.rootNotRunning).toBe(true);

@@ -10,7 +10,8 @@ import {
   FactorySteeringStateError,
   FactorySteeringStopRefused,
   FactorySteeringEscalateRefused,
-  type SteeringAuthorId,
+  FactorySteeringReleaseStopRefused,
+  SteeringAuthorId,
   type SteeringClarifyInput,
   type SteeringComposerReceipt,
   type SteeringComposerState,
@@ -20,12 +21,16 @@ import {
   type SteeringConfirmationChange,
   type SteeringConfirmInput,
   type SteeringEscalateInput,
+  type SteeringReleaseStopInput,
+  type SteeringReleaseStopResult,
   type SteeringReceipt,
   SteeringReceiptStatus,
   SteeringSend,
   type SteeringSendRequest,
   type SteeringStopInput,
   type SteeringDetectionGap,
+  type SteeringStopHoldView,
+  SteeringStopSettledBy,
   type SteeringUnheldMessage,
   type SteeringWithdrawInput,
   ThreadId,
@@ -56,6 +61,7 @@ import * as SteeringResolution from "./SteeringResolution.ts";
 import * as SteeringRouting from "./SteeringRouting.ts";
 import * as SteeringStops from "./SteeringStops.ts";
 import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
+import { ACTIVE_RUN_STATES } from "./requestMembership.ts";
 
 export type SteeringRpcSession = Pick<AuthenticatedSession, "scopes" | "subject">;
 
@@ -96,12 +102,17 @@ export class SteeringRpc extends Context.Service<
       input: typeof SteeringEscalateInput.Type,
       session: SteeringRpcSession,
     ) => Effect.Effect<SteeringEscalations.EscalateResult, FactorySteeringEscalateRefused>;
+    readonly releaseStop: (
+      input: typeof SteeringReleaseStopInput.Type,
+      session: SteeringRpcSession,
+    ) => Effect.Effect<SteeringReleaseStopResult, FactorySteeringReleaseStopRefused>;
   }
 >()("t3/factory/steering/SteeringRpc") {}
 
 const decodeSend = Schema.decodeUnknownSync(Schema.fromJsonString(SteeringSend));
 // Rows are written only by steering; a row that fails to decode is a defect.
 const decodeStatus = Schema.decodeUnknownSync(SteeringReceiptStatus);
+const decodeSettledBy = Schema.decodeUnknownSync(SteeringStopSettledBy);
 
 interface TargetRow {
   readonly thread_id: string;
@@ -133,6 +144,7 @@ interface CommandRow {
   readonly escalated_at: string | null;
   readonly resend_of: string | null;
   readonly duplicate_at: string | null;
+  readonly stopped_by: string | null;
 }
 
 const statusOf = (row: CommandRow): SteeringReceiptStatus =>
@@ -169,6 +181,7 @@ const statusOf = (row: CommandRow): SteeringReceiptStatus =>
             atMs: epochMillis(row.escalated_at),
           },
     duplicateAtMs: row.duplicate_at === null ? null : epochMillis(row.duplicate_at),
+    stoppedBy: row.stopped_by,
   });
 
 const epochMillis = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
@@ -309,7 +322,11 @@ const make = Effect.gen(function* () {
                 FROM factory_steering_holds h
                 WHERE h.command_id = c.command_id AND h.state = 'held') AS escalation,
                e.blocked_reason AS escalated_reason, e.escalated_by, e.recipient AS escalated_to,
-               e.escalated_at
+               e.escalated_at,
+               (SELECT f.stop_command_id FROM factory_steering_stop_in_flight f
+                JOIN factory_steering_stops s ON s.command_id = f.stop_command_id
+                WHERE f.command_id = c.command_id
+                ORDER BY s.received_at DESC, s.command_id DESC LIMIT 1) AS stopped_by
         FROM factory_steering_commands c
         LEFT JOIN factory_steering_blocked_escalations e ON e.command_id = c.command_id
         WHERE c.request_id = ${requestId}
@@ -406,6 +423,110 @@ const make = Effect.gen(function* () {
         },
       ];
     });
+    // Stop-hold guard (Fable 20:42 UTC; 02:44 and 02:47 UTC): each stopped step's latest Stop.
+    // Live from upstream's projection, which commits with each command, or the factory's ingest.
+    const holdRows = yield* sql<{
+      readonly command_id: string;
+      readonly step_id: string;
+      readonly label: string | null;
+      readonly stopped_at: string;
+      readonly settled_by: string;
+      readonly state: "holding" | "not_holding" | "released";
+      readonly inferred_attempt_id: string | null;
+      readonly inferred_at: string | null;
+      readonly reapplied_attempt_id: string | null;
+      readonly reapplied_at: string | null;
+      readonly not_holding_at: string | null;
+      readonly released_by_command: string | null;
+      readonly released_by_actor: string | null;
+      readonly released_at: string | null;
+      readonly escalated_by: string | null;
+      readonly escalation_recipient: string | null;
+      readonly escalated_at: string | null;
+      readonly run_live: number;
+    }>`
+        SELECT h.command_id, h.step_id, h.stopped_at, h.state, h.inferred_attempt_id,
+               h.inferred_at, h.reapplied_attempt_id, h.reapplied_at, h.not_holding_at,
+               h.released_by_command, h.released_by_actor, h.released_at, h.escalated_by,
+               h.escalation_recipient, h.escalated_at,
+               -- Set in the transaction that inserts the hold (deliverStop).
+               (SELECT s.settled_by FROM factory_steering_stops s
+                WHERE s.command_id = h.command_id) AS settled_by,
+               (SELECT t.label FROM factory_threads t
+                WHERE t.request_id = h.request_id AND t.step_id = h.step_id
+                ORDER BY t.thread_id LIMIT 1) AS label,
+               (EXISTS (
+                 SELECT 1 FROM factory_threads t
+                 JOIN orchestration_v2_projection_runs r ON r.thread_id = t.thread_id
+                 WHERE t.request_id = h.request_id AND t.step_id = h.step_id
+                   AND r.status IN ${sql.in(ACTIVE_RUN_STATES)}
+               ) OR EXISTS (
+                 SELECT 1 FROM factory_attempts a
+                 WHERE a.request_id = h.request_id AND a.step_id = h.step_id
+                   AND a.active = 1 AND a.turn_open = 1
+               )) AS run_live
+        FROM factory_steering_stop_holds h
+        WHERE h.request_id = ${requestId}
+          -- A Stop a newer Stop replaced is not listed; one a person lifted is.
+          AND (h.state <> 'released' OR h.released_by_actor IS NOT NULL)
+          AND NOT EXISTS (
+            SELECT 1 FROM factory_steering_stop_holds later
+            WHERE later.request_id = h.request_id AND later.step_id = h.step_id
+              AND (later.stopped_at > h.stopped_at
+                OR (later.stopped_at = h.stopped_at AND later.command_id > h.command_id))
+          )
+        ORDER BY h.stopped_at, h.command_id
+      `;
+    const stopHolds = holdRows.map((row): SteeringStopHoldView => {
+      const factoryStop = (
+        attemptId: string | null,
+        at: string | null,
+        inferredInFlight: boolean,
+      ) =>
+        attemptId === null || at === null
+          ? []
+          : [
+              {
+                attemptId: FactoryAttemptId.make(attemptId),
+                atMs: epochMillis(at),
+                inferredInFlight,
+              },
+            ];
+      const label = row.label?.trim() ?? "";
+      return {
+        commandId: CommandId.make(row.command_id),
+        stepId: FactoryStepId.make(row.step_id),
+        label: TrimmedNonEmptyString.make(label === "" ? row.step_id : label),
+        stoppedAtMs: epochMillis(row.stopped_at),
+        settledBy: decodeSettledBy(row.settled_by),
+        state: row.state,
+        reapplied: [
+          ...factoryStop(row.inferred_attempt_id, row.inferred_at, true),
+          ...factoryStop(row.reapplied_attempt_id, row.reapplied_at, false),
+        ],
+        notHoldingAtMs: row.not_holding_at === null ? null : epochMillis(row.not_holding_at),
+        runLive: row.run_live === 1,
+        released:
+          row.released_by_actor === null || row.released_at === null
+            ? null
+            : {
+                by: SteeringAuthorId.make(row.released_by_actor),
+                sendCommandId:
+                  row.released_by_command === null ? null : CommandId.make(row.released_by_command),
+                atMs: epochMillis(row.released_at),
+              },
+        escalation:
+          row.escalated_by === null ||
+          row.escalation_recipient === null ||
+          row.escalated_at === null
+            ? null
+            : {
+                by: SteeringAuthorId.make(row.escalated_by),
+                recipient: SteeringAuthorId.make(row.escalation_recipient),
+                atMs: epochMillis(row.escalated_at),
+              },
+      };
+    });
     return {
       // With the factory off its composer never shows: nobody could act in it.
       active: enabled && activeRow?.active === 1,
@@ -417,6 +538,7 @@ const make = Effect.gen(function* () {
       unheldSends,
       unrecordedAgentMessages,
       detectionGaps,
+      stopHolds,
     } satisfies SteeringComposerState;
   });
 
@@ -449,7 +571,11 @@ const make = Effect.gen(function* () {
       const latest = yield* receipts
         .get(input.commandId)
         .pipe(Effect.catchTags({ SteeringReceiptStoreError: () => Effect.succeedNone }));
-      return Option.getOrElse(latest, () => receipt);
+      // What this Send did to a Stop is the receive's answer: a duplicate says so here only.
+      return Option.match(latest, {
+        onNone: () => receipt,
+        onSome: (now) => ({ ...now, stopRelease: receipt.stopRelease }),
+      });
     },
   );
 
@@ -547,7 +673,34 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return SteeringRpc.of({ getComposerState, send, confirm, withdraw, clarify, stop, escalate });
+  // Fable 02:47 UTC (Q1): a person's client only; an agent or MCP session has no actor.
+  const releaseStop: SteeringRpc["Service"]["releaseStop"] = Effect.fn("SteeringRpc.releaseStop")(
+    function* (input, session) {
+      const refuse = (reason: FactorySteeringReleaseStopRefused["reason"]) =>
+        new FactorySteeringReleaseStopRefused({ stopCommandId: input.stopCommandId, reason });
+      const actor = actorOf(session);
+      if (actor === null) return yield* refuse("not_permitted");
+      return yield* stops.release({ stopCommandId: input.stopCommandId, actor }).pipe(
+        asSession(session),
+        Effect.catchTags({
+          SteeringStopRefused: () => Effect.fail(refuse("not_permitted")),
+          SteeringStopStoreError: () => Effect.fail(refuse("store")),
+          SteeringCoordinatorError: () => Effect.fail(refuse("store")),
+        }),
+      );
+    },
+  );
+
+  return SteeringRpc.of({
+    getComposerState,
+    send,
+    confirm,
+    withdraw,
+    clarify,
+    stop,
+    escalate,
+    releaseStop,
+  });
 });
 
 export const layer = Layer.effect(SteeringRpc, make);

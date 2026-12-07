@@ -2567,6 +2567,8 @@ export const layerWsRpc = (
         [FACTORY_STEERING_WS_METHODS.stop]: (input) => steeringRpc.stop(input, currentSession),
         [FACTORY_STEERING_WS_METHODS.escalate]: (input) =>
           steeringRpc.escalate(input, currentSession),
+        [FACTORY_STEERING_WS_METHODS.releaseStop]: (input) =>
+          steeringRpc.releaseStop(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

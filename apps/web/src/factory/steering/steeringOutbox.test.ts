@@ -19,9 +19,12 @@ import {
 } from "./steeringCommandView.ts";
 import {
   claimSteeringResend,
+  discardSteeringSend,
   enqueueSteeringSend,
   findSteeringResend,
   mergeSteeringRecords,
+  parkSteeringSends,
+  sendParkedSteering,
   settleSteeringSend,
   unsentSteeringCommands,
   type SteeringOutbox,
@@ -51,6 +54,7 @@ const noStatus: SteeringCommandStatus = {
   escalation: null,
   blockedEscalation: null,
   duplicateAtMs: null,
+  stoppedBy: null,
 };
 
 const receipt = (overrides: Partial<SteeringReceipt> = {}): SteeringReceipt => ({
@@ -63,6 +67,7 @@ const receipt = (overrides: Partial<SteeringReceipt> = {}): SteeringReceipt => (
   retargetedFromAttemptId: null,
   currentIntentRevision: null,
   undeliverableReason: null,
+  stopRelease: null,
   holds: [
     {
       holdId: SteeringHoldId.make("hold:1"),
@@ -224,6 +229,76 @@ describe("steering outbox (B1-9)", () => {
       { now: 5_000, labelFor: () => "iOS build" },
     );
     expect(merged.map((entry) => entry.send.commandId)).toEqual([earlier, other]);
+  });
+
+  // Fable 02:44 UTC, condition 7.
+  it("parks an unsent Send to a stopped step, then sends it anyway under the same id", () => {
+    const stopId = CommandId.make("stop:1");
+    const held = new Map([[stepId as string, stopId]]);
+    const parked = parkSteeringSends(queued(), held);
+    expect(presentOnly(parked).headline).toEqual({ kind: "parked" });
+    expect(presentOnly(parked).actions).toEqual(["send_anyway", "discard"]);
+    expect(unsentSteeringCommands(parked)).toEqual([]);
+    // Nothing to park: the same outbox comes back, so the effect settles.
+    expect(parkSteeringSends(parked, held)).toBe(parked);
+    expect(parkSteeringSends(queued(), new Map())).toEqual(queued());
+
+    const anyway = sendParkedSteering(parked, commandId, stopId);
+    expect(unsentSteeringCommands(anyway)).toEqual([commandId]);
+    expect(anyway[0]?.send).toEqual({ ...send(), releasesStop: stopId });
+    // Naming the Stop is the person's choice to lift it, so it is not parked again.
+    expect(parkSteeringSends(anyway, held)).toBe(anyway);
+    // S5: a newer Stop replaced the one it names, so it parks again.
+    expect(
+      parkSteeringSends(anyway, new Map([[stepId as string, CommandId.make("stop:2")]]))[0]
+        ?.transport,
+    ).toBe("parked");
+    // Once nothing holds the step it goes as written.
+    expect(sendParkedSteering(parked, commandId, null)[0]?.send).toEqual(send());
+  });
+
+  // S3: only the Send's own reply says the factory already had it; the state keeps the first receipt.
+  it("keeps a duplicate reply to Send it anyway beside the first receipt", () => {
+    const stopId = CommandId.make("stop:1");
+    const parked = parkSteeringSends(queued(), new Map([[stepId as string, stopId]]));
+    const { outbox } = claimSteeringResend(
+      sendParkedSteering(parked, commandId, stopId),
+      commandId,
+    );
+    const first = record({ deliveryState: "blocked" }, { blockedReason: "step_stopped" });
+    const fromState = mergeSteeringRecords(outbox, [{ ...first, send: send() }], {
+      now: 5_000,
+      labelFor: () => "unused",
+    });
+    const replied = settleSteeringSend(fromState, commandId, {
+      type: "received",
+      record: record({
+        deliveryState: "blocked",
+        stopRelease: { outcome: "duplicate", named: stopId, heldBy: stopId },
+      }),
+    });
+    const view = presentOnly(
+      mergeSteeringRecords(replied, [{ ...first, send: send() }], {
+        now: 6_000,
+        labelFor: () => "unused",
+      }),
+    );
+    expect(view.releaseDuplicate).toBe(true);
+    expect(view.stopRelease).toBeNull();
+    expect(view.headline).toMatchObject({ kind: "blocked", reason: "step_stopped" });
+  });
+
+  it("parks neither a Send in flight nor one with a receipt, and withdraws only a parked one", () => {
+    const held = new Map([[stepId as string, CommandId.make("stop:1")]]);
+    const { outbox: inFlight } = claimSteeringResend(queued(), commandId);
+    expect(parkSteeringSends(inFlight, held)).toBe(inFlight);
+    const received = settleSteeringSend(inFlight, commandId, {
+      type: "received",
+      record: record(),
+    });
+    expect(parkSteeringSends(received, held)).toBe(received);
+    expect(discardSteeringSend(queued(), commandId)).toEqual(queued());
+    expect(discardSteeringSend(parkSteeringSends(queued(), held), commandId)).toEqual([]);
   });
 
   it("shows a refused Send as rejected with its reason", () => {
@@ -489,6 +564,51 @@ describe("presentSteeringCommand", () => {
       "stop",
     ]);
   });
+  // Fable 02:44 UTC, S6 and S8.
+  it("offers Send again with the release on a stopped step, never Queue, and reads stopped over a verdict", () => {
+    const entry = (status: Partial<SteeringCommandStatus>) =>
+      settleSteeringSend(queued(), commandId, {
+        type: "received",
+        record: record({ deliveryState: "blocked" }, status),
+      })[0]!;
+    const noTurn = entry({ blockedReason: "no_open_turn" });
+    expect(presentSteeringCommand(noTurn, { canQueue: true }).actions).toEqual([
+      "stop",
+      "escalate",
+      "resend",
+      "queue_next_turn",
+    ]);
+    expect(presentSteeringCommand(noTurn, { canQueue: true, stepHeld: true }).actions).toEqual([
+      "stop",
+      "escalate",
+      "resend_release",
+    ]);
+    const stepStopped = entry({ blockedReason: "step_stopped" });
+    expect(presentSteeringCommand(stepStopped, { canQueue: true }).actions).toEqual([
+      "stop",
+      "escalate",
+      "resend",
+    ]);
+    const caught = presentSteeringCommand(
+      entry({ stoppedBy: CommandId.make("stop:1"), verified: { passed: true } }),
+    );
+    expect(caught.headline).toEqual({
+      kind: "stopped",
+      stopCommandId: CommandId.make("stop:1"),
+      stepId,
+    });
+  });
+
+  it("counts a parked Send again as the replacement until it is withdrawn", () => {
+    const resend = { ...send(CommandId.make("command:2")), resendOf: commandId };
+    const parked = parkSteeringSends(
+      enqueueSteeringSend([], { send: resend, targetLabel: "iOS build", now: 2_000 }),
+      new Map([[stepId as string, CommandId.make("stop:1")]]),
+    );
+    expect(findSteeringResend(parked, commandId)?.transport).toBe("parked");
+    expect(findSteeringResend(discardSteeringSend(parked, resend.commandId), commandId)).toBeNull();
+  });
+
   it("does not count a refused Send again as the replacement", () => {
     const resend = (id: string) => ({ ...send(CommandId.make(id)), resendOf: commandId });
     const refused = (
@@ -609,5 +729,32 @@ describe("presentSteeringCommand", () => {
     ).toBe(true);
     const twice = { verified: { passed: true }, duplicateAtMs: 9_000 };
     expect(isSteeringCommandOpen(entry(record({ deliveryState: "applied" }, twice)))).toBe(true);
+    // S13: a passing first receipt still shows that "Send it anyway" changed nothing.
+    const passed = record({ deliveryState: "applied" }, { verified: { passed: true } });
+    const stopId = CommandId.make("stop:1");
+    const anyway = sendParkedSteering(
+      parkSteeringSends(queued(), new Map([[stepId as string, stopId]])),
+      commandId,
+      stopId,
+    );
+    const replied = settleSteeringSend(
+      mergeSteeringRecords(anyway, [{ ...passed, send: send() }], {
+        now: 5_000,
+        labelFor: () => "unused",
+      }),
+      commandId,
+      {
+        type: "received",
+        record: {
+          ...passed,
+          receipt: {
+            ...passed.receipt,
+            stopRelease: { outcome: "duplicate", named: stopId, heldBy: stopId },
+          },
+        },
+      },
+    );
+    expect(isSteeringCommandOpen(replied[0]!)).toBe(true);
+    expect(presentOnly(replied).releaseDuplicate).toBe(true);
   });
 });

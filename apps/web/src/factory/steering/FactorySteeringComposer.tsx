@@ -18,7 +18,11 @@ import {
 } from "../../composerDraftStore";
 import { toastManager } from "../../components/ui/toast";
 import { randomUUID } from "../../lib/utils";
-import { type FactoryComposerSnapshot, type FactoryComposerTarget } from "./factoryComposerModel";
+import {
+  currentStopHold,
+  type FactoryComposerSnapshot,
+  type FactoryComposerTarget,
+} from "./factoryComposerModel";
 import { FactorySteeringComposerView } from "./FactorySteeringComposerView";
 import { isSteeringCommandOpen } from "./steeringCommandView";
 import {
@@ -37,9 +41,11 @@ import {
 import * as Schema from "effect/Schema";
 import { dispatchSteeringSend } from "./steeringDispatch";
 import {
+  discardSteeringSend,
   enqueueSteeringSend,
   findSteeringResend,
   mergeSteeringRecords,
+  sendParkedSteering,
   type SteeringSendOutcome,
   unsentSteeringCommands,
 } from "./steeringOutbox";
@@ -77,6 +83,10 @@ export interface FactorySteeringTransport {
   ) => Promise<SteeringStopOutcome>;
   /** B1-13: records and shows the escalation of a Blocked command; nothing is resent. */
   readonly escalate: (commandId: CommandId) => Promise<void>;
+  /** Lets a stopped step run again without a Send (Fable 02:47 UTC); it starts nothing. */
+  readonly releaseStop: (
+    stopCommandId: CommandId,
+  ) => Promise<"released" | "already_released" | "stale" | "not_a_stop">;
 }
 
 const newCommandId = () => CommandId.make(randomUUID());
@@ -166,6 +176,8 @@ export function FactorySteeringComposer(props: {
     mergeRecords(key, snapshot.records);
   }, [key, snapshot.records]);
 
+  const holdFor = (stepId: FactoryStepId) => currentStopHold(snapshot.stopHolds, stepId);
+
   const dispatch = (commandId: CommandId) => dispatchSteeringSend(key, commandId, transport.send);
 
   // B1-9: every Send without a known receipt goes again under its own command id. The app-wide
@@ -206,13 +218,15 @@ export function FactorySteeringComposer(props: {
   // A new, deliberate Send to the same step against what the author sees now, its current attempt
   // included; the blocked one stays as it is. A step that has ended comes back undeliverable,
   // never re-targeted elsewhere.
-  const resendAs = (commandId: CommandId, kind: "steer" | "queue") => {
+  const resendAs = (commandId: CommandId, kind: "steer" | "queue", release = false) => {
     const entry = entryFor(commandId);
     if (entry === undefined || props.author === null) return;
     // Q8: only the author may send it again, and only once.
     if (entry.send.author !== props.author || findSteeringResend(outbox, commandId) !== null)
       return;
     const current = targets.find((target) => target.stepId === entry.send.target.stepId);
+    // The person chose to let the step run again: name the Stop holding it now, never an older one.
+    const hold = release ? holdFor(entry.send.target.stepId) : null;
     enqueue(
       buildSteeringResend({
         blocked: entry.send,
@@ -221,6 +235,7 @@ export function FactorySteeringComposer(props: {
         kind,
         expectedIntentRevision: snapshot.intentRevision,
         currentAttemptId: current?.attemptId ?? null,
+        releasesStop: hold?.commandId ?? null,
       }),
       entry.targetLabel,
     );
@@ -237,6 +252,7 @@ export function FactorySteeringComposer(props: {
       offline={props.offline}
       canSend={props.author !== null}
       entries={outbox.filter(isSteeringCommandOpen)}
+      stopHolds={snapshot.stopHolds}
       author={props.author}
       resentAsFor={(commandId) => findSteeringResend(outbox, commandId)}
       formatServerTime={props.formatServerTime}
@@ -261,6 +277,8 @@ export function FactorySteeringComposer(props: {
           requestId,
           expectedIntentRevision: snapshot.intentRevision,
           content: correctionText.trim(),
+          // Condition 6: the buttons said this Send lets the stopped step run again.
+          releasesStop: holdFor(state.target.stepId)?.commandId ?? null,
         });
         if (send === null) return;
         // The text now lives in the outbox entry, shown as unsent until its receipt arrives.
@@ -310,6 +328,22 @@ export function FactorySteeringComposer(props: {
       }
       onQueueNextTurn={(commandId) => resendAs(commandId, "queue")}
       onResend={(commandId) => resendAs(commandId, "steer")}
+      onResendRelease={(commandId) => resendAs(commandId, "steer", true)}
+      onSendAnyway={(commandId) => {
+        const entry = entryFor(commandId);
+        if (entry === undefined) return;
+        updateOutbox(key, (current) =>
+          sendParkedSteering(
+            current,
+            commandId,
+            holdFor(entry.send.target.stepId)?.commandId ?? null,
+          ),
+        );
+        if (!props.offline) dispatch(commandId);
+      }}
+      onDiscard={(commandId) =>
+        updateOutbox(key, (current) => discardSteeringSend(current, commandId))
+      }
       onChooseTarget={(commandId) => {
         const entry = entryFor(commandId);
         if (entry === undefined) return;
@@ -328,7 +362,7 @@ export function FactorySteeringComposer(props: {
   );
 }
 
-function refusalText(reason: SteeringRefusalReason, gt: ReturnType<typeof useGT>): string {
+export function refusalText(reason: SteeringRefusalReason, gt: ReturnType<typeof useGT>): string {
   switch (reason) {
     case "not_found":
       return gt`The factory has no record of that correction.`;

@@ -25,7 +25,9 @@ export const recordTransition = Effect.fn("SteeringAttribution.recordTransition"
     | "stop"
     | "stop_delivered"
     | "stop_failed"
-    | "escalate",
+    | "escalate"
+    // A person lifted a Stop's hold without a Send (Fable 02:47 UTC).
+    | "release_stop",
   principal: SteeringAuthorId,
 ) {
   const subject = yield* SteeringSessionSubject;
