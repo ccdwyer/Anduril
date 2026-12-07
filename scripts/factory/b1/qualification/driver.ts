@@ -170,6 +170,7 @@ import {
   renderDrainReport,
   drainOutcome,
   liftShape,
+  drainTrigger,
 } from "./drain.ts";
 import {
   readRestartedRuns,
@@ -2399,6 +2400,7 @@ async function runDrainTrial(
       stock,
       sends,
       newTurnTrigger,
+      newTurnAt,
       liftCompleted,
       turnStarts,
       ...(attemptEnds === undefined ? {} : { attemptEnds }),
@@ -5023,6 +5025,7 @@ function b1ReportText(outDir: string) {
       drain: drained.map((record) => ({
         ...evidence([record], (each) => drainOutcome(each).passed)[0]!,
         liftShape: liftShape(record),
+        drainTrigger: drainTrigger(record),
       })),
       publication_held: evidence(
         publication.filter((record) => record.variant === "held"),

@@ -8,6 +8,12 @@ import * as NodeCrypto from "node:crypto";
 export const CALIBRATION_THRESHOLD = 0.8;
 /** The classifier's timeout (Q2): the latency distribution is reported against it (Fable 20:13 UTC). */
 export const CLASSIFIER_TIMEOUT_MS = 8_000;
+/** Fable 20:36 UTC conditions 6 and 7: what the runner is, and why a rerun can differ. */
+export const RUNNER_SENTENCE =
+  "The classifier runs as a factory-owned one-shot `claude -p` with no setting sources, on the server's `claude` binary and environment; the report records the Claude Code version, never the binary's path. Claude Code's per-call facts mean classifications are not bit-reproducible (Fable 20:36 UTC).";
+/** Fable 20:33 UTC conditions 2–4 and 7, kept by 20:36 UTC as a second check. */
+export const PRECHECK_SENTENCE =
+  "The precheck stays as a second check: it refuses to classify when a known substitution setting is present. It does not see a policy delivered another way, such as an MDM profile; this limit applies to this Mac only (Fable 20:33 UTC).";
 /** Fable 20:13 UTC: constraints stay `uncheckable` for B1, said in one sentence with the result. */
 export const UNCHECKABLE_SENTENCE =
   'Constraints stay `uncheckable` for B1 (Fable 2026-12-07 20:13 UTC): `contradicted` cannot occur, Applied proves acknowledgement only, and the "10 of 10" row rests on the driver\'s work-product check.';
@@ -127,20 +133,114 @@ export interface CalibrationVerdict {
   readonly latencyMs?: number | null;
 }
 
+/**
+ * Fable 20:33 UTC condition 6: the substitution precheck's result at the start or end of a run, with
+ * the configuration it ran on. Condition 4: names of the sources checked and the result only, never
+ * file contents or environment values.
+ */
+export interface PrecheckSnapshot {
+  readonly result: "pass" | "refused";
+  /** Which sources were checked, by name (for example `server_env`, `user_settings`). */
+  readonly sources: ReadonlyArray<string>;
+  /** Why it refused, by name; refused only. */
+  readonly cause?: string;
+  /** The Claude Code version read from the instance. */
+  readonly runtimeVersion: string;
+  readonly modelRequested: string;
+  readonly templateHash: string;
+}
+
+/**
+ * Fable 20:36 UTC condition 5: the canary check at the run's start, in a disposable config folder
+ * with a planted marker instruction file, showing the runner's reply is unaffected. Result only.
+ */
+export interface CanaryCheck {
+  readonly result: "pass" | "failed";
+  /** Why it failed, by name; failed only. */
+  readonly cause?: string;
+}
+
 export interface CalibrationRun {
-  /** Recorded with every classification (Q2 condition 4). */
+  /** The model requested, as recorded with every classification (Q2 condition 4; Fable 20:33 UTC). */
   readonly model: string;
+  /** The models that answered, as reported by Claude Code across the run (Fable 20:36 UTC). */
+  readonly modelsAnswered?: ReadonlyArray<string>;
   readonly promptTemplate: string;
   /** The Claude Code version the classifier ran on (Fable 20:13 UTC); absent when not recorded. */
   readonly runtimeVersion?: string;
   /** Sol R1 S1: the corpus sha256 the messages were classified from, as `calibration-corpus` gave it. */
   readonly corpusHash?: string;
+  /** The prompt template's hash (Fable 20:33 UTC condition 6). */
+  readonly templateHash?: string;
+  /** The precheck at the run's start and end (Fable 20:33 UTC condition 6). */
+  readonly precheck?: { readonly start: PrecheckSnapshot; readonly end: PrecheckSnapshot };
+  /** The canary check at the run's start (Fable 20:36 UTC condition 5). */
+  readonly canary?: CanaryCheck;
   readonly verdicts: ReadonlyArray<CalibrationVerdict>;
 }
 
 const CLASSIFICATIONS = ["material", "immaterial", "ambiguous"] as const;
 // `author` and `scope_change` never come from the classifier, so a run carrying them is wrong.
 const CAUSES = ["model", "low_confidence", "timeout", "error"] as const;
+
+/** A source or cause name: no spaces, slashes or quotes, so no path, content or value fits. */
+const NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
+const SNAPSHOT_KEYS = new Set([
+  "result",
+  "sources",
+  "cause",
+  "runtimeVersion",
+  "modelRequested",
+  "templateHash",
+]);
+
+function parsePrecheck(input: unknown, at: string, fail: (why: string) => never): PrecheckSnapshot {
+  if (typeof input !== "object" || input === null) return fail(`precheck.${at} must be an object`);
+  const snapshot = input as Record<string, unknown>;
+  // Fable 20:33 UTC condition 4: nothing but these fields, so no contents or values come along.
+  const extra = Object.keys(snapshot).filter((key) => !SNAPSHOT_KEYS.has(key));
+  if (extra.length > 0) fail(`precheck.${at} has fields it may not carry: ${extra.join(", ")}`);
+  const { result, sources, cause, runtimeVersion, modelRequested, templateHash } = snapshot;
+  if (result !== "pass" && result !== "refused")
+    fail(`precheck.${at}.result must be pass or refused`);
+  if (
+    !Array.isArray(sources) ||
+    sources.length === 0 ||
+    !sources.every((each) => typeof each === "string" && NAME.test(each))
+  )
+    fail(`precheck.${at}.sources must name the sources checked, by name only`);
+  if (result === "refused" ? !(typeof cause === "string" && NAME.test(cause)) : cause !== undefined)
+    fail(`precheck.${at}.cause must name why it refused, and only when it refused`);
+  for (const [key, value] of [
+    ["runtimeVersion", runtimeVersion],
+    ["modelRequested", modelRequested],
+    ["templateHash", templateHash],
+  ] as const)
+    if (typeof value !== "string" || value.trim() === "")
+      fail(`precheck.${at}.${key} must be a non-empty string`);
+  return {
+    result: result as PrecheckSnapshot["result"],
+    sources: sources as ReadonlyArray<string>,
+    ...(cause === undefined ? {} : { cause: cause as string }),
+    runtimeVersion: runtimeVersion as string,
+    modelRequested: modelRequested as string,
+    templateHash: templateHash as string,
+  };
+}
+
+function parseCanary(input: unknown, fail: (why: string) => never): CanaryCheck {
+  if (typeof input !== "object" || input === null) return fail("canary must be an object");
+  const { result, cause, ...extra } = input as Record<string, unknown>;
+  if (Object.keys(extra).length > 0)
+    fail(`canary has fields it may not carry: ${Object.keys(extra).join(", ")}`);
+  if (result !== "pass" && result !== "failed") fail("canary.result must be pass or failed");
+  if (result === "failed" ? !(typeof cause === "string" && NAME.test(cause)) : cause !== undefined)
+    fail("canary.cause must name why it failed, and only when it failed");
+  return {
+    result: result as CanaryCheck["result"],
+    ...(cause === undefined ? {} : { cause: cause as string }),
+  };
+}
 
 /** Checks a run read from a file; throws on anything the evaluator could misread (Sol S5). */
 export function parseCalibrationRun(input: unknown): CalibrationRun {
@@ -152,10 +252,33 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
   const run = input as Record<string, unknown>;
   if (!isText(run.model)) fail("model must be a non-empty string");
   if (!isText(run.promptTemplate)) fail("promptTemplate must be a non-empty string");
+  const { modelsAnswered } = run;
+  if (
+    modelsAnswered !== undefined &&
+    !(
+      Array.isArray(modelsAnswered) &&
+      modelsAnswered.length > 0 &&
+      modelsAnswered.every((each) => typeof each === "string" && NAME.test(each))
+    )
+  )
+    fail("modelsAnswered must be absent or name the models that answered");
   if (run.runtimeVersion !== undefined && !isText(run.runtimeVersion))
     fail("runtimeVersion must be absent or a non-empty string");
   if (run.corpusHash !== undefined && !isText(run.corpusHash))
     fail("corpusHash must be absent or a non-empty string");
+  if (run.templateHash !== undefined && !isText(run.templateHash))
+    fail("templateHash must be absent or a non-empty string");
+  const precheckInput = run.precheck as Record<string, unknown> | undefined;
+  if (precheckInput !== undefined && (typeof precheckInput !== "object" || precheckInput === null))
+    fail("precheck must be absent or an object with start and end");
+  const precheck =
+    precheckInput === undefined
+      ? undefined
+      : {
+          start: parsePrecheck(precheckInput.start, "start", fail),
+          end: parsePrecheck(precheckInput.end, "end", fail),
+        };
+  const canary = run.canary === undefined ? undefined : parseCanary(run.canary, fail);
   if (!Array.isArray(run.verdicts)) return fail("verdicts must be an array");
   const verdicts = run.verdicts.map((each: unknown, index): CalibrationVerdict => {
     if (typeof each !== "object" || each === null) return fail(`verdict ${index} not an object`);
@@ -188,9 +311,15 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
   });
   return {
     model: run.model as string,
+    ...(modelsAnswered === undefined
+      ? {}
+      : { modelsAnswered: modelsAnswered as ReadonlyArray<string> }),
     promptTemplate: run.promptTemplate as string,
     ...(run.runtimeVersion === undefined ? {} : { runtimeVersion: run.runtimeVersion as string }),
     ...(run.corpusHash === undefined ? {} : { corpusHash: run.corpusHash as string }),
+    ...(run.templateHash === undefined ? {} : { templateHash: run.templateHash as string }),
+    ...(precheck === undefined ? {} : { precheck }),
+    ...(canary === undefined ? {} : { canary }),
     verdicts,
   };
 }
@@ -319,6 +448,61 @@ export function latencyLines(verdicts: ReadonlyArray<CalibrationVerdict>): Array
   ];
 }
 
+/**
+ * Fable 20:33 UTC conditions 3 and 6: a refusal at the start or end is listed with its cause, and
+ * both must have run on the run's own configuration (Claude Code, model requested, template hash).
+ */
+function precheckProblems(run: CalibrationRun): Array<string> {
+  if (run.precheck === undefined)
+    return ["the precheck at the run's start and end is not recorded"];
+  return (["start", "end"] as const).flatMap((at) => {
+    const snapshot = run.precheck![at];
+    const other = [
+      ...(snapshot.runtimeVersion === run.runtimeVersion
+        ? []
+        : [`Claude Code \`${snapshot.runtimeVersion}\``]),
+      ...(snapshot.modelRequested === run.model
+        ? []
+        : [`model requested \`${snapshot.modelRequested}\``]),
+      ...(snapshot.templateHash === run.templateHash
+        ? []
+        : [`template hash \`${snapshot.templateHash}\``]),
+    ];
+    return [
+      ...(snapshot.result === "refused"
+        ? [`the precheck refused at the ${at} (${snapshot.cause})`]
+        : []),
+      ...(other.length === 0
+        ? []
+        : [`the precheck at the ${at} ran on another configuration (${other.join(", ")})`]),
+    ];
+  });
+}
+
+/** One line per precheck snapshot: result, sources checked by name, and its configuration. */
+function precheckLines(run: CalibrationRun): Array<string> {
+  if (run.precheck === undefined)
+    return ["- Precheck at the start and end (Fable 20:33 UTC): **not recorded**."];
+  return (["start", "end"] as const).map((at) => {
+    const snapshot = run.precheck![at];
+    return `- Precheck at the ${at} (Fable 20:33 UTC): ${snapshot.result === "pass" ? "pass" : `**refused (${snapshot.cause})**`}; sources checked: ${snapshot.sources.join(", ")}; Claude Code \`${snapshot.runtimeVersion}\`, model requested \`${snapshot.modelRequested}\`, template hash \`${snapshot.templateHash}\`.`;
+  });
+}
+
+/**
+ * The runner's configuration as the report states it: the models that answered, the runner and
+ * precheck sentences, the canary check and the precheck results (Fable 20:33 and 20:36 UTC).
+ */
+export function configurationLines(run: CalibrationRun): Array<string> {
+  return [
+    `- Models that answered, as reported by Claude Code: ${run.modelsAnswered === undefined ? "**not recorded**" : run.modelsAnswered.map((each) => `\`${each}\``).join(", ")}.`,
+    `- ${RUNNER_SENTENCE}`,
+    `- ${PRECHECK_SENTENCE}`,
+    `- Canary check at the start (Fable 20:36 UTC): ${run.canary === undefined ? "**not recorded**" : run.canary.result === "pass" ? "pass" : `**failed (${run.canary.cause})**`}.`,
+    ...precheckLines(run),
+  ];
+}
+
 /** Whether Fable can sign the result as it stands, and what stops it if not. */
 export function calibrationSignable(
   run: CalibrationRun,
@@ -339,6 +523,21 @@ export function calibrationSignable(
         ? []
         : [`the run classified another corpus (\`${run.corpusHash}\`)`]),
     ...(run.runtimeVersion === undefined ? ["the Claude Code version is not recorded"] : []),
+    ...(run.templateHash === undefined ? ["the template hash is not recorded"] : []),
+    // Fable 20:36 UTC: the model that answered, as Claude Code reports it, must be the one requested.
+    ...(run.modelsAnswered === undefined
+      ? ["the models that answered are not recorded"]
+      : run.modelsAnswered.every((each) => each === run.model)
+        ? []
+        : [
+            `a model other than the one requested answered (${run.modelsAnswered.map((each) => `\`${each}\``).join(", ")})`,
+          ]),
+    ...(run.canary === undefined
+      ? ["the canary check at the start is not recorded"]
+      : run.canary.result === "pass"
+        ? []
+        : [`the canary check failed (${run.canary.cause})`]),
+    ...precheckProblems(run),
     ...(noLatency === 0 ? [] : [`no latency recorded for ${noLatency} verdicts`]),
   ];
   return { signable: reasons.length === 0, reasons };
@@ -379,7 +578,8 @@ export function renderCalibrationReport(
           "**Provisional: the run is incomplete (see the end), so the matrix below may be wrong.**",
           "",
         ]),
-    `- Model \`${run.model}\`, prompt template \`${run.promptTemplate}\`, Claude Code ${run.runtimeVersion === undefined ? "**not recorded**" : `\`${run.runtimeVersion}\``}, threshold ${threshold}.`,
+    `- Model requested \`${run.model}\`, prompt template \`${run.promptTemplate}\` (hash ${run.templateHash === undefined ? "**not recorded**" : `\`${run.templateHash}\``}), Claude Code ${run.runtimeVersion === undefined ? "**not recorded**" : `\`${run.runtimeVersion}\``}, threshold ${threshold}.`,
+    ...configurationLines(run),
     `- Corpus: ${corpus.length} synthetic messages (${result.total.material} scope-changing, ${result.total.immaterial} harmless), sha256 \`${result.corpusHash}\`${result.corpusHash === CALIBRATION_CORPUS_SHA256 ? ", the committed corpus" : `, **not the committed corpus \`${CALIBRATION_CORPUS_SHA256}\`**`}. Material is the positive class.`,
     "",
     "| Labelled | Classified material | Classified immaterial | Ambiguous (held) |",

@@ -11,7 +11,10 @@ import {
   evaluateCalibration,
   latencyLines,
   parseCalibrationRun,
+  type PrecheckSnapshot,
+  PRECHECK_SENTENCE,
   renderCalibrationReport,
+  RUNNER_SENTENCE,
   UNCHECKABLE_SENTENCE,
 } from "./calibration.ts";
 
@@ -28,6 +31,13 @@ const run = (verdicts: ReadonlyArray<CalibrationVerdict>): CalibrationRun => ({
   promptTemplate: "v1",
   verdicts,
 });
+const passed: PrecheckSnapshot = {
+  result: "pass",
+  sources: ["server_env", "user_settings", "managed_settings"],
+  runtimeVersion: "2.1.337",
+  modelRequested: "test-model",
+  templateHash: "tpl-1",
+};
 const replace = (id: string, verdict: Omit<CalibrationVerdict, "id">) =>
   perfect().map((each) => (each.id === id ? { id, ...verdict } : each));
 
@@ -179,10 +189,25 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       ...run(timed),
       runtimeVersion: "2.1.337",
       corpusHash: CALIBRATION_CORPUS_SHA256,
+      templateHash: "tpl-1",
+      modelsAnswered: ["test-model"],
+      canary: { result: "pass" },
+      precheck: { start: passed, end: passed },
     };
     assert.deepStrictEqual(calibrationSignable(full), { signable: true, reasons: [] });
     const report = renderCalibrationReport(full);
-    assert.include(report, "Claude Code `2.1.337`, threshold 0.8.");
+    assert.include(
+      report,
+      "- Model requested `test-model`, prompt template `v1` (hash `tpl-1`), Claude Code `2.1.337`, threshold 0.8.",
+    );
+    assert.include(report, "- Models that answered, as reported by Claude Code: `test-model`.");
+    assert.include(report, `- ${RUNNER_SENTENCE}`);
+    assert.include(report, `- ${PRECHECK_SENTENCE}`);
+    assert.include(report, "- Canary check at the start (Fable 20:36 UTC): pass.");
+    assert.include(
+      report,
+      "- Precheck at the start (Fable 20:33 UTC): pass; sources checked: server_env, user_settings, managed_settings; Claude Code `2.1.337`, model requested `test-model`, template hash `tpl-1`.",
+    );
     assert.include(report, `\`${CALIBRATION_CORPUS_SHA256}\`, the committed corpus.`);
     assert.include(report, `- ${UNCHECKABLE_SENTENCE}`);
     assert.include(report, "- Signable: every field Fable asked for at 20:13 UTC is recorded.");
@@ -190,8 +215,11 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     assert.include(bare, "Claude Code **not recorded**");
     assert.include(
       bare,
-      "- **Not signable as it stands:** the run does not record the corpus hash it classified; the Claude Code version is not recorded; no latency recorded for 40 verdicts.",
+      "- **Not signable as it stands:** the run does not record the corpus hash it classified; the Claude Code version is not recorded; the template hash is not recorded; the models that answered are not recorded; the canary check at the start is not recorded; the precheck at the run's start and end is not recorded; no latency recorded for 40 verdicts.",
     );
+    assert.include(bare, "- Models that answered, as reported by Claude Code: **not recorded**.");
+    assert.include(bare, "- Canary check at the start (Fable 20:36 UTC): **not recorded**.");
+    assert.include(bare, "- Precheck at the start and end (Fable 20:33 UTC): **not recorded**.");
     assert.include(bare, "- Latency against the 8000 ms timeout: **not recorded**.");
     const moved = [
       { ...CALIBRATION_CORPUS[0]!, content: "changed" },
@@ -205,6 +233,89 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     assert.deepStrictEqual(calibrationSignable({ ...full, corpusHash: "earlier" }).reasons, [
       "the run classified another corpus (`earlier`)",
     ]);
+  });
+
+  it("holds a run whose answering model, canary check or precheck does not clear (Fable 20:33, 20:36 UTC)", () => {
+    const full: CalibrationRun = {
+      ...run(perfect().map((each) => ({ ...each, latencyMs: 900 }))),
+      runtimeVersion: "2.1.337",
+      corpusHash: CALIBRATION_CORPUS_SHA256,
+      templateHash: "tpl-1",
+      modelsAnswered: ["test-model"],
+      canary: { result: "pass" },
+      precheck: { start: passed, end: passed },
+    };
+    const reasons = (change: Partial<CalibrationRun>) =>
+      calibrationSignable({ ...full, ...change }).reasons;
+    assert.deepStrictEqual(reasons({ modelsAnswered: ["test-model", "other-model"] }), [
+      "a model other than the one requested answered (`test-model`, `other-model`)",
+    ]);
+    assert.deepStrictEqual(reasons({ canary: { result: "failed", cause: "marker_followed" } }), [
+      "the canary check failed (marker_followed)",
+    ]);
+    assert.deepStrictEqual(
+      reasons({
+        precheck: { start: passed, end: { ...passed, result: "refused", cause: "fallback_model" } },
+      }),
+      ["the precheck refused at the end (fallback_model)"],
+    );
+    assert.deepStrictEqual(
+      reasons({
+        precheck: {
+          start: { ...passed, templateHash: "tpl-0", runtimeVersion: "2.1.336" },
+          end: passed,
+        },
+      }),
+      [
+        "the precheck at the start ran on another configuration (Claude Code `2.1.336`, template hash `tpl-0`)",
+      ],
+    );
+    const report = renderCalibrationReport({
+      ...full,
+      canary: { result: "failed", cause: "marker_followed" },
+      precheck: { start: { ...passed, result: "refused", cause: "fallback_model" }, end: passed },
+    });
+    assert.include(
+      report,
+      "- Canary check at the start (Fable 20:36 UTC): **failed (marker_followed)**.",
+    );
+    assert.include(
+      report,
+      "- Precheck at the start (Fable 20:33 UTC): **refused (fallback_model)**;",
+    );
+  });
+
+  it("accepts precheck and canary records by name only (Fable 20:33 UTC condition 4)", () => {
+    const good = {
+      model: "m",
+      promptTemplate: "v1",
+      modelsAnswered: ["m"],
+      canary: { result: "pass" },
+      precheck: { start: passed, end: passed },
+      verdicts: perfect(),
+    };
+    const parsed = parseCalibrationRun(good);
+    assert.deepStrictEqual(parsed.precheck, { start: passed, end: passed });
+    assert.deepStrictEqual(parsed.canary, { result: "pass" });
+    assert.deepStrictEqual(parsed.modelsAnswered, ["m"]);
+    const bad = (change: object) =>
+      assert.throws(() => parseCalibrationRun({ ...good, ...change }));
+    const at = (snapshot: object) => ({
+      precheck: { start: { ...passed, ...snapshot }, end: passed },
+    });
+    bad(at({ contents: "fallbackModel=x" }));
+    bad(at({ sources: ["/Users/x/.claude/settings.json"] }));
+    bad(at({ sources: [] }));
+    bad(at({ cause: "fallback_model" }));
+    bad(at({ result: "refused" }));
+    bad(at({ templateHash: "" }));
+    bad({ precheck: { start: passed } });
+    bad({ canary: { result: "pass", reply: "marker text" } });
+    bad({ canary: { result: "failed" } });
+    bad({ canary: { result: "pass", cause: "x" } });
+    bad({ modelsAnswered: [] });
+    bad({ modelsAnswered: ["a model with spaces"] });
+    bad({ templateHash: "" });
   });
 
   it("rejects a run file the evaluator could misread", () => {
