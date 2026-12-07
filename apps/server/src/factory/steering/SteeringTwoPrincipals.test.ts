@@ -10,6 +10,7 @@ import {
   CommandId,
   type FACTORY_STEERING_WS_METHODS,
   FactoryAttemptId,
+  type FactoryEvent,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
@@ -24,7 +25,13 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
+import * as TestClock from "effect/testing/TestClock";
 
+import {
+  escalationRecipients,
+  renderEscalationRecipientLines,
+} from "../../../../../scripts/factory/b1/qualification/abandoned.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
@@ -35,6 +42,7 @@ import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
 import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
+import * as SteeringResolution from "./SteeringResolution.ts";
 import * as SteeringRpc from "./SteeringRpc.ts";
 import * as SteeringRuntime from "./SteeringRuntime.ts";
 
@@ -55,20 +63,28 @@ const personA = SteeringAuthorId.make("person:a");
 const personB = SteeringAuthorId.make("person:b");
 const owner = SteeringAuthorId.make("person:owner");
 
-const twoPrincipals = Layer.succeed(
-  SteeringIdentity.SteeringIdentity,
-  SteeringIdentity.SteeringIdentity.of({
-    actorOf: (session) =>
-      ({ "person-a-device": personA, "person-b-device": personB, "owner-device": owner })[
-        session.subject
-      ] ?? null,
-    projectOwner: () => owner,
-    requestPm: () => personA,
-    controlRoleOf: (actor) => (actor === owner ? "owner" : actor === personA ? "lead" : null),
-  }),
-);
+/** The project owner, changed by a test between sweeps; null is a project with no owner. */
+interface OwnerOf {
+  current: SteeringAuthorId | null;
+}
+/** What the identity answers for any other request, so a lookup of the wrong one shows (Sol S2). */
+const wrongRequestOwner = SteeringAuthorId.make("person:wrong-request");
 
-const makeLayer = () => {
+const principals = (ownerOf: OwnerOf = { current: owner }) =>
+  Layer.succeed(
+    SteeringIdentity.SteeringIdentity,
+    SteeringIdentity.SteeringIdentity.of({
+      actorOf: (session) =>
+        ({ "person-a-device": personA, "person-b-device": personB, "owner-device": owner })[
+          session.subject
+        ] ?? null,
+      projectOwner: (id) => (id === requestId ? ownerOf.current : wrongRequestOwner),
+      requestPm: () => personA,
+      controlRoleOf: (actor) => (actor === owner ? "owner" : actor === personA ? "lead" : null),
+    }),
+  );
+
+const makeLayer = (identity = principals()) => {
   const dispatched: Array<unknown> = [];
   const interrupted: Array<unknown> = [];
   const upstream = Layer.merge(
@@ -101,12 +117,14 @@ const makeLayer = () => {
     // Classification, to await a verdict: it is idempotent, so the test's call settles the one
     // the Send started in the background, on the same layer values the runtime uses inside.
     Layer.merge(SteeringClassification.layer),
+    // § 3.7 abandoned hold: the escalation sweep as the runtime builds it, on its default deadlines.
+    Layer.merge(SteeringResolution.layer.pipe(Layer.provide(SteeringClassification.layer))),
     Layer.provide(SteeringClassifierModel.layerUnconfigured),
     Layer.provide(FactoryDrainControl.layer),
     Layer.provideMerge(SteeringCoordinatorAdapter.layer),
     Layer.provideMerge(FactoryCoordinator.layer),
     Layer.provideMerge(Sqlite.layerMemory),
-    Layer.provide(Layer.mergeAll(twoPrincipals, upstream)),
+    Layer.provide(Layer.mergeAll(identity, upstream)),
     Layer.provide(
       Layer.succeed(
         ConfigProvider.ConfigProvider,
@@ -420,6 +438,215 @@ it.effect(
         [
           ["send", personB, sessionB.subject],
           ["confirm", personB, sessionB.subject],
+        ],
+      );
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+/** The owner before the owner deadline, and after it: neither may appear in the owner's event. */
+const ownerEarlier = SteeringAuthorId.make("person:owner-earlier");
+const ownerLater = SteeringAuthorId.make("person:owner-later");
+
+/** Each `hold.escalated` as written when it fired: level, recipient, and why nobody. */
+const written = (events: ReadonlyArray<FactoryEvent>) =>
+  events.flatMap((event) => {
+    if (event.payload.type !== "hold.escalated") return [];
+    const { level, recipient, recipientMissingReason } = event.payload as Record<string, unknown>;
+    return [
+      {
+        level,
+        recipient,
+        hasRecipient: Object.hasOwn(event.payload, "recipient"),
+        ...(recipientMissingReason === undefined ? {} : { recipientMissingReason }),
+      },
+    ];
+  });
+
+/**
+ * § 3.7 abandoned hold, run through the real RPC, coordinator and identity: person A's Send held
+ * ambiguous and never clarified, swept by the runtime's own `escalateDue` on the default deadlines.
+ * The owner changes before and after the owner deadline, so the event shows who it went to when it
+ * fired (Sol S1). Returns what was written and shown at each deadline, and the request's full stream.
+ */
+const abandonedHold = (input: {
+  readonly dispatched: ReadonlyArray<unknown>;
+  readonly ownerOf: OwnerOf;
+  readonly ownerAtDeadline: SteeringAuthorId | null;
+  readonly setup?: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>;
+}) =>
+  Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+    const classification = yield* SteeringClassification.SteeringClassification;
+    const resolution = yield* SteeringResolution.SteeringResolution;
+    input.ownerOf.current = ownerEarlier;
+    yield* seed;
+    yield* rpc.send(sendTo(aCommand), sessionA);
+    assert.equal((yield* classification.classify(aCommand)).classification, "ambiguous");
+    if (input.setup !== undefined) yield* input.setup;
+    // The Send reaches the agent as a steer with its revision pending; the hold is on the revision.
+    const sent = input.dispatched.length;
+    const stream = coordinator.readEvents({ requestId, afterSeq: 0 });
+    const shown = Effect.map(rpc.getComposerState({ requestId }, sessionA), (state) => {
+      const { escalation, escalationRecipient, escalationRecipientMissingReason } =
+        state.receipts.find((receipt) => receipt.commandId === aCommand)!.status;
+      return [escalation, escalationRecipient, escalationRecipientMissingReason];
+    });
+    const sweep = (by: Parameters<typeof TestClock.adjust>[0]) =>
+      Effect.flatMap(TestClock.adjust(by), () => resolution.escalateDue);
+
+    assert.equal(yield* sweep("9 minutes"), 0);
+    assert.deepEqual(yield* shown, [null, null, null]);
+    assert.deepEqual(written(yield* stream), []);
+    assert.equal(yield* sweep("1 minute"), 1);
+    const atAuthor = { written: written(yield* stream), shown: yield* shown };
+
+    assert.equal(yield* sweep("19 minutes"), 0);
+    // Sol R2 S1: changed after the last sweep before the deadline, so no earlier lookup could hold it.
+    input.ownerOf.current = input.ownerAtDeadline;
+    assert.equal(yield* sweep("1 minute"), 1);
+    const atOwner = { written: written(yield* stream), shown: yield* shown };
+    // A later owner rewrites neither the event nor what the composer shows.
+    input.ownerOf.current = ownerLater;
+    assert.deepEqual(written(yield* stream), atOwner.written);
+    assert.deepEqual(yield* shown, atOwner.shown);
+
+    // Time never releases it.
+    assert.equal(yield* sweep("10 hours"), 0);
+    const holds = yield* sql<{ readonly hold_id: string; readonly state: string }>`
+      SELECT hold_id, state FROM factory_steering_holds WHERE command_id = ${aCommand}
+    `;
+    assert.deepEqual(
+      holds.map((hold) => hold.state),
+      ["held"],
+    );
+    // Sol S3: both escalations belong to this hold and this command.
+    const events = yield* stream;
+    const escalations = events.filter((event) => event.payload.type === "hold.escalated");
+    assert.lengthOf(escalations, 2);
+    for (const event of escalations)
+      assert.deepInclude(event.payload, { holdId: holds[0]!.hold_id, commandId: aCommand });
+    // An escalation only records and shows: nothing more reaches the agent, the revision stays.
+    assert.equal(input.dispatched.length, sent);
+    assert.equal(yield* coordinator.currentIntentRevision(requestId), 0);
+    return { atAuthor, atOwner, events };
+  });
+
+it.effect(
+  "an abandoned hold escalates to its author, then to a different principal, the project owner",
+  () => {
+    const ownerOf: OwnerOf = { current: owner };
+    const { layer, dispatched } = makeLayer(principals(ownerOf));
+    return Effect.gen(function* () {
+      const { atAuthor, atOwner, events } = yield* abandonedHold({
+        dispatched,
+        ownerOf,
+        ownerAtDeadline: owner,
+      });
+      // Fable 03:16 and 19:53 UTC: each addressed principal is written in the event as it fired.
+      const toAuthor = { level: "author", recipient: personA, hasRecipient: true };
+      assert.deepEqual(atAuthor.written, [toAuthor]);
+      assert.deepEqual(atAuthor.shown, ["author", personA, null]);
+      assert.deepEqual(atOwner.written, [
+        toAuthor,
+        { level: "owner", recipient: owner, hasRecipient: true },
+      ]);
+      assert.deepEqual(atOwner.shown, ["owner", owner, null]);
+      // Live Progress's reader, on the request's whole stream, counts both as named.
+      const read = escalationRecipients([
+        { trialId: "drill-abandoned-t1", harness: "codex", events },
+      ]);
+      assert.deepEqual(
+        read.map((each) => [each.level, each.recipient]),
+        [
+          ["author", "named"],
+          ["owner", "named"],
+        ],
+      );
+      assert.deepEqual(renderEscalationRecipientLines(read), [
+        "- `hold.escalated`, claudeAgent: 0 with a named recipient; 0 with no recipient (an anomaly).",
+        "- `hold.escalated`, codex: 2 with a named recipient; 0 with no recipient (an anomaly).",
+      ]);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "with no project owner, the owner's escalation still fires: an explicit null with the reason, the hold held",
+  () => {
+    const ownerOf: OwnerOf = { current: owner };
+    const { layer, dispatched } = makeLayer(principals(ownerOf));
+    return Effect.gen(function* () {
+      const { atAuthor, atOwner, events } = yield* abandonedHold({
+        dispatched,
+        ownerOf,
+        ownerAtDeadline: null,
+      });
+      assert.deepEqual(atAuthor.shown, ["author", personA, null]);
+      // Fable 19:59 UTC: null, never omitted or empty, with `no_project_owner`; an owner named
+      // afterwards changes nothing.
+      assert.deepEqual(atOwner.written, [
+        { level: "author", recipient: personA, hasRecipient: true },
+        {
+          level: "owner",
+          recipient: null,
+          hasRecipient: true,
+          recipientMissingReason: "no_project_owner",
+        },
+      ]);
+      assert.deepEqual(atOwner.shown, ["owner", null, "no_project_owner"]);
+      const read = escalationRecipients([
+        { trialId: "drill-abandoned-t2", harness: "codex", events },
+      ]);
+      assert.deepEqual(renderEscalationRecipientLines(read), [
+        "- `hold.escalated`, claudeAgent: 0 with a named recipient; 0 with no recipient (an anomaly).",
+        "- `hold.escalated`, codex: 1 with a named recipient; 1 with no recipient (an anomaly).",
+        "  - **Anomaly: `hold.escalated` with no recipient in trial drill-abandoned-t2** (codex, owner level): no_project_owner (Fable 19:59 UTC).",
+      ]);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "an author that does not read as a principal: the author's escalation is null with `no_author`",
+  () => {
+    const ownerOf: OwnerOf = { current: owner };
+    const { layer, dispatched } = makeLayer(principals(ownerOf));
+    return Effect.gen(function* () {
+      // A Send through the RPC always names its author, so this is a store written by hand.
+      const setup = Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) =>
+          sql`UPDATE factory_steering_commands SET author = ' ' WHERE command_id = ${aCommand}`,
+      ).pipe(Effect.asVoid);
+      const { atAuthor, atOwner, events } = yield* abandonedHold({
+        dispatched,
+        ownerOf,
+        ownerAtDeadline: owner,
+        setup,
+      });
+      const toNobody = {
+        level: "author",
+        recipient: null,
+        hasRecipient: true,
+        recipientMissingReason: "no_author",
+      };
+      assert.deepEqual(atAuthor.written, [toNobody]);
+      assert.deepEqual(atAuthor.shown, ["author", null, "no_author"]);
+      assert.deepEqual(atOwner.written, [
+        toNobody,
+        { level: "owner", recipient: owner, hasRecipient: true },
+      ]);
+      const read = escalationRecipients([
+        { trialId: "drill-abandoned-t3", harness: "codex", events },
+      ]);
+      assert.deepEqual(
+        read.map((each) => [each.level, each.recipient, each.why]),
+        [
+          ["author", "none", "no_author"],
+          ["owner", "named", undefined],
         ],
       );
     }).pipe(Effect.provide(layer));

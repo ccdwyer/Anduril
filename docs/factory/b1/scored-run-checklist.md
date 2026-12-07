@@ -12,19 +12,22 @@ Each item below blocks the scored run until it closes. The source is the merged 
 ([register-amendment-merged-draft.md](register-amendment-merged-draft.md)), whose pending list is the current one.
 
 - [ ] Fable has signed the merged amendment and said, in writing, that scoring may start.
-- [ ] Steering's one-shot classifier runner has merged and its canary check passes (Fable 20:36 UTC), Fable has
+- [ ] Steering's one-shot classifier runner has merged and its canary check passes (Fable 20:36 UTC), Live
+      Progress's S2 fix has landed (Fable 20:49 UTC: until then no calibration report is signable), Fable has
       settled her 20:24 UTC question, and Q2's 40-message calibration has a signed result (step 5). Live
       calibration waits on the runner. Until then every hold stays ambiguous, Applied reads "not determined", and
       `drill immaterial` cannot pass. The model the scored run uses is the one Fable fixes after the calibration.
-- [ ] The canary check passes at the start of the scored run (Fable 20:36 UTC condition 5), on the same
-      configuration as the calibration: the same Claude Code version, model requested and template hash.
-- [ ] Steering's `hold.escalated` `recipient` (`f300341d3d`, accepted at Fable 20:13 UTC) has merged, and the
-      two-principal escalation of § 3.7 has been shown: the principal each escalation was addressed to when it
-      fired, written with the event, never looked up afterwards (Fable 19:53 UTC). With no one to receive it,
-      `recipient` is an explicit null with a reason such as `no_project_owner`, and the hold stays held (Fable
-      19:59 UTC).
-- [ ] Composer Commit 2 has landed: builder launch isolation, the provenance allowlist gate, the Condition 5 exposure
-      record and the Q7 MCP launch case.
+- [ ] The canary check passes at the start of the scored run (Fable 20:36 UTC condition 5, as amended at 20:41
+      UTC: checks A and B, each with a control that must fire, recorded with the Claude Code version), on the same
+      configuration as the calibration: the same Claude Code version, model requested and template hash. An
+      inconclusive canary is a failure, and the run does not start.
+- [ ] Fable has accepted the two-principal escalation of § 3.7. Steering's `recipient` (`f300341d3d`) and
+      Composer's receipt display (`0552bf955d`) are merged at `2e21103ae0`, and Live Progress's test
+      (`62d48ceb8c`..`2931838d01`) shows each escalation addressed, when it fired, to the author and then to a different
+      principal, the project owner (Fable 19:53 UTC). With no one to receive it, `recipient` is an explicit null
+      with a reason such as `no_project_owner`, and the hold stays held (Fable 19:59 UTC).
+- [ ] Fable has signed Q6 part one and Condition 5 against the doc blob that records them (Q7 is closed, Fable 20:41
+      UTC), and D9 condition 3, builder MCP isolation, has closed on both harnesses (Fable 20:42 UTC).
 - [ ] The outbound-effect D3 bound is still held until Chris's pilot-scoped publication credential exists and a real
       push or PR to the pilot's host is sampled. Record it as held if it has not closed.
 
