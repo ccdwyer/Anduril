@@ -176,7 +176,9 @@ not readable across projects; the commands to add and remove it are documented.
 
 Q7 is about threads, not people (Q9 covers which person's session acts as PM or owner). Each thread gets an
 immutable role, `builder` or `pm`, written by the server in the transaction that creates the thread. The B1-16
-launch gate reads it to decide whether a provider session starts with builder restrictions.
+launch gate reads it to decide whether a provider session starts with builder restrictions. This section is a
+summary: the full 2026-12-06 02:39 UTC ruling still applies, including that a builder's descendants are builders,
+that a builder row is honoured with the factory flag off, and all 11 verification criteria (Fable, 05:34 UTC).
 
 **Today no thread carries a role, so the Q6 part-one builder restrictions apply to no launch path yet**
 (Fable, 2026-12-07 05:15 UTC). When Q7 lands, Fable gets: the table from each thread creation path (every
@@ -547,7 +549,8 @@ checks MCP calls only; the sender is the calling thread the server attached to t
   work, so only the author rule applies to it.
 - **Membership and ancestry** come from upstream lineage (`requestMembership.ts`), the same lookup the client gate
   uses. A request follows the subagent parent chain, not `rootThreadId`, so a fork's subagent belongs to the fork.
-  No thread carries a Q7 role yet (see Q7).
+  Lineage is the membership source only until Q7: when the Q7 role table lands, it becomes the membership source
+  for agent sends, on the same chain (Fable, 16:05 UTC). No thread carries a Q7 role yet (see Q7).
 - **Only an agent's own message counts as its send.** A message that a person or the server wrote, such as a
   scheduled task's prompt, is not an agent's send even when an agent triggers it. A scheduled task's prompt is
   still refused into a held step or a running request, by its own check (Fable, 04:21 UTC; see Q8).
