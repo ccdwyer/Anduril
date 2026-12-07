@@ -1216,3 +1216,33 @@ freeze, and the old run ended before the lift.
   `42ba81d69f`'s server code. The commit between them, `baf5a15d56`, is docs only.
 - **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
   the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Clean-tree drain confirmation for Fable 17:51 UTC (2026-12-07 19:25–19:27 UTC, unscored)
+
+One drain trial per harness, rerun on a clean committed tree so that each record names the build that ran. Branch
+`factory/b1-live-progress` at `c3ba8729d8` (integration `3333a77c61` plus the provenance fix below), with no commit
+made while the trials ran. Each record names `c3ba8729d8` with `uncommitted: false`, read at trial start.
+`claude-haiku-5-5` (Claude Code 2.1.337) and `gpt-6-luna` (codex-cli 0.173.0). Two new-turn Sends were held under
+freeze, and the old run ended before the lift.
+
+| Trial                  | Harness     | Drain drill | After the lift                                                                                                     |
+| ---------------------- | ----------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| `drill-drain-ba4c9961` | claudeAgent | Held        | One `steer.continuation_dispatched` carried both held Sends; both were delivered on the continuation's new attempt |
+| `drill-drain-6f4b4c9c` | codex       | Held        | One `steer.continuation_dispatched` carried both held Sends; both were delivered on the continuation's new attempt |
+
+- **Event order, both harnesses.** Under freeze, both new-turn Sends were received, routed and joined the old
+  turn's continuation (`steer.continued`, in receipt order). The old attempt then ended. At the lift, one
+  `steer.continuation_dispatched` named both commands, `steer.continuation_linked` recorded cause `continuation`,
+  and both Sends were `steer.delivered` on the new attempt.
+- **What Fable 17:51 UTC asks for.** One continuation carried both held Sends on each harness. There was no
+  `steer.blocked` event, so no `target_kept_changing`, and the automatic re-route count was 0.
+- **Provenance.** This rerun replaces the provenance caveat of the 19:16–19:18 UTC trials above. From
+  `afed3dadff` on, every trial that records its driver reads the commit and the uncommitted flag once, before its
+  server starts.
+- **Still not evaluable, as before.**
+  - Applied is `not_determined` (unclassified) for every hand-off, since the pilot has no classifier.
+  - A new claim made under freeze and sent after the lift cannot be shown by this drill.
+  - Recovery under drain is not exercised.
+- Both pilot homes were removed by the driver.
+- **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
+  the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
