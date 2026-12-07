@@ -4,6 +4,7 @@ import * as NodeSqlite from "node:sqlite";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  drainTrigger,
   DRAIN_DONE_SQL,
   DRAIN_DONE_TURN_END_SQL,
   type DrainSend,
@@ -738,7 +739,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     ]);
     assert.include(
       renderDrainReport([blocked]),
-      "  - drill-drain-1: held; both new-turn Sends were still received at the lift; held Send new_turn_2 ended Blocked (target_kept_changing); not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
+      "  - drill-drain-1 (trigger done): held; both new-turn Sends were still received at the lift; held Send new_turn_2 ended Blocked (target_kept_changing); not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
     );
     assert.deepStrictEqual(drainOutcome(record()).blocked, []);
     // A Block the automatic re-route superseded is not reported as the end.
@@ -869,15 +870,38 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     assert.include(report, "- drain: 1 of 2 trials held what the driver can see (2 needed).");
     assert.include(
       report,
-      "  - drill-drain-1: held; both new-turn Sends were still received at the lift; not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
+      "  - drill-drain-1 (trigger done): held; both new-turn Sends were still received at the lift; not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
     );
     assert.include(
       report,
-      "  - drill-drain-2: **did not hold**; not sent: no tool wait seen; failed:",
+      "  - drill-drain-2 (trigger done): **did not hold**; not sent: no tool wait seen; failed:",
     );
     assert.include(
       report,
       "- Not evaluable yet: a new claim made under freeze and sent after the lift (the run's hold refuses a new claim, so this drill cannot show it); recovery under drain (no recovery is exercised). No trial is scored.",
+    );
+  });
+});
+
+describe("drain trigger recorded on each trial (Fable 20:25 UTC)", () => {
+  it("reads the recorded trigger, else infers it only where the outcome is unambiguous", () => {
+    assert.strictEqual(
+      drainTrigger(record({ newTurnAt: "turn_end", newTurnTrigger: "missed" })),
+      "turn_end",
+    );
+    assert.strictEqual(
+      drainTrigger(record({ newTurnAt: "done", newTurnTrigger: "missed" })),
+      "done",
+    );
+    assert.strictEqual(drainTrigger(record({ newTurnTrigger: "done_seen" })), "done");
+    assert.strictEqual(drainTrigger(record({ newTurnTrigger: "turn_end_seen" })), "turn_end");
+    assert.strictEqual(drainTrigger(record({ newTurnTrigger: "turn_end_missed" })), "turn_end");
+    // DONE never seen: either trigger could have been chosen.
+    assert.isNull(drainTrigger(record({ newTurnTrigger: "missed" })));
+    assert.isNull(drainTrigger(record({ newTurnTrigger: null })));
+    // Sol R1 S5: a record naming another trigger is unknown, not inferred from its outcome.
+    assert.isNull(
+      drainTrigger(record({ newTurnAt: "DONE" as never, newTurnTrigger: "done_seen" })),
     );
   });
 });

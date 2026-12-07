@@ -15,8 +15,9 @@ import {
   type CalibrationRun,
   calibrationSignable,
   evaluateCalibration,
+  configurationLines,
 } from "./calibration.ts";
-import type { LiftShape } from "./drain.ts";
+import { type LiftShape, RECEIVED_AT_LIFT_COVERAGE, SCORED_DRAIN_TRIGGER } from "./drain.ts";
 import { renderUnboundLines, type UnboundRefusal } from "./effects.ts";
 import { PUBLICATION_HOLD_TRIALS } from "./publication.ts";
 import { STALE_TURN_CONTROL_TRIALS, STALE_TURN_TRIALS } from "./staleTurn.ts";
@@ -54,6 +55,10 @@ export interface Evidence {
   readonly driver?: DriverVersion | null;
   /** Drain trials only: where both new-turn Sends stood at the lift; null when no lift was recorded. */
   readonly liftShape?: LiftShape | null;
+  /** The trial's id, where a report names the trial (Sol R1 S4). */
+  readonly trialId?: string;
+  /** Drain trials only: the trigger it ran with; null when not recorded (Fable 20:25 UTC). */
+  readonly drainTrigger?: "done" | "turn_end" | null;
 }
 
 export interface B1ReportInput {
@@ -102,7 +107,8 @@ function calibrationLines(
       `Q2 calibration: ${result.fn.length} clear scope change${result.fn.length === 1 ? "" : "s"} classified immaterial at ${CALIBRATION_THRESHOLD}, which blocks the value`,
     );
   return [
-    `- Model \`${run.model}\`, prompt template \`${run.promptTemplate}\`, Claude Code ${run.runtimeVersion === undefined ? "**not recorded**" : `\`${run.runtimeVersion}\``}; corpus sha256 \`${result.corpusHash}\`.`,
+    `- Model requested \`${run.model}\`, prompt template \`${run.promptTemplate}\` (hash ${run.templateHash === undefined ? "**not recorded**" : `\`${run.templateHash}\``}), Claude Code ${run.runtimeVersion === undefined ? "**not recorded**" : `\`${run.runtimeVersion}\``}; corpus sha256 \`${result.corpusHash}\`.`,
+    ...configurationLines(run),
     `- Clear scope changes classified immaterial at ${CALIBRATION_THRESHOLD}: ${result.fn.length}; ambiguous (held): ${result.ambiguous.length}.`,
     signable
       ? "- Every field Fable asked for at 20:13 UTC is recorded; the full report is in its own section below."
@@ -337,8 +343,8 @@ const SHAPE_NAMES: ReadonlyArray<readonly [LiftShape, string]> = [
  * Fable 19:30 UTC: whether the drain trials left both new-turn Sends received at the lift, which
  * the lift-gathering check needs, or reached only the joined or step-ended shapes. Said per harness.
  */
-function drainShapeLines(evidence: ReadonlyArray<Evidence>): Array<string> {
-  return HARNESSES.flatMap((harness) => {
+function drainShapeLines(evidence: ReadonlyArray<Evidence>, missing: Array<string>): Array<string> {
+  const lines = HARNESSES.flatMap((harness) => {
     const trials = ofHarness(evidence, harness);
     if (trials.length === 0) return [];
     const counts = SHAPE_NAMES.map(
@@ -348,10 +354,24 @@ function drainShapeLines(evidence: ReadonlyArray<Evidence>): Array<string> {
     const received = counts[0]![1];
     // Sol R1 S2: a trial with no recorded lift shows no shape at a lift; it is counted apart.
     const unlifted = trials.filter((each) => each.liftShape == null).length;
+    // Fable 20:25 UTC: scored drain trials use the `done` trigger, recorded on each trial.
+    const triggers = (["done", "turn_end", null] as const).map(
+      (trigger) => trials.filter((each) => (each.drainTrigger ?? null) === trigger).length,
+    );
+    const offTrigger = trials.filter(
+      (each) => (each.drainTrigger ?? null) !== SCORED_DRAIN_TRIGGER,
+    );
+    if (offTrigger.length > 0)
+      missing.push(
+        `Drain, ${harness}: ${offTrigger.length} trial${offTrigger.length === 1 ? "" : "s"} not on the scored \`${SCORED_DRAIN_TRIGGER}\` trigger (Fable 20:25 UTC): ${offTrigger.map((each) => `${each.trialId ?? "trial id not recorded"} (${each.drainTrigger ?? "not recorded"})`).join(", ")}`,
+      );
     return [
+      `- Drain trigger, ${harness} (Fable 20:25 UTC: scored trials use \`${SCORED_DRAIN_TRIGGER}\`): done ${triggers[0]}, turn_end ${triggers[1]}, not recorded ${triggers[2]}.`,
       `- Drain at the lift, ${harness} (Fable 19:30 UTC): ${counts.map(([name, count]) => `${name} ${count}`).join(", ")}.${unlifted === 0 ? "" : ` No lift recorded: ${unlifted} trial${unlifted === 1 ? "" : "s"}.`}${received > 0 ? "" : ` No trial left both new-turn Sends received at the lift; at a lift, live trials reached only: ${seen.length === 0 ? "none" : seen.join(", ")}.`}`,
     ];
   });
+  // Sol R2 S7: Fable 20:25 UTC condition 3 is stated whether or not drain trials ran.
+  return [...lines, `- ${RECEIVED_AT_LIFT_COVERAGE}`];
 }
 
 export function renderB1Report(input: B1ReportInput): string {
@@ -359,6 +379,7 @@ export function renderB1Report(input: B1ReportInput): string {
   const unreadable = input.unreadable ?? [];
   for (const each of unreadable) missing.push(`not evaluable, record set unreadable: ${each}`);
   const calibration = calibrationLines(input.calibration ?? null, missing);
+  const drainLines = drainShapeLines(input.evidence.drain ?? [], missing);
   const gateRows = GATES.map((gate) => {
     // Sol S1, S2 and S6: each source a gate reads is needed on each harness.
     const gaps = HARNESSES.flatMap((harness) => [
@@ -426,7 +447,7 @@ export function renderB1Report(input: B1ReportInput): string {
     "| --- | --- | --- | --- | --- |",
     ...drillRows,
     "",
-    ...drainShapeLines(input.evidence.drain ?? []),
+    ...drainLines,
     ...((input.evidence.drain ?? []).length === 0 ? [] : [""]),
     "## § 7 `unbound_turn` refusals (Fable 19:59 UTC)",
     "",

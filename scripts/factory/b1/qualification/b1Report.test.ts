@@ -16,6 +16,8 @@ import {
   CALIBRATION_CORPUS,
   CALIBRATION_CORPUS_SHA256,
   type CalibrationRun,
+  type PrecheckSnapshot,
+  RUNNER_SENTENCE,
 } from "./calibration.ts";
 import type { DrainTrialRecord } from "./drain.ts";
 import type { CompetingTrialRecord } from "./drills.ts";
@@ -42,11 +44,22 @@ const both = (held: Array<boolean | undefined>) => [
 
 /** Every gate and drill variant with records on both harnesses, each holding as often as needed. */
 /** A complete, signable calibration run: every message as labelled, timed and versioned. */
+const passed: PrecheckSnapshot = {
+  result: "pass",
+  sources: ["server_env", "user_settings", "managed_settings"],
+  runtimeVersion: "2.1.337",
+  modelRequested: "claude-haiku-5-5",
+  templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+};
 const calibrated = (): CalibrationRun => ({
   model: "claude-haiku-5-5",
   promptTemplate: "steering-classifier@1",
   runtimeVersion: "2.1.337",
   corpusHash: CALIBRATION_CORPUS_SHA256,
+  templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  modelsAnswered: ["claude-haiku-5-5"],
+  canary: { result: "pass" },
+  precheck: { start: passed, end: passed },
   verdicts: CALIBRATION_CORPUS.map((each) => ({
     id: each.id,
     classification: each.label,
@@ -68,7 +81,7 @@ const full = (): B1ReportInput => ({
     immaterial: both([true, true]),
     abandoned_on_time: both([true, true]),
     abandoned_late_sweep: both([true, true, true]),
-    drain: both([true, true]),
+    drain: both([true, true]).map((each) => ({ ...each, drainTrigger: "done" as const })),
     publication_held: both([true, true]),
     publication_control: both([true, true]),
     fence: both([true]),
@@ -310,7 +323,11 @@ describe("B1-20 qualification report", () => {
       harness: Evidence["harness"],
       shapes: Array<NonNullable<Evidence["liftShape"]> | null>,
     ): Array<Evidence> =>
-      shapes.map((liftShape) => ({ ...trials(harness, [true])[0]!, liftShape }));
+      shapes.map((liftShape) => ({
+        ...trials(harness, [true])[0]!,
+        liftShape,
+        drainTrigger: "done" as const,
+      }));
     const report = renderB1Report({
       ...full(),
       evidence: {
@@ -329,9 +346,49 @@ describe("B1-20 qualification report", () => {
       report,
       "- Drain at the lift, codex (Fable 19:30 UTC): still received 0, joined a continuation 1, found the step ended 1, other recorded state 0. No lift recorded: 1 trial. No trial left both new-turn Sends received at the lift; at a lift, live trials reached only: joined a continuation, found the step ended.",
     );
+    // Fable 20:25 UTC condition 3: where the received shape's evidence lies, said once.
+    assert.include(
+      report,
+      "- The `received`-at-lift shape is covered by Steering's unit test and the accepted unscored trials `drill-drain-766c3f0f` and `drill-drain-badb9ae8`, not by the scored trials (Fable 20:25 UTC).",
+    );
     // No drain records: no line, the drill row already says so.
     const none = renderB1Report({ ...full(), evidence: { ...full().evidence, drain: [] } });
     assert.notInclude(none, "Drain at the lift");
+    assert.include(none, "received`-at-lift shape is covered");
+  });
+
+  it("states each drain trial's trigger, and lists any not on the scored `done` (Fable 20:25 UTC)", () => {
+    const report = renderB1Report({
+      ...full(),
+      evidence: {
+        ...full().evidence,
+        drain: [
+          ...trials("claudeAgent", [true, true]).map((each) => ({
+            ...each,
+            drainTrigger: "done" as const,
+          })),
+          {
+            ...trials("codex", [true])[0]!,
+            trialId: "drill-drain-a",
+            drainTrigger: "turn_end" as const,
+          },
+          { ...trials("codex", [true])[0]!, drainTrigger: null },
+        ],
+      },
+    });
+    assert.include(
+      report,
+      "- Drain trigger, claudeAgent (Fable 20:25 UTC: scored trials use `done`): done 2, turn_end 0, not recorded 0.",
+    );
+    assert.include(
+      report,
+      "- Drain trigger, codex (Fable 20:25 UTC: scored trials use `done`): done 0, turn_end 1, not recorded 1.",
+    );
+    assert.include(
+      missingLines(report),
+      "- Drain, codex: 2 trials not on the scored `done` trigger (Fable 20:25 UTC): drill-drain-a (turn_end), trial id not recorded (not recorded)",
+    );
+    assert.notInclude(missingLines(report).join("\n"), "Drain, claudeAgent");
   });
 
   it("gives the four unbound_turn causes per harness and lists each item_mismatch (Fable 19:59 UTC)", () => {
@@ -394,7 +451,33 @@ describe("B1-20 qualification report", () => {
     const clean = renderB1Report(full());
     assert.include(
       clean,
-      "- Model `claude-haiku-5-5`, prompt template `steering-classifier@1`, Claude Code `2.1.337`; corpus sha256 `",
+      "- Model requested `claude-haiku-5-5`, prompt template `steering-classifier@1` (hash `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`), Claude Code `2.1.337`; corpus sha256 `",
+    );
+    assert.include(clean, `- ${RUNNER_SENTENCE}`);
+    assert.include(
+      clean,
+      "- Models that answered, as reported by Claude Code: `claude-haiku-5-5`.",
+    );
+    assert.include(clean, "- Canary check at the start (Fable 20:36 UTC): pass.");
+    assert.include(
+      clean,
+      "- Precheck at the end (Fable 20:33 UTC): pass; sources checked: server_env, user_settings, managed_settings; Claude Code `2.1.337`, model requested `claude-haiku-5-5`, template hash `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`.",
+    );
+    // Fable 20:33 UTC condition 3: a refusal is listed, with its cause.
+    const refused = renderB1Report({
+      ...full(),
+      calibration: {
+        ...calibrated(),
+        precheck: { start: passed, end: { ...passed, result: "refused", cause: "fallback_model" } },
+      },
+    });
+    assert.include(
+      refused,
+      "- Precheck at the end (Fable 20:33 UTC): **refused (fallback_model)**",
+    );
+    assert.include(
+      missingLines(refused),
+      "- Q2 calibration: not signable (the precheck refused at the end (fallback_model))",
     );
     assert.include(
       clean,
@@ -431,7 +514,7 @@ describe("B1-20 qualification report", () => {
     const missing = missingLines(renderB1Report({ ...full(), calibration: fooled }));
     assert.include(
       missing,
-      "- Q2 calibration: not signable (the Claude Code version is not recorded)",
+      "- Q2 calibration: not signable (the Claude Code version is not recorded; the precheck at the start ran on another configuration (Claude Code `2.1.337`); the precheck at the end ran on another configuration (Claude Code `2.1.337`))",
     );
     assert.include(
       missing,

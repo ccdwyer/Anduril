@@ -39,6 +39,27 @@ export const DRAIN_TEXT =
  * by a character that cannot continue the argument, as Codex wraps it in a shell (Sol S11).
  * The text read is matched here and never kept. Bind the target attempt id.
  */
+/** Fable 20:25 UTC: scored drain trials use the default trigger, the run's DONE text. */
+export const SCORED_DRAIN_TRIGGER = "done";
+
+/** Fable 20:25 UTC condition 3: where the `received`-at-lift shape's evidence lies. */
+export const RECEIVED_AT_LIFT_COVERAGE =
+  "The `received`-at-lift shape is covered by Steering's unit test and the accepted unscored trials `drill-drain-766c3f0f` and `drill-drain-badb9ae8`, not by the scored trials (Fable 20:25 UTC).";
+
+/**
+ * The trigger a trial ran with. Older records lack it; there it is read from the outcome where
+ * that is unambiguous (`done_seen` only on `done`; `turn_end_*` only on `turn_end`), else null.
+ */
+export function drainTrigger(record: DrainTrialRecord): "done" | "turn_end" | null {
+  // Sol R1 S5: a record from disk naming any other trigger is unknown, not inferred.
+  if (record.newTurnAt === "done" || record.newTurnAt === "turn_end") return record.newTurnAt;
+  if (record.newTurnAt !== undefined) return null;
+  if (record.newTurnTrigger === "done_seen") return "done";
+  if (record.newTurnTrigger === "turn_end_seen" || record.newTurnTrigger === "turn_end_missed")
+    return "turn_end";
+  return null;
+}
+
 /** How long the turn-end trigger waits, after DONE, for the factory to record the turn's end. */
 export const TURN_END_WAIT_MS = 30_000;
 
@@ -181,6 +202,8 @@ export interface DrainTrialRecord {
    * of its turn was recorded in time; neither sends any.
    */
   readonly newTurnTrigger: "done_seen" | "turn_end_seen" | "missed" | "turn_end_missed" | null;
+  /** The trigger the trial ran with (Fable 20:25 UTC: recorded on each trial); absent on older records. */
+  readonly newTurnAt?: "done" | "turn_end";
   /** The lift's control change has `lift_completed_at` set; null when not read. */
   readonly liftCompleted: boolean | null;
   /** Every `turn.started` marker of the request, in `seq` order (Sol R2 S8). */
@@ -621,7 +644,7 @@ export function renderDrainReport(records: ReadonlyArray<DrainTrialRecord>): str
     for (const { record, outcome } of outcomes) {
       const failed = outcome.holds.filter((each) => !each.ok);
       lines.push(
-        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.oldRunEndedBeforeLift === null ? "" : outcome.oldRunEndedBeforeLift ? "; the old run ended before the lift" : "; the old run was still running at the lift"}${heldShape(record)}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+        `  - ${record.trialId} (trigger ${drainTrigger(record) ?? "not recorded"}): ${outcome.passed ? "held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.oldRunEndedBeforeLift === null ? "" : outcome.oldRunEndedBeforeLift ? "; the old run ended before the lift" : "; the old run was still running at the lift"}${heldShape(record)}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
       );
     }
     lines.push(

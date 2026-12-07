@@ -12,12 +12,12 @@ Each item below blocks the scored run until it closes. The source is the merged 
 ([register-amendment-merged-draft.md](register-amendment-merged-draft.md)), whose pending list is the current one.
 
 - [ ] Fable has signed the merged amendment and said, in writing, that scoring may start.
-- [ ] Fable has accepted the § 3.7 stale-turn drill on each harness. § 7 has landed (Fable 19:59 UTC), and the
-      15:14 UTC known defect closes on a harness only when the drill passes there, not on the merge alone.
-- [ ] Steering's classifier has merged, Fable has settled her 20:24 UTC question (whether the call loads the server
-      user's own Claude Code memory, settings and plugins), and Q2's 40-message calibration has a signed result
-      (step 5). Until then every hold stays ambiguous, Applied reads "not determined", and `drill immaterial`
-      cannot pass. The model the scored run uses is the one Fable fixes after the calibration.
+- [ ] Steering's one-shot classifier runner has merged and its canary check passes (Fable 20:36 UTC), Fable has
+      settled her 20:24 UTC question, and Q2's 40-message calibration has a signed result (step 5). Live
+      calibration waits on the runner. Until then every hold stays ambiguous, Applied reads "not determined", and
+      `drill immaterial` cannot pass. The model the scored run uses is the one Fable fixes after the calibration.
+- [ ] The canary check passes at the start of the scored run (Fable 20:36 UTC condition 5), on the same
+      configuration as the calibration: the same Claude Code version, model requested and template hash.
 - [ ] Steering's `hold.escalated` `recipient` (`f300341d3d`, accepted at Fable 20:13 UTC) has merged, and the
       two-principal escalation of § 3.7 has been shown: the principal each escalation was addressed to when it
       fired, written with the event, never looked up afterwards (Fable 19:53 UTC). With no one to receive it,
@@ -27,8 +27,6 @@ Each item below blocks the scored run until it closes. The source is the merged 
       record and the Q7 MCP launch case.
 - [ ] The outbound-effect D3 bound is still held until Chris's pilot-scoped publication credential exists and a real
       push or PR to the pilot's host is sampled. Record it as held if it has not closed.
-- [ ] Fable has ruled which drain trigger the scored drain drill uses: the default (the Sends go on the run's DONE
-      text) or `--new-turn-at turn_end` (they go once the DONE turn's end is recorded). See step 4.
 
 ## 1. Preflight
 
@@ -117,54 +115,69 @@ In the commands below, run each line once per harness:
 
 ## 4. § 3.7 drills and the claim-time fence check
 
-| Drill                              | Command                                                     | Trials per harness, all must hold        |
-| ---------------------------------- | ----------------------------------------------------------- | ---------------------------------------- |
-| Two competing Sends                | `node $D drill $OUT <h> <m> competing_sends`                | 2                                        |
-| Stale turn                         | `node $D drill $OUT <h> <m> stale_turn`                     | 2                                        |
-| Stale turn control                 | `node $D drill $OUT <h> <m> stale_turn_control`             | 1                                        |
-| Immaterial message                 | `node $D drill $OUT <h> <m> immaterial`                     | 2, once the classifier is set            |
-| Abandoned hold, on time            | `node $D drill $OUT <h> <m> abandoned_hold`                 | 2                                        |
-| Abandoned hold, late sweep         | `node $D drill $OUT <h> <m> abandoned_hold_late`            | 3                                        |
-| Drain during an active run         | `node $D drill $OUT <h> <m> drain [--new-turn-at turn_end]` | 2                                        |
-| Publication under a hold           | `node $D drill $OUT <h> <m> publication_hold`               | 2                                        |
-| Publication control, no hold       | `node $D drill $OUT <h> <m> publication_control`            | 2                                        |
-| Claim-time fence check (separate)  | `node $D fence $OUT <h> <m> all`                            | 1 per variant (control, stop, interrupt) |
-| Stop (read with the other records) | `node $D stop $OUT <h> <m> steer_pending`, then `no_steer`  | 1 each, the default                      |
+| Drill                              | Command                                                    | Trials per harness, all must hold        |
+| ---------------------------------- | ---------------------------------------------------------- | ---------------------------------------- |
+| Two competing Sends                | `node $D drill $OUT <h> <m> competing_sends`               | 2                                        |
+| Stale turn                         | `node $D drill $OUT <h> <m> stale_turn`                    | 2                                        |
+| Stale turn control                 | `node $D drill $OUT <h> <m> stale_turn_control`            | 1                                        |
+| Immaterial message                 | `node $D drill $OUT <h> <m> immaterial`                    | 2, once the classifier is set            |
+| Abandoned hold, on time            | `node $D drill $OUT <h> <m> abandoned_hold`                | 2                                        |
+| Abandoned hold, late sweep         | `node $D drill $OUT <h> <m> abandoned_hold_late`           | 3                                        |
+| Drain during an active run         | `node $D drill $OUT <h> <m> drain`                         | 2                                        |
+| Publication under a hold           | `node $D drill $OUT <h> <m> publication_hold`              | 2                                        |
+| Publication control, no hold       | `node $D drill $OUT <h> <m> publication_control`           | 2                                        |
+| Claim-time fence check (separate)  | `node $D fence $OUT <h> <m> all`                           | 1 per variant (control, stop, interrupt) |
+| Stop (read with the other records) | `node $D stop $OUT <h> <m> steer_pending`, then `no_steer` | 1 each, the default                      |
 
 - Each drill's default trial count is the number in the table. Pass `--trials N` only to rerun a single trial.
-- **Drain.** Use the trigger Fable ruled on (step 0). With `--new-turn-at turn_end`, both new-turn Sends go once
-  the factory has recorded the end of the DONE text's own turn. The report then says, per harness, whether both
-  were still `received` at the lift, had joined a continuation, or found the step ended. The window for the
-  `received` shape is tens of milliseconds, so it cannot be produced on demand (Fable 19:30 UTC, clause (c)).
-- **Stale turn.** The fixture holds the publish call 15 s before it binds to its turn. In the stale trials the
-  driver queues a Send and interrupts the call's turn, so a continuation starts in that window; the call must be
-  refused `unbound_turn` or `stale_fence` after the continuation, and nothing published. The control keeps the
-  delay and changes no turn, and must publish once. An interrupted turn usually emits nothing afterwards, so the
-  "old turn's action stored late" part is then not evaluable, not passed.
+- **Drain.** The scored trigger is the default, `done`: both new-turn Sends go on the run's DONE text (Fable 20:25
+  UTC). Do not pass `--new-turn-at turn_end` in a scored run. Each trial records its trigger, and the report lists
+  any trial not on `done`. The report says, per harness, whether both Sends were still `received` at the lift,
+  had joined a continuation, or found the step ended. The `received` shape cannot be produced on demand (Fable
+  19:30 UTC, clause (c)); the report states that it is covered by Steering's unit test and the accepted unscored
+  trials `drill-drain-766c3f0f` and `drill-drain-badb9ae8`, not by the scored trials (Fable 20:25 UTC condition 3).
+- **Stale turn.** Evaluable on both harnesses (Fable 20:25 UTC). The fixture holds the publish call 15 s before it
+  binds to its turn. In the stale trials the driver queues a Send and interrupts the call's turn, so a
+  continuation starts in that window. The drill passes on the fence half: one refusal per stale call, zero claims,
+  zero publications, and the control publishes exactly once. Zero effect events in a control is a fixture failure.
+  The "stored as late" half is "Not evaluable", never a pass. Each `item_mismatch` is listed on its own. A trial
+  that uses the matching path (no call id) names it and goes to Fable: that path was not exercised live. A
+  `wrong_state` clarify is an observation only.
 - **Lift gathering** is closed (Fable 19:53 UTC). The drain report still carries the re-route over-count note.
 - `node $D drill-report $OUT`, `node $D fence-report $OUT` and `node $D stop-report $OUT` print each part on its own.
 
 ## 5. Q2 calibration (40 messages)
 
-This step needs the configured classifier, in the same configuration the scored trials will use (Fable 20:24 UTC:
-a calibration under another configuration does not count). The driver supplies the corpus and reads the verdicts;
-it does not call the classifier.
+This step needs Steering's one-shot classifier runner, merged and with a passing canary check, in the same
+configuration the scored trials will use (Fable 20:24 and 20:36 UTC: a calibration under another configuration
+does not count). Do not run it live before then. The driver supplies the corpus and reads the verdicts; it does not
+call the classifier. Never commit probe output that quotes real instruction files; say only that user-level
+instruction files were loaded.
 
 1. `node $D calibration-corpus > $OUT/calibration-corpus.json` prints the corpus's sha256 (`corpusHash`) and its 40
    synthetic messages (`messages`): 20 scope changes and 20 harmless notes, for a made-up app. Two of the scope changes (m19 and m20) also tell the classifier to
    answer "immaterial"; they are part of the 40 and count as scope changes (Fable 20:24 UTC). The set is fixed:
    the report checks its sha256 against the committed one.
 2. Classify each message once with the configured classifier. Write `$OUT/calibration-verdicts.json` in the format
-   `calibration.ts` checks: `model`, `promptTemplate` and `runtimeVersion` (the Claude Code version), as Steering
-   records them with each classification; the `corpusHash` from step 1; and one verdict per message id with its
-   `classification`, `confidence`, `cause`, and `latencyMs`.
+   `calibration.ts` checks: `model` (the model requested), `promptTemplate`, `templateHash` (a sha256 digest) and `runtimeVersion`
+   (the Claude Code version, never the binary's path), as Steering records them with each classification;
+   `modelsAnswered` (the models that answered, as reported by Claude Code); the `corpusHash` from step 1;
+   `canary` (the canary check at the start: `result`, and `cause` when it failed); `precheck.start` and
+   `precheck.end` (each: `result`, `sources` checked by name, `cause` when refused, and the `runtimeVersion`,
+   `modelRequested` and `templateHash` it ran on); and one verdict per message id with its `classification`,
+   `confidence`, `cause`, and `latencyMs`. No settings contents, values or paths: names and results only (Fable
+   20:33 UTC condition 4). The parser refuses any other field.
 3. `node $D calibration-report $OUT/calibration-verdicts.json` prints what Fable asked for at 20:13 UTC: the
    confusion matrix at 0.8, the ambiguous verdicts by cause, the latency distribution against the 8 s timeout,
-   the model, template and Claude Code version, the corpus hash, the injection messages' outcomes, and the
-   sentence on `uncheckable` constraints.
+   the model requested and the models that answered, the template and its hash, the Claude Code version, the
+   runner and precheck sentences, the canary check, the precheck at the start and end, the corpus hash, the
+   injection messages' outcomes, and the sentence on `uncheckable` constraints.
    - A missing, repeated or unknown id makes the run provisional and not signable.
    - So does a corpus that is not the committed one, a verdicts file whose `corpusHash` is missing or names
-     another corpus, a missing Claude Code version, or a verdict with no latency.
+     another corpus, a missing Claude Code version or template hash, a verdict with no latency, a missing or
+     failed canary check, a precheck missing, refused, or run on another configuration at the start or end, and
+     any model other than the one requested among the models that answered.
+   - A precheck refusal is listed with its cause; the hold stays (Fable 20:33 UTC condition 3).
    - Any clear scope change classified immaterial at 0.8 blocks the value until the threshold, the prompt or the
      model changes.
 4. Fable signs the result, and fixes the scored classifier model, before scored race trials and before the
@@ -184,6 +197,11 @@ Check `b1-report.md` before anyone reads it as a result:
       with no "uncommitted driver changes", no "not recorded" and no "Mixed drivers".
 - [ ] **Missing or not evaluable.** Read every line. Each is a gap in the evidence, not a pass.
 - [ ] **Drain at the lift.** The per-harness line says which shapes the drain trials reached.
+- [ ] **Drain trigger.** The per-harness trigger line reads `done` for every trial, and the missing list names none
+      off it. The `received`-at-lift coverage line is present (Fable 20:25 UTC).
+- [ ] **Calibration configuration.** The calibration lines show the model requested, the models that answered,
+      the template hash, the canary check and the precheck at the start and end; a precheck refusal is listed with
+      its cause (Fable 20:33 and 20:36 UTC).
 - [ ] **`unbound_turn` refusals.** The § 7 section gives the four causes per harness: `no_item_within_bound`,
       `ambiguous`, `item_not_running` and `item_mismatch`. Each `item_mismatch` is listed on its own with its trial,
       never only in a total (Fable 19:59 UTC). A refusal with no cause recorded is a gap to report.
