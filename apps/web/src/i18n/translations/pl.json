@@ -24325,8 +24325,6 @@
   "1142af7d7aa21d37": "Odebrane, wysyłanie do agenta",
   "93efd294d06e3d5a": "Wymaga Twojej decyzji: plan zmienił się po tym, jak to napisano. Potwierdź, że nadal obowiązuje, albo to wycofaj",
   "6b8c65c8d88493a3": "Dostarczono agentowi",
-  "659218e01fcfc7af": ["Zostanie dostarczone po ", ["label"]],
-  "17c824ac9b7d6216": ["Zostanie dostarczone po ", ["label"], " albo zablokowane o ", ["deadline"]],
   "dfc111f44d1370f5": "Nie dostarczono: ten krok się zakończył. Wybierz, kto ma to otrzymać",
   "9e54d8011f14b762": "Zastosowano: agent powiedział, że działa zgodnie z tym. To potwierdzenie, a nie dowód, że praca została wykonana",
   "25b9420509b903c8": "Zastosowane i zweryfikowane",
@@ -24346,15 +24344,28 @@
   "f8a2265cb897a6e3": "Nie wysłano: wcześniejsza korekta nie jest już zablokowana",
   "337ab65df063c892": "Nie wysłano: wcześniejsza korekta może jeszcze zostać wykonana, więc nie można jej wysłać ponownie",
   "feaf2aaecfd47fe5": "Nie wysłano: wcześniejsza korekta została już wysłana ponownie",
+  "c20e0887721e2a32": "Zostanie dostarczone po działającym narzędziu",
+  "f9da395f968190b7": ["Zostanie dostarczone po kompilacji albo zablokowane o ", ["deadline"]],
+  "3fefa94b2f0d4afe": ["Zostanie dostarczone po testach albo zablokowane o ", ["deadline"]],
+  "7ebb149b0f0f8807": [
+    "Zostanie dostarczone po przebiegu lintera albo zablokowane o ",
+    ["deadline"]
+  ],
+  "29d9f710c776227b": [
+    "Zostanie dostarczone po instalacji zależności albo zablokowane o ",
+    ["deadline"]
+  ],
+  "821e562738423a96": [
+    "Zostanie dostarczone po działającym narzędziu (",
+    ["label"],
+    ") albo zablokowane o ",
+    ["deadline"]
+  ],
   "1e462f921114c70a": "Zablokowano, nie wysłano: ten agent nie może jeszcze przyjąć korekty w trakcie uruchomienia",
   "c2252d7e3414dcb2": "Zablokowano, nie wysłano: agent nie miał otwartej tury, by ją przyjąć",
   "6768847eacebd5e9": "Zablokowano, nie wysłano: nie można jej jeszcze przenieść do następnej tury agenta",
   "9d69dd1155783103": "Zablokowano, nie wysłano: tura agenta jej nie przyjęła",
   "ec2c839adfe87cad": "Zablokowano, nie wysłano: krok ciągle się restartował",
-  "78aa0d5c7c670aee": [
-    "Zablokowano, nie wysłano: przekroczono termin oczekiwania na ",
-    ["waitClass"]
-  ],
   "31b29bb90d8463c9": "Zablokowano, nie wysłano: przekazanie do agenta nie powiodło się",
   "71a83306c3cf6ab8": "Zablokowano: wczytywanie powodu",
   "eb0c614acbf2f18e": "Zablokowano: tura agenta zakończyła się, zanim to przyjął. Nadal czeka w kolejce agenta i prawdopodobnie zostanie wykonane jako nowa praca. Zatrzymaj agenta, jeśli ta praca nie powinna być kontynuowana",
@@ -24363,7 +24374,18 @@
   "620e2e679f4328ee": "Nie zastosowano: następne działanie agenta jej nie uwzględniło",
   "0d1f404dfd494941": "Jeszcze nie zastosowano: agent zadziałał, zanim zmiana planu została powiązana",
   "67c39b02fa34655c": "Nie zastosowano: następne działanie agenta jest z nią sprzeczne",
+  "bcdb3763ca07457e": "Nie ustalono: ta poprawka nigdy nie została sklasyfikowana, więc factory nie mogła ocenić reakcji agenta",
   "3c5b77e00ace034d": "Nie ustalono: factory nie widziała całej pracy agenta po tym, jak to do niego dotarło",
+  "57bc88832ab6cf63": "Zablokowano, nie wysłano: przekroczono termin oczekiwania na kompilację",
+  "03c41cfa5e6fef50": "Zablokowano, nie wysłano: przekroczono termin oczekiwania na testy",
+  "849b4cf13d12fccf": "Zablokowano, nie wysłano: przekroczono termin oczekiwania na przebieg lintera",
+  "b90ad92aca8abde8": "Zablokowano, nie wysłano: przekroczono termin oczekiwania na instalację zależności",
+  "7c5292624ed001e5": "Zablokowano, nie wysłano: przekroczono termin oczekiwania na działające narzędzie",
+  "9ed6ef1270b97fd7": [
+    "Zablokowano, nie wysłano: przekroczono termin oczekiwania na działające narzędzie (",
+    ["label"],
+    ")"
+  ],
   "d60be65ab114ff4e": "Własny agent żądania nie działa, więc nie może otrzymać korekty.",
   "d9ac644b97b92738": "Podczas uruchomienia factory tylko tekst: załączniki i głos są wyłączone.",
   "b75cbdc89155dd73": "Jesteś offline. Niewysłane korekty zostaną wysłane ponownie po ponownym połączeniu.",

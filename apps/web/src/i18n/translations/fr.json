@@ -22795,8 +22795,6 @@
   "1142af7d7aa21d37": "Reçu, envoi à l’agent en cours",
   "93efd294d06e3d5a": "Action requise : le plan a changé après que vous avez écrit ceci. Confirmez qu’il s’applique toujours ou retirez-le",
   "6b8c65c8d88493a3": "Transmis à l’agent",
-  "659218e01fcfc7af": ["Sera transmis après ", ["label"]],
-  "17c824ac9b7d6216": ["Sera transmis après ", ["label"], ", ou bloqué à ", ["deadline"]],
   "dfc111f44d1370f5": "Non transmis : cette étape est terminée. Choisissez qui le reçoit",
   "9e54d8011f14b762": "Appliquée : l'agent a dit qu'il agit en conséquence. C'est un accusé de réception, pas une preuve que le travail a été fait",
   "25b9420509b903c8": "Appliqué et vérifié",
@@ -22816,16 +22814,25 @@
   "f8a2265cb897a6e3": "Non envoyé : la correction précédente n’est plus bloquée",
   "337ab65df063c892": "Non envoyé : la correction précédente pourrait encore s’exécuter, elle ne peut donc pas être renvoyée",
   "feaf2aaecfd47fe5": "Non envoyé : la correction précédente a déjà été renvoyée",
+  "c20e0887721e2a32": "Sera transmis après l’outil en cours",
+  "f9da395f968190b7": ["Sera transmis après la compilation, ou bloqué à ", ["deadline"]],
+  "3fefa94b2f0d4afe": ["Sera transmis après les tests, ou bloqué à ", ["deadline"]],
+  "7ebb149b0f0f8807": ["Sera transmis après l’exécution du lint, ou bloqué à ", ["deadline"]],
+  "29d9f710c776227b": [
+    "Sera transmis après l’installation des dépendances, ou bloqué à ",
+    ["deadline"]
+  ],
+  "821e562738423a96": [
+    "Sera transmis après l’outil en cours (",
+    ["label"],
+    "), ou bloqué à ",
+    ["deadline"]
+  ],
   "1e462f921114c70a": "Bloqué, non envoyé : cet agent ne peut pas encore recevoir de correction pendant une exécution",
   "c2252d7e3414dcb2": "Bloqué, non envoyé : l’agent n’avait aucun tour ouvert pour la recevoir",
   "6768847eacebd5e9": "Bloqué, non envoyé : elle ne peut pas encore être reportée au prochain tour de l’agent",
   "9d69dd1155783103": "Bloqué, non envoyé : le tour de l’agent ne l’a pas acceptée",
   "ec2c839adfe87cad": "Bloqué, non envoyé : l’étape redémarrait sans cesse",
-  "78aa0d5c7c670aee": [
-    "Bloqué, non envoyé : le délai d’attente de ",
-    ["waitClass"],
-    " est dépassé"
-  ],
   "31b29bb90d8463c9": "Bloqué, non envoyé : la transmission à l’agent n’a pas abouti",
   "71a83306c3cf6ab8": "Bloqué : chargement du motif",
   "eb0c614acbf2f18e": "Bloqué : le tour de l’agent s’est terminé avant qu’il ne le prenne. Il est toujours dans la file de l’agent et sera probablement exécuté comme un nouveau travail. Arrêtez l’agent si ce travail ne doit pas continuer",
@@ -22834,7 +22841,18 @@
   "620e2e679f4328ee": "Non appliqué : l’action suivante de l’agent ne l’a pas suivie",
   "0d1f404dfd494941": "Pas encore appliqué : l’agent a agi avant que le changement de plan soit pris en compte",
   "67c39b02fa34655c": "Non appliqué : l’action suivante de l’agent la contredit",
+  "bcdb3763ca07457e": "Non déterminé : cette correction n’a jamais été classée, la factory n’a donc pas pu juger la réponse de l’agent",
   "3c5b77e00ace034d": "Non déterminé : la factory n'a pas pu voir tout le travail de l'agent après qu'il a reçu ceci",
+  "57bc88832ab6cf63": "Bloqué, non envoyé : le délai d’attente de la compilation est dépassé",
+  "03c41cfa5e6fef50": "Bloqué, non envoyé : le délai d’attente des tests est dépassé",
+  "849b4cf13d12fccf": "Bloqué, non envoyé : le délai d’attente de l’exécution du lint est dépassé",
+  "b90ad92aca8abde8": "Bloqué, non envoyé : le délai d’attente de l’installation des dépendances est dépassé",
+  "7c5292624ed001e5": "Bloqué, non envoyé : le délai d’attente de l’outil en cours est dépassé",
+  "9ed6ef1270b97fd7": [
+    "Bloqué, non envoyé : le délai d’attente de l’outil en cours (",
+    ["label"],
+    ") est dépassé"
+  ],
   "d60be65ab114ff4e": "L’agent propre à la demande n’est pas en cours d’exécution ; il ne peut donc pas recevoir de correction.",
   "d9ac644b97b92738": "Texte uniquement pendant une exécution de la factory : les pièces jointes et la voix sont désactivées.",
   "b75cbdc89155dd73": "Vous êtes hors ligne. Les corrections non envoyées seront renvoyées à la reconnexion.",
