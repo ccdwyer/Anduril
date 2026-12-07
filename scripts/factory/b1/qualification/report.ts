@@ -21,10 +21,13 @@ import {
   type QualificationFixture,
   qualificationFixtures,
 } from "./fixtures.ts";
+import type { StopEvidence } from "./stops.ts";
 
 /** One exported trial. Command keys are already replaced by per-trial ordinals. */
 export interface TrialRecord {
   readonly fixtureId: string;
+  /** Stop settlement in the trial's home (Fable 05:14 UTC); absent from older records. */
+  readonly stops?: StopEvidence | { readonly error: string };
   readonly fixtureHash: string;
   readonly harness: "claudeAgent" | "codex";
   readonly model: string;

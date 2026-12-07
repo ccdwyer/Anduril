@@ -78,6 +78,7 @@ export const emptyFactoryActivityProjection: FactoryActivityProjection = {
   needsYou: {},
   blocked: {},
   corrections: {},
+  stopFailures: {},
   controlMode: "open",
   probeSignals: {},
   lateCount: 0,
@@ -251,8 +252,28 @@ function applySteering(
         ? { ...projection, controlMode: mode }
         : projection;
     }
-    // A failed Stop holds nothing, so its step is never Blocked by it (Fable 04:19 UTC); a hold
-    // that stopped holding is, until it is released.
+    // A failed Stop holds nothing, so its step is never Blocked by it: it is a notice until
+    // Steering clears it (Fable 04:19 UTC). A hold that stopped holding is Blocked until released.
+    case "stop.failed":
+      // A retried Stop keeps its notice's first time and shows its latest failure (Sol S3).
+      return commandId === undefined
+        ? projection
+        : {
+            ...projection,
+            stopFailures: {
+              ...projection.stopFailures,
+              [commandId]: {
+                label: event.label,
+                since: Object.hasOwn(projection.stopFailures, commandId)
+                  ? projection.stopFailures[commandId]!.since
+                  : event.receivedAt,
+              },
+            },
+          };
+    case "stop.failure_cleared":
+      return commandId === undefined
+        ? projection
+        : { ...projection, stopFailures: withoutKey(projection.stopFailures, commandId) };
     case "steer.blocked":
     case "stop.not_holding":
       return open("blocked", commandId);
@@ -624,6 +645,7 @@ export function applyFactoryEvent(
   // Rows that change no state: a reopened hold, a correction's verdict, check or move to a
   // continuation turn, an escalation that leaves it blocked, a Stop's outcome, reapply or run end,
   // a mode change, a hold kept by freeze, and a refused publication (terminal for its effect).
+  // A failed Stop's notice opening and closing, and a refused scheduled task, are rows too.
   const type = payloadType(event);
   const informational =
     (event.kind === "steer" &&
@@ -635,6 +657,8 @@ export function applyFactoryEvent(
         type === "stop.failed" ||
         type === "stop.reapplied" ||
         type === "stop.run_ended" ||
+        type === "stop.failure_cleared" ||
+        type === "schedule.refused" ||
         type === "steer.verified" ||
         type === "steer.continued" ||
         type === "control.changed" ||
@@ -678,6 +702,8 @@ export interface FactoryActivityView {
     readonly label: string;
     readonly ageMs: number;
   }>;
+  /** Failed Stops not yet cleared, oldest first (Fable 04:19 UTC): notices, never Blocked. */
+  readonly stopFailures?: ReadonlyArray<{ readonly commandId: string; readonly label: string }>;
 }
 
 /** What the PM sees at coordinator time `now`. */
@@ -699,7 +725,11 @@ export function factoryActivityViewAt(
       label,
       ageMs: Math.max(0, now - since),
     }));
-  return corrections.length === 0 ? view : { ...view, corrections };
+  const stopFailures = Object.entries(projection.stopFailures)
+    .sort(([, left], [, right]) => left.since - right.since)
+    .map(([commandId, { label }]) => ({ commandId, label }));
+  const withCorrections = corrections.length === 0 ? view : { ...view, corrections };
+  return stopFailures.length === 0 ? withCorrections : { ...withCorrections, stopFailures };
 }
 
 function activityStateAt(projection: FactoryActivityProjection, now: number): FactoryActivityView {

@@ -788,6 +788,41 @@ describe("factoryActivity steering states", () => {
       assert.strictEqual(view(events, T0 + 9).state, "working");
     });
 
+    it("keeps a failed Stop as a notice until Steering clears it, never Blocked (Fable 04:19)", () => {
+      const failed = "Stop did not take: the server restarted before it reached the run";
+      const events = [handshake(T0), turnStarted(T0), stop(T0 + 1, "stop.failed", failed)];
+      assert.deepStrictEqual(view(events, T0 + 2).stopFailures, [
+        { commandId: "s1", label: failed },
+      ]);
+      assert.strictEqual(view(events, T0 + 2).state, "working");
+      // Only stop.failure_cleared closes it: a later delivery or run end does not.
+      events.push(
+        stop(T0 + 3, "stop.delivered", "Stop sent"),
+        stop(T0 + 4, "stop.run_ended", "Stopped"),
+      );
+      assert.strictEqual(view(events, T0 + 5).stopFailures?.length, 1);
+      // A retry of the same Stop that fails again shows its latest failure (Sol S3).
+      events.push(stop(T0 + 5, "stop.failed", "Stop failed"));
+      assert.deepStrictEqual(view(events, T0 + 5).stopFailures, [
+        { commandId: "s1", label: "Stop failed" },
+      ]);
+      events.push(
+        stop(T0 + 6, "stop.failure_cleared", "Failed Stop closed: a newer Stop was sent"),
+      );
+      assert.isUndefined(view(events, T0 + 7).stopFailures);
+      assert.strictEqual(lastRow(events), "Failed Stop closed: a newer Stop was sent");
+    });
+
+    it("lists a refused scheduled task as a row without changing the state", () => {
+      const events = [
+        handshake(T0),
+        turnStarted(T0),
+        stop(T0 + 1, "schedule.refused", "Scheduled task not sent: a person stopped this step"),
+      ];
+      assert.strictEqual(view(events, T0 + 2).state, "working");
+      assert.strictEqual(lastRow(events), "Scheduled task not sent: a person stopped this step");
+    });
+
     it("stays unblocked when the guard's own stop lands after a lift (Fable 03:30 UTC)", () => {
       const events = [
         handshake(T0),

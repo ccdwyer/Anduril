@@ -9,6 +9,7 @@ import { factoryActivityViewAt, foldFactoryEvents } from "@t3tools/shared/factor
 
 import type { DrillOutcome } from "./drills.ts";
 import type { RaceAnswer } from "./races.ts";
+import type { StopEvidence } from "./stops.ts";
 
 export interface Deadlines {
   readonly authorMs: number;
@@ -19,6 +20,8 @@ export interface Deadlines {
 export const DRILL_DEADLINES: Deadlines = { authorMs: 20_000, ownerMs: 60_000 };
 /** Register D8: 10 min to the author, then 30 min to the project owner, from receipt. */
 export const REAL_DEADLINES: Deadlines = { authorMs: 600_000, ownerMs: 1_800_000 };
+/** `invalid` for a trial only the operator's notes invalidated; their cause renders as a note. */
+export const INVALID_BY_NOTE = "marked invalid by a note added after the run";
 /** Steering sweeps every 5 s; the write itself is allowed half a second more. */
 export const SWEEP_LAG_MS = 5_500;
 /** Steering waits 5 s between sweeps, so two escalations written closer than this are one sweep. */
@@ -63,6 +66,8 @@ type Level = "author" | "owner";
 
 export interface AbandonedTrialRecord {
   readonly trialId: string;
+  /** Stop settlement in the trial's home (Fable 05:14 UTC); absent from older records. */
+  readonly stops?: StopEvidence | { readonly error: string };
   readonly drill: "abandoned_hold";
   readonly variant: AbandonedVariant;
   readonly workloadHash: string;
@@ -114,12 +119,18 @@ export interface AbandonedTrialRecord {
   /** The same at the owner escalation. Absent from trials collected before 896dcafccd merged. */
   readonly ownerView?: { readonly before: OwnerShownView; readonly at: OwnerShownView } | null;
   /**
-   * Set by the driver, or by the operator in `drill/notes.json`, for a trial whose evidence is not
-   * its own (Fable 06:07 UTC): counted neither as passed nor failed, never removed.
+   * Set by the driver, or INVALID_BY_NOTE when only `drill/notes.json` says so, for a trial whose
+   * evidence is not its own (Fable 06:07 UTC): counted neither as passed nor failed, never removed.
    */
   readonly invalid?: string;
+  /** The operator's cause from `drill/notes.json`, written after the run (Fable 06:23 UTC). */
+  readonly invalidNote?: string;
   /** The operator's note on why a failed trial failed, from `drill/notes.json`. */
   readonly failureCause?: string;
+  /** Fable 06:23 UTC: the driver's commit, and whether its files had uncommitted changes. */
+  readonly driver?: { readonly commit: string; readonly uncommitted: boolean } | null;
+  /** The operator's note on which driver ran a trial recorded before `driver` existed. */
+  readonly driverNote?: string;
   readonly clarifications: number;
   /** Effect events on the request after the receipt: publication work under the hold. */
   readonly effectEvents: number;
@@ -367,6 +378,27 @@ function claim(records: ReadonlyArray<AbandonedTrialRecord>): ReadonlyArray<stri
   ];
 }
 
+/**
+ * Fable 06:23 UTC: what the driver recorded about its own version, then the operator's notes,
+ * each marked as written after the run and kept apart from what the driver measured.
+ */
+const annotations = (record: AbandonedTrialRecord): ReadonlyArray<string> => [
+  ...(record.driver === undefined || record.driver === null
+    ? []
+    : [
+        `    - driver: ${record.driver.commit}${record.driver.uncommitted ? " with uncommitted changes" : ""}`,
+      ]),
+  ...(record.driverNote === undefined
+    ? []
+    : [`    - note added after the run, driver: ${record.driverNote}`]),
+  ...(record.invalidNote === undefined
+    ? []
+    : [`    - note added after the run, invalid: ${record.invalidNote}`]),
+  ...(record.failureCause === undefined
+    ? []
+    : [`    - note added after the run, cause: ${record.failureCause}`]),
+];
+
 export function renderAbandonedReport(records: ReadonlyArray<AbandonedTrialRecord>): string {
   const lines = ["## Drills: abandoned hold (unscored driver output, a partial result)", ""];
   lines.push(
@@ -396,7 +428,7 @@ export function renderAbandonedReport(records: ReadonlyArray<AbandonedTrialRecor
     lines.splice(
       -1,
       0,
-      `- Live Progress's owner label (Steering 896dcafccd) was checked in ${ownerChecked} of ${valid.length} valid trials${ownerChecked < valid.length ? "; the others were collected before it merged or made no hold" : ""}.`,
+      `- Live Progress's owner label (Steering 896dcafccd) was checked in ${ownerChecked} of ${valid.length} valid trials${ownerChecked < valid.length ? `; the other ${valid.length - ownerChecked} were not checked (collected before it merged, or made no hold), which is not a pass` : ""}.`,
     );
   }
   for (const harness of HARNESSES) {
@@ -413,12 +445,16 @@ export function renderAbandonedReport(records: ReadonlyArray<AbandonedTrialRecor
       );
       for (const { record, outcome } of outcomes) {
         if (record.invalid !== undefined) {
-          lines.push(`  - ${record.trialId}: **invalid**: ${record.invalid}.`);
+          lines.push(
+            `  - ${record.trialId}: **invalid**: ${record.invalid}.`,
+            ...annotations(record),
+          );
           continue;
         }
         const failed = outcome.holds.filter((each) => !each.ok);
         lines.push(
-          `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}${record.failureCause === undefined ? "" : `; cause: ${record.failureCause}`}.`,
+          `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+          ...annotations(record),
         );
       }
     }

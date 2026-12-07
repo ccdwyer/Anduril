@@ -94,6 +94,7 @@ export function FactoryActivityPanel(props: {
           <p className="font-medium">{stateLabel(view, gt)}</p>
           <CheckInGap view={view} now={now} />
           <Corrections view={view} now={now} />
+          <StopFailures view={view} />
           <LastAction view={view} serverOffsetMs={data.serverOffsetMs} />
           <RecentActions data={data} />
         </section>
@@ -159,6 +160,18 @@ function Corrections({ view, now }: { readonly view: FactoryActivityView; readon
           </li>
         );
       })}
+    </ul>
+  );
+}
+
+/** Fable 04:19 UTC: a failed Stop is a notice on the step, shown until Steering clears it. */
+function StopFailures({ view }: { readonly view: FactoryActivityView }) {
+  if (view.stopFailures === undefined) return null;
+  return (
+    <ul className="mt-1 space-y-0.5 text-warning">
+      {view.stopFailures.map((failure) => (
+        <li key={failure.commandId}>{failure.label}</li>
+      ))}
     </ul>
   );
 }

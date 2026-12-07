@@ -12,6 +12,7 @@ import {
   type BlindPeriod,
   verdictText,
 } from "./applied.ts";
+import type { StopEvidence } from "./stops.ts";
 
 export type RaceClass = "mid_tool" | "duplicate" | "reconnect";
 export const RACE_CLASSES: ReadonlyArray<RaceClass> = ["mid_tool", "duplicate", "reconnect"];
@@ -66,6 +67,8 @@ export interface RaceAnswer {
 
 export interface RaceTrialRecord {
   readonly trialId: string;
+  /** Stop settlement in the trial's home (Fable 05:14 UTC); absent from older records. */
+  readonly stops?: StopEvidence | { readonly error: string };
   readonly raceClass: RaceClass;
   readonly workloadHash: string;
   readonly harness: "claudeAgent" | "codex";

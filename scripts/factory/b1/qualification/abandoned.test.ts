@@ -7,6 +7,7 @@ import {
   authorViewOf,
   DRILL_DEADLINES,
   IDENTITIES_OPEN,
+  INVALID_BY_NOTE,
   NO_WORK_NOT_EVALUABLE,
   ON_TIME_RESULT,
   ownerViewOf,
@@ -205,7 +206,7 @@ describe("abandoned hold (register § 3.7, Fable 03:16 UTC)", () => {
     assert.deepStrictEqual(failedParts(before896), []);
     assert.include(
       renderAbandonedReport([before896, record({ trialId: "after" })]),
-      "owner label (Steering 896dcafccd) was checked in 1 of 2 valid trials",
+      "was checked in 1 of 2 valid trials; the other 1 were not checked (collected before it merged, or made no hold), which is not a pass.",
     );
   });
 
@@ -235,6 +236,26 @@ describe("abandoned hold (register § 3.7, Fable 03:16 UTC)", () => {
       failedParts(lateRecord(lateEvents("author", "owner", false, 5_000))),
       "one sweep after the restart escalated both, author first",
     );
+  });
+
+  it("keeps what the driver measured apart from notes written after the run (Fable 06:23)", () => {
+    const report = renderAbandonedReport([
+      record({ driver: { commit: "abc123", uncommitted: true } }),
+      record({ trialId: "noted", driverNote: "d9a45d36be plus uncommitted changes" }),
+      record({ trialId: "failed", clarifications: 1, failureCause: "a driver bug" }),
+      record({ trialId: "collided", invalid: INVALID_BY_NOTE, invalidNote: "port shared" }),
+    ]);
+    assert.include(report, "    - driver: abc123 with uncommitted changes");
+    assert.include(
+      report,
+      "    - note added after the run, driver: d9a45d36be plus uncommitted changes",
+    );
+    assert.include(report, "    - note added after the run, cause: a driver bug");
+    assert.include(report, "collided: **invalid**: marked invalid by a note added after the run.");
+    assert.include(report, "    - note added after the run, invalid: port shared");
+    assert.include(report, "collided (marked invalid by a note added after the run)");
+    assert.notInclude(report, "collided (port shared)");
+    assert.notInclude(report, "; cause:");
   });
 
   it("claims the late-sweep order only after three late sweeps per harness (Sol S6, Fable 06:07)", () => {

@@ -60,6 +60,7 @@ import {
   type Deadlines,
   DRILL_DEADLINES,
   HELD_FOR_FACTOR,
+  INVALID_BY_NOTE,
   LATE_RESTART_AFTER_MS,
   LATE_TRIALS,
   LATE_STOP_AFTER_MS,
@@ -69,6 +70,7 @@ import {
   renderAbandonedReport,
 } from "./abandoned.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
+import { readStops, renderStopReport, type StopEvidence } from "./stops.ts";
 import {
   type Calibration,
   type CompactionWindow,
@@ -324,6 +326,36 @@ function harnessSettings(home: string, harness: TrialRecord["harness"]): string 
   return `${redacted} (${servers} MCP servers off)`;
 }
 
+/** Stop settlement in a trial's home; a read that fails is recorded, never read as none. */
+function stopsOf(home: string | null): StopEvidence | { error: string } {
+  if (home === null) return { error: "the pilot home was never set up" };
+  try {
+    const db = openDb(home);
+    try {
+      return readStops(db);
+    } finally {
+      db.close();
+    }
+  } catch (cause) {
+    return { error: String(cause) };
+  }
+}
+
+/** Fable 06:23 UTC: the driver's commit, and whether the drill's files differ from it. */
+function driverVersion(): { commit: string; uncommitted: boolean } | null {
+  try {
+    const git = (...args: Array<string>) =>
+      NodeChildProcess.execFileSync("git", ["-C", REPO, ...args], { encoding: "utf8" }).trim();
+    return {
+      commit: git("rev-parse", "HEAD"),
+      uncommitted:
+        git("status", "--porcelain", "--", "scripts/factory", "docs/factory/b1/pilot") !== "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Fable 20:42 UTC: the Claude Code the server spawns, `claude` on the pilot's PATH. */
 function claudeCodeVersion(): string | null {
   try {
@@ -526,6 +558,7 @@ async function runTrial(
       return { ...event, payload: { ...event.payload, commandKey: ordinal } };
     });
     const record: TrialRecord = {
+      stops: stopsOf(home),
       fixtureId: fixture.id,
       fixtureHash: fixtureHash(fixture),
       harness,
@@ -980,7 +1013,7 @@ async function runSteerTrial(
     NodeFS.mkdirSync(NodePath.join(outDir, "steer", harness), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(outDir, "steer", harness, `${trialId}.json`),
-      `${JSON.stringify(trial, null, 2)}\n`,
+      `${JSON.stringify({ ...trial, stops: stopsOf(home) }, null, 2)}\n`,
       { flag: "wx" },
     );
     written = true;
@@ -1383,6 +1416,7 @@ async function runRaceTrial(
     }
     const text = readCheckFile(home);
     const record: RaceTrialRecord = {
+      stops: stopsOf(home),
       trialId,
       raceClass,
       workloadHash: raceWorkloadHash(),
@@ -1623,6 +1657,7 @@ async function runCompetingTrial(
     }
     const text = readCheckFile(home);
     const record: CompetingTrialRecord = {
+      stops: stopsOf(home),
       trialId,
       drill: "competing_sends",
       workloadHash: raceWorkloadHash(),
@@ -1905,8 +1940,10 @@ async function runAbandonedTrial(
       incomplete ??= `evidence not collected: ${redactToken(String(cause), session)}`;
     }
     const record: AbandonedTrialRecord = {
+      stops: stopsOf(home),
       trialId,
       drill: "abandoned_hold",
+      driver: driverVersion(),
       variant,
       workloadHash: abandonedWorkloadHash(),
       harness,
@@ -2136,6 +2173,7 @@ async function main(argv: ReadonlyArray<string>) {
   }
   if (command === "report") {
     const outDir = rest[0]!;
+    const stopRecords: Array<TrialRecord> = [];
     const analyses = ["claudeAgent", "codex"].flatMap((harness) => {
       const dir = NodePath.join(outDir, harness);
       if (!NodeFS.existsSync(dir)) return [];
@@ -2146,6 +2184,7 @@ async function main(argv: ReadonlyArray<string>) {
             JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as TrialRecord,
         )
         .map((record) => {
+          stopRecords.push(record);
           const fixture = qualificationFixtures(record.harness).find(
             (each) => each.id === record.fixtureId,
           );
@@ -2160,7 +2199,7 @@ async function main(argv: ReadonlyArray<string>) {
       NodePath.join(outDir, "report.json"),
       `${JSON.stringify(analyses, null, 2)}\n`,
     );
-    console.log(renderReport(analyses));
+    console.log([renderReport(analyses), renderStopReport(stopRecords)].join("\n"));
     return;
   }
   if (command === "steer-report") {
@@ -2187,7 +2226,7 @@ async function main(argv: ReadonlyArray<string>) {
       NodePath.join(outDir, "steer-report.json"),
       `${JSON.stringify(summaries, null, 2)}\n`,
     );
-    console.log(renderSteeringReport(summaries));
+    console.log([renderSteeringReport(summaries), renderStopReport(records)].join("\n"));
     return;
   }
   if (command === "race-report") {
@@ -2207,7 +2246,7 @@ async function main(argv: ReadonlyArray<string>) {
         throw new Error(`${record.trialId}: ran a different race workload than this one`);
       }
     }
-    console.log(renderRaceReport(records));
+    console.log([renderRaceReport(records), renderStopReport(records)].join("\n"));
     return;
   }
   if (command === "drill-report") {
@@ -2227,27 +2266,34 @@ async function main(argv: ReadonlyArray<string>) {
     const competing = records.filter(
       (record): record is CompetingTrialRecord => record.drill === "competing_sends",
     );
-    // Fable 06:07 UTC: a started trial is never removed. The operator's notes on disk declare a
-    // trial invalid (its evidence is not its own) or give a failed trial's cause; each must name a
-    // trial with a record.
+    // Fable 06:07 and 06:23 UTC: a started trial is never removed. The operator's notes on disk,
+    // written after the run, declare a trial invalid (its evidence is not its own), give a failed
+    // trial's cause, or say which driver ran it; each must name a trial with a record.
     const notesFile = NodePath.join(outDir, "drill", "notes.json");
     const notes = NodeFS.existsSync(notesFile)
       ? (JSON.parse(NodeFS.readFileSync(notesFile, "utf8")) as Array<{
           trialId: unknown;
-          invalid: unknown;
-          cause: unknown;
+          invalid?: unknown;
+          cause?: unknown;
+          driver?: unknown;
         }>)
       : [];
+    const text = (value: unknown) =>
+      value === undefined || (typeof value === "string" && value.trim() !== "");
     // Sol S7: every note is checked before any applies.
     for (const [index, note] of notes.entries()) {
       if (
         typeof note.trialId !== "string" ||
-        typeof note.invalid !== "boolean" ||
-        typeof note.cause !== "string" ||
-        note.cause.trim() === "" ||
+        !(note.invalid === undefined || typeof note.invalid === "boolean") ||
+        !text(note.cause) ||
+        !text(note.driver) ||
+        (note.invalid === true && note.cause === undefined) ||
+        (note.cause === undefined && note.driver === undefined) ||
         notes.findIndex((each) => each.trialId === note.trialId) !== index
       ) {
-        throw new Error(`notes.json entry ${index} needs a unique trialId, invalid and a cause`);
+        throw new Error(
+          `notes.json entry ${index} needs a unique trialId and a cause or driver (invalid needs a cause)`,
+        );
       }
     }
     for (const { trialId } of notes) {
@@ -2262,8 +2308,16 @@ async function main(argv: ReadonlyArray<string>) {
       .map((record) => {
         const note = notes.find((each) => each.trialId === record.trialId);
         if (note === undefined) return record;
-        const cause = String(note.cause);
-        return note.invalid ? { ...record, invalid: cause } : { ...record, failureCause: cause };
+        const cause = note.cause === undefined ? undefined : String(note.cause);
+        return {
+          ...record,
+          ...(note.driver === undefined ? {} : { driverNote: String(note.driver) }),
+          ...(cause === undefined
+            ? {}
+            : note.invalid === true
+              ? { invalid: record.invalid ?? INVALID_BY_NOTE, invalidNote: cause }
+              : { failureCause: cause }),
+        };
       });
     for (const record of competing) {
       if (record.workloadHash !== raceWorkloadHash()) {
@@ -2290,6 +2344,11 @@ async function main(argv: ReadonlyArray<string>) {
       [
         ...(competing.length > 0 ? [renderDrillReport(competing)] : []),
         ...(abandoned.length > 0 ? [renderAbandonedReport(abandoned)] : []),
+        // An invalid trial's evidence is not its own (Fable 06:07 UTC).
+        renderStopReport([
+          ...competing,
+          ...abandoned.filter((record) => record.invalid === undefined),
+        ]),
       ].join("\n"),
     );
     return;
