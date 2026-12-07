@@ -176,8 +176,13 @@ composer's side:
 - `not_determined` reads "Not determined: the factory could not see all of the agent's work after this reached it".
   It never says the agent ignored the correction. Where the scan was blind (`blind_source`) stays on the server.
 - `revision_not_delivered` (Fable 05:14 UTC; Steering `fc70d562e7`, Q4 slice 4b): a material correction whose changed
-  plan never reached the agent before its turn closed reads "Not applied: the changed plan did not reach the agent
-  before its turn ended". It never reads as Ignored and has no blind-source variant.
+  plan never reached the agent before its turn closed. It never reads as Ignored and has no blind-source variant.
+  Since Fable 2026-12-07 22:19 UTC it reads "Not confirmed: your correction reached the agent, which may already have
+  acted on it, but the changed plan did not reach it before its turn ended. Check the agent's work before you send it
+  again." The earlier "Not applied: …" wording read as though the agent never got the correction, so a person might
+  resend it and have the work done twice. The stored outcome stays `not_applied` with cause `revision_not_delivered`.
+  The text claims the correction arrived only when its receipt says `delivered`; otherwise it reads "Not confirmed:
+  the changed plan did not reach the agent before its turn ended. Check the agent's work before you send it again."
 - The composer shows only what the person wrote, never the fixed "Acting on <id>" line the server adds to the
   delivered steer. Until the turn ends the row reads "Delivered to the agent".
 - One browser test covers these labels.
