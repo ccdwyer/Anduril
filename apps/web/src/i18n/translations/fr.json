@@ -22906,6 +22906,16 @@
   "c8f1b3ef9d6a580e": "L’envoyer quand même",
   "4ab20eee2714c79f": "L’envoyer quand même et laisser l’étape reprendre",
   "9d98f6ce4cc7486d": "La retirer",
+  "e1a28ac273666ac5": "Elle a atteint l'agent pendant l'arrêt de l'étape, et l'étape a redémarré avec elle",
+  "2f3ef4b057811fb6": [
+    "Elle a atteint l'agent pendant l'arrêt de l'étape. L'étape a redémarré avec elle, et la factory l'a arrêtée à nouveau à ",
+    ["time"]
+  ],
+  "6c6638589bcceefa": [
+    "Elle a atteint l'agent pendant l'arrêt de l'étape. L'étape a redémarré avec elle, et la factory lui a demandé de s'arrêter à nouveau à ",
+    ["time"]
+  ],
+  "c5dafad31f64b2c9": "Pour la renvoyer, l'étape doit d'abord être libérée : relancez cette étape, puis envoyez-la",
   "8262f4bf9f5aeaa8": [
     "L'arrêt n'a pas pris effet à ",
     ["time"],

@@ -22649,6 +22649,16 @@
   "c8f1b3ef9d6a580e": "Skicka ändå",
   "4ab20eee2714c79f": "Skicka ändå och låt steget köra igen",
   "9d98f6ce4cc7486d": "Dra tillbaka den",
+  "e1a28ac273666ac5": "Den nådde agenten medan steget stoppades, och steget startade om med den",
+  "2f3ef4b057811fb6": [
+    "Den nådde agenten medan steget stoppades. Steget startade om med den, och fabriken stoppade det igen ",
+    ["time"]
+  ],
+  "6c6638589bcceefa": [
+    "Den nådde agenten medan steget stoppades. Steget startade om med den, och fabriken bad det stoppa igen ",
+    ["time"]
+  ],
+  "c5dafad31f64b2c9": "För att skicka den igen måste steget släppas först: låt det här steget köra igen och skicka den sedan",
   "8262f4bf9f5aeaa8": ["Stoppet kl. ", ["time"], " fick ingen effekt: steget kan fortfarande köra"],
   "133cab79e895ea0c": "Fabriken startade om innan stoppet nådde körningen",
   "c436e3059ad63140": [

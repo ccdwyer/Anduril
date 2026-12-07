@@ -22800,6 +22800,16 @@
   "c8f1b3ef9d6a580e": "Enviarla de todos modos",
   "4ab20eee2714c79f": "Enviarla de todos modos y dejar que el paso vuelva a ejecutarse",
   "9d98f6ce4cc7486d": "Retirarla",
+  "e1a28ac273666ac5": "Llegó al agente mientras se detenía el paso, y el paso se reinició con ella",
+  "2f3ef4b057811fb6": [
+    "Llegó al agente mientras se detenía el paso. El paso se reinició con ella y la fábrica lo detuvo de nuevo a las ",
+    ["time"]
+  ],
+  "6c6638589bcceefa": [
+    "Llegó al agente mientras se detenía el paso. El paso se reinició con ella y la fábrica le pidió que se detuviera de nuevo a las ",
+    ["time"]
+  ],
+  "c5dafad31f64b2c9": "Para volver a enviarla, primero hay que liberar el paso: deja que este paso vuelva a ejecutarse y luego envíala",
   "8262f4bf9f5aeaa8": [
     "La detención no surtió efecto a las ",
     ["time"],

@@ -589,3 +589,135 @@ it("reads a withdrawal with no reply as not confirmed, and lets only the latest 
   await act(() => replies[1]?.resolve());
   expect(selectSteeringOutbox(key)(useSteeringOutboxStore.getState())).toEqual([]);
 });
+
+const RELEASE =
+  "Sending it again needs the step released first: let this step run again, then send it";
+
+/** The server's record of a Send its Stop caught on the way to the agent (`stoppedBy`). */
+const caughtRecord = (
+  requestId: FactoryRequestId,
+  id: string,
+  blockedReason: "ran_after_turn" | null,
+  receiptOrder: number,
+) => {
+  const sent: SteeringSend = {
+    commandId: CommandId.make(id),
+    author: pm,
+    requestId,
+    target: { stepId: hold().stepId, seenAttemptId: FactoryAttemptId.make("attempt:1") },
+    expectedIntentRevision: FactoryIntentRevision.make(0),
+    kind: "steer",
+    content: `Reply BRAVO (${id})`,
+  };
+  const record = stepStoppedRecord(sent);
+  return {
+    ...record,
+    receipt: {
+      ...record.receipt,
+      receiptOrder,
+      deliveryState: blockedReason === null ? ("delivered" as const) : ("blocked" as const),
+      stopRelease: null,
+    },
+    status: { ...record.status, blockedReason, stoppedBy: stopId },
+  };
+};
+
+const withRecords = (
+  base: FactoryComposerConnection,
+  records: FactoryComposerConnection["snapshot"]["records"],
+  active = false,
+): FactoryComposerConnection => ({ ...base, snapshot: { ...base.snapshot, active, records } });
+
+// Fable 05:48 UTC (observation b of the live recheck): under the stock composer the strip lists
+// each correction its Stop caught, including one Claude took up in a restarted run (`ran_after_turn`),
+// says only what is known (Sol S1/S2), and that sending it again needs the step released first.
+it("lists corrections a Stop caught under that step's Stop while the stock composer is shown", async () => {
+  const requestId = FactoryRequestId.make("request-strip-caught");
+  const records = [
+    caughtRecord(requestId, "command:restarted", "ran_after_turn", 0),
+    caughtRecord(requestId, "command:handed", null, 1),
+  ];
+  const restopped = hold({
+    reapplied: [{ attemptId: FactoryAttemptId.make("attempt:2"), atMs: 8, inferredInFlight: true }],
+  });
+  const strip = (stopHold: SteeringStopHoldView) => (
+    <FactoryStopHolds
+      {...ids}
+      requestId={requestId}
+      connection={withRecords(connection([stopHold]), records)}
+    />
+  );
+  await using screen = await render(strip(restopped));
+  const rows = screen.getByTestId("factory-caught-send");
+  const restarted = "To step:ios: Reply BRAVO (command:restarted)";
+  const handed = "To step:ios: Reply BRAVO (command:handed)";
+  await expect
+    .element(rows.first())
+    .toHaveTextContent(
+      `${restarted}It reached the agent as the step was being stopped. The step restarted with it, and the factory stopped it again at t8${RELEASE}`,
+    );
+  // Routed or waiting on a tool is not proof it reached the agent (Sol S1).
+  await expect
+    .element(rows.nth(1))
+    .toHaveTextContent(
+      `${handed}Stopped: your Stop caught this on its way to the agent. It is not sent again${RELEASE}`,
+    );
+  // Nothing here sends it: the server never resends a caught correction.
+  await expect.element(screen.getByRole("button", { name: /Send/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /Withdraw/ })).not.toBeInTheDocument();
+
+  // While a run of the step is live, the factory has only asked it to stop.
+  await screen.rerender(strip({ ...restopped, runLive: true }));
+  await expect
+    .element(rows.first())
+    .toHaveTextContent(
+      `${restarted}It reached the agent as the step was being stopped. The step restarted with it, and the factory asked it to stop again at t8${RELEASE}`,
+    );
+  await expect
+    .element(rows.nth(1))
+    .toHaveTextContent(
+      `${handed}Stop sent: your Stop caught this on its way to the agent. It is not sent again${RELEASE}`,
+    );
+
+  // With no record of this Stop stopping the restart, "stopped again" is not said (Sol S2).
+  await screen.rerender(strip(hold()));
+  await expect
+    .element(rows.first())
+    .toHaveTextContent(
+      `${restarted}It reached the agent as the step was being stopped, and the step restarted with it${RELEASE}`,
+    );
+
+  // Once released, the step can run again, so the release line goes from both rows (Sol S4).
+  await screen.rerender(
+    strip({ ...restopped, state: "released", released: { by: pm, sendCommandId: null, atMs: 9 } }),
+  );
+  await expect
+    .element(rows.first())
+    .toHaveTextContent(
+      `${restarted}It reached the agent as the step was being stopped. The step restarted with it, and the factory asked it to stop again at t8`,
+    );
+  await expect
+    .element(rows.nth(1))
+    .toHaveTextContent(
+      `${handed}Stopped: your Stop caught this on its way to the agent. It is not sent again`,
+    );
+});
+
+// Sol S3: the same caught correction goes from the strip once a factory run is active, where the
+// factory composer shows it.
+it("leaves caught corrections to the factory composer while a factory run is active", async () => {
+  const requestId = FactoryRequestId.make("request-strip-caught-active");
+  const records = [caughtRecord(requestId, "command:active", "ran_after_turn", 0)];
+  const strip = (active: boolean) => (
+    <FactoryStopHolds
+      {...ids}
+      requestId={requestId}
+      connection={withRecords(connection([hold()]), records, active)}
+    />
+  );
+  await using screen = await render(strip(false));
+  await expect.element(screen.getByTestId("factory-caught-send")).toBeVisible();
+  await screen.rerender(strip(true));
+  await expect.element(screen.getByTestId("factory-stop-hold")).toBeVisible();
+  await expect.element(screen.getByTestId("factory-caught-send")).not.toBeInTheDocument();
+});

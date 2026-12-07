@@ -24439,6 +24439,16 @@
   "c8f1b3ef9d6a580e": "Wyślij mimo to",
   "4ab20eee2714c79f": "Wyślij mimo to i pozwól krokowi znowu działać",
   "9d98f6ce4cc7486d": "Wycofaj ją",
+  "e1a28ac273666ac5": "Dotarła do agenta, gdy krok był zatrzymywany, i krok uruchomił się z nią ponownie",
+  "2f3ef4b057811fb6": [
+    "Dotarła do agenta, gdy krok był zatrzymywany. Krok uruchomił się z nią ponownie, a fabryka zatrzymała go ponownie o ",
+    ["time"]
+  ],
+  "6c6638589bcceefa": [
+    "Dotarła do agenta, gdy krok był zatrzymywany. Krok uruchomił się z nią ponownie, a fabryka poprosiła go o ponowne zatrzymanie o ",
+    ["time"]
+  ],
+  "c5dafad31f64b2c9": "Aby wysłać ją ponownie, najpierw trzeba zwolnić krok: pozwól temu krokowi znów działać, a potem ją wyślij",
   "8262f4bf9f5aeaa8": ["Zatrzymanie o ", ["time"], " nie zadziałało: krok może nadal działać"],
   "133cab79e895ea0c": "Fabryka uruchomiła się ponownie, zanim zatrzymanie dotarło do przebiegu",
   "c436e3059ad63140": [
