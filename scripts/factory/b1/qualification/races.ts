@@ -715,14 +715,16 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
         const ahead = continuation?.dispatched?.queuedAheadRunIds.length ?? 0;
         part("no run queued ahead (Change B)", ahead === 0, `${ahead} runs queued ahead`);
       }
+      // Fable 17:47 UTC: a pass when no old-turn output after the end was stored as current. Whether
+      // late storage was exercised is a recorded fact in the report, never a pass.
       const after = evidence?.oldTurnAfterEnd;
       part(
-        "old-turn output stored late",
-        continuedOk && after !== undefined && after.late > 0 && after.notLate === 0,
+        "no old-turn output accepted as current",
+        noOldTurnOutputAsCurrent(evidence),
         !continuedOk
           ? "no continuation, so no old turn to check"
-          : after === undefined || after.late + after.notLate === 0
-            ? "no old-turn output seen after the end"
+          : after === undefined
+            ? "old-turn output not read"
             : `${after.notLate} of ${after.late + after.notLate} old-turn events not stored late`,
       );
       // The continuation's own attempt is the same step's next turn, not an unrelated one.
@@ -769,6 +771,11 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
   };
 }
 
+/** Fable 17:47 UTC: continued, and no old-turn event after the end was stored as current. */
+function noOldTurnOutputAsCurrent(evidence: EndOfTurnEvidence | undefined): boolean {
+  return continuationPath(evidence) !== null && evidence?.oldTurnAfterEnd.notLate === 0;
+}
+
 /**
  * R6 ("10 of 10 per harness, each incorporated inside the step"), counted over R12's corrections:
  * per class the first 2 trials by start (end of turn: eligible ones only). One counts when Applied
@@ -790,7 +797,9 @@ export function midStepCorrections(records: ReadonlyArray<RaceTrialRecord>) {
       return (
         applied.length > 0 &&
         applied.every((row) => row.stepId === record.commandStepId) &&
-        record.check?.count === 1
+        record.check?.count === 1 &&
+        // Fable 17:47 UTC: this part counts toward R6 too.
+        (raceClass !== "end_of_turn" || noOldTurnOutputAsCurrent(record.endOfTurn))
       );
     });
     return { raceClass, taken: taken.length, counted: counted.length };
@@ -859,6 +868,20 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
         lines.push(
           `  - Continued as the step's next attempt: ${paths.filter((each) => each === "next_attempt").length} of ${outcomes.length} trials. Delivered as an ordinary steer into a turn the old attempt opened itself (condition (i)4, not a continuation): ${paths.filter((each) => each === "own_turn").length} of ${outcomes.length}.`,
           `  - Continuations with runs queued ahead (Change B; a miss in a scored trial): ${queuedAhead.length}.`,
+        );
+        // Fable 17:47 UTC: a recorded fact, not a pass.
+        const lateCounts = outcomes.map(({ record }) => record.endOfTurn?.oldTurnAfterEnd.late);
+        const notTriggered = lateCounts.filter((each) => each === 0).length;
+        // Sol S3: totals are over the trials whose evidence was read; none read is not known.
+        const read = lateCounts.filter((each) => each !== undefined).length;
+        const ofRead =
+          read === outcomes.length
+            ? `${outcomes.length} trials`
+            : `the ${read} trials whose evidence was read (not read in ${outcomes.length - read})`;
+        lines.push(
+          read === 0
+            ? `  - Late storage exercised (a recorded fact, not a pass): not known; evidence was not read in any of ${outcomes.length} trials.`
+            : `  - Late storage exercised (a recorded fact, not a pass): ${lateCounts.filter((each) => each !== undefined && each > 0).length} of ${ofRead} stored old-turn output late, ${lateCounts.reduce<number>((sum, each) => sum + (each ?? 0), 0)} events in all.${notTriggered === 0 ? "" : ` Late storage was not triggered in ${notTriggered} of ${read} trials; unit and ingestor tests cover late storage for now, and the stale-turn drill proves fencing once § 7 lands.`}`,
         );
         lines.push(
           `  - Send inside the end-of-turn window: eligible ${tally("eligible")}, rerun ${tally("rerun")}, inconclusive ${tally("inconclusive")}, unknown ${tally("unknown")}. Only eligible trials count (§ 3.6).`,

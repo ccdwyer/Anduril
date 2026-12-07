@@ -960,6 +960,14 @@ Stop and 2 interrupt trials per harness, each with a 15000 ms claim delay.
 | Claude (`claude-haiku-5-5`) | 1 of 1                                   | 2 of 2                                          | 2 of 2                                               |
 | Codex (`gpt-6-luna`)        | 1 of 1                                   | 2 of 2                                          | 2 of 2                                               |
 
+- **Fable 2026-12-07 17:25 UTC: the claim-time fence check is complete (condition 4 closed, unscored).** It is
+  reported as two separate figures, never one "10 of 10":
+  - **8 of 8** Stop and interrupt trials: the turn's end cancelled the call, the claim was attempted after the delay,
+    and it was refused with `stale_fence`, with the target unchanged;
+  - **2 of 2** controls published once.
+
+  It is its own check, apart from the § 3.7 stale-turn drill.
+
 - **The report, per harness, as the trials recorded:**
   - call cancelled by the turn's end (its item ended `interrupted`): 4 of 4;
   - claim attempted after the delay and refused with `stale_fence`: 4 of 4;
@@ -1023,10 +1031,29 @@ same-conversation trial and the Question 8 end-of-turn comparison wait for that.
   three rounds (APPROVE).
 - **Still failing in every end-of-turn and same-conversation trial:**
   - Applied is `not_determined` (unclassified), since the pilot has no classifier, as in every earlier race run.
-  - "Old-turn output stored late" fails because the old run had ended before the continuation started, so no
-    old-turn output came after the end. Whether that part passes with nothing to check is Fable's call.
+  - "Old-turn output stored late" failed because the old run had ended before the continuation started, so no
+    old-turn output came after the end. Fable 17:47 UTC split it; see the next section.
 - **Drain trial `drill-drain-9a875fcf`.** Both held Sends were still `received` at the lift. The first joined the
   continuation. The second was Blocked `target_kept_changing` and was not re-routed before the trial ended.
   The drill counts a refusal as released in order (Sol R2 S10), so it held. Reported to Steering.
 - **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
   the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+### Fable 17:25 and 17:47 UTC rulings, and the report changes
+
+- **Codex smoke accepted (17:47 UTC).** The Codex same-conversation condition (15:39 UTC, condition 3) is met: in 1
+  trial the codeword was written once. The end-of-turn and drain smoke checks are accepted as unscored evidence.
+- **"Old-turn output stored late" is split in two (17:47 UTC, option A).** In the end-of-turn class:
+  - **No old-turn output accepted as current.** A pass or fail that counts toward the class and toward R6's 10 of 10. It passes when the hand-off continued and no old-turn event after the end was stored as current. A trial
+    with no old-turn output after the end passes.
+  - **Late storage exercised.** A recorded fact, never a pass. The report counts the trials and events stored
+    late. When a trial stored none, it says late storage was not triggered, that unit and ingestor tests cover late
+    storage for now, and that the stale-turn drill proves fencing once § 7 lands.
+- **Drain report (17:47 UTC).** Counting a refusal as released in order stays. Each trial line now also names any
+  held Send that ended Blocked, with its reason, for example `held Send new_turn_2 ended Blocked
+  (target_kept_changing)`, so the order result does not hide it. Fable's questions on `9a875fcf` went to Steering
+  as a prerequisite for scoring.
+- **Known defect, now live (17:25 UTC).** The 15:14 UTC defect (an effect request cannot be tied to the turn that
+  issued it) is live on Codex since B1-14 slice 1 (`62dfcd0c3e`) and will be live on Claude when slice 2 lands. The
+  outbound-effect bound stays held for it and for Chris's pilot-scoped credential. Recorded in the
+  [register amendment draft](../register-amendment-draft.md).

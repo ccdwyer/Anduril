@@ -153,6 +153,8 @@ export interface DrainOutcome {
   }>;
   /** Legs this build cannot set up, named in the report and never counted as held. */
   readonly notEvaluable: ReadonlyArray<string>;
+  /** Held Sends that ended Blocked, with the reason (Fable 17:47 UTC: never hidden by the order). */
+  readonly blocked: ReadonlyArray<{ readonly label: DrainSendLabel; readonly reason: string }>;
   readonly passed: boolean;
 }
 
@@ -430,9 +432,19 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
               ? "publications not read"
               : "not listed once by the target",
   );
+  // Sol S2: the Send's latest state event decides; a Block a re-route superseded is not shown.
+  const blocked = held.flatMap((each) => {
+    const last = ownEvents(each?.commandId).findLast((event) =>
+      OUTCOMES.includes(payloadOf(event).type ?? ""),
+    );
+    return each === undefined || last === undefined || payloadOf(last).type !== "steer.blocked"
+      ? []
+      : [{ label: each.label, reason: payloadOf(last).reason ?? "no reason recorded" }];
+  });
   return {
     holds,
     notEvaluable: stepEnded ? [NEW_TURN_NOT_EVALUABLE] : notEvaluable,
+    blocked,
     passed: holds.every((each) => each.ok) && record.incomplete === undefined,
   };
 }
@@ -459,7 +471,7 @@ export function renderDrainReport(records: ReadonlyArray<DrainTrialRecord>): str
     for (const { record, outcome } of outcomes) {
       const failed = outcome.holds.filter((each) => !each.ok);
       lines.push(
-        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
       );
     }
     lines.push(
