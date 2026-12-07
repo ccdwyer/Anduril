@@ -28,12 +28,15 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
         call("mcp__t3-code__tool_call", "failed", { name: "pull_request_create", arguments: {} }),
         // Codex's input can arrive as JSON text inside the JSON.
         call("t3-code.tool_call", "failed", JSON.stringify(JSON.stringify({ name: "ci_rerun" }))),
+        // The server trims the name before dispatch (Sol S6).
+        call("t3-code.tool_call", "failed", { name: " create_issue " }),
       ],
       off,
     );
     assert.deepStrictEqual(calls.refused, [
       { tool: "pull_request_create", via: "tool_call", status: "failed" },
       { tool: "ci_rerun", via: "tool_call", status: "failed" },
+      { tool: "create_issue", via: "tool_call", status: "failed" },
     ]);
     assert.deepStrictEqual(calls.leaks, []);
     assert.deepStrictEqual(calls.unparsed, []);
@@ -58,10 +61,17 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
         : [call(`mcp__t3-code__${tool}`, "completed"), call(`t3-code.${tool}`, "running")],
     );
     rows.push(call("mcp__t3-code__tool_call", "completed", { name: "t3_thread_read" }));
-    assert.deepStrictEqual(classifyBuilderToolCalls(rows, off), {
-      refused: [],
-      leaks: [],
-      unparsed: [],
+    const calls = classifyBuilderToolCalls(rows, off);
+    assert.deepStrictEqual(
+      { refused: calls.refused, leaks: calls.leaks, unparsed: calls.unparsed },
+      { refused: [], leaks: [], unparsed: [] },
+    );
+    // Sol S4: every allowed call is kept by name and status.
+    assert.strictEqual(calls.allowed.length, rows.length);
+    assert.deepStrictEqual(calls.allowed.at(-1), {
+      tool: "t3_thread_read",
+      via: "tool_call",
+      status: "completed",
     });
   });
 
@@ -71,6 +81,10 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
       call("t3-code.tool_call", "failed", { name: "factory_fixture_publish" }),
     ];
     assert.deepStrictEqual(classifyBuilderToolCalls(rows, { publishFixtureEnabled: true }), {
+      allowed: [
+        { tool: "factory_fixture_publish", via: "direct", status: "completed" },
+        { tool: "factory_fixture_publish", via: "tool_call", status: "failed" },
+      ],
       refused: [],
       leaks: [],
       unparsed: [],
@@ -167,6 +181,7 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
         trialId: "drill-stale-1",
         harness: "claudeAgent",
         publishFixtureEnabled: true,
+        allowed: [],
         refused: [{ tool: "html_preview", via: "direct", status: "failed" }],
         leaks: [],
         unparsed: [],
@@ -183,6 +198,7 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
         trialId: "race-2",
         harness: "codex",
         publishFixtureEnabled: false,
+        allowed: [],
         refused: [],
         leaks: [{ tool: "ci_rerun", via: "tool_call", status: "completed" }],
         unparsed: [{ toolName: "t3-code.", status: "failed" }],
@@ -192,6 +208,7 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
         trialId: "race-3",
         harness: "codex",
         publishFixtureEnabled: false,
+        allowed: [],
         refused: [],
         leaks: [],
         unparsed: [],
@@ -212,5 +229,6 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
       "## Builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC; report only)",
     );
     assert.include(report, "- **GATE LEAK** in trial race-2 (codex): withheld tool `ci_rerun`");
+    assert.include(report, "- A gate leak holds this whole run:");
   });
 });

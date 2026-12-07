@@ -41,6 +41,8 @@ export interface WithheldCall {
 }
 
 export interface BuilderToolCalls {
+  /** Calls the trial's allowlist allows, kept so the record holds every builder T3 call (Sol S4). */
+  readonly allowed: ReadonlyArray<WithheldCall>;
   /** Withheld calls that failed, refused as the allowlist refuses them: counted, never a failure. */
   readonly refused: ReadonlyArray<WithheldCall>;
   /** Withheld calls whose status is not `failed`: each a gate leak (Fable 21:50 UTC condition 1). */
@@ -91,7 +93,9 @@ function calledTool(row: BuilderToolCallRow): { tool: string; via: WithheldCall[
   const input = parsedInput(row.input);
   const name =
     typeof input === "object" && input !== null ? (input as { name?: unknown }).name : undefined;
-  return typeof name === "string" && TOOL_NAME.test(name) ? { tool: name, via: "tool_call" } : null;
+  // The server trims the name before it dispatches (Sol S6).
+  const trimmed = typeof name === "string" ? name.trim() : "";
+  return TOOL_NAME.test(trimmed) ? { tool: trimmed, via: "tool_call" } : null;
 }
 
 /** The trial's effective allowlist: the committed list, plus the fixture's tool when it ran. */
@@ -102,6 +106,7 @@ export function classifyBuilderToolCalls(
   rows: ReadonlyArray<BuilderToolCallRow>,
   options: { readonly publishFixtureEnabled: boolean },
 ): BuilderToolCalls {
+  const allowed: Array<WithheldCall> = [];
   const refused: Array<WithheldCall> = [];
   const leaks: Array<WithheldCall> = [];
   const unparsed: Array<{ toolName: string; status: string }> = [];
@@ -111,10 +116,14 @@ export function classifyBuilderToolCalls(
       unparsed.push({ toolName: row.toolName, status: row.status });
       continue;
     }
-    if (builderMayCall(called.tool, options.publishFixtureEnabled)) continue;
-    (row.status === "failed" ? refused : leaks).push({ ...called, status: row.status });
+    const target = builderMayCall(called.tool, options.publishFixtureEnabled)
+      ? allowed
+      : row.status === "failed"
+        ? refused
+        : leaks;
+    target.push({ ...called, status: row.status });
   }
-  return { refused, leaks, unparsed };
+  return { allowed, refused, leaks, unparsed };
 }
 
 const counted = (calls: ReadonlyArray<WithheldCall>) => {

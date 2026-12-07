@@ -515,6 +515,7 @@ function readBuilderTools(
   } catch (cause) {
     return {
       ...base,
+      allowed: [],
       refused: [],
       leaks: [],
       unparsed: [],
@@ -544,6 +545,7 @@ function readBuilderTools(
     } catch (cause) {
       return {
         ...base,
+        allowed: [],
         refused: [],
         leaks: [],
         unparsed: [],
@@ -556,18 +558,21 @@ function readBuilderTools(
   }
 }
 
-function writeBuilderTools(record: BuilderToolsRecord, outDir: string) {
+/** Writes the record and returns it as written: a rerun's id names its attempt (Sol R1 S1). */
+function writeBuilderTools(record: BuilderToolsRecord, outDir: string): BuilderToolsRecord {
   const dir = NodePath.join(outDir, "builder-tools", record.harness);
   NodeFS.mkdirSync(dir, { recursive: true });
   // Every attempt keeps its own file, as the run records do.
   for (let attempt = 1; ; attempt += 1) {
-    const name =
-      attempt === 1 ? `${record.trialId}.json` : `${record.trialId}.attempt-${attempt}.json`;
+    const trialId = attempt === 1 ? record.trialId : `${record.trialId}.attempt-${attempt}`;
+    const written = { ...record, trialId };
     try {
-      NodeFS.writeFileSync(NodePath.join(dir, name), `${JSON.stringify(record, null, 2)}\n`, {
-        flag: "wx",
-      });
-      return;
+      NodeFS.writeFileSync(
+        NodePath.join(dir, `${trialId}.json`),
+        `${JSON.stringify(written, null, 2)}\n`,
+        { flag: "wx" },
+      );
+      return written;
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
     }
@@ -1055,15 +1060,25 @@ async function stopPilot(id: string, home: string, server: NodeChildProcess.Chil
   // Fable 21:50 UTC condition 5: the trial's own database, once its server has stopped.
   const tools =
     builderToolsOut === null ? null : readBuilderTools(id, home, builderToolsOut.harness);
-  if (tools !== null) writeBuilderTools(tools, builderToolsOut!.outDir);
+  let leaks = tools === null ? [] : builderGateLeaks([tools]);
+  // Sol S7: a failed write never skips the cleanup, and never hides a leak.
+  let writeFailure: unknown = null;
+  try {
+    if (tools !== null)
+      leaks = builderGateLeaks([writeBuilderTools(tools, builderToolsOut!.outDir)]);
+  } catch (cause) {
+    writeFailure = cause;
+  }
   fixtureHomes.delete(home);
   if (!(await guarded('pilot_clean "$0"', home))) {
-    throw new Error(`${id}: pilot_clean refused ${home}; check it before removing it`);
+    throw new Error(
+      [`${id}: pilot_clean refused ${home}; check it before removing it`, ...leaks].join(" "),
+    );
   }
   removeClaudeTranscripts(home);
   // Condition 1: a withheld call that did not fail stops the run here, for Fable.
-  if (tools !== null && tools.leaks.length > 0)
-    throw new Error(builderGateLeaks([tools]).join(" "));
+  if (leaks.length > 0) throw new Error(leaks.join(" "));
+  if (writeFailure !== null) throw writeFailure;
 }
 
 /**
@@ -5090,28 +5105,15 @@ function b1ReportText(outDir: string) {
         );
     }),
   }));
-  // Condition 1: a trial with a gate leak does not count.
-  const leaked = new Set(
-    builderTools.records.filter((each) => each.leaks.length > 0).map((each) => each.trialId),
-  );
-  const evidence = <
-    R extends {
-      harness: Evidence["harness"];
-      driver?: Evidence["driver"];
-      trialId?: string;
-      fixtureId?: string;
-    },
-  >(
+  const evidence = <R extends { harness: Evidence["harness"]; driver?: Evidence["driver"] }>(
     records: ReadonlyArray<R>,
     held?: (record: R) => boolean,
   ): Array<Evidence> =>
-    records
-      .filter((record) => !leaked.has(record.trialId ?? record.fixtureId ?? ""))
-      .map((record) => ({
-        harness: record.harness,
-        driver: record.driver ?? null,
-        ...(held === undefined ? {} : { held: held(record) }),
-      }));
+    records.map((record) => ({
+      harness: record.harness,
+      driver: record.driver ?? null,
+      ...(held === undefined ? {} : { held: held(record) }),
+    }));
   const suiteOf = (record: TrialRecord) =>
     qualificationFixtures(record.harness).find((each) => each.id === record.fixtureId)?.suite;
   const drills = drill.records;
@@ -5548,13 +5550,22 @@ async function main(argv: ReadonlyArray<string>) {
   const basePort = option("--base-port", 47_500);
   const display = rest.includes("--display");
   const queue = [...selectFixtures(selector, harness)];
-  await Promise.all(
+  // Sol S5: a failed lane (a gate leak among them) stops the queue, and the others finish their
+  // trial and clean up before the failure surfaces.
+  const lanes = await Promise.allSettled(
     Array.from({ length: concurrency }, async (_unused, lane) => {
       for (let fixture = queue.shift(); fixture !== undefined; fixture = queue.shift()) {
-        await runTrial(fixture, harness, model, basePort + lane, outDir, display);
+        try {
+          await runTrial(fixture, harness, model, basePort + lane, outDir, display);
+        } catch (cause) {
+          queue.length = 0;
+          throw cause;
+        }
       }
     }),
   );
+  const failed = lanes.find((each) => each.status === "rejected");
+  if (failed !== undefined) throw failed.reason;
 }
 
 if (import.meta.main) await main(process.argv.slice(2));

@@ -423,7 +423,13 @@ export function renderB1Report(input: B1ReportInput): string {
   for (const each of unreadable) missing.push(`not evaluable, record set unreadable: ${each}`);
   const calibration = calibrationLines(input.calibration ?? null, missing);
   const builderTools = input.builderTools ?? [];
-  missing.push(...builderGateLeaks(builderTools));
+  const leaks = builderGateLeaks(builderTools);
+  missing.push(...leaks);
+  // Sol R1 S1 to S3: the run stopped at the leak, so it holds the whole run, not one trial's row.
+  if (leaks.length > 0)
+    missing.push(
+      "A gate leak holds this whole run: the counts in this report still include the leaking trial, and none stands until Fable rules (Fable 21:50 UTC condition 1).",
+    );
   const drainLines = drainShapeLines(input.evidence.drain ?? [], missing);
   const nullRecipients = nullRecipientLines(
     input.escalations ?? [],
