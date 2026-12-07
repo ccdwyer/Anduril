@@ -399,6 +399,35 @@ it.effect(
     }).pipe(Effect.provide(fixtureWith({ T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS: 1000 }))),
 );
 
+it.effect(
+  "a call its turn's end cancels still claims after the delay, and is refused as a stale fence",
+  () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      yield* seed;
+      const call = yield* Effect.forkChild(publish("Cancelled"));
+      for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
+      const [open] = yield* (yield* SqlClient.SqlClient)<{ readonly turn_epoch: number }>`
+      SELECT turn_epoch FROM factory_attempts WHERE attempt_id = ${attemptId}
+    `;
+      yield* coordinator.endTurn({
+        attemptId,
+        turnEpoch: FactoryTurnEpoch.make(open!.turn_epoch),
+        reason: "interrupted",
+      });
+      // The provider drops its in-flight tool call when the turn ends.
+      const cancelling = yield* Effect.forkChild(Fiber.interrupt(call));
+      for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(cancelling);
+      assert.deepStrictEqual(yield* published, []);
+      assert.deepStrictEqual(
+        (yield* effectEvents).map((payload) => [payload.type, payload.reason]),
+        [["effect.blocked", "stale_fence"]],
+      );
+    }).pipe(Effect.provide(fixtureWith({ T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS: 1000 }))),
+);
+
 it.live("with a target delay the claim stays sent and unconfirmed until the target answers", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

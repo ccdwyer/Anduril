@@ -388,8 +388,7 @@ export const layerOn = Layer.effect(
       const attemptId = FactoryAttemptId.make(attempt.attempt_id);
       const effectKey = effectKeyFor(attemptId, title, body);
       // The fence read above stands for the call's turn; a turn ended meanwhile is stale.
-      if (claimDelay > 0) yield* Effect.sleep(Duration.millis(claimDelay));
-      const claimed = yield* dispatcher.claim({
+      const claim = dispatcher.claim({
         effectKey,
         effectType: EFFECT_TYPE,
         requestId: FactoryRequestId.make(attempt.request_id),
@@ -403,6 +402,11 @@ export const layerOn = Layer.effect(
         },
         payload: encodePublication({ title, body }),
       });
+      // A live turn end cancels the call. With the drill's delay, the claim still runs, so the
+      // gate itself records the stale fence (Live Progress's smoke check, 2026-12-07).
+      const claimed = yield* claimDelay > 0
+        ? Effect.uninterruptible(Effect.andThen(Effect.sleep(Duration.millis(claimDelay)), claim))
+        : claim;
       switch (claimed._tag) {
         case "Duplicate":
           return { _tag: "Duplicate", effectKey, state: claimed.state } as const;
