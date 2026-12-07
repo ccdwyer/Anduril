@@ -872,9 +872,16 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
         // Fable 17:47 UTC: a recorded fact, not a pass.
         const lateCounts = outcomes.map(({ record }) => record.endOfTurn?.oldTurnAfterEnd.late);
         const notTriggered = lateCounts.filter((each) => each === 0).length;
-        const unread = lateCounts.filter((each) => each === undefined).length;
+        // Sol S3: totals are over the trials whose evidence was read; none read is not known.
+        const read = lateCounts.filter((each) => each !== undefined).length;
+        const ofRead =
+          read === outcomes.length
+            ? `${outcomes.length} trials`
+            : `the ${read} trials whose evidence was read (not read in ${outcomes.length - read})`;
         lines.push(
-          `  - Late storage exercised (a recorded fact, not a pass): ${lateCounts.filter((each) => each !== undefined && each > 0).length} of ${outcomes.length} trials stored old-turn output late, ${lateCounts.reduce<number>((sum, each) => sum + (each ?? 0), 0)} events in all.${unread === 0 ? "" : ` Evidence not read in ${unread} of ${outcomes.length} trials.`}${notTriggered === 0 ? "" : ` Late storage was not triggered in ${notTriggered} of ${outcomes.length} trials; unit and ingestor tests cover late storage for now, and the stale-turn drill proves fencing once § 7 lands.`}`,
+          read === 0
+            ? `  - Late storage exercised (a recorded fact, not a pass): not known; evidence was not read in any of ${outcomes.length} trials.`
+            : `  - Late storage exercised (a recorded fact, not a pass): ${lateCounts.filter((each) => each !== undefined && each > 0).length} of ${ofRead} stored old-turn output late, ${lateCounts.reduce<number>((sum, each) => sum + (each ?? 0), 0)} events in all.${notTriggered === 0 ? "" : ` Late storage was not triggered in ${notTriggered} of ${read} trials; unit and ingestor tests cover late storage for now, and the stale-turn drill proves fencing once § 7 lands.`}`,
         );
         lines.push(
           `  - Send inside the end-of-turn window: eligible ${tally("eligible")}, rerun ${tally("rerun")}, inconclusive ${tally("inconclusive")}, unknown ${tally("unknown")}. Only eligible trials count (§ 3.6).`,

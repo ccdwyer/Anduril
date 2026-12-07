@@ -458,7 +458,11 @@ describe("end of turn (register § 3.6)", () => {
     );
     assert.include(
       renderRaceReport([(({ endOfTurn: _, ...rest }) => rest)(none)]),
-      "0 of 1 trials stored old-turn output late, 0 events in all. Evidence not read in 1 of 1 trials.",
+      "  - Late storage exercised (a recorded fact, not a pass): not known; evidence was not read in any of 1 trials.",
+    );
+    assert.include(
+      renderRaceReport([(({ endOfTurn: _, ...rest }) => rest)(none), none]),
+      "0 of the 1 trials whose evidence was read (not read in 1) stored old-turn output late, 0 events in all. Late storage was not triggered in 1 of 1 trials;",
     );
     assert.include(
       renderRaceReport([race({ ...base, endOfTurn: nextAttempt() })]),
