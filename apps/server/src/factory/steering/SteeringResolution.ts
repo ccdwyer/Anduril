@@ -5,7 +5,7 @@ import {
   type FactoryIntentRevision,
   FactoryStepId,
   SteeringHoldId,
-  type SteeringAuthorId,
+  SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -21,6 +22,9 @@ import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { recordTransition } from "./SteeringAttribution.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
+
+/** The author as stored; one that does not read as a principal has nobody to receive it. */
+const decodeAuthor = Schema.decodeUnknownOption(SteeringAuthorId);
 
 /** Register D8: from receipt, 10 min to the author, then 30 min to the project owner. */
 export interface EscalationDeadlines {
@@ -380,9 +384,10 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
           readonly target_attempt_id: string | null;
           readonly escalation_level: string | null;
           readonly level: "author" | "owner";
+          readonly author: string;
         }>`
             SELECT h.hold_id, h.command_id, h.request_id, h.step_id, c.target_attempt_id,
-                   h.escalation_level,
+                   h.escalation_level, c.author,
                    CASE WHEN h.created_at <= ${ownerCutoff} THEN 'owner' ELSE 'author' END AS level
             FROM factory_steering_holds h
             JOIN factory_steering_commands c ON c.command_id = h.command_id
@@ -394,29 +399,44 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
           `;
         yield* Effect.forEach(due, (hold) =>
           Effect.gen(function* () {
-            yield* sql`
-                UPDATE factory_steering_holds SET escalation_level = ${hold.level}
-                WHERE hold_id = ${hold.hold_id}
-              `;
             // A late sweep still tells the author before the owner.
             const levels: ReadonlyArray<"author" | "owner"> =
               hold.escalation_level === null && hold.level === "owner"
                 ? ["author", "owner"]
                 : [hold.level];
+            const requestId = FactoryRequestId.make(hold.request_id);
             yield* Effect.forEach(levels, (level) =>
-              appendEvent({
-                requestId: FactoryRequestId.make(hold.request_id),
-                stepId: FactoryStepId.make(hold.step_id),
-                attemptId:
-                  hold.target_attempt_id === null
-                    ? null
-                    : FactoryAttemptId.make(hold.target_attempt_id),
-                payload: {
-                  type: "hold.escalated",
-                  holdId: SteeringHoldId.make(hold.hold_id),
-                  commandId: CommandId.make(hold.command_id),
-                  level,
-                },
+              Effect.gen(function* () {
+                // Fable 19:53 UTC: the principal it is addressed to now, written with the event.
+                // Fable 19:59 UTC: nobody to receive it still fires, with null and the reason.
+                const recipient =
+                  level === "author"
+                    ? Option.getOrNull(decodeAuthor(hold.author))
+                    : yield* coordinator.projectOwner(requestId);
+                const missing =
+                  recipient !== null ? null : level === "author" ? "no_author" : "no_project_owner";
+                yield* sql`
+                  UPDATE factory_steering_holds
+                  SET escalation_level = ${level}, escalation_recipient = ${recipient},
+                      escalation_recipient_missing = ${missing}
+                  WHERE hold_id = ${hold.hold_id}
+                `;
+                yield* appendEvent({
+                  requestId,
+                  stepId: FactoryStepId.make(hold.step_id),
+                  attemptId:
+                    hold.target_attempt_id === null
+                      ? null
+                      : FactoryAttemptId.make(hold.target_attempt_id),
+                  payload: {
+                    type: "hold.escalated",
+                    holdId: SteeringHoldId.make(hold.hold_id),
+                    commandId: CommandId.make(hold.command_id),
+                    level,
+                    recipient,
+                    ...(missing === null ? {} : { recipientMissingReason: missing }),
+                  },
+                });
               }),
             );
           }),

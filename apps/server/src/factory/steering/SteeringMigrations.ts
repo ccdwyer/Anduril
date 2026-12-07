@@ -783,6 +783,13 @@ const migration0029 = Effect.gen(function* () {
   `;
 });
 
+const migration0030 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable 19:53 / 19:59 UTC: who the latest escalation went to when it fired, or why nobody.
+  yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN escalation_recipient TEXT`;
+  yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN escalation_recipient_missing TEXT`;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -813,9 +820,10 @@ const loader = Migrator.fromRecord({
   "27_SteeringLiftAndReroute": migration0027,
   "28_SteeringLiveContinuation": migration0028,
   "29_SteeringPublishCalls": migration0029,
+  "30_SteeringEscalationRecipient": migration0030,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 29;
+const LATEST_STEERING_MIGRATION_ID = 30;
 
 const run = Migrator.make({});
 

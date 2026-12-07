@@ -323,7 +323,13 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
       const port = yield* SteeringCoordinatorPort;
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
       const before = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).length;
-      for (const [index, level] of (["author", "owner"] as const).entries()) {
+      const escalations = [
+        { level: "author", recipient: SteeringAuthorId.make("pm:alice") },
+        { level: "owner", recipient: SteeringAuthorId.make("owner:olga") },
+        { level: "owner", recipient: null, recipientMissingReason: "no_project_owner" },
+        { level: "author", recipient: null, recipientMissingReason: "no_author" },
+      ] as const;
+      for (const [index, escalation] of escalations.entries()) {
         yield* port.appendSteeringEvent({
           requestId,
           stepId,
@@ -333,7 +339,7 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
             type: "hold.escalated",
             holdId: SteeringHoldId.make("hold:abandoned"),
             commandId: CommandId.make("command:held"),
-            level,
+            ...escalation,
           },
         });
       }
@@ -343,6 +349,8 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
         [
           "Publication held: needs your decision",
           "Publication held: needs your decision (escalated to the project owner)",
+          "Publication held: needs your decision (escalated with no project owner to receive it)",
+          "Publication held: needs your decision (escalated with no author to receive it)",
         ],
       );
     }),

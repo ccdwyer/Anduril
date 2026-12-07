@@ -1096,6 +1096,33 @@ it.effect(
         frozen: true,
         holdFrozen: true,
       });
+      // Fable 19:53 / 19:59 UTC: the composer shows who the hold's escalation went to as written
+      // when it fired, and that nobody received it when there was nobody.
+      const escalatedTo = (recipient: string | null, missing: string | null) =>
+        Effect.gen(function* () {
+          yield* sql`
+            UPDATE factory_steering_holds
+            SET escalation_level = 'owner', escalation_recipient = ${recipient},
+                escalation_recipient_missing = ${missing}
+            WHERE command_id = ${held}
+          `;
+          const status = receiptOf(yield* rpc.getComposerState({ requestId }, alice))?.status;
+          return [
+            status?.escalation,
+            status?.escalationRecipient,
+            status?.escalationRecipientMissingReason,
+          ];
+        });
+      assert.deepEqual(yield* escalatedTo("owner:olga", null), [
+        "owner",
+        SteeringAuthorId.make("owner:olga"),
+        null,
+      ]);
+      assert.deepEqual(yield* escalatedTo(null, "no_project_owner"), [
+        "owner",
+        null,
+        "no_project_owner",
+      ]);
       // A hand-off carried to a continuation is frozen only until that continuation is authorized.
       const carried = CommandId.make("command:carried");
       yield* rpc.send(sendTo(carried), alice);

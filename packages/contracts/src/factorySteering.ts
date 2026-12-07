@@ -288,6 +288,16 @@ export const SteeringBlockedReason = Schema.Literals([
 ]);
 export type SteeringBlockedReason = typeof SteeringBlockedReason.Type;
 
+/**
+ * Why a hold escalation fired with nobody to receive it (Fable 19:59 UTC). It still fires at its
+ * deadline and the hold stays held.
+ */
+export const SteeringEscalationRecipientMissing = Schema.Literals([
+  "no_author",
+  "no_project_owner",
+]);
+export type SteeringEscalationRecipientMissing = typeof SteeringEscalationRecipientMissing.Type;
+
 /** What an escalation names: a Blocked reason, or a Stop that does not hold (Fable 20:42 UTC). */
 export const SteeringEscalationReason = Schema.Union([
   SteeringBlockedReason,
@@ -575,6 +585,13 @@ export const SteeringEventPayload = Schema.Union([
     holdId: SteeringHoldId,
     commandId: CommandId,
     level: Schema.Literals(["author", "owner"]),
+    /**
+     * Fable 19:53 UTC: who the escalation went to when it fired, never looked up later. Fable
+     * 19:59 UTC: null when nobody could receive it, with `recipientMissingReason`. Both are
+     * absent only on events written before they existed.
+     */
+    recipient: Schema.optionalKey(Schema.NullOr(SteeringAuthorId)),
+    recipientMissingReason: Schema.optionalKey(SteeringEscalationRecipientMissing),
   }),
   Schema.Struct({
     type: Schema.Literal("decision.opened"),
