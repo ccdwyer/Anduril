@@ -402,6 +402,80 @@ const annotations = (record: AbandonedTrialRecord): ReadonlyArray<string> => [
     : [`    - note added after the run, cause: ${record.failureCause}`]),
 ];
 
+/** Fable 19:59 UTC: why an escalation fired with nobody to receive it. */
+export const RECIPIENT_MISSING_REASONS: ReadonlyArray<string> = ["no_author", "no_project_owner"];
+
+/** One `hold.escalated` event, by whom it was addressed to when it fired (Fable 19:53 UTC). */
+export interface EscalationRecipient {
+  readonly trialId: string;
+  readonly harness: "claudeAgent" | "codex";
+  readonly level: string;
+  /**
+   * `named`: a recipient was written with the event. `none`: an explicit null, or an empty or
+   * malformed value; an anomaly in a scored run (Fable 19:59 UTC). `unrecorded`: no recipient
+   * field, written before it existed.
+   */
+  readonly recipient: "named" | "none" | "unrecorded";
+  /** For `none`: the recorded `recipientMissingReason`, or what was wrong. */
+  readonly why?: string;
+}
+
+export function escalationRecipients(
+  records: ReadonlyArray<{
+    readonly trialId: string;
+    readonly harness: "claudeAgent" | "codex";
+    readonly events: ReadonlyArray<FactoryEvent>;
+  }>,
+): Array<EscalationRecipient> {
+  return records.flatMap((record) =>
+    record.events
+      .filter((event) => typeOf(event) === "hold.escalated")
+      .map((event): EscalationRecipient => {
+        const base = {
+          trialId: record.trialId,
+          harness: record.harness,
+          level: String(field(event, "level")),
+        };
+        if (!Object.hasOwn(event.payload as object, "recipient"))
+          return { ...base, recipient: "unrecorded" };
+        const recipient = field(event, "recipient");
+        if (typeof recipient === "string" && recipient.trim() !== "")
+          return { ...base, recipient: "named" };
+        const reason = field(event, "recipientMissingReason");
+        return {
+          ...base,
+          recipient: "none",
+          why:
+            recipient !== null
+              ? "recipient empty or malformed"
+              : typeof reason === "string" && RECIPIENT_MISSING_REASONS.includes(reason)
+                ? reason
+                : "no reason recorded",
+        };
+      }),
+  );
+}
+
+/** Fable 19:59 UTC rule 5: escalations with no recipient are counted apart, each listed. */
+export function renderEscalationRecipientLines(
+  escalations: ReadonlyArray<EscalationRecipient>,
+): Array<string> {
+  return HARNESSES.flatMap((harness) => {
+    const mine = escalations.filter((each) => each.harness === harness);
+    const count = (recipient: EscalationRecipient["recipient"]) =>
+      mine.filter((each) => each.recipient === recipient).length;
+    return [
+      `- \`hold.escalated\`, ${harness}: ${count("named")} with a named recipient; ${count("none")} with no recipient (an anomaly)${count("unrecorded") === 0 ? "" : `; ${count("unrecorded")} with no recipient field (written before it existed)`}.`,
+      ...mine
+        .filter((each) => each.recipient === "none")
+        .map(
+          (each) =>
+            `  - **Anomaly: \`hold.escalated\` with no recipient in trial ${each.trialId}** (${harness}, ${each.level} level): ${each.why} (Fable 19:59 UTC).`,
+        ),
+    ];
+  });
+}
+
 export function renderAbandonedReport(records: ReadonlyArray<AbandonedTrialRecord>): string {
   const lines = ["## Drills: abandoned hold (unscored driver output, a partial result)", ""];
   lines.push(
@@ -463,6 +537,12 @@ export function renderAbandonedReport(records: ReadonlyArray<AbandonedTrialRecor
     }
     lines.push("");
   }
-  lines.push(`Not evaluable yet: ${NOT_EVALUABLE.join("; ")}. No trial is scored.`);
+  lines.push(
+    "Escalation recipients (Fable 19:53 and 19:59 UTC):",
+    "",
+    ...renderEscalationRecipientLines(escalationRecipients(records)),
+    "",
+    `Not evaluable yet: ${NOT_EVALUABLE.join("; ")}. No trial is scored.`,
+  );
   return lines.join("\n");
 }
