@@ -172,5 +172,7 @@ listed separately where it is still to do. Detail and limits are in
 - § 3.7, abandoned holds: escalation to two distinct principals (see the drill limit above).
 - Q2's 40-message calibration.
 - Q3, Q4 and Q5 wiring, Q6 and Q7 wiring, and the provenance allowlist gate.
+- Q4 known defect (Fable, 05:14 UTC): until slice 4b, a material command's window ends Ignored when its revision
+  never reached the agent. It must close not Applied, with a cause saying the revision did not reach the agent.
 - The R10 Send step in the qualification driver (Live Progress), to the rules above.
 - Q6 part two (the separate builder user), which waits on Chris.

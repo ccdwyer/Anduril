@@ -6,8 +6,8 @@ into the register amendment that comes before B1 scoring, and that amendment nee
 blob. Live-progress rulings are in [`live-progress.md`](live-progress.md).
 
 All rulings were made by Claude Fable 5.2, an AI model, as Chris's single delegate in T3 thread
-`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. Fable ruled from the builder's description, plan 3.4 and 3.5 and the signed
-register, without reading the branch. There is no independent second reviewer. Each ruling permits
+`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. Fable ruled mostly from the builder's description, with plan 3.4 and 3.5 and
+the signed register. There is no independent second reviewer. Each ruling permits
 implementation, not scoring.
 
 ## Q1. Retroactive staleness (2026-12-05 22:43 UTC)
@@ -238,7 +238,7 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
        nothing to it, as every other harness does (a security review of c5c46cd632; recorded under Fable's 18:30
        rule, not fixed). Refusing the prompt would refuse the person's own words for text they did not write.
     2. Header-like text cannot mark a steer delivered unless it sits at the start of a block and carries the whole
-       delivered text of a command in flight on that thread (Fable, 19:32 UTC, replacing her 18:18 wording).
+       delivered text of a command in flight on that thread (Fable, 19:32 UTC, replacing Fable's 18:18 wording).
     3. An agent cannot tell a real header from a convincing copy. What protects it is who may send to it.
   - No nonce. The lookalike list is not extended without Fable.
   - Cost is bounded (Fable, 18:26 UTC): marks and invisible characters are dropped first, then only the first 2,048
@@ -420,6 +420,9 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
           to its turn's actual end (`run_ended_at`). Over 30 s, or never, is a miss: counted, not dropped. An end
           time unknown is neither a hit nor a miss; those are counted separately and reported. Stops settled by
           `turn_end`, `startup` or `no_open_turn` are not samples (Fable 03:51 and 04:19 UTC).
+        - Each report gives, per harness, the count of Stops by `settledBy`, failed Stops, misses, "end time
+          unknown" samples, and `schedule.refused` refusals. Refusals are counted from the gate's record, so one
+          whose thread was never mapped to a step counts too (Fable, 05:14 UTC).
       - The factory's own later stops on the held step read "Stop sent again", since they too are requests.
       - A failed Stop, of any cause, is listed in the composer state (`failedStops`) as the step's latest failed
         Stop until a newer Stop is received on that step or no run is live there; then `stop.failure_cleared`
@@ -534,7 +537,8 @@ checks MCP calls only; the sender is the calling thread the server attached to t
   uses. A request follows the subagent parent chain, not `rootThreadId`, so a fork's subagent belongs to the fork.
   The Q7 role table does not exist yet; when it lands it becomes the membership source, on the same chain.
 - **Only an agent's own message counts as its send.** A message that a person or the server wrote, such as a
-  scheduled task's prompt, passes even when an agent triggers it.
+  scheduled task's prompt, is not an agent's send even when an agent triggers it. A scheduled task's prompt is
+  still refused into a held step or a running request, by its own check (Fable, 04:21 UTC; see Q8).
 - **Every agent send into a factory request is recorded** before dispatch in `factory_steering_agent_sends`, whether
   allowed or refused. The record holds the sender thread, the target thread and step, the command and message ids,
   and the refusal. It also holds the revision the sender's current attempt started under and the request's current
@@ -737,7 +741,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q3 condition 5: the pilot's distribution of steer waits by class is B1-20 reporting.
 - Q4 wiring (slice 4a built: feed, close, checker; see Q4 wiring below). Still to do:
   - slice 4b: the revision follow-up and `recordRevisionDelivered`. Until then a material command's actions stay
-    Speculative, and its window ends Ignored;
+    Speculative, and its window ends Ignored. That is a known defect and a scoring prerequisite: a revision that
+    never reached the agent must close not Applied, with a cause saying so, never Ignored (Fable, 05:14 UTC);
   - the composer and report wording of what Applied proves (Composer);
   - the trial driver's work-product check for the "10 of 10" row (the qualification driver);
   - an attempt that ends with no turn open closes no window. Routing delivers only into an open turn or a
