@@ -464,6 +464,55 @@ non-empty id. The composer's side:
   without showing an error. Only tampered or corrupted storage can produce one. It is left as a recorded limit:
   checking it on load would copy the pattern into the client before Steering's contract has it.
 
+## Q7: thread roles (Fable 2026-12-06 02:39 UTC)
+
+Each factory thread has one role, `builder` or `pm`, in `factory_thread_roles` (factory migration 7). The server
+writes it in `OrchestrationEventStore.appendAgentEvents`, in the same transaction as the `thread.created` event, so
+every way of creating a thread passes through it. SQLite triggers refuse `UPDATE` and `DELETE`, and a second insert
+for a thread changes nothing. A role named in the creation request is never read. Code:
+`apps/server/src/factory/builder/ThreadRoles.ts`.
+
+Creation path to role (`THREAD_CREATION_ROLES`, one constant; a test fails when upstream adds a creation source or
+lineage field, and a path missing from it gets `builder`):
+
+| `creationSource` | root    | fork    | subagent |
+| ---------------- | ------- | ------- | -------- |
+| `web`            | builder | builder | builder  |
+| `mobile`         | builder | builder | builder  |
+| `mcp`            | builder | builder | builder  |
+| `provider`       | builder | builder | builder  |
+| `server`         | builder | builder | builder  |
+
+`sideChat` and `workflowStep` do not change the role. A builder's descendants are builders whatever the path. No
+path produces `pm`, so the `pm` shell-access list is empty. The table and the gate still support `pm` rows, and a
+test starts a `pm` root as `pm` (criterion 10).
+
+Who gets a row: with `T3CODE_FACTORY=1`, a new root the B1-18 drain admits, and any thread that joins a request
+that has rows. A root the drain refuses gets none and is recorded in `factory_stock_threads`, so the ingestor agrees.
+A subagent of a thread with no row gets none. Existing threads are not backfilled. The row also records the
+request the thread joins, and the ingestor places a thread with a row there without asking the drain again, so a
+drain that starts between creation and ingestion cannot make a builder stock. A builder's fork starts a new request,
+so the drain can refuse it; it then has no row, and the gate refuses to start it (`role_missing`) rather than run it
+as stock. A repeated insert, `INSERT OR REPLACE` included, keeps the first row.
+
+The launch gate is in `ProviderSessionManager.open`, before any session is reused or started. It reads the role
+table directly, not `factory_threads`, a cache or a projection of roles:
+
+- Own row: start by that role. A `pm` row under a `builder` parent refuses with `role_ambiguous`.
+- No row, and neither the parent nor the root has one: stock.
+- No row, but the parent or root has one: refuses with `role_missing`.
+
+`threadsMissingRoles()` lists factory threads whose root has a role but which have none.
+
+Points for Fable:
+
+- With `T3CODE_FACTORY` off, no rows are written. A child created then under an existing builder row gets none, and
+  the gate refuses to start it (`role_missing`), so a builder never has a child that runs as stock.
+- The gate finds the parent and root ids in upstream's thread record (`orchestration_v2_projection_threads`
+  lineage). Only those ids come from there; the role itself comes only from the role table.
+- This commit records and checks the role. Isolating a builder session (Q6 part one) comes in the next commit, and
+  so does the per-session launch record of rule 8.
+
 ## Not done
 
 Open, not scoring prerequisites unless a later ruling says so:

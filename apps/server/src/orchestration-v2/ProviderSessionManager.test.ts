@@ -38,6 +38,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
 
@@ -837,6 +838,7 @@ function layerTest(input: {
   return Layer.mergeAll(
     layerTestStores,
     layerConfiguredEventSink,
+    layerTestDatabase,
     EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase)),
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
@@ -859,6 +861,7 @@ function layerTest(input: {
           layerTestStores,
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
+          layerTestDatabase,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
         ),
@@ -1393,6 +1396,51 @@ it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>
         }),
       ),
     );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 refuses a factory thread whose role is missing (Q7)", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const effect = Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const parentThreadId = ThreadId.make("thread-role-parent");
+      const childThreadId = ThreadId.make("thread-role-child");
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: parentThreadId, now }),
+          yield* makeThreadCreatedEvent({
+            idAllocator,
+            threadId: childThreadId,
+            now,
+            delegatedBy: parentThreadId,
+          }),
+        ],
+      });
+      // The parent is a builder; the child's row is missing.
+      yield* sql`
+        INSERT INTO factory_thread_roles (
+          thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at
+        ) VALUES (${parentThreadId}, 'builder', ${parentThreadId}, ${parentThreadId}, 'web/root', 'test', 0)
+      `;
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId: childThreadId,
+      });
+      const error = yield* manager
+        .open({ threadId: childThreadId, providerSessionId, modelSelection, runtimePolicy })
+        .pipe(Effect.flip);
+
+      assert.equal(error._tag, "ProviderSessionOpenError");
+      assert.include(String(error.cause), "has no role while its request has one");
+      assert.equal((yield* Ref.get(state)).openCount, 0);
+    });
+
+    yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
   }),
 );
 

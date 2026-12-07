@@ -271,9 +271,16 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
     switch (op.op) {
       case "place_thread": {
         if (yield* isStock(op.threadId)) return;
+        // Q7: a thread whose role committed with its creation was admitted then, to that request.
+        const [committed] = yield* sql<{ readonly request_key: string }>`
+          SELECT request_key FROM factory_thread_roles WHERE thread_id = ${op.threadId}
+        `;
         // A subagent joins whatever request its root belongs to, including a workflow run; a
         // stock root keeps its subagents stock.
-        const root = op.workflowRunId === null ? yield* placement(op.requestThreadId) : undefined;
+        const root =
+          committed === undefined && op.workflowRunId === null
+            ? yield* placement(op.requestThreadId)
+            : undefined;
         if (root === null) {
           if (op.requestThreadId !== op.threadId) {
             yield* sql`
@@ -284,8 +291,11 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           }
           return;
         }
-        const requestId = root?.requestId ?? `workflow:${op.workflowRunId}`;
-        if (root === undefined && !(yield* admitsRequest(op.threadId, requestId))) return;
+        const requestId =
+          committed?.request_key ?? root?.requestId ?? `workflow:${op.workflowRunId}`;
+        if (committed === undefined && root === undefined) {
+          if (!(yield* admitsRequest(op.threadId, requestId))) return;
+        }
         yield* sql`
           INSERT INTO factory_threads (thread_id, request_id, step_id, parent_step_id, label)
           VALUES (

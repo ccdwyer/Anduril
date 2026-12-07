@@ -138,6 +138,38 @@ const Migration0006 = Effect.gen(function* () {
   `;
 });
 
+const Migration0007 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Q7 (Fable, 2026-12-06 02:39 UTC): one immutable role per factory thread, written by the
+  // server in the transaction that creates the thread. The triggers refuse any change.
+  yield* sql`
+    CREATE TABLE factory_thread_roles (
+      thread_id TEXT PRIMARY KEY NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('builder', 'pm')),
+      request_key TEXT NOT NULL,
+      root_thread_id TEXT NOT NULL,
+      creation_path TEXT NOT NULL,
+      written_by TEXT NOT NULL,
+      written_at INTEGER NOT NULL
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_thread_roles_request ON factory_thread_roles (request_key)`;
+  yield* sql`
+    CREATE TRIGGER factory_thread_roles_no_update BEFORE UPDATE ON factory_thread_roles
+    BEGIN SELECT RAISE(ABORT, 'factory thread roles are immutable'); END
+  `;
+  yield* sql`
+    CREATE TRIGGER factory_thread_roles_no_delete BEFORE DELETE ON factory_thread_roles
+    BEGIN SELECT RAISE(ABORT, 'factory thread roles are immutable'); END
+  `;
+  // A repeated insert keeps the first row, also under INSERT OR REPLACE.
+  yield* sql`
+    CREATE TRIGGER factory_thread_roles_keep_first BEFORE INSERT ON factory_thread_roles
+    WHEN EXISTS (SELECT 1 FROM factory_thread_roles WHERE thread_id = NEW.thread_id)
+    BEGIN SELECT RAISE(IGNORE); END
+  `;
+});
+
 const migrations = {
   "1_FactoryCoordinator": Migration0001,
   "2_FactoryIngestor": Migration0002,
@@ -145,8 +177,9 @@ const migrations = {
   "4_FactoryAttemptRevision": Migration0004,
   "5_FactoryStockThreads": Migration0005,
   "6_FactoryRequestSecrets": Migration0006,
+  "7_FactoryThreadRoles": Migration0007,
 };
-const LATEST_FACTORY_MIGRATION_ID = 6;
+const LATEST_FACTORY_MIGRATION_ID = 7;
 
 const run = Migrator.make({});
 

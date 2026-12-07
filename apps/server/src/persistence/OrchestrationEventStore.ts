@@ -26,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { recordCreatedThread } from "../factory/builder/ThreadRoles.ts";
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
 
 import {
@@ -527,6 +528,12 @@ const makeEventStore = Effect.gen(function* () {
                 : sql`, json_type(payload_json, '$.promptSequence') IS NULL AS stores_full_prompt`
             }
           `;
+          // Q7: a factory thread's role commits with its creation (factory/builder/ThreadRoles.ts).
+          if (event.type === "thread.created") {
+            yield* recordCreatedThread(event.payload).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+            );
+          }
           const row = rows[0];
           if (promptKey !== undefined && row !== undefined) {
             promptHints.delete(promptKey);
@@ -547,6 +554,7 @@ const makeEventStore = Effect.gen(function* () {
         }),
       { concurrency: 1 },
     ).pipe(
+      sql.withTransaction,
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "OrchestrationEventStore.appendAgentEvents:insert",
