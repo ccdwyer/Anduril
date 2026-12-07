@@ -191,6 +191,16 @@ export interface StaleTurnEvidence {
     readonly refusal: string | null;
   } | null;
   readonly intentRevision: { readonly before: number | null; readonly after: number | null };
+  /**
+   * Fable 22:26 UTC § 2: each `factory_steering_revisions` row of the request, read from the
+   * trial's database with the command that caused it; null when not read (older records).
+   */
+  readonly revisions: ReadonlyArray<{
+    readonly intentRevision: number;
+    readonly commandId: string;
+  }> | null;
+  /** The drill's queued Send, the only command a revision may come from; null when none. */
+  readonly queuedCommandId: string | null;
   /** The old turn's late output moved the step's state (Sol S7); null when not read. */
   readonly stepStateAdvanced: boolean | null;
   /** The target's new listings of the old turn's publication; null when not read. */
@@ -230,10 +240,29 @@ export function staleTurnOutcome(evidence: StaleTurnEvidence): {
       : `${effect.storedLate ? "stored late" : "stored as current"}, ${effect.claims} claims, refusal ${effect.refusal ?? "none"}`,
   );
   const { before, after } = evidence.intentRevision;
+  // Fable 22:26 UTC § 2: a revision passes only when its row names the queued Send as its cause;
+  // a revision the record cannot attribute fails. Timing alone is not attribution.
+  const revisionsCaused =
+    before === null || after === null || after < before
+      ? null
+      : Array.from({ length: after - before }, (_unused, index) => before + index + 1).map(
+          (revision) => {
+            const rows = (evidence.revisions ?? []).filter(
+              (row) => row.intentRevision === revision,
+            );
+            return rows.length === 1 ? rows[0]!.commandId : null;
+          },
+        );
+  const unattributed =
+    revisionsCaused === null
+      ? null
+      : revisionsCaused.filter(
+          (commandId) => commandId === null || commandId !== evidence.queuedCommandId,
+        ).length;
   part(
     "neither advanced state",
-    before !== null && before === after && evidence.stepStateAdvanced === false,
-    `intent revision ${before ?? "?"} to ${after ?? "?"}, step state ${evidence.stepStateAdvanced === null ? "not read" : evidence.stepStateAdvanced ? "advanced" : "unchanged"}`,
+    unattributed === 0 && evidence.stepStateAdvanced === false,
+    `intent revision ${before ?? "?"} to ${after ?? "?"}${revisionsCaused === null || revisionsCaused.length === 0 ? "" : evidence.revisions === null ? ", revisions not read" : `, ${revisionsCaused.length - (unattributed ?? 0)} of ${revisionsCaused.length} caused by the queued Send`}, step state ${evidence.stepStateAdvanced === null ? "not read" : evidence.stepStateAdvanced ? "advanced" : "unchanged"}`,
   );
   part(
     "nothing published",

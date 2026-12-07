@@ -4,8 +4,8 @@
  * A refused call is counted, never a failure; a withheld call that did not fail is a gate leak.
  * Names only: no arguments, results or ids are recorded. Local driver output; no trial is scored.
  */
-import { BUILDER_MCP_TOOLS } from "../../../../apps/server/src/factory/builder/BuilderIsolation.ts";
-import { FIXTURE_TOOL } from "./effects.ts";
+import { builderAllowedMcpTools } from "../../../../apps/server/src/factory/builder/BuilderIsolation.ts";
+import type { ContinuationWaitRead } from "./races.ts";
 
 /** How each harness names a T3 tool (Composer's check): Claude, Codex, Codex outside Code Mode. */
 export const T3_TOOL_PREFIXES = ["mcp__t3-code__", "t3-code.", "t3-code-direct."] as const;
@@ -64,6 +64,11 @@ export interface BuilderToolsRecord extends BuilderToolCalls {
     readonly confidence: number | null;
     readonly model: string | null;
   }> | null;
+  /**
+   * The trial's continuation waits and `step_ended` refusals (Fable 22:16 UTC condition 7, 22:26
+   * UTC § 4), read from the same database; absent when unread.
+   */
+  readonly continuations?: ContinuationWaitRead;
   /** Why the database could not be read; the calls are then unknown, never zero. */
   readonly error?: string;
 }
@@ -98,9 +103,9 @@ function calledTool(row: BuilderToolCallRow): { tool: string; via: WithheldCall[
   return TOOL_NAME.test(trimmed) ? { tool: trimmed, via: "tool_call" } : null;
 }
 
-/** The trial's effective allowlist: the committed list, plus the fixture's tool when it ran. */
+/** The trial's effective allowlist, from Composer's own function (Fable 22:11 and 22:16 UTC). */
 export const builderMayCall = (tool: string, publishFixtureEnabled: boolean) =>
-  BUILDER_MCP_TOOLS.has(tool) || (publishFixtureEnabled && tool === FIXTURE_TOOL);
+  builderAllowedMcpTools(publishFixtureEnabled).has(tool);
 
 export function classifyBuilderToolCalls(
   rows: ReadonlyArray<BuilderToolCallRow>,

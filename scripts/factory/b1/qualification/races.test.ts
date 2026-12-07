@@ -18,10 +18,13 @@ import {
   q8Outcome,
   raceOutcome,
   type RaceTrialRecord,
+  readContinuationWaits,
   readEndOfTurnEvidence,
+  renderContinuationWaitLines,
   renderQ8Report,
   renderRaceReport,
   renderSameConversationReport,
+  stepEndedInWindow,
 } from "./races.ts";
 import { type SendRecord, type SteerTrialRecord, summarizeSteering } from "./steering.ts";
 
@@ -1104,5 +1107,115 @@ describe("steering's application rows", () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe("continuation waits and `step_ended` refusals (Fable 22:16 UTC condition 7, 22:26 UTC § 4)", () => {
+  const steeringDb = (withWait: boolean) => {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE factory_steering_commands (command_id TEXT, step_id TEXT,
+        target_attempt_id TEXT, received_at TEXT, delivery_state TEXT, undeliverable_reason TEXT,
+        receipt_order INTEGER, continued_from_epoch INTEGER, withdrawn_at TEXT);
+      CREATE TABLE factory_steering_turn_ends (attempt_id TEXT, turn_epoch INTEGER,
+        continuation TEXT, attempt_ended_at TEXT);
+      CREATE TABLE factory_steering_continuations (attempt_id TEXT, turn_epoch INTEGER,
+        step_id TEXT, outcome TEXT, decided_at TEXT, linked_at TEXT
+        ${withWait ? ", classification_wait_ms INTEGER" : ""});
+      CREATE TABLE factory_events (event_json TEXT);
+      INSERT INTO factory_steering_turn_ends VALUES
+        ('a:1', 1, 'started', '2026-12-07T10:00:04.000Z'),
+        ('a:2', 1, 'started', '2026-12-07T10:00:04.000Z'),
+        ('a:3', 1, 'pending', '2026-12-07T10:00:04.000Z'),
+        ('a:4', 1, 'started', '2026-12-07T10:00:04.000Z'),
+        ('a:5', 1, NULL, '2026-12-07T10:00:04.000Z');
+      INSERT INTO factory_steering_continuations (attempt_id, turn_epoch, step_id, outcome,
+        decided_at, linked_at) VALUES
+        ('a:1', 1, 's:1', 'dispatched', '2026-12-07T10:00:07.000Z', '2026-12-07T10:00:08.000Z'),
+        ('a:2', 1, 's:2', 'refused', '2026-12-07T10:00:06.000Z', NULL);
+      INSERT INTO factory_steering_commands (command_id, step_id, target_attempt_id, received_at,
+        delivery_state, undeliverable_reason, receipt_order, continued_from_epoch, withdrawn_at)
+        VALUES
+        ('carried', 's:4', 'a:4', '2026-12-07T10:00:02.000Z', 'withdrawn', NULL, 12, 1,
+          '2026-12-07T10:00:06.000Z'),
+        ('before-withdrawal', 's:4', 'a:4', '2026-12-07T10:00:05.000Z', 'undeliverable', 'step_ended', 13, NULL, NULL),
+        ('after-withdrawal', 's:4', 'a:4', '2026-12-07T10:00:07.000Z', 'undeliverable', 'step_ended', 14, NULL, NULL);
+      INSERT INTO factory_steering_commands (command_id, step_id, target_attempt_id, received_at,
+        delivery_state, undeliverable_reason, receipt_order) VALUES
+        ('in-window', 's:1', 'a:1', '2026-12-07T10:00:05.000Z', 'undeliverable', 'step_ended', 1),
+        ('after-link', 's:1', 'a:1', '2026-12-07T10:00:09.000Z', 'undeliverable', 'step_ended', 2),
+        ('before-end', 's:1', 'a:1', '2026-12-07T10:00:03.000Z', 'undeliverable', 'step_ended', 3),
+        ('refused-later', 's:1', 'a:1', '2026-12-07T10:00:03.000Z', 'undeliverable', 'step_ended', 4),
+        ('before-refusal', 's:2', 'a:2', '2026-12-07T10:00:05.000Z', 'undeliverable', 'step_ended', 5),
+        ('after-refusal', 's:2', 'a:2', '2026-12-07T10:00:07.000Z', 'undeliverable', 'step_ended', 6),
+        ('moved', 's:3', 'a:3', '2026-12-07T10:00:02.000Z', 'routed', NULL, 7),
+        ('pending', 's:3', 'a:3', '2026-12-07T10:00:20.000Z', 'undeliverable', 'step_ended', 8),
+        ('no-continuation', 's:5', 'a:5', '2026-12-07T10:00:05.000Z', 'undeliverable', 'step_ended', 9),
+        ('other-reason', 's:1', 'a:1', '2026-12-07T10:00:05.000Z', 'undeliverable', 'unknown_step', 10),
+        ('delivered', 's:1', 'a:1', '2026-12-07T10:00:05.000Z', 'delivered', NULL, 11);
+      INSERT INTO factory_events VALUES (json_object('receivedAt', 1796637606000, 'payload',
+        json_object('type', 'steer.undeliverable', 'commandId', 'refused-later')));`);
+    if (withWait)
+      db.exec(
+        "UPDATE factory_steering_continuations SET classification_wait_ms = 2980 WHERE attempt_id = 'a:1'",
+      );
+    return db;
+  };
+
+  it("lists each refusal, in the window only between the attempt's end and the run's registration", () => {
+    const db = steeringDb(false);
+    const read = readContinuationWaits(db);
+    db.close();
+    assert.deepStrictEqual(read, {
+      waits: null,
+      stepEndedRefusals: [
+        { commandId: "in-window", inWaitWindow: true },
+        { commandId: "after-link", inWaitWindow: false },
+        { commandId: "before-end", inWaitWindow: false },
+        // Sol S2: received before the attempt ended, refused in the window.
+        { commandId: "refused-later", inWaitWindow: true },
+        // Sol S1: a continuation decided without a run closes its window then; one still
+        // pending, with no decision row, keeps it open.
+        { commandId: "before-refusal", inWaitWindow: true },
+        { commandId: "after-refusal", inWaitWindow: false },
+        { commandId: "pending", inWaitWindow: true },
+        { commandId: "no-continuation", inWaitWindow: false },
+        // Sol R2 S1: every Send it carried withdrawn, so no decision row: open until then.
+        { commandId: "before-withdrawal", inWaitWindow: true },
+        { commandId: "after-withdrawal", inWaitWindow: false },
+      ],
+    });
+    const trials = [{ trialId: "race-1", harness: "codex", continuations: read }];
+    assert.deepStrictEqual(renderContinuationWaitLines(trials), [
+      "- race-1 (codex): wait not recorded by this server; `step_ended` refusals 10, **5 in the wait window** (in-window, refused-later, before-refusal, pending, before-withdrawal).",
+    ]);
+    assert.deepStrictEqual(stepEndedInWindow(trials).length, 5);
+    assert.deepStrictEqual(
+      stepEndedInWindow(trials)[0],
+      "**`step_ended` refusal in the continuation wait window** in trial race-1 (codex): Send in-window. It goes to Fable (Fable 22:26 UTC § 4 condition 3).",
+    );
+  });
+
+  it("reports each continuation's wait once Steering records it, and an unread trial as unread", () => {
+    const db = steeringDb(true);
+    const read = readContinuationWaits(db);
+    db.close();
+    assert.deepStrictEqual(read.waits, [
+      { outcome: "refused", waitMs: null },
+      { outcome: "dispatched", waitMs: 2980 },
+    ]);
+    assert.deepStrictEqual(
+      renderContinuationWaitLines([
+        {
+          trialId: "race-1",
+          harness: "claudeAgent",
+          continuations: { ...read, stepEndedRefusals: [] },
+        },
+        { trialId: "race-2", harness: "claudeAgent" },
+      ]),
+      [
+        "- race-1 (claudeAgent): continuation waits none (refused), 2980 ms (dispatched); `step_ended` refusals 0.",
+        "- race-2 (claudeAgent): not read.",
+      ],
+    );
   });
 });

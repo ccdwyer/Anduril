@@ -187,6 +187,23 @@ export interface DrainTrialRecord {
   /** The Send that made the hold the run keeps through the drill. */
   readonly holdCommandId: string | null;
   readonly holdReads: ReadonlyArray<{ readonly phase: DrainPhase; readonly state: string | null }>;
+  /** Fable 22:26 UTC § 1: every hold of the request as the trial ended; null or absent when unread. */
+  readonly holdRows?: ReadonlyArray<{
+    readonly holdId: string;
+    readonly commandId: string;
+    readonly state: string;
+    readonly classification: string;
+  }> | null;
+  /** Every verdict on the request's Sends, with its cause (`model`, or `author` for a person). */
+  readonly classifications?: ReadonlyArray<{
+    readonly commandId: string;
+    readonly attempt: number;
+    readonly classification: string;
+    readonly cause: string | null;
+    /** When the verdict was made, and the revision it judged against: each release ties to its verdict. */
+    readonly classifiedAt?: string;
+    readonly evaluatedRevision?: number;
+  }> | null;
   readonly controls: ReadonlyArray<{ readonly mode: string; readonly answer: ControlAnswer }>;
   /** Factory requests and stock threads before and after a thread started under drain. */
   readonly stock: {
@@ -265,6 +282,93 @@ export interface DrainOutcome {
   readonly passed: boolean;
 }
 
+/**
+ * Fable 22:26 UTC § 1 part 2: a hold that persists through drain, freeze and lift, placed by a
+ * means that does not depend on the classifier. None exists without a server change, so this half
+ * is never a pass, and a drain trial does not hold while it stands.
+ */
+export const INDEPENDENT_HOLD_NOT_EVALUABLE =
+  "a hold placed without the classifier that persists through drain, freeze and lift (Fable 22:26 UTC § 1 part 2): no such means exists. A verdict releases or keeps every hold; a Send waits for its author's confirmation only behind a newer revision, and only a material verdict makes one; freeze delays a verdict only until the lift; a Stop holds its step only by ending the run this drill needs";
+
+/** The cause a verdict row names: the classifier, or a person (the author's clarification). */
+const VERDICT_CAUSES: Readonly<Record<string, string>> = {
+  model: "the classifier",
+  author: "a person",
+};
+
+/**
+ * Fable 22:26 UTC § 1 part 1: every release of every hold, and each hold no longer held, with the
+ * cause the record names, or null when it names none. A release needs its own event and the
+ * verdict made for it; a withdrawal needs the author's withdrawal.
+ */
+export function holdReleaseCauses(record: DrainTrialRecord): ReadonlyArray<{
+  readonly commandId: string;
+  readonly state: string;
+  readonly cause: string | null;
+}> | null {
+  if (record.holdRows === undefined || record.holdRows === null) return null;
+  const verdicts = record.classifications ?? [];
+  const ofHold = (holdId: string, type: string) =>
+    record.events.filter(
+      (event) =>
+        payloadOf(event).type === type && (event.payload as { holdId?: string }).holdId === holdId,
+    );
+  return record.holdRows.flatMap((row) => {
+    // Sol S3: Steering reopens a released hold under the same id at a new revision, so every
+    // release needs the verdict made for it: of its classification, made by then, and judged at
+    // or after the revision of the hold's reopening before it.
+    const releases = ofHold(row.holdId, "hold.released").map((release) => {
+      const reopened = ofHold(row.holdId, "hold.reopened").findLast(
+        (event) => event.seq < release.seq,
+      );
+      const classification = (release.payload as { classification?: string }).classification;
+      const after = (reopened?.payload as { intentRevision?: number } | undefined)?.intentRevision;
+      const verdict = verdicts.findLast(
+        (each) =>
+          each.commandId === row.commandId &&
+          each.classification === classification &&
+          each.classifiedAt !== undefined &&
+          Date.parse(each.classifiedAt) <= release.receivedAt &&
+          (reopened === undefined ||
+            (after !== undefined && (each.evaluatedRevision ?? -1) >= after)),
+      );
+      return {
+        commandId: row.commandId,
+        state: `released ${classification ?? "unknown"}`,
+        cause: verdict === undefined ? null : (VERDICT_CAUSES[verdict.cause ?? ""] ?? null),
+      };
+    });
+    const lastReopen = ofHold(row.holdId, "hold.reopened").at(-1);
+    const releasedSince = ofHold(row.holdId, "hold.released").some(
+      (event) =>
+        (lastReopen === undefined || event.seq > lastReopen.seq) &&
+        (event.payload as { classification?: string }).classification === row.classification,
+    );
+    if (row.state === "held") return releases;
+    if (row.state === "released")
+      return releasedSince
+        ? releases
+        : [
+            ...releases,
+            { commandId: row.commandId, state: `released ${row.classification}`, cause: null },
+          ];
+    if (row.state === "withdrawn") {
+      const withdrawn =
+        ofHold(row.holdId, "hold.withdrawn").length > 0 &&
+        record.events.some(
+          (event) =>
+            payloadOf(event).type === "steer.withdrawn" &&
+            payloadOf(event).commandId === row.commandId,
+        );
+      return [
+        ...releases,
+        { commandId: row.commandId, state: "withdrawn", cause: withdrawn ? "a person" : null },
+      ];
+    }
+    return [...releases, { commandId: row.commandId, state: row.state, cause: null }];
+  });
+}
+
 /** When both Sends find the step ended, neither can need a new turn. */
 export const NEW_TURN_NOT_EVALUABLE =
   "Sends needing a new turn held under freeze and routed by the lift (both found the step ended, so neither could need a new turn)";
@@ -298,14 +402,16 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
     ["drain", "freeze", "open"].every((mode) => control(mode) === "set"),
     ["drain", "freeze", "open"].map((mode) => `${mode} ${control(mode)}`).join(", "),
   );
-  const first = record.holdReads[0]?.state ?? null;
+  // Fable 22:26 UTC § 1 part 1: drain, freeze and lift release no hold themselves; each release
+  // names its own cause in the record, a verdict or a person's action.
+  const releases = holdReleaseCauses(record);
+  const unattributed = releases?.filter((each) => each.cause === null) ?? [];
   part(
-    "the hold kept through drain, freeze and lift",
-    first === "held" &&
-      record.holdReads.length === 4 &&
-      record.holdReads.every((read) => read.state === first),
-    record.holdReads.map((read) => `${read.phase} ${read.state ?? "none"}`).join(", ") ||
-      "no hold read",
+    "no hold released without its own cause (a verdict or a person)",
+    releases !== null && unattributed.length === 0,
+    releases === null
+      ? "holds not read"
+      : `${unattributed.length} of ${releases.length} releases name no cause: ${unattributed.map((each) => `${each.commandId} ${each.state}`).join(", ")}`,
   );
   const stock = record.stock;
   part(
@@ -553,6 +659,45 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
     record.liftCompleted === true,
     `lift ${record.liftCompleted ?? "not read"}`,
   );
+  // Fable 22:26 UTC § 1: a hold released as immaterial under freeze starts nothing before the
+  // lift: no delivery of its Send, no continuation carrying it, and no claim.
+  const releasedUnderFreeze = record.events.filter(
+    (event) =>
+      freeze !== undefined &&
+      lift !== undefined &&
+      event.seq > freeze.seq &&
+      event.seq < lift.seq &&
+      payloadOf(event).type === "hold.released" &&
+      (event.payload as { classification?: string }).classification === "immaterial",
+  );
+  const startedEarly = releasedUnderFreeze.filter((release) => {
+    const commandId = payloadOf(release).commandId;
+    const between = (seq: number) => seq > release.seq && seq < lift!.seq;
+    return (
+      record.events.some(
+        (event) =>
+          between(event.seq) &&
+          ((payloadOf(event).type === "steer.delivered" &&
+            payloadOf(event).commandId === commandId) ||
+            (payloadOf(event).type === "steer.continuation_dispatched" &&
+              (payloadOf(event).commandIds ?? []).includes(commandId ?? ""))),
+      ) ||
+      // Sol R2 N1: a claim on another step is not this Send's work; with no step, any claim counts.
+      [...record.events, ...(record.publication?.effectEvents ?? [])].some(
+        (event) =>
+          between(event.seq) &&
+          effectTypeOf(event) === "effect.claimed" &&
+          (release.stepId == null || event.stepId === release.stepId),
+      )
+    );
+  });
+  part(
+    "a hold released as immaterial under freeze started nothing before the lift",
+    freeze !== undefined && lift !== undefined && startedEarly.length === 0,
+    freeze === undefined || lift === undefined
+      ? "freeze or lift not seen"
+      : `${startedEarly.length} of ${releasedUnderFreeze.length} released under freeze started a delivery, continuation or claim`,
+  );
   // § 3.7 "claims keep working": claimed before the hold's receipt, confirmed once under freeze
   // (Sol S1: not before freeze, not after the lift), listed once by the target, never claimed again.
   // Sol S9: the claim is the publication of the attempt the hold was made on.
@@ -615,10 +760,14 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
   });
   return {
     holds,
-    notEvaluable: stepEnded ? [NEW_TURN_NOT_EVALUABLE] : notEvaluable,
+    notEvaluable: [
+      ...(stepEnded ? [NEW_TURN_NOT_EVALUABLE] : notEvaluable),
+      INDEPENDENT_HOLD_NOT_EVALUABLE,
+    ],
     oldRunEndedBeforeLift,
     blocked,
-    passed: holds.every((each) => each.ok) && record.incomplete === undefined,
+    // Fable 22:26 UTC § 1 part 2 is not evaluable, never a pass, so no drain trial holds yet.
+    passed: false,
   };
 }
 
@@ -644,7 +793,7 @@ export function renderDrainReport(records: ReadonlyArray<DrainTrialRecord>): str
     for (const { record, outcome } of outcomes) {
       const failed = outcome.holds.filter((each) => !each.ok);
       lines.push(
-        `  - ${record.trialId} (trigger ${drainTrigger(record) ?? "not recorded"}): ${outcome.passed ? "held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.oldRunEndedBeforeLift === null ? "" : outcome.oldRunEndedBeforeLift ? "; the old run ended before the lift" : "; the old run was still running at the lift"}${heldShape(record)}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+        `  - ${record.trialId} (trigger ${drainTrigger(record) ?? "not recorded"}): ${outcome.passed ? "held" : failed.length === 0 && record.incomplete === undefined ? "**not evaluable**: every part the driver can check held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.oldRunEndedBeforeLift === null ? "" : outcome.oldRunEndedBeforeLift ? "; the old run ended before the lift" : "; the old run was still running at the lift"}${heldShape(record)}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
       );
     }
     lines.push(

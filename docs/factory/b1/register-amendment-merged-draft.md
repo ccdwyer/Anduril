@@ -343,17 +343,70 @@ Each item below is in force when Fable signs the merged amendment.
     version goes to Fable first; (5) a borderline corpus is owed before the classifier is used beyond B1, not a
     B1 prerequisite. Smoke 6 closed on `f52f3fd562`; under 21:56 UTC it is rerun with the others.
 
+28. **Option A: a continuation waits for the correction's classification (Fable, 2026-12-07 22:16 UTC).** Smoke 1
+    failed three times with `not_applied` and cause `revision_not_delivered` (`race-end-of-turn-f538e3ae` on
+    `f52f3fd562`; `race-end-of-turn-2b261897` and `race-end-of-turn-de4d8a6d` on `e84652e04b`): the continuation
+    started about 0.3 s after the correction, and the classifier made the plan revision about 3 s later, after the
+    short continuation turn had begun. The account is accepted: no instruction was lost. The three trials stay in
+    the record as unscored smoke failures. Approved: for a turn that has already ended, Steering waits for the
+    classification before dispatching the continuation, and triggers the revision follow-up at once. Lengthening
+    the workload to pass is refused. Conditions: (1) a stated maximum wait, after which the continuation starts
+    without a bound revision and the hold stays; (2) the continuation is still the thread's next run, and a run
+    queued ahead is recorded; (3) a Stop during the wait starts no continuation, a freeze holds it, drain allows it;
+    (4) no "delivered" before the continuation turn starts; (5) a second correction rides in the same continuation
+    with the latest revision; (6) with no classifier, dispatch is immediate; (7) the wait counts in the correction's
+    measured time against 30 s, and each trial reports it separately; (8) tests with a delayed fake classifier;
+    (9) the B1-14 design note records the change. All six smokes are rerun on the new candidate.
+29. **The `revision_not_delivered` labels (Fable, 2026-12-07 22:19 and 22:24 UTC).** The stored outcome stays
+    `not_applied` with cause `revision_not_delivered`, a miss in the scored report; only the text changes, shown
+    only when the correction itself was delivered. Composer's receipt: "Not confirmed: your correction reached the
+    agent, which may already have acted on it, but the changed plan did not reach it before its turn ended. Check
+    the agent's work before you send it again." (`368ed04c76`, merged at `8297d78156`, with 11 locale catalogs.)
+    Steering's activity row, within the 160-character label cap: "Correction not confirmed: it reached the agent,
+    which may have acted on it, but the changed plan did not reach it. Check its work before resending." The
+    candidate `composer.md` blob is `7c2d729409a71fa3e53c792a1c96756343e1665e`, still unsigned.
+30. **The drain and stale-turn checks with the classifier on, and a refusal during the wait (Fable, 2026-12-07
+    22:26 UTC).** On `e84652e04b`, one part of each drill failed on both harnesses (`drill-drain-db91026e`,
+    `drill-drain-a43617c1`, `drill-stale-stale-10920bb3`, `drill-stale-stale-bdf7af02`): they stay in the record as
+    unscored smoke failures with the cause "check assumed no classifier". The corrected checks, reviewed by Sol in
+    Live Progress's slice:
+    1. **Drain, part 1.** Drain, freeze and lift release no hold themselves: every hold either persists or its
+       release is attributed in the record to its own cause, a classifier verdict or a person's action; a release
+       with no attributed cause fails. A hold released as immaterial under freeze starts nothing before the lift:
+       no claim and no delivery.
+    2. **Drain, part 2.** At least one hold, placed by a means that does not depend on the classifier's judgement,
+       persists through all three phases. No such means exists today, so this half reports "Not evaluable", never a
+       pass. What exists: every Send is held at receipt and a verdict releases or keeps it; a Send waits for its
+       author's confirmation only behind a newer revision, which only a material verdict makes; freeze delays a
+       verdict only until the lift; a Stop holds its step only by ending the run.
+    3. **Stale turn.** "Neither advanced state" passes when step state is unchanged and every intent revision is
+       attributed in the record to the queued Send's command; a revision the record cannot attribute fails the
+       part. Timing alone is not attribution.
+    4. **A second correction during the wait (Steering, Option 1).** The receipt rule stays. Known defect: "A
+       correction sent after the run ended and before the continuation's run registers is refused as
+       `step_ended`, although the step is about to continue. The classification wait lengthens this window by up to
+       14 s. The author sees the refusal." A scored trial with a Send refused in this window lists it, and it goes
+       to Fable. Changing the receipt rule is owed before use beyond B1. The 14 s bound is the stated maximum under
+       item 28 condition 1.
+    5. **Smokes 4 and 5** passed on `e84652e04b` and are rerun on the final candidate. **Codex tool list:** only the
+       MCP namespace is visible in the rollout, so the Codex evidence is the namespace, the completed fixture calls
+       and the unit tests. **Thin margin:** the smoke 1 corrections scored 0.85 and 0.80, and the stale-turn Send
+       0.80 on both harnesses, against a threshold of 0.8; a scored race correction below it is a miss and goes to
+       Fable (item 27 condition 2). Expect it. Nobody rewords the correction text to raise the score.
+
 ## Still pending
 
 Each closes by Fable's ruling. None is decided here.
 
 - [PENDING: Fable's signature on Q6 part one and Condition 5 against the doc blob that records them (settled item
-  19), and D9 condition 3, builder MCP isolation, closed again once Composer's fixture-tool fix merges and smoke 4
-  passes (settled item 25).]
+  19), and D9 condition 3, builder MCP isolation, closed again when smoke 4 passes on the final candidate commit
+  (settled items 25 and 30).]
 - [PENDING: Fable's signature on the amendment blob that states the calibration values (settled item 27).]
-- [PENDING: the six smoke reruns on one clean candidate commit, with their rules (settled item 24), after
-  Composer's fixture-tool fix and Live Progress's withheld-tool reader merge (settled items 25 and 26). The runs on
-  `f52f3fd562` do not count. The work-product check is closed (settled item 23).]
+- [PENDING: the six smoke reruns on one clean final candidate commit, with their rules (settled item 24), after
+  Steering's Option A (settled item 28) and Live Progress's corrected checks (settled item 30) merge. The runs on
+  `f52f3fd562` and `e84652e04b` do not count. The work-product check is closed (settled item 23).]
+- [PENDING: Fable's signature on the candidate `composer.md` blob `7c2d729409a71fa3e53c792a1c96756343e1665e`
+  (settled item 29), once the smokes pass on the final candidate.]
 - [PENDING: Chris's pilot-scoped publication credential (Q6 condition 4), then a real push or PR to the pilot's host
   sampled for the outbound-effect D3 bound.]
 - [PENDING: the register's own text, written once the items above close and Fable has read this draft.]

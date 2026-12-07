@@ -1131,3 +1131,125 @@ export function renderSameConversationReport(records: ReadonlyArray<RaceTrialRec
   }
   return lines.join("\n");
 }
+
+/** An ISO time as epoch milliseconds, in SQL. */
+const msOf = (column: string) => `ROUND((julianday(${column}) - 2440587.5) * 86400000)`;
+
+/**
+ * Fable 22:26 UTC § 4 condition 3: each `step_ended` refusal, timed by its own event (Sol S2), and
+ * whether it fell between an attempt's end owing a continuation and that continuation's run
+ * registering, its decision without a run, or the withdrawal of all it carried (Sol S1).
+ */
+export const STEP_ENDED_REFUSALS_SQL = `WITH refusals AS (
+  SELECT c.command_id, c.step_id, c.receipt_order, COALESCE(
+    (SELECT MIN(json_extract(ev.event_json, '$.receivedAt')) FROM factory_events ev
+     WHERE json_extract(ev.event_json, '$.payload.type') = 'steer.undeliverable'
+       AND json_extract(ev.event_json, '$.payload.commandId') = c.command_id),
+    ${msOf("c.received_at")}) AS refusedMs
+  FROM factory_steering_commands c
+  WHERE c.delivery_state = 'undeliverable' AND c.undeliverable_reason = 'step_ended'
+)
+SELECT r.command_id AS commandId,
+  EXISTS (
+    SELECT 1 FROM factory_steering_turn_ends e
+    LEFT JOIN factory_steering_continuations k
+      ON k.attempt_id = e.attempt_id AND k.turn_epoch = e.turn_epoch
+    WHERE e.continuation IS NOT NULL AND e.attempt_ended_at IS NOT NULL
+      AND ${msOf("e.attempt_ended_at")} <= r.refusedMs
+      AND (k.step_id = r.step_id OR EXISTS (
+        SELECT 1 FROM factory_steering_commands m
+        WHERE m.target_attempt_id = e.attempt_id AND m.step_id = r.step_id))
+      AND (
+        (k.attempt_id IS NULL AND (e.continuation IN ('pending', 'starting')
+          -- Sol R2 S1: every Send it carried withdrawn, so no decision row; closed then.
+          OR COALESCE((SELECT MAX(${msOf("w.withdrawn_at")}) FROM factory_steering_commands w
+            WHERE w.target_attempt_id = e.attempt_id AND w.continued_from_epoch = e.turn_epoch
+              AND w.withdrawn_at IS NOT NULL), r.refusedMs + 1) > r.refusedMs))
+        OR (k.outcome = 'dispatched'
+          AND (k.linked_at IS NULL OR ${msOf("k.linked_at")} > r.refusedMs))
+        OR (k.outcome <> 'dispatched' AND ${msOf("k.decided_at")} > r.refusedMs))
+  ) AS inWaitWindow
+FROM refusals r
+ORDER BY r.receipt_order`;
+
+/**
+ * Fable 22:16 UTC condition 7: how long each continuation waited for its Sends' verdicts, from
+ * Steering's `classification_wait_ms` column; read only on a server that has the column.
+ */
+export const CONTINUATION_WAITS_SQL = `SELECT outcome, classification_wait_ms AS waitMs
+FROM factory_steering_continuations ORDER BY decided_at, attempt_id, turn_epoch`;
+
+/** One trial's continuation waits and `step_ended` refusals. */
+export interface ContinuationWaitRead {
+  /** Null when this server records no wait (Steering's Option A has not landed). */
+  readonly waits: ReadonlyArray<{
+    readonly outcome: string;
+    readonly waitMs: number | null;
+  }> | null;
+  readonly stepEndedRefusals: ReadonlyArray<{
+    readonly commandId: string;
+    readonly inWaitWindow: boolean;
+  }>;
+}
+
+export function readContinuationWaits(db: NodeSqlite.DatabaseSync): ContinuationWaitRead {
+  const recorded = (
+    db
+      .prepare("SELECT name FROM pragma_table_info('factory_steering_continuations')")
+      .all() as Array<{
+      name: string;
+    }>
+  ).some((column) => column.name === "classification_wait_ms");
+  return {
+    waits: recorded
+      ? (db.prepare(CONTINUATION_WAITS_SQL).all() as unknown as NonNullable<
+          ContinuationWaitRead["waits"]
+        >)
+      : null,
+    stepEndedRefusals: (
+      db.prepare(STEP_ENDED_REFUSALS_SQL).all() as Array<{
+        commandId: string;
+        inWaitWindow: number;
+      }>
+    ).map((row) => ({ commandId: row.commandId, inWaitWindow: row.inWaitWindow === 1 })),
+  };
+}
+
+/** Each trial's line: its waits apart from the correction's time, and its `step_ended` refusals. */
+export function renderContinuationWaitLines(
+  trials: ReadonlyArray<{
+    readonly trialId: string;
+    readonly harness: string;
+    readonly continuations?: ContinuationWaitRead;
+  }>,
+): Array<string> {
+  return trials.map(({ trialId, harness, continuations }) => {
+    if (continuations === undefined) return `- ${trialId} (${harness}): not read.`;
+    const waits =
+      continuations.waits === null
+        ? "wait not recorded by this server"
+        : continuations.waits.length === 0
+          ? "no continuation"
+          : `continuation waits ${continuations.waits.map((each) => `${each.waitMs === null ? "none" : `${each.waitMs} ms`} (${each.outcome})`).join(", ")}`;
+    const inWindow = continuations.stepEndedRefusals.filter((each) => each.inWaitWindow);
+    return `- ${trialId} (${harness}): ${waits}; \`step_ended\` refusals ${continuations.stepEndedRefusals.length}${inWindow.length === 0 ? "" : `, **${inWindow.length} in the wait window** (${inWindow.map((each) => each.commandId).join(", ")})`}.`;
+  });
+}
+
+/** In-window refusals for the report's blocking list: each goes to Fable (22:26 UTC § 4.3). */
+export function stepEndedInWindow(
+  trials: ReadonlyArray<{
+    readonly trialId: string;
+    readonly harness: string;
+    readonly continuations?: ContinuationWaitRead;
+  }>,
+): Array<string> {
+  return trials.flatMap(({ trialId, harness, continuations }) =>
+    (continuations?.stepEndedRefusals ?? [])
+      .filter((each) => each.inWaitWindow)
+      .map(
+        (each) =>
+          `**\`step_ended\` refusal in the continuation wait window** in trial ${trialId} (${harness}): Send ${each.commandId}. It goes to Fable (Fable 22:26 UTC § 4 condition 3).`,
+      ),
+  );
+}

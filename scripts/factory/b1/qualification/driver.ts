@@ -62,6 +62,8 @@ import {
   midStepCorrections,
   raceOutcome,
   sameConversationOutcome,
+  type ContinuationWaitRead,
+  readContinuationWaits,
 } from "./races.ts";
 import { type ApplicationRow, type BlindPeriod } from "./applied.ts";
 import {
@@ -537,12 +539,20 @@ function readBuilderTools(
     } catch {
       // No steering tables: the classifications are unknown, never none.
     }
+    // Fable 22:16 UTC condition 7 and 22:26 UTC § 4: absent when unread, never empty.
+    let continuations: ContinuationWaitRead | undefined;
+    try {
+      continuations = readContinuationWaits(db);
+    } catch {
+      // No continuation tables: the waits and refusals are unknown.
+    }
+    const read = { classifications, ...(continuations === undefined ? {} : { continuations }) };
     try {
       const rows = db.prepare(BUILDER_TOOL_CALLS_SQL).all() as unknown as Array<BuilderToolCallRow>;
       return {
         ...base,
         ...classifyBuilderToolCalls(rows, { publishFixtureEnabled }),
-        classifications,
+        ...read,
       };
     } catch (cause) {
       return {
@@ -551,7 +561,7 @@ function readBuilderTools(
         refused: [],
         leaks: [],
         unparsed: [],
-        classifications,
+        ...read,
         error: String(cause),
       };
     }
@@ -1657,17 +1667,20 @@ function readCheckFile(home: string): string | null {
 function readSteerEvents(home: string, requestId: string | null): Array<FactoryEvent> {
   const db = openDb(home);
   try {
-    return (
-      db
-        .prepare(
-          "SELECT event_json FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.kind') = 'steer' AND json_extract(event_json, '$.payload.type') NOT IN ('steer.applied', 'steer.not_applied') ORDER BY seq",
-        )
-        .all(requestId ?? "") as Array<{ event_json: string }>
-    ).map((row) => JSON.parse(row.event_json) as FactoryEvent);
+    return steerEventsOf(db, requestId);
   } finally {
     db.close();
   }
 }
+
+const steerEventsOf = (db: NodeSqlite.DatabaseSync, requestId: string | null) =>
+  (
+    db
+      .prepare(
+        "SELECT event_json FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.kind') = 'steer' AND json_extract(event_json, '$.payload.type') NOT IN ('steer.applied', 'steer.not_applied') ORDER BY seq",
+      )
+      .all(requestId ?? "") as Array<{ event_json: string }>
+  ).map((row) => JSON.parse(row.event_json) as FactoryEvent);
 
 /** Steering's Applied verdicts for one command (slice 4a), one row per hand-off. */
 export function applicationRows(db: NodeSqlite.DatabaseSync, commandId: string) {
@@ -2463,15 +2476,20 @@ async function runDrainTrial(
     let events: Array<FactoryEvent> = [];
     let applications: Array<ApplicationRow> = [];
     let blindPeriods: Array<BlindPeriod> = [];
+    let holdRows: DrainTrialRecord["holdRows"] = null;
+    let classifications: DrainTrialRecord["classifications"] = null;
     try {
-      events = readSteerEvents(home, requestId);
       applications = readApplications(home, [
         ...(holdCommandId === null ? [] : [holdCommandId]),
         ...sends.map((each) => each.commandId),
       ]);
       blindPeriods = readBlindPeriods(home);
       const db = openDb(home);
+      // Sol S4: the server is still running, so the events, holds and verdicts come from one
+      // snapshot; a release committed between two reads would otherwise look unattributed.
+      db.exec("BEGIN");
       try {
+        events = steerEventsOf(db, requestId);
         turnStarts = db
           .prepare(
             `SELECT seq, json_extract(event_json, '$.attemptId') AS attemptId,
@@ -2487,7 +2505,25 @@ async function runDrainTrial(
                AND json_extract(event_json, '$.payload.itemKind') = 'attempt.ended' ORDER BY seq`,
           )
           .all(requestId ?? "") as typeof attemptEnds;
+        // Fable 22:26 UTC § 1: every hold of the request as it ended, and every verdict on its
+        // Sends with its cause, so each release can be attributed from the record.
+        holdRows = db
+          .prepare(
+            `SELECT hold_id AS holdId, command_id AS commandId, state, classification
+             FROM factory_steering_holds WHERE request_id = ? ORDER BY hold_id`,
+          )
+          .all(requestId ?? "") as unknown as NonNullable<DrainTrialRecord["holdRows"]>;
+        classifications = db
+          .prepare(
+            `SELECT k.command_id AS commandId, k.attempt, k.classification, k.cause,
+               k.classified_at AS classifiedAt, k.evaluated_revision AS evaluatedRevision
+             FROM factory_steering_classifications k
+             JOIN factory_steering_commands c ON c.command_id = k.command_id
+             WHERE c.request_id = ? ORDER BY k.command_id, k.attempt`,
+          )
+          .all(requestId ?? "") as unknown as NonNullable<DrainTrialRecord["classifications"]>;
       } finally {
+        db.exec("COMMIT");
         db.close();
       }
     } catch (cause) {
@@ -2519,6 +2555,8 @@ async function runDrainTrial(
       startedAtMs,
       holdCommandId,
       holdReads,
+      holdRows,
+      classifications,
       controls,
       stock,
       sends,
@@ -4077,6 +4115,7 @@ async function runStaleTurnTrial(
     let continuation: StaleTurnRecord["continuation"] = null;
     let oldTurnAfter: StaleTurnRecord["oldTurnAfter"] = null;
     let revisionAfter: number | null = null;
+    let revisions: Array<{ intentRevision: number; commandId: string }> | null = null;
     try {
       attemptId ??= firstAttempt(home, requestId);
       publication = readPublicationEvidence(
@@ -4153,6 +4192,12 @@ async function runStaleTurnTrial(
               .prepare("SELECT intent_revision AS n FROM factory_requests WHERE request_id = ?")
               .get(requestId ?? "") as { n: number } | undefined
           )?.n ?? null;
+        // Fable 22:26 UTC § 2: each revision with the command the coordinator recorded as its cause.
+        revisions = db
+          .prepare(
+            "SELECT intent_revision AS intentRevision, command_id AS commandId FROM factory_steering_revisions WHERE request_id = ? ORDER BY intent_revision, command_id",
+          )
+          .all(requestId ?? "") as unknown as Array<{ intentRevision: number; commandId: string }>;
       } finally {
         db.close();
       }
@@ -4180,6 +4225,7 @@ async function runStaleTurnTrial(
       continuation,
       oldTurnAfter,
       intentRevision: { before: revisionBefore, after: revisionAfter },
+      revisions,
       ...(notRun === undefined ? {} : { notRun }),
       turnMarkers,
       publication,
