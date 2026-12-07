@@ -4,6 +4,7 @@ import type {
   FactoryIntentRevision,
   SteeringComposerTarget,
   SteeringDetectionGap,
+  SteeringFailedStopView,
   SteeringSend,
   SteeringStopHoldView,
   SteeringUnheldMessage,
@@ -63,6 +64,8 @@ export interface FactoryComposerSnapshot {
   readonly detectionGaps: ReadonlyArray<SteeringDetectionGap>;
   /** Each stopped step's latest Stop, also while nothing runs (Fable 02:47 UTC, Q1 C7). */
   readonly stopHolds: ReadonlyArray<SteeringStopHoldView>;
+  /** Each step's latest Stop that did not take, oldest first (Fable 04:19 UTC). */
+  readonly failedStops: ReadonlyArray<SteeringFailedStopView>;
 }
 
 /** Each held step's Stop, holding or not: a released hold no longer holds its step. */

@@ -62,6 +62,7 @@ const connection = (
     unrecordedAgentMessages: [],
     detectionGaps: [],
     stopHolds: [],
+    failedStops: [],
   },
   author: SteeringAuthorId.make("pm:test"),
   transport: {
@@ -190,6 +191,26 @@ it("starts a new Stop after delivery even if an earlier call with that id times 
 
   expect(calls[1]?.commandId).toBe(calls[0]?.commandId);
   expect(calls[2]?.commandId).not.toBe(calls[0]?.commandId);
+});
+
+// Steering H4: the server lists a failed Stop under its id and a later delivery of that id never
+// clears the notice, so pressing Stop after a failure sends a new Stop.
+it("starts a new Stop after one that failed", async () => {
+  const calls: Array<CommandId> = [];
+  const stop: FactoryComposerConnection["transport"]["stop"] = async (call) => {
+    calls.push(call.commandId);
+    return calls.length === 1 ? "failed" : "delivered";
+  };
+  await using screen = await render(slot(web, [root, web, ios], [], stop));
+  const stopButton = screen.getByRole("button", { name: "Stop Web builder" }).first();
+  await expect.element(stopButton).toBeVisible();
+  toastAdd.mockClear();
+
+  await userEvent.click(stopButton);
+  await vi.waitFor(() => expect(toastAdd).toHaveBeenCalled());
+  await userEvent.click(stopButton);
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1]).not.toBe(calls[0]);
 });
 
 // Fable 02:44 UTC, conditions 6 and 7: a Send written before the Stop stops going on its own, and

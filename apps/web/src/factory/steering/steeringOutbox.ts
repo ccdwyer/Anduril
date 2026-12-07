@@ -109,6 +109,37 @@ export const sendParkedSteering = (
 export const discardSteeringSend = (outbox: SteeringOutbox, commandId: CommandId): SteeringOutbox =>
   outbox.filter((entry) => !(entry.send.commandId === commandId && entry.transport === "parked"));
 
+let lastWithdrawal = 0;
+/** A new id for a withdrawal that goes to the server, unique in this page. */
+export const nextSteeringWithdrawal = (): number => ++lastWithdrawal;
+
+/** F3/F4: a withdrawal of this command started; it clears an earlier unconfirmed one. */
+export const beginSteeringWithdrawal = (
+  outbox: SteeringOutbox,
+  commandId: CommandId,
+  withdrawal: number,
+): SteeringOutbox =>
+  update(outbox, commandId, ({ withdrawUnconfirmed: _, ...entry }) => ({
+    ...entry,
+    withdrawing: withdrawal,
+  }));
+
+/**
+ * F3/F4: the withdrawal ended, confirmed or not. Only the latest one ends it (Sol S6 and S8): an
+ * earlier attempt's late reply changes nothing here.
+ */
+export const endSteeringWithdrawal = (
+  outbox: SteeringOutbox,
+  commandId: CommandId,
+  withdrawal: number,
+  unconfirmed: boolean,
+): SteeringOutbox =>
+  update(outbox, commandId, (entry) => {
+    if (entry.withdrawing !== withdrawal) return entry;
+    const { withdrawing: _, ...rest } = entry;
+    return unconfirmed ? { ...rest, withdrawUnconfirmed: true } : rest;
+  });
+
 export type SteeringSendOutcome =
   | { readonly type: "received"; readonly record: SteeringCommandRecord }
   /** No answer (offline, dropped, timed out): whether the server committed it is unknown. */

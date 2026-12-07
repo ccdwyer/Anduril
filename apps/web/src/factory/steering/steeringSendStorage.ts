@@ -13,6 +13,11 @@ type SendStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | 
 interface StoredSend {
   readonly outboxKey: string;
   readonly entry: SteeringOutboxEntry;
+  /**
+   * F3/F4 (Fable 05:00 UTC): it went out at least once, so the server may hold it although no
+   * reply came. A copy written before this was kept is treated as sent.
+   */
+  readonly attempted?: boolean;
 }
 
 /**
@@ -58,11 +63,13 @@ export const loadPendingSends = (storage: SendStorage | null): Record<string, St
       if (key === null || !key.startsWith(PREFIX)) continue;
       const stored = JSON.parse(storage.getItem(key) ?? "null") as StoredSend | null;
       if (stored === null) continue;
+      // A withdrawal under way died with the page that sent it (Sol S8).
+      const { withdrawing: _, ...entry } = stored.entry;
       (outboxes[stored.outboxKey] ??= []).push({
-        ...stored.entry,
+        ...entry,
         transport: stored.entry.transport === "parked" ? "parked" : "unsent",
         rejection: null,
-        attempt: 0,
+        attempt: stored.attempted === false ? 0 : 1,
       });
     }
   });
@@ -83,11 +90,13 @@ export const syncPendingSends = (
   const after = pendingById(next);
   for (const [key, stored] of after) {
     const earlier = before.get(key)?.entry;
-    // Parking and "Send it anyway" change what a reload must do with it, and the Send it names.
+    // Parking and "Send it anyway" change what a reload must do with it, and the Send it names;
+    // its first attempt changes how Withdraw it treats it after a reload (F3/F4).
     if (
       earlier !== undefined &&
       (earlier.transport === "parked") === (stored.entry.transport === "parked") &&
-      earlier.send === stored.entry.send
+      earlier.send === stored.entry.send &&
+      earlier.attempt > 0 === stored.entry.attempt > 0
     ) {
       continue;
     }
@@ -99,7 +108,8 @@ export const syncPendingSends = (
         JSON.stringify({
           outboxKey,
           entry: { ...entry, transport, rejection: null, attempt: 0 },
-        }),
+          attempted: entry.attempt > 0,
+        } satisfies StoredSend),
       ),
     );
   }

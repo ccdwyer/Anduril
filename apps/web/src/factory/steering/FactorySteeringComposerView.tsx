@@ -309,6 +309,7 @@ function CommandList(
                 <T>The factory already had this correction, so sending it again changed nothing</T>
               </p>
             ) : null}
+            {entry.withdrawUnconfirmed ? <WithdrawUnconfirmedText /> : null}
             {view.headline.kind === "needs_confirmation" && view.headline.confirmation !== null ? (
               <ConfirmationChanges
                 confirmation={view.headline.confirmation}
@@ -566,6 +567,16 @@ function stoppedText(
 }
 
 /** Condition 2: what the Send did to the Stop holding its step, from its receipt. */
+/** F3/F4 (Fable 05:00 UTC): never shown as withdrawn until the server confirms it. */
+export function WithdrawUnconfirmedText() {
+  const gt = useGT();
+  return (
+    <p className="text-muted-foreground" data-testid="factory-command-withdraw-unconfirmed">
+      {gt`Not withdrawn yet: the factory did not confirm the withdrawal, so it may still have this correction`}
+    </p>
+  );
+}
+
 function StopReleaseText({ release }: { readonly release: SteeringStopRelease }) {
   const gt = useGT();
   let text: string | null;
@@ -576,6 +587,8 @@ function StopReleaseText({ release }: { readonly release: SteeringStopRelease })
     text = null;
   } else if (release.outcome === "stale") {
     text = gt`The step was stopped again after you wrote this, so it is still stopped`;
+  } else if (release.outcome === "not_permitted") {
+    text = gt`Only the request's PM or the project owner can let the step run again, so it is still stopped`;
   } else {
     text = gt`The step is still stopped`;
   }

@@ -904,6 +904,44 @@ describe("FactorySteeringComposerView", () => {
     await expect
       .element(stale.getByTestId("factory-command-stop-release"))
       .toHaveTextContent("The step was stopped again after you wrote this, so it is still stopped");
+    await stale.unmount();
+
+    // Steering S1: a Send from someone who may not lift a Stop leaves the step stopped.
+    await using refused = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [
+            entry({ stopRelease: { outcome: "not_permitted", named: stopId, heldBy: stopId } }),
+          ],
+        })}
+      />,
+    );
+    await expect
+      .element(refused.getByTestId("factory-command-stop-release"))
+      .toHaveTextContent(
+        "Only the request's PM or the project owner can let the step run again, so it is still stopped",
+      );
+  });
+
+  // F3/F4 (Fable 05:00 UTC, Sol S3): an unconfirmed withdrawal stays said on the server's row.
+  it("says a withdrawal was not confirmed beside the server's state", async () => {
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [
+            {
+              ...entry({ deliveryState: "blocked" }, { blockedReason: "step_stopped" }),
+              withdrawUnconfirmed: true,
+            },
+          ],
+        })}
+      />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-command-withdraw-unconfirmed"))
+      .toHaveTextContent(
+        "Not withdrawn yet: the factory did not confirm the withdrawal, so it may still have this correction",
+      );
   });
 
   it("offers Send again when the agent had no turn open", async () => {

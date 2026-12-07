@@ -49,6 +49,7 @@ export const composerSnapshot = (state: SteeringComposerState): FactoryComposerS
     unrecordedAgentMessages: state.unrecordedAgentMessages,
     detectionGaps: state.detectionGaps,
     stopHolds: state.stopHolds,
+    failedStops: state.failedStops,
   };
   snapshots.set(state, snapshot);
   return snapshot;
@@ -158,9 +159,9 @@ const refusalReason = (error: unknown): SteeringRefusalReason => {
 };
 
 /**
- * How a Stop ended. All but `delivered` keep its command id, so pressing Stop again retries the
- * same Stop: `failed`, the interrupt did not reach the agent; `unanswered`, no reply, so it may
- * have; `not_saved`, the factory could not record it.
+ * How a Stop ended: `failed`, the interrupt did not reach the agent; `unanswered`, no reply, so it
+ * may have; `not_saved`, the factory could not record it. The composer retries an unanswered or
+ * unsaved Stop under its command id; after `failed` the next press is a new Stop (Steering H4).
  */
 export type SteeringStopOutcome = "delivered" | "failed" | "unanswered" | "not_saved";
 

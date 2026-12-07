@@ -539,6 +539,7 @@ const handlers: Record<string, (input: never) => unknown> = {
       unrecordedAgentMessages: [],
       detectionGaps: [],
       stopHolds: [],
+      failedStops: [],
     } satisfies SteeringComposerState),
 };
 

@@ -87,10 +87,41 @@ export interface FactorySteeringTransport {
   ) => Promise<"released" | "already_released" | "stale" | "not_a_stop">;
 }
 
-const newCommandId = () => CommandId.make(randomUUID());
+export const newCommandId = () => CommandId.make(randomUUID());
 /** A Stop with no reply by then is aborted and reported as unanswered. */
 const STOP_REPLY_TIMEOUT_MS = 15_000;
 const isSteeringRefusal = Schema.is(SteeringRefusal);
+
+/** Sends a Stop; one with no reply in time is aborted and comes back `unanswered`. */
+export const sendStop = (
+  transport: FactorySteeringTransport,
+  input: Parameters<FactorySteeringTransport["stop"]>[0],
+): Promise<SteeringStopOutcome> => {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), STOP_REPLY_TIMEOUT_MS);
+  return transport.stop(input, deadline.signal).finally(() => clearTimeout(timer));
+};
+
+/** Tells the PM a Stop did not go through; nothing for one that was delivered. */
+export const reportStopOutcome = (
+  result: SteeringStopOutcome,
+  gt: ReturnType<typeof useGT>,
+): void => {
+  if (result === "delivered") return;
+  toastManager.add({
+    type: "error",
+    title:
+      result === "failed"
+        ? gt`Stop did not reach the agent`
+        : result === "unanswered"
+          ? gt`The factory did not answer the Stop`
+          : gt`The factory could not save the Stop`,
+    description:
+      result === "unanswered"
+        ? gt`The agent may have stopped. Press Stop again to make sure.`
+        : gt`Press Stop again to retry.`,
+  });
+};
 
 export function FactorySteeringComposer(props: {
   readonly environmentId: EnvironmentId;
@@ -118,8 +149,8 @@ export function FactorySteeringComposer(props: {
   const setRecipientFor = useSteeringOutboxStore((store) => store.setRecipient);
   const setRecipient = (change: Partial<SteeringRecipient>) =>
     setRecipientFor(recipientKey, change);
-  // Each step's Stop keeps its command id from the press until that Stop is delivered, so pressing
-  // Stop again while one is pending, unanswered or failed retries that same Stop (Sol W4).
+  // Each step's Stop keeps its command id from the press until that Stop is delivered or failed, so
+  // pressing Stop again while one is pending or unanswered retries that same Stop (Sol W4).
   const stopIds = useRef(new Map<FactoryStepId, CommandId>());
 
   const targets = snapshot.targets;
@@ -291,31 +322,15 @@ export function FactorySteeringComposer(props: {
       onStop={(stepId) => {
         const commandId = stopIds.current.get(stepId) ?? newCommandId();
         stopIds.current.set(stepId, commandId);
-        const deadline = new AbortController();
-        const timer = setTimeout(() => deadline.abort(), STOP_REPLY_TIMEOUT_MS);
         report(
-          transport.stop({ commandId, requestId, stepId }, deadline.signal).then((result) => {
-            clearTimeout(timer);
+          sendStop(transport, { commandId, requestId, stepId }).then((result) => {
             // Sol W8/W9: once this Stop was delivered through another press, a late reply of this
             // call neither brings its id back nor asks the PM to press Stop again.
             if (stopIds.current.get(stepId) !== commandId) return;
-            if (result === "delivered") {
-              stopIds.current.delete(stepId);
-            } else {
-              toastManager.add({
-                type: "error",
-                title:
-                  result === "failed"
-                    ? gt`Stop did not reach the agent`
-                    : result === "unanswered"
-                      ? gt`The factory did not answer the Stop`
-                      : gt`The factory could not save the Stop`,
-                description:
-                  result === "unanswered"
-                    ? gt`The agent may have stopped. Press Stop again to make sure.`
-                    : gt`Press Stop again to retry.`,
-              });
-            }
+            // A failed Stop is listed by the server under its id, and a later delivery under the
+            // same id never clears that notice, so the next press is a new Stop (Steering H4).
+            if (result === "delivered" || result === "failed") stopIds.current.delete(stepId);
+            reportStopOutcome(result, gt);
           }),
         );
       }}
