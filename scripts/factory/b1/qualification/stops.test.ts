@@ -36,6 +36,7 @@ describe("Stop settlement report (Fable 05:14 and 05:48 UTC)", () => {
         row({ commandId: "s3", runEndedAtMs: null }),
         row({ commandId: "s4", settledBy: "startup", failed: true }),
         row({ commandId: "s5", runEndedAtMs: 32_000, runEndRecordedAtMs: 32_100 }),
+        row({ commandId: "s6", runEndedAtMs: 500, runEndRecordedAtMs: 1_100 }),
       ],
       inferredRestarts: 2,
       scheduleRefusals: [
@@ -51,12 +52,16 @@ describe("Stop settlement report (Fable 05:14 and 05:48 UTC)", () => {
     ]);
     assert.include(
       report,
-      "- Stops: 5 (interrupt_requested 4, turn_end 0, startup 1, no_open_turn 0, unsettled 0).",
+      "- Stops: 6 (interrupt_requested 5, turn_end 0, startup 1, no_open_turn 0, unsettled 0).",
     );
     assert.include(report, "- Failed Stops: 1.");
     assert.include(
       report,
-      "2 samples (median 2500 ms, max 31000 ms); misses 2 (over 30000 ms 1, no end recorded 1); end time unknown 1",
+      "3 samples (median 2500 ms, max 31000 ms, of the 2 that end at or after the receipt); misses 2 (over 30000 ms 1, no end recorded 1); end time unknown 1",
+    );
+    assert.include(
+      report,
+      "Ending before the Stop's receipt: 1 (upstream's end time is coarser than the receipt; no delivery time).",
     );
     assert.include(report, "- Inferred restarts: 2.");
     assert.include(
