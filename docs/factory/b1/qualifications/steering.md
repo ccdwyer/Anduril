@@ -1177,6 +1177,10 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 
     These are recorded when the call itself returns a verdict. When the call fails, its own refusal is recorded
     instead: a version read that stalls in the call too ends as `timeout` at 8 s, not `attestation_timeout`.
+    A row refused as `attestation_timeout`, `no_binary` or `version_unreadable` never releases a hold, even when
+    the call returned a valid verdict: it is recorded as ambiguous with cause `error`, so the hold stays held
+    (Fable 21:38 UTC; tested in `SteeringClassification.test.ts`, "with the version check refused as %s, a stored
+    verdict waits and the refusal says why").
 
     Limit: the rows count classifications, not each time a hold waited. When another Send's drain reaches a held
     Send and nothing is attested, that Send waits without a new row until its own classification runs.
