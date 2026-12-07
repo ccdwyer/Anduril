@@ -5,7 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   DRAIN_DONE_SQL,
-  DRAIN_TURN_ENDS_SQL,
+  DRAIN_DONE_TURN_END_SQL,
   type DrainSend,
   CONTINUATION_REFUSED_NOT_EVALUABLE,
   drainOutcome,
@@ -492,6 +492,15 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ok: false,
       why: "not sent",
     });
+    // Sol S3: a turn-end trigger that timed out says so, not that DONE went unseen.
+    const timedOut = drainOutcome(
+      record({ newTurnTrigger: "turn_end_missed", sends: base.sends.slice(0, 2) }),
+    );
+    assert.deepInclude(timedOut.holds, {
+      part: "Sends needing a new turn start none under freeze",
+      ok: false,
+      why: "the run's DONE was seen, but no end of its turn was recorded in time, so none was sent",
+    });
   });
 
   it("names the new-turn legs not evaluable when both Sends found the step ended", () => {
@@ -748,18 +757,33 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       heldShape(record({ newTurnTrigger: "turn_end_seen" })),
       "; both new-turn Sends were still received at the lift",
     );
-    const joined = record({
-      sends: [
-        sent("under_drain", "delivered", 2),
-        sent("open_turn_under_freeze", "waiting_on_tool", 3),
-        sent("new_turn_1", "routed", 4),
-        sent("new_turn_2", "routed", 5),
-      ],
-    });
+    const routed = (continued: "before" | "after" | "none") => {
+      const continuations = () =>
+        ["t-new_turn_1", "t-new_turn_2"].map((commandId) =>
+          event({ type: "steer.continued", commandId }),
+        );
+      // Made in order, so each event's seq places it before or after the lift.
+      const freeze = event({ type: "control.changed", mode: "freeze" });
+      const before = continued === "before" ? continuations() : [];
+      const lift = event({ type: "control.changed", mode: "open" });
+      const after = continued === "after" ? continuations() : [];
+      return record({
+        sends: [
+          sent("under_drain", "delivered", 2),
+          sent("open_turn_under_freeze", "waiting_on_tool", 3),
+          sent("new_turn_1", "routed", 4),
+          sent("new_turn_2", "routed", 5),
+        ],
+        events: [freeze, ...before, lift, ...after],
+      });
+    };
     assert.strictEqual(
-      heldShape(joined),
+      heldShape(routed("before")),
       "; both new-turn Sends had joined a continuation under freeze",
     );
+    // Sol S2: routed without its own continuation before the lift is not joined.
+    assert.strictEqual(heldShape(routed("none")), "");
+    assert.strictEqual(heldShape(routed("after")), "");
     const mixed = record({
       sends: [
         sent("under_drain", "delivered", 2),
@@ -775,16 +799,34 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     );
   });
 
-  it("counts only the attempt's recorded turn ends for the turn-end trigger", () => {
+  it("waits for the end of the DONE text's own turn, an end already recorded included (Sol S1)", () => {
     const db = new NodeSqlite.DatabaseSync(":memory:");
-    db.exec(`CREATE TABLE factory_steering_turn_ends (
-      attempt_id TEXT NOT NULL, turn_epoch INTEGER NOT NULL, ended_at TEXT NOT NULL,
-      continuation TEXT, PRIMARY KEY (attempt_id, turn_epoch));
-      INSERT INTO factory_steering_turn_ends VALUES ('att:1', 1, 't', NULL), ('att:2', 1, 't', NULL);`);
-    const count = () => (db.prepare(DRAIN_TURN_ENDS_SQL).get("att:1") as { n: number }).n;
-    assert.strictEqual(count(), 1);
-    db.exec("INSERT INTO factory_steering_turn_ends VALUES ('att:1', 2, 't', NULL)");
-    assert.strictEqual(count(), 2);
+    db.exec(`CREATE TABLE factory_attempts (attempt_id TEXT, run_id TEXT);
+      CREATE TABLE orchestration_v2_projection_turn_items (
+        run_id TEXT, provider_turn_id TEXT, type TEXT, status TEXT, ordinal INTEGER,
+        payload_json TEXT);
+      CREATE TABLE factory_turns (attempt_id TEXT, native_turn_ref TEXT, turn_epoch INTEGER);
+      CREATE TABLE factory_steering_turn_ends (attempt_id TEXT, turn_epoch INTEGER);
+      INSERT INTO factory_attempts VALUES ('a:1', 'run:1');
+      INSERT INTO factory_turns VALUES ('a:1', 'pt:1', 1), ('a:1', 'pt:2', 2), ('a:2', 'pt:2', 2);`);
+    const item = db.prepare(
+      "INSERT INTO orchestration_v2_projection_turn_items VALUES ('run:1', ?, ?, 'completed', ?, ?)",
+    );
+    item.run(
+      "pt:1",
+      "command_execution",
+      1,
+      JSON.stringify({ input: "node scripts/hold.mjs 20 3" }),
+    );
+    item.run("pt:2", "assistant_message", 2, JSON.stringify({ text: "DONE" }));
+    const fires = () => db.prepare(DRAIN_DONE_TURN_END_SQL).get("a:1") !== undefined;
+    assert.isFalse(fires());
+    // The end of another turn of the attempt, or of the same epoch on another attempt.
+    db.exec("INSERT INTO factory_steering_turn_ends VALUES ('a:1', 1), ('a:2', 2)");
+    assert.isFalse(fires());
+    // DONE's own turn: fires on the first read, whenever the end was recorded.
+    db.exec("INSERT INTO factory_steering_turn_ends VALUES ('a:1', 2)");
+    assert.isTrue(fires());
     db.close();
   });
 
@@ -814,10 +856,11 @@ describe("drain DONE trigger (Sol S11)", () => {
     const db = new NodeSqlite.DatabaseSync(":memory:");
     db.exec(`CREATE TABLE factory_attempts (attempt_id TEXT, run_id TEXT);
       CREATE TABLE orchestration_v2_projection_turn_items (
-        run_id TEXT, type TEXT, status TEXT, ordinal INTEGER, payload_json TEXT);
+        run_id TEXT, provider_turn_id TEXT, type TEXT, status TEXT, ordinal INTEGER,
+        payload_json TEXT);
       INSERT INTO factory_attempts VALUES ('a:1', 'run:1');`);
     const item = db.prepare(
-      "INSERT INTO orchestration_v2_projection_turn_items VALUES ('run:1', ?, 'completed', ?, ?)",
+      "INSERT INTO orchestration_v2_projection_turn_items VALUES ('run:1', 'pt:1', ?, 'completed', ?, ?)",
     );
     item.run("command_execution", 1, JSON.stringify({ input: command }));
     item.run("assistant_message", 2, JSON.stringify({ text: last }));

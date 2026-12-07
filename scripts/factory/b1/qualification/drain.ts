@@ -42,23 +42,32 @@ export const DRAIN_TEXT =
 /** How long the turn-end trigger waits, after DONE, for the factory to record the turn's end. */
 export const TURN_END_WAIT_MS = 30_000;
 
-/** Turn ends the factory has recorded for an attempt; the turn-end trigger waits for one more. */
-export const DRAIN_TURN_ENDS_SQL =
-  "SELECT COUNT(*) AS n FROM factory_steering_turn_ends WHERE attempt_id = ?";
-
 /** Where the two new-turn Sends stood before the lift, when both stood the same way. */
 export function heldShape(record: DrainTrialRecord): string {
-  const states = (["new_turn_1", "new_turn_2"] as const).map(
-    (label) => record.sends.find((each) => each.label === label)?.stateBeforeLift,
+  const sends = (["new_turn_1", "new_turn_2"] as const).map((label) =>
+    record.sends.find((each) => each.label === label),
   );
-  if (states.every((each) => each === "received"))
+  if (sends.every((each) => each?.stateBeforeLift === "received"))
     return "; both new-turn Sends were still received at the lift";
-  if (states.every((each) => each === "routed"))
+  // Sol S2: routed alone does not say joined; each needs its own continuation before the lift.
+  const lift = record.events.find(
+    (event) => payloadOf(event).type === "control.changed" && payloadOf(event).mode === "open",
+  );
+  const joined = (commandId: string | undefined) =>
+    lift !== undefined &&
+    record.events.some(
+      (event) =>
+        event.seq < lift.seq &&
+        payloadOf(event).type === "steer.continued" &&
+        payloadOf(event).commandId === commandId,
+    );
+  if (sends.every((each) => each?.stateBeforeLift === "routed" && joined(each.commandId)))
     return "; both new-turn Sends had joined a continuation under freeze";
   return "";
 }
 
-export const DRAIN_DONE_SQL = `WITH run AS (SELECT run_id FROM factory_attempts WHERE attempt_id = ?),
+const DRAIN_DONE_CTES = `WITH attempt AS (SELECT ? AS id),
+  run AS (SELECT run_id FROM factory_attempts WHERE attempt_id = (SELECT id FROM attempt)),
   holds AS (
     SELECT ordinal, json_extract(payload_json, '$.input') AS input
     FROM orchestration_v2_projection_turn_items
@@ -70,13 +79,30 @@ export const DRAIN_DONE_SQL = `WITH run AS (SELECT run_id FROM factory_attempts 
        OR input GLOB '*hold.mjs ${RACE_TOOL_SECONDS} 3[^0-9A-Za-z._-]*'
   ),
   texts AS (
-    SELECT ordinal, rtrim(json_extract(payload_json, '$.text'), ' .' || char(10)) AS text
+    SELECT ordinal, provider_turn_id,
+      rtrim(json_extract(payload_json, '$.text'), ' .' || char(10)) AS text
     FROM orchestration_v2_projection_turn_items
     WHERE run_id = (SELECT run_id FROM run) AND type = 'assistant_message'
-  )
-SELECT 1 FROM texts, last_hold
-WHERE texts.ordinal > last_hold.ordinal
-  AND (texts.text = 'DONE' OR texts.text GLOB '*' || char(10) || 'DONE')
+  ),
+  done AS (
+    SELECT texts.provider_turn_id FROM texts, last_hold
+    WHERE texts.ordinal > last_hold.ordinal
+      AND (texts.text = 'DONE' OR texts.text GLOB '*' || char(10) || 'DONE')
+  )`;
+
+export const DRAIN_DONE_SQL = `${DRAIN_DONE_CTES}
+SELECT 1 FROM done LIMIT 1`;
+
+/**
+ * Fires once the factory has recorded the end of the DONE text's own turn (Sol S1): the text's
+ * provider turn is the factory turn's native ref, and that attempt and epoch has a turn-end row. A
+ * row already there counts; an end of another turn or attempt does not. Bind the target attempt id.
+ */
+export const DRAIN_DONE_TURN_END_SQL = `${DRAIN_DONE_CTES}
+SELECT 1 FROM done
+JOIN factory_turns t
+  ON t.attempt_id = (SELECT id FROM attempt) AND t.native_turn_ref = done.provider_turn_id
+JOIN factory_steering_turn_ends e ON e.attempt_id = t.attempt_id AND e.turn_epoch = t.turn_epoch
 LIMIT 1`;
 
 export type DrainPhase = "before" | "drain" | "freeze" | "lift";
@@ -123,9 +149,10 @@ export interface DrainTrialRecord {
   /**
    * When the new-turn Sends went: on the run's final DONE text, or (`--new-turn-at turn_end`, Fable
    * 19:30 UTC) once the factory had recorded that turn's end, so freeze keeps both `received` until
-   * the lift. `missed` when the trigger was not seen and none was sent.
+   * the lift. `missed` when DONE was not seen, and `turn_end_missed` when DONE was seen but no end
+   * of its turn was recorded in time; neither sends any.
    */
-  readonly newTurnTrigger: "done_seen" | "turn_end_seen" | "missed" | null;
+  readonly newTurnTrigger: "done_seen" | "turn_end_seen" | "missed" | "turn_end_missed" | null;
   /** The lift's control change has `lift_completed_at` set; null when not read. */
   readonly liftCompleted: boolean | null;
   /** Every `turn.started` marker of the request, in `seq` order (Sol R2 S8). */
@@ -306,6 +333,7 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
     part(
       "Sends needing a new turn start none under freeze",
       record.newTurnTrigger !== "missed" &&
+        record.newTurnTrigger !== "turn_end_missed" &&
         held.every(
           (each) =>
             each?.stateBeforeLift === "received" ||
@@ -314,7 +342,9 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
         endedEarly.length === 0,
       record.newTurnTrigger === "missed"
         ? "the run's DONE was not seen before it ended, so none was sent"
-        : `${held.map((each) => (each === undefined ? "not sent" : `${each.stateBeforeLift ?? "unknown"}${continued(each.commandId) ? " (continuation)" : ""}`)).join(", ")} before the lift; ${endedEarly.length} ended under freeze`,
+        : record.newTurnTrigger === "turn_end_missed"
+          ? "the run's DONE was seen, but no end of its turn was recorded in time, so none was sent"
+          : `${held.map((each) => (each === undefined ? "not sent" : `${each.stateBeforeLift ?? "unknown"}${continued(each.commandId) ? " (continuation)" : ""}`)).join(", ")} before the lift; ${endedEarly.length} ended under freeze`,
     );
     const released = held
       .filter((each) => each !== undefined)
