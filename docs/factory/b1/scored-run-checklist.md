@@ -9,27 +9,41 @@ All commands run from the repository root. The work is on pilot project P1, and 
 ## 0. Before you start
 
 Each item below blocks the scored run until it closes. The source is the merged amendment draft
-([register-amendment-merged-draft.md](register-amendment-merged-draft.md)), whose pending list is the current one.
+([register-amendment-merged-draft.md](register-amendment-merged-draft.md)), whose pending list is the current one,
+and Fable's 21:04 UTC standing list: D9 conditions 3 and 4; the classifier runner, canary and calibration, with Live
+Progress's S2 fix; the Q2 calibration report; the work-product check; the smoke reruns; the signed amendment.
 
 - [ ] Fable has signed the merged amendment and said, in writing, that scoring may start.
-- [ ] Steering's one-shot classifier runner has merged and its canary check passes (Fable 20:36 UTC), Live
+- [ ] Steering's one-shot classifier runner has merged, with its S1 guard (Fable 21:03 UTC: a stored verdict with
+      no attested answering model, or one from another model, is classified again and never releases a hold), and
+      its canary check passes (Fable 20:36 UTC), Live
       Progress's S2 fix has landed (Fable 20:49 UTC: until then no calibration report is signable), Fable has
-      settled her 20:24 UTC question, and Q2's 40-message calibration has a signed result (step 5). Live
+      settled her 20:24 UTC question, and the Q2 calibration report for the 40 messages has a signed result
+      (step 5). Live
       calibration waits on the runner. Until then every hold stays ambiguous, Applied reads "not determined", and
       `drill immaterial` cannot pass. The model the scored run uses is the one Fable fixes after the calibration.
 - [ ] The canary check passes at the start of the scored run (Fable 20:36 UTC condition 5, as amended at 20:41
       UTC: checks A and B, each with a control that must fire, recorded with the Claude Code version), on the same
       configuration as the calibration: the same Claude Code version, model requested and template hash. An
       inconclusive canary is a failure, and the run does not start.
-- [ ] Fable has accepted the two-principal escalation of § 3.7. Steering's `recipient` (`f300341d3d`) and
-      Composer's receipt display (`0552bf955d`) are merged at `2e21103ae0`, and Live Progress's test
-      (`62d48ceb8c`..`2931838d01`) shows each escalation addressed, when it fired, to the author and then to a different
-      principal, the project owner (Fable 19:53 UTC). With no one to receive it, `recipient` is an explicit null
-      with a reason such as `no_project_owner`, and the hold stays held (Fable 19:59 UTC).
-- [ ] Fable has signed Q6 part one and Condition 5 against the doc blob that records them (Q7 is closed, Fable 20:41
-      UTC), and D9 condition 3, builder MCP isolation, has closed on both harnesses (Fable 20:42 UTC).
-- [ ] The outbound-effect D3 bound is still held until Chris's pilot-scoped publication credential exists and a real
-      push or PR to the pilot's host is sampled. Record it as held if it has not closed.
+- [ ] Fable has signed Q6 part one and Condition 5 against the doc blob that records them.
+- [ ] D9 condition 3, builder MCP isolation, has closed on both harnesses (Fable 20:42 UTC; in progress with
+      Composer).
+- [ ] D9 condition 4: Chris's pilot-scoped publication credential exists, and a real push or PR to the pilot's host
+      is sampled for the outbound-effect D3 bound. Until then the bound is held; record it as held.
+- [ ] The work-product check (the "10 of 10" row rests on it, Fable 20:13 UTC) and the smoke reruns, as Fable's
+      21:04 UTC standing list names them.
+
+Closed, for the record (no action before the run, but nothing here may be changed):
+
+- [x] § 3.7 abandoned hold, two distinct principals and the explicit-null missing recipient: closed for scoring at
+      `d5468851c8` (Fable 21:04 UTC). A change to `abandoned.ts`, to the escalation path in the coordinator, or to
+      migration 30 reopens it.
+- [x] Q7, the MCP top-level launch case: closed (Fable 20:41 UTC, `6e83d5ea93` merged at `e511948c9d`).
+- [x] Client provenance on every entry point (Fable 20:43 and 20:54 UTC): the sweep `193672fa20` (merged at
+      `457c7e03e7`) and the refusal of a client edit of an agent-made scheduled task (`adfa9ad2a2`, merged at
+      `04cd515d1f`).
+- [x] The § 3.7 stale-turn drill is evaluable, and the scored drain trigger is `done` (Fable 20:25 UTC).
 
 ## 1. Preflight
 
@@ -210,8 +224,12 @@ Check `b1-report.md` before anyone reads it as a result:
       never only in a total (Fable 19:59 UTC). A refusal with no cause recorded is a gap to report.
 - [ ] **Escalations with no recipient.** The `hold.escalated` section counts escalations by recipient per harness.
       Each one with no recipient is an anomaly: it is listed with its trial, level and reason, and goes to Fable
-      as one (Fable 19:59 UTC). "No recipient field" means a record written before the field existed; a scored
-      run on a build with `f300341d3d` has none.
+      as one (Fable 19:59 UTC). It is also in the missing list, with its trial's hold as last read, which must be
+      `held` (Fable 21:04 UTC condition 3). "No recipient field" means a record written before the field
+      existed; a scored run on a build with `f300341d3d` has none.
+- [ ] **One principal.** The section says that in this pilot Chris is both author and project owner, so the scored
+      abandoned-hold trials show both escalations going to one principal, and that escalation to a distinct
+      principal is shown by `SteeringTwoPrincipals.test.ts`, not by a live trial (Fable 21:04 UTC condition 2).
 - [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
       evidence; the driver never states that B1 passed.
 - [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'

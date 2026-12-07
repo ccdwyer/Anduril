@@ -5083,6 +5083,11 @@ function b1ReportText(outDir: string) {
     unbound: unboundRefusals([...race.records, ...drills, ...fence.records]),
     // Fable 19:59 UTC rule 5: every hold escalation, a null recipient counted apart.
     escalations: escalationRecipients(abandoned),
+    // Fable 21:04 UTC condition 3: each trial's hold as last read, for a null-recipient escalation.
+    abandonedHolds: abandoned.map((record) => ({
+      trialId: record.trialId,
+      holdState: record.hold?.state ?? null,
+    })),
     // Sol R1 S2: a file that is there but unreadable is listed once, as unreadable, not as absent.
     calibration:
       calibration.records[0] ?? (NodeFS.existsSync(verdictsFile) ? ("unreadable" as const) : null),

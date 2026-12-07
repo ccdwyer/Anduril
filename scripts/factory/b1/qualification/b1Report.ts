@@ -76,6 +76,14 @@ export interface B1ReportInput {
   /** Every `hold.escalated` the records hold, by recipient (Fable 19:59 UTC rule 5). */
   readonly escalations?: ReadonlyArray<EscalationRecipient>;
   /**
+   * Each abandoned-hold trial's hold as last read at the end of the trial: its state, or null when
+   * no hold was recorded (Fable 21:04 UTC condition 3).
+   */
+  readonly abandonedHolds?: ReadonlyArray<{
+    readonly trialId: string;
+    readonly holdState: string | null;
+  }>;
+  /**
    * Q2 condition 3: the calibration run in the output folder; null when there is none, and
    * `unreadable` when the file is there but could not be read (listed once, with the record sets).
    */
@@ -374,12 +382,43 @@ function drainShapeLines(evidence: ReadonlyArray<Evidence>, missing: Array<strin
   return [...lines, `- ${RECEIVED_AT_LIFT_COVERAGE}`];
 }
 
+/** Fable 21:04 UTC condition 2: what the scored abandoned-hold trials can and cannot show. */
+const ONE_PRINCIPAL_SENTENCE =
+  "In this pilot Chris is both author and project owner (D9 condition 6), so the scored abandoned-hold trials show both escalations going to one principal. Escalation to a distinct principal is shown by `SteeringTwoPrincipals.test.ts`, not by a live trial (Fable 21:04 UTC).";
+
+/**
+ * Fable 21:04 UTC condition 3: each escalation with no recipient is an anomaly, listed with its
+ * reason, and its trial's hold must still be held at the end of the trial.
+ */
+function nullRecipientLines(
+  escalations: ReadonlyArray<EscalationRecipient>,
+  holds: ReadonlyArray<{ readonly trialId: string; readonly holdState: string | null }>,
+  missing: Array<string>,
+): Array<string> {
+  return escalations
+    .filter((each) => each.recipient === "none")
+    .map((each) => {
+      const found = holds.find((hold) => hold.trialId === each.trialId);
+      const state = found === undefined ? "not recorded" : (found.holdState ?? "no hold recorded");
+      const held = state === "held";
+      missing.push(
+        `Anomaly: \`hold.escalated\` with no recipient in trial ${each.trialId} (${each.harness}, ${each.level} level): ${each.why}; hold at the end of the trial: ${held ? "held" : `**${state}**`} (Fable 21:04 UTC)`,
+      );
+      return `- Hold at the end of trial ${each.trialId}, after its ${each.level}-level escalation with no recipient: ${held ? "held" : `**${state}, not held**`} (Fable 21:04 UTC).`;
+    });
+}
+
 export function renderB1Report(input: B1ReportInput): string {
   const missing: Array<string> = [];
   const unreadable = input.unreadable ?? [];
   for (const each of unreadable) missing.push(`not evaluable, record set unreadable: ${each}`);
   const calibration = calibrationLines(input.calibration ?? null, missing);
   const drainLines = drainShapeLines(input.evidence.drain ?? [], missing);
+  const nullRecipients = nullRecipientLines(
+    input.escalations ?? [],
+    input.abandonedHolds ?? [],
+    missing,
+  );
   const gateRows = GATES.map((gate) => {
     // Sol S1, S2 and S6: each source a gate reads is needed on each harness.
     const gaps = HARNESSES.flatMap((harness) => [
@@ -457,7 +496,9 @@ export function renderB1Report(input: B1ReportInput): string {
     "",
     "A null recipient is counted apart and is an anomaly in a scored run, each listed with its trial.",
     "",
+    `- ${ONE_PRINCIPAL_SENTENCE}`,
     ...renderEscalationRecipientLines(input.escalations ?? []),
+    ...nullRecipients,
     "",
     "## Q2 calibration (Fable 20:13 UTC)",
     "",
