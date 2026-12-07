@@ -223,6 +223,189 @@ it.effect("delivers into the open turn and records the acknowledgment level", ()
   }).pipe(Effect.provide(testLayer(adapter)));
 });
 
+/** The command was classified material at `revision` (Q4). */
+const boundTo = (revision: number) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql`
+      INSERT INTO factory_steering_revisions (
+        request_id, intent_revision, command_id, affected_step_ids_json, constraints_json,
+        created_at
+      ) VALUES (${requestId}, ${revision}, ${commandId}, '[]', '[]', '1970-01-01T00:00:00.000Z')
+    `.pipe(Effect.orDie),
+  );
+
+const revisionDelivered = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql<{
+    readonly revision_delivered: number | null;
+    readonly revision_delivered_ms: number | null;
+  }>`
+    SELECT revision_delivered, revision_delivered_ms FROM factory_steering_commands
+    WHERE command_id = ${commandId}
+  `.pipe(
+    Effect.orDie,
+    Effect.map(([row]) => [row?.revision_delivered ?? null, row?.revision_delivered_ms ?? null]),
+  ),
+);
+
+const followUpOf = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql<{ readonly delivery_id: string; readonly state: string; readonly failure: string | null }>`
+    SELECT delivery_id, state, failure FROM factory_steering_revision_followups
+    WHERE command_id = ${commandId}
+  `.pipe(Effect.orDie),
+);
+
+it.effect("a header that names the revision delivers it with the steer (Q4 4b)", () => {
+  const adapter = fakeAdapter();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* boundTo(1);
+    yield* TestClock.adjust(5_000);
+    yield* routing.route(commandId);
+    assert.include(
+      adapter.delivered[0]?.content,
+      "[Factory correction command:a · intent revision 1]",
+    );
+    assert.deepStrictEqual(yield* revisionDelivered, [1, 5_000]);
+    // Nothing more to send.
+    assert.strictEqual(yield* routing.followUpRevisions(), 0);
+    assert.lengthOf(adapter.delivered, 1);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("a revision bound after delivery reaches the agent by one follow-up (Q4 4b)", () => {
+  const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "recorded" });
+    yield* boundTo(1);
+    assert.strictEqual(yield* routing.followUpRevisions(), 1);
+    const followUp = adapter.delivered[1];
+    assert.strictEqual(followUp?.deliveryId, `${commandId}#r1`);
+    assert.strictEqual(followUp?.turnEpoch, 7);
+    assert.strictEqual(
+      followUp?.content,
+      '[Factory correction command:a · intent revision 1]\nThe correction above is now bound to intent revision 1.\n\nWhen you act on this correction, first say "Acting on command:a at intent revision 1".',
+    );
+    // Not yet received: the revision has not reached the agent.
+    assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
+    // At most one follow-up.
+    assert.strictEqual(yield* routing.followUpRevisions(), 0);
+    yield* TestClock.adjust(2_000);
+    assert.deepStrictEqual(
+      yield* routing.acknowledge({ commandId, deliveryId: `${commandId}#r1`, level: "recorded" }),
+      { recorded: true },
+    );
+    assert.deepStrictEqual(yield* revisionDelivered, [1, 2_000]);
+    assert.deepStrictEqual(yield* followUpOf, [
+      { delivery_id: `${commandId}#r1`, state: "delivered", failure: null },
+    ]);
+    // The steer's own hand-off is untouched.
+    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+    assert.lengthOf(adapter.delivered, 2);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("a follow-up that cannot reach the agent is recorded failed (Q4 4b)", () => {
+  const adapter = fakeAdapter();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* boundTo(1);
+    adapter.ack = { _tag: "Refused" };
+    yield* routing.followUpRevisions();
+    assert.deepStrictEqual(yield* followUpOf, [
+      { delivery_id: `${commandId}#r1`, state: "failed", failure: "adapter_refused" },
+    ]);
+    assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
+    // A receipt after it failed changes nothing.
+    assert.deepStrictEqual(
+      yield* routing.acknowledge({ commandId, deliveryId: `${commandId}#r1`, level: "recorded" }),
+      { recorded: false },
+    );
+    assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("no follow-up once the hand-off's turn has ended (Q4 4b)", () => {
+  const adapter = fakeAdapter();
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+  };
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* boundTo(1);
+    state.turnEpoch = 8;
+    yield* routing.followUpRevisions();
+    assert.lengthOf(adapter.delivered, 1);
+    assert.deepStrictEqual(yield* followUpOf, [
+      { delivery_id: `${commandId}#r1`, state: "failed", failure: "turn_ended" },
+    ]);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("a follow-up the Claude observer saw after its turn is recorded failed (Q4 4b)", () => {
+  const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" });
+    yield* boundTo(1);
+    yield* routing.followUpRevisions();
+    yield* routing.observeLate({
+      commandId,
+      deliveryId: `${commandId}#r1`,
+      reason: "queued_after_turn",
+    });
+    assert.deepStrictEqual(yield* followUpOf, [
+      { delivery_id: `${commandId}#r1`, state: "failed", failure: "queued_after_turn" },
+    ]);
+    assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("a follow-up still unanswered when its turn ends is recorded failed (Sol K4)", () => {
+  const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "recorded" });
+    yield* boundTo(1);
+    yield* routing.followUpRevisions();
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    assert.deepStrictEqual(yield* followUpOf, [
+      { delivery_id: `${commandId}#r1`, state: "failed", failure: "unanswered" },
+    ]);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
+it.effect("a follow-up goes out even after a blind scan decided the steer (Sol K2)", () => {
+  const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const sql = yield* SqlClient.SqlClient;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "recorded" });
+    yield* sql`
+      INSERT INTO factory_steering_applications (
+        command_id, delivery_id, attempt_id, state, opened_at
+      ) VALUES (${commandId}, ${firstDelivery}, ${attempt1}, 'decided', '1970-01-01T00:00:00.000Z')
+    `;
+    yield* boundTo(1);
+    assert.strictEqual(yield* routing.followUpRevisions(), 1);
+    assert.strictEqual(adapter.delivered[1]?.deliveryId, `${commandId}#r1`);
+  }).pipe(Effect.provide(testLayer(adapter)));
+});
+
 it.effect("hands a Send to the adapter once when two routes race", () => {
   const adapter = fakeAdapter();
   return Effect.gen(function* () {

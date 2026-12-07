@@ -21,7 +21,7 @@ const SAFE_ID = /^[\w:.#-]+$/;
 const tokenOf = (commandId: string) =>
   SAFE_ID.test(commandId) ? commandId : encodeURIComponent(commandId);
 
-const steerHeader = (commandId: string, binding: HeaderBinding): string =>
+export const steerHeader = (commandId: string, binding: HeaderBinding): string =>
   `${PREFIX}${tokenOf(commandId)}${
     binding.kind === "material"
       ? ` · intent revision ${binding.revision}`
@@ -49,6 +49,26 @@ export const deliveredSteerText = (
     tokenOf(commandId),
     binding.kind === "material" ? binding.revision : null,
   )}`;
+
+/**
+ * Q4 slice 4b (Fable 20:45 UTC): a revision bound after delivery reaches the agent by one
+ * follow-up into the same turn: the header naming the revision, this fixed line, and the citation
+ * line. Its hand-off id keeps the command's, so receipts map back (`<commandId>#r<revision>`).
+ */
+export const revisionFollowUpBody = (revision: number): string =>
+  `The correction above is now bound to intent revision ${revision}.`;
+
+export const revisionFollowUpText = (commandId: string, revision: number): string =>
+  deliveredSteerText(commandId, { kind: "material", revision }, revisionFollowUpBody(revision));
+
+export const revisionFollowUpId = (commandId: string, revision: number): string =>
+  `${commandId}#r${revision}`;
+
+/** The revision a follow-up's hand-off id names, or null for any other hand-off. */
+export const followUpRevisionOf = (commandId: string, deliveryId: string): number | null => {
+  const match = /^#r([1-9][0-9]*)$/.exec(deliveryId.slice(commandId.length));
+  return deliveryId.startsWith(commandId) && match !== null ? Number(match[1]) : null;
+};
 
 /**
  * The header only where the factory writes it: the whole first line of a text block, after at

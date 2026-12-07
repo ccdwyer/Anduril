@@ -57,6 +57,7 @@ const fakeRouting = (calls: Array<unknown>, onAcknowledge: Effect.Effect<void> =
           Effect.as({ recorded: true }),
         ),
       expireToolWaits: unused,
+      followUpRevisions: unused,
       observeLate: (input) =>
         Effect.sync(() => calls.push({ late: input })).pipe(Effect.as({ recorded: true })),
       turnEnded: (input) =>
@@ -382,6 +383,7 @@ it.effect("leaves another turn's failing receipt to the worker, never this turn'
             ? Effect.die("write failed")
             : Effect.sync(() => calls.push(input.deliveryId)).pipe(Effect.as({ recorded: true })),
         expireToolWaits: unused,
+        followUpRevisions: unused,
         observeLate: (input) =>
           Effect.sync(() => calls.push({ late: input })).pipe(Effect.as({ recorded: true })),
         turnEnded: (input) =>
@@ -427,6 +429,7 @@ it.effect("keeps a receipt whose write failed, so its turn end applies it", () =
             return { recorded: true };
           }),
         expireToolWaits: unused,
+        followUpRevisions: unused,
         observeLate: (input) =>
           Effect.sync(() => calls.push({ late: input })).pipe(Effect.as({ recorded: true })),
         turnEnded: (input) =>

@@ -20,7 +20,14 @@ import * as SqlError from "effect/sql/SqlError";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import * as SteeringDeliveryAdapter from "./SteeringDeliveryAdapter.ts";
-import { deliveredSteerText, makeHeaderBindingOf } from "./SteeringDeliveredText.ts";
+import {
+  deliveredSteerText,
+  followUpRevisionOf,
+  makeHeaderBindingOf,
+  revisionFollowUpId,
+  revisionFollowUpText,
+} from "./SteeringDeliveredText.ts";
+import { markRevisionDelivered } from "./SteeringApplication.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 import { heldByOf, makeDeliverStop } from "./SteeringStopHolds.ts";
 
@@ -111,6 +118,8 @@ export class SteeringRouting extends Context.Service<
     }) => Effect.Effect<{ readonly recorded: boolean }, RoutingError>;
     /** Blocks tool waits past their deadline, offering Stop and escalation. Returns the count. */
     readonly expireToolWaits: () => Effect.Effect<number, RoutingError>;
+    /** Q4 4b: sends each due revision follow-up once. Returns how many it settled or sent. */
+    readonly followUpRevisions: () => Effect.Effect<number, RoutingError>;
     /**
      * B1-14: call in the same transaction as the coordinator's endTurn for this turn. Hand-offs
      * bound to it that the agent never read move to one checkpointed continuation in the same step
@@ -183,12 +192,28 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       ),
     );
 
-  /** What the agent reads: the factory header (Fable, 17:50 UTC), then the person's text. */
-  const deliveredContent = (row: CommandRow) =>
-    store(headerBindingOf(row.command_id)).pipe(
-      Effect.map((binding) =>
-        deliveredSteerText(row.command_id, binding, decodeSendJson(row.payload_json).content),
-      ),
+  /**
+   * What the agent reads: the factory header (Fable, 17:50 UTC), then the person's text. A header
+   * naming a revision is recorded by hand-off, so its receipt also delivers that revision (Q4 4b).
+   */
+  const deliveredContent = (row: CommandRow, deliveryId: string) =>
+    store(
+      Effect.gen(function* () {
+        const binding = yield* headerBindingOf(row.command_id);
+        if (binding.kind === "material") {
+          yield* sql`
+            INSERT INTO factory_steering_delivery_revisions (
+              delivery_id, command_id, intent_revision
+            ) VALUES (${deliveryId}, ${row.command_id}, ${binding.revision})
+            ON CONFLICT DO NOTHING
+          `;
+        }
+        return deliveredSteerText(
+          row.command_id,
+          binding,
+          decodeSendJson(row.payload_json).content,
+        );
+      }),
     );
 
   const readCommand = (commandId: string) =>
@@ -338,6 +363,18 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           `;
           if (updated === undefined || row.target_attempt_id === null) return false;
           yield* markDuplicate(commandId, now);
+          const [header] = yield* sql<{ readonly intent_revision: number }>`
+            SELECT intent_revision FROM factory_steering_delivery_revisions
+            WHERE delivery_id = ${deliveryId}
+          `;
+          if (header !== undefined) {
+            yield* markRevisionDelivered(
+              sql,
+              commandId,
+              header.intent_revision,
+              observedAtMs ?? DateTime.toEpochMillis(now),
+            );
+          }
           yield* appendEvent({
             ...eventFor(row),
             payload: {
@@ -524,7 +561,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         turnEpoch,
         commandId,
         deliveryId,
-        content: yield* deliveredContent(row),
+        content: yield* deliveredContent(row, deliveryId),
       })
       .pipe(
         Effect.catchTags({
@@ -620,15 +657,137 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       ),
     );
 
+  // Q4 4b: a revision follow-up's receipt delivers its revision; a late finding fails it.
+  const settleFollowUp = (
+    commandId: string,
+    deliveryId: string,
+    outcome: { readonly deliveredAtMs: number } | { readonly failure: string },
+  ) =>
+    store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const delivered = "deliveredAtMs" in outcome;
+          const [followUp] = yield* sql<{ readonly intent_revision: number }>`
+            UPDATE factory_steering_revision_followups
+            SET state = ${delivered ? "delivered" : "failed"},
+                delivered_at = ${
+                  delivered ? DateTime.formatIso(DateTime.makeUnsafe(outcome.deliveredAtMs)) : null
+                },
+                failed_at = ${delivered ? null : now},
+                failure = ${delivered ? null : outcome.failure}
+            WHERE command_id = ${commandId} AND delivery_id = ${deliveryId} AND state = 'sent'
+            RETURNING intent_revision
+          `;
+          if (followUp === undefined) return false;
+          if (delivered) {
+            yield* markRevisionDelivered(
+              sql,
+              commandId,
+              followUp.intent_revision,
+              outcome.deliveredAtMs,
+            );
+          }
+          return true;
+        }),
+      ),
+    );
+
   const acknowledge: SteeringRouting["Service"]["acknowledge"] = Effect.fn(
     "SteeringRouting.acknowledge",
   )(function* ({ commandId, deliveryId, level, observedAtMs }) {
+    if (followUpRevisionOf(commandId, deliveryId) !== null) {
+      const deliveredAtMs = observedAtMs ?? DateTime.toEpochMillis(yield* DateTime.now);
+      return { recorded: yield* settleFollowUp(commandId, deliveryId, { deliveredAtMs }) };
+    }
     return { recorded: yield* recordDelivered(commandId, deliveryId, level, observedAtMs) };
+  });
+
+  /**
+   * Q4 slice 4b (Fable 20:45 UTC): a delivered hand-off whose command was classified material
+   * since, and whose header did not carry that revision, gets one follow-up into the same open
+   * turn. One that cannot be sent is recorded failed; the turn's close then reads the revision as
+   * never delivered. It ignores drain and freeze, as a steer into an open turn does.
+   */
+  const followUpRevisions: SteeringRouting["Service"]["followUpRevisions"] = Effect.fn(
+    "SteeringRouting.followUpRevisions",
+  )(function* () {
+    const due = yield* store(sql<{
+      readonly command_id: string;
+      readonly request_id: string;
+      readonly step_id: string;
+      readonly target_attempt_id: string;
+      readonly delivery_turn_epoch: number | null;
+      readonly intent_revision: number;
+    }>`
+      SELECT c.command_id, c.request_id, c.step_id, c.target_attempt_id, c.delivery_turn_epoch,
+             r.intent_revision
+      FROM factory_steering_commands c
+      JOIN factory_steering_revisions r ON r.command_id = c.command_id
+      WHERE c.delivered_at IS NOT NULL AND c.target_attempt_id IS NOT NULL
+        AND (c.revision_delivered IS NULL OR c.revision_delivered <> r.intent_revision)
+        -- Whatever its verdict, the agent is told while the turn it reached is open (Sol K2).
+        AND NOT EXISTS (
+          SELECT 1 FROM factory_steering_revision_followups f WHERE f.command_id = c.command_id
+        )
+      ORDER BY c.receipt_order
+    `);
+    let sent = 0;
+    for (const row of due) {
+      const attemptId = FactoryAttemptId.make(row.target_attempt_id);
+      const deliveryId = revisionFollowUpId(row.command_id, row.intent_revision);
+      // Only into the turn the hand-off reached: once it ends, its window closes.
+      const open = yield* coordinator.openTurnEpoch(attemptId);
+      const turnEpoch = open !== null && open === row.delivery_turn_epoch ? open : null;
+      const claimed = yield* store(sql`
+        INSERT INTO factory_steering_revision_followups (
+          command_id, delivery_id, intent_revision, attempt_id, turn_epoch, state, sent_at
+        ) VALUES (
+          ${row.command_id}, ${deliveryId}, ${row.intent_revision}, ${attemptId},
+          ${row.delivery_turn_epoch}, 'sent', ${DateTime.formatIso(yield* DateTime.now)}
+        )
+        ON CONFLICT DO NOTHING
+        RETURNING command_id
+      `);
+      if (claimed.length === 0) continue;
+      sent += 1;
+      if (turnEpoch === null) {
+        yield* settleFollowUp(row.command_id, deliveryId, { failure: "turn_ended" });
+        continue;
+      }
+      const ack = yield* adapter
+        .deliver({
+          requestId: FactoryRequestId.make(row.request_id),
+          stepId: FactoryStepId.make(row.step_id),
+          attemptId,
+          turnEpoch,
+          commandId: CommandId.make(row.command_id),
+          deliveryId,
+          content: revisionFollowUpText(row.command_id, row.intent_revision),
+        })
+        .pipe(
+          Effect.catchTags({
+            SteeringDeliveryError: () => Effect.succeed({ _tag: "Error" } as const),
+          }),
+        );
+      if (ack._tag === "Acknowledged") {
+        const deliveredAtMs = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* settleFollowUp(row.command_id, deliveryId, { deliveredAtMs });
+      } else if (ack._tag !== "Pending") {
+        yield* settleFollowUp(row.command_id, deliveryId, {
+          failure: ack._tag === "Error" ? "adapter_error" : "adapter_refused",
+        });
+      }
+    }
+    return sent;
   });
 
   const observeLate: SteeringRouting["Service"]["observeLate"] = Effect.fn(
     "SteeringRouting.observeLate",
   )(function* ({ commandId, deliveryId, reason }) {
+    if (followUpRevisionOf(commandId, deliveryId) !== null) {
+      return { recorded: yield* settleFollowUp(commandId, deliveryId, { failure: reason }) };
+    }
     const from = LATE_FROM[reason];
     const recorded = yield* store(
       sql.withTransaction(
@@ -713,7 +872,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             attemptId,
             fromTurnEpoch: turnEpoch,
             deliveries: yield* Effect.forEach(moved, (row) =>
-              Effect.map(deliveredContent(row), (content) => ({
+              Effect.map(deliveredContent(row, row.delivery_id ?? ""), (content) => ({
                 commandId: CommandId.make(row.command_id),
                 deliveryId: row.delivery_id ?? "",
                 content,
@@ -771,6 +930,13 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at)
               VALUES (${attemptId}, ${turnEpoch}, ${now})
               ON CONFLICT DO NOTHING
+            `;
+            // Q4 4b (Sol K4): this turn's receipts are already in, so a follow-up still unanswered
+            // never reached the agent in it.
+            yield* sql`
+              UPDATE factory_steering_revision_followups
+              SET state = 'failed', failed_at = ${now}, failure = 'unanswered'
+              WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch} AND state = 'sent'
             `;
             // A Stop still awaiting its interrupt of this turn got what it asked for: it is
             // delivered now, holding the step with its hand-offs, so none is carried on below
@@ -1016,6 +1182,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     observeLate,
     resumeContinuations,
     releaseFrozen,
+    followUpRevisions,
   });
 });
 

@@ -535,6 +535,9 @@ function notAppliedText(
       return gt`Not applied yet: the agent acted before the plan change was bound`;
     case "contradicted":
       return gt`Not applied: the agent's next action contradicts it`;
+    // Fable 05:14 UTC: the changed plan it was bound to never reached the agent, so never Ignored.
+    case "revision_not_delivered":
+      return gt`Not applied: the changed plan did not reach the agent before its turn ended`;
     // Fable Q4: the action scan was blind for part of the window, so this is never "ignored".
     case "not_determined":
       switch (blindSource) {

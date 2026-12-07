@@ -121,6 +121,8 @@ const UNHELD_SCAN = "5 seconds";
 const ACTION_SCAN = "5 seconds";
 /** Stop-hold guard: a run that restarts on a stopped step is stopped within about a second. */
 const STOP_HOLD_SWEEP = "1 second";
+/** Q4 4b: a revision follow-up must land before the hand-off's turn ends. */
+const REVISION_FOLLOW_UP_SWEEP = "1 second";
 /** Abandoned holds (register D8): minutes-long deadlines, so a few seconds late is enough. */
 const ESCALATION_SWEEP = "5 seconds";
 
@@ -150,6 +152,14 @@ export const layerWorkers = Layer.effectDiscard(
       routing
         .expireToolWaits()
         .pipe(logFailure("expireToolWaits"), Effect.repeat(Schedule.spaced(TOOL_WAIT_SWEEP))),
+    );
+    yield* forkParked(
+      routing
+        .followUpRevisions()
+        .pipe(
+          logFailure("followUpRevisions"),
+          Effect.repeat(Schedule.spaced(REVISION_FOLLOW_UP_SWEEP)),
+        ),
     );
     yield* forkParked(
       unheld.scan.pipe(logFailure("scanUnheldSends"), Effect.repeat(Schedule.spaced(UNHELD_SCAN))),
