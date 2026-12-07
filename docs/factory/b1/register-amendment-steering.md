@@ -53,6 +53,18 @@ Known limits:
   (`stop.run_ended`), then "Stopped". Its timing sample runs from the Stop's receipt to that turn's actual end; over
   30 s, or no end, is a miss, counted and not dropped. A turn still open 30 s after the request makes the hold
   "not holding".
+- Abandoned-hold drill (Fable, 2026-12-07 03:16 UTC), an unscored drill that counts as a partial result:
+  - The server escalates abandoned holds on a 5 s sweep. The drill shortens the deadlines with
+    `T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS` and `T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS`; the real ones
+    are 10 and 30 minutes. Both pairs are written in the run record before the run.
+  - With one principal the drill checks: both `hold.escalated` events, `author` before `owner`, at the written
+    deadlines; the hold stays held for at least twice the second deadline with no release, automatic clarify or
+    work; each escalation shows in the UI at its level, not only in the event log; a late sweep past both deadlines
+    still emits `author` first.
+  - The report states the accepted sentence and adds that § 3.7's requirement of two distinct identities was not
+    met. § 3.7 stays open until escalations reach two different principals (two simulated principals through the
+    real RPC handlers suffice, per Q9) and `hold.escalated` names who it went to, or until a signed D9 deviation
+    when the B1 exit report is drafted.
 - Stop holds (Fable, 2026-12-07 04:19 UTC):
   - Known defect F1 is accepted at `faad4a2e2a`: `run_ended_at` is ingest time. No Stop timing sample is scored
     from it until it is fixed.
@@ -150,8 +162,10 @@ listed separately where it is still to do. Detail and limits are in
 
 - Q8: both live checks satisfied their conditions (Fable, 20:42 UTC), with the Claude Code version recorded for
   every scored run. A factory Stop with a steer queued in Claude let a second run start (Composer's live check);
-  Fable's Stop-hold guard, with its 02:44 and 02:47 UTC rulings, is built (uncommitted until reviewed) and
-  needs a live recheck on Claude.
+  Fable's Stop-hold guard, with its 02:44 and 02:47 UTC rulings, is committed locally (`faad4a2e2a`,
+  `3562d94ce9`) with known defects F1, S1 and S2. It stays a prerequisite until the Stop settlement slice has no
+  open blocker and the composer's part has landed (Fable 04:19 UTC), and it needs a live recheck on Claude.
+- § 3.7, abandoned holds: escalation to two distinct principals (see the drill limit above).
 - Q2's 40-message calibration.
 - Q3, Q4 and Q5 wiring, Q6 and Q7 wiring, and the provenance allowlist gate.
 - The R10 Send step in the qualification driver (Live Progress), to the rules above.

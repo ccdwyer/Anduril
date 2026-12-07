@@ -107,6 +107,13 @@ export const layerStopHolds = SteeringStopHolds.layer.pipe(
   Layer.provide(layerRouting),
 );
 
+/** The abandoned-hold escalation's sweep, on routing's coordinator. */
+const layerResolution = SteeringResolution.layer.pipe(
+  Layer.provide(SteeringClassification.layer),
+  Layer.provide(SteeringClassifierModel.layerUnconfigured),
+  Layer.provide(layerRouting),
+);
+
 const TOOL_WAIT_SWEEP = "10 seconds";
 /** Fable Q10 (15:52 UTC) needs no synchronous detection; the composer also scans on read. */
 const UNHELD_SCAN = "5 seconds";
@@ -114,6 +121,8 @@ const UNHELD_SCAN = "5 seconds";
 const ACTION_SCAN = "5 seconds";
 /** Stop-hold guard: a run that restarts on a stopped step is stopped within about a second. */
 const STOP_HOLD_SWEEP = "1 second";
+/** Abandoned holds (register D8): minutes-long deadlines, so a few seconds late is enough. */
+const ESCALATION_SWEEP = "5 seconds";
 
 /** Off unless T3CODE_FACTORY=1, like the ingestor. */
 export const layerWorkers = Layer.effectDiscard(
@@ -124,6 +133,7 @@ export const layerWorkers = Layer.effectDiscard(
     const unheld = yield* FactoryUnheldSends.FactoryUnheldSends;
     const actions = yield* SteeringActionScan.SteeringActionScan;
     const stopHolds = yield* SteeringStopHolds.SteeringStopHolds;
+    const resolution = yield* SteeringResolution.SteeringResolution;
     const startedAt = yield* DateTime.now;
     yield* SteeringSignals.startAcknowledger;
     const logFailure = (task: string) =>
@@ -153,6 +163,12 @@ export const layerWorkers = Layer.effectDiscard(
         Effect.repeat(Schedule.spaced(STOP_HOLD_SWEEP)),
       ),
     );
+    yield* forkParked(
+      resolution.escalateDue.pipe(
+        logFailure("escalateDue"),
+        Effect.repeat(Schedule.spaced(ESCALATION_SWEEP)),
+      ),
+    );
   }),
 ).pipe(
   Layer.provide(
@@ -162,6 +178,7 @@ export const layerWorkers = Layer.effectDiscard(
       FactoryUnheldSends.layer,
       layerActionScan,
       layerStopHolds,
+      layerResolution,
     ),
   ),
 );
@@ -173,7 +190,7 @@ export const layerRpc = SteeringRpc.layer.pipe(
       SteeringReceipts.layer,
       SteeringStops.layer,
       SteeringEscalations.layer,
-      SteeringResolution.layerWith(SteeringResolution.DEFAULT_ESCALATION_DEADLINES),
+      layerResolution,
       FactoryUnheldSends.layer,
       FactoryAgentSendGate.layer,
     ).pipe(
