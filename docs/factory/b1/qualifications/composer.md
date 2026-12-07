@@ -564,9 +564,59 @@ a person's session token can still send as that person by the ordinary path. Cod
 not only to threads of factory requests. With the flag on, every new root is a factory request unless the drain
 refuses it, and Steering's 17:41 check found that no stock client sends these values.
 
-**Lines outside `apps/server/src/factory/`.** All are launch wiring, apart from the one ws.ts line.
+**Every client entry point (Fable 2026-12-07 20:43 UTC).** Commit 2 (`6e83d5ea93`) gated only the dispatch path, so a
+client could still launch a thread, or save a scheduled task, labelled `server`, `mcp` or `provider`. The commit
+"factory: gate every client entry point that names a provenance" closes that gap. With `T3CODE_FACTORY=1`:
 
-- `ws.ts` L145 (import) and L2200: one `Effect.andThen(checkClientProvenance(command))` before the stock-Send gate.
+- `orchestration.dispatchCommand` (WS): `checkClientProvenance`, as before. A command's `creationSource` must be on the
+  allowlist, and it may not name a `scheduledTaskId`, on its own or in `thread.create`'s `initialMessage`.
+- `orchestration.launchThread` (WS): `checkClientLaunchProvenance`. A `creationSource` outside the allowlist is
+  refused. The launch input has no actor and no scheduled task.
+- `scheduledTasksUpsert` (WS): `checkClientScheduledTaskProvenance`. A task's runs dispatch with its stored source and
+  actor, so a `creationSource` outside the allowlist is refused, and so is a `createdBy` other than `user`. An edit may
+  repeat the source its task already has (the mobile app saves an edit with the stored source, which is `mcp` for a
+  task an agent made), since that names nothing new. That holds only on an edit sent with `requireExisting`, as web
+  and mobile send it, so a task deleted after the check is not recreated with that source. On an edit the server keeps the task's stored actor.
+
+On launch and upsert a missing source stays allowed, and the server stores it as `web` (`?? "web"`), as on stock
+servers. On dispatch the command variants that carry a provenance require `creationSource` in the wire schema. With
+the flag off nothing changes. Tests: `ClientProvenance.test.ts`, each source on each path, each actor on the scheduled
+task, an edit repeating its stored source, and the flag off.
+
+Checked and found clean, because none takes a client creation source, actor or scheduled task as provenance:
+
+- WS, other orchestration methods: `forceStopThread`, `stopWorkflow`, and the reads and subscriptions
+  (`getArchivedShellSnapshot`, `getFullThreadDiff`, `getNativeChildWork`, `getOlderSettledThreads`, `getThreadFamily`,
+  `getThreadLinkMetadata`, `getThreadProjection`, `getThreadTitles`, `getTurnDiff`, `getTurnItem`,
+  `getWorkflowScript`, `getWorktreeThreadIds`, `searchThread`, `searchThreadStream`, `searchThreads`,
+  `subscribeCommandOutput`, `subscribePromptSuggestion`, `subscribeShell`, `subscribeThread`).
+- WS, other scheduled-task methods: `scheduledTasksSetEnabled`, `scheduledTasksDelete`, `scheduledTasksRunNow`,
+  `scheduledTasksRotateWebhookToken`, `scheduledTasksListWebhookDeliveries`, `scheduledTasksGetWebhookDelivery` and
+  `scheduledTasksSubscribe`. They name an existing task to act on, and its runs use the provenance stored with it.
+  That includes tasks an agent made through MCP and tasks saved before this gate; the gate checks only what a WS upsert
+  supplies.
+- WS, every other method group, by payload schema (`packages/contracts/src/rpc.ts`) and handler: the factory steering
+  RPCs (`FACTORY_STEERING_WS_METHODS`, including `send`, `confirm` and `withdraw`), the workflow RPCs and the remaining
+  `WS_METHODS`. None takes these fields.
+- Contract schemas with these fields that no client sends: `OrchestrationV2AppThread`,
+  `OrchestrationV2ConversationMessage`, `OrchestrationV2TurnItem`, `OrchestrationV2TurnItemJson` and
+  `OrchestrationV2ThreadShell` are server output. The `orchestratorMcp.ts` inputs are the agent's MCP path, not a
+  client's.
+- HTTP: the scheduled-task webhook (`scheduledTasks/webhookRoute.ts`, signed, runs the stored task); the guest routes
+  (`guest/http.ts`, whose message submit sets provenance on the server); and `http.ts`, `orchestration-v2/http.ts`,
+  `project/http.ts`, `peer/http.ts`, `peer/linkThreadHttp.ts`, `pullRequest/http.ts`, `auth/http.ts`,
+  `auth/mcpOAuthHttp.ts`, `cloud/http.ts`, `speech/http.ts`, `mcp/McpHttpServer.ts`, `mcp/McpGatewayHttp.ts`,
+  `relay/AgentAwarenessRelay.ts`, `assets/AttachmentUpload.ts`, the device proxy (`device/DeviceHubProxy.ts`), the
+  browser stream (`preview/ServerBrowserStream.ts`), the preview tunnel (`preview/PreviewTunnel.ts`) and the speech
+  stream (`speech/stream.ts`). None reads these fields from a request.
+
+Any future client entry point that accepts a creation source, an actor or a scheduled task must go through the same
+check.
+
+**Lines outside `apps/server/src/factory/`.** All are launch wiring, apart from the ws.ts provenance lines.
+
+- `ws.ts` L145–149 (import), L2204 (`checkClientProvenance` before the stock-Send gate), L2392
+  (`checkClientLaunchProvenance`) and L2621–2624 (`checkClientScheduledTaskProvenance` before the upsert).
 - `mcp/McpSessionRegistry.ts` L23–24 and L141–149: an optional `withheld` set the credential never carries.
 - `mcp/OrchestratorMcpService.ts` L3574–3579: `create_threads` records the caller as spawner.
 - `mcp/toolkits/project/handlers.ts` L513: `t3_thread_launch` passes the caller.
