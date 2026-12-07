@@ -37,9 +37,8 @@ describe("driver provenance", () => {
       NodeFS.writeFileSync(NodePath.join(repo, "scripts/factory/driver.ts"), "three\n");
       assert.deepStrictEqual(driverVersion(repo), { commit: second, uncommitted: true });
 
-      // The record carries the start reading.
-      const record = JSON.parse(JSON.stringify({ trialId: "t", driver: atStart }));
-      assert.deepStrictEqual(record.driver, { commit: first, uncommitted: false });
+      // The reading a record carries is still the one from trial start (Sol R1 S1).
+      assert.deepStrictEqual(atStart, { commit: first, uncommitted: false });
     } finally {
       NodeFS.rmSync(repo, { recursive: true, force: true });
     }
