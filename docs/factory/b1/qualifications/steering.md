@@ -172,6 +172,18 @@ credential files". Conditions for the uid step: reads are attempted from the bui
 files at the usual locations; the user is unprivileged; sudoers allows running only as that user; worktrees are
 not readable across projects; the commands to add and remove it are documented.
 
+## Q7. Thread roles (2026-12-06 02:39 UTC)
+
+Q7 is about threads, not people (Q9 covers which person's session acts as PM or owner). Each thread gets an
+immutable role, `builder` or `pm`, written by the server in the transaction that creates the thread. The B1-16
+launch gate reads it to decide whether a provider session starts with builder restrictions.
+
+**Today no thread carries a role, so the Q6 part-one builder restrictions apply to no launch path yet**
+(Fable, 2026-12-07 05:15 UTC). When Q7 lands, Fable gets: the table from each thread creation path (every
+upstream `creationSource` and lineage case) to its role; for each path mapped to `pm`, whether its thread runs an
+agent with shell access; and the test showing that an unknown or new path resolves to `builder` and that a
+missing or ambiguous role refuses to start. Q7 keeps its place in the queue, after Q5 (Fable, 05:15 UTC).
+
 ## Q8. Claude corrections during a run (2026-12-06 05:57 UTC)
 
 **Ruling (option B).** Claude is never handed a factory steer for now. (Superseded by the binding design below:
@@ -535,7 +547,7 @@ checks MCP calls only; the sender is the calling thread the server attached to t
   work, so only the author rule applies to it.
 - **Membership and ancestry** come from upstream lineage (`requestMembership.ts`), the same lookup the client gate
   uses. A request follows the subagent parent chain, not `rootThreadId`, so a fork's subagent belongs to the fork.
-  The Q7 role table does not exist yet; when it lands it becomes the membership source, on the same chain.
+  No thread carries a Q7 role yet (see Q7).
 - **Only an agent's own message counts as its send.** A message that a person or the server wrote, such as a
   scheduled task's prompt, is not an agent's send even when an agent triggers it. A scheduled task's prompt is
   still refused into a held step or a running request, by its own check (Fable, 04:21 UTC; see Q8).
@@ -792,8 +804,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q10: agents may approve their subagents' ordinary permission requests. This goes in the B1 report, which counts
   agent approvals from the record's `answer_kind` (Fable, 16:25 UTC). Stock MCP sends answers only, so the count is
   zero until an approval path exists.
-- Q7: when the role mapping constant goes to Fable, it must say which `pm` threads run an agent with shell access
-  (Fable, 16:25 UTC).
+- Q7: no thread carries a role yet, so the Q6 part-one builder restrictions apply to no launch path (Fable,
+  05:15 UTC). What goes to Fable when it lands is listed under Q7.
 - Q10: a root the drain refused counts as a factory request for agent sends until the ingest records it as stock. That
   errs toward refusing and recording.
 - Q10: a person who acts through an outside MCP client or a linked environment is refused as outside the request. In
