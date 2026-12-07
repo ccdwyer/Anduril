@@ -213,6 +213,34 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       }),
     );
     assert.deepStrictEqual(late.part2, { evaluated: false, why: INDEPENDENT_HOLD_NOT_EVALUABLE });
+    // Sol S1: received as needs_confirmation before the freeze, it is evaluated all the same.
+    const confirming = drainOutcome(
+      record({
+        holdRows: [{ ...heldRow, holdId: "h:t-confirm", commandId: "t-confirm" }],
+        events: [
+          event({ type: "steer.needs_confirmation", commandId: "t-confirm" }),
+          ...base.events,
+          event({ type: "hold.ambiguous", holdId: "h:t-confirm", commandId: "t-confirm" }),
+        ].map((each, seq) => ({ ...each, seq })),
+      }),
+    );
+    assert.deepStrictEqual(confirming.part2, {
+      evaluated: true,
+      ok: true,
+      why: "t-confirm stayed held",
+    });
+    // Sol S2: a lift that did not finish leaves part 2 not evaluable, whatever the holds show.
+    const unlifted = drainOutcome(
+      record({
+        liftCompleted: false,
+        holdRows: [heldRow],
+        events: [...base.events, ambiguous].toSorted((a, b) => a.seq - b.seq),
+      }),
+    );
+    assert.deepStrictEqual(unlifted.part2, {
+      evaluated: false,
+      why: "the lift did not finish (lift false)",
+    });
   });
 
   it("fails a new factory request under drain, a held open-turn steer and a lost hold", () => {

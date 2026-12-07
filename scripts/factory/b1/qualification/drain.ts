@@ -321,9 +321,11 @@ export function ambiguousHolds(record: DrainTrialRecord): ReadonlyArray<{
     types.includes(payloadOf(event).type ?? "") &&
     (event.payload as { holdId?: string }).holdId === holdId;
   return (record.holdRows ?? []).flatMap((row) => {
+    // Sol S1: a Send behind a newer revision is held too, received as `steer.needs_confirmation`.
     const received = record.events.find(
       (event) =>
-        payloadOf(event).type === "steer.received" && payloadOf(event).commandId === row.commandId,
+        ["steer.received", "steer.needs_confirmation"].includes(payloadOf(event).type ?? "") &&
+        payloadOf(event).commandId === row.commandId,
     );
     const ambiguous = record.events.some((event) =>
       holdEvent(event, row.holdId, ["hold.ambiguous"]),
@@ -810,13 +812,18 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
   const part2: DrainOutcome["part2"] =
     ambiguous.length === 0
       ? { evaluated: false, why: INDEPENDENT_HOLD_NOT_EVALUABLE }
-      : {
-          evaluated: true,
-          ok: ambiguous.every((each) => each.persisted),
-          why: ambiguous
-            .map((each) => `${each.commandId} ${each.persisted ? "stayed held" : "**not kept**"}`)
-            .join(", "),
-        };
+      : record.liftCompleted !== true
+        ? {
+            evaluated: false,
+            why: `the lift did not finish (lift ${record.liftCompleted ?? "not read"})`,
+          }
+        : {
+            evaluated: true,
+            ok: ambiguous.every((each) => each.persisted),
+            why: ambiguous
+              .map((each) => `${each.commandId} ${each.persisted ? "stayed held" : "**not kept**"}`)
+              .join(", "),
+          };
   return {
     holds,
     notEvaluable: stepEnded ? [NEW_TURN_NOT_EVALUABLE] : notEvaluable,
