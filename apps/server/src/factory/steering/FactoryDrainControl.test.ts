@@ -66,7 +66,7 @@ it.effect("keeps who changed the control and why, and records no repeat", () =>
         role: "owner",
         reason: "already open",
       }),
-      { changed: false },
+      { changed: false, previousMode: "open" },
     );
     yield* Effect.all(
       [

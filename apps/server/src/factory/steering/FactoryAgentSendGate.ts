@@ -46,7 +46,7 @@ type Refusal =
 
 const REFUSALS: Record<Refusal | "unrecorded", string> = {
   frozen:
-    "The factory is frozen, so agent sends into a factory request are refused until it lifts.",
+    "The factory is frozen, so agent sends and delegations in a factory request are refused until it lifts.",
   outside_request:
     "This thread belongs to a running factory request that this agent is not part of, so it cannot send to it.",
   not_descendant:
@@ -394,6 +394,22 @@ export const layer = Layer.effect(
               commandId: command.commandId,
               commandType: command.type,
               cause: REFUSALS.step_stopped,
+            });
+          }
+          // Fable Q10 (16:05 UTC): freeze refuses a delegation from a factory request too; it
+          // would start new work there. A failed read refuses.
+          const parentFrozen =
+            parent === null
+              ? false
+              : yield* Effect.gen(function* () {
+                  if ((yield* readControlMode(sql)) !== "freeze") return false;
+                  return (yield* requestOf(parent)) !== null;
+                }).pipe(Effect.catchTags({ SqlError: () => Effect.succeed(true) }));
+          if (parentFrozen) {
+            return yield* new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: REFUSALS.frozen,
             });
           }
           if (!(yield* forgesHeader(command))) return yield* dispatch;

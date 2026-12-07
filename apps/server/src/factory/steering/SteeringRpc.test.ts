@@ -14,7 +14,10 @@ import {
   ProviderInstanceId,
   SteeringAuthorId,
   ThreadId,
+  TrimmedNonEmptyString,
   WsRpcGroup,
+  type FactoryControlMode,
+  type SteeringComposerState,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Scope from "effect/Scope";
@@ -29,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import { RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as RpcAuthorization from "../../auth/RpcAuthorization.ts";
@@ -74,6 +78,9 @@ const twoPrincipals = Layer.succeed(
       })[session.subject] ?? null,
     projectOwner: () => SteeringAuthorId.make("owner:olga"),
     requestPm: () => SteeringAuthorId.make("pm:alice"),
+    // Fable Q5 (b): the owner, and Alice as the pilot lead.
+    controlRoleOf: (actor) =>
+      actor === "owner:olga" ? "owner" : actor === "pm:alice" ? "lead" : null,
   }),
 );
 
@@ -142,6 +149,7 @@ const layerWith = (
   identity: Layer.Layer<SteeringIdentity.SteeringIdentity>,
   upstream: Layer.Layer<ThreadManagement.ThreadManagementService | ProviderInstanceRegistry>,
   factory = true,
+  sqlite: typeof Sqlite.layerMemory = Sqlite.layerMemory,
 ) =>
   SteeringRuntime.layerRpc.pipe(
     // The same layer value the runtime uses inside, so it is the same instance (memoized).
@@ -149,7 +157,7 @@ const layerWith = (
     Layer.merge(SteeringRuntime.layerStopHolds),
     Layer.merge(SteeringRuntime.layerTurnHooks),
     Layer.provideMerge(FactoryCoordinator.layer),
-    Layer.provideMerge(Sqlite.layerMemory),
+    Layer.provideMerge(sqlite),
     Layer.provide(Layer.mergeAll(identity, upstream)),
     Layer.provide(
       Layer.succeed(
@@ -325,6 +333,8 @@ const writes = {
     ),
   escalate: (rpc, session) => rpc.escalate({ commandId: x }, session),
   releaseStop: (rpc, session) => rpc.releaseStop({ stopCommandId: x }, session),
+  setControl: (rpc, session) =>
+    rpc.setControl({ mode: "freeze", reason: TrimmedNonEmptyString.make("drill") }, session),
 } satisfies Record<keyof typeof FACTORY_STEERING_WS_METHODS, Write | null>;
 const mcp: Session = { subject: "mcp-client", scopes: operate };
 const readOnly: Session = { subject: "desktop", scopes: [AuthOrchestrationReadScope] };
@@ -952,6 +962,241 @@ const stopChild = (commandId: string) => ({
   requestId,
   stepId: childStep,
 });
+
+it.effect(
+  "sets the control by role, shows why and when, and lifts what freeze held (B1-18)",
+  () => {
+    const { upstream, dispatched } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed;
+      const reason = (text: string) => TrimmedNonEmptyString.make(text);
+      const control = (state: SteeringComposerState) => [
+        state.controlMode,
+        state.controlReason,
+        state.controlSetAtMs,
+      ];
+      assert.deepEqual(control(yield* rpc.getComposerState({ requestId }, alice)), [
+        "open",
+        null,
+        null,
+      ]);
+      // Fable Q5 (b): Bob holds no control role; Alice, the pilot lead, tightens but never loosens.
+      const refusal = (mode: FactoryControlMode, session: Session) =>
+        Effect.map(Effect.flip(rpc.setControl({ mode, reason: reason("x") }, session)), (error) => [
+          error.mode,
+          error.reason,
+        ]);
+      assert.deepEqual(yield* refusal("freeze", bob), ["freeze", "not_permitted"]);
+      assert.deepEqual(
+        yield* rpc.setControl({ mode: "freeze", reason: reason("incident") }, alice),
+        {
+          changed: true,
+          mode: "freeze",
+          previousMode: "open",
+        },
+      );
+      const frozenAt = DateTime.toEpochMillis(yield* DateTime.now);
+      assert.deepEqual(yield* refusal("drain", alice), ["drain", "loosen_needs_owner"]);
+      assert.deepEqual(yield* rpc.setControl({ mode: "freeze", reason: reason("again") }, olga), {
+        changed: false,
+        mode: "freeze",
+        previousMode: "freeze",
+      });
+
+      // The child's turn ended: this Send needs a new turn, which freeze holds.
+      yield* endTurn;
+      const held = CommandId.make("command:held");
+      yield* rpc.send(sendTo(held), alice);
+      yield* sql`
+      UPDATE factory_steering_holds SET frozen_at = '2026-12-07T00:00:00.000Z'
+      WHERE command_id = ${held}
+    `;
+      const frozenState = yield* rpc.getComposerState({ requestId }, alice);
+      const [mode, why, setAt] = control(frozenState);
+      assert.deepEqual([mode, why], ["freeze", "incident"]);
+      assert.strictEqual(setAt, frozenAt);
+      // While frozen a lift is never shown as owed.
+      assert.isNull(frozenState.liftIncomplete);
+      const receiptOf = (state: SteeringComposerState) =>
+        state.receipts.find((receipt) => receipt.commandId === held);
+      assert.deepInclude(receiptOf(frozenState), {
+        deliveryState: "received",
+        frozen: true,
+        holdFrozen: true,
+      });
+      // A hand-off carried to a continuation is frozen only until that continuation is authorized.
+      const carried = CommandId.make("command:carried");
+      yield* rpc.send(sendTo(carried), alice);
+      yield* sql`
+        UPDATE factory_steering_commands
+        SET delivery_state = 'routed', delivery_id = ${`${carried}#1`}, continued_from_epoch = 99
+        WHERE command_id = ${carried}
+      `;
+      yield* sql`
+        INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at, continuation)
+        VALUES (${child.attempt}, 99, '2026-12-07T00:00:00.000Z', 'pending')
+      `;
+      const carriedFrozen = () =>
+        Effect.map(
+          rpc.getComposerState({ requestId }, alice),
+          (state) => state.receipts.find((receipt) => receipt.commandId === carried)?.frozen,
+        );
+      assert.isTrue(yield* carriedFrozen());
+      // A Stop caught it in flight: the continuation will not carry it, so it is not frozen.
+      yield* sql`
+        INSERT INTO factory_steering_stops (
+          command_id, payload_json, request_id, attempt_id, state, received_at
+        ) VALUES ('stop:carried', '{}', ${requestId}, ${child.attempt}, 'delivered', '0')
+      `;
+      yield* sql`
+        INSERT INTO factory_steering_stop_in_flight (stop_command_id, command_id)
+        VALUES ('stop:carried', ${carried})
+      `;
+      assert.isFalse(yield* carriedFrozen());
+      yield* sql`DELETE FROM factory_steering_stop_in_flight`;
+      yield* sql`UPDATE factory_steering_turn_ends SET continuation = 'starting'`;
+      assert.isFalse(yield* carriedFrozen());
+      yield* sql`UPDATE factory_steering_turn_ends SET continuation = 'started'`;
+      assert.deepEqual(dispatched, []);
+
+      // The owner lifts it: the held Send is routed again with a fresh check, which finds no turn.
+      assert.deepEqual(yield* rpc.setControl({ mode: "open", reason: reason("fixed") }, olga), {
+        changed: true,
+        mode: "open",
+        previousMode: "freeze",
+      });
+      const lifted = yield* rpc.getComposerState({ requestId }, alice);
+      assert.deepEqual(control(lifted).slice(0, 2), ["open", "fixed"]);
+      assert.isNull(lifted.liftIncomplete);
+      assert.deepInclude(receiptOf(lifted), {
+        deliveryState: "blocked",
+        frozen: false,
+        holdFrozen: false,
+      });
+      assert.equal(receiptOf(lifted)?.status.blockedReason, "no_open_turn");
+      // A lift still owed (a disconnect, or a crash, before it ran) is finished by a retry of the
+      // same mode, which changes nothing else.
+      yield* sql`
+        INSERT INTO factory_steering_control_changes (
+          mode, previous_mode, set_by, role, set_at, reason
+        ) VALUES ('open', 'freeze', 'owner:olga', 'owner', '2026-12-07T00:00:00.000Z', 'retry')
+      `;
+      assert.deepEqual(yield* rpc.setControl({ mode: "open", reason: reason("retry") }, olga), {
+        changed: false,
+        mode: "open",
+        previousMode: "open",
+      });
+      assert.deepEqual(
+        yield* sql`SELECT COUNT(*) AS pending FROM factory_steering_control_changes
+                   WHERE previous_mode = 'freeze' AND lift_completed_at IS NULL`,
+        [{ pending: 0 }],
+      );
+      // Outside freeze, a Send not yet routed is only in flight, never frozen.
+      yield* sql`
+        UPDATE factory_steering_commands SET delivery_state = 'received' WHERE command_id = ${held}
+      `;
+      assert.isFalse(receiptOf(yield* rpc.getComposerState({ requestId }, alice))?.frozen);
+      assert.deepEqual(
+        yield* sql`SELECT COUNT(*) AS pending FROM factory_steering_control_changes
+                 WHERE previous_mode = 'freeze' AND lift_completed_at IS NULL`,
+        [{ pending: 0 }],
+      );
+
+      // Fable 06:08 UTC: a lift that did not finish shows what this request still has held by
+      // it, neither open nor frozen; another request's held work is not counted.
+      yield* sql`
+        INSERT INTO factory_steering_control_changes (
+          mode, previous_mode, set_by, role, set_at, reason
+        ) VALUES ('open', 'freeze', 'owner:olga', 'owner', '2026-12-07T00:00:00.000Z', 'cut')
+      `;
+      yield* sql`UPDATE factory_steering_turn_ends SET continuation = 'pending' WHERE turn_epoch = 99`;
+      yield* sql`
+        INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at, continuation)
+        VALUES ('attempt:elsewhere', 1, '2026-12-07T00:00:00.000Z', 'pending')
+      `;
+      yield* sql`CREATE TEMP TABLE elsewhere AS SELECT * FROM factory_steering_commands
+                 WHERE command_id = ${held}`;
+      yield* sql`UPDATE elsewhere SET command_id = 'command:elsewhere',
+                 request_id = 'request:elsewhere', receipt_order = receipt_order + 1000`;
+      yield* sql`INSERT INTO factory_steering_commands SELECT * FROM elsewhere`;
+      assert.deepEqual((yield* rpc.getComposerState({ requestId }, alice)).liftIncomplete, {
+        sends: 1,
+        continuations: 1,
+      });
+      // Frozen again: the lift is still owed, but the composer shows the freeze.
+      yield* rpc.setControl({ mode: "freeze", reason: reason("again") }, alice);
+      assert.isNull((yield* rpc.getComposerState({ requestId }, alice)).liftIncomplete);
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);
+
+it.effect(
+  "a lift finishing while the composer reads never shows half of each (Sol confirm N2)",
+  () => {
+    const { upstream } = harness();
+    // Right after the composer reads that a lift is owed, a sweep finishes it from another fiber.
+    const hook: { armed: boolean; fire: Effect.Effect<void> } = { armed: false, fire: Effect.void };
+    const hookedSql = Layer.effect(
+      SqlClient.SqlClient,
+      Effect.map(SqlClient.SqlClient, (real) => {
+        const call = (strings: TemplateStringsArray, ...values: ReadonlyArray<unknown>) => {
+          const statement: Effect.Effect<unknown, SqlError.SqlError> = Reflect.apply(real, real, [
+            strings,
+            ...values,
+          ]);
+          if (!hook.armed || !strings.join("?").includes("AS owed")) return statement;
+          hook.armed = false;
+          return Effect.tap(statement, () => hook.fire);
+        };
+        return new Proxy(real, {
+          apply: (_target, _this, args) => Reflect.apply(call, undefined, args),
+        });
+      }),
+    ).pipe(Layer.provideMerge(Sqlite.layerMemory));
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed;
+      yield* rpc.send(sendTo("command:carried"), alice);
+      yield* sql`
+      INSERT INTO factory_steering_control_changes (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES ('freeze', 'open', 'owner:olga', 'owner', '2026-12-07T00:00:00.000Z', 'incident'),
+             ('open', 'freeze', 'owner:olga', 'owner', '2026-12-07T00:00:01.000Z', 'fixed')
+    `;
+      yield* sql`
+      INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at, continuation)
+      VALUES (${child.attempt}, 99, '2026-12-07T00:00:00.000Z', 'pending')
+    `;
+      // The sweep's finish: the continuation started and the lift marked done, in one transaction.
+      const finish = sql.withTransaction(
+        Effect.andThen(
+          sql`UPDATE factory_steering_turn_ends SET continuation = 'started' WHERE turn_epoch = 99`,
+          sql`UPDATE factory_steering_control_changes SET lift_completed_at = '2026-12-07T00:00:02Z'
+            WHERE previous_mode = 'freeze'`,
+        ),
+      );
+      // Forked here, outside any transaction of the composer's, as the sweep's own fiber is.
+      const go = yield* Deferred.make<void>();
+      const sweep = yield* Effect.forkChild(Effect.andThen(Deferred.await(go), finish));
+      hook.fire = Effect.gen(function* () {
+        yield* Deferred.succeed(go, undefined);
+        // Room for the sweep to finish, if nothing holds it back.
+        for (let tick = 0; tick < 50; tick += 1) yield* Effect.yieldNow;
+      });
+      hook.armed = true;
+      // Read as the sweep finishes: still owed, with its continuation held.
+      const during = yield* rpc.getComposerState({ requestId }, alice);
+      assert.isFalse(hook.armed);
+      assert.strictEqual(during.controlMode, "open");
+      assert.strictEqual(during.liftIncomplete?.continuations, 1);
+      yield* Fiber.join(sweep);
+      // Read after it: done, and nothing held.
+      assert.isNull((yield* rpc.getComposerState({ requestId }, alice)).liftIncomplete);
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream, true, hookedSql)));
+  },
+);
 
 /** The child's open turn ends, as when an interrupt takes. */
 const endTurn = Effect.gen(function* () {

@@ -303,6 +303,7 @@ const RPC_AGGREGATES = {
   [FACTORY_STEERING_WS_METHODS.stop]: "factory",
   [FACTORY_STEERING_WS_METHODS.escalate]: "factory",
   [FACTORY_STEERING_WS_METHODS.releaseStop]: "factory",
+  [FACTORY_STEERING_WS_METHODS.setControl]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

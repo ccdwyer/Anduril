@@ -182,10 +182,14 @@ const labelOf = (payload: SteeringEventPayload): string => {
       return "Publication outcome unknown: needs a check";
     case "effect.blocked":
       return `Publication refused: ${payload.reason.replaceAll("_", " ")}`;
+    // Fable 18:08 UTC: the mode and its reason; who set it is not shown in B1. The wording
+    // matches Live Progress's mode line.
     case "control.changed":
       return payload.mode === "open"
-        ? `Factory reopened by ${payload.setBy}: ${payload.reason}`
-        : `Factory ${payload.mode === "freeze" ? "frozen" : "draining"} by ${payload.setBy}: ${payload.reason}`;
+        ? `Factory reopened (${payload.reason})`
+        : payload.mode === "freeze"
+          ? `Factory frozen: no new work starts (${payload.reason})`
+          : `Factory draining: no new requests start (${payload.reason})`;
   }
 };
 

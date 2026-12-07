@@ -46,7 +46,7 @@ export class SteeringRoutingStoreError extends Schema.TaggedError<SteeringRoutin
   }
 }
 
-type RoutingError =
+export type RoutingError =
   | SteeringRoutingStoreError
   | SteeringCoordinatorPort.SteeringCoordinatorError
   | FactoryDrainControl.FactoryDrainControlError;
@@ -144,6 +144,11 @@ export class SteeringRouting extends Context.Service<
     readonly routeToCurrent: (
       commandId: CommandId,
     ) => Effect.Effect<SteeringRouteOutcome, RoutingError>;
+    /**
+     * Sends each `target_kept_changing` Send back to routing, at most `MAX_AUTO_REROUTES` times,
+     * unless it was sent again. It waits while frozen. Returns how many it sent back.
+     */
+    readonly rerouteKeptChanging: () => Effect.Effect<number, RoutingError>;
   }
 >()("t3/factory/steering/SteeringRouting") {}
 
@@ -167,6 +172,9 @@ const decodeSendJson = Schema.decodeSync(Schema.fromJsonString(SteeringSend));
 
 /** routeToCurrent: how many times to re-resolve when the attempt moves before the claim. */
 const CURRENT_ATTEMPT_TRIES = 3;
+
+/** rerouteKeptChanging: a step that keeps changing attempt is left to its author after this. */
+export const MAX_AUTO_REROUTES = 3;
 
 const decodeStopJson = Schema.decodeUnknownSync(Schema.fromJsonString(SteeringStop));
 
@@ -1173,9 +1181,57 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     return { _tag: "NotRoutable", deliveryState: row?.delivery_state ?? null } as const;
   });
 
+  // Fable 06:57 UTC: the sweep slice routes it again on its own, skipping a Send sent again so
+  // the correction is not delivered twice. The reopen checks that in one statement: a Send again
+  // committed first keeps it Blocked, and one committed after finds it no longer Blocked.
+  const rerouteKeptChanging: SteeringRouting["Service"]["rerouteKeptChanging"] = Effect.fn(
+    "SteeringRouting.rerouteKeptChanging",
+  )(function* () {
+    // Under freeze it would only be held again; the first sweep after the lift takes it.
+    if (!(yield* control.admitsNewWork)) return 0;
+    const due = yield* store(sql<{ readonly command_id: string; readonly delivery_state: string }>`
+      SELECT command_id, delivery_state FROM factory_steering_commands
+      WHERE (delivery_state = 'blocked' AND blocked_reason = 'target_kept_changing'
+          AND auto_reroutes < ${MAX_AUTO_REROUTES})
+        -- Reopened by an earlier sweep whose routing failed before its claim: routed again,
+        -- with no further retry charged.
+        OR (delivery_state = 'received' AND auto_reroutes > 0)
+      ORDER BY receipt_order
+    `);
+    let count = 0;
+    for (const row of due) {
+      if (row.delivery_state === "received") {
+        yield* routeToCurrent(CommandId.make(row.command_id));
+        count += 1;
+        continue;
+      }
+      const reopened = yield* store(sql`
+        UPDATE factory_steering_commands
+        SET delivery_state = 'received', blocked_reason = NULL, auto_reroutes = auto_reroutes + 1
+        WHERE command_id = ${row.command_id} AND delivery_state = 'blocked'
+          AND blocked_reason = 'target_kept_changing' AND auto_reroutes < ${MAX_AUTO_REROUTES}
+          AND NOT EXISTS (
+            SELECT 1 FROM factory_steering_commands r WHERE r.resend_of = ${row.command_id}
+          )
+          -- Caught in flight by a Stop, it may be sent again in any state.
+          AND command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
+          -- A freeze committed since the check above: it waits for the lift, no retry spent.
+          AND COALESCE(
+            (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1), 'open'
+          ) <> 'freeze'
+        RETURNING command_id
+      `);
+      if (reopened.length === 0) continue;
+      yield* routeToCurrent(CommandId.make(row.command_id));
+      count += 1;
+    }
+    return count;
+  });
+
   return SteeringRouting.of({
     route,
     routeToCurrent,
+    rerouteKeptChanging,
     acknowledge,
     expireToolWaits,
     turnEnded,

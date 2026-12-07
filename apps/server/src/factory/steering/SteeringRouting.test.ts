@@ -1479,6 +1479,148 @@ it.effect("blocks a confirmed Send on its step when the attempt changes before e
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
 
+/** A step that changes attempt before every claim while `churn.on`. */
+const churningStep = () => {
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: 7,
+  };
+  const churn = { on: true, replacements: 0 };
+  const adapter = fakeAdapter({
+    onCapabilities: Effect.sync(() => {
+      if (!churn.on) return;
+      churn.replacements += 1;
+      state.step = {
+        _tag: "Active",
+        currentAttemptId: FactoryAttemptId.make(`attempt:${churn.replacements + 1}`),
+      };
+    }),
+  });
+  return { state, churn, adapter };
+};
+
+it.effect("routes a target_kept_changing Send again on its own, after any freeze lifts", () => {
+  const { state, churn, adapter } = churningStep();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    assert.strictEqual((yield* routing.routeToCurrent(commandId))._tag, "Blocked");
+    churn.on = false;
+    yield* setControl("freeze");
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+    assert.strictEqual((yield* commandState)?.blocked_reason, "target_kept_changing");
+    yield* setControl("open");
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 1);
+    assert.deepStrictEqual(
+      adapter.delivered.map((input) => [input.commandId, input.attemptId]),
+      [[commandId, state.step._tag === "Active" ? state.step.currentAttemptId : null]],
+    );
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("never routes again a target_kept_changing Send that was sent again", () => {
+  const { state, churn, adapter } = churningStep();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.routeToCurrent(commandId);
+    churn.on = false;
+    yield* receive(makeSend({ commandId: CommandId.make("command:again"), resendOf: commandId }));
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+    assert.strictEqual((yield* commandState)?.blocked_reason, "target_kept_changing");
+    assert.deepStrictEqual(adapter.delivered, []);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("routes again a Send the sweep reopened whose routing failed, charging no retry", () => {
+  const { state, churn, adapter } = churningStep();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const sql = yield* SqlClient.SqlClient;
+    yield* receive();
+    yield* routing.routeToCurrent(commandId);
+    churn.on = false;
+    // As an earlier sweep left it: reopened and charged, then never claimed.
+    yield* sql`
+      UPDATE factory_steering_commands
+      SET delivery_state = 'received', blocked_reason = NULL, auto_reroutes = 1
+      WHERE command_id = ${commandId}
+    `;
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 1);
+    assert.strictEqual(adapter.delivered.length, 1);
+    const [row] = yield* sql<{ readonly auto_reroutes: number }>`
+      SELECT auto_reroutes FROM factory_steering_commands WHERE command_id = ${commandId}
+    `;
+    assert.strictEqual(row?.auto_reroutes, 1);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("a freeze committed during a sweep stops its next reopen, spending no retry", () => {
+  const { state, churn, adapter } = churningStep();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const sql = yield* SqlClient.SqlClient;
+    const second = CommandId.make("command:second");
+    yield* receive();
+    yield* routing.routeToCurrent(commandId);
+    yield* receive(makeSend({ commandId: second }));
+    yield* routing.routeToCurrent(second);
+    churn.on = false;
+    // The first re-route's routing sees a freeze commit before the sweep reaches the second.
+    let froze = false;
+    adapter.onCapabilities = Effect.suspend(() => {
+      if (froze) return Effect.void;
+      froze = true;
+      return setControl("freeze").pipe(Effect.orDie, Effect.asVoid);
+    });
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 1);
+    const [row] = yield* sql<{ readonly delivery_state: string; readonly auto_reroutes: number }>`
+      SELECT delivery_state, auto_reroutes FROM factory_steering_commands
+      WHERE command_id = ${second}
+    `;
+    assert.deepStrictEqual({ ...row }, { delivery_state: "blocked", auto_reroutes: 0 });
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("never routes again a target_kept_changing Send a Stop caught in flight", () => {
+  const { state, churn, adapter } = churningStep();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const sql = yield* SqlClient.SqlClient;
+    yield* receive();
+    yield* routing.routeToCurrent(commandId);
+    churn.on = false;
+    // Its author may Send it again in any state, so the sweep leaves it to them.
+    yield* sql`
+      INSERT INTO factory_steering_stops (
+        command_id, payload_json, request_id, attempt_id, state, received_at
+      ) VALUES ('stop:1', '{}', 'request:1', ${attempt1}, 'delivered', '0')
+    `;
+    yield* sql`
+      INSERT INTO factory_steering_stop_in_flight (command_id, stop_command_id)
+      VALUES (${commandId}, 'stop:1')
+    `;
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+    assert.deepStrictEqual(adapter.delivered, []);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("leaves a step that never settles to its author after the last re-route", () => {
+  const { state, adapter } = churningStep();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.routeToCurrent(commandId);
+    for (let round = 0; round < SteeringRouting.MAX_AUTO_REROUTES; round += 1) {
+      assert.strictEqual(yield* routing.rerouteKeptChanging(), 1);
+      assert.strictEqual((yield* commandState)?.blocked_reason, "target_kept_changing");
+    }
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+    assert.deepStrictEqual(adapter.delivered, []);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
 it.effect("blocks a Send whose retries run out even when freeze starts during the last try", () => {
   const state: FakeSteeringCoordinator.FakeCoordinatorState = {
     step: { _tag: "Active", currentAttemptId: attempt1 },
