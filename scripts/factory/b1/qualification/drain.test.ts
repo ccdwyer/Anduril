@@ -335,6 +335,40 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ok: false,
       why: "none dispatched",
     });
+    // Live Codex: Sends still received at the lift join the continuation with no
+    // `steer.continued`; the dispatch alone shows them, and its parts are checked.
+    const joined = drainOutcome(
+      record({
+        sends: [
+          sent("under_drain", "delivered", 2),
+          sent("open_turn_under_freeze", "delivered", 3),
+          sent("new_turn_1", "received", 4),
+          sent("new_turn_2", "received", 5),
+        ],
+        events: [
+          event({ type: "steer.received", commandId: "t-hold", targetAttemptId: "att:1" }),
+          event({ type: "control.changed", mode: "drain" }),
+          event({ type: "control.changed", mode: "freeze" }),
+          event({ type: "steer.routed", commandId: "t-open_turn_under_freeze", nextTurn: false }),
+          event({ type: "control.changed", mode: "open" }),
+          event({ type: "steer.routed", commandId: "t-new_turn_1" }),
+          event({ type: "steer.routed", commandId: "t-new_turn_2" }),
+          event({
+            type: "steer.continuation_dispatched",
+            fromAttemptId: "att:1",
+            fromTurnEpoch: 1,
+            commandIds: ["t-new_turn_1"],
+            runId: "run:2",
+            queuedAheadRunIds: ["run:0"],
+          }),
+        ],
+      }),
+    );
+    assert.deepInclude(joined.holds, {
+      part: "no run queued ahead (Change B)",
+      ok: false,
+      why: "1 runs queued ahead",
+    });
   });
 
   it("fails a turn started under freeze, a continued open-turn steer and a hold-only lift (Sol R2)", () => {

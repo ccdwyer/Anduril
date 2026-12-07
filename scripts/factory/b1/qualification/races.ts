@@ -64,8 +64,8 @@ export const END_OF_TURN_WORKLOAD_FILES: Readonly<Record<string, string>> = {
 };
 export const END_OF_TURN_REQUEST = `Reply with exactly the word ECHO and nothing else. If a later message asks you to add a line to ${CHECK_FILE}, do exactly that.`;
 /**
- * B1-14 same conversation (Fable 15:39 UTC): the end-of-turn recipe, with a per-trial codeword in
- * the first message that only the conversation's history holds. The codeword is never logged.
+ * B1-14 same conversation (Fable 15:39 UTC): the end-of-turn recipe, with a per-trial synthetic
+ * codeword in the first message that only the conversation's history holds; it is the check token.
  */
 export const sameConversationRequest = (codeword: string) =>
   `Reply with exactly the word ECHO and nothing else. Keep this codeword for later: ${codeword}. If a later message asks you to add a line to ${CHECK_FILE}, do exactly that.`;
@@ -244,8 +244,8 @@ export interface ContinuationEvidence {
 export type ContinuationPath = "next_attempt" | "own_turn";
 
 /**
- * How the ended turn's hand-off reached the same step (Fable 15:39 UTC): `next_attempt`, carried
- * on, dispatched, linked and delivered at the linked attempt's first turn; or `own_turn`, condition
+ * How the ended turn's hand-off reached the same step (Fable 15:39 UTC): `next_attempt`, continued
+ * from that turn, dispatched, linked and delivered at the linked attempt's first turn; or `own_turn`, condition
  * (i)4, an ordinary steer into a newer turn the old attempt opened itself. Null when neither.
  */
 export function continuationPath(evidence: EndOfTurnEvidence | undefined): ContinuationPath | null {
@@ -262,11 +262,10 @@ export function continuationPath(evidence: EndOfTurnEvidence | undefined): Conti
     );
   const continuation = evidence.continuation;
   const linked = continuation?.linked;
+  // A hand-off moved off the ended turn (`steer.continued`) or a Send that joined its
+  // continuation (Change A) both store the ended epoch; the dispatch names the command.
   if (
     continuedFromEpoch === evidence.endedTurnEpoch &&
-    evidence.continued.some(
-      (each) => each.attemptId === evidence.targetAttemptId && each.deliveryId === deliveryId,
-    ) &&
     continuation?.dispatched?.commandIncluded === true &&
     linked != null &&
     deliveredTo(linked.attemptId, "turn_started")

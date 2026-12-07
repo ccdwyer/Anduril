@@ -366,6 +366,9 @@ describe("end of turn (register § 3.6)", () => {
     );
     assert.isTrue(held.passed);
     assert.strictEqual(continuationPath(nextAttempt()), "next_attempt");
+    // Change A: a Send received after the turn ended joins its continuation with no
+    // `steer.continued`; its stored row and the dispatch still show it (live Codex, 2026-12-07).
+    assert.strictEqual(continuationPath(nextAttempt({ continued: [] })), "next_attempt");
     // Not shown: the dispatch without this command, no link, another level or attempt, or a
     // hand-off continued from another epoch.
     for (const other of [
@@ -379,7 +382,6 @@ describe("end of turn (register § 3.6)", () => {
       nextAttempt({ delivered: [{ ...intoNextAttempt, level: "turn" }] }),
       nextAttempt({ delivered: [{ ...intoNextAttempt, attemptId: "att:3" }] }),
       nextAttempt({ delivery: { ...storedNewTurn, continuedFromEpoch: 0 } }),
-      nextAttempt({ continued: [] }),
       nextAttempt({ continuation: null }),
     ])
       assert.isFalse(partOk(other, "same-step continuation in a new turn epoch"));

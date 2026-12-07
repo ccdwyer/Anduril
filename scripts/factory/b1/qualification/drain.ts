@@ -315,8 +315,9 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
             payloadOf(event).reason === "adapter_refused",
         ),
       );
+    // A Send that joins the continuation after the lift (Change A) shows only in the dispatch.
     if (refusedByAdapter) notEvaluable.push(CONTINUATION_REFUSED_NOT_EVALUABLE);
-    else if (carried.length > 0) {
+    else if (carried.length > 0 || dispatches.length > 0) {
       const early = dispatches.filter((event) => lift === undefined || event.seq < lift.seq);
       part(
         "a held continuation starts after the lift",
