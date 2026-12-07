@@ -15,6 +15,7 @@ import {
 } from "./applied.ts";
 import { CHECK_FILE, type RaceAnswer, type RaceCheckResult } from "./races.ts";
 import type { StopEvidence } from "./stops.ts";
+import type { AutoReroute } from "./reroutes.ts";
 
 export const DRILL_TRIALS = 2;
 export const COMPETING_WITHIN_MS = 1_000;
@@ -30,6 +31,8 @@ export interface CompetingSend {
 }
 
 export interface CompetingTrialRecord {
+  /** Automatic `target_kept_changing` re-routes (Fable 15:40 UTC); null when unread. */
+  readonly autoReroutes?: ReadonlyArray<AutoReroute> | null;
   readonly trialId: string;
   /** Stop settlement in the trial's home (Fable 05:14 UTC); absent from older records. */
   readonly stops?: StopEvidence | { readonly error: string };

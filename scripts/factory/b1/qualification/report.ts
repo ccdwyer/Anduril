@@ -22,9 +22,12 @@ import {
   qualificationFixtures,
 } from "./fixtures.ts";
 import type { StopEvidence } from "./stops.ts";
+import type { AutoReroute } from "./reroutes.ts";
 
 /** One exported trial. Command keys are already replaced by per-trial ordinals. */
 export interface TrialRecord {
+  /** Automatic `target_kept_changing` re-routes (Fable 15:40 UTC); null when unread. */
+  readonly autoReroutes?: ReadonlyArray<AutoReroute> | null;
   readonly fixtureId: string;
   /** Stop settlement in the trial's home (Fable 05:14 UTC); absent from older records. */
   readonly stops?: StopEvidence | { readonly error: string };

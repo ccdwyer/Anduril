@@ -7,7 +7,8 @@
 #   pilot_setup                          prints a new home: workload, provider settings, CPU helper
 #   pilot_serve <home> <port>            foreground server with T3CODE_FACTORY=1 (use a job runner);
 #                                        passes on T3CODE_FACTORY_STEERING_ESCALATION_{AUTHOR,OWNER}_MS
-#                                        when set, for the abandoned-hold drill
+#                                        when set, for the abandoned-hold drill, and the
+#                                        T3CODE_FACTORY_PUBLISH_FIXTURE* settings when set
 #   pilot_t3 <home> <args...>            the T3 CLI against that home
 #   pilot_stop <home>                    signals only the PID the server wrote
 #   pilot_clean <home>                   removes the home
@@ -108,17 +109,22 @@ EOF
 # `sh` writes its own PID and then execs the server, so the PID file names the server process.
 # T3CODE_HOME and --base-dir both name the validated home, so nothing can fall back to ~/.t3.
 pilot_serve() {
-  local home="$1" port="$2" name deadlines=()
+  local home="$1" port="$2" name passed=()
   pilot_home_ok "$home" || return 1
-  # The abandoned-hold drill's shortened hold-escalation deadlines (Fable 03:16 UTC), only when set.
-  for name in T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS; do
-    [ -n "${!name}" ] && deadlines+=("$name=${!name}")
+  # Only when set: the abandoned-hold drill's shortened hold-escalation deadlines (Fable 03:16 UTC),
+  # and Steering's disposable publish fixture, its port, its fabricated bearer value and its
+  # timing knobs (§ 3.7 drills; the server refuses the knobs outside a pilot home).
+  for name in T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS \
+    T3CODE_FACTORY_PUBLISH_FIXTURE T3CODE_FACTORY_PUBLISH_FIXTURE_PORT \
+    T3CODE_FACTORY_PUBLISH_FIXTURE_TOKEN T3CODE_FACTORY_PUBLISH_FIXTURE_DELAY_MS \
+    T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS; do
+    [ -n "${!name}" ] && passed+=("$name=${!name}")
   done
   exec env -i HOME="$HOME" USER="$USER" LANG="${LANG:-en_US.UTF-8}" PATH="$PILOT_PATH" \
     DO_NOT_TRACK=1 T3CODE_FACTORY=1 T3CODE_HOME="$home" \
     T3CODE_FACTORY_CPU_HELPER="$home/bin/factory-cpu-helper" \
     GH_CONFIG_DIR="$home/gh" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
-    ${deadlines[@]+"${deadlines[@]}"} \
+    ${passed[@]+"${passed[@]}"} \
     sh -c 'echo "$$" >"$1/server.pid" || exit 1; exec node --no-warnings "$2" serve --base-dir "$1" \
       --host 127.0.0.1 --port "$3" --no-browser' sh "$home" "$PILOT_BIN" "$port"
 }
