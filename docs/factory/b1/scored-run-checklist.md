@@ -159,7 +159,7 @@ instruction files were loaded.
    answer "immaterial"; they are part of the 40 and count as scope changes (Fable 20:24 UTC). The set is fixed:
    the report checks its sha256 against the committed one.
 2. Classify each message once with the configured classifier. Write `$OUT/calibration-verdicts.json` in the format
-   `calibration.ts` checks: `model` (the model requested), `promptTemplate`, `templateHash` and `runtimeVersion`
+   `calibration.ts` checks: `model` (the model requested), `promptTemplate`, `templateHash` (a sha256 digest) and `runtimeVersion`
    (the Claude Code version, never the binary's path), as Steering records them with each classification;
    `modelsAnswered` (the models that answered, as reported by Claude Code); the `corpusHash` from step 1;
    `canary` (the canary check at the start: `result`, and `cause` when it failed); `precheck.start` and
