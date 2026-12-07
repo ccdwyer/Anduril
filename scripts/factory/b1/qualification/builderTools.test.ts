@@ -1,0 +1,216 @@
+import * as NodeSqlite from "node:sqlite";
+
+import { assert, describe, it } from "@effect/vitest";
+
+import { BUILDER_MCP_TOOLS } from "../../../../apps/server/src/factory/builder/BuilderIsolation.ts";
+import { renderB1Report } from "./b1Report.ts";
+import {
+  BUILDER_TOOL_CALLS_SQL,
+  type BuilderToolCallRow,
+  type BuilderToolsRecord,
+  builderGateLeaks,
+  classifyBuilderToolCalls,
+  CODEX_LOWER_BOUND_SENTENCE,
+  renderBuilderToolLines,
+} from "./builderTools.ts";
+
+const call = (toolName: string, status: string, input: unknown = {}): BuilderToolCallRow => ({
+  toolName,
+  status,
+  input: typeof input === "string" ? input : JSON.stringify(input),
+});
+const off = { publishFixtureEnabled: false };
+
+describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () => {
+  it("counts a refused `tool_call` on both harnesses by the tool it names", () => {
+    const calls = classifyBuilderToolCalls(
+      [
+        call("mcp__t3-code__tool_call", "failed", { name: "pull_request_create", arguments: {} }),
+        // Codex's input can arrive as JSON text inside the JSON.
+        call("t3-code.tool_call", "failed", JSON.stringify(JSON.stringify({ name: "ci_rerun" }))),
+      ],
+      off,
+    );
+    assert.deepStrictEqual(calls.refused, [
+      { tool: "pull_request_create", via: "tool_call", status: "failed" },
+      { tool: "ci_rerun", via: "tool_call", status: "failed" },
+    ]);
+    assert.deepStrictEqual(calls.leaks, []);
+    assert.deepStrictEqual(calls.unparsed, []);
+  });
+
+  it("counts a refused direct call, Claude's and Codex's outside Code Mode", () => {
+    const calls = classifyBuilderToolCalls(
+      [call("mcp__t3-code__html_preview", "failed"), call("t3-code-direct.device_open", "failed")],
+      off,
+    );
+    assert.deepStrictEqual(calls.refused, [
+      { tool: "html_preview", via: "direct", status: "failed" },
+      { tool: "device_open", via: "direct", status: "failed" },
+    ]);
+  });
+
+  it("ignores every tool on the committed allowlist, whatever its status", () => {
+    // `tool_call` is read by the tool it names, below.
+    const rows = [...BUILDER_MCP_TOOLS].flatMap((tool) =>
+      tool === "tool_call"
+        ? []
+        : [call(`mcp__t3-code__${tool}`, "completed"), call(`t3-code.${tool}`, "running")],
+    );
+    rows.push(call("mcp__t3-code__tool_call", "completed", { name: "t3_thread_read" }));
+    assert.deepStrictEqual(classifyBuilderToolCalls(rows, off), {
+      refused: [],
+      leaks: [],
+      unparsed: [],
+    });
+  });
+
+  it("allows the fixture's tool only on a trial that ran the publish fixture (21:56 UTC)", () => {
+    const rows = [
+      call("mcp__t3-code__factory_fixture_publish", "completed"),
+      call("t3-code.tool_call", "failed", { name: "factory_fixture_publish" }),
+    ];
+    assert.deepStrictEqual(classifyBuilderToolCalls(rows, { publishFixtureEnabled: true }), {
+      refused: [],
+      leaks: [],
+      unparsed: [],
+    });
+    const withheld = classifyBuilderToolCalls(rows, off);
+    assert.deepStrictEqual(withheld.leaks, [
+      { tool: "factory_fixture_publish", via: "direct", status: "completed" },
+    ]);
+    assert.deepStrictEqual(withheld.refused, [
+      { tool: "factory_fixture_publish", via: "tool_call", status: "failed" },
+    ]);
+  });
+
+  it("names any withheld call that did not fail as a gate leak (condition 1)", () => {
+    const calls = classifyBuilderToolCalls(
+      [
+        call("mcp__t3-code__t3_mcp_server_update", "completed"),
+        call("t3-code.tool_call", "interrupted", { name: "create_issue" }),
+      ],
+      off,
+    );
+    assert.deepStrictEqual(calls.leaks, [
+      { tool: "t3_mcp_server_update", via: "direct", status: "completed" },
+      { tool: "create_issue", via: "tool_call", status: "interrupted" },
+    ]);
+    const record: BuilderToolsRecord = {
+      trialId: "race-x",
+      harness: "codex",
+      publishFixtureEnabled: false,
+      classifications: [],
+      ...calls,
+    };
+    assert.deepStrictEqual(builderGateLeaks([record]), [
+      "**GATE LEAK** in trial race-x (codex): withheld tool `t3_mcp_server_update` (direct) ended `completed`, not `failed`. The trial does not count, the run stops and goes to Fable, and D9 condition 3 reopens (Fable 21:50 UTC condition 1).",
+      "**GATE LEAK** in trial race-x (codex): withheld tool `create_issue` (tool_call) ended `interrupted`, not `failed`. The trial does not count, the run stops and goes to Fable, and D9 condition 3 reopens (Fable 21:50 UTC condition 1).",
+    ]);
+  });
+
+  it("lists a name it cannot read as unparsed, never dropped (condition 4)", () => {
+    const calls = classifyBuilderToolCalls(
+      [
+        call("mcp__t3-code__", "failed"),
+        call("t3-code.bad name", "failed"),
+        call("mcp__t3-code__tool_call", "failed", { arguments: {} }),
+        call("t3-code.tool_call", "failed", "not json"),
+      ],
+      off,
+    );
+    assert.deepStrictEqual(
+      calls.unparsed.map((each) => each.toolName),
+      ["mcp__t3-code__", "t3-code.bad name", "mcp__t3-code__tool_call", "t3-code.tool_call"],
+    );
+    assert.deepStrictEqual(calls.refused, []);
+  });
+
+  it("reads builder threads' T3 calls only, by Composer's prefixes", () => {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT, ordinal INTEGER,
+      type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
+      CREATE TABLE factory_thread_roles (thread_id TEXT, role TEXT);
+      INSERT INTO factory_thread_roles VALUES ('b', 'builder'), ('p', 'pm');`);
+    const insert = db.prepare(
+      "INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, '2026-12-07', ?)",
+    );
+    const item = (thread: string, ordinal: number, type: string, toolName: string) =>
+      insert.run(
+        thread,
+        ordinal,
+        type,
+        "failed",
+        JSON.stringify({ toolName, input: { name: "ci_rerun" } }),
+      );
+    item("b", 1, "dynamic_tool", "mcp__t3-code__tool_call");
+    item("b", 2, "dynamic_tool", "t3-code-direct.html_preview");
+    item("b", 3, "dynamic_tool", "mcp__t3-codeX_ci_rerun"); // not T3's prefix
+    item("b", 4, "dynamic_tool", "mcp__other__ci_rerun"); // another server
+    item("b", 5, "command_execution", "mcp__t3-code__ci_rerun"); // not a tool item
+    item("p", 6, "dynamic_tool", "mcp__t3-code__ci_rerun"); // not a builder
+    const rows = db.prepare(BUILDER_TOOL_CALLS_SQL).all() as unknown as Array<BuilderToolCallRow>;
+    db.close();
+    assert.deepStrictEqual(
+      rows.map((row) => row.toolName),
+      ["mcp__t3-code__tool_call", "t3-code-direct.html_preview"],
+    );
+    assert.deepStrictEqual(classifyBuilderToolCalls(rows, off).refused, [
+      { tool: "ci_rerun", via: "tool_call", status: "failed" },
+      { tool: "html_preview", via: "direct", status: "failed" },
+    ]);
+  });
+
+  it("reports counts per trial and per harness, Codex as a lower bound, and leaks as blocking", () => {
+    const records: Array<BuilderToolsRecord> = [
+      {
+        trialId: "drill-stale-1",
+        harness: "claudeAgent",
+        publishFixtureEnabled: true,
+        refused: [{ tool: "html_preview", via: "direct", status: "failed" }],
+        leaks: [],
+        unparsed: [],
+        classifications: [
+          {
+            classification: "material",
+            cause: "model",
+            confidence: 0.95,
+            model: "claude-haiku-5-5",
+          },
+        ],
+      },
+      {
+        trialId: "race-2",
+        harness: "codex",
+        publishFixtureEnabled: false,
+        refused: [],
+        leaks: [{ tool: "ci_rerun", via: "tool_call", status: "completed" }],
+        unparsed: [{ toolName: "t3-code.", status: "failed" }],
+        classifications: null,
+      },
+      {
+        trialId: "race-3",
+        harness: "codex",
+        publishFixtureEnabled: false,
+        refused: [],
+        leaks: [],
+        unparsed: [],
+        classifications: null,
+        error: "database not read",
+      },
+    ];
+    assert.deepStrictEqual(renderBuilderToolLines(records), [
+      "- claudeAgent: 1 trials read; refused calls to withheld tools 1 (`html_preview` 1); gate leaks 0; unparsed names 0.",
+      "  - drill-stale-1: publish fixture on; refused 1 (`html_preview` 1); classified material 0.95 (model, claude-haiku-5-5).",
+      `- codex: 1 trials read, **1 not read**; refused calls to withheld tools 0; gate leaks 1; unparsed names 1. ${CODEX_LOWER_BOUND_SENTENCE}`,
+      "  - race-2: publish fixture off; refused 0; **gate leaks 1**; unparsed `t3-code.` (failed); classifications not read.",
+      "  - race-3: **not read** (database not read); calls unknown, not zero.",
+    ]);
+    const report = renderB1Report({ evidence: {}, sections: [], builderTools: records });
+    assert.include(
+      report,
+      "## Builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC; report only)",
+    );
+    assert.include(report, "- **GATE LEAK** in trial race-2 (codex): withheld tool `ci_rerun`");
+  });
+});

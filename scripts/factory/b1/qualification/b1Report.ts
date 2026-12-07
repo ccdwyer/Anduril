@@ -20,6 +20,11 @@ import {
 } from "./calibration.ts";
 import { type LiftShape, RECEIVED_AT_LIFT_COVERAGE, SCORED_DRAIN_TRIGGER } from "./drain.ts";
 import { renderUnboundLines, type UnboundRefusal } from "./effects.ts";
+import {
+  builderGateLeaks,
+  type BuilderToolsRecord,
+  renderBuilderToolLines,
+} from "./builderTools.ts";
 import { PUBLICATION_HOLD_TRIALS } from "./publication.ts";
 import { STALE_TURN_CONTROL_TRIALS, STALE_TURN_TRIALS } from "./staleTurn.ts";
 import { type DriverVersion, driverLine } from "./races.ts";
@@ -74,6 +79,8 @@ export interface B1ReportInput {
   readonly unreadable?: ReadonlyArray<string>;
   /** § 7 `unbound_turn` refusals from every publish-fixture trial (Fable 19:59 UTC). */
   readonly unbound?: ReadonlyArray<UnboundRefusal>;
+  /** Each trial's builder tool calls the D9 allowlist withholds (Fable 21:50 UTC; report only). */
+  readonly builderTools?: ReadonlyArray<BuilderToolsRecord>;
   /** Every `hold.escalated` the records hold, by recipient (Fable 19:59 UTC rule 5). */
   readonly escalations?: ReadonlyArray<EscalationRecipient>;
   /**
@@ -415,6 +422,8 @@ export function renderB1Report(input: B1ReportInput): string {
   const unreadable = input.unreadable ?? [];
   for (const each of unreadable) missing.push(`not evaluable, record set unreadable: ${each}`);
   const calibration = calibrationLines(input.calibration ?? null, missing);
+  const builderTools = input.builderTools ?? [];
+  missing.push(...builderGateLeaks(builderTools));
   const drainLines = drainShapeLines(input.evidence.drain ?? [], missing);
   const nullRecipients = nullRecipientLines(
     input.escalations ?? [],
@@ -493,6 +502,14 @@ export function renderB1Report(input: B1ReportInput): string {
     "## § 7 `unbound_turn` refusals (Fable 19:59 UTC)",
     "",
     ...renderUnboundLines(input.unbound ?? []),
+    "",
+    "## Builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC; report only)",
+    "",
+    "A refused call is counted and does not fail a trial. A withheld call that did not fail is a gate leak: the trial does not count. With the publish fixture on, its tool is on that trial's allowlist.",
+    "",
+    ...(builderTools.length === 0
+      ? ["- No builder tool records."]
+      : renderBuilderToolLines(builderTools)),
     "",
     "## `hold.escalated` recipients (Fable 19:53 and 19:59 UTC)",
     "",
