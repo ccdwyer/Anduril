@@ -1188,3 +1188,31 @@ evidence for § 7 and gives no permission to score.
   load is not shown.
 - **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
   the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Drain trials for Fable 17:51 UTC on the lift-gathering build (2026-12-07 19:16–19:18 UTC, unscored)
+
+One drain trial per harness, on integration `42ba81d69f` with Steering's lift-gathering and link-reroute slice:
+`claude-haiku-5-5` (Claude Code 2.1.337) and `gpt-6-luna` (codex-cli 0.173.0). Two new-turn Sends were held under
+freeze, and the old run ended before the lift.
+
+| Trial                  | Harness     | Drain drill | After the lift                                                                                              |
+| ---------------------- | ----------- | ----------- | ----------------------------------------------------------------------------------------------------------- |
+| `drill-drain-af3e249b` | claudeAgent | Held        | One `steer.continuation_dispatched` carried both held Sends; both were delivered at the step's next attempt |
+| `drill-drain-301a472a` | codex       | Held        | One `steer.continuation_dispatched` carried both held Sends; both were delivered at the step's next attempt |
+
+- **What Fable 17:51 UTC asks for.** On both harnesses:
+  - one continuation carried both held Sends;
+  - no Send was Blocked `target_kept_changing`, and there was no `steer.blocked` event at all;
+  - the automatic re-route count was 0.
+
+  This is the first Codex trial of that shape, and the first on the merged lift-gathering build.
+
+- **Still not evaluable, as before.**
+  - Applied is `not_determined` (unclassified) for every hand-off, since the pilot has no classifier.
+  - A new claim made under freeze and sent after the lift cannot be shown by this drill.
+  - Recovery under drain is not exercised.
+- **Provenance limit.** The driver reads its own commit when it writes each record, not when the trial starts.
+  These records name `7708b749a7`, a report-only change committed while the trials ran. The trials ran on
+  `42ba81d69f`'s server code. The commit between them, `baf5a15d56`, is docs only.
+- **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
+  the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
