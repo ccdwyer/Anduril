@@ -145,7 +145,7 @@ import * as FactoryStockSendGate from "./factory/steering/FactoryStockSendGate.t
 import {
   checkClientLaunchProvenance,
   checkClientProvenance,
-  checkClientScheduledTaskProvenance,
+  clientScheduledTasks,
 } from "./factory/builder/ClientProvenance.ts";
 import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -1615,7 +1615,8 @@ export const layerWsRpc = (
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      // A client cannot edit a task an agent made (Fable 2026-12-07 20:54 UTC); pausing and deleting stay open.
+      const scheduledTasks = clientScheduledTasks(yield* ScheduledTasks.ScheduledTaskService);
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2618,14 +2619,7 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
-        [WS_METHODS.scheduledTasksUpsert]: (input) =>
-          checkClientScheduledTaskProvenance(input, (id) =>
-            scheduledTasks
-              .list()
-              .pipe(
-                Effect.map((result) => result.tasks.find((task) => task.id === id)?.creationSource),
-              ),
-          ).pipe(Effect.andThen(scheduledTasks.upsert(input))),
+        [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.setEnabled(input)),
