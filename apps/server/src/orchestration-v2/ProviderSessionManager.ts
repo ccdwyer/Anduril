@@ -55,7 +55,7 @@ import {
   withMetrics,
 } from "../observability/Metrics.ts";
 import * as FactoryBuilderSessions from "../factory/builder/BuilderSessions.ts";
-import { builderMcpCapabilities } from "../factory/builder/BuilderIsolation.ts";
+import { BUILDER_MCP_TOOLS, builderMcpCapabilities } from "../factory/builder/BuilderIsolation.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -767,7 +767,7 @@ export const layerWithOptions = (
                 const {
                   browser: browserToolsAvailable,
                   device: deviceToolsAvailable,
-                  tools,
+                  tools: userTools,
                 } = yield* agentAccessSettings(threadId);
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
@@ -786,6 +786,9 @@ export const layerWithOptions = (
                   Effect.provideService(SqlClient.SqlClient, sql),
                 );
                 const granted = builder ? builderMcpCapabilities(capabilities) : capabilities;
+                // D9 Condition 3: a builder gets T3's server alone, none of the user's servers;
+                // skills switched off stay off.
+                const tools = builder ? agentTools([], userTools.disabledSkills) : userTools;
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
@@ -809,9 +812,10 @@ export const layerWithOptions = (
                     resolved !== undefined &&
                     resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
-                    resolved.capabilities.has("preview") === browserToolsAvailable &&
-                    resolved.capabilities.has("device") === deviceToolsAvailable &&
+                    resolved.capabilities.has("preview") === granted.has("preview") &&
+                    resolved.capabilities.has("device") === granted.has("device") &&
                     resolved.capabilities.has("pull-requests") === granted.has("pull-requests") &&
+                    (resolved.tools !== undefined) === builder &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
@@ -859,10 +863,13 @@ export const layerWithOptions = (
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
                   providerInstanceId,
-                  browserToolsAvailable,
+                  browserToolsAvailable: granted.has("preview"),
                   capabilities: granted,
                   ...(builder
-                    ? { withheld: new Set([...capabilities].filter((name) => !granted.has(name))) }
+                    ? {
+                        withheld: new Set([...capabilities].filter((name) => !granted.has(name))),
+                        tools: BUILDER_MCP_TOOLS,
+                      }
                     : {}),
                   subagent,
                 });

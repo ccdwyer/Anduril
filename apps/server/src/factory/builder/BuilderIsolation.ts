@@ -61,10 +61,46 @@ export const builderEnvironment = (host: NodeJS.ProcessEnv): NodeJS.ProcessEnv =
   return environment;
 };
 
-/** MCP families a builder thread never gets: publication goes through the dispatcher only. */
+/**
+ * MCP families a builder thread never gets: publication goes through the dispatcher only, and the
+ * browser and device tools could act through accounts signed in there (D9 Condition 3).
+ */
 const BUILDER_WITHHELD_MCP_CAPABILITIES: ReadonlySet<McpCapability> = new Set([
   "pull-requests",
   "issues",
+  "preview",
+  "device",
+]);
+
+/**
+ * D9 Condition 3 (Fable 2026-12-07 20:42 UTC): the only T3 tools a builder may list or call; a new
+ * upstream tool is withheld until added here. Nothing that publishes, writes outside, changes MCP
+ * or settings, acts on another thread, or reaches the network from a page (`html_preview`, Sol S2).
+ */
+export const BUILDER_MCP_TOOLS: ReadonlySet<string> = new Set([
+  // Its own work and its delegated children, which inherit the builder role.
+  "orchestrator_capabilities",
+  "delegate_task",
+  "task_status",
+  "task_cancel",
+  "t3_background_wait",
+  "t3_submit_output",
+  // Top-level threads it starts are builders or do not start (Q7, Fable 18:47 UTC).
+  "create_threads",
+  "t3_thread_launch",
+  // Reads.
+  "t3_thread_read",
+  "t3_thread_list",
+  "t3_thread_wait",
+  "t3_thread_search",
+  "t3_project_list",
+  "t3_project_read",
+  "t3_worktree_list",
+  "t3_worktree_status",
+  "t3_environment_read",
+  // Deferred tool listing; a call through it is held to this list too.
+  "tool_search",
+  "tool_call",
 ]);
 
 export const builderMcpCapabilities = (

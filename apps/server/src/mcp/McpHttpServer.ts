@@ -22,6 +22,7 @@ import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "eff
 import {
   AuthSessionId,
   DeviceToolError,
+  EnvironmentId,
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
@@ -1793,9 +1794,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
                 McpSchema.InternalError | McpSchema.InvalidParams
               > => {
                 if (isMcpInvalidParams(error)) {
+                  // A builder's hidden tool is "not found", with no schema (D9 Condition 3).
                   const entry = server.tools.find(
                     (candidate) =>
                       candidate.tool.name === name &&
+                      (invocation.tools === undefined || invocation.tools.has(name)) &&
                       isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
                   );
                   if (entry !== undefined) {
@@ -1844,6 +1847,61 @@ const layerDeferredListing = McpServer.visibility(
       }
       return exposure.isListed(providerSessionId, target, mode);
     });
+  }),
+  { global: true },
+);
+
+/**
+ * True when a call is routed to an environment other than `own`. Only two fields route a call: a
+ * tool's own `environmentId`, and `delegate_task`'s target, which some providers send as JSON text
+ * (Sol S10). Other arguments may name an environment as data, such as a result (Sol S12).
+ */
+const routesElsewhere = (tool: string, args: unknown, own: string): boolean => {
+  if (typeof args !== "object" || args === null) return false;
+  if (tool === McpToolExposure.TOOL_CALL) {
+    const call = args as { name?: unknown; arguments?: unknown };
+    return typeof call.name === "string" && routesElsewhere(call.name, call.arguments, own);
+  }
+  const { environmentId, target } = args as { environmentId?: unknown; target?: unknown };
+  let decoded: unknown = tool === "delegate_task" ? target : undefined;
+  if (typeof decoded === "string") {
+    try {
+      decoded = JSON.parse(decoded);
+    } catch {
+      decoded = undefined;
+    }
+  }
+  const targetEnvironment =
+    typeof decoded === "object" && decoded !== null && "environmentId" in decoded
+      ? decoded.environmentId
+      : undefined;
+  // Compared as the tool decodes them, which trims (Sol S14); an ID that does not decode is refused.
+  return [environmentId, targetEnvironment].some(
+    (id) => id !== undefined && Option.getOrUndefined(decodeEnvironmentId(id)) !== own,
+  );
+};
+
+const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+
+/**
+ * D9 Condition 3 (Fable 2026-12-07 20:42 UTC): a credential that names its tools, a factory
+ * builder's, lists and calls only those, only in its own environment, and reads nothing else. A
+ * call through `tool_call` is checked again for the tool it names.
+ */
+export const layerToolAllowlist = McpServer.visibility(
+  Effect.fnUntraced(function* ({ method, target, payload }: McpServer.MiddlewareOptions) {
+    const scope = Option.getOrUndefined(
+      yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+    );
+    const tools = scope?.tools;
+    if (scope === undefined || tools === undefined) return true;
+    if (method === "tools/list") return tools.has(target);
+    if (method !== "tools/call") return false;
+    const args =
+      typeof payload === "object" && payload !== null && "arguments" in payload
+        ? payload.arguments
+        : undefined;
+    return tools.has(target) && !routesElsewhere(target, args, scope.environmentId);
   }),
   { global: true },
 );
@@ -1930,5 +1988,6 @@ export const layer = layerMcpTransport(
     layerToolSearch,
     layerMilestoneEvents,
     layerFactoryPublishFixture,
+    layerToolAllowlist,
   ).pipe(Layer.provide(ToolFailures.layer)),
 );

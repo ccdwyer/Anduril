@@ -1511,6 +1511,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    builder?: { readonly runAsUser: string | null },
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1575,6 +1576,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         clientFactory,
         ...(onUsageLimits ? { onUsageLimits } : {}),
         ...(models ? { models } : {}),
+        ...(builder === undefined ? {} : { builderEnvironment: {} }),
         digest: yield* Digest.Digest,
         fileSystem,
         idAllocator,
@@ -1597,6 +1599,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         promptSuggestions,
+        ...(builder === undefined ? {} : { builder }),
       });
       const providerThread = yield* runtime.ensureThread({
         threadId,
@@ -2813,6 +2816,134 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ),
       ),
     ),
+  );
+
+  // D9 Condition 3 (Fable 2026-12-07 20:42 UTC): a builder's thread switches off every server in
+  // its Codex config but T3's, and does not start when it cannot read or switch one off.
+  const builderMcpScenario = (
+    scenario: string,
+    configRead: { readonly result: unknown } | { readonly error: unknown },
+    requests: Array<unknown>,
+    // null: a stock thread.
+    builder: { readonly runAsUser: string | null } | null = { runAsUser: null },
+  ) =>
+    Effect.gen(function* () {
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-builder-mcp"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-codex-token",
+        browserToolsAvailable: false,
+      });
+      const preamble = codexReplayPreamble({
+        nativeThreadId: `${scenario}-thread`,
+        nativeTurnId: "unused",
+        prompt: "unused",
+      });
+      return yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario,
+          entries: [
+            ...preamble.slice(0, 3),
+            {
+              type: "expect_outbound",
+              label: "config/read",
+              frame: { id: 2, method: "config/read", params: { includeLayers: false } },
+            },
+            { type: "emit_inbound", label: "config/read", frame: { id: 2, ...configRead } },
+            ...("result" in configRead
+              ? preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3))
+              : []),
+          ],
+        }),
+        () => Effect.void,
+        (method, params) =>
+          Effect.sync(() => {
+            if (method === "thread/start") requests.push(params);
+          }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        builder ?? undefined,
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    );
+  const builderServers = {
+    config: {
+      mcp_servers: {
+        envprobe: { command: "python3", env: { FOO: "bar" } },
+        remote: { url: "https://example.com/mcp" },
+        "t3-code": { url: "http://127.0.0.1:1/stale" },
+      },
+    },
+    origins: {},
+  };
+
+  it.effect("switches off every other MCP server in a builder's thread", () =>
+    Effect.gen(function* () {
+      const requests: Array<{ readonly config: Record<string, unknown> }> = [];
+      yield* builderMcpScenario("builder-mcp-off", { result: builderServers }, requests);
+      const config = requests[0]?.config ?? {};
+      assert.strictEqual(config["mcp_servers.envprobe.enabled"], false);
+      assert.strictEqual(config["mcp_servers.remote.enabled"], false);
+      assert.notProperty(config, "mcp_servers.t3-code.enabled");
+      assert.notProperty(config, "mcp_servers.envprobe.env.T3CODE_THREAD_ID");
+      assert.isDefined(config["mcp_servers.t3-code"]);
+      // A stock thread with the same config keeps its servers, as before.
+      const stock: Array<{ readonly config: Record<string, unknown> }> = [];
+      yield* builderMcpScenario("builder-mcp-stock", { result: builderServers }, stock, null);
+      assert.notProperty(stock[0]?.config ?? {}, "mcp_servers.envprobe.enabled");
+      assert.notProperty(stock[0]?.config ?? {}, "mcp_servers.remote.enabled");
+      assert.isDefined(stock[0]?.config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"]);
+    }),
+  );
+
+  it.effect("does not start a builder's thread when its MCP config cannot be read", () =>
+    Effect.gen(function* () {
+      const requests: Array<unknown> = [];
+      const failure = yield* builderMcpScenario(
+        "builder-mcp-unread",
+        { error: { code: -32603, message: "config unavailable" } },
+        requests,
+      ).pipe(Effect.flip);
+      assert.include(String(Cause.pretty(Cause.fail(failure))), "does not start");
+      assert.lengthOf(requests, 0);
+    }),
+  );
+
+  it.effect("does not start a builder's thread with a server it cannot switch off", () =>
+    Effect.gen(function* () {
+      const requests: Array<unknown> = [];
+      const failure = yield* builderMcpScenario(
+        "builder-mcp-dotted",
+        {
+          result: {
+            config: { mcp_servers: { "secret.server.name": { command: "node" } } },
+            origins: {},
+          },
+        },
+        requests,
+      ).pipe(Effect.flip);
+      const text = String(Cause.pretty(Cause.fail(failure)));
+      assert.include(text, "1 configured MCP server(s)");
+      // The count only: a server's name never reaches the error.
+      assert.notInclude(text, "secret");
+      assert.lengthOf(requests, 0);
+    }),
   );
 
   it.effect("adds the user's MCP servers and skill switches as their own config keys", () =>

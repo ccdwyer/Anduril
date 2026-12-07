@@ -22,6 +22,8 @@ export interface McpCredentialRequest {
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   /** Families the credential never carries, the defaults included (a factory builder's). */
   readonly withheld?: ReadonlySet<McpInvocationContext.McpCapability>;
+  /** The only tools the credential may list or call (a factory builder's). */
+  readonly tools?: ReadonlySet<string>;
   readonly subagent?: boolean;
 }
 
@@ -148,6 +150,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           ].filter((capability) => request.withheld?.has(capability) !== true),
         ),
         issuedAt: issuedAlive.wallMs,
+        ...(request.tools === undefined ? {} : { tools: request.tools }),
       };
       yield* SynchronizedRef.update(state, ({ records }) => {
         const next = new Map(records);

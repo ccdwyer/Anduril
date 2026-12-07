@@ -960,6 +960,8 @@ function runBrowserAccessScenario(input: {
   readonly settingsUnreadable?: boolean;
   readonly mcpServers?: ServerSettingsType["mcpServers"];
   readonly projectMcpServers?: McpServerProjectOverrides;
+  readonly builder?: boolean;
+  readonly driver?: ProviderDriverKind;
 }) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -1000,6 +1002,7 @@ function runBrowserAccessScenario(input: {
           ],
         });
       }
+      if (input.builder === true) yield* insertBuilderRow(yield* SqlClient.SqlClient, threadId);
       yield* manager
         .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
         .pipe(Effect.ignore);
@@ -1009,6 +1012,7 @@ function runBrowserAccessScenario(input: {
           state,
           idleTimeoutMs: 1_000,
           mcpConfigs,
+          ...(input.driver === undefined ? {} : { driver: input.driver }),
           projectServiceLayer: layerProjectService,
           serverSettingsLayer: (input.settingsUnreadable === true
             ? unreadableSettings
@@ -2798,6 +2802,42 @@ it.effect(
             headers: [{ name: "Authorization", value: "Bearer lin-123", sensitive: false }],
           },
         },
+      ]);
+    }),
+);
+
+// D9 Condition 3 (Fable 2026-12-07 20:42 UTC): on each harness a builder gets T3's server alone,
+// with only its allowed tools; a stock thread keeps the user's servers.
+it.effect.each(["codex", "claudeAgent"])(
+  "ProviderSessionManagerV2 gives a %s builder T3's server alone",
+  (driver) =>
+    Effect.gen(function* () {
+      const mcpServers: ServerSettingsType["mcpServers"] = {
+        tracker: {
+          enabled: true,
+          transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] },
+        },
+      };
+      const scenario = (builder: boolean) =>
+        runBrowserAccessScenario({
+          enableAgentBrowserAccess: true,
+          projectOverride: true,
+          mcpServers,
+          builder,
+          driver: ProviderDriverKind.make(driver),
+        });
+      const stock = yield* scenario(false);
+      assert.deepEqual(
+        stock?.tools?.servers.map((server) => server.name),
+        ["tracker"],
+      );
+      const builder = yield* scenario(true);
+      assert.isDefined(builder);
+      assert.deepEqual(builder?.tools?.servers, []);
+      assert.equal(builder?.browserToolsAvailable, false);
+      assert.deepEqual([...(builder?.capabilities ?? [])].toSorted(), [
+        "orchestration",
+        "worktree",
       ]);
     }),
 );
