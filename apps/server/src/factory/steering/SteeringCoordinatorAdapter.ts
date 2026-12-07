@@ -154,7 +154,10 @@ const labelOf = (payload: SteeringEventPayload): string => {
     case "hold.ambiguous":
       return "Publication held: the classifier is unsure";
     case "hold.escalated":
-      return "Publication held: needs your decision";
+      // Fable 03:16 UTC: each escalation shows at its level, also where only the label shows.
+      return payload.level === "owner"
+        ? "Publication held: needs your decision (escalated to the project owner)"
+        : "Publication held: needs your decision";
     case "hold.released":
       return "Publication released";
     case "hold.withdrawn":
