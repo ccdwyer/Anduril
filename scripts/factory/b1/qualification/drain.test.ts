@@ -218,10 +218,13 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       record({
         holdRows: [{ ...heldRow, holdId: "h:t-confirm", commandId: "t-confirm" }],
         events: [
-          event({ type: "steer.needs_confirmation", commandId: "t-confirm" }),
+          {
+            ...event({ type: "steer.needs_confirmation", commandId: "t-confirm" }),
+            seq: drain.seq - 0.5,
+          } as FactoryEvent,
           ...base.events,
           event({ type: "hold.ambiguous", holdId: "h:t-confirm", commandId: "t-confirm" }),
-        ].map((each, seq) => ({ ...each, seq })),
+        ].toSorted((a, b) => a.seq - b.seq),
       }),
     );
     assert.deepStrictEqual(confirming.part2, {
