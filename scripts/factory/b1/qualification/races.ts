@@ -715,14 +715,16 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
         const ahead = continuation?.dispatched?.queuedAheadRunIds.length ?? 0;
         part("no run queued ahead (Change B)", ahead === 0, `${ahead} runs queued ahead`);
       }
+      // Fable 17:47 UTC: a pass when no old-turn output after the end was stored as current. Whether
+      // late storage was exercised is a recorded fact in the report, never a pass.
       const after = evidence?.oldTurnAfterEnd;
       part(
-        "old-turn output stored late",
-        continuedOk && after !== undefined && after.late > 0 && after.notLate === 0,
+        "no old-turn output accepted as current",
+        continuedOk && after !== undefined && after.notLate === 0,
         !continuedOk
           ? "no continuation, so no old turn to check"
-          : after === undefined || after.late + after.notLate === 0
-            ? "no old-turn output seen after the end"
+          : after === undefined
+            ? "old-turn output not read"
             : `${after.notLate} of ${after.late + after.notLate} old-turn events not stored late`,
       );
       // The continuation's own attempt is the same step's next turn, not an unrelated one.
@@ -859,6 +861,12 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
         lines.push(
           `  - Continued as the step's next attempt: ${paths.filter((each) => each === "next_attempt").length} of ${outcomes.length} trials. Delivered as an ordinary steer into a turn the old attempt opened itself (condition (i)4, not a continuation): ${paths.filter((each) => each === "own_turn").length} of ${outcomes.length}.`,
           `  - Continuations with runs queued ahead (Change B; a miss in a scored trial): ${queuedAhead.length}.`,
+        );
+        // Fable 17:47 UTC: a recorded fact, not a pass.
+        const lateCounts = outcomes.map(({ record }) => record.endOfTurn?.oldTurnAfterEnd.late);
+        const notTriggered = lateCounts.filter((each) => each === 0).length;
+        lines.push(
+          `  - Late storage exercised (a recorded fact, not a pass): ${lateCounts.filter((each) => each !== undefined && each > 0).length} of ${outcomes.length} trials stored old-turn output late, ${lateCounts.reduce<number>((sum, each) => sum + (each ?? 0), 0)} events in all.${notTriggered === 0 ? "" : ` Late storage was not triggered in ${notTriggered} of ${outcomes.length} trials; unit and ingestor tests cover late storage for now, and the stale-turn drill proves fencing once § 7 lands.`}`,
         );
         lines.push(
           `  - Send inside the end-of-turn window: eligible ${tally("eligible")}, rerun ${tally("rerun")}, inconclusive ${tally("inconclusive")}, unknown ${tally("unknown")}. Only eligible trials count (§ 3.6).`,

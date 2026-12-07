@@ -442,23 +442,30 @@ describe("end of turn (register § 3.6)", () => {
       renderRaceReport([race({ ...base, endOfTurn: nextAttempt() })]),
       "Continued as the step's next attempt: 1 of 1 trials.",
     );
-    // Old-turn output must be seen and stored late; none seen shows nothing.
-    assert.deepInclude(
-      raceOutcome(
-        race({ ...base, endOfTurn: nextAttempt({ oldTurnAfterEnd: { late: 0, notLate: 0 } }) }),
-      ).holds,
-      {
-        part: "old-turn output stored late",
-        ok: false,
-        why: "no old-turn output seen after the end",
-      },
+    // Fable 17:47 UTC: no old-turn output accepted as current is the pass; none seen passes, and
+    // whether late storage was exercised is only reported.
+    const none = race({
+      ...base,
+      endOfTurn: nextAttempt({ oldTurnAfterEnd: { late: 0, notLate: 0 } }),
+    });
+    assert.deepInclude(raceOutcome(none).holds, {
+      part: "no old-turn output accepted as current",
+      ok: true,
+    });
+    assert.include(
+      renderRaceReport([none]),
+      "  - Late storage exercised (a recorded fact, not a pass): 0 of 1 trials stored old-turn output late, 0 events in all. Late storage was not triggered in 1 of 1 trials; unit and ingestor tests cover late storage for now, and the stale-turn drill proves fencing once § 7 lands.",
+    );
+    assert.include(
+      renderRaceReport([race({ ...base, endOfTurn: nextAttempt() })]),
+      "  - Late storage exercised (a recorded fact, not a pass): 1 of 1 trials stored old-turn output late, 2 events in all.\n",
     );
     assert.deepInclude(
       raceOutcome(
         race({ ...base, endOfTurn: nextAttempt({ oldTurnAfterEnd: { late: 1, notLate: 1 } }) }),
       ).holds,
       {
-        part: "old-turn output stored late",
+        part: "no old-turn output accepted as current",
         ok: false,
         why: "1 of 2 old-turn events not stored late",
       },
@@ -555,7 +562,7 @@ describe("end of turn (register § 3.6)", () => {
       why: "0 continuations, 0 deliveries; ended blocked (no_open_turn)",
     });
     assert.deepInclude(refused.holds, {
-      part: "old-turn output stored late",
+      part: "no old-turn output accepted as current",
       ok: false,
       why: "no continuation, so no old turn to check",
     });
