@@ -787,7 +787,9 @@ tools the credential names (`McpInvocationScope.tools`, set only for builders).
     (`live-progress.md` lines 845–846);
   - "direct command runs, not agent runs" (`register-amendment-merged-draft.md` item 1).
 
-  No part of that bound used a `device_*` tool.
+  No part of that bound used a `device_*` tool. So the path it measured is still open to a builder: the allowlist
+  withholds T3's `device_*` tools, not shell `xcrun simctl` or `xcodebuild`. Whether those commands succeed under
+  B1-16's run-as user was not re-measured (Condition 1).
 
 **Claude.** A builder's query sets `strictMcpConfig: true` and `settingSources: ["project", "local"]`, and a stock
 one sets neither (`ClaudeAdapterV2.test.ts`, "B1-16"). The CLI loads only the MCP servers T3 passes and none of the
@@ -856,7 +858,14 @@ Tests: `CodexAdapterV2.test.ts`:
 - "does not start a builder's thread when its MCP config cannot be read";
 - "… with a server it cannot switch off": the count only, never the name.
 
-Codex hooks were not probed and are unknown.
+Codex hooks were not probed and are unknown (Fable 20:42 UTC probe condition 4). The disposable-`CODEX_HOME` probe
+configured no hooks and recorded only MCP server spawns, so it shows neither that a builder's Codex runs
+user-configured hooks nor that it does not.
+
+**A failure from before this slice.** `apps/server/src/mcpApps/McpAppModelContext.test.ts`, "sends only apps still in
+the thread's history, including a fork's", fails with `no such column: b.run_id`. It already fails on `8fedeb2da0`,
+`factory/integration` before D9 Condition 3 was merged and without any of its changes (checked read-only,
+2026-12-07). D9 Condition 3 does not touch that file or its table.
 
 **Open for Fable.**
 
