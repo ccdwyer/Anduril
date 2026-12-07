@@ -52,6 +52,8 @@ import {
   renderSameConversationReport,
   SAME_CONVERSATION_CORRECTION,
   sameConversationRequest,
+  raceOutcome,
+  sameConversationOutcome,
 } from "./races.ts";
 import { type ApplicationRow, type BlindPeriod } from "./applied.ts";
 import {
@@ -80,6 +82,8 @@ import {
   renderFenceCheckReport,
   renderPublicationHoldReport,
   type TurnMarker,
+  fenceCheckOutcome,
+  publicationHoldOutcome,
 } from "./publication.ts";
 import {
   COMPETING_ADVANCE_WAIT_MS,
@@ -91,6 +95,7 @@ import {
   renderDrillReport,
   STALE_TURN_LINES,
   STALE_TURN_REFUSAL,
+  competingOutcome,
 } from "./drills.ts";
 import {
   ABANDONED_TEXT,
@@ -113,6 +118,7 @@ import {
 } from "./abandoned.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 import { readAutoReroutes, renderRerouteReport } from "./reroutes.ts";
+import { type Evidence, renderB1Report } from "./b1Report.ts";
 import {
   CLASSIFICATION_WAIT_MS,
   IMMATERIAL_TEXT,
@@ -121,6 +127,7 @@ import {
   type ImmaterialState,
   type ImmaterialTrialRecord,
   renderImmaterialReport,
+  immaterialOutcome,
 } from "./immaterial.ts";
 import { CALIBRATION_CORPUS, parseCalibrationRun, renderCalibrationReport } from "./calibration.ts";
 import { readStops, renderStopReport, type StopEvidence } from "./stops.ts";
@@ -137,6 +144,7 @@ import {
   type DrainSendLabel,
   type DrainTrialRecord,
   renderDrainReport,
+  drainOutcome,
 } from "./drain.ts";
 import {
   readRestartedRuns,
@@ -1697,6 +1705,7 @@ async function runRaceTrial(
       autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
+      driver: driverVersion(),
       raceClass,
       workloadHash:
         raceClass === "publication" ? publicationRaceWorkloadHash() : raceWorkloadHash(),
@@ -2022,6 +2031,7 @@ async function runEndOfTurnTrial(
       autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
+      driver: driverVersion(),
       raceClass: "end_of_turn",
       workloadHash: sameConversation ? sameConversationWorkloadHash() : endOfTurnWorkloadHash(),
       ...(sameConversation ? { variant: "same_conversation" as const } : {}),
@@ -4161,6 +4171,398 @@ const selectFixtures = (selector: string, harness: QualificationHarness) => {
     );
 };
 
+/** The report commands' output and the records they read, for `b1-report` too. */
+function runReportText(outDir: string) {
+  const stopRecords: Array<TrialRecord & { trialId: string }> = [];
+  const analyses = ["claudeAgent", "codex"].flatMap((harness) => {
+    const dir = NodePath.join(outDir, harness);
+    if (!NodeFS.existsSync(dir)) return [];
+    return NodeFS.readdirSync(dir)
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => {
+        const record = JSON.parse(
+          NodeFS.readFileSync(NodePath.join(dir, name), "utf8"),
+        ) as TrialRecord;
+        // A run record is named by its file, so a rerun's anomaly names that rerun (Sol S1).
+        stopRecords.push({ ...record, trialId: name.slice(0, -".json".length) });
+        return record;
+      })
+      .map((record) => {
+        const fixture = qualificationFixtures(record.harness).find(
+          (each) => each.id === record.fixtureId,
+        );
+        if (fixture === undefined) throw new Error(`unknown fixture ${record.fixtureId}`);
+        if (fixtureHash(fixture) !== record.fixtureHash) {
+          throw new Error(`${record.fixtureId}: ran a different fixture than the one registered`);
+        }
+        return analyzeTrial(fixture, record);
+      });
+  });
+  NodeFS.writeFileSync(
+    NodePath.join(outDir, "report.json"),
+    `${JSON.stringify(analyses, null, 2)}\n`,
+  );
+  return {
+    text: [
+      renderReport(analyses),
+      renderStopReport(stopRecords),
+      renderRerouteReport(stopRecords),
+    ].join("\n"),
+    records: stopRecords,
+  };
+}
+
+function steerReportText(outDir: string) {
+  const records = ["claudeAgent", "codex"].flatMap((harness) => {
+    const dir = NodePath.join(outDir, "steer", harness);
+    if (!NodeFS.existsSync(dir)) return [];
+    return NodeFS.readdirSync(dir)
+      .filter((name) => name.endsWith(".json"))
+      .map(
+        (name) =>
+          JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as SteerTrialRecord,
+      );
+  });
+  for (const record of records) {
+    if (record.workloadHash !== steerWorkloadHash()) {
+      throw new Error(`${record.trialId}: ran a different steer workload than this one`);
+    }
+  }
+  const summaries = ["claudeAgent", "codex"]
+    .filter((harness) => records.some((record) => record.harness === harness))
+    .map((harness) => summarizeSteering(harness, records));
+  NodeFS.writeFileSync(
+    NodePath.join(outDir, "steer-report.json"),
+    `${JSON.stringify(summaries, null, 2)}\n`,
+  );
+  return {
+    text: [
+      renderSteeringReport(summaries),
+      renderStopReport(records),
+      renderRerouteReport(records),
+    ].join("\n"),
+    records: records,
+  };
+}
+
+function stopReportText(outDir: string) {
+  const records = ["claudeAgent", "codex"].flatMap((harness) => {
+    const dir = NodePath.join(outDir, "stop", harness);
+    if (!NodeFS.existsSync(dir)) return [];
+    return NodeFS.readdirSync(dir)
+      .filter((name) => name.endsWith(".json"))
+      .map(
+        (name) =>
+          JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as StopTrialRecord,
+      );
+  });
+  for (const record of records) {
+    if (record.workloadHash !== stopWorkloadHash()) {
+      throw new Error(`${record.trialId}: ran a different Stop workload than this one`);
+    }
+  }
+  return {
+    text: [renderStopTrialReport(records), renderRerouteReport(records)].join("\n"),
+    records: records,
+  };
+}
+
+function raceReportText(outDir: string) {
+  const records = ["claudeAgent", "codex"].flatMap((harness) => {
+    const dir = NodePath.join(outDir, "race", harness);
+    if (!NodeFS.existsSync(dir)) return [];
+    return NodeFS.readdirSync(dir)
+      .filter((name) => name.endsWith(".json"))
+      .map(
+        (name) =>
+          JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as RaceTrialRecord,
+      );
+  });
+  for (const record of records) {
+    const expected =
+      record.raceClass === "end_of_turn"
+        ? endOfTurnWorkloadHash()
+        : record.raceClass === "publication"
+          ? publicationRaceWorkloadHash()
+          : raceWorkloadHash();
+    if (record.workloadHash !== expected) {
+      throw new Error(`${record.trialId}: ran a different race workload than this one`);
+    }
+  }
+  // Q8 (Fable 15:39 UTC): Claude's end-of-turn outcomes, once any Claude trial ran.
+  const claude = records.some(
+    (record) => record.harness === "claudeAgent" && record.raceClass === "end_of_turn",
+  );
+  return {
+    text: [
+      renderRaceReport(records),
+      ...(claude ? [renderQ8Report(records)] : []),
+      renderStopReport(records),
+      renderRerouteReport(records),
+    ].join("\n"),
+    records: records,
+  };
+}
+
+function drillReportText(outDir: string) {
+  const records = ["claudeAgent", "codex"].flatMap((harness) => {
+    const dir = NodePath.join(outDir, "drill", harness);
+    if (!NodeFS.existsSync(dir)) return [];
+    return NodeFS.readdirSync(dir)
+      .filter((name) => name.endsWith(".json"))
+      .map(
+        (name) =>
+          JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as
+            | CompetingTrialRecord
+            | AbandonedTrialRecord
+            | DrainTrialRecord
+            | PublicationHoldRecord
+            | ImmaterialTrialRecord,
+      );
+  });
+  const competing = records.filter(
+    (record): record is CompetingTrialRecord => record.drill === "competing_sends",
+  );
+  // Fable 06:07 and 06:23 UTC: a started trial is never removed. The operator's notes on disk,
+  // written after the run, declare a trial invalid (its evidence is not its own), give a failed
+  // trial's cause, or say which driver ran it; each must name a trial with a record.
+  const notesFile = NodePath.join(outDir, "drill", "notes.json");
+  const notes = NodeFS.existsSync(notesFile)
+    ? (JSON.parse(NodeFS.readFileSync(notesFile, "utf8")) as Array<{
+        trialId: unknown;
+        invalid?: unknown;
+        cause?: unknown;
+        driver?: unknown;
+      }>)
+    : [];
+  const text = (value: unknown) =>
+    value === undefined || (typeof value === "string" && value.trim() !== "");
+  // Sol S7: every note is checked before any applies.
+  for (const [index, note] of notes.entries()) {
+    if (
+      typeof note.trialId !== "string" ||
+      !(note.invalid === undefined || typeof note.invalid === "boolean") ||
+      !text(note.cause) ||
+      !text(note.driver) ||
+      (note.invalid === true && note.cause === undefined) ||
+      (note.cause === undefined && note.driver === undefined) ||
+      notes.findIndex((each) => each.trialId === note.trialId) !== index
+    ) {
+      throw new Error(
+        `notes.json entry ${index} needs a unique trialId and a cause or driver (invalid needs a cause)`,
+      );
+    }
+  }
+  for (const { trialId } of notes) {
+    if (
+      !records.some((record) => record.trialId === trialId && record.drill === "abandoned_hold")
+    ) {
+      throw new Error(`notes.json names ${trialId}, which has no abandoned-hold record`);
+    }
+  }
+  const abandoned = records
+    .filter((record): record is AbandonedTrialRecord => record.drill === "abandoned_hold")
+    .map((record) => {
+      const note = notes.find((each) => each.trialId === record.trialId);
+      if (note === undefined) return record;
+      const cause = note.cause === undefined ? undefined : String(note.cause);
+      return {
+        ...record,
+        ...(note.driver === undefined ? {} : { driverNote: String(note.driver) }),
+        ...(cause === undefined
+          ? {}
+          : note.invalid === true
+            ? { invalid: record.invalid ?? INVALID_BY_NOTE, invalidNote: cause }
+            : { failureCause: cause }),
+      };
+    });
+  const drained = records.filter((record): record is DrainTrialRecord => record.drill === "drain");
+  const immaterial = records.filter(
+    (record): record is ImmaterialTrialRecord => record.drill === "immaterial",
+  );
+  for (const record of immaterial) {
+    if (record.workloadHash !== immaterialWorkloadHash()) {
+      throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+    }
+  }
+  const publicationHolds = records.filter(
+    (record): record is PublicationHoldRecord => record.drill === "publication_hold",
+  );
+  for (const record of publicationHolds) {
+    if (record.workloadHash !== publicationHoldWorkloadHash()) {
+      throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+    }
+  }
+  for (const record of drained) {
+    if (record.workloadHash !== drainWorkloadHash()) {
+      throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+    }
+  }
+  for (const record of competing) {
+    if (record.workloadHash !== raceWorkloadHash()) {
+      throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+    }
+  }
+  for (const record of abandoned) {
+    if (record.workloadHash !== abandonedWorkloadHash()) {
+      throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+    }
+  }
+  // Sol S8: a failure cause only explains a valid trial that failed.
+  for (const record of abandoned) {
+    if (
+      record.failureCause !== undefined &&
+      (record.invalid !== undefined || abandonedOutcome(record).passed)
+    ) {
+      throw new Error(`notes.json gives a failure cause for ${record.trialId}, which did not fail`);
+    }
+  }
+  return {
+    text: [
+      ...(competing.length > 0 ? [renderDrillReport(competing)] : []),
+      ...(abandoned.length > 0 ? [renderAbandonedReport(abandoned)] : []),
+      ...(drained.length > 0 ? [renderDrainReport(drained)] : []),
+      ...(publicationHolds.length > 0 ? [renderPublicationHoldReport(publicationHolds)] : []),
+      ...(immaterial.length > 0 ? [renderImmaterialReport(immaterial)] : []),
+      ...STALE_TURN_LINES,
+      // An invalid trial's evidence is not its own (Fable 06:07 UTC).
+      renderStopReport([
+        ...competing,
+        ...drained,
+        ...publicationHolds,
+        ...immaterial,
+        ...abandoned.filter((record) => record.invalid === undefined),
+      ]),
+      renderRerouteReport([
+        ...competing,
+        ...drained,
+        ...publicationHolds,
+        ...immaterial,
+        ...abandoned.map((record) =>
+          record.invalid === undefined ? record : { ...record, autoReroutes: null },
+        ),
+      ]),
+    ].join("\n"),
+    records: [...competing, ...abandoned, ...drained, ...publicationHolds, ...immaterial],
+  };
+}
+
+function fenceReportText(outDir: string) {
+  const records = ["claudeAgent", "codex"].flatMap((harness) => {
+    const dir = NodePath.join(outDir, "fence", harness);
+    if (!NodeFS.existsSync(dir)) return [];
+    return NodeFS.readdirSync(dir)
+      .filter((name) => name.endsWith(".json"))
+      .map(
+        (name) =>
+          JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as FenceCheckRecord,
+      );
+  });
+  for (const record of records) {
+    if (record.workloadHash !== fenceWorkloadHash()) {
+      throw new Error(`${record.trialId}: ran a different fence check workload than this one`);
+    }
+  }
+  return {
+    text: [
+      renderFenceCheckReport(records),
+      renderStopReport(records),
+      renderRerouteReport(records),
+    ].join("\n"),
+    records: records,
+  };
+}
+
+function continuationReportText(outDir: string) {
+  const records = ["claudeAgent", "codex"].flatMap((harness) => {
+    const dir = NodePath.join(outDir, "continuation", harness);
+    if (!NodeFS.existsSync(dir)) return [];
+    return NodeFS.readdirSync(dir)
+      .filter((name) => name.endsWith(".json"))
+      .map(
+        (name) =>
+          JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as RaceTrialRecord,
+      );
+  });
+  for (const record of records) {
+    if (record.workloadHash !== sameConversationWorkloadHash())
+      throw new Error(
+        `${record.trialId}: ran a different same-conversation workload than this one`,
+      );
+  }
+  return {
+    text: [
+      renderSameConversationReport(records),
+      ...(records.some((record) => record.harness === "claudeAgent")
+        ? [renderQ8Report(records)]
+        : []),
+      renderStopReport(records),
+      renderRerouteReport(records),
+    ].join("\n"),
+    records: records,
+  };
+}
+
+/** B1-20: every saved record set under one out-dir, with each trial's harness, outcome and driver. */
+function b1ReportText(outDir: string) {
+  const run = runReportText(outDir);
+  const steer = steerReportText(outDir);
+  const stop = stopReportText(outDir);
+  const race = raceReportText(outDir);
+  const continuation = continuationReportText(outDir);
+  const drill = drillReportText(outDir);
+  const fence = fenceReportText(outDir);
+  const evidence = <R extends { harness: Evidence["harness"]; driver?: Evidence["driver"] }>(
+    records: ReadonlyArray<R>,
+    held?: (record: R) => boolean,
+  ): Array<Evidence> =>
+    records.map((record) => ({
+      harness: record.harness,
+      driver: record.driver ?? null,
+      ...(held === undefined ? {} : { held: held(record) }),
+    }));
+  const drills = drill.records;
+  return renderB1Report({
+    evidence: {
+      run: evidence(run.records),
+      steer: evidence(steer.records),
+      stop: evidence(stop.records),
+      race: evidence(race.records, (record) => raceOutcome(record).passed),
+      end_of_turn: evidence(
+        race.records.filter((record) => record.raceClass === "end_of_turn"),
+        (record) => raceOutcome(record).passed,
+      ),
+      continuation: evidence(
+        continuation.records,
+        (record) => sameConversationOutcome(record).passed,
+      ),
+      competing_sends: evidence(
+        drills.filter((record) => record.drill === "competing_sends"),
+        (record) => competingOutcome(record).passed,
+      ),
+      // An invalid trial's evidence is not its own (Fable 06:07 UTC), so it never held.
+      abandoned_hold: evidence(
+        drills.filter((record) => record.drill === "abandoned_hold"),
+        (record) => record.invalid === undefined && abandonedOutcome(record).passed,
+      ),
+      drain: evidence(
+        drills.filter((record) => record.drill === "drain"),
+        (record) => drainOutcome(record).passed,
+      ),
+      publication_hold: evidence(
+        drills.filter((record) => record.drill === "publication_hold"),
+        (record) => publicationHoldOutcome(record).passed,
+      ),
+      immaterial: evidence(
+        drills.filter((record) => record.drill === "immaterial"),
+        (record) => immaterialOutcome(record).passed,
+      ),
+      fence: evidence(fence.records, (record) => fenceCheckOutcome(record).passed),
+    },
+    sections: [run, steer, race, continuation, drill, fence, stop].map((each) => each.text),
+  });
+}
+
 async function main(argv: ReadonlyArray<string>) {
   const [command, ...rest] = argv;
   if (command === "hashes") {
@@ -4172,96 +4574,15 @@ async function main(argv: ReadonlyArray<string>) {
     return;
   }
   if (command === "report") {
-    const outDir = rest[0]!;
-    const stopRecords: Array<TrialRecord & { trialId: string }> = [];
-    const analyses = ["claudeAgent", "codex"].flatMap((harness) => {
-      const dir = NodePath.join(outDir, harness);
-      if (!NodeFS.existsSync(dir)) return [];
-      return NodeFS.readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .map((name) => {
-          const record = JSON.parse(
-            NodeFS.readFileSync(NodePath.join(dir, name), "utf8"),
-          ) as TrialRecord;
-          // A run record is named by its file, so a rerun's anomaly names that rerun (Sol S1).
-          stopRecords.push({ ...record, trialId: name.slice(0, -".json".length) });
-          return record;
-        })
-        .map((record) => {
-          const fixture = qualificationFixtures(record.harness).find(
-            (each) => each.id === record.fixtureId,
-          );
-          if (fixture === undefined) throw new Error(`unknown fixture ${record.fixtureId}`);
-          if (fixtureHash(fixture) !== record.fixtureHash) {
-            throw new Error(`${record.fixtureId}: ran a different fixture than the one registered`);
-          }
-          return analyzeTrial(fixture, record);
-        });
-    });
-    NodeFS.writeFileSync(
-      NodePath.join(outDir, "report.json"),
-      `${JSON.stringify(analyses, null, 2)}\n`,
-    );
-    console.log(
-      [
-        renderReport(analyses),
-        renderStopReport(stopRecords),
-        renderRerouteReport(stopRecords),
-      ].join("\n"),
-    );
+    console.log(runReportText(rest[0]!).text);
     return;
   }
   if (command === "steer-report") {
-    const outDir = rest[0]!;
-    const records = ["claudeAgent", "codex"].flatMap((harness) => {
-      const dir = NodePath.join(outDir, "steer", harness);
-      if (!NodeFS.existsSync(dir)) return [];
-      return NodeFS.readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .map(
-          (name) =>
-            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as SteerTrialRecord,
-        );
-    });
-    for (const record of records) {
-      if (record.workloadHash !== steerWorkloadHash()) {
-        throw new Error(`${record.trialId}: ran a different steer workload than this one`);
-      }
-    }
-    const summaries = ["claudeAgent", "codex"]
-      .filter((harness) => records.some((record) => record.harness === harness))
-      .map((harness) => summarizeSteering(harness, records));
-    NodeFS.writeFileSync(
-      NodePath.join(outDir, "steer-report.json"),
-      `${JSON.stringify(summaries, null, 2)}\n`,
-    );
-    console.log(
-      [
-        renderSteeringReport(summaries),
-        renderStopReport(records),
-        renderRerouteReport(records),
-      ].join("\n"),
-    );
+    console.log(steerReportText(rest[0]!).text);
     return;
   }
   if (command === "stop-report") {
-    const outDir = rest[0]!;
-    const records = ["claudeAgent", "codex"].flatMap((harness) => {
-      const dir = NodePath.join(outDir, "stop", harness);
-      if (!NodeFS.existsSync(dir)) return [];
-      return NodeFS.readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .map(
-          (name) =>
-            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as StopTrialRecord,
-        );
-    });
-    for (const record of records) {
-      if (record.workloadHash !== stopWorkloadHash()) {
-        throw new Error(`${record.trialId}: ran a different Stop workload than this one`);
-      }
-    }
-    console.log([renderStopTrialReport(records), renderRerouteReport(records)].join("\n"));
+    console.log(stopReportText(rest[0]!).text);
     return;
   }
   if (command === "stop") {
@@ -4292,6 +4613,11 @@ async function main(argv: ReadonlyArray<string>) {
     return;
   }
   // Q2 condition 3: the corpus to classify, and the confusion matrix from a run's verdicts.
+  if (command === "b1-report") {
+    if (rest[0] === undefined) throw new Error("usage: driver.ts b1-report <out-dir>");
+    console.log(b1ReportText(rest[0]));
+    return;
+  }
   if (command === "calibration-corpus") {
     console.log(JSON.stringify(CALIBRATION_CORPUS, null, 2));
     return;
@@ -4305,187 +4631,11 @@ async function main(argv: ReadonlyArray<string>) {
     return;
   }
   if (command === "race-report") {
-    const outDir = rest[0]!;
-    const records = ["claudeAgent", "codex"].flatMap((harness) => {
-      const dir = NodePath.join(outDir, "race", harness);
-      if (!NodeFS.existsSync(dir)) return [];
-      return NodeFS.readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .map(
-          (name) =>
-            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as RaceTrialRecord,
-        );
-    });
-    for (const record of records) {
-      const expected =
-        record.raceClass === "end_of_turn"
-          ? endOfTurnWorkloadHash()
-          : record.raceClass === "publication"
-            ? publicationRaceWorkloadHash()
-            : raceWorkloadHash();
-      if (record.workloadHash !== expected) {
-        throw new Error(`${record.trialId}: ran a different race workload than this one`);
-      }
-    }
-    // Q8 (Fable 15:39 UTC): Claude's end-of-turn outcomes, once any Claude trial ran.
-    const claude = records.some(
-      (record) => record.harness === "claudeAgent" && record.raceClass === "end_of_turn",
-    );
-    console.log(
-      [
-        renderRaceReport(records),
-        ...(claude ? [renderQ8Report(records)] : []),
-        renderStopReport(records),
-        renderRerouteReport(records),
-      ].join("\n"),
-    );
+    console.log(raceReportText(rest[0]!).text);
     return;
   }
   if (command === "drill-report") {
-    const outDir = rest[0]!;
-    const records = ["claudeAgent", "codex"].flatMap((harness) => {
-      const dir = NodePath.join(outDir, "drill", harness);
-      if (!NodeFS.existsSync(dir)) return [];
-      return NodeFS.readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .map(
-          (name) =>
-            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as
-              | CompetingTrialRecord
-              | AbandonedTrialRecord
-              | DrainTrialRecord
-              | PublicationHoldRecord
-              | ImmaterialTrialRecord,
-        );
-    });
-    const competing = records.filter(
-      (record): record is CompetingTrialRecord => record.drill === "competing_sends",
-    );
-    // Fable 06:07 and 06:23 UTC: a started trial is never removed. The operator's notes on disk,
-    // written after the run, declare a trial invalid (its evidence is not its own), give a failed
-    // trial's cause, or say which driver ran it; each must name a trial with a record.
-    const notesFile = NodePath.join(outDir, "drill", "notes.json");
-    const notes = NodeFS.existsSync(notesFile)
-      ? (JSON.parse(NodeFS.readFileSync(notesFile, "utf8")) as Array<{
-          trialId: unknown;
-          invalid?: unknown;
-          cause?: unknown;
-          driver?: unknown;
-        }>)
-      : [];
-    const text = (value: unknown) =>
-      value === undefined || (typeof value === "string" && value.trim() !== "");
-    // Sol S7: every note is checked before any applies.
-    for (const [index, note] of notes.entries()) {
-      if (
-        typeof note.trialId !== "string" ||
-        !(note.invalid === undefined || typeof note.invalid === "boolean") ||
-        !text(note.cause) ||
-        !text(note.driver) ||
-        (note.invalid === true && note.cause === undefined) ||
-        (note.cause === undefined && note.driver === undefined) ||
-        notes.findIndex((each) => each.trialId === note.trialId) !== index
-      ) {
-        throw new Error(
-          `notes.json entry ${index} needs a unique trialId and a cause or driver (invalid needs a cause)`,
-        );
-      }
-    }
-    for (const { trialId } of notes) {
-      if (
-        !records.some((record) => record.trialId === trialId && record.drill === "abandoned_hold")
-      ) {
-        throw new Error(`notes.json names ${trialId}, which has no abandoned-hold record`);
-      }
-    }
-    const abandoned = records
-      .filter((record): record is AbandonedTrialRecord => record.drill === "abandoned_hold")
-      .map((record) => {
-        const note = notes.find((each) => each.trialId === record.trialId);
-        if (note === undefined) return record;
-        const cause = note.cause === undefined ? undefined : String(note.cause);
-        return {
-          ...record,
-          ...(note.driver === undefined ? {} : { driverNote: String(note.driver) }),
-          ...(cause === undefined
-            ? {}
-            : note.invalid === true
-              ? { invalid: record.invalid ?? INVALID_BY_NOTE, invalidNote: cause }
-              : { failureCause: cause }),
-        };
-      });
-    const drained = records.filter(
-      (record): record is DrainTrialRecord => record.drill === "drain",
-    );
-    const immaterial = records.filter(
-      (record): record is ImmaterialTrialRecord => record.drill === "immaterial",
-    );
-    for (const record of immaterial) {
-      if (record.workloadHash !== immaterialWorkloadHash()) {
-        throw new Error(`${record.trialId}: ran a different drill workload than this one`);
-      }
-    }
-    const publicationHolds = records.filter(
-      (record): record is PublicationHoldRecord => record.drill === "publication_hold",
-    );
-    for (const record of publicationHolds) {
-      if (record.workloadHash !== publicationHoldWorkloadHash()) {
-        throw new Error(`${record.trialId}: ran a different drill workload than this one`);
-      }
-    }
-    for (const record of drained) {
-      if (record.workloadHash !== drainWorkloadHash()) {
-        throw new Error(`${record.trialId}: ran a different drill workload than this one`);
-      }
-    }
-    for (const record of competing) {
-      if (record.workloadHash !== raceWorkloadHash()) {
-        throw new Error(`${record.trialId}: ran a different drill workload than this one`);
-      }
-    }
-    for (const record of abandoned) {
-      if (record.workloadHash !== abandonedWorkloadHash()) {
-        throw new Error(`${record.trialId}: ran a different drill workload than this one`);
-      }
-    }
-    // Sol S8: a failure cause only explains a valid trial that failed.
-    for (const record of abandoned) {
-      if (
-        record.failureCause !== undefined &&
-        (record.invalid !== undefined || abandonedOutcome(record).passed)
-      ) {
-        throw new Error(
-          `notes.json gives a failure cause for ${record.trialId}, which did not fail`,
-        );
-      }
-    }
-    console.log(
-      [
-        ...(competing.length > 0 ? [renderDrillReport(competing)] : []),
-        ...(abandoned.length > 0 ? [renderAbandonedReport(abandoned)] : []),
-        ...(drained.length > 0 ? [renderDrainReport(drained)] : []),
-        ...(publicationHolds.length > 0 ? [renderPublicationHoldReport(publicationHolds)] : []),
-        ...(immaterial.length > 0 ? [renderImmaterialReport(immaterial)] : []),
-        ...STALE_TURN_LINES,
-        // An invalid trial's evidence is not its own (Fable 06:07 UTC).
-        renderStopReport([
-          ...competing,
-          ...drained,
-          ...publicationHolds,
-          ...immaterial,
-          ...abandoned.filter((record) => record.invalid === undefined),
-        ]),
-        renderRerouteReport([
-          ...competing,
-          ...drained,
-          ...publicationHolds,
-          ...immaterial,
-          ...abandoned.map((record) =>
-            record.invalid === undefined ? record : { ...record, autoReroutes: null },
-          ),
-        ]),
-      ].join("\n"),
-    );
+    console.log(drillReportText(rest[0]!).text);
     return;
   }
   if (command === "drill") {
@@ -4581,29 +4731,7 @@ async function main(argv: ReadonlyArray<string>) {
     return;
   }
   if (command === "fence-report") {
-    const outDir = rest[0]!;
-    const records = ["claudeAgent", "codex"].flatMap((harness) => {
-      const dir = NodePath.join(outDir, "fence", harness);
-      if (!NodeFS.existsSync(dir)) return [];
-      return NodeFS.readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .map(
-          (name) =>
-            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as FenceCheckRecord,
-        );
-    });
-    for (const record of records) {
-      if (record.workloadHash !== fenceWorkloadHash()) {
-        throw new Error(`${record.trialId}: ran a different fence check workload than this one`);
-      }
-    }
-    console.log(
-      [
-        renderFenceCheckReport(records),
-        renderStopReport(records),
-        renderRerouteReport(records),
-      ].join("\n"),
-    );
+    console.log(fenceReportText(rest[0]!).text);
     return;
   }
   if (command === "race") {
@@ -4655,33 +4783,7 @@ async function main(argv: ReadonlyArray<string>) {
     return;
   }
   if (command === "continuation-report") {
-    const outDir = rest[0]!;
-    const records = ["claudeAgent", "codex"].flatMap((harness) => {
-      const dir = NodePath.join(outDir, "continuation", harness);
-      if (!NodeFS.existsSync(dir)) return [];
-      return NodeFS.readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .map(
-          (name) =>
-            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as RaceTrialRecord,
-        );
-    });
-    for (const record of records) {
-      if (record.workloadHash !== sameConversationWorkloadHash())
-        throw new Error(
-          `${record.trialId}: ran a different same-conversation workload than this one`,
-        );
-    }
-    console.log(
-      [
-        renderSameConversationReport(records),
-        ...(records.some((record) => record.harness === "claudeAgent")
-          ? [renderQ8Report(records)]
-          : []),
-        renderStopReport(records),
-        renderRerouteReport(records),
-      ].join("\n"),
-    );
+    console.log(continuationReportText(rest[0]!).text);
     return;
   }
   if (command === "steer") {
@@ -4703,7 +4805,7 @@ async function main(argv: ReadonlyArray<string>) {
   }
   if (command !== "run")
     throw new Error(
-      "usage: driver.ts run|steer|race|continuation|drill|fence|stop|hashes|report|steer-report|race-report|continuation-report|drill-report|fence-report|stop-report|calibration-corpus|calibration-report ...",
+      "usage: driver.ts run|steer|race|continuation|drill|fence|stop|hashes|report|steer-report|race-report|continuation-report|drill-report|fence-report|stop-report|b1-report|calibration-corpus|calibration-report ...",
     );
   const [outDir, harness, model, selector] = rest;
   if (outDir === undefined || model === undefined || selector === undefined) {

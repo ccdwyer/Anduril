@@ -598,6 +598,8 @@ export interface RaceTrialRecord {
   /** Automatic `target_kept_changing` re-routes (Fable 15:40 UTC); null when unread. */
   readonly autoReroutes?: ReadonlyArray<AutoReroute> | null;
   readonly trialId: string;
+  /** The driver's commit and whether its files had changes; absent from older records. */
+  readonly driver?: DriverVersion | null;
   /** Stop settlement in the trial's home (Fable 05:14 UTC); absent from older records. */
   readonly stops?: StopEvidence | { readonly error: string };
   readonly raceClass: RaceClass;
@@ -867,6 +869,21 @@ const CLASS_NAMES: Readonly<Record<(typeof R12_CLASSES)[number], string>> = {
   publication: "publication",
 };
 
+export type DriverVersion = { readonly commit: string; readonly uncommitted: boolean };
+
+/** Which driver ran the trials: each commit with its count; an older record reads "not recorded". */
+export function driverLine(records: ReadonlyArray<{ readonly driver?: DriverVersion | null }>) {
+  const counts = new Map<string, number>();
+  for (const { driver } of records) {
+    const name =
+      driver == null
+        ? "not recorded"
+        : `\`${driver.commit.slice(0, 10)}\`${driver.uncommitted ? " with uncommitted driver changes" : ""}`;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return `- Driver: ${[...counts].map(([name, n]) => `${name} (${n})`).join(", ") || "no trials"}.`;
+}
+
 export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): string {
   const lines = [
     "## Race matrix: mid-tool, duplicate, reconnect, end of turn, publication (unscored driver output)",
@@ -875,7 +892,7 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
   for (const harness of ["claudeAgent", "codex"] as const) {
     const mine = records.filter((record) => record.harness === harness);
     if (mine.length === 0) continue;
-    lines.push(`### ${harness}`, "");
+    lines.push(`### ${harness}`, "", driverLine(mine));
     for (const raceClass of RACE_CLASSES) {
       const outcomes = mine
         .filter((record) => record.raceClass === raceClass)
@@ -1044,38 +1061,42 @@ export function renderQ8Report(records: ReadonlyArray<RaceTrialRecord>): string 
   return lines.join("\n");
 }
 
+/** B1-14 condition 3: a race outcome, plus the next attempt reading the first message. */
+export function sameConversationOutcome(record: RaceTrialRecord) {
+  const outcome = raceOutcome(record);
+  const read = {
+    part: "the continuation read the first message (its codeword once)",
+    ok: record.check?.count === 1,
+    why:
+      record.check === null
+        ? "workload not checked"
+        : record.check.count === null
+          ? `${record.check.path} missing`
+          : `codeword on ${record.check.count} line(s)`,
+  };
+  // Sol S1: the old attempt already holds the first message, so only its next attempt shows it.
+  const next = {
+    part: "continued as the step's next attempt",
+    ok: continuationPath(record.endOfTurn) === "next_attempt",
+    why:
+      continuationPath(record.endOfTurn) === "own_turn"
+        ? "delivered into a turn the old attempt opened itself (condition (i)4)"
+        : "no continuation",
+  };
+  const holds = [...outcome.holds, next, read];
+  return { holds, passed: outcome.passed && next.ok && read.ok };
+}
+
 export function renderSameConversationReport(records: ReadonlyArray<RaceTrialRecord>): string {
   const lines = ["## B1-14 continuation in the same conversation (unscored driver output)", ""];
   for (const harness of ["claudeAgent", "codex"] as const) {
     const mine = records.filter((record) => record.harness === harness);
     if (mine.length === 0) continue;
-    const outcomes = mine.map((record) => {
-      const outcome = raceOutcome(record);
-      const read = {
-        part: "the continuation read the first message (its codeword once)",
-        ok: record.check?.count === 1,
-        why:
-          record.check === null
-            ? "workload not checked"
-            : record.check.count === null
-              ? `${record.check.path} missing`
-              : `codeword on ${record.check.count} line(s)`,
-      };
-      // Sol S1: the old attempt already holds the first message, so only its next attempt shows it.
-      const next = {
-        part: "continued as the step's next attempt",
-        ok: continuationPath(record.endOfTurn) === "next_attempt",
-        why:
-          continuationPath(record.endOfTurn) === "own_turn"
-            ? "delivered into a turn the old attempt opened itself (condition (i)4)"
-            : "no continuation",
-      };
-      const holds = [...outcome.holds, next, read];
-      return { record, holds, passed: outcome.passed && next.ok && read.ok };
-    });
+    const outcomes = mine.map((record) => ({ record, ...sameConversationOutcome(record) }));
     lines.push(
       `### ${harness}`,
       "",
+      driverLine(mine),
       `- Same conversation: ${outcomes.filter((each) => each.passed).length} of ${outcomes.length} trials held what the driver can see.`,
     );
     for (const { record, holds, passed } of outcomes) {
