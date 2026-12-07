@@ -251,10 +251,12 @@ function applySteering(
         ? { ...projection, controlMode: mode }
         : projection;
     }
+    // A failed Stop holds nothing, so its step is never Blocked by it (Fable 04:19 UTC); a hold
+    // that stopped holding is, until it is released.
     case "steer.blocked":
-    case "stop.failed":
+    case "stop.not_holding":
       return open("blocked", commandId);
-    case "stop.delivered":
+    case "stop.released":
       return close("blocked", commandId);
     case "steer.delivered":
     case "steer.applied":
@@ -619,10 +621,9 @@ export function applyFactoryEvent(
     }
     if (supersedes(result, result.lastUseful, event)) result = { ...result, lastUseful: latest };
   }
-  // Rows: a reopened hold ("Re-checking against revision N"), a correction's verdict (Applied or
-  // not), an escalation of a blocked correction, which leaves it blocked (B1-13), check or move
-  // to a continuation turn (B1-14, B1-17), a mode change or a hold kept by freeze (B1-18), and a
-  // refused publication, which is terminal for its effect (B1-15).
+  // Rows that change no state: a reopened hold, a correction's verdict, check or move to a
+  // continuation turn, an escalation that leaves it blocked, a Stop's outcome, reapply or run end,
+  // a mode change, a hold kept by freeze, and a refused publication (terminal for its effect).
   const type = payloadType(event);
   const informational =
     (event.kind === "steer" &&
@@ -630,6 +631,10 @@ export function applyFactoryEvent(
         type === "steer.applied" ||
         type === "steer.not_applied" ||
         type === "steer.escalated" ||
+        type === "stop.delivered" ||
+        type === "stop.failed" ||
+        type === "stop.reapplied" ||
+        type === "stop.run_ended" ||
         type === "steer.verified" ||
         type === "steer.continued" ||
         type === "control.changed" ||
