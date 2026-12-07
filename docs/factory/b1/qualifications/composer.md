@@ -86,8 +86,40 @@ One scoped Sol fix-and-confirm cycle on the S15 fix, then a local commit.
 - Under freeze the composer's banner reads "Factory frozen: a correction still reaches a turn that is open. One that
   needs a new turn is held during the freeze". It used to say every correction was delivered when the factory
   resumed. That was wrong for a steer into an open turn (Fable Q5(a), 00:49 UTC), and it promised a release on lift
-  that is not wired yet (steering's Q5 wiring). Freeze and drain do not stop the factory accepting an otherwise valid
+  that was not wired yet at the time; Steering's Q5 wiring now releases on lift (see Q5(b)). Freeze and drain do not stop the factory accepting an otherwise valid
   Send.
+
+## Q5(b): the mode's reason, frozen corrections and an unfinished lift
+
+Fable Q5(b) (18:08 UTC) and the lift ruling (06:08 UTC, condition 1), on Steering's B1-18 contract `858fdba618`
+(`controlReason`, `controlSetAtMs`, `liftIncomplete`, and the receipt's `frozen` and `holdFrozen`). The composer's side:
+
+- **The mode in force.** Under freeze or drain the banner adds "Since {date and time}: {reason}", from the latest
+  mode change. Under `open` nothing is shown; a lift is visible as the activity panel's `control.changed` row, so
+  there is no "lifted at" line (agreed with Steering). Drain never holds a Send (Steering): its banner, "Factory
+  draining: corrections are received; no new requests start", never speaks of a lift, and a code comment that said
+  delivery waits for a lift under drain is corrected.
+- **Frozen corrections.** A Send the freeze holds (it needs a new turn: not yet routed, or carried to a continuation
+  not yet started) reads "Held by the freeze: it goes to the agent when the freeze lifts". A steer into an open turn
+  is never frozen.
+- **Publishing held by the freeze.** When a verdict would release a Send's publication hold but the freeze keeps it,
+  the server leaves the hold pending with the verdict stored, so "Publishing is held while the factory checks whether
+  this changes the plan" becomes "The factory has checked this; publishing stays held until the freeze lifts" (Sol
+  S1). The verdict itself is not in the composer state, so the line does not say which it was.
+- A frozen continuation does not also say it "continued in a new turn" (Sol S3).
+- **Unfinished lift.** While `liftIncomplete` is set (never under freeze; under open or drain), every thread of the
+  request shows "Lift not finished; the factory keeps retrying", with either composer, and, when not 0, "{n}
+  correction(s) are still held by the freeze" and "{n} continuation(s) have not started yet". Both counts can be 0
+  (another request's held work, a later lift step, or the moment before a retry), so the first line stands alone.
+  There is no action: the server retries the lift about every 10 seconds. Finishing a lift appends no factory event,
+  so while one is owed the composer state is fetched again every 10 seconds, and the notice clears (Sol S2). A
+  request with no factory steps shows no notice, since the server reports an owed lift for any request (Sol S4).
+- `setControl` is server and driver only; the composer has no control for it.
+- Tests: the view test covers the banner's reason and time under freeze and drain and none under open, the frozen
+  line (without "continued" on a frozen continuation) and the checked-and-held publishing line on a pending hold;
+  the notice test covers the counts, their plurals, the 0-and-0 line, no notice when none is owed and none on a
+  request with no factory steps; the hook test polls while a lift is owed and stops once it clears; the ChatView test
+  shows the notice under drain with the stock composer; the connection test maps the new fields.
 
 ## Q8: a Claude correction that missed its turn
 
@@ -296,6 +328,9 @@ The composer's side:
   an older Stop reads "The step was stopped again after you wrote this, so it is still stopped". One from someone who
   may not lift a Stop (`not_permitted`, Steering S1) reads "Only the request's PM or the project owner can let the step
   run again, so it is still stopped".
+- Known limit (Fable 06:02 UTC): after a Stop on Claude with a steer queued, the factory does not show whether the
+  agent began acting on that steer before the second stop. The live recheck saw no action in 3 of 3 trials, but only
+  from the transcripts; the caught row says what is recorded and no more.
 - Known limits: a stock message written before the Stop and resent after a release will run. A release does not
   cancel an interrupt already under way, so a released Stop may list "The factory had already asked it to stop at
   {time}". Parking runs beside the Stopped steps list, with either composer, on any thread of the request. While no

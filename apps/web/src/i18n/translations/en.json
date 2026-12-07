@@ -22307,6 +22307,28 @@
   "ed47ca0a82d0e786": "Paused: the factory is frozen",
   "3b189076e7bb6542": "Showing the last update received before the connection dropped.",
   "b134f0b607456aad": "Recent activity",
+  "a34df6749fdd8b1d": "Freeze lift",
+  "ffe60b1a7836259e": "Lift not finished; the factory keeps retrying",
+  "e9703a4f61817105": [
+    [
+      "sends",
+      "plural",
+      {
+        "one": [["sends"], " correction is still held by the freeze"],
+        "other": [["sends"], " corrections are still held by the freeze"]
+      }
+    ]
+  ],
+  "4f21baf14fb48b4e": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [["continuations"], " continuation has not started yet"],
+        "other": [["continuations"], " continuations have not started yet"]
+      }
+    ]
+  ],
   "0c4684a11e723b09": "The factory did not accept that",
   "5359770265ff955a": "The factory has no record of that correction.",
   "29ed246ee11f3aa7": "That correction is no longer blocked.",
@@ -22325,6 +22347,7 @@
   "83fd6bced59b975d": "Factory steering",
   "7cde19d70c1eee34": "Factory frozen: a correction still reaches a turn that is open. One that needs a new turn is held during the freeze",
   "deef9ae7414ecf18": "Factory draining: corrections are received; no new requests start",
+  "c04ed9a390715563": ["Since ", ["time"], ": ", ["reason"]],
   "4721d1bc9cdd2892": ["A Stop was sent to ", ["label"], "."],
   "6471373e848ec107": [["label"], " is stopped."],
   "fc13b98c9e67b944": "Correction",
@@ -22377,6 +22400,7 @@
       }
     ]
   ],
+  "2f67ab5c12ce202b": "The factory has checked this; publishing stays held until the freeze lifts",
   "2c0df42e0b40009b": "Publishing is held while the factory checks whether this changes the plan",
   "7ddbaccad28a71a4": "Publishing held: unclear whether this changes the plan. The project owner was asked",
   "12c40e7487dc6330": "Publishing held: unclear whether this changes the plan. Tell the factory which it is",
@@ -22476,6 +22500,7 @@
   "b1df288442116b29": "No step can receive a correction right now.",
   "161de8e4729de753": "The factory already had this correction, so sending it again changed nothing",
   "2efea45e110e46f8": "The turn ended before the agent read it, so it continued in a new turn.",
+  "2a50629a69b013be": "Held by the freeze: it goes to the agent when the freeze lifts",
   "c75d35c56a9de824": "The step restarted, so this went to its new attempt.",
   "088f5255397c681f": "Sent again for an earlier correction",
   "c19eb958b5e38cba": "Nothing was released",

@@ -19,6 +19,8 @@ import { factorySteeringEnvironment, QUIET, sendSteering } from "./steeringRpc";
 
 /** Sol W6: how long the stock composer waits for the first composer state before it may send. */
 const CHECK_DEADLINE_MS = 10_000;
+/** Sol S2: the server retries an unfinished freeze lift about this often. */
+const LIFT_POLL_MS = 10_000;
 
 /**
  * The request's composer state and steering RPCs; null keeps the stock composer. `"checking"`:
@@ -60,6 +62,15 @@ export function useFactoryComposerConnection(
     const timer = setTimeout(() => setGaveUpOn(checkKey), CHECK_DEADLINE_MS);
     return () => clearTimeout(timer);
   }, [checking, checkKey]);
+  // Sol S2: finishing a lift appends no factory event, so no activity frame refetches the state.
+  // Poll while one is owed, so the notice clears once the server's retry completes it.
+  const liftOwed = data !== null && data.liftIncomplete !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server while its lift is unfinished
+  useEffect(() => {
+    if (!liftOwed) return;
+    const timer = setInterval(refresh, LIFT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [liftOwed, refresh]);
   if (input === null) return null;
   if (data === null) return checking && gaveUpOn !== checkKey ? "checking" : null;
   const { environmentId } = input;

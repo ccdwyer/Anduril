@@ -52,6 +52,7 @@ export function FactoryComposerSlot(props: {
       offline={props.offline}
       transport={connection.transport}
       formatServerTime={connection.formatServerTime}
+      formatServerDateTime={connection.formatServerDateTime}
     />
   );
 }

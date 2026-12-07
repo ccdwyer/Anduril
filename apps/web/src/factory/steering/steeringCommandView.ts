@@ -51,6 +51,13 @@ export interface SteeringCommandRecord {
   readonly status: SteeringCommandStatus;
   /** S5: what changed since the Send was written; set only while it needs confirmation. */
   readonly confirmation: SteeringConfirmation | null;
+  /**
+   * B1-18: the freeze holds it (it needs a new turn) until the freeze lifts. From the composer
+   * state; a Send's own reply does not say, so absent reads as not frozen.
+   */
+  readonly frozen?: boolean;
+  /** B1-18: a verdict would release its publication hold, but the freeze keeps it held. */
+  readonly holdFrozen?: boolean;
 }
 
 /** Why the server refused a Send outright. No receipt exists and nothing reached the agent. */
@@ -167,6 +174,10 @@ export interface SteeringCommandPresentation {
   readonly hold: SteeringHoldLine;
   /** B1-14 fallback, reported beside the headline. */
   readonly continued: boolean;
+  /** B1-18: held by the freeze until it lifts. */
+  readonly frozen: boolean;
+  /** B1-18: publishing held by the freeze, although a verdict would release it. */
+  readonly holdFrozen: boolean;
   readonly retargeted: {
     readonly from: FactoryAttemptId;
     readonly to: FactoryAttemptId | null;
@@ -399,6 +410,8 @@ export const presentSteeringCommand = (
     headline,
     hold,
     continued: entry.record?.status.continued ?? false,
+    frozen: entry.record?.frozen === true,
+    holdFrozen: entry.record?.holdFrozen === true,
     retargeted:
       receipt?.retargetedFromAttemptId != null
         ? { from: receipt.retargetedFromAttemptId, to: receipt.targetAttemptId }

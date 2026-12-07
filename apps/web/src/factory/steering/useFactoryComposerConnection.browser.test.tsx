@@ -7,13 +7,13 @@ import { useFactoryComposerConnection } from "./useFactoryComposerConnection";
 
 // Both queries answer with `answer.data`: null for a composer state that never answers (each
 // activity frame rerenders with a fresh pending fetch), or one object read as both answers.
-const answer = vi.hoisted(() => ({ data: null as unknown }));
+const answer = vi.hoisted(() => ({ data: null as unknown, refresh: () => {} }));
 vi.mock(import("../../state/query"), () => ({
   useEnvironmentQuery: (() => ({
     data: answer.data,
     failure: null,
     error: null,
-    refresh: () => {},
+    refresh: answer.refresh,
   })) as never,
 }));
 vi.mock(import("../../hooks/useSettings"), () => ({
@@ -39,6 +39,7 @@ function Probe(props: { readonly frame: number }) {
 // back on time.
 it("hands back the stock composer at the deadline while activity keeps arriving", async () => {
   answer.data = null;
+  answer.refresh = () => {};
   using _timers = fakeTimers();
   await using screen = await render(<Probe frame={0} />);
   const status = () => (screen.container.querySelector("output") as HTMLElement).textContent;
@@ -59,6 +60,7 @@ it("hands back the stock composer at the deadline while activity keeps arriving"
 // clock offset is from zero.
 it("formats outside-steering times as the server recorded them", async () => {
   const at = Date.UTC(2026, 11, 6, 10, 42, 5);
+  answer.refresh = () => {};
   answer.data = {
     active: false,
     author: null,
@@ -86,4 +88,37 @@ it("formats outside-steering times as the server recorded them", async () => {
   expect(output.textContent).toBe(
     formatDateTimeTimestamp(new Date(at).toISOString(), "locale", true),
   );
+});
+
+// Sol S2: finishing a lift appends no factory event, so the state is polled while one is owed,
+// and no longer once it clears.
+it("refetches the state while a freeze lift is unfinished", async () => {
+  const refresh = vi.fn();
+  answer.refresh = refresh;
+  const state = (liftIncomplete: unknown) => ({
+    active: false,
+    author: null,
+    intentRevision: FactoryIntentRevision.make(0),
+    controlMode: "open",
+    controlReason: null,
+    controlSetAtMs: null,
+    liftIncomplete,
+    targets: [],
+    receipts: [],
+    unheldSends: [],
+    unrecordedAgentMessages: [],
+    detectionGaps: [],
+    stopHolds: [],
+    failedStops: [],
+  });
+  answer.data = state({ sends: 0, continuations: 0 });
+  using _timers = fakeTimers();
+  await using screen = await render(<Probe frame={0} />);
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(refresh).toHaveBeenCalledTimes(2);
+
+  answer.data = state(null);
+  await screen.rerender(<Probe frame={1} />);
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(refresh).toHaveBeenCalledTimes(2);
 });

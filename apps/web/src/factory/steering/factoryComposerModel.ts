@@ -51,6 +51,15 @@ export interface FactoryComposerSnapshot {
   readonly active: boolean;
   readonly intentRevision: FactoryIntentRevision;
   readonly controlMode: FactoryControlMode;
+  /** Fable Q5 (b): why the current mode was set; null when no mode was ever set. */
+  readonly controlReason: string | null;
+  /** When the current mode was set, on the server clock; null when no mode was ever set. */
+  readonly controlSetAtMs: number | null;
+  /**
+   * Fable 06:08 UTC: a lift from freeze that has not finished, with what this request still has
+   * held by it (both may be 0). Null when none is owed, and always null while frozen.
+   */
+  readonly liftIncomplete: { readonly sends: number; readonly continuations: number } | null;
   /** Threads with an active attempt, the root's included while its agent runs. */
   readonly targets: ReadonlyArray<FactoryComposerTarget>;
   /** The root's agent is not running, so it cannot be named; the composer says so. */

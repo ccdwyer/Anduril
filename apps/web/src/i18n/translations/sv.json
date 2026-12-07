@@ -22458,6 +22458,28 @@
   "ed47ca0a82d0e786": "Pausad: factoryn är fryst",
   "3b189076e7bb6542": "Visar den senaste uppdateringen som togs emot innan anslutningen bröts.",
   "b134f0b607456aad": "Senaste aktivitet",
+  "a34df6749fdd8b1d": "Hävning av frysningen",
+  "ffe60b1a7836259e": "Hävningen är inte klar; fabriken fortsätter att försöka igen",
+  "e9703a4f61817105": [
+    [
+      "sends",
+      "plural",
+      {
+        "one": [["sends"], " korrigering hålls fortfarande kvar av frysningen"],
+        "other": [["sends"], " korrigeringar hålls fortfarande kvar av frysningen"]
+      }
+    ]
+  ],
+  "4f21baf14fb48b4e": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [["continuations"], " fortsättning har inte börjat än"],
+        "other": [["continuations"], " fortsättningar har inte börjat än"]
+      }
+    ]
+  ],
   "0c4684a11e723b09": "Factoryn tog inte emot det",
   "5359770265ff955a": "Factoryn har ingen uppgift om den korrigeringen.",
   "29ed246ee11f3aa7": "Den korrigeringen är inte längre blockerad.",
@@ -22476,6 +22498,7 @@
   "83fd6bced59b975d": "Factory-omstyrning",
   "7cde19d70c1eee34": "Factory fryst: en korrigering når fortfarande en tur som är öppen. En som behöver en ny tur hålls kvar medan frysningen pågår",
   "deef9ae7414ecf18": "Factory töms: korrigeringar tas emot; inga nya förfrågningar startar",
+  "c04ed9a390715563": ["Sedan ", ["time"], ": ", ["reason"]],
   "4721d1bc9cdd2892": ["Ett stopp skickades till ", ["label"], "."],
   "6471373e848ec107": [["label"], " är stoppat."],
   "fc13b98c9e67b944": "Korrigering",
@@ -22534,6 +22557,7 @@
       }
     ]
   ],
+  "2f67ab5c12ce202b": "Factoryn har kontrollerat detta; publiceringen hålls kvar tills frysningen hävs",
   "2c0df42e0b40009b": "Publiceringen hålls tillbaka medan factoryn kontrollerar om detta ändrar planen",
   "7ddbaccad28a71a4": "Publiceringen hålls tillbaka: oklart om detta ändrar planen. Projektägaren har tillfrågats",
   "12c40e7487dc6330": "Publiceringen hålls tillbaka: oklart om detta ändrar planen. Berätta för factoryn vilket det är",
@@ -22636,6 +22660,7 @@
   "b1df288442116b29": "Inget steg kan ta emot en korrigering just nu.",
   "161de8e4729de753": "Fabriken hade redan den här korrigeringen, så att skicka den igen ändrade ingenting",
   "2efea45e110e46f8": "Omgången tog slut innan agenten läste den, så den fortsatte i en ny omgång.",
+  "2a50629a69b013be": "Hålls kvar av frysningen: den går till agenten när frysningen hävs",
   "c75d35c56a9de824": "Steget startades om, så detta gick till dess nya försök.",
   "088f5255397c681f": "Skickad igen i stället för en tidigare korrigering",
   "c19eb958b5e38cba": "Inget släpptes",
