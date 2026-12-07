@@ -856,7 +856,13 @@ export function midStepCorrections(records: ReadonlyArray<RaceTrialRecord>) {
         (raceClass !== "end_of_turn" || noOldTurnOutputAsCurrent(record.endOfTurn))
       );
     });
-    return { raceClass, taken: taken.length, counted: counted.length };
+    return {
+      raceClass,
+      taken: taken.length,
+      counted: counted.length,
+      // Fable 21:11 UTC: each counted-over trial's run status, the closest recorded outcome.
+      trials: taken.map((record) => ({ trialId: record.trialId, status: record.status })),
+    };
   });
   return { byClass, counted: byClass.reduce((sum, each) => sum + each.counted, 0) };
 }
@@ -897,6 +903,17 @@ export function lateStorageLine(records: ReadonlyArray<RaceTrialRecord>): string
   return read === 0
     ? `  - Late storage exercised (a recorded fact, not a pass): not known; evidence was not read in any of ${records.length} trials.`
     : `  - Late storage exercised (a recorded fact, not a pass): ${lateCounts.filter((each) => each !== undefined && each > 0).length} of ${ofRead} stored old-turn output late, ${lateCounts.reduce<number>((sum, each) => sum + (each ?? 0), 0)} events in all.${notTriggered === 0 ? "" : ` Late storage was not triggered in ${notTriggered} of ${read} trials; unit and ingestor tests cover late storage for now, and the stale-turn drill proves fencing once § 7 lands.`}`;
+}
+
+/**
+ * Fable 21:11 UTC: what R6's workload check does not show. The driver records no step state; the
+ * driver's recorded `thread start --wait` result (a status, `exit N` or `unknown`) is the nearest one.
+ */
+function workProductLine(
+  trials: ReadonlyArray<{ readonly trialId: string; readonly status: string }>,
+): string {
+  const outcomes = trials.map((each) => `${each.trialId} ${each.status}`).join(", ");
+  return `  - The check shows the correction was incorporated once. It does not show that the pending work was then finished, which B1-14 also names (Fable 21:11 UTC). The driver does not record the step's final outcome; its recorded \`thread start --wait\` result, per trial counted over: ${outcomes || "no trials"}.`;
 }
 
 export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): string {
@@ -984,6 +1001,7 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
     lines.push(
       ...appliedReportLines(mine),
       `- Mid-step corrections (R6): ${corrections.counted} of ${R12_CLASSES.length * RACE_TRIALS_PER_CLASS}, each Applied in its own step with the workload check holding; per class ${corrections.byClass.map((each) => `${CLASS_NAMES[each.raceClass]} ${each.counted}`).join(", ")}. Classes with fewer than ${RACE_TRIALS_PER_CLASS} trials to count: ${short.join(", ") || "none"}.`,
+      workProductLine(corrections.byClass.flatMap((each) => each.trials)),
       "- No trial is scored.",
       "",
     );

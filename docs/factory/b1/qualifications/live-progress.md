@@ -1549,3 +1549,59 @@ in the test, is fixed. The checks:
 
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Fable 21:05 and 21:11 UTC: the work-product check, the smoke reruns and the scheduled-task gate (2026-12-07)
+
+**The 21:04 UTC conditions.** Fable ruled at 21:11 UTC that conditions 1 to 3 are met as reported (`092e083d93`,
+merged at `83e9b54454`). She accepted the RPC limit as recorded, with `e26647e46a` as the evidence at the boundary.
+
+**The work-product check is satisfied.** Fable ruled it satisfied by the merged `races.ts`, with nothing further to
+build. She read the relevant lines at `83e9b54454`. The token reaches the agent only in the correction text. A
+trial counts toward R6 only with the token on exactly one line and Applied in the command's own step.
+
+She owed one report line, as a wording condition: "The check shows the correction was incorporated once. It does
+not show that the pending work was then finished, which B1-14 also names. The scored report states this, and gives
+the step's final outcome per trial if the driver already records it."
+
+`c005618297` and `e75fc8adb9` add that sentence under each harness's R6 line in the race report, which `b1-report`
+includes. The driver records no state for the step. A race record's `status` is the driver's recorded
+`thread start --wait` result: the run's status, or `exit N` or `unknown` when none was read. So the line says the
+step's final outcome is not recorded, and lists that result for each trial R6 counts over: the first two per class
+by start, and for end of turn only the eligible ones.
+
+Sol (`gpt-6.2-sol`, medium) approved in round 1 with three nits:
+
+- S1, name the recorded result rather than "the run's status": fixed in `e75fc8adb9`.
+- S2, make the formatter module-local: fixed in `e75fc8adb9`.
+- S3, drop a now-redundant summary assertion in the test: declined, because it is harmless.
+
+The checks: 168 of 168 tests pass, the typecheck is clean, lint is at 24 warnings, and the driver hashes are
+unchanged.
+
+**The six smoke reruns.** All are unscored, each once per harness unless stated. They run on one clean candidate
+commit with the flag on and the scored builder configuration, and every record carries `driverCommit`.
+
+1. The end-of-turn race.
+2. A drain during an active run, with the `done` trigger.
+3. A stale turn, with one stale trial and one control.
+4. A builder turn after the MCP slice, whose effective server set is T3's server alone.
+5. The immaterial message, with the real classifier, after Fable accepts the calibration.
+6. The classifier canary.
+
+A failure, or a `ran_after_turn`, `item_mismatch` or `recipient: null`, goes to Fable before any request to score.
+Doc-only commits do not need a rerun. Smoke trials never count toward scored totals.
+
+**The scheduled-task gate.** At 21:05 UTC Fable accepted both confirmations for `04cd515d1f`, so the 20:54 UTC
+ruling is fully met. She also approved leaving `preview_*` and `device_*` out of the builder allowlist. Her four
+conditions belong to Composer's D9 condition 3 slice.
+
+**Still open.** There is no permission to score. These items remain:
+
+- D9 conditions 3 and 4;
+- the classifier runner, calibration and the S2 fix;
+- the Q2 calibration report;
+- the six smokes;
+- the signed amendment.
+
+**Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).

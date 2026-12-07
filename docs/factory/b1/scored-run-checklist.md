@@ -10,8 +10,8 @@ All commands run from the repository root. The work is on pilot project P1, and 
 
 Each item below blocks the scored run until it closes. The source is the merged amendment draft
 ([register-amendment-merged-draft.md](register-amendment-merged-draft.md)), whose pending list is the current one,
-and Fable's 21:04 UTC standing list: D9 conditions 3 and 4; the classifier runner, canary and calibration, with Live
-Progress's S2 fix; the Q2 calibration report; the work-product check; the smoke reruns; the signed amendment.
+and Fable's standing list as of 21:11 UTC: D9 conditions 3 and 4; the classifier runner, canary and calibration,
+with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; the signed amendment.
 
 - [ ] Fable has signed the merged amendment and said, in writing, that scoring may start.
 - [ ] Steering's one-shot classifier runner has merged, with its S1 guard (Fable 21:03 UTC: a stored verdict with
@@ -31,8 +31,15 @@ Progress's S2 fix; the Q2 calibration report; the work-product check; the smoke 
       Composer).
 - [ ] D9 condition 4: Chris's pilot-scoped publication credential exists, and a real push or PR to the pilot's host
       is sampled for the outbound-effect D3 bound. Until then the bound is held; record it as held.
-- [ ] The work-product check (the "10 of 10" row rests on it, Fable 20:13 UTC) and the smoke reruns, as Fable's
-      21:04 UTC standing list names them.
+- [ ] The six smoke reruns (Fable 21:11 UTC), all unscored, each once per harness unless stated, on one clean
+      candidate commit with the flag on and the scored builder configuration, after Steering's runner and
+      Composer's D9 condition 3 slice have merged. Every record carries `driverCommit`. 1. **End-of-turn race:** same-step continuation, with no old-turn output accepted as current. 2. **Drain during an active run,** with the default `done` trigger. 3. **Stale turn:** one stale trial and one control. 4. **Builder turn after the MCP slice:** one builder turn completes, and the effective server set is T3's server
+      alone. For Claude this is the 20:42 live smoke. 5. **Immaterial message,** with the real classifier, after Fable accepts the calibration. It has not yet run live
+      with a classifier. 6. **Classifier canary:** a pass on the candidate commit.
+
+      A failure, or a `ran_after_turn`, `item_mismatch` or `recipient: null`, goes to Fable before any request to
+      score. A later commit that changes factory server code or the driver means the affected smokes are rerun;
+      doc-only commits do not. Smoke trials never count toward scored totals.
 
 Closed, for the record (no action before the run, but nothing here may be changed):
 
@@ -44,6 +51,11 @@ Closed, for the record (no action before the run, but nothing here may be change
       `457c7e03e7`) and the refusal of a client edit of an agent-made scheduled task (`adfa9ad2a2`, merged at
       `04cd515d1f`).
 - [x] The § 3.7 stale-turn drill is evaluable, and the scored drain trigger is `done` (Fable 20:25 UTC).
+- [x] The work-product check: satisfied by the merged `races.ts` (Fable 21:11 UTC). Its owed report line is in
+      the race report (Live Progress `c005618297`, `e75fc8adb9`); see step 6.
+- [x] The scheduled-task edit gate (`04cd515d1f`): both 21:05 UTC confirmations accepted, so the 20:54 UTC ruling
+      is fully met. Leaving `preview_*` and `device_*` out of the builder allowlist is approved, with its four
+      conditions carried by the D9 condition 3 slice (Fable 21:05 UTC).
 
 ## 1. Preflight
 
@@ -230,6 +242,11 @@ Check `b1-report.md` before anyone reads it as a result:
 - [ ] **One principal.** The section says that in this pilot Chris is both author and project owner, so the scored
       abandoned-hold trials show both escalations going to one principal, and that escalation to a distinct
       principal is shown by `SteeringTwoPrincipals.test.ts`, not by a live trial (Fable 21:04 UTC condition 2).
+- [ ] **Work product.** Under each harness's "Mid-step corrections (R6)" line, the race section says the check
+      shows the correction was incorporated once and does not show that the pending work was then finished, which
+      B1-14 also names. It says the driver does not record the step's final outcome, and lists each counted-over
+      trial's recorded `thread start --wait` result. A result other than `completed` there is read before the R6
+      count is quoted (Fable 21:11 UTC).
 - [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
       evidence; the driver never states that B1 passed.
 - [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'
