@@ -1106,3 +1106,42 @@ Built while Steering wires the classifier and § 7. Nothing here was run live, a
   to run until § 7 ties an effect request to its turn.
 - **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
   the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Claude live checks after B1-14 slice 2 (2026-12-07 18:29–18:32 UTC, unscored)
+
+Run from the clean committed tree at `1818bc90fa`, which includes Steering's B1-14 slice 2 (the Claude one-owner
+rule), on `claude-haiku-5-5` (Claude Code 2.1.337). Each trial used its own disposable pilot home. The drain
+record names the driver commit; the race and continuation records keep no driver field, and the tree was the same.
+
+| Check                                    | Trials | Result                                                                                               |
+| ---------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------- |
+| Same conversation (Fable 15:39, cond. 3) | 1      | Continued as the step's next attempt; the codeword from the first message was written once           |
+| End-of-turn race (Question 8)            | 4      | All 4 eligible; all 4 continued as the step's next attempt; the token was written once in each       |
+| Drain drill                              | 1      | Held; the old run ended before the lift, and both held Sends went in one continuation after the lift |
+
+- **Same conversation, condition 3 for Claude.** Trial `continuation-same-conversation-e0022000` continued as the
+  step's next attempt, on the same thread and the same upstream conversation, linked with cause `continuation` on
+  the dispatched run, with no run queued ahead. The next attempt wrote the first message's codeword once. This
+  matches the Codex trial Fable accepted at 17:47 UTC.
+- **Question 8 (Fable 15:39 UTC).** Of the 5 Claude end-of-turn trials (the 4 race trials and the
+  same-conversation trial):
+  - factory continuation: 5;
+  - condition (i)4: 0;
+  - `ran_after_turn`, `queued_after_turn`, `session_ended_unrun`, `adapter_refused`: 0 each;
+  - other: 0.
+
+  No Claude tie row was recorded for any of them, and none ended `ran_after_turn`, so on these trials there is no
+  such turn to describe. Every continuation stayed on the same thread and upstream conversation, in the same step,
+  on the dispatched run, with no run queued ahead.
+
+- **Drain drill `drill-drain-64cf5654`.** Both new-turn Sends were held under freeze. The old run ended before the
+  lift. One `steer.continuation_dispatched` after the lift carried both. It was linked as the step's next attempt,
+  and both were delivered at that attempt's first turn. No Send was Blocked `target_kept_changing`. On this one
+  Claude trial, that is the shape Fable 17:51 UTC asks for, although Steering's lift-gathering slice has not
+  merged. The Codex trial for 17:51 is still to run.
+- **Still failing, as before.**
+  - Applied is `not_determined` (unclassified) in every trial, since the pilot has no classifier.
+  - Late storage was not triggered in 4 of 4 race trials, since the old run had ended before the continuation
+    started. This is recorded as a fact, not a pass (Fable 17:47 UTC).
+- **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
+  the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
