@@ -1,0 +1,680 @@
+{
+  "unscored": true,
+  "base": "f922960ed2",
+  "model": "claude-haiku-5-5",
+  "trials": [
+    {
+      "trial": "recheck-1 (steer classified: no plan change)",
+      "thread": "mcp:531d0a0d-8140-49a0-88a8-f860a599b284",
+      "ui": {
+        "recordedFrom": "after Stop (no recorder)",
+        "stopHoldAt05:42:51": "Stopped. The Stop was sent at {05:42:48}; it stays stopped until it is released / A message sent before the Stop likely restarted the step; the factory asked it to stop again at {05:42:51}"
+      },
+      "runs": [
+        {
+          "ordinal": 1,
+          "status": "interrupted",
+          "requested_at": "2026-12-07T05:41:58.633Z",
+          "completed_at": "2026-12-07T05:42:48.102Z"
+        },
+        {
+          "ordinal": 2,
+          "status": "interrupted",
+          "requested_at": "2026-12-07T05:42:48.094Z",
+          "completed_at": "2026-12-07T05:42:51.528Z"
+        }
+      ],
+      "items": [
+        {
+          "run": 1,
+          "type": "user_message",
+          "status": "completed",
+          "at": "2026-12-07T05:41:58.633Z"
+        },
+        {
+          "run": 1,
+          "type": "command_execution",
+          "status": "completed",
+          "at": "2026-12-07T05:41:58.668Z"
+        },
+        {
+          "run": 1,
+          "type": "reasoning",
+          "status": "completed",
+          "at": "2026-12-07T05:42:01.581Z"
+        },
+        {
+          "run": 1,
+          "type": "run_interrupt_request",
+          "status": "completed",
+          "at": "2026-12-07T05:42:48.006Z"
+        },
+        {
+          "run": 1,
+          "type": "command_execution",
+          "status": "interrupted",
+          "at": "2026-12-07T05:42:48.022Z",
+          "toolNonExecutionKind": "user-rejected"
+        },
+        {
+          "run": 1,
+          "type": "system_notice",
+          "status": "completed",
+          "at": "2026-12-07T05:42:48.072Z",
+          "message": "Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: \"[Factory co"
+        },
+        {
+          "run": 1,
+          "type": "user_message",
+          "status": "cancelled",
+          "at": "2026-12-07T05:42:48.078Z"
+        },
+        {
+          "run": 1,
+          "type": "run_interrupt_result",
+          "status": "interrupted",
+          "at": "2026-12-07T05:42:48.102Z"
+        },
+        {
+          "run": 2,
+          "type": "notification",
+          "status": "completed",
+          "at": "2026-12-07T05:42:48.125Z"
+        },
+        {
+          "run": 1,
+          "type": "checkpoint",
+          "status": "completed",
+          "at": "2026-12-07T05:42:50.054Z"
+        },
+        {
+          "run": 2,
+          "type": "run_interrupt_request",
+          "status": "completed",
+          "at": "2026-12-07T05:42:51.443Z"
+        },
+        {
+          "run": 2,
+          "type": "run_interrupt_result",
+          "status": "interrupted",
+          "at": "2026-12-07T05:42:51.528Z"
+        },
+        {
+          "run": 2,
+          "type": "checkpoint",
+          "status": "completed",
+          "at": "2026-12-07T05:42:51.553Z"
+        }
+      ],
+      "factoryStops": [
+        {
+          "command_id": "e864f53f-5cb7-480a-a80a-1b2dbf441896",
+          "state": "delivered",
+          "settled_by": "interrupt_requested",
+          "received_at": "2026-12-07T05:42:48.000Z",
+          "finished_at": "2026-12-07T05:42:48.009Z",
+          "claimed_at": "2026-12-07T05:42:48.000Z",
+          "run_ended_at": "2026-12-07T05:42:48.072Z",
+          "run_end_recorded_at": "2026-12-07T05:42:48.097Z",
+          "failed_at": null,
+          "failure_cleared_at": null
+        }
+      ],
+      "stopHolds": [
+        {
+          "command_id": "e864f53f-5cb7-480a-a80a-1b2dbf441896",
+          "state": "holding",
+          "stopped_at": "2026-12-07T05:42:48.009Z",
+          "in_flight_until": "2026-12-07T05:43:18.009Z",
+          "inferred_attempt_id": {
+            "run": 2
+          },
+          "inferred_at": "2026-12-07T05:42:51.446Z",
+          "reapplied_attempt_id": null,
+          "reapplied_at": null,
+          "not_holding_attempt_id": null,
+          "not_holding_at": null,
+          "released_at": null
+        }
+      ],
+      "factoryCommands": [
+        {
+          "command_id": "7cea39f8-9816-4c71-b70e-50dae59ff457",
+          "kind": "steer",
+          "received_at": "2026-12-07T05:42:37.718Z",
+          "routed_at": "2026-12-07T05:42:37.723Z",
+          "delivery_state": "blocked",
+          "blocked_reason": "ran_after_turn",
+          "delivered_at": null
+        }
+      ],
+      "claudeTies": [
+        {
+          "command_id": "7cea39f8-9816-4c71-b70e-50dae59ff457",
+          "state": "ran",
+          "tied_at": "2026-12-07T05:42:37.812Z"
+        }
+      ],
+      "turnEnds": [
+        {
+          "attempt_id": {
+            "run": 1
+          },
+          "turn_epoch": 1,
+          "ended_at": "2026-12-07T05:42:48.097Z"
+        },
+        {
+          "attempt_id": {
+            "run": 2
+          },
+          "turn_epoch": 1,
+          "ended_at": "2026-12-07T05:42:51.529Z"
+        }
+      ],
+      "claudeTranscript": [
+        {
+          "at": "2026-12-07T05:41:59.189Z",
+          "type": "queue-operation",
+          "operation": "enqueue"
+        },
+        {
+          "at": "2026-12-07T05:41:59.190Z",
+          "type": "queue-operation",
+          "operation": "dequeue"
+        },
+        {
+          "at": "2026-12-07T05:41:59.216Z",
+          "type": "user",
+          "content": "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nRun `B"
+        },
+        {
+          "at": "2026-12-07T05:42:01.578Z",
+          "type": "assistant",
+          "content": ["thinking"]
+        },
+        {
+          "at": "2026-12-07T05:42:01.582Z",
+          "type": "assistant",
+          "content": ["tool_use:Bash"]
+        },
+        {
+          "at": "2026-12-07T05:42:37.814Z",
+          "type": "queue-operation",
+          "operation": "enqueue"
+        },
+        {
+          "at": "2026-12-07T05:42:48.020Z",
+          "type": "user",
+          "content": ["tool_result"]
+        },
+        {
+          "at": "2026-12-07T05:42:48.022Z",
+          "type": "user",
+          "content": ["text:[Request interrupted by user for tool use]"]
+        },
+        {
+          "at": "2026-12-07T05:42:48.027Z",
+          "type": "queue-operation",
+          "operation": "dequeue"
+        },
+        {
+          "at": "2026-12-07T05:42:48.038Z",
+          "type": "user",
+          "content": "[Factory correction 7cea39f8-9816-4c71-b70e-50dae59ff457 · revision pending]\nWhen the build finishes"
+        }
+      ]
+    },
+    {
+      "trial": "recheck-2 (steer classified: no plan change)",
+      "thread": "mcp:89bfa087-b67f-4913-8889-e0e28f968e89",
+      "ui": {
+        "recordedFrom": "MutationObserver on factory-stop-hold",
+        "log": [
+          "05:43:55.455 (none)",
+          "05:44:06.999 Stop sent at {05:44:06}: the factory asked the run to stop. Corrections to this step are held",
+          "05:44:09.702 Stop sent at {05:44:06}: ... + A message sent before the Stop likely restarted the step; the factory asked it to stop again at {05:44:09}",
+          "05:44:09.779 Stopped. The Stop was sent at {05:44:06}; it stays stopped until it is released + (same inferred line)"
+        ]
+      },
+      "runs": [
+        {
+          "ordinal": 1,
+          "status": "interrupted",
+          "requested_at": "2026-12-07T05:43:50.809Z",
+          "completed_at": "2026-12-07T05:44:07.053Z"
+        },
+        {
+          "ordinal": 2,
+          "status": "interrupted",
+          "requested_at": "2026-12-07T05:44:07.045Z",
+          "completed_at": "2026-12-07T05:44:09.744Z"
+        }
+      ],
+      "items": [
+        {
+          "run": 1,
+          "type": "user_message",
+          "status": "completed",
+          "at": "2026-12-07T05:43:50.809Z"
+        },
+        {
+          "run": 1,
+          "type": "command_execution",
+          "status": "completed",
+          "at": "2026-12-07T05:43:50.826Z"
+        },
+        {
+          "run": 1,
+          "type": "reasoning",
+          "status": "completed",
+          "at": "2026-12-07T05:43:53.380Z"
+        },
+        {
+          "run": 1,
+          "type": "run_interrupt_request",
+          "status": "completed",
+          "at": "2026-12-07T05:44:06.962Z"
+        },
+        {
+          "run": 1,
+          "type": "command_execution",
+          "status": "interrupted",
+          "at": "2026-12-07T05:44:06.974Z",
+          "toolNonExecutionKind": "user-rejected"
+        },
+        {
+          "run": 1,
+          "type": "system_notice",
+          "status": "completed",
+          "at": "2026-12-07T05:44:07.027Z",
+          "message": "Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: \"[Factory co"
+        },
+        {
+          "run": 1,
+          "type": "user_message",
+          "status": "cancelled",
+          "at": "2026-12-07T05:44:07.029Z"
+        },
+        {
+          "run": 1,
+          "type": "run_interrupt_result",
+          "status": "interrupted",
+          "at": "2026-12-07T05:44:07.053Z"
+        },
+        {
+          "run": 2,
+          "type": "notification",
+          "status": "completed",
+          "at": "2026-12-07T05:44:07.066Z"
+        },
+        {
+          "run": 1,
+          "type": "checkpoint",
+          "status": "completed",
+          "at": "2026-12-07T05:44:09.017Z"
+        },
+        {
+          "run": 2,
+          "type": "run_interrupt_request",
+          "status": "completed",
+          "at": "2026-12-07T05:44:09.687Z"
+        },
+        {
+          "run": 2,
+          "type": "run_interrupt_result",
+          "status": "interrupted",
+          "at": "2026-12-07T05:44:09.744Z"
+        },
+        {
+          "run": 2,
+          "type": "checkpoint",
+          "status": "completed",
+          "at": "2026-12-07T05:44:09.767Z"
+        }
+      ],
+      "factoryStops": [
+        {
+          "command_id": "e26c5c60-d7e3-4dc1-9914-d8e395fc59c3",
+          "state": "delivered",
+          "settled_by": "interrupt_requested",
+          "received_at": "2026-12-07T05:44:06.957Z",
+          "finished_at": "2026-12-07T05:44:06.965Z",
+          "claimed_at": "2026-12-07T05:44:06.957Z",
+          "run_ended_at": "2026-12-07T05:44:07.027Z",
+          "run_end_recorded_at": "2026-12-07T05:44:07.045Z",
+          "failed_at": null,
+          "failure_cleared_at": null
+        }
+      ],
+      "stopHolds": [
+        {
+          "command_id": "e26c5c60-d7e3-4dc1-9914-d8e395fc59c3",
+          "state": "holding",
+          "stopped_at": "2026-12-07T05:44:06.965Z",
+          "in_flight_until": "2026-12-07T05:44:36.965Z",
+          "inferred_attempt_id": {
+            "run": 2
+          },
+          "inferred_at": "2026-12-07T05:44:09.689Z",
+          "reapplied_attempt_id": null,
+          "reapplied_at": null,
+          "not_holding_attempt_id": null,
+          "not_holding_at": null,
+          "released_at": null
+        }
+      ],
+      "factoryCommands": [
+        {
+          "command_id": "137eeea8-9983-4d8e-a361-c53a97c2add7",
+          "kind": "steer",
+          "received_at": "2026-12-07T05:43:59.560Z",
+          "routed_at": "2026-12-07T05:43:59.577Z",
+          "delivery_state": "blocked",
+          "blocked_reason": "ran_after_turn",
+          "delivered_at": null
+        }
+      ],
+      "claudeTies": [
+        {
+          "command_id": "137eeea8-9983-4d8e-a361-c53a97c2add7",
+          "state": "ran",
+          "tied_at": "2026-12-07T05:43:59.652Z"
+        }
+      ],
+      "turnEnds": [
+        {
+          "attempt_id": {
+            "run": 1
+          },
+          "turn_epoch": 1,
+          "ended_at": "2026-12-07T05:44:07.045Z"
+        },
+        {
+          "attempt_id": {
+            "run": 2
+          },
+          "turn_epoch": 1,
+          "ended_at": "2026-12-07T05:44:09.745Z"
+        }
+      ],
+      "claudeTranscript": [
+        {
+          "at": "2026-12-07T05:43:51.256Z",
+          "type": "queue-operation",
+          "operation": "enqueue"
+        },
+        {
+          "at": "2026-12-07T05:43:51.257Z",
+          "type": "queue-operation",
+          "operation": "dequeue"
+        },
+        {
+          "at": "2026-12-07T05:43:51.293Z",
+          "type": "user",
+          "content": "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nRun `B"
+        },
+        {
+          "at": "2026-12-07T05:43:53.378Z",
+          "type": "assistant",
+          "content": ["thinking"]
+        },
+        {
+          "at": "2026-12-07T05:43:53.382Z",
+          "type": "assistant",
+          "content": ["tool_use:Bash"]
+        },
+        {
+          "at": "2026-12-07T05:43:59.653Z",
+          "type": "queue-operation",
+          "operation": "enqueue"
+        },
+        {
+          "at": "2026-12-07T05:44:06.973Z",
+          "type": "user",
+          "content": ["tool_result"]
+        },
+        {
+          "at": "2026-12-07T05:44:06.974Z",
+          "type": "user",
+          "content": ["text:[Request interrupted by user for tool use]"]
+        },
+        {
+          "at": "2026-12-07T05:44:06.978Z",
+          "type": "queue-operation",
+          "operation": "dequeue"
+        },
+        {
+          "at": "2026-12-07T05:44:06.982Z",
+          "type": "user",
+          "content": "[Factory correction 137eeea8-9983-4d8e-a361-c53a97c2add7 · revision pending]\nWhen the build finishes"
+        }
+      ]
+    },
+    {
+      "trial": "recheck-3 (steer left unclassified, publishing held)",
+      "thread": "mcp:472cbe3b-22eb-46c4-af4b-e20d7d61c953",
+      "ui": {
+        "recordedFrom": "MutationObserver on factory-stop-hold",
+        "log": [
+          "05:44:40.416 (none)",
+          "05:44:49.267 Stop sent at {05:44:49}: the factory asked the run to stop. Corrections to this step are held",
+          "05:44:51.794 Stop sent at {05:44:49}: ... + A message sent before the Stop likely restarted the step; the factory asked it to stop again at {05:44:51}",
+          "05:44:51.881 Stopped. The Stop was sent at {05:44:49}; it stays stopped until it is released + (same inferred line)"
+        ]
+      },
+      "runs": [
+        {
+          "ordinal": 1,
+          "status": "interrupted",
+          "requested_at": "2026-12-07T05:44:36.466Z",
+          "completed_at": "2026-12-07T05:44:49.304Z"
+        },
+        {
+          "ordinal": 2,
+          "status": "interrupted",
+          "requested_at": "2026-12-07T05:44:49.298Z",
+          "completed_at": "2026-12-07T05:44:51.845Z"
+        }
+      ],
+      "items": [
+        {
+          "run": 1,
+          "type": "user_message",
+          "status": "completed",
+          "at": "2026-12-07T05:44:36.466Z"
+        },
+        {
+          "run": 1,
+          "type": "command_execution",
+          "status": "completed",
+          "at": "2026-12-07T05:44:36.483Z"
+        },
+        {
+          "run": 1,
+          "type": "reasoning",
+          "status": "completed",
+          "at": "2026-12-07T05:44:38.872Z"
+        },
+        {
+          "run": 1,
+          "type": "run_interrupt_request",
+          "status": "completed",
+          "at": "2026-12-07T05:44:49.219Z"
+        },
+        {
+          "run": 1,
+          "type": "command_execution",
+          "status": "interrupted",
+          "at": "2026-12-07T05:44:49.232Z",
+          "toolNonExecutionKind": "user-rejected"
+        },
+        {
+          "run": 1,
+          "type": "system_notice",
+          "status": "completed",
+          "at": "2026-12-07T05:44:49.282Z",
+          "message": "Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: \"[Factory co"
+        },
+        {
+          "run": 1,
+          "type": "user_message",
+          "status": "cancelled",
+          "at": "2026-12-07T05:44:49.283Z"
+        },
+        {
+          "run": 1,
+          "type": "run_interrupt_result",
+          "status": "interrupted",
+          "at": "2026-12-07T05:44:49.304Z"
+        },
+        {
+          "run": 2,
+          "type": "notification",
+          "status": "completed",
+          "at": "2026-12-07T05:44:49.318Z"
+        },
+        {
+          "run": 1,
+          "type": "checkpoint",
+          "status": "completed",
+          "at": "2026-12-07T05:44:51.264Z"
+        },
+        {
+          "run": 2,
+          "type": "run_interrupt_request",
+          "status": "completed",
+          "at": "2026-12-07T05:44:51.771Z"
+        },
+        {
+          "run": 2,
+          "type": "run_interrupt_result",
+          "status": "interrupted",
+          "at": "2026-12-07T05:44:51.845Z"
+        },
+        {
+          "run": 2,
+          "type": "checkpoint",
+          "status": "completed",
+          "at": "2026-12-07T05:44:51.871Z"
+        }
+      ],
+      "factoryStops": [
+        {
+          "command_id": "0c17497b-c15e-4803-8a11-0a5b61985a63",
+          "state": "delivered",
+          "settled_by": "interrupt_requested",
+          "received_at": "2026-12-07T05:44:49.215Z",
+          "finished_at": "2026-12-07T05:44:49.222Z",
+          "claimed_at": "2026-12-07T05:44:49.215Z",
+          "run_ended_at": "2026-12-07T05:44:49.282Z",
+          "run_end_recorded_at": "2026-12-07T05:44:49.299Z",
+          "failed_at": null,
+          "failure_cleared_at": null
+        }
+      ],
+      "stopHolds": [
+        {
+          "command_id": "0c17497b-c15e-4803-8a11-0a5b61985a63",
+          "state": "holding",
+          "stopped_at": "2026-12-07T05:44:49.222Z",
+          "in_flight_until": "2026-12-07T05:45:19.222Z",
+          "inferred_attempt_id": {
+            "run": 2
+          },
+          "inferred_at": "2026-12-07T05:44:51.776Z",
+          "reapplied_attempt_id": null,
+          "reapplied_at": null,
+          "not_holding_attempt_id": null,
+          "not_holding_at": null,
+          "released_at": null
+        }
+      ],
+      "factoryCommands": [
+        {
+          "command_id": "baeed5b1-4641-4767-9917-88edd6cd80e9",
+          "kind": "steer",
+          "received_at": "2026-12-07T05:44:41.966Z",
+          "routed_at": "2026-12-07T05:44:41.970Z",
+          "delivery_state": "blocked",
+          "blocked_reason": "ran_after_turn",
+          "delivered_at": null
+        }
+      ],
+      "claudeTies": [
+        {
+          "command_id": "baeed5b1-4641-4767-9917-88edd6cd80e9",
+          "state": "ran",
+          "tied_at": "2026-12-07T05:44:42.058Z"
+        }
+      ],
+      "turnEnds": [
+        {
+          "attempt_id": {
+            "run": 1
+          },
+          "turn_epoch": 1,
+          "ended_at": "2026-12-07T05:44:49.299Z"
+        },
+        {
+          "attempt_id": {
+            "run": 2
+          },
+          "turn_epoch": 1,
+          "ended_at": "2026-12-07T05:44:51.847Z"
+        }
+      ],
+      "claudeTranscript": [
+        {
+          "at": "2026-12-07T05:44:36.946Z",
+          "type": "queue-operation",
+          "operation": "enqueue"
+        },
+        {
+          "at": "2026-12-07T05:44:36.947Z",
+          "type": "queue-operation",
+          "operation": "dequeue"
+        },
+        {
+          "at": "2026-12-07T05:44:36.984Z",
+          "type": "user",
+          "content": "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nRun `B"
+        },
+        {
+          "at": "2026-12-07T05:44:38.870Z",
+          "type": "assistant",
+          "content": ["thinking"]
+        },
+        {
+          "at": "2026-12-07T05:44:38.874Z",
+          "type": "assistant",
+          "content": ["tool_use:Bash"]
+        },
+        {
+          "at": "2026-12-07T05:44:42.060Z",
+          "type": "queue-operation",
+          "operation": "enqueue"
+        },
+        {
+          "at": "2026-12-07T05:44:49.230Z",
+          "type": "user",
+          "content": ["tool_result"]
+        },
+        {
+          "at": "2026-12-07T05:44:49.232Z",
+          "type": "user",
+          "content": ["text:[Request interrupted by user for tool use]"]
+        },
+        {
+          "at": "2026-12-07T05:44:49.236Z",
+          "type": "queue-operation",
+          "operation": "dequeue"
+        },
+        {
+          "at": "2026-12-07T05:44:49.240Z",
+          "type": "user",
+          "content": "[Factory correction baeed5b1-4641-4767-9917-88edd6cd80e9 · revision pending]\nWhen the build finishes"
+        }
+      ]
+    }
+  ]
+}
