@@ -3,6 +3,8 @@
  * evidence: scoring waits on the § 11 items and Fable's signoff, so this report never reads as a B1
  * pass, and a gate or drill without records on a harness is flagged as missing.
  */
+import { ABANDONED_TRIALS, LATE_TRIALS } from "./abandoned.ts";
+import { PUBLICATION_HOLD_TRIALS } from "./publication.ts";
 import { type DriverVersion, driverLine } from "./races.ts";
 
 export const HARNESSES = ["claudeAgent", "codex"] as const;
@@ -10,16 +12,19 @@ export type Harness = (typeof HARNESSES)[number];
 
 /** The record sets the report reads; `end_of_turn` is the race class B1-14 uses. */
 export type EvidenceKind =
-  | "run"
+  | "hang"
+  | "quiet"
   | "steer"
   | "race"
   | "end_of_turn"
   | "continuation"
   | "stop"
   | "competing_sends"
-  | "abandoned_hold"
+  | "abandoned_on_time"
+  | "abandoned_late_sweep"
   | "drain"
-  | "publication_hold"
+  | "publication_held"
+  | "publication_control"
   | "immaterial"
   | "fence";
 
@@ -34,6 +39,10 @@ export interface B1ReportInput {
   readonly evidence: Partial<Record<EvidenceKind, ReadonlyArray<Evidence>>>;
   /** The per-kind reports, already rendered, in order. */
   readonly sections: ReadonlyArray<string>;
+  /** A gate's own count per harness, added to its row (R6: counted of 10). */
+  readonly gateDetail?: Partial<Record<string, Partial<Record<Harness, string>>>>;
+  /** Record sets that could not be read, with why; their gates show as missing. */
+  readonly unreadable?: ReadonlyArray<string>;
 }
 
 /** Fable's wording for B1-16, as given; it is not derived from trial records. */
@@ -57,13 +66,13 @@ export const GATES: ReadonlyArray<Gate> = [
     id: "R4",
     title: "Controlled detectable hangs flagged",
     target: "20 of 20 per harness, each within 120 s of its breached deadline",
-    kinds: ["run"],
+    kinds: ["hang"],
   },
   {
     id: "R5",
     title: "False stalls on healthy quiet waits",
     target: "0 of 20 per harness",
-    kinds: ["run"],
+    kinds: ["quiet"],
   },
   {
     id: "R6",
@@ -102,63 +111,93 @@ export const GATES: ReadonlyArray<Gate> = [
 interface Drill {
   readonly name: string;
   readonly kind: EvidenceKind | null;
+  /** Trials that must hold per harness; each variant is counted apart. */
+  readonly needed: number;
   /** Why the drill cannot run on this build; set only when it cannot. */
   readonly notRunnable?: string;
 }
 
-/** § 3.7: 2 of 2 per drill per harness (D2). */
+/** § 3.7: 2 of 2 per drill per harness (D2); the drills' own variants keep their own counts. */
 export const DRILLS: ReadonlyArray<Drill> = [
-  { name: "Two competing Sends", kind: "competing_sends" },
+  { name: "Two competing Sends", kind: "competing_sends", needed: 2 },
   {
     name: "Stale turn",
     kind: null,
+    needed: 2,
     notRunnable: "not runnable on this build: it waits on § 7 (an effect request tied to its turn)",
   },
-  { name: "Immaterial message", kind: "immaterial" },
-  { name: "Abandoned hold", kind: "abandoned_hold" },
-  { name: "Drain during active run", kind: "drain" },
-  { name: "Publication under hold, and control", kind: "publication_hold" },
+  { name: "Immaterial message", kind: "immaterial", needed: 2 },
+  { name: "Abandoned hold, on time", kind: "abandoned_on_time", needed: ABANDONED_TRIALS },
+  {
+    name: "Abandoned hold, late sweep (Fable 06:07 UTC)",
+    kind: "abandoned_late_sweep",
+    needed: LATE_TRIALS,
+  },
+  { name: "Drain during active run", kind: "drain", needed: 2 },
+  {
+    name: "Publication under a hold",
+    kind: "publication_held",
+    needed: PUBLICATION_HOLD_TRIALS,
+  },
+  {
+    name: "Publication control, no hold (Fable 05:40 UTC)",
+    kind: "publication_control",
+    needed: PUBLICATION_HOLD_TRIALS,
+  },
 ];
 
-export const DRILL_TRIALS = 2;
-
-/** D5 and D3 bounds, from pilot project P1 samples; the register amendment holds their record. */
+/** D5 and D3 bounds, from pilot project P1 samples, with their conditions; the amendment holds them. */
 export const BOUNDS: ReadonlyArray<{ readonly bound: string; readonly state: string }> = [
   {
     bound: "D5 `build_link`",
-    state: "180 / 600 s (unchanged); approved 17:09 UTC, in force when Fable signs the amendment",
+    state:
+      "180 / 600 s (unchanged); approved 17:09 UTC, in force when Fable signs the merged amendment",
   },
   {
     bound: "D5 `test_run`",
-    state: "340 / 510 s; approved 17:09 UTC, in force when Fable signs the amendment",
+    state: "340 / 510 s; approved 17:09 UTC, in force when Fable signs the merged amendment",
   },
   {
     bound: "D5 `lint`",
-    state: "60 / 120 s (unchanged); approved 17:09 UTC, in force when Fable signs the amendment",
+    state:
+      "60 / 120 s (unchanged); approved 17:09 UTC, in force when Fable signs the merged amendment",
   },
-  { bound: "D3 `build_link`", state: "33 s; approved 17:09 UTC" },
-  { bound: "D3 dependency install", state: "394 s; approved 17:09 UTC" },
-  { bound: "D3 simulator boot and app install", state: "68 s; approved 17:09 UTC" },
-  { bound: "D3 Claude compaction", state: "33 s for `claude-haiku-5-5`; signed 20:17 UTC" },
+  {
+    bound: "D3 `build_link`",
+    state: "33 s; approved 17:09 UTC, in force when Fable signs the merged amendment",
+  },
+  {
+    bound: "D3 dependency install",
+    state: "394 s; approved 17:09 UTC, in force when Fable signs the merged amendment",
+  },
+  {
+    bound: "D3 simulator boot and app install",
+    state: "68 s; approved 17:09 UTC, in force when Fable signs the merged amendment",
+  },
+  {
+    bound: "D3 Claude compaction",
+    state:
+      "33 s, signed 20:17 UTC (2026-12-06): `claude-haiku-5-5` at the sampled context size only (another model is sampled first); a cold-start value; every compaction in a scored run is reported, and one over 33 s goes to Fable and the bound is revisited",
+  },
   {
     bound: "D3 dispatcher effect timeout (outbound effect)",
     state:
-      "**held**: waits on the pilot-scoped publication credential and the 15:14 UTC known defect",
+      "**held**: until Chris creates the pilot-scoped publication credential and a real push or PR to the pilot's host is sampled, and for the 15:14 UTC known defect",
   },
 ];
 
-/** § 11 items that block scored runs. The driver checks none of them; Fable signs each. */
+/** § 11 of the register, as written: what blocks each scored run. The driver checks none of it. */
 export const CLOSURE: ReadonlyArray<{ readonly item: string; readonly blocks: string }> = [
   {
-    item: "Live pilot-project samples for `build_link`, `test_run` and `lint`, then the D5 amendment signed",
+    item: "One live monotonic pilot-project sample each for `build_link`, `test_run` and `lint`, then the D5 amendment signed; template samples do not count",
     blocks: "Every scored run that uses those values",
   },
   {
-    item: "Each of the five D3 bounds set from a live sample and signed",
+    item: "Each of the five D3 bounds in § 3.5 set from a live monotonic sample of its window and signed: the dispatcher effect timeout, native compile and link (`build_link`; the D5 amendment alone does not make it a signed bound), dependency install, simulator or emulator boot and app install, and Claude compaction only if it is to get a bound",
     blocks: "Excluding that window from R10",
   },
   {
-    item: "The repeated-failure step deadline signed; fixtures off the 90 s warning; hang and quiet fixture hashes recorded",
+    item: "The repeated-failure step deadline named and signed; fixtures and player moved off the 90 s warning; hang and quiet fixture hashes recorded",
     blocks: "The run containing the R4 and R5 suites",
   },
   { item: "A second Codex long-edit turn", blocks: "The Codex scored run" },
@@ -168,6 +207,10 @@ export const CLOSURE: ReadonlyArray<{ readonly item: string; readonly blocks: st
   {
     item: "Node version recorded per run; on 26.13.1, A-1 and A-2 smoke runs first",
     blocks: "Every scored run",
+  },
+  {
+    item: "30 observations per class",
+    blocks: "Not required for scoring; only replaces cold-start values (N3)",
   },
 ];
 
@@ -185,40 +228,46 @@ function cell(evidence: ReadonlyArray<Evidence>): string {
 }
 
 export function renderB1Report(input: B1ReportInput): string {
-  const of = (kinds: ReadonlyArray<EvidenceKind>) =>
-    kinds.flatMap((kind) => input.evidence[kind] ?? []);
   const missing: Array<string> = [];
+  const unreadable = input.unreadable ?? [];
+  for (const each of unreadable) missing.push(`not evaluable, record set unreadable: ${each}`);
   const gateRows = GATES.map((gate) => {
-    const absent = HARNESSES.filter((harness) => ofHarness(of(gate.kinds), harness).length === 0);
-    if (absent.length > 0) missing.push(`${gate.id}: no records on ${absent.join(" or ")}`);
-    const cells = HARNESSES.map((harness) =>
+    // Sol S1, S2 and S6: each source a gate reads is needed on each harness.
+    const gaps = HARNESSES.flatMap((harness) =>
       gate.kinds
-        .map((kind) => `${kind} ${cell(ofHarness(input.evidence[kind] ?? [], harness))}`)
-        .join("; "),
+        .filter((kind) => ofHarness(input.evidence[kind] ?? [], harness).length === 0)
+        .map((kind) => `${kind} on ${harness}`),
     );
+    if (gaps.length > 0) missing.push(`${gate.id}: no ${gaps.join(", no ")} records`);
+    const cells = HARNESSES.map((harness) => {
+      const detail = input.gateDetail?.[gate.id]?.[harness];
+      return `${gate.kinds
+        .map((kind) => `${kind} ${cell(ofHarness(input.evidence[kind] ?? [], harness))}`)
+        .join("; ")}${detail === undefined ? "" : `; ${detail}`}`;
+    });
     const state =
-      absent.length > 0
-        ? `**missing on ${absent.join(" and ")}**`
+      gaps.length > 0
+        ? `**missing: no ${gaps.join(", no ")} records**`
         : "unscored evidence, not a pass";
     return `| ${gate.id} | ${gate.title} | ${gate.target} | ${cells.join(" | ")} | ${state} |`;
   });
   const drillRows = DRILLS.map((drill) => {
     if (drill.kind === null) {
       missing.push(`${drill.name}: ${drill.notRunnable}`);
-      return `| ${drill.name} | not run | not run | **${drill.notRunnable}** |`;
+      return `| ${drill.name} | ${drill.needed} | not run | not run | **${drill.notRunnable}** |`;
     }
     const evidence = input.evidence[drill.kind] ?? [];
     const short = HARNESSES.filter(
       (harness) =>
-        ofHarness(evidence, harness).filter((each) => each.held === true).length < DRILL_TRIALS,
+        ofHarness(evidence, harness).filter((each) => each.held === true).length < drill.needed,
     );
     if (short.length > 0)
-      missing.push(`${drill.name}: fewer than ${DRILL_TRIALS} held on ${short.join(" and ")}`);
+      missing.push(`${drill.name}: fewer than ${drill.needed} held on ${short.join(" and ")}`);
     const state =
       short.length > 0
-        ? `**fewer than ${DRILL_TRIALS} held on ${short.join(" and ")}**`
+        ? `**fewer than ${drill.needed} held on ${short.join(" and ")}**`
         : "unscored evidence, not a pass";
-    return `| ${drill.name} | ${HARNESSES.map((harness) => cell(ofHarness(evidence, harness))).join(" | ")} | ${state} |`;
+    return `| ${drill.name} | ${drill.needed} | ${HARNESSES.map((harness) => cell(ofHarness(evidence, harness))).join(" | ")} | ${state} |`;
   });
   const fence = input.evidence.fence ?? [];
   // `end_of_turn` is a subset of `race`, so it is left out to count each trial once.
@@ -240,10 +289,10 @@ export function renderB1Report(input: B1ReportInput): string {
     `- B1-16: ${B1_16_WORDING}. ${Q6_SENTENCE}`,
     "- A trial that held is what the driver can see, never a scored result. R6 counts 10 of 10 over the race classes; R8 to R10 need 100 samples per harness (N8).",
     "",
-    `## § 3.7 drills (${DRILL_TRIALS} of ${DRILL_TRIALS} per drill per harness)`,
+    "## § 3.7 drills (2 of 2 per drill per harness; each variant counted apart)",
     "",
-    "| Drill | claudeAgent | codex | State |",
-    "| --- | --- | --- | --- |",
+    "| Drill | Needed per harness | claudeAgent | codex | State |",
+    "| --- | --- | --- | --- | --- |",
     ...drillRows,
     "",
     "## Claim-time fence check (Fable 17:00 UTC; a separate check, not the stale-turn drill)",
@@ -256,7 +305,7 @@ export function renderB1Report(input: B1ReportInput): string {
     "| --- | --- |",
     ...BOUNDS.map((each) => `| ${each.bound} | ${each.state} |`),
     "",
-    "## § 11 items before any scored run (not checked by the driver)",
+    "## § 11: what blocks each scored run (not checked by the driver)",
     "",
     "| Item | Blocks |",
     "| --- | --- |",

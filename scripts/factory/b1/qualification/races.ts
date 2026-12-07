@@ -884,6 +884,21 @@ export function driverLine(records: ReadonlyArray<{ readonly driver?: DriverVers
   return `- Driver: ${[...counts].map(([name, n]) => `${name} (${n})`).join(", ") || "no trials"}.`;
 }
 
+/** Fable 17:47 UTC: whether old-turn output was stored late; a recorded fact, not a pass. */
+export function lateStorageLine(records: ReadonlyArray<RaceTrialRecord>): string {
+  const lateCounts = records.map((record) => record.endOfTurn?.oldTurnAfterEnd.late);
+  const notTriggered = lateCounts.filter((each) => each === 0).length;
+  // Sol S3: totals are over the trials whose evidence was read; none read is not known.
+  const read = lateCounts.filter((each) => each !== undefined).length;
+  const ofRead =
+    read === records.length
+      ? `${records.length} trials`
+      : `the ${read} trials whose evidence was read (not read in ${records.length - read})`;
+  return read === 0
+    ? `  - Late storage exercised (a recorded fact, not a pass): not known; evidence was not read in any of ${records.length} trials.`
+    : `  - Late storage exercised (a recorded fact, not a pass): ${lateCounts.filter((each) => each !== undefined && each > 0).length} of ${ofRead} stored old-turn output late, ${lateCounts.reduce<number>((sum, each) => sum + (each ?? 0), 0)} events in all.${notTriggered === 0 ? "" : ` Late storage was not triggered in ${notTriggered} of ${read} trials; unit and ingestor tests cover late storage for now, and the stale-turn drill proves fencing once § 7 lands.`}`;
+}
+
 export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): string {
   const lines = [
     "## Race matrix: mid-tool, duplicate, reconnect, end of turn, publication (unscored driver output)",
@@ -938,20 +953,7 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
           `  - Continued as the step's next attempt: ${paths.filter((each) => each === "next_attempt").length} of ${outcomes.length} trials. Delivered as an ordinary steer into a turn the old attempt opened itself (condition (i)4, not a continuation): ${paths.filter((each) => each === "own_turn").length} of ${outcomes.length}.`,
           `  - Continuations with runs queued ahead (Change B; a miss in a scored trial): ${queuedAhead.length}.`,
         );
-        // Fable 17:47 UTC: a recorded fact, not a pass.
-        const lateCounts = outcomes.map(({ record }) => record.endOfTurn?.oldTurnAfterEnd.late);
-        const notTriggered = lateCounts.filter((each) => each === 0).length;
-        // Sol S3: totals are over the trials whose evidence was read; none read is not known.
-        const read = lateCounts.filter((each) => each !== undefined).length;
-        const ofRead =
-          read === outcomes.length
-            ? `${outcomes.length} trials`
-            : `the ${read} trials whose evidence was read (not read in ${outcomes.length - read})`;
-        lines.push(
-          read === 0
-            ? `  - Late storage exercised (a recorded fact, not a pass): not known; evidence was not read in any of ${outcomes.length} trials.`
-            : `  - Late storage exercised (a recorded fact, not a pass): ${lateCounts.filter((each) => each !== undefined && each > 0).length} of ${ofRead} stored old-turn output late, ${lateCounts.reduce<number>((sum, each) => sum + (each ?? 0), 0)} events in all.${notTriggered === 0 ? "" : ` Late storage was not triggered in ${notTriggered} of ${read} trials; unit and ingestor tests cover late storage for now, and the stale-turn drill proves fencing once § 7 lands.`}`,
-        );
+        lines.push(lateStorageLine(outcomes.map(({ record }) => record)));
         lines.push(
           `  - Send inside the end-of-turn window: eligible ${tally("eligible")}, rerun ${tally("rerun")}, inconclusive ${tally("inconclusive")}, unknown ${tally("unknown")}. Only eligible trials count (§ 3.6).`,
         );
@@ -1097,6 +1099,7 @@ export function renderSameConversationReport(records: ReadonlyArray<RaceTrialRec
       `### ${harness}`,
       "",
       driverLine(mine),
+      lateStorageLine(mine).trim(),
       `- Same conversation: ${outcomes.filter((each) => each.passed).length} of ${outcomes.length} trials held what the driver can see.`,
     );
     for (const { record, holds, passed } of outcomes) {

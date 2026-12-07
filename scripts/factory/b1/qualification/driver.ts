@@ -52,6 +52,7 @@ import {
   renderSameConversationReport,
   SAME_CONVERSATION_CORRECTION,
   sameConversationRequest,
+  midStepCorrections,
   raceOutcome,
   sameConversationOutcome,
 } from "./races.ts";
@@ -4505,13 +4506,26 @@ function continuationReportText(outDir: string) {
 
 /** B1-20: every saved record set under one out-dir, with each trial's harness, outcome and driver. */
 function b1ReportText(outDir: string) {
-  const run = runReportText(outDir);
-  const steer = steerReportText(outDir);
-  const stop = stopReportText(outDir);
-  const race = raceReportText(outDir);
-  const continuation = continuationReportText(outDir);
-  const drill = drillReportText(outDir);
-  const fence = fenceReportText(outDir);
+  const unreadable: Array<string> = [];
+  // Sol S7: one unreadable set is reported, and the rest still render.
+  const read = <T>(name: string, report: (dir: string) => { text: string; records: Array<T> }) => {
+    try {
+      return report(outDir);
+    } catch (cause) {
+      unreadable.push(`${name} (${String(cause)})`);
+      return {
+        text: `## ${name}\n\n- **Not evaluable: ${String(cause)}**\n`,
+        records: [] as Array<T>,
+      };
+    }
+  };
+  const run = read("run records (R4, R5)", runReportText);
+  const steer = read("steer records", steerReportText);
+  const stop = read("Stop records", stopReportText);
+  const race = read("race records", raceReportText);
+  const continuation = read("same-conversation records", continuationReportText);
+  const drill = read("drill records", drillReportText);
+  const fence = read("fence check records", fenceReportText);
   const evidence = <R extends { harness: Evidence["harness"]; driver?: Evidence["driver"] }>(
     records: ReadonlyArray<R>,
     held?: (record: R) => boolean,
@@ -4521,10 +4535,19 @@ function b1ReportText(outDir: string) {
       driver: record.driver ?? null,
       ...(held === undefined ? {} : { held: held(record) }),
     }));
+  const suiteOf = (record: TrialRecord) =>
+    qualificationFixtures(record.harness).find((each) => each.id === record.fixtureId)?.suite;
   const drills = drill.records;
+  const abandoned = drills.filter(
+    (record): record is AbandonedTrialRecord => record.drill === "abandoned_hold",
+  );
+  const publication = drills.filter(
+    (record): record is PublicationHoldRecord => record.drill === "publication_hold",
+  );
   return renderB1Report({
     evidence: {
-      run: evidence(run.records),
+      hang: evidence(run.records.filter((record) => suiteOf(record) === "R4")),
+      quiet: evidence(run.records.filter((record) => suiteOf(record) === "R5")),
       steer: evidence(steer.records),
       stop: evidence(stop.records),
       race: evidence(race.records, (record) => raceOutcome(record).passed),
@@ -4540,17 +4563,25 @@ function b1ReportText(outDir: string) {
         drills.filter((record) => record.drill === "competing_sends"),
         (record) => competingOutcome(record).passed,
       ),
-      // An invalid trial's evidence is not its own (Fable 06:07 UTC), so it never held.
-      abandoned_hold: evidence(
-        drills.filter((record) => record.drill === "abandoned_hold"),
-        (record) => record.invalid === undefined && abandonedOutcome(record).passed,
+      // An invalid trial never holds (Fable 06:07 UTC); abandonedOutcome says so.
+      abandoned_on_time: evidence(
+        abandoned.filter((record) => record.variant === "on_time"),
+        (record) => abandonedOutcome(record).passed,
+      ),
+      abandoned_late_sweep: evidence(
+        abandoned.filter((record) => record.variant === "late_sweep"),
+        (record) => abandonedOutcome(record).passed,
       ),
       drain: evidence(
         drills.filter((record) => record.drill === "drain"),
         (record) => drainOutcome(record).passed,
       ),
-      publication_hold: evidence(
-        drills.filter((record) => record.drill === "publication_hold"),
+      publication_held: evidence(
+        publication.filter((record) => record.variant === "held"),
+        (record) => publicationHoldOutcome(record).passed,
+      ),
+      publication_control: evidence(
+        publication.filter((record) => record.variant === "control"),
         (record) => publicationHoldOutcome(record).passed,
       ),
       immaterial: evidence(
@@ -4559,6 +4590,16 @@ function b1ReportText(outDir: string) {
       ),
       fence: evidence(fence.records, (record) => fenceCheckOutcome(record).passed),
     },
+    // Sol S5: R6 is the race report's own count, two eligible trials per class.
+    gateDetail: {
+      R6: Object.fromEntries(
+        (["claudeAgent", "codex"] as const).map((harness) => [
+          harness,
+          `R6 counted ${midStepCorrections(race.records.filter((record) => record.harness === harness)).counted} of 10`,
+        ]),
+      ),
+    },
+    unreadable,
     sections: [run, steer, race, continuation, drill, fence, stop].map((each) => each.text),
   });
 }
