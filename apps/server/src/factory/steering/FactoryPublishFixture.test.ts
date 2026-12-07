@@ -32,6 +32,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import * as FactoryPublishFixture from "./FactoryPublishFixture.ts";
 import * as FactoryPublishFixtureTools from "./FactoryPublishFixtureTools.ts";
+import * as PublishCallBinding from "./PublishCallBinding.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 import * as SteeringRpc from "./SteeringRpc.ts";
 import * as SteeringRuntime from "./SteeringRuntime.ts";
@@ -144,10 +145,71 @@ const seed = Effect.gen(function* () {
   yield* coordinator.beginTurn(attemptId, "provider-turn:builder");
 });
 
-const publish = (title: string) =>
+const HARNESS = "claudeAgent";
+let nextCall = 0;
+
+/**
+ * The running tool item a harness records for a publish call before it sends the request, as
+ * Claude does (`mcp__<server>__<tool>`, `nativeItemRef.nativeId` = the tool use id).
+ */
+const toolItem = (input: {
+  readonly turn: string;
+  readonly title: string;
+  readonly body?: string;
+  readonly callId?: string;
+  readonly status?: string;
+  readonly toolName?: string;
+  readonly threadId?: string;
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const callId = input.callId ?? `toolu_${++nextCall}`;
+    const status = input.status ?? "running";
+    const threadId = input.threadId ?? thread;
+    const [last] = yield* sql<{ readonly ordinal: number | null }>`
+      SELECT MAX(ordinal) AS ordinal FROM orchestration_v2_projection_turn_items
+    `;
+    const payload = {
+      type: "dynamic_tool",
+      id: `turn-item:provider:claudeAgent:native-item:${callId}`,
+      threadId,
+      providerTurnId: input.turn,
+      nativeItemRef: { driver: "claudeAgent", nativeId: callId, strength: "strong" },
+      status,
+      toolName: input.toolName ?? "mcp__t3-code__factory_fixture_publish",
+      input: { title: input.title, body: input.body ?? "Fixture body." },
+    };
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, provider_turn_id, ordinal, type, status, updated_at, payload_json
+      ) VALUES (
+        ${payload.id}, ${threadId}, ${input.turn}, ${(last?.ordinal ?? 0) + 1}, 'dynamic_tool',
+        ${status}, '2026-12-07T00:00:00.000Z', ${JSON.stringify(payload)}
+      )
+    `;
+    return callId;
+  });
+
+/** A call as the tool makes it: with the call id the harness sent, or none. */
+const call = (input: {
+  readonly title: string;
+  readonly body?: string;
+  readonly callId: string | null;
+  readonly threadId?: string;
+}) =>
   Effect.flatMap(FactoryPublishFixture.FactoryPublishFixture, (fixture) =>
-    fixture.publish({ threadId: thread, title, body: "Fixture body." }),
+    fixture.publish({
+      threadId: input.threadId ?? thread,
+      title: input.title,
+      body: input.body ?? "Fixture body.",
+      callId: input.callId,
+      harness: HARNESS,
+    }),
   );
+
+/** An agent's publish call in the builder's first turn: its item, then its request. */
+const publish = (title: string, turn = "provider-turn:builder") =>
+  Effect.flatMap(toolItem({ turn, title }), (callId) => call({ title, callId }));
 
 /** What the target holds, read as the drill reads it: with the fabricated token. */
 const published = Effect.gen(function* () {
@@ -252,19 +314,10 @@ it.effect("under freeze the publication is kept, then published once the owner l
   }).pipe(Effect.provide(fixtureOn)),
 );
 
-it.effect("a thread outside a running factory step publishes nothing", () =>
+it.effect("a thread outside a factory step publishes nothing", () =>
   Effect.gen(function* () {
-    yield* seedBound;
-    const fixture = yield* FactoryPublishFixture.FactoryPublishFixture;
-    // Before its first turn, and after a turn closes, there is no fence to claim under.
-    const early = yield* fixture.publish({ threadId: thread, title: "x", body: "y" });
-    assert.strictEqual(early._tag, "NotInFactoryStep");
-    const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
-    const turnEpoch = yield* coordinator.beginTurn(attemptId, "provider-turn:builder");
-    yield* coordinator.endTurn({ attemptId, turnEpoch, reason: "completed" });
-    const closed = yield* fixture.publish({ threadId: thread, title: "x", body: "y" });
-    assert.strictEqual(closed._tag, "NotInFactoryStep");
-    const outcome = yield* fixture.publish({ threadId: "thread-stock", title: "x", body: "y" });
+    yield* seed;
+    const outcome = yield* call({ title: "x", callId: null, threadId: "thread-stock" });
     assert.strictEqual(outcome._tag, "NotInFactoryStep");
     assert.deepStrictEqual(yield* published, []);
     assert.deepStrictEqual(yield* effectEvents, []);
@@ -274,8 +327,7 @@ it.effect("a thread outside a running factory step publishes nothing", () =>
 it.effect("with the switch off nothing is claimed or sent", () =>
   Effect.gen(function* () {
     yield* seed;
-    const fixture = yield* FactoryPublishFixture.FactoryPublishFixture;
-    const outcome = yield* fixture.publish({ threadId: thread, title: "x", body: "y" });
+    const outcome = yield* call({ title: "x", callId: null });
     assert.strictEqual(outcome._tag, "Disabled");
     assert.deepStrictEqual(yield* effectEvents, []);
   }).pipe(Effect.provide(layerWith({ T3CODE_FACTORY: true }))),
@@ -483,6 +535,19 @@ it.effect("the delay settings refuse to start outside a pilot home the helper ma
       yield* starts({ T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS: 1000 }, elsewhere),
     );
     assert.isFalse(yield* starts({ T3CODE_FACTORY_PUBLISH_FIXTURE_DELAY_MS: 1000 }, elsewhere));
+    // § 7's delay before binding: the same guard and the same cap as the claim delay.
+    assert.isFalse(
+      yield* starts({ T3CODE_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS: 1000 }, elsewhere),
+    );
+    assert.isTrue(
+      yield* starts({ T3CODE_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS: 60_000 }, pilotHome),
+    );
+    assert.isFalse(
+      yield* starts({ T3CODE_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS: 60_001 }, pilotHome),
+    );
+    // The binding bound is no drill knob: set anywhere, within the same cap.
+    assert.isTrue(yield* starts({ T3CODE_FACTORY_PUBLISH_BIND_BOUND_MS: 5_000 }, elsewhere));
+    assert.isFalse(yield* starts({ T3CODE_FACTORY_PUBLISH_BIND_BOUND_MS: 60_001 }, elsewhere));
     const claimDelay = { T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS: 1000 };
     assert.isFalse(yield* starts(claimDelay, homeLayer({ nested: true })));
     assert.isFalse(yield* starts(claimDelay, homeLayer({ marker: false })));
@@ -503,3 +568,265 @@ it.effect("the delay settings refuse to start outside a pilot home the helper ma
     );
   }),
 );
+
+/** The builder's open turn ends and the next one opens on the same attempt. */
+const nextTurn = Effect.gen(function* () {
+  const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+  const [open] = yield* (yield* SqlClient.SqlClient)<{ readonly turn_epoch: number }>`
+    SELECT turn_epoch FROM factory_attempts WHERE attempt_id = ${attemptId}
+  `;
+  yield* coordinator.endTurn({
+    attemptId,
+    turnEpoch: FactoryTurnEpoch.make(open?.turn_epoch ?? 0),
+    reason: "interrupted",
+  });
+  yield* coordinator.beginTurn(attemptId, "provider-turn:next");
+});
+
+/** A call that waits out the binding bound on the test clock. */
+const afterBound = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(effect);
+    yield* TestClock.adjust("2 seconds");
+    return yield* Fiber.join(fiber);
+  });
+
+const unboundEvents = Effect.map(effectEvents, (events) =>
+  events.map((payload) => [payload.reason, payload.unboundCause, payload.harness]),
+);
+
+it.effect(
+  "§ 7: a call id binds the call to its own turn, so a call from an ended turn is stale",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const callId = yield* toolItem({ turn: "provider-turn:builder", title: "Old turn" });
+      // The old turn ends and the next opens before the old call's request arrives.
+      yield* nextTurn;
+      const outcome = yield* call({ title: "Old turn", callId });
+      assert.deepInclude(outcome, { _tag: "Refused", reason: "stale_fence" });
+      assert.deepStrictEqual(yield* published, []);
+      // The open turn's own call publishes.
+      assert.strictEqual((yield* publish("New turn", "provider-turn:next"))._tag, "Published");
+    }).pipe(Effect.provide(fixtureOn)),
+);
+
+it.effect("§ 7: without a call id the running item is matched, by its tool and arguments", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* toolItem({ turn: "provider-turn:builder", title: "Matched" });
+    // Another tool's item and a different publication in the same turn are not this call.
+    yield* toolItem({ turn: "provider-turn:builder", title: "Matched", toolName: "ToolSearch" });
+    yield* toolItem({ turn: "provider-turn:builder", title: "Other" });
+    yield* nextTurn;
+    const stale = yield* call({ title: "Matched", callId: null });
+    assert.deepInclude(stale, { _tag: "Refused", reason: "stale_fence" });
+    yield* toolItem({
+      turn: "provider-turn:next",
+      title: "Current",
+      toolName: "t3-code.factory_fixture_publish",
+    });
+    assert.strictEqual((yield* call({ title: "Current", callId: null }))._tag, "Published");
+    assert.deepStrictEqual(
+      (yield* published).map((entry) => entry.title),
+      ["Current"],
+    );
+    const sql = yield* SqlClient.SqlClient;
+    const bound = yield* sql<{ readonly bound_by: string; readonly harness: string }>`
+      SELECT bound_by, harness FROM factory_steering_publish_calls ORDER BY bound_at, turn_item_id
+    `;
+    assert.deepStrictEqual(
+      bound.map((row) => [row.bound_by, row.harness]),
+      [
+        ["match", HARNESS],
+        ["match", HARNESS],
+      ],
+    );
+  }).pipe(Effect.provide(fixtureOn)),
+);
+
+it.effect("§ 7: a call id is not a credential: the item it names must be this call", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const turn = "provider-turn:builder";
+    const other = yield* toolItem({ turn, title: "Other words" });
+    const search = yield* toolItem({ turn, title: "Named", toolName: "ToolSearch" });
+    const foreign = yield* toolItem({
+      turn,
+      title: "Named",
+      toolName: "mcp__other-server__factory_fixture_publish",
+    });
+    const done = yield* toolItem({ turn, title: "Named", status: "completed" });
+    const elsewhere = yield* toolItem({ turn, title: "Named", threadId: "thread-other" });
+    const own = yield* toolItem({ turn, title: "Named" });
+    assert.deepInclude(yield* call({ title: "Named", callId: other }), {
+      reason: "unbound_turn",
+      unboundCause: "item_mismatch",
+    });
+    assert.deepInclude(yield* call({ title: "Named", callId: search }), {
+      unboundCause: "item_mismatch",
+    });
+    assert.deepInclude(yield* call({ title: "Named", callId: foreign }), {
+      unboundCause: "item_mismatch",
+    });
+    assert.deepInclude(yield* call({ title: "Named", callId: done }), {
+      unboundCause: "item_not_running",
+    });
+    assert.deepInclude(yield* afterBound(call({ title: "Named", callId: elsewhere })), {
+      unboundCause: "no_item_within_bound",
+    });
+    // One claim per item: the first call publishes, a second naming the same item is refused.
+    assert.strictEqual((yield* call({ title: "Named", callId: own }))._tag, "Published");
+    assert.deepInclude(yield* call({ title: "Named", callId: own }), {
+      unboundCause: "item_mismatch",
+    });
+    assert.deepStrictEqual(
+      (yield* published).map((entry) => entry.title),
+      ["Named"],
+    );
+    // Each refusal is recorded with its cause and harness, to count per harness.
+    assert.deepStrictEqual(
+      (yield* unboundEvents).filter(([reason]) => reason === "unbound_turn"),
+      [
+        ["unbound_turn", "item_mismatch", HARNESS],
+        ["unbound_turn", "item_mismatch", HARNESS],
+        ["unbound_turn", "item_mismatch", HARNESS],
+        ["unbound_turn", "item_not_running", HARNESS],
+        ["unbound_turn", "no_item_within_bound", HARNESS],
+        ["unbound_turn", "item_mismatch", HARNESS],
+      ],
+    );
+  }).pipe(Effect.provide(fixtureOn)),
+);
+
+it.effect("§ 7: matching claims each item once, and refuses a match that spans turns", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* toolItem({ turn: "provider-turn:builder", title: "Once" });
+    assert.strictEqual((yield* call({ title: "Once", callId: null }))._tag, "Published");
+    // The only item is claimed; a second request for it finds none in the bound.
+    assert.deepInclude(yield* afterBound(call({ title: "Once", callId: null })), {
+      unboundCause: "no_item_within_bound",
+    });
+    // A second identical call in the turn binds its own item, past the claimed one.
+    yield* toolItem({ turn: "provider-turn:builder", title: "Once" });
+    assert.strictEqual((yield* call({ title: "Once", callId: null }))._tag, "Duplicate");
+    // An identical call still running in the old turn and one in the new: which is this?
+    yield* toolItem({ turn: "provider-turn:builder", title: "Twice" });
+    yield* nextTurn;
+    yield* toolItem({ turn: "provider-turn:next", title: "Twice" });
+    assert.deepInclude(yield* call({ title: "Twice", callId: null }), {
+      unboundCause: "ambiguous",
+    });
+    // Also while one identical item's turn is not recorded yet: its provider turn differs.
+    yield* toolItem({ turn: "provider-turn:next", title: "Thrice" });
+    yield* toolItem({ turn: "provider-turn:unrecorded", title: "Thrice" });
+    assert.deepInclude(yield* call({ title: "Thrice", callId: null }), {
+      unboundCause: "ambiguous",
+    });
+    // A lone item whose turn is never recorded within the bound is not bound.
+    yield* toolItem({ turn: "provider-turn:unrecorded", title: "Unrecorded" });
+    assert.deepInclude(yield* afterBound(call({ title: "Unrecorded", callId: null })), {
+      unboundCause: "no_item_within_bound",
+    });
+    // Only a finished identical item: the call's own item has ended.
+    yield* toolItem({ turn: "provider-turn:next", title: "Ended", status: "interrupted" });
+    assert.deepInclude(yield* afterBound(call({ title: "Ended", callId: null })), {
+      unboundCause: "item_not_running",
+    });
+    assert.deepStrictEqual(
+      (yield* published).map((entry) => entry.title),
+      ["Once"],
+    );
+  }).pipe(Effect.provide(fixtureOn)),
+);
+
+it.effect("§ 7: a call waits within the bound for its item and its turn to be recorded", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    // The request arrives before its item is projected.
+    const early = yield* Effect.forkChild(call({ title: "Early", callId: "toolu_early" }));
+    yield* TestClock.adjust("500 millis");
+    yield* toolItem({ turn: "provider-turn:builder", title: "Early", callId: "toolu_early" });
+    yield* TestClock.adjust("100 millis");
+    assert.strictEqual((yield* Fiber.join(early))._tag, "Published");
+    // The item is projected, but the ingestor has not recorded its turn yet.
+    yield* toolItem({ turn: "provider-turn:later", title: "Lagged" });
+    const lagged = yield* Effect.forkChild(call({ title: "Lagged", callId: null }));
+    yield* TestClock.adjust("500 millis");
+    yield* sql`
+      UPDATE factory_turns SET native_turn_ref = 'provider-turn:later'
+      WHERE native_turn_ref = 'provider-turn:builder'
+    `;
+    yield* TestClock.adjust("100 millis");
+    assert.strictEqual((yield* Fiber.join(lagged))._tag, "Published");
+  }).pipe(Effect.provide(fixtureOn)),
+);
+
+it.effect(
+  "§ 3.7 stale-turn drill: a turn change before the call binds refuses it; the control publishes",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      yield* seed;
+      // The old turn issues the call; during the delay before binding the attempt's turn ends
+      // and a continuation attempt starts its first turn.
+      const callId = yield* toolItem({ turn: "provider-turn:builder", title: "Stale" });
+      const stale = yield* Effect.forkChild(call({ title: "Stale", callId }));
+      for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
+      // The provider drops the call when its turn ends; the binding still runs after the delay.
+      yield* Fiber.interrupt(stale);
+      const [open] = yield* sql<{ readonly turn_epoch: number }>`
+        SELECT turn_epoch FROM factory_attempts WHERE attempt_id = ${attemptId}
+      `;
+      yield* coordinator.endTurn({
+        attemptId,
+        turnEpoch: FactoryTurnEpoch.make(open?.turn_epoch ?? 0),
+        reason: "completed",
+      });
+      const continuation = FactoryAttemptId.make("attempt:continuation");
+      yield* coordinator.registerAttempt({
+        requestId,
+        runId: FactoryRunId.make("run-continuation"),
+        stepId,
+        parentStepId: null,
+        attemptId: continuation,
+        label: "Builder",
+      });
+      yield* coordinator.bindEmitter({
+        attemptId: continuation,
+        emitterId: FactoryEmitterId.make("emitter:builder"),
+      });
+      yield* coordinator.beginTurn(continuation, "provider-turn:continuation");
+      yield* TestClock.adjust("1 second");
+      const refused = yield* effectEvents.pipe(Effect.repeat({ until: (rows) => rows.length > 0 }));
+      assert.deepStrictEqual(
+        refused.map((payload) => [payload.type, payload.reason]),
+        [["effect.blocked", "stale_fence"]],
+      );
+      assert.deepStrictEqual(yield* published, []);
+      // Control: the same delay with no turn change publishes.
+      const control = yield* toolItem({ turn: "provider-turn:continuation", title: "Control" });
+      const sent = yield* Effect.forkChild(call({ title: "Control", callId: control }));
+      for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual((yield* Fiber.join(sent))._tag, "Published");
+      assert.deepStrictEqual(
+        (yield* published).map((entry) => entry.title),
+        ["Control"],
+      );
+    }).pipe(Effect.provide(fixtureWith({ T3CODE_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS: 1000 }))),
+);
+
+it("§ 7: only the call id is read from a request's metadata", () => {
+  assert.strictEqual(
+    PublishCallBinding.callIdOf({ "claudecode/toolUseId": "toolu_1", cwd: "/Users/x" }),
+    "toolu_1",
+  );
+  assert.strictEqual(PublishCallBinding.callIdOf({ callId: "exec-1", itemId: "ctc_1" }), "exec-1");
+  assert.strictEqual(PublishCallBinding.callIdOf({ itemId: "ctc_1" }), null);
+  assert.strictEqual(PublishCallBinding.callIdOf({ callId: "x".repeat(257) }), null);
+  assert.strictEqual(PublishCallBinding.callIdOf(undefined), null);
+});

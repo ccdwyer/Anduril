@@ -762,6 +762,27 @@ const migration0028 = Effect.gen(function* () {
   `;
 });
 
+/**
+ * § 7 (Fable 18:51 UTC, condition 2): one publish call per tool item, on either binding path. It
+ * keeps the item's id, the turn it ran in and a hash of its arguments; never the call's `_meta`.
+ */
+const migration0029 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_steering_publish_calls (
+      turn_item_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      attempt_id TEXT NOT NULL,
+      turn_epoch INTEGER NOT NULL,
+      publication_hash TEXT NOT NULL,
+      -- 'call_id' when the harness named the item, 'match' when the server found it.
+      bound_by TEXT NOT NULL,
+      harness TEXT NOT NULL,
+      bound_at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -791,9 +812,10 @@ const loader = Migrator.fromRecord({
   "26_SteeringRevisionFollowUp": migration0026,
   "27_SteeringLiftAndReroute": migration0027,
   "28_SteeringLiveContinuation": migration0028,
+  "29_SteeringPublishCalls": migration0029,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 28;
+const LATEST_STEERING_MIGRATION_ID = 29;
 
 const run = Migrator.make({});
 

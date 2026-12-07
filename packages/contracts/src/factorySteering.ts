@@ -332,7 +332,8 @@ export type SteeringEffectState = typeof SteeringEffectState.Type;
 
 /**
  * Which check failed: hold, intent revision, lease/emitter/turn fence, or the attempt does not
- * run the named request and step.
+ * run the named request and step. `unbound_turn` (§ 7): the call could not be tied to the turn
+ * that issued it.
  */
 export const SteeringEffectRefusal = Schema.Literals([
   "hold_active",
@@ -340,8 +341,22 @@ export const SteeringEffectRefusal = Schema.Literals([
   "stale_fence",
   "attempt_mismatch",
   "frozen",
+  "unbound_turn",
 ]);
 export type SteeringEffectRefusal = typeof SteeringEffectRefusal.Type;
+
+/**
+ * Why a call was `unbound_turn` (Fable 18:51 UTC, condition 3): no tool item was seen in time, the
+ * match spans turns, the item is no longer running, or the call id names an item that is not this
+ * call (another tool, other arguments, or one already claimed).
+ */
+export const SteeringUnboundCause = Schema.Literals([
+  "no_item_within_bound",
+  "ambiguous",
+  "item_not_running",
+  "item_mismatch",
+]);
+export type SteeringUnboundCause = typeof SteeringUnboundCause.Type;
 
 /** B1-18 (Fable Q5): `drain` starts no new request; `freeze` also no new work in active runs. */
 export const FactoryControlMode = Schema.Literals(["open", "drain", "freeze"]);
@@ -475,6 +490,9 @@ export const SteeringEventPayload = Schema.Union([
     type: Schema.Literal("effect.blocked"),
     effectKey: SteeringEffectKey,
     reason: SteeringEffectRefusal,
+    /** Only on `unbound_turn`: why, and the harness the call came from, to count per harness. */
+    unboundCause: Schema.optionalKey(SteeringUnboundCause),
+    harness: Schema.optionalKey(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     type: Schema.Literal("steer.applied"),
