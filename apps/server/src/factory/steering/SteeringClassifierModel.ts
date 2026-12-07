@@ -52,6 +52,14 @@ export interface SteeringClassifierAttestation {
   readonly runtimeVersion: string;
 }
 
+/**
+ * Why nothing is attested now. Each wait it causes is recorded with this refusal, so reports
+ * count them by cause (Fable 21:22 UTC).
+ */
+export interface SteeringClassifierUnattested {
+  readonly refusal: SteeringClassifierRunner.SteeringClassifierRefusal;
+}
+
 /** The coordinator-side model call that classifies an ordinary text Send. */
 export class SteeringClassifierModel extends Context.Service<
   SteeringClassifierModel,
@@ -60,9 +68,12 @@ export class SteeringClassifierModel extends Context.Service<
     readonly version: { readonly model: string; readonly promptTemplate: string };
     /**
      * What a model verdict must carry to release a hold now (Fable 21:03 UTC): the model it was
-     * asked for and the Claude Code version running. None: no stored model verdict can.
+     * asked for and the Claude Code version running. Otherwise why there is none, and no stored
+     * model verdict can.
      */
-    readonly attestation: Effect.Effect<SteeringClassifierAttestation | null>;
+    readonly attestation: Effect.Effect<
+      SteeringClassifierAttestation | SteeringClassifierUnattested
+    >;
     readonly classify: (input: {
       readonly requestId: FactoryRequestId;
       readonly stepId: FactoryStepId;
@@ -87,14 +98,17 @@ export const layerUnconfigured = Layer.succeed(
   SteeringClassifierModel,
   SteeringClassifierModel.of({
     version: { model: "unconfigured", promptTemplate: "none" },
-    attestation: Effect.succeed(null),
+    attestation: Effect.succeed({ refusal: "unconfigured" }),
     classify: Effect.fn("SteeringClassifierModel.classify")(() =>
       Effect.fail(new SteeringClassifierModelError({ refusal: "unconfigured" })),
     ),
   }),
 );
 
-/** Longer than `claude --version` takes; past it, nothing is attested and stored verdicts wait. */
+/**
+ * Longer than `claude --version` takes; past it, nothing is attested and stored verdicts wait,
+ * refused as `attestation_timeout`.
+ */
 const ATTESTATION_TIMEOUT = "5 seconds";
 
 /** Recorded with every model verdict (Q2 condition 4); change it with any change to the prompt. */
@@ -286,13 +300,23 @@ export const layerWith = (selection: { readonly model: string }) =>
         new SteeringClassifierModelError({ refusal });
       return SteeringClassifierModel.of({
         version: { model: selection.model, promptTemplate: PROMPT_TEMPLATE },
-        // A version that cannot be read attests nothing, so stored verdicts are judged again.
+        // A version that cannot be read attests nothing, so stored verdicts are judged again;
+        // why is kept, so each wait is counted by its cause (Fable 21:22 UTC).
         attestation: SteeringClassifierRunner.currentVersion().pipe(
-          Effect.map((runtimeVersion) => ({ model: selection.model, runtimeVersion })),
+          Effect.map(
+            (runtimeVersion): SteeringClassifierAttestation | SteeringClassifierUnattested => ({
+              model: selection.model,
+              runtimeVersion,
+            }),
+          ),
           // A version check that stalls attests nothing (Sol R2 S7).
           Effect.timeoutOption(ATTESTATION_TIMEOUT),
-          Effect.map(Option.getOrNull),
-          Effect.orElseSucceed(() => null),
+          Effect.map(Option.getOrElse(() => ({ refusal: "attestation_timeout" as const }))),
+          Effect.catchTags({
+            SteeringClassifierRefused: (error) => Effect.succeed({ refusal: error.refusal }),
+            // Its working directory could not be made: the version was not read.
+            PlatformError: () => Effect.succeed({ refusal: "version_unreadable" as const }),
+          }),
           Effect.provide(context),
         ),
         classify: Effect.fn("SteeringClassifierModel.classify")(

@@ -15,6 +15,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 export const SteeringClassifierRefusal = Schema.Literals([
   "unconfigured",
   "timeout",
+  // The version check took longer than its limit, so nothing is attested (Fable 21:22 UTC).
+  "attestation_timeout",
   "unattested",
   "precheck_substitution",
   "precheck_managed_mcp",
