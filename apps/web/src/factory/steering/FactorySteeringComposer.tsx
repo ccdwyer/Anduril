@@ -134,6 +134,7 @@ export function FactorySteeringComposer(props: {
   readonly offline: boolean;
   readonly transport: FactorySteeringTransport;
   readonly formatServerTime: (serverMs: number) => string;
+  readonly formatServerDateTime: (serverMs: number) => string;
 }) {
   const gt = useGT();
   const { snapshot, transport, requestId } = props;
@@ -276,6 +277,8 @@ export function FactorySteeringComposer(props: {
       targets={targets}
       rootTargetable={!snapshot.rootNotRunning}
       controlMode={snapshot.controlMode}
+      controlReason={snapshot.controlReason}
+      controlSetAtMs={snapshot.controlSetAtMs}
       text={correctionText}
       heldAttachmentCount={heldAttachmentCount}
       offline={props.offline}
@@ -288,6 +291,7 @@ export function FactorySteeringComposer(props: {
       author={props.author}
       resentAsFor={(commandId) => findSteeringResend(outbox, commandId)}
       formatServerTime={props.formatServerTime}
+      formatServerDateTime={props.formatServerDateTime}
       onTextChange={(text) => setPrompt(props.draftTarget, withContextReferences(text))}
       onPick={(target: FactoryComposerTarget) => {
         setRecipient({

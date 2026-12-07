@@ -22620,6 +22620,28 @@
   "ed47ca0a82d0e786": "Pausado: a factory está congelada",
   "3b189076e7bb6542": "Mostrando a última atualização recebida antes da queda da conexão.",
   "b134f0b607456aad": "Atividade recente",
+  "a34df6749fdd8b1d": "Liberação do congelamento",
+  "ffe60b1a7836259e": "Liberação não concluída; a fábrica continua tentando",
+  "e9703a4f61817105": [
+    [
+      "sends",
+      "plural",
+      {
+        "one": [["sends"], " correção continua retida pelo congelamento"],
+        "other": [["sends"], " correções continuam retidas pelo congelamento"]
+      }
+    ]
+  ],
+  "4f21baf14fb48b4e": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [["continuations"], " continuação ainda não começou"],
+        "other": [["continuations"], " continuações ainda não começaram"]
+      }
+    ]
+  ],
   "0c4684a11e723b09": "A factory não aceitou isso",
   "5359770265ff955a": "A factory não tem registro dessa correção.",
   "29ed246ee11f3aa7": "Essa correção não está mais bloqueada.",
@@ -22638,6 +22660,7 @@
   "83fd6bced59b975d": "Direcionamento da factory",
   "7cde19d70c1eee34": "Factory congelada: uma correção ainda chega a um turno aberto. Uma que precisa de um novo turno fica retida durante o congelamento",
   "deef9ae7414ecf18": "Factory em esvaziamento: as correções são recebidas; nenhuma solicitação nova começa",
+  "c04ed9a390715563": ["Desde ", ["time"], ": ", ["reason"]],
   "4721d1bc9cdd2892": ["Uma Parada foi enviada para ", ["label"], "."],
   "6471373e848ec107": [["label"], " está parado."],
   "fc13b98c9e67b944": "Correção",
@@ -22701,6 +22724,7 @@
       }
     ]
   ],
+  "2f67ab5c12ce202b": "A factory já verificou isto; a publicação continua retida até o congelamento ser liberado",
   "2c0df42e0b40009b": "A publicação fica retida enquanto a factory verifica se isso muda o plano",
   "7ddbaccad28a71a4": "Publicação retida: não está claro se isso muda o plano. O proprietário do projeto foi consultado",
   "12c40e7487dc6330": "Publicação retida: não está claro se isso muda o plano. Diga à factory qual é o caso",
@@ -22809,6 +22833,7 @@
   "b1df288442116b29": "Nenhuma etapa pode receber correções agora.",
   "161de8e4729de753": "A fábrica já tinha esta correção, então enviá-la novamente não mudou nada",
   "2efea45e110e46f8": "O turno terminou antes de o agente lê-la, então ela seguiu em um novo turno.",
+  "2a50629a69b013be": "Retida pelo congelamento: vai para o agente quando o congelamento for liberado",
   "c75d35c56a9de824": "A etapa foi reiniciada, então isto foi para a nova tentativa.",
   "088f5255397c681f": "Enviada novamente no lugar de uma correção anterior",
   "c19eb958b5e38cba": "Nada foi liberado",

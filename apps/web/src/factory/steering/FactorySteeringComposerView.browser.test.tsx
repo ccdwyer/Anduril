@@ -58,6 +58,8 @@ const props = (
     targets,
     rootTargetable: true,
     controlMode: "open",
+    controlReason: null,
+    controlSetAtMs: null,
     text: "",
     heldAttachmentCount: 0,
     offline: false,
@@ -65,6 +67,7 @@ const props = (
     entries: [],
     stopHolds: [],
     formatServerTime: (ms) => `t+${ms}`,
+    formatServerDateTime: (ms) => `d+${ms}`,
     onTextChange: vi.fn(),
     onPick: vi.fn(),
     onChangeTarget: vi.fn(),
@@ -290,6 +293,70 @@ describe("FactorySteeringComposerView", () => {
       .toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Steer iOS build" }));
     expect(onSend).toHaveBeenCalledWith("steer");
+  });
+
+  // Fable Q5 (b): the mode in force shows why and since when it was set. Drain never holds a Send
+  // (Steering, B1-18), so its banner never speaks of a lift.
+  it("shows the mode's reason and when it was set, and never says drain waits for a lift", async () => {
+    const control = { controlReason: "Release audit", controlSetAtMs: 5 };
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ controlMode: "freeze", ...control })} />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-control-banner"))
+      .toHaveTextContent(
+        "Factory frozen: a correction still reaches a turn that is open. One that needs a new turn is held during the freezeSince d+5: Release audit",
+      );
+    await screen.rerender(
+      <FactorySteeringComposerView {...props({ controlMode: "drain", ...control })} />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-control-banner"))
+      .toHaveTextContent(
+        "Factory draining: corrections are received; no new requests startSince d+5: Release audit",
+      );
+    await screen.rerender(
+      <FactorySteeringComposerView {...props({ controlMode: "open", ...control })} />,
+    );
+    await expect.element(screen.getByTestId("factory-control-banner")).not.toBeInTheDocument();
+  });
+
+  // B1-18: a Send the freeze holds says it goes when the freeze lifts; a stored verdict the freeze
+  // keeps from releasing publishing leaves the hold pending (Sol S1), and says so.
+  it("says what the freeze holds on a correction and on its publishing", async () => {
+    const withFreeze = (
+      base: SteeringOutboxEntry,
+      flags: { frozen?: boolean; holdFrozen?: boolean },
+    ): SteeringOutboxEntry => ({ ...base, record: { ...base.record!, ...flags } });
+    // Sol S3: a continuation the freeze holds has not started, so it does not say it continued.
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [
+            withFreeze(entry({ deliveryState: "routed" }, { continued: true }), { frozen: true }),
+          ],
+        })}
+      />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-command-frozen"))
+      .toHaveTextContent("Held by the freeze: it goes to the agent when the freeze lifts");
+    await expect.element(screen.getByText(/continued in a new turn/)).not.toBeInTheDocument();
+
+    await screen.rerender(
+      <FactorySteeringComposerView
+        {...props({ entries: [withFreeze(entry({}), { holdFrozen: true })] })}
+      />,
+    );
+    await expect
+      .element(
+        screen.getByText(
+          "The factory has checked this; publishing stays held until the freeze lifts",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText(/factory checks whether/)).not.toBeInTheDocument();
+    await expect.element(screen.getByTestId("factory-command-frozen")).not.toBeInTheDocument();
   });
 
   it("shows an instruction as unsent while this browser is offline", async () => {

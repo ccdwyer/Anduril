@@ -97,7 +97,10 @@ describe("composer state from the server", () => {
       active: true,
       author: SteeringAuthorId.make("environment-owner"),
       intentRevision: FactoryIntentRevision.make(0),
-      controlMode: "open",
+      controlMode: "drain",
+      controlReason: "Release audit",
+      controlSetAtMs: 5,
+      liftIncomplete: { sends: 1, continuations: 0 },
       targets: [
         {
           stepId: FactoryStepId.make("step:root"),
@@ -123,7 +126,15 @@ describe("composer state from the server", () => {
         },
       ],
       receipts: [
-        { ...receipt, status: sendOutcomeStatus(), send: send(), resendOf: null, confirmation },
+        {
+          ...receipt,
+          status: sendOutcomeStatus(),
+          send: send(),
+          resendOf: null,
+          confirmation,
+          frozen: false,
+          holdFrozen: true,
+        },
       ],
       unheldSends: [unheld],
       unrecordedAgentMessages: [],
@@ -136,8 +147,22 @@ describe("composer state from the server", () => {
     expect(snapshot.targets.map((target) => target.label)).toEqual(["iOS builder"]);
     // S5: the confirmation travels on the record, beside the receipt rather than inside it.
     expect(snapshot.records).toEqual([
-      { receipt, status: sendOutcomeStatus(), send: send(), confirmation },
+      {
+        receipt,
+        status: sendOutcomeStatus(),
+        send: send(),
+        confirmation,
+        frozen: false,
+        holdFrozen: true,
+      },
     ]);
+    // B1-18 (Fable Q5 (b), 06:08 UTC): the mode's reason, time and an unfinished lift travel as sent.
+    expect(snapshot).toMatchObject({
+      controlMode: "drain",
+      controlReason: "Release audit",
+      controlSetAtMs: 5,
+      liftIncomplete: { sends: 1, continuations: 0 },
+    });
     // Q10: what reached the request outside steering travels as the server sent it.
     expect(snapshot.unheldSends).toEqual([unheld]);
     expect(snapshot.unrecordedAgentMessages).toEqual([]);

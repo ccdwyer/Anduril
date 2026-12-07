@@ -36,15 +36,22 @@ export const composerSnapshot = (state: SteeringComposerState): FactoryComposerS
     active: state.active,
     intentRevision: state.intentRevision,
     controlMode: state.controlMode,
+    controlReason: state.controlReason,
+    controlSetAtMs: state.controlSetAtMs,
+    liftIncomplete: state.liftIncomplete,
     targets,
     rootNotRunning,
     // The Send carries `resendOf` too; the record keeps the receipt's own fields only.
-    records: state.receipts.map(({ status, send, confirmation, resendOf: _, ...receipt }) => ({
-      receipt,
-      status,
-      send,
-      confirmation,
-    })),
+    records: state.receipts.map(
+      ({ status, send, confirmation, frozen, holdFrozen, resendOf: _, ...receipt }) => ({
+        receipt,
+        status,
+        send,
+        confirmation,
+        frozen,
+        holdFrozen,
+      }),
+    ),
     unheldSends: state.unheldSends,
     unrecordedAgentMessages: state.unrecordedAgentMessages,
     detectionGaps: state.detectionGaps,

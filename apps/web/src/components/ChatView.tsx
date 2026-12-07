@@ -4,6 +4,7 @@ import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { FactoryActivityPanel } from "../factory/activity/FactoryActivityPanel";
 import { FactoryComposerSlot, usesFactoryComposer } from "../factory/steering/FactoryComposerSlot";
+import { FactoryLiftNotice } from "../factory/steering/FactoryLiftNotice";
 import { FactoryStopHolds } from "../factory/steering/FactoryStopHolds";
 import { FactoryUnheldNotice } from "../factory/steering/FactoryUnheldNotice";
 import { useFactoryComposerConnection } from "../factory/steering/useFactoryComposerConnection";
@@ -4133,6 +4134,12 @@ export default function ChatView(props: ChatViewProps) {
                                 viewedThreadId={activeThread.id}
                                 formatServerDateTime={factoryComposer.formatServerDateTime}
                               />
+                            ) : null}
+                            {/* Fable 06:08 UTC: an unfinished freeze lift shows with either composer. */}
+                            {activeThread &&
+                            factoryComposer !== null &&
+                            factoryComposer !== "checking" ? (
+                              <FactoryLiftNotice snapshot={factoryComposer.snapshot} />
                             ) : null}
                             {/* Q1 (Fable 02:47 UTC): a stopped step stays reachable on every thread. */}
                             {activeThread &&

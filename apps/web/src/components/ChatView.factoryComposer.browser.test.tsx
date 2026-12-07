@@ -80,6 +80,9 @@ const factoryConnection = (
     active,
     intentRevision: FactoryIntentRevision.make(0),
     controlMode: "open",
+    controlReason: null,
+    controlSetAtMs: null,
+    liftIncomplete: null,
     targets: [
       {
         stepId: FactoryStepId.make("step:root"),
@@ -212,4 +215,21 @@ it("swaps the stock composer for the factory composer only while the request is 
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep the footer");
   await expect.element(outside).toBeVisible();
   expect(outside.element().textContent).toContain("1 message went in without a receipt or hold");
+
+  // Fable 06:08 UTC: an unfinished freeze lift shows with the stock composer too, here under drain.
+  const ended = factoryConnection(ThreadId.make(thread.id), false, sends, unheld);
+  connection.set({
+    ...ended,
+    snapshot: {
+      ...ended.snapshot,
+      controlMode: "drain",
+      liftIncomplete: { sends: 1, continuations: 0 },
+    },
+  });
+  await expect
+    .element(page.getByRole("region", { name: "Freeze lift" }))
+    .toHaveTextContent(
+      "Lift not finished; the factory keeps retrying1 correction is still held by the freeze",
+    );
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 });

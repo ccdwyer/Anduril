@@ -220,7 +220,13 @@ export const mergeSteeringRecords = (
       ...entry,
       transport: "received" as const,
       rejection: null,
-      record: { receipt: record.receipt, status: record.status, confirmation: record.confirmation },
+      record: {
+        receipt: record.receipt,
+        status: record.status,
+        confirmation: record.confirmation,
+        frozen: record.frozen ?? false,
+        holdFrozen: record.holdFrozen ?? false,
+      },
     };
   });
   const added = [...byId.values()]
@@ -232,7 +238,13 @@ export const mergeSteeringRecords = (
       transport: "received",
       attempt: 0,
       rejection: null,
-      record: { receipt: record.receipt, status: record.status, confirmation: record.confirmation },
+      record: {
+        receipt: record.receipt,
+        status: record.status,
+        confirmation: record.confirmation,
+        frozen: record.frozen ?? false,
+        holdFrozen: record.holdFrozen ?? false,
+      },
     }));
   return [...merged, ...added];
 };

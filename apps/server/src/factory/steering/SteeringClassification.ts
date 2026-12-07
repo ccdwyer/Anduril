@@ -78,7 +78,7 @@ const outcome = (
   ...fields,
 });
 
-type ClassifyError =
+export type ClassifyError =
   | SteeringCommandNotFound
   | SteeringClassificationStoreError
   | SteeringCoordinatorPort.SteeringCoordinatorError

@@ -751,6 +751,56 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     request again, in arrival order, with every check run afresh;
   - under freeze, a verdict that would release a publication hold is not applied. The hold stays held, and
     `hold.frozen` says why. On lift, `classifyPending` applies it against the current revision.
+- Q5 wiring (B1-18), in `SteeringRpc.ts`, `FactoryControlLift.ts` and `FactoryAgentSendGate.ts`:
+  - `FactoryAdmission` comes from the control (`SteeringRuntime.layerAdmission`): only `open` lets a new factory
+    request start, and a failed read is an error to retry, never a refusal.
+  - `factory.steering.setControl` sets the mode with a reason. The role comes from the session's principal
+    (`SteeringIdentity.controlRoleOf`): under Q9 the one principal is the owner. Tightening needs the owner or
+    the pilot lead, loosening the owner (`loosen_needs_owner`). Setting the current mode changes nothing.
+  - A lift from freeze runs, in order: `SteeringRouting.releaseFrozen` (held Sends, receipt order),
+    `resumeContinuations`, `SteeringClassification.classifyPending`, then `OutboundDispatcher.releaseFrozen`,
+    dispatching each request it claimed again. Each step runs its own checks again; nothing fires from the
+    freeze's record alone. The change and its lift run in one fiber steering owns, so a closed connection
+    cannot split them, and any mode but freeze finishes a lift still owed, so a retry completes it. Lifts run
+    one at a time. A lift is marked done (`lift_completed_at`, migration 27) only after every step, with no
+    continuation left unstarted, and in the same statement only if the factory is not frozen again. No outbound
+    dispatcher is wired in the B1 runtime (publication stays disabled), so that step runs only where one is
+    provided.
+  - Lift outcomes (Fable, 06:08 UTC): `liftPending` returns `NotOwed`, `Completed`, or `Incomplete` with what is
+    left (held Sends, unstarted continuations); a failed lift is its error. Frozen again between steps, it stops
+    there: nothing further starts, and the lift stays owed. At startup (`recoverAtStartup`) the owed lift goes
+    first, so held Sends keep their place; continuation recovery follows after `NotOwed`, `Completed` or
+    `Incomplete`, and never after a failure or while frozen. After an `Incomplete` lift the lift is checked
+    again and marked done when nothing is left. An owed lift does not wait for a restart: a sweep tries it
+    again about every 10 s, starting only once startup recovery is over. The composer reads the mode, whether a
+    lift is owed and what it still holds in one transaction.
+  - The composer state carries `controlReason` and `controlSetAtMs`, the latest change's reason and time (null
+    when no mode was ever set), and on each receipt `frozen` (freeze holds a Send that needs a new turn: not yet
+    routed, or carried to a continuation not yet authorized) and `holdFrozen` (a verdict would release its
+    publication hold). Both are false outside freeze. `setBy` is not shown, and `previousMode` stays in the
+    event log (Fable Q5 (b), 18:08 UTC). `liftIncomplete` shows a lift from freeze that has not finished, with
+    this request's held Sends and unstarted continuations; it is null when no lift is owed and always null
+    while frozen, so an unfinished lift reads as neither open nor frozen (Fable, 06:08 UTC, condition 1).
+  - The `control.changed` label reads as Live Progress's mode line, with the reason, and never names who set
+    it: "Factory frozen: no new work starts (<reason>)", "Factory draining: no new requests start
+    (<reason>)", "Factory reopened (<reason>)".
+  - Freeze refuses an agent's `delegated_task.request` from a thread of a factory request (Q10, 16:05 UTC), as
+    it refuses its sends; drain allows it, and a thread the drain kept stock is not affected. The refusal is not
+    recorded in `factory_steering_agent_sends`, like a delegation refused under a Stop: a delegation is not a
+    send. `FactoryAgentSendGate.test.ts`, "refuses every agent send into a factory request under freeze, not
+    under drain", shows it.
+- A Send Blocked with `target_kept_changing` is routed again by a sweep about every 10 s
+  (`SteeringRouting.rerouteKeptChanging`), at most 3 times (`MAX_AUTO_REROUTES`), then left to its author. It
+  skips a Send that was sent again, or that a Stop caught in flight (its author may send that again in any
+  state), checked in the same statement that reopens it, with the mode, so the correction is never delivered
+  twice and a freeze committed during a sweep spends no retry. A Send it
+  reopened whose routing failed before the claim is routed again by the next sweep, with no retry charged. It
+  waits while frozen; the first sweep after the lift takes it.
+- Q3 condition 4: the coordinator adapter takes each tool wait's deadline from the activity projection (the
+  `deadlineMs` its `wait_opened` event carried, from the shared thresholds), never from a value of steering's
+  own, so a D5 adjustment to the thresholds carries over to every wait opened after it.
+  `SteeringCoordinatorAdapter.test.ts`, "takes the attempt's tool waits only, latest deadline first, unknown
+  counted last", uses deadlines that differ from the class defaults.
 
 - Q6 items 1 to 4, in `apps/server/src/factory/builder/BuilderIsolation.ts`, not yet wired:
   - `builderEnvironment` starts empty and keeps a fixed list of names. Credential variables, the SSH agent
@@ -774,8 +824,6 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q2 condition 2: reporting ambiguous verdicts by cause is B1-20 reporting. Steering records the cause on every
   row.
 - Q2 condition 3: the 40-message calibration has not been run. It is a scoring prerequisite.
-- Q3 condition 4: the coordinator adapter must take deadlines from the activity projection, so that D5
-  adjustments carry over. The adapter is not yet wired.
 - Q3 condition 5: the pilot's distribution of steer waits by class is B1-20 reporting.
 - Q4 wiring (slices 4a and 4b built; see Q4 wiring below). Still to do:
   - the composer and report wording of what Applied proves (Composer);
@@ -783,12 +831,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - an attempt that ends with no turn open closes no window. Routing delivers only into an open turn or a
     continuation's new one, so no hand-off should be delivered then.
 - Q4 condition 6: counts by cause and read-only skips per trial are B1-20 reporting. Steering records both.
-- Q5 wiring:
-  - provide `FactoryAdmission` from the control;
-  - after a lift, run in order `SteeringRouting.releaseFrozen`, `resumeContinuations`,
-    `SteeringClassification.classifyPending` and `OutboundDispatcher.releaseFrozen`, then dispatch what it
-    claimed;
-  - give `control.changed` its PM label.
+- Q5: showing `controlReason`, `controlSetAtMs`, `frozen` and `holdFrozen` to the PM is the composer's part
+  (Composer). Steering sends them in the composer state.
 - Q5, not owned by steering: freezing new attempts, new steps and automatic retries sits in upstream's runtime.
 - Q6 part two is a miss: a builder on this Mac can still read other projects' credential files. The builder
   user waits for Chris's admin step and a builder sign-in that is not his own. Until then a passphrase-less
@@ -799,8 +843,6 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q8: Claude prompt binding (slice 2a) and Send again (slice 2b) are built. The two live checks on real Claude
   ran once each (a steer confirmed inside the running turn; no replay on resume). Whether they clear Claude
   scoring is Fable's call. Codex steers reach only the exact open provider turn.
-- Q10: agent sends are built. Still to do: freeze must refuse `delegated_task.request`. It is on the freeze slice's
-  list, and B1-18 must show it before scoring (Fable, 16:05 UTC).
 - Q10: the agent-message consistency check is a service read. Showing it to the PM and counting it in reports goes
   with the unheld-Send slice. That slice must not count an agent's answer (upstream marks it a person's) as an unheld
   Send; the gate's record tells them apart (Fable, 16:20 UTC).
@@ -847,14 +889,11 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     `existing: true`, even after the command has moved on. Drain and freeze are not read.
   - A receipt Blocked past its tool's deadline keeps `toolWait` (label, class, deadline), so the composer names the
     tool it waited for after a reload (Composer, 2026-12-06).
-- Q5(b) (Fable, 18:08 UTC): the PM sees the current mode, its reason and when it was set; `setBy` is not shown in
-  B1, and `previousMode` stays in the event log. Still to do: the composer state carries `controlReason` and
-  `controlSetAtMs`, with `frozen` per Send and `holdFrozen`, in the Q5 wiring slice.
 - No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with
-  `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. Re-routing it automatically
-  belongs in a later sweep slice with resume after lift. Until then the author re-sends. That sweep must skip a
-  command already sent again, or it delivers the correction twice.
+  `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. The sweep routes it again up to 3
+  times (see Q5 wiring under Done); after that, the author re-sends. The cap is the builder's choice, not a
+  ruling.
 - Abandoned holds (register D8) escalate on their own: the server sweeps `escalateDue` every 5 s while
   `T3CODE_FACTORY=1`. The deadlines come from `T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS` and
   `T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS`, 10 and 30 minutes when unset. The server does not start unless

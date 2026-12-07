@@ -24232,6 +24232,32 @@
   "ed47ca0a82d0e786": "Wstrzymano: factory jest zamrożona",
   "3b189076e7bb6542": "Wyświetlana jest ostatnia aktualizacja otrzymana przed utratą połączenia.",
   "b134f0b607456aad": "Ostatnia aktywność",
+  "a34df6749fdd8b1d": "Zniesienie zamrożenia",
+  "ffe60b1a7836259e": "Zniesienie niezakończone; fabryka ponawia próby",
+  "e9703a4f61817105": [
+    [
+      "sends",
+      "plural",
+      {
+        "one": [["sends"], " poprawka jest nadal wstrzymana przez zamrożenie"],
+        "few": [["sends"], " poprawki są nadal wstrzymane przez zamrożenie"],
+        "many": [["sends"], " poprawek jest nadal wstrzymanych przez zamrożenie"],
+        "other": [["sends"], " poprawki jest nadal wstrzymanej przez zamrożenie"]
+      }
+    ]
+  ],
+  "4f21baf14fb48b4e": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [["continuations"], " kontynuacja jeszcze się nie rozpoczęła"],
+        "few": [["continuations"], " kontynuacje jeszcze się nie rozpoczęły"],
+        "many": [["continuations"], " kontynuacji jeszcze się nie rozpoczęło"],
+        "other": [["continuations"], " kontynuacji jeszcze się nie rozpoczęło"]
+      }
+    ]
+  ],
   "0c4684a11e723b09": "Factory tego nie przyjęła",
   "5359770265ff955a": "Factory nie ma zapisu tej korekty.",
   "29ed246ee11f3aa7": "Ta korekta nie jest już zablokowana.",
@@ -24250,6 +24276,7 @@
   "83fd6bced59b975d": "Sterowanie factory",
   "7cde19d70c1eee34": "Factory zamrożona: korekta nadal trafia do otwartej tury. Korekta, która wymaga nowej tury, jest wstrzymana na czas zamrożenia",
   "deef9ae7414ecf18": "Factory w trybie opróżniania: korekty są przyjmowane; żadne nowe żądania się nie zaczynają",
+  "c04ed9a390715563": ["Od ", ["time"], ": ", ["reason"]],
   "4721d1bc9cdd2892": ["Wysłano zatrzymanie do: ", ["label"], "."],
   "6471373e848ec107": [["label"], " jest zatrzymany."],
   "fc13b98c9e67b944": "Korekta",
@@ -24321,6 +24348,7 @@
       }
     ]
   ],
+  "2f67ab5c12ce202b": "Factory to sprawdziła; publikacja pozostaje wstrzymana do zniesienia zamrożenia",
   "2c0df42e0b40009b": "Publikacja jest wstrzymana, dopóki factory sprawdza, czy to zmienia plan",
   "7ddbaccad28a71a4": "Publikacja wstrzymana: nie wiadomo, czy to zmienia plan. Zapytano właściciela projektu",
   "12c40e7487dc6330": "Publikacja wstrzymana: nie wiadomo, czy to zmienia plan. Powiedz factory, jak jest",
@@ -24426,6 +24454,7 @@
   "b1df288442116b29": "Żaden krok nie może teraz otrzymać korekty.",
   "161de8e4729de753": "Fabryka miała już tę poprawkę, więc ponowne wysłanie niczego nie zmieniło",
   "2efea45e110e46f8": "Tura zakończyła się, zanim agent ją przeczytał, więc kontynuowano w nowej turze.",
+  "2a50629a69b013be": "Wstrzymana przez zamrożenie: trafi do agenta po zniesieniu zamrożenia",
   "c75d35c56a9de824": "Krok został uruchomiony ponownie, więc trafiło to do jego nowej próby.",
   "088f5255397c681f": "Wysłano ponownie zamiast wcześniejszej korekty",
   "c19eb958b5e38cba": "Niczego nie zwolniono",

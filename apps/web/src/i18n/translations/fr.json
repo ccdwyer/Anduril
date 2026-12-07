@@ -22715,6 +22715,28 @@
   "ed47ca0a82d0e786": "En pause : la factory est gelée",
   "3b189076e7bb6542": "Affichage de la dernière mise à jour reçue avant la coupure de la connexion.",
   "b134f0b607456aad": "Activité récente",
+  "a34df6749fdd8b1d": "Levée du gel",
+  "ffe60b1a7836259e": "Levée non terminée ; la factory continue de réessayer",
+  "e9703a4f61817105": [
+    [
+      "sends",
+      "plural",
+      {
+        "one": [["sends"], " correction est encore retenue par le gel"],
+        "other": [["sends"], " corrections sont encore retenues par le gel"]
+      }
+    ]
+  ],
+  "4f21baf14fb48b4e": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [["continuations"], " continuation n'a pas encore commencé"],
+        "other": [["continuations"], " continuations n'ont pas encore commencé"]
+      }
+    ]
+  ],
   "0c4684a11e723b09": "La factory ne l’a pas accepté",
   "5359770265ff955a": "La factory n’a aucune trace de cette correction.",
   "29ed246ee11f3aa7": "Cette correction n’est plus bloquée.",
@@ -22733,6 +22755,7 @@
   "83fd6bced59b975d": "Réorientation de la factory",
   "7cde19d70c1eee34": "Factory gelée : une correction atteint toujours un tour ouvert. Une correction qui demande un nouveau tour est retenue pendant le gel",
   "deef9ae7414ecf18": "Factory en vidange : les corrections sont reçues ; aucune nouvelle demande ne démarre",
+  "c04ed9a390715563": ["Depuis ", ["time"], " : ", ["reason"]],
   "4721d1bc9cdd2892": ["Un arrêt a été envoyé à ", ["label"], "."],
   "6471373e848ec107": [["label"], " est arrêté."],
   "fc13b98c9e67b944": "Correction",
@@ -22791,6 +22814,7 @@
       }
     ]
   ],
+  "2f67ab5c12ce202b": "La factory a vérifié ceci ; la publication reste suspendue jusqu'à la levée du gel",
   "2c0df42e0b40009b": "La publication est suspendue pendant que la factory vérifie si cela change le plan",
   "7ddbaccad28a71a4": "Publication suspendue : on ne sait pas si cela change le plan. Le propriétaire du projet a été sollicité",
   "12c40e7487dc6330": "Publication suspendue : on ne sait pas si cela change le plan. Indiquez à la factory ce qu’il en est",
@@ -22893,6 +22917,7 @@
   "b1df288442116b29": "Aucune étape ne peut recevoir de correction pour le moment.",
   "161de8e4729de753": "La factory avait déjà cette correction ; la renvoyer n’a donc rien changé",
   "2efea45e110e46f8": "Le tour s’est terminé avant que l’agent la lise ; elle a donc été reprise dans un nouveau tour.",
+  "2a50629a69b013be": "Retenue par le gel : elle part vers l'agent à la levée du gel",
   "c75d35c56a9de824": "L’étape a redémarré ; ceci a donc été envoyé à sa nouvelle tentative.",
   "088f5255397c681f": "Renvoyée à la place d’une correction précédente",
   "c19eb958b5e38cba": "Rien n’a été libéré",

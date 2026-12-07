@@ -42,8 +42,14 @@ export interface FactorySteeringComposerViewProps {
   /** Every active target, for the picker and for Stop. */
   readonly targets: ReadonlyArray<FactoryComposerTarget>;
   readonly rootTargetable: boolean;
-  /** B1-18: Sends are still received under freeze or drain; delivery waits for the lift. */
+  /**
+   * B1-18: Sends are still received under freeze or drain. Under freeze one that needs a new turn
+   * waits for the lift; drain never holds a Send (it only starts no new requests).
+   */
   readonly controlMode: FactoryControlMode;
+  /** Fable Q5 (b): why the current mode was set, and when (server clock); null if never set. */
+  readonly controlReason: string | null;
+  readonly controlSetAtMs: number | null;
   readonly text: string;
   /** Attachments and context already in the shared draft; kept, never sent during a run. */
   readonly heldAttachmentCount: number;
@@ -58,6 +64,7 @@ export interface FactorySteeringComposerViewProps {
   /** Q8: the newer command sent again for this one, looked up across the whole outbox. */
   readonly resentAsFor?: (commandId: CommandId) => SteeringOutboxEntry | null;
   readonly formatServerTime: (serverMs: number) => string;
+  readonly formatServerDateTime: (serverMs: number) => string;
   readonly onTextChange: (text: string) => void;
   readonly onPick: (target: FactoryComposerTarget) => void;
   readonly onChangeTarget: () => void;
@@ -101,11 +108,19 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
       className="rounded-lg border border-border bg-background p-3 text-sm"
     >
       {props.controlMode === "open" ? null : (
-        <p className="mb-2 text-xs font-medium text-warning">
-          {props.controlMode === "freeze"
-            ? gt`Factory frozen: a correction still reaches a turn that is open. One that needs a new turn is held during the freeze`
-            : gt`Factory draining: corrections are received; no new requests start`}
-        </p>
+        <div className="mb-2 text-xs text-warning" data-testid="factory-control-banner">
+          <p className="font-medium">
+            {props.controlMode === "freeze"
+              ? gt`Factory frozen: a correction still reaches a turn that is open. One that needs a new turn is held during the freeze`
+              : gt`Factory draining: corrections are received; no new requests start`}
+          </p>
+          {/* Fable Q5 (b): the mode in force, with why and since when it was set. */}
+          {props.controlReason === null || props.controlSetAtMs === null ? null : (
+            <p>
+              {gt`Since ${{ time: props.formatServerDateTime(props.controlSetAtMs) }}: ${{ reason: props.controlReason }}`}
+            </p>
+          )}
+        </div>
       )}
       <TargetRow {...props} />
       {props.rootTargetable ? null : (
@@ -316,10 +331,16 @@ function CommandList(
                 formatServerTime={props.formatServerTime}
               />
             ) : null}
-            <HoldText hold={view.hold} />
-            {view.continued ? (
+            <HoldText hold={view.hold} holdFrozen={view.holdFrozen} />
+            {/* Sol S3: a continuation the freeze holds has not started yet. */}
+            {view.continued && !view.frozen ? (
               <p className="text-muted-foreground">
                 <T>The turn ended before the agent read it, so it continued in a new turn.</T>
+              </p>
+            ) : null}
+            {view.frozen ? (
+              <p className="text-muted-foreground" data-testid="factory-command-frozen">
+                <T>Held by the freeze: it goes to the agent when the freeze lifts</T>
               </p>
             ) : null}
             {view.retargeted === null ? null : (
@@ -701,7 +722,13 @@ function ConfirmationChanges(props: {
   );
 }
 
-function HoldText({ hold }: { readonly hold: SteeringHoldLine }) {
+function HoldText({
+  hold,
+  holdFrozen,
+}: {
+  readonly hold: SteeringHoldLine;
+  readonly holdFrozen: boolean;
+}) {
   const gt = useGT();
   let text: string | null;
   switch (hold.kind) {
@@ -710,7 +737,11 @@ function HoldText({ hold }: { readonly hold: SteeringHoldLine }) {
       text = null;
       break;
     case "classifying":
-      text = gt`Publishing is held while the factory checks whether this changes the plan`;
+      // B1-18 (Sol S1): the verdict is stored and would release publishing, but the freeze keeps
+      // the hold pending until it lifts.
+      text = holdFrozen
+        ? gt`The factory has checked this; publishing stays held until the freeze lifts`
+        : gt`Publishing is held while the factory checks whether this changes the plan`;
       break;
     case "ambiguous":
       text =
