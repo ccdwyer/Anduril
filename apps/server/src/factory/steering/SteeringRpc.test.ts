@@ -998,6 +998,41 @@ it.effect("records who changed the control mode, and from which session (Q9)", (
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
 
+it.effect("a failed actor record rolls back the control change with it (Q9)", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    yield* sql`
+      CREATE TRIGGER fail_actor BEFORE INSERT ON factory_steering_actors
+      BEGIN SELECT RAISE(ABORT, 'actor record failed'); END
+    `;
+    const reason = TrimmedNonEmptyString.make("drill");
+    yield* Effect.flip(rpc.setControl({ mode: "freeze", reason }, olga));
+    assert.lengthOf(yield* sql`SELECT 1 FROM factory_steering_control_changes`, 0);
+    assert.strictEqual((yield* rpc.getComposerState({ requestId }, olga)).controlMode, "open");
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect("a pilot lead's refused loosening records no change and no actor (Q9)", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    const reason = TrimmedNonEmptyString.make("drill");
+    yield* rpc.setControl({ mode: "freeze", reason }, alice);
+    const refused = yield* Effect.flip(rpc.setControl({ mode: "open", reason }, alice));
+    assert.strictEqual((refused as { readonly reason?: string }).reason, "loosen_needs_owner");
+    assert.lengthOf(yield* sql`SELECT 1 FROM factory_steering_control_changes`, 1);
+    assert.deepEqual(
+      yield* sql`SELECT action, principal FROM factory_steering_actors ORDER BY seq`,
+      [{ action: "set_control", principal: "pm:alice" }],
+    );
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
 it.effect(
   "sets the control by role, shows why and when, and lifts what freeze held (B1-18)",
   () => {

@@ -120,10 +120,14 @@ const make = Effect.gen(function* () {
             )
             RETURNING seq
           `;
+          // No seq would attribute the change to no row: fail, so the change rolls back too.
+          if (change === undefined) {
+            return yield* storeError(new Error("The control change returned no seq."));
+          }
           // Q9: its principal and session, in the change's own transaction.
           yield* recordTransition(
             sql,
-            CommandId.make(`control:${change?.seq ?? 0}`),
+            CommandId.make(`control:${change.seq}`),
             "set_control",
             input.setBy,
           );
