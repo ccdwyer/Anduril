@@ -695,6 +695,37 @@ it.effect("links a Send again to the Blocked command it replaces, once", () => {
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
 
+it.effect("says why a correction's outcome was not determined", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    yield* rpc.send(sendTo("command:unbound"), alice);
+    yield* rpc.send(sendTo("command:bound"), alice);
+    yield* sql`
+      UPDATE factory_steering_commands SET delivery_id = command_id || '#1'
+      WHERE command_id IN ('command:unbound', 'command:bound')
+    `;
+    yield* sql`
+      INSERT INTO factory_steering_applications (
+        command_id, delivery_id, attempt_id, state, verdict, cause, blind_source, opened_at
+      ) VALUES
+        ('command:unbound', 'command:unbound#1', 'attempt', 'decided', 'not_applied',
+         'not_determined', 'unclassified', '2026-12-06T20:00:00.000Z'),
+        ('command:bound', 'command:bound#1', 'attempt', 'decided', 'not_applied',
+         'ignored', NULL, '2026-12-06T20:00:00.000Z')
+    `;
+    const receipts = (yield* rpc.getComposerState({ requestId }, alice)).receipts;
+    const statusOf = (id: string) =>
+      receipts.find((receipt) => receipt.commandId === CommandId.make(id))?.status;
+    assert.equal(statusOf("command:unbound")?.notApplied, "not_determined");
+    assert.equal(statusOf("command:unbound")?.notAppliedBlindSource, "unclassified");
+    assert.equal(statusOf("command:bound")?.notApplied, "ignored");
+    assert.isFalse("notAppliedBlindSource" in (statusOf("command:bound") ?? {}));
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
 it.effect("a Send that reached the server finishes though its connection closes", () => {
   const reached = Deferred.makeUnsafe<void>();
   const release = Deferred.makeUnsafe<void>();

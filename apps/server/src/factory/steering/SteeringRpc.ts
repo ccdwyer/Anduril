@@ -116,6 +116,7 @@ interface CommandRow {
   readonly delivery_level: string | null;
   readonly continued_from_epoch: number | null;
   readonly not_applied: string | null;
+  readonly not_applied_source: string | null;
   readonly checks: number;
   readonly failed_checks: number;
   readonly escalation: number | null;
@@ -138,6 +139,7 @@ const statusOf = (row: CommandRow): SteeringReceiptStatus =>
     deliveryLevel: row.delivery_level,
     continued: row.continued_from_epoch !== null,
     notApplied: row.not_applied,
+    ...(row.not_applied_source === null ? {} : { notAppliedBlindSource: row.not_applied_source }),
     verified: row.checks === 0 ? null : { passed: row.failed_checks === 0 },
     escalation: row.escalation === 2 ? "owner" : row.escalation === 1 ? "author" : null,
     duplicateAtMs: row.duplicate_at === null ? null : epochMillis(row.duplicate_at),
@@ -267,6 +269,9 @@ const make = Effect.gen(function* () {
                (SELECT a.cause FROM factory_steering_applications a
                 WHERE a.command_id = c.command_id AND a.delivery_id = c.delivery_id
                   AND a.verdict = 'not_applied') AS not_applied,
+               (SELECT a.blind_source FROM factory_steering_applications a
+                WHERE a.command_id = c.command_id AND a.delivery_id = c.delivery_id
+                  AND a.verdict = 'not_applied') AS not_applied_source,
                (SELECT COUNT(*) FROM factory_steering_verifications v
                 WHERE v.command_id = c.command_id AND v.delivery_id = c.delivery_id) AS checks,
                (SELECT COUNT(*) FROM factory_steering_verifications v

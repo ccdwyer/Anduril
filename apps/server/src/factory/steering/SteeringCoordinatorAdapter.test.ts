@@ -303,6 +303,22 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
           },
         });
       }
+      // Fable, 22:50 UTC: never classified, so the factory could not judge it.
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId,
+        attemptId: attempt2,
+        sourceSeq: 102 + causes.length,
+        payload: {
+          type: "steer.not_applied",
+          commandId,
+          deliveryId: "command:outcome#1",
+          cause: "not_determined",
+          blindSource: "unclassified",
+          actionId: null,
+          readOnlySkipped: 0,
+        },
+      });
       const events = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).slice(before);
       assert.deepEqual(
         events.map((event) => event.label),
@@ -312,6 +328,7 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
           "Correction not confirmed: the agent's action did not show it had the changed plan",
           "Correction not followed: the agent's action broke one of its rules",
           "Correction outcome not determined: the factory could not see part of the run",
+          "Correction outcome not determined: the correction was never classified",
         ],
       );
     }),

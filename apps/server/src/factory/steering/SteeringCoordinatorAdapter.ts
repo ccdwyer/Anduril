@@ -7,6 +7,7 @@ import {
   type FactoryEventKind,
   FactoryRequestId,
   FactorySteeringPayload,
+  type SteeringBlindSource,
   SteeringEventPayload,
   type SteeringNotAppliedCause,
 } from "@t3tools/contracts";
@@ -42,7 +43,23 @@ const kindOf = (type: SteeringEventPayload["type"]): FactoryEventKind =>
   type.startsWith("effect.") ? "effect" : type.startsWith("decision.") ? "decision" : "steer";
 
 /** Each cause says what the factory saw, not more (Composer, agreed with Steering). */
-const notAppliedLabel = (cause: SteeringNotAppliedCause): string => {
+const undeterminedLabel = (source: SteeringBlindSource | undefined): string => {
+  switch (source) {
+    // Fable, 22:50 UTC: never bound, so nothing the agent did could be judged against it.
+    case "unclassified":
+      return "Correction outcome not determined: the correction was never classified";
+    case "start":
+    case "prune":
+    case "deletion":
+    case undefined:
+      return "Correction outcome not determined: the factory could not see part of the run";
+  }
+};
+
+const notAppliedLabel = (
+  cause: SteeringNotAppliedCause,
+  source: SteeringBlindSource | undefined,
+): string => {
   switch (cause) {
     case "ignored":
       return "Correction not acted on: no action after it reached the agent named it";
@@ -51,7 +68,7 @@ const notAppliedLabel = (cause: SteeringNotAppliedCause): string => {
     case "contradicted":
       return "Correction not followed: the agent's action broke one of its rules";
     case "not_determined":
-      return "Correction outcome not determined: the factory could not see part of the run";
+      return undeterminedLabel(source);
   }
 };
 
@@ -92,7 +109,7 @@ const labelOf = (payload: SteeringEventPayload): string => {
       // The agent named it: an acknowledgement, not proof the work was done (Fable Q4).
       return "Correction acknowledged by the agent (not proof the work was done)";
     case "steer.not_applied":
-      return notAppliedLabel(payload.cause);
+      return notAppliedLabel(payload.cause, payload.blindSource);
     case "steer.verified":
       return payload.passed ? "Check passed" : `Check failed: ${payload.checkRef}`;
     case "stop.received":

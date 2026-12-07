@@ -527,6 +527,94 @@ it.effect("a turn's close leaves a hand-off delivered after it open", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+// Fable, 22:50 UTC: what the window close recorded for the hand-off.
+const closedRow = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{
+    readonly cause: string | null;
+    readonly blind_source: string | null;
+    readonly citation_seen: number | null;
+    readonly speculative_actions: number;
+  }>`
+    SELECT cause, blind_source, citation_seen, speculative_actions
+    FROM factory_steering_applications WHERE command_id = ${commandId}
+  `;
+  return row;
+});
+
+it.effect(
+  "closes a never-classified hand-off as not determined, even when the agent named it",
+  () =>
+    Effect.gen(function* () {
+      const application = yield* SteeringApplication.SteeringApplication;
+      const sql = yield* SqlClient.SqlClient;
+      yield* delivered();
+      // The agent named it and acted, but nothing bound it: the action is only speculative.
+      const acted = action("a1", { citations: cites(), startedAtMs: 100 });
+      assert.deepStrictEqual(yield* application.observeAction(acted), [
+        { commandId, effect: { _tag: "Speculative" } },
+      ]);
+      yield* sql`
+      INSERT INTO factory_steering_citations (item_id, command_id, revision, attempt_id, cited_at_ms)
+      VALUES ('item:1', ${commandId}, -1, ${attempt1}, 100)
+    `;
+      assert.strictEqual(
+        yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED }),
+        1,
+      );
+      assert.deepStrictEqual((yield* steerEvents).at(-1), {
+        type: "steer.not_applied",
+        commandId,
+        deliveryId: `${commandId}#1`,
+        cause: "not_determined",
+        blindSource: "unclassified",
+        actionId: null,
+        readOnlySkipped: 0,
+      });
+      assert.deepStrictEqual(yield* closedRow, {
+        cause: "not_determined",
+        blind_source: "unclassified",
+        citation_seen: 1,
+        speculative_actions: 1,
+      });
+      // Bound only after its window closed: nothing upgrades the verdict.
+      yield* immaterial();
+      const events = (yield* steerEvents).length;
+      assert.deepStrictEqual(
+        yield* application.observeAction(action("a2", { citations: cites(), startedAtMs: 200 })),
+        [],
+      );
+      assert.strictEqual((yield* steerEvents).length, events);
+      assert.strictEqual((yield* closedRow)?.cause, "not_determined");
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps ignored for a bound hand-off nothing named by its close", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    const sql = yield* SqlClient.SqlClient;
+    yield* delivered(`${commandId}#1`, 1_000);
+    yield* immaterial();
+    // Named before it reached the agent: not a response to it.
+    yield* sql`
+      INSERT INTO factory_steering_citations (item_id, command_id, revision, attempt_id, cited_at_ms)
+      VALUES ('item:early', ${commandId}, -1, ${attempt1}, 500)
+    `;
+    assert.strictEqual(
+      yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED }),
+      1,
+    );
+    assert.deepStrictEqual(yield* closedRow, {
+      cause: "ignored",
+      blind_source: null,
+      citation_seen: 0,
+      speculative_actions: 0,
+    });
+    const event = (yield* steerEvents).at(-1);
+    assert.isFalse(event !== undefined && "blindSource" in event);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("a blind period decides only hand-offs delivered by its end, as not determined", () =>
   Effect.gen(function* () {
     const application = yield* SteeringApplication.SteeringApplication;
@@ -550,6 +638,7 @@ it.effect("a blind period decides only hand-offs delivered by its end, as not de
     );
     const event = (yield* steerEvents).at(-1);
     assert.strictEqual(event?.type === "steer.not_applied" && event.cause, "not_determined");
+    assert.strictEqual(event?.type === "steer.not_applied" && event.blindSource, "prune");
     // Counted by what made the scan blind (Fable, 21:21 UTC condition 4).
     const sql = yield* SqlClient.SqlClient;
     const [row] = yield* sql<{ readonly blind_source: string | null }>`
