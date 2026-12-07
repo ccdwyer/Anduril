@@ -2,7 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, describe, it } from "@effect/vitest";
 
-import { readAutoReroutes, rerouteLines } from "./reroutes.ts";
+import { readAutoReroutes, REROUTE_OVERCOUNT_NOTE, rerouteLines } from "./reroutes.ts";
 
 describe("automatic target_kept_changing re-routes (Fable 15:40 UTC)", () => {
   it("reads only commands the sweep re-routed, and null when the table is missing", () => {
@@ -28,6 +28,18 @@ describe("automatic target_kept_changing re-routes (Fable 15:40 UTC)", () => {
     assert.deepStrictEqual(lines, [
       "- Automatic `target_kept_changing` re-routes, claudeAgent (Fable 15:40 UTC): 1 across 2 trials; used by t-2 (1).",
       "- Automatic `target_kept_changing` re-routes, codex (Fable 15:40 UTC): 0 across 0 trials; not recorded for 2 trials.",
+      REROUTE_OVERCOUNT_NOTE,
     ]);
+  });
+
+  it("notes beside the counts that each can be one high per Send (Fable 19:13 UTC)", () => {
+    assert.strictEqual(
+      REROUTE_OVERCOUNT_NOTE,
+      "- These counts can be one too high per Send: a sweep that falls between upstream ending a continuation's run and the factory taking in its registration spends one re-route, though the Send is still routed at that attempt's first turn (Fable 19:13 UTC).",
+    );
+    const lines = rerouteLines([{ trialId: "t-1", harness: "codex", autoReroutes: [] }]);
+    assert.strictEqual(lines.at(-1), REROUTE_OVERCOUNT_NOTE);
+    // No trials, no counts, so no note.
+    assert.deepStrictEqual(rerouteLines([]), []);
   });
 });

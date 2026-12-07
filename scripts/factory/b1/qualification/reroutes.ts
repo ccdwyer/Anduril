@@ -22,7 +22,18 @@ export function readAutoReroutes(db: NodeSqlite.DatabaseSync): ReadonlyArray<Aut
   }
 }
 
-/** One line per harness with trials; a record without the count is listed as not recorded. */
+/**
+ * Fable 19:13 UTC (Steering's open limit, Sol R5 L1): the sweep can spend one retry when upstream
+ * reports a continuation's run ended before the factory took in its registration. The Send is
+ * still routed at that attempt's first turn, so only the count is high.
+ */
+export const REROUTE_OVERCOUNT_NOTE =
+  "- These counts can be one too high per Send: a sweep that falls between upstream ending a continuation's run and the factory taking in its registration spends one re-route, though the Send is still routed at that attempt's first turn (Fable 19:13 UTC).";
+
+/**
+ * One line per harness with trials, then the over-count note; a record without the count is listed
+ * as not recorded.
+ */
 export function rerouteLines(
   records: ReadonlyArray<{
     readonly trialId: string;
@@ -47,7 +58,7 @@ export function rerouteLines(
       `- Automatic \`target_kept_changing\` re-routes, ${harness} (Fable 15:40 UTC): ${total} across ${read.length} trials${used.length === 0 ? "" : `; used by ${used.map((each) => `${each.trialId} (${each.count})`).join(", ")}`}${unread === 0 ? "" : `; not recorded for ${unread} trials`}.`,
     );
   }
-  return lines;
+  return lines.length === 0 ? lines : [...lines, REROUTE_OVERCOUNT_NOTE];
 }
 
 /** The report section every report command appends. */
