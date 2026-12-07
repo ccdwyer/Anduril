@@ -6,7 +6,6 @@ import {
   EVIDENCE_KINDS,
   type Evidence,
   GATES,
-  ONE_PRINCIPAL_SENTENCE,
   Q6_SENTENCE,
   Q9_SENTENCE,
   renderB1Report,
@@ -446,9 +445,12 @@ describe("B1-20 qualification report", () => {
       report,
       "- `hold.escalated`, claudeAgent: 0 with a named recipient; 0 with no recipient (an anomaly); 1 with no recipient field (written before it existed).\n- `hold.escalated`, codex: 2 with a named recipient; 1 with no recipient (an anomaly).\n  - **Anomaly: `hold.escalated` with no recipient in trial drill-abandoned-b** (codex, owner level): no_project_owner (Fable 19:59 UTC).",
     );
-    // Fable 21:04 UTC condition 2: said whether or not escalations were recorded.
-    assert.include(report, `- ${ONE_PRINCIPAL_SENTENCE}`);
-    assert.include(renderB1Report(full()), `- ${ONE_PRINCIPAL_SENTENCE}`);
+    // Fable 21:04 UTC condition 2: said whether or not escalations were recorded, as written here
+    // (Sol nit: pinned, not read from the renderer's own constant).
+    const onePrincipal =
+      "- In this pilot Chris is both author and project owner (D9 condition 6), so the scored abandoned-hold trials show both escalations going to one principal. Escalation to a distinct principal is shown by `SteeringTwoPrincipals.test.ts`, not by a live trial (Fable 21:04 UTC).";
+    assert.include(report, onePrincipal);
+    assert.include(renderB1Report(full()), onePrincipal);
   });
 
   it("lists each null-recipient escalation with its reason and checks its hold at the end (Fable 21:04 UTC)", () => {

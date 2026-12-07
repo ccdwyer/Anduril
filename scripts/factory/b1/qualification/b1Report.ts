@@ -383,7 +383,7 @@ function drainShapeLines(evidence: ReadonlyArray<Evidence>, missing: Array<strin
 }
 
 /** Fable 21:04 UTC condition 2: what the scored abandoned-hold trials can and cannot show. */
-export const ONE_PRINCIPAL_SENTENCE =
+const ONE_PRINCIPAL_SENTENCE =
   "In this pilot Chris is both author and project owner (D9 condition 6), so the scored abandoned-hold trials show both escalations going to one principal. Escalation to a distinct principal is shown by `SteeringTwoPrincipals.test.ts`, not by a live trial (Fable 21:04 UTC).";
 
 /**
