@@ -281,7 +281,8 @@ it.effect("person B holds none of person A's powers, on every steering write", (
       { changed: true, mode: "open", previousMode: "drain" },
     );
 
-    // Each accepted write names its own principal and the session it came from.
+    // Each accepted command write (send, stop, clarify, escalate, withdraw, release_stop) names its
+    // own principal and the session it came from; control changes are asserted apart below.
     const recorded = (yield* actors).map((row) => [
       row.command_id,
       row.action,
