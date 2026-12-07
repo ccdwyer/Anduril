@@ -22692,6 +22692,8 @@
   "83fd6bced59b975d": "Factory-Umlenkung",
   "7cde19d70c1eee34": "Factory eingefroren: Eine Korrektur erreicht einen offenen Zug weiterhin. Eine, die einen neuen Zug braucht, wird während des Einfrierens zurückgehalten",
   "deef9ae7414ecf18": "Factory läuft aus: Korrekturen werden angenommen; es beginnen keine neuen Anfragen",
+  "4721d1bc9cdd2892": ["An ", ["label"], " wurde ein Stopp gesendet."],
+  "6471373e848ec107": [["label"], " ist gestoppt."],
   "fc13b98c9e67b944": "Korrektur",
   "14861b9522f0ec88": ["Korrektur für ", ["label"]],
   "2f73e7ab823d88df": "Sag dem Agenten, was er ändern soll",
@@ -22712,7 +22714,9 @@
     ]
   ],
   "2df1d6367cb1e300": [["label"], " umlenken"],
+  "e5c4e922a5b0da67": [["label"], " umlenken und wieder laufen lassen"],
   "9e40f6b26d9a2137": "Für die nächste Runde einreihen",
+  "91a5f3d84b6ca11c": "Einreihen und wieder laufen lassen",
   "e3fcd929eb8ea654": [["label"], " stoppen"],
   "7763a1d3bb47ddb8": [
     ["harness"],
@@ -22726,6 +22730,9 @@
   "19add2c04e8809aa": "Deine Korrekturen",
   "84442e4f5cce55d9": ["Eingereiht für ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["An ", ["label"], ": ", ["content"]],
+  "88ad74134e63a1ac": "Dadurch läuft der gestoppte Schritt wieder",
+  "495ca3609af7bcd3": "Der Schritt wurde nach dem Verfassen erneut gestoppt und ist daher weiterhin gestoppt",
+  "0f1d6496b475d60f": "Der Schritt ist weiterhin gestoppt",
   "9761c269f52d3724": ["An den Projektinhaber eskaliert um ", ["time"]],
   "77447ac730bb66a1": ["An den Projektinhaber, ", ["recipient"], ", eskaliert um ", ["time"]],
   "28d20595976d4097": "Was sich geändert hat, seit du das geschrieben hast:",
@@ -22751,9 +22758,17 @@
   "4bca5f2ac70d97cf": "Es ändert den Plan",
   "e26237b42e8239d3": "Es ändert den Plan nicht",
   "de5dd95927ea9cdb": "Erneut senden",
+  "1f8743c2247cc8c8": "Erneut senden und den Schritt wieder laufen lassen",
+  "c8f1b3ef9d6a580e": "Trotzdem senden",
+  "4ab20eee2714c79f": "Trotzdem senden und den Schritt wieder laufen lassen",
+  "9d98f6ce4cc7486d": "Zurückziehen",
   "962f025b60e8d839": "An den Projektinhaber eskalieren",
   "61fa4e93f166890e": "Empfänger wählen",
+  "587e5f9f2456beb2": "Wenn Sie dies senden, läuft es wieder.",
+  "454633509ab389ab": "Wenn Sie dies senden, läuft es wieder; das Einfrieren gilt weiterhin.",
+  "156556fc4b7aefbb": "Wenn Sie dies senden, läuft es wieder; das Auslaufen gilt weiterhin.",
   "51defc08ac9c2a25": "Nicht gesendet: Die Factory hat dies noch nicht erhalten",
+  "26082f41edf9f2c7": "Nicht gesendet: Sie haben diesen Schritt nach dem Verfassen gestoppt",
   "446987fe19be57f1": "Von der Factory empfangen",
   "1142af7d7aa21d37": "Empfangen, wird an den Agenten gesendet",
   "93efd294d06e3d5a": "Deine Entscheidung nötig: Der Plan hat sich geändert, nachdem du dies geschrieben hast. Bestätige, dass es noch gilt, oder ziehe es zurück",
@@ -22764,6 +22779,7 @@
   "504539d108329a1f": "Umgesetzt, aber die Prüfung ist fehlgeschlagen",
   "0626108ab74fb9ea": "Zurückgezogen",
   "f6bd45b274f3ff65": ["Wird erneut gesendet. Die neue: ", ["status"]],
+  "cc9f48e06b22c933": "Es wurde erneut gesendet, aber die neue wurde nicht gesendet: Sie haben diesen Schritt nach dem Verfassen gestoppt",
   "ee92a15a9eb8e00a": "Sie wurde bereits erneut gesendet",
   "77c475fb204869a9": ["Erneut gesendet. Die neue: ", ["status"]],
   "c2c704446b391548": [
@@ -22781,6 +22797,9 @@
   "84122215a9594ae4": "Eskaliert, weil der Turn des Agenten endete, bevor er dies annahm",
   "7b6155f6bff66a06": "Eskaliert, weil sie den Agenten erst nach dem Ende seines Turns erreichte",
   "0880a93bcf0eea06": "Eskaliert, weil die Sitzung des Agenten endete, während dies noch in der Warteschlange lag",
+  "6e7a20400dba5f6e": "Es wurde eskaliert, weil der Schritt gestoppt war",
+  "33f56185dd76a801": "Gestoppt: Ihr Stopp hat dies auf dem Weg zum Agenten abgefangen. Es wird nicht erneut gesendet",
+  "cd843e227362b442": "Stopp gesendet: Ihr Stopp hat dies auf dem Weg zum Agenten abgefangen. Es wird nicht erneut gesendet",
   "a6912826bd6f0726": "Nicht gesendet: Du kannst diese Anfrage nicht umlenken",
   "2f6d2f01e5c2491d": "Nicht gesendet: Diese Seite ist dem Server voraus. Lade neu und versuche es erneut",
   "89ada909f2e91d9f": "Nicht gesendet: Diese Korrektur steht im Konflikt mit einer früheren",
@@ -22813,6 +22832,7 @@
   "eb0c614acbf2f18e": "Blockiert: Die Runde des Agenten endete, bevor er es annahm. Es steht noch in seiner Warteschlange und läuft wahrscheinlich als neue Arbeit. Stoppe den Agenten, wenn diese Arbeit nicht weitergehen soll",
   "fdc024507fc68e4d": "Blockiert: Es erreichte den Agenten erst nach Ende seiner Runde, und der Agent hat begonnen, es als neue Arbeit zu bearbeiten. Stoppe den Agenten, wenn diese Arbeit nicht weitergehen soll",
   "bfc29ebcf1e06f67": "Blockiert: Die Sitzung des Agenten endete, während es noch in der Warteschlange stand, und es wurde nicht ausgeführt",
+  "7174f4394f4d2e90": "Blockiert, nicht gesendet: Der Schritt ist gestoppt",
   "620e2e679f4328ee": "Nicht umgesetzt: Die nächste Aktion des Agenten ist ihr nicht gefolgt",
   "0d1f404dfd494941": "Noch nicht umgesetzt: Der Agent hat gehandelt, bevor die Planänderung übernommen wurde",
   "67c39b02fa34655c": "Nicht umgesetzt: Die nächste Aktion des Agenten widerspricht ihr",
@@ -22832,9 +22852,52 @@
   "d9ac644b97b92738": "Während eines Factory-Laufs nur Text: Anhänge und Sprache sind deaktiviert.",
   "b75cbdc89155dd73": "Du bist offline. Nicht gesendete Korrekturen werden erneut gesendet, sobald du wieder verbunden bist.",
   "b1df288442116b29": "Gerade kann kein Schritt eine Korrektur erhalten.",
+  "161de8e4729de753": "Die Factory hatte diese Korrektur bereits, daher hat das erneute Senden nichts geändert",
   "2efea45e110e46f8": "Die Runde endete, bevor der Agent sie gelesen hat, daher ging es in einer neuen Runde weiter.",
   "c75d35c56a9de824": "Der Schritt wurde neu gestartet, daher ging dies an seinen neuen Versuch.",
   "088f5255397c681f": "Erneut gesendet für eine frühere Korrektur",
+  "c19eb958b5e38cba": "Nichts wurde freigegeben",
+  "6b65f62f955c24b4": "Ein neuerer Stopp hält diesen Schritt jetzt an. Geben Sie stattdessen diesen frei.",
+  "bfe0cafa290107c1": "Die Factory hat hier keinen Stopp zum Freigeben.",
+  "15711ad55491e203": "Gestoppte Schritte",
+  "5069df0a4574c7da": "Diesen Schritt wieder laufen lassen",
+  "c436e3059ad63140": [
+    "Stopp gesendet um ",
+    ["time"],
+    ": Die Factory hat den Lauf zum Anhalten aufgefordert. Korrekturen an diesem Schritt werden zurückgehalten"
+  ],
+  "ee96b92299f96d96": [
+    "Gestoppt. Der Stopp wurde um ",
+    ["time"],
+    " gesendet; er bleibt gestoppt, bis er freigegeben wird"
+  ],
+  "3ae5ebba38f7f410": "Der Stopp hält nicht: Der Lauf wurde neu gestartet oder lief weiter, nachdem die Factory ihn zum Anhalten aufgefordert hatte",
+  "5e5fba52e093711e": "Die Factory wurde neu gestartet, während dieser Stopp lief, und hat ihn beim Start abgeschlossen",
+  "c6e42c23b8f2c141": "Der Agent hatte keine offene Runde, als der Stopp ankam",
+  "07582bf25afd59b7": ["Die Factory hatte ihn bereits um ", ["time"], " zum Anhalten aufgefordert"],
+  "29bd5aa83a919b81": [
+    "Eine vor dem Stopp gesendete Nachricht hat den Schritt wahrscheinlich neu gestartet; die Factory hat ihn um ",
+    ["time"],
+    " erneut zum Anhalten aufgefordert"
+  ],
+  "daa3c6897ae55e3e": [
+    "Ein Lauf wurde nach dem Stopp neu gestartet; die Factory hat ihn um ",
+    ["time"],
+    " erneut zum Anhalten aufgefordert"
+  ],
+  "ca4ea78f8cd0968b": ["Von Ihnen freigegeben um ", ["time"], "; der Schritt kann wieder laufen"],
+  "19a8a72b6f0a996e": [
+    "Vom Projektinhaber freigegeben um ",
+    ["time"],
+    "; der Schritt kann wieder laufen"
+  ],
+  "2c42dec9b25f55c3": [
+    "Von ",
+    ["who"],
+    " freigegeben um ",
+    ["time"],
+    "; der Schritt kann wieder laufen"
+  ],
   "1bf8e55fe4a042ee": "Außerhalb der Factory-Umlenkung",
   "cfd6d3ac399b34a0": [
     [

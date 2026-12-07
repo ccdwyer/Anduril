@@ -22638,6 +22638,8 @@
   "83fd6bced59b975d": "Direcionamento da factory",
   "7cde19d70c1eee34": "Factory congelada: uma correção ainda chega a um turno aberto. Uma que precisa de um novo turno fica retida durante o congelamento",
   "deef9ae7414ecf18": "Factory em esvaziamento: as correções são recebidas; nenhuma solicitação nova começa",
+  "4721d1bc9cdd2892": ["Uma Parada foi enviada para ", ["label"], "."],
+  "6471373e848ec107": [["label"], " está parado."],
   "fc13b98c9e67b944": "Correção",
   "14861b9522f0ec88": ["Correção para ", ["label"]],
   "2f73e7ab823d88df": "Diga ao agente o que mudar",
@@ -22658,7 +22660,9 @@
     ]
   ],
   "2df1d6367cb1e300": ["Direcionar ", ["label"]],
+  "e5c4e922a5b0da67": ["Direcionar ", ["label"], " e deixá-lo executar de novo"],
   "9e40f6b26d9a2137": "Enfileirar para o próximo turno",
+  "91a5f3d84b6ca11c": "Enfileirar e deixá-lo executar de novo",
   "e3fcd929eb8ea654": ["Parar ", ["label"]],
   "7763a1d3bb47ddb8": [
     ["harness"],
@@ -22672,6 +22676,9 @@
   "19add2c04e8809aa": "Suas correções",
   "84442e4f5cce55d9": ["Na fila para ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Para ", ["label"], ": ", ["content"]],
+  "88ad74134e63a1ac": "Isso deixou a etapa parada executar de novo",
+  "495ca3609af7bcd3": "A etapa foi parada de novo depois que você escreveu isto, então continua parada",
+  "0f1d6496b475d60f": "A etapa continua parada",
   "9761c269f52d3724": ["Escalado para o proprietário do projeto às ", ["time"]],
   "77447ac730bb66a1": [
     "Escalado para o proprietário do projeto, ",
@@ -22702,9 +22709,17 @@
   "4bca5f2ac70d97cf": "Muda o plano",
   "e26237b42e8239d3": "Não muda o plano",
   "de5dd95927ea9cdb": "Enviar novamente",
+  "1f8743c2247cc8c8": "Enviar novamente e deixar a etapa executar de novo",
+  "c8f1b3ef9d6a580e": "Enviar mesmo assim",
+  "4ab20eee2714c79f": "Enviar mesmo assim e deixar a etapa executar de novo",
+  "9d98f6ce4cc7486d": "Retirá-la",
   "962f025b60e8d839": "Escalar para o proprietário do projeto",
   "61fa4e93f166890e": "Escolher quem recebe",
+  "587e5f9f2456beb2": "Enviar isto o deixa executar de novo.",
+  "454633509ab389ab": "Enviar isto o deixa executar de novo; o congelamento continua valendo.",
+  "156556fc4b7aefbb": "Enviar isto o deixa executar de novo; o esvaziamento continua valendo.",
   "51defc08ac9c2a25": "Não enviado: a factory ainda não recebeu isto",
+  "26082f41edf9f2c7": "Não enviado: você parou esta etapa depois de escrevê-la",
   "446987fe19be57f1": "Recebido pela factory",
   "1142af7d7aa21d37": "Recebido, enviando ao agente",
   "93efd294d06e3d5a": "Precisa de você: o plano mudou depois que você escreveu isto. Confirme que ainda vale ou retire",
@@ -22715,6 +22730,7 @@
   "504539d108329a1f": "Aplicado, mas a verificação falhou",
   "0626108ab74fb9ea": "Retirado",
   "f6bd45b274f3ff65": ["Enviando de novo. A nova: ", ["status"]],
+  "cc9f48e06b22c933": "Foi enviada novamente, mas a nova não foi enviada: você parou esta etapa depois de escrevê-la",
   "ee92a15a9eb8e00a": "Ela já foi enviada de novo",
   "77c475fb204869a9": ["Enviada novamente. A nova: ", ["status"]],
   "c2c704446b391548": [
@@ -22732,6 +22748,9 @@
   "84122215a9594ae4": "Foi escalado porque o turno do agente terminou antes de recebê-la",
   "7b6155f6bff66a06": "Foi escalado porque chegou ao agente depois que o turno dele terminou",
   "0880a93bcf0eea06": "Foi escalado porque a sessão do agente terminou com isto ainda na fila",
+  "6e7a20400dba5f6e": "Foi escalado porque a etapa estava parada",
+  "33f56185dd76a801": "Parado: sua Parada a interceptou a caminho do agente. Ela não é enviada novamente",
+  "cd843e227362b442": "Parada enviada: sua Parada a interceptou a caminho do agente. Ela não é enviada novamente",
   "a6912826bd6f0726": "Não enviado: você não pode direcionar esta solicitação",
   "2f6d2f01e5c2491d": "Não enviado: esta página está à frente do servidor. Recarregue e tente novamente",
   "89ada909f2e91d9f": "Não enviado: esta correção entra em conflito com uma anterior",
@@ -22768,6 +22787,7 @@
   "eb0c614acbf2f18e": "Bloqueado: o turno do agente terminou antes que ele recebesse isto. Ainda está na fila do agente e provavelmente será executado como trabalho novo. Pare o agente se esse trabalho não deve continuar",
   "fdc024507fc68e4d": "Bloqueado: chegou ao agente depois que o turno dele terminou, e o agente começou a tratar isso como trabalho novo. Pare o agente se esse trabalho não deve continuar",
   "bfc29ebcf1e06f67": "Bloqueado: a sessão do agente terminou com isto ainda na fila, e não foi executado",
+  "7174f4394f4d2e90": "Bloqueado, não enviado: a etapa está parada",
   "620e2e679f4328ee": "Não aplicado: a próxima ação do agente não a seguiu",
   "0d1f404dfd494941": "Ainda não aplicado: o agente agiu antes de a mudança de plano entrar em vigor",
   "67c39b02fa34655c": "Não aplicado: a próxima ação do agente a contradiz",
@@ -22787,9 +22807,50 @@
   "d9ac644b97b92738": "Somente texto durante uma execução da factory: anexos e voz estão desativados.",
   "b75cbdc89155dd73": "Você está off-line. As correções não enviadas serão reenviadas quando você se reconectar.",
   "b1df288442116b29": "Nenhuma etapa pode receber correções agora.",
+  "161de8e4729de753": "A fábrica já tinha esta correção, então enviá-la novamente não mudou nada",
   "2efea45e110e46f8": "O turno terminou antes de o agente lê-la, então ela seguiu em um novo turno.",
   "c75d35c56a9de824": "A etapa foi reiniciada, então isto foi para a nova tentativa.",
   "088f5255397c681f": "Enviada novamente no lugar de uma correção anterior",
+  "c19eb958b5e38cba": "Nada foi liberado",
+  "6b65f62f955c24b4": "Uma Parada mais recente segura esta etapa agora. Libere aquela em vez desta.",
+  "bfe0cafa290107c1": "A fábrica não tem nenhuma Parada para liberar aqui.",
+  "15711ad55491e203": "Etapas paradas",
+  "5069df0a4574c7da": "Deixar esta etapa executar de novo",
+  "c436e3059ad63140": [
+    "Parada enviada às ",
+    ["time"],
+    ": a fábrica pediu que a execução parasse. As correções para esta etapa ficam retidas"
+  ],
+  "ee96b92299f96d96": [
+    "Parada. A Parada foi enviada às ",
+    ["time"],
+    "; continua parada até ser liberada"
+  ],
+  "3ae5ebba38f7f410": "A Parada não está segurando: a execução reiniciou, ou continuou, depois que a fábrica pediu que parasse",
+  "5e5fba52e093711e": "A fábrica reiniciou enquanto esta Parada estava em andamento e a concluiu ao iniciar",
+  "c6e42c23b8f2c141": "O agente não tinha um turno aberto quando a Parada chegou",
+  "07582bf25afd59b7": ["A fábrica já tinha pedido que parasse às ", ["time"]],
+  "29bd5aa83a919b81": [
+    "Uma mensagem enviada antes da Parada provavelmente reiniciou a etapa; a fábrica pediu de novo que parasse às ",
+    ["time"]
+  ],
+  "daa3c6897ae55e3e": [
+    "Uma execução reiniciou depois da Parada; a fábrica pediu de novo que parasse às ",
+    ["time"]
+  ],
+  "ca4ea78f8cd0968b": ["Liberada por você às ", ["time"], "; a etapa pode executar de novo"],
+  "19a8a72b6f0a996e": [
+    "Liberada pelo proprietário do projeto às ",
+    ["time"],
+    "; a etapa pode executar de novo"
+  ],
+  "2c42dec9b25f55c3": [
+    "Liberada por ",
+    ["who"],
+    " às ",
+    ["time"],
+    "; a etapa pode executar de novo"
+  ],
   "1bf8e55fe4a042ee": "Fora do direcionamento da factory",
   "cfd6d3ac399b34a0": [
     [

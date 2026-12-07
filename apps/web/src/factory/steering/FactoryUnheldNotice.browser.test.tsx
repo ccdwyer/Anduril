@@ -26,6 +26,7 @@ const snapshot = (lists: Partial<FactoryComposerSnapshot>): FactoryComposerSnaps
   unheldSends: [],
   unrecordedAgentMessages: [],
   detectionGaps: [],
+  stopHolds: [],
   ...lists,
 });
 

@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  CommandId,
   EnvironmentId,
   FactoryAttemptId,
   FactoryIntentRevision,
@@ -9,13 +10,13 @@ import {
   type SteeringSend,
   ThreadId,
 } from "@t3tools/contracts";
-import type { CommandId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import type { FactoryComposerTarget } from "./factoryComposerModel";
 import { FactoryComposerSlot, type FactoryComposerConnection } from "./FactoryComposerSlot";
+import { FactoryStopHolds } from "./FactoryStopHolds";
 
 const toastAdd = vi.hoisted(() => vi.fn());
 vi.mock(import("../../components/ui/toast"), async (original) => ({
@@ -60,6 +61,7 @@ const connection = (
     unheldSends: [],
     unrecordedAgentMessages: [],
     detectionGaps: [],
+    stopHolds: [],
   },
   author: SteeringAuthorId.make("pm:test"),
   transport: {
@@ -72,6 +74,7 @@ const connection = (
     clarify: async () => {},
     stop,
     escalate: async () => {},
+    releaseStop: async () => "released",
   },
   formatServerTime: (ms) => String(ms),
   formatServerDateTime: (ms) => String(ms),
@@ -187,4 +190,83 @@ it("starts a new Stop after delivery even if an earlier call with that id times 
 
   expect(calls[1]?.commandId).toBe(calls[0]?.commandId);
   expect(calls[2]?.commandId).not.toBe(calls[0]?.commandId);
+});
+
+// Fable 02:44 UTC, conditions 6 and 7: a Send written before the Stop stops going on its own, and
+// a Send the PM makes to the stopped step names its Stop, as the buttons say.
+it("parks an earlier unsent Send when its step is stopped, and names the Stop on a new one", async () => {
+  const sends: Array<SteeringSend> = [];
+  const stopId = CommandId.make("stop:web");
+  const held = (stopped: boolean) => {
+    const base = connection([root, web], sends);
+    const stopHoldsConnection: FactoryComposerConnection = {
+      ...base,
+      snapshot: {
+        ...base.snapshot,
+        stopHolds: stopped
+          ? [
+              {
+                commandId: stopId,
+                stepId: web.stepId,
+                label: web.label,
+                stoppedAtMs: 5,
+                settledBy: "turn_end",
+                state: "holding",
+                reapplied: [],
+                notHoldingAtMs: null,
+                runLive: false,
+                released: null,
+                escalation: null,
+              },
+            ]
+          : [],
+      },
+    };
+    const stopRequestId = FactoryRequestId.make("request-stop-hold");
+    // Parking lives with the request's Stopped steps, beside either composer.
+    return (
+      <>
+        <FactoryStopHolds
+          connection={stopHoldsConnection}
+          environmentId={environmentId}
+          requestId={stopRequestId}
+        />
+        <FactoryComposerSlot
+          connection={stopHoldsConnection}
+          environmentId={environmentId}
+          requestId={stopRequestId}
+          viewedThreadId={web.threadId}
+          draftTarget={scopeThreadRef(environmentId, web.threadId)}
+          offline={false}
+        />
+      </>
+    );
+  };
+  await using screen = await render(held(false));
+  await userEvent.type(screen.getByRole("textbox"), "Use the red icon");
+  await userEvent.click(screen.getByRole("button", { name: "Steer Web builder" }));
+  await vi.waitFor(() => expect(sends).toHaveLength(1));
+  const first = sends[0]!;
+  expect(first.releasesStop).toBeUndefined();
+  await expect
+    .element(screen.getByTestId("factory-command-status"))
+    .toHaveTextContent("Unsent: the factory has not received this yet");
+
+  await screen.rerender(held(true));
+  await expect
+    .element(screen.getByTestId("factory-command-status"))
+    .toHaveTextContent("Not sent: you stopped this step after writing it");
+
+  await userEvent.type(screen.getByRole("textbox"), "Try again");
+  await userEvent.click(
+    screen.getByRole("button", { name: "Steer Web builder and let it run again" }),
+  );
+  await vi.waitFor(() => expect(sends).toHaveLength(2));
+  expect(sends[1]!.releasesStop).toBe(stopId);
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Send it anyway and let the step run again" }),
+  );
+  await vi.waitFor(() => expect(sends).toHaveLength(3));
+  expect(sends[2]).toEqual({ ...first, releasesStop: stopId });
 });

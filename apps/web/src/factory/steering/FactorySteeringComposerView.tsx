@@ -9,6 +9,8 @@ import type {
   SteeringBlockedReason,
   SteeringConfirmation,
   SteeringNotAppliedCause,
+  SteeringStopHoldView,
+  SteeringStopRelease,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
 import { useId } from "react";
@@ -17,6 +19,7 @@ import { Button } from "../../components/ui/button";
 import { Radio, RadioGroup } from "../../components/ui/radio-group";
 import { Textarea } from "../../components/ui/textarea";
 import {
+  currentStopHold,
   type FactoryComposerTarget,
   type FactorySendOptions,
   factorySendOptions,
@@ -50,6 +53,8 @@ export interface FactorySteeringComposerViewProps {
   /** Q8: only this author may send a correction again; omitted, nobody is excluded. */
   readonly author?: SteeringAuthorId | null;
   readonly entries: ReadonlyArray<SteeringOutboxEntry>;
+  /** Each stopped step's latest Stop (Fable 02:47 UTC); a Send to a held step lifts its Stop. */
+  readonly stopHolds: ReadonlyArray<SteeringStopHoldView>;
   /** Q8: the newer command sent again for this one, looked up across the whole outbox. */
   readonly resentAsFor?: (commandId: CommandId) => SteeringOutboxEntry | null;
   readonly formatServerTime: (serverMs: number) => string;
@@ -64,6 +69,11 @@ export interface FactorySteeringComposerViewProps {
   readonly onClarify: (commandId: CommandId, classification: "immaterial" | "material") => void;
   readonly onQueueNextTurn: (commandId: CommandId) => void;
   readonly onResend: (commandId: CommandId) => void;
+  /** Send again naming the Stop holding the step, so it runs again (Fable 02:44 UTC). */
+  readonly onResendRelease: (commandId: CommandId) => void;
+  /** A parked Send (condition 7): send it under its own id, or drop it. */
+  readonly onSendAnyway: (commandId: CommandId) => void;
+  readonly onDiscard: (commandId: CommandId) => void;
   readonly onChooseTarget: (commandId: CommandId) => void;
 }
 
@@ -80,6 +90,9 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
   const steerEnabled = props.canSend && options.steer && hasText;
   const queueEnabled = props.canSend && options.queue && hasText;
   const ready = props.state.kind === "ready" ? props.state.target : null;
+  // Condition 6 (Fable 02:44 UTC): a Send to a stopped step lets it run again, so the person
+  // confirms that as they send, and the buttons say it.
+  const readyHold = ready === null ? null : currentStopHold(props.stopHolds, ready.stepId);
   const canQueueFor = (entry: SteeringOutboxEntry) =>
     props.targets.find((target) => target.stepId === entry.send.target.stepId)?.capabilities
       .nextTurn ?? false;
@@ -104,6 +117,15 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
         </p>
       )}
       <Limitation options={options} />
+      {ready === null || readyHold === null ? null : (
+        <p className="mt-1 text-xs font-medium text-warning" data-testid="factory-send-releases">
+          {/* Fable 04:19 UTC: "stopped" only once no run of the step is live (S12). */}
+          {readyHold.runLive
+            ? gt`A Stop was sent to ${{ label: ready.label }}.`
+            : gt`${{ label: ready.label }} is stopped.`}{" "}
+          {releaseNotice(props.controlMode, gt)}
+        </p>
+      )}
       <label htmlFor={inputId} className="sr-only">
         {ready === null ? gt`Correction` : gt`Correction for ${{ label: ready.label }}`}
       </label>
@@ -116,8 +138,9 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
           event.preventDefault();
-          // Enter only ever Steers; Queue is never the result of a keystroke.
-          if (steerEnabled) props.onSend("steer");
+          // Enter only ever Steers; Queue is never the result of a keystroke. Nor is letting a
+          // stopped step run again: only its labelled button does that (condition 6, S2).
+          if (steerEnabled && readyHold === null) props.onSend("steer");
         }}
       />
       <p className="mt-1 text-xs text-muted-foreground">
@@ -136,7 +159,11 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
       )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={!steerEnabled} onClick={() => props.onSend("steer")}>
-          {ready === null ? gt`Steer` : gt`Steer ${{ label: ready.label }}`}
+          {ready === null
+            ? gt`Steer`
+            : readyHold === null
+              ? gt`Steer ${{ label: ready.label }}`
+              : gt`Steer ${{ label: ready.label }} and let it run again`}
         </Button>
         {options.queue ? (
           <Button
@@ -145,7 +172,7 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
             disabled={!queueEnabled}
             onClick={() => props.onSend("queue")}
           >
-            {gt`Queue for next turn`}
+            {readyHold === null ? gt`Queue for next turn` : gt`Queue and let it run again`}
           </Button>
         ) : null}
         {ready === null ? null : (
@@ -167,6 +194,18 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
       <CommandList {...props} canQueueFor={canQueueFor} />
     </section>
   );
+}
+
+// Condition 5: lifting the Stop never lifts a freeze or a drain.
+function releaseNotice(controlMode: FactoryControlMode, gt: Translate): string {
+  switch (controlMode) {
+    case "open":
+      return gt`Sending this lets it run again.`;
+    case "freeze":
+      return gt`Sending this lets it run again; the freeze still applies.`;
+    case "drain":
+      return gt`Sending this lets it run again; the drain still applies.`;
+  }
 }
 
 function Limitation({ options }: { readonly options: FactorySendOptions }) {
@@ -250,7 +289,11 @@ function CommandList(
       {props.entries.map((entry) => {
         const view = presentSteeringCommand(
           entry,
-          { canQueue: props.canQueueFor(entry), author: props.author },
+          {
+            canQueue: props.canQueueFor(entry),
+            author: props.author,
+            stepHeld: currentStopHold(props.stopHolds, entry.send.target.stepId) !== null,
+          },
           props.resentAsFor?.(entry.send.commandId) ?? null,
         );
         return (
@@ -261,8 +304,14 @@ function CommandList(
                 : gt`To ${{ label: view.targetLabel }}: ${{ content: view.content }}`}
             </p>
             <p className="font-medium" data-testid="factory-command-status">
-              {headlineText(view.headline, props.formatServerTime, gt)}
+              {headlineText(view.headline, props.formatServerTime, gt, props.stopHolds)}
             </p>
+            {view.stopRelease === null ? null : <StopReleaseText release={view.stopRelease} />}
+            {view.releaseDuplicate ? (
+              <p className="text-muted-foreground" data-testid="factory-command-release-duplicate">
+                <T>The factory already had this correction, so sending it again changed nothing</T>
+              </p>
+            ) : null}
             {view.headline.kind === "needs_confirmation" && view.headline.confirmation !== null ? (
               <ConfirmationChanges
                 confirmation={view.headline.confirmation}
@@ -287,7 +336,7 @@ function CommandList(
             ) : null}
             {view.resentAs === null ? null : (
               <p className="text-muted-foreground" data-testid="factory-command-resent">
-                {resentText(view.resentAs, props.formatServerTime, gt)}
+                {resentText(view.resentAs, props.formatServerTime, gt, props.stopHolds)}
               </p>
             )}
             {view.duplicateAtMs === null ? null : (
@@ -314,10 +363,16 @@ function headlineText(
   headline: SteeringCommandHeadline,
   formatServerTime: (serverMs: number) => string,
   gt: Translate,
+  stopHolds: ReadonlyArray<SteeringStopHoldView>,
 ): string {
   switch (headline.kind) {
     case "unsent":
       return gt`Unsent: the factory has not received this yet`;
+    // Condition 7: written before the person stopped its step, so it is no longer sent on its own.
+    case "parked":
+      return gt`Not sent: you stopped this step after writing it`;
+    case "stopped":
+      return stoppedText(headline.stepId, stopHolds, gt);
     case "sending":
       return gt`Sending…`;
     case "rejected":
@@ -370,12 +425,15 @@ function resentText(
   resentAs: SteeringCommandHeadline,
   formatServerTime: (serverMs: number) => string,
   gt: Translate,
+  stopHolds: ReadonlyArray<SteeringStopHoldView>,
 ): string {
-  const status = headlineText(resentAs, formatServerTime, gt);
+  const status = headlineText(resentAs, formatServerTime, gt, stopHolds);
   switch (resentAs.kind) {
     case "unsent":
     case "sending":
       return gt`Sending it again. The new one: ${{ status }}`;
+    case "parked":
+      return gt`It was sent again, but the new one was not sent: you stopped this step after writing it`;
     case "rejected":
       return gt`It was already sent again`;
     default:
@@ -419,6 +477,8 @@ function blockedText(
       return gt`Blocked: it reached the agent after its turn ended, and the agent started acting on it as new work. Stop the agent if that work should not go on`;
     case "session_ended_unrun":
       return gt`Blocked: the agent's session ended with this still queued, and it has not run`;
+    case "step_stopped":
+      return gt`Blocked, not sent: the step is stopped`;
   }
 }
 
@@ -492,6 +552,43 @@ function notAppliedText(
   }
 }
 
+/**
+ * Condition 4 and Fable 04:19 UTC: a hand-off the Stop caught reads "Stopped" only once no run of
+ * its step is live; until then the factory has only asked it to stop. `runLive` is the step's, so
+ * it holds also after a newer Stop replaced the one that caught it (S4).
+ */
+function stoppedText(
+  stepId: string,
+  stopHolds: ReadonlyArray<SteeringStopHoldView>,
+  gt: Translate,
+): string {
+  const hold = stopHolds.find((candidate) => candidate.stepId === stepId);
+  return hold !== undefined && !hold.runLive
+    ? gt`Stopped: your Stop caught this on its way to the agent. It is not sent again`
+    : gt`Stop sent: your Stop caught this on its way to the agent. It is not sent again`;
+}
+
+/** Condition 2: what the Send did to the Stop holding its step, from its receipt. */
+function StopReleaseText({ release }: { readonly release: SteeringStopRelease }) {
+  const gt = useGT();
+  let text: string | null;
+  if (release.outcome === "released") {
+    text = gt`This let the stopped step run again`;
+  } else if (release.heldBy === null || release.outcome === "missing") {
+    // Not held, or the Blocked headline already says the step is stopped.
+    text = null;
+  } else if (release.outcome === "stale") {
+    text = gt`The step was stopped again after you wrote this, so it is still stopped`;
+  } else {
+    text = gt`The step is still stopped`;
+  }
+  return text === null ? null : (
+    <p className="text-muted-foreground" data-testid="factory-command-stop-release">
+      {text}
+    </p>
+  );
+}
+
 /** The server's author id for the environment's own session; any other id is shown as it is. */
 const ENVIRONMENT_OWNER = "environment-owner";
 
@@ -518,6 +615,8 @@ function escalatedReasonText(reason: SteeringBlockedReason, gt: Translate): stri
       return gt`It was escalated because it reached the agent after its turn ended`;
     case "session_ended_unrun":
       return gt`It was escalated because the agent's session ended with this still queued`;
+    case "step_stopped":
+      return gt`It was escalated because the step was stopped`;
   }
 }
 
@@ -709,6 +808,41 @@ function Actions(
                 onClick={() => props.onResend(view.commandId)}
               >
                 {gt`Send again`}
+              </Button>
+            );
+          case "resend_release":
+            return (
+              <Button
+                key={action}
+                size="xs"
+                variant="outline"
+                onClick={() => props.onResendRelease(view.commandId)}
+              >
+                {gt`Send it again and let the step run again`}
+              </Button>
+            );
+          case "send_anyway":
+            return (
+              <Button
+                key={action}
+                size="xs"
+                variant="outline"
+                onClick={() => props.onSendAnyway(view.commandId)}
+              >
+                {currentStopHold(props.stopHolds, entry.send.target.stepId) === null
+                  ? gt`Send it anyway`
+                  : gt`Send it anyway and let the step run again`}
+              </Button>
+            );
+          case "discard":
+            return (
+              <Button
+                key={action}
+                size="xs"
+                variant="outline"
+                onClick={() => props.onDiscard(view.commandId)}
+              >
+                {gt`Withdraw it`}
               </Button>
             );
           case "escalate":

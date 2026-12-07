@@ -11,6 +11,7 @@ import type {
   SteeringAuthorId,
   SteeringReceipt,
   SteeringSend,
+  SteeringStopRelease,
   SteeringUndeliverableReason,
 } from "@t3tools/contracts";
 
@@ -41,6 +42,8 @@ export interface SteeringCommandStatus {
   readonly blockedEscalation: SteeringBlockedEscalation | null;
   /** Q8: when this command still reached the agent after it was sent again (server clock). */
   readonly duplicateAtMs: number | null;
+  /** Q2 (Fable 02:47 UTC): the Stop that caught this hand-off already on its way to the agent. */
+  readonly stoppedBy: CommandId | null;
 }
 
 export interface SteeringCommandRecord {
@@ -69,15 +72,27 @@ export interface SteeringOutboxEntry {
   readonly send: SteeringSend;
   readonly targetLabel: string;
   readonly createdAt: number;
-  readonly transport: "unsent" | "sending" | "received" | "rejected";
+  /**
+   * `parked` (Fable 02:44 UTC, condition 7): unsent when its step was stopped, so it is no longer
+   * sent again on its own; the author sends it anyway or withdraws it.
+   */
+  readonly transport: "unsent" | "sending" | "received" | "rejected" | "parked";
   /** Requests started for this command; kept in the store so it outlives a composer remount. */
   readonly attempt: number;
   readonly rejection: SteeringSendRejection | null;
   readonly record: SteeringCommandRecord | null;
+  /**
+   * S3: a Send naming a Stop whose own reply said the factory already had it (`duplicate`), so it
+   * lifted nothing. Only that reply says so; the record keeps the first receipt.
+   */
+  readonly releaseDuplicate?: true;
 }
 
 export type SteeringCommandHeadline =
   | { readonly kind: "unsent" }
+  | { readonly kind: "parked" }
+  /** Q2: caught by a Stop on its way to the agent; the server never sends it again. */
+  | { readonly kind: "stopped"; readonly stopCommandId: CommandId; readonly stepId: string }
   | { readonly kind: "sending" }
   | { readonly kind: "rejected"; readonly reason: SteeringSendRejection }
   | { readonly kind: "received" }
@@ -129,7 +144,12 @@ export type SteeringCommandAction =
   | "queue_next_turn"
   | "resend"
   | "choose_target"
-  | "escalate";
+  | "escalate"
+  // Send again naming the Stop that holds the step, so it runs again (Fable 02:44 UTC).
+  | "resend_release"
+  // A parked Send (condition 7): send it under its own id, or drop it here.
+  | "send_anyway"
+  | "discard";
 
 export interface SteeringCommandPresentation {
   readonly commandId: CommandId;
@@ -152,6 +172,10 @@ export interface SteeringCommandPresentation {
   readonly duplicateAtMs: number | null;
   /** B1-13: its escalation to the project owner, kept after the command moves on. */
   readonly escalated: SteeringBlockedEscalation | null;
+  /** Condition 2: what this Send did to the Stop holding its step, decided at its receipt. */
+  readonly stopRelease: SteeringStopRelease | null;
+  /** S3: this Send's own reply said the factory already had it, so it lifted no Stop. */
+  readonly releaseDuplicate: boolean;
   readonly actions: ReadonlyArray<SteeringCommandAction>;
 }
 
@@ -175,8 +199,16 @@ const headlineFor = (entry: SteeringOutboxEntry): SteeringCommandHeadline => {
     return { kind: "rejected", reason: entry.rejection };
   }
   const record = entry.record;
-  if (record === null) return { kind: entry.transport === "sending" ? "sending" : "unsent" };
+  if (record === null) {
+    if (entry.transport === "parked") return { kind: "parked" };
+    return { kind: entry.transport === "sending" ? "sending" : "unsent" };
+  }
   const { receipt, status } = record;
+  // Condition 4: a hand-off the Stop caught is never shown as acted on, whatever it reached, a
+  // check's verdict included (S8).
+  if (status.stoppedBy !== null) {
+    return { kind: "stopped", stopCommandId: status.stoppedBy, stepId: entry.send.target.stepId };
+  }
   if (status.verified !== null) return { kind: "verified", passed: status.verified.passed };
   if (status.notApplied !== null) {
     return {
@@ -250,6 +282,8 @@ const blockedActions = (
     reason !== null && !escalated ? ["stop", "escalate"] : ["stop"];
   if (reason !== null && MISSED_TURN.has(reason)) return stop;
   if (reason === "session_ended_unrun") return [...stop, "resend"];
+  // It never reached the agent; Queue would need the same release, so Send again only.
+  if (reason === "step_stopped") return [...stop, "resend"];
   return [
     ...stop,
     ...(reason === "adapter_refused" ||
@@ -273,6 +307,11 @@ const actionsFor = (
   switch (headline.kind) {
     case "needs_confirmation":
       return ["confirm", "withdraw"];
+    case "parked":
+      return ["send_anyway", "discard"];
+    // Q2: the server never resends it; the author may, through the release rule.
+    case "stopped":
+      return ["resend"];
     case "blocked": {
       const fallback = blockedActions(headline.reason, canQueue, escalated);
       return hold.kind === "ambiguous" ? ["clarify", "withdraw", ...fallback] : fallback;
@@ -293,13 +332,36 @@ const actionsFor = (
   }
 };
 
+// Fable 02:44 UTC: on a stopped step, Send again names the Stop holding it so it runs again, and
+// Queue, which would need the same release, is not offered (S6). Once nothing holds the step, a
+// plain Send again runs.
+const whileHeld = (
+  actions: ReadonlyArray<SteeringCommandAction>,
+  stepHeld: boolean,
+): ReadonlyArray<SteeringCommandAction> =>
+  stepHeld
+    ? actions.flatMap((action): ReadonlyArray<SteeringCommandAction> => {
+        if (action === "resend") return ["resend_release"];
+        return action === "queue_next_turn" ? [] : [action];
+      })
+    : actions;
+
 // A command is sent again at most once (Q8), and only by its author.
-const RESENDS: ReadonlySet<SteeringCommandAction> = new Set(["resend", "queue_next_turn"]);
+const RESENDS: ReadonlySet<SteeringCommandAction> = new Set([
+  "resend",
+  "queue_next_turn",
+  "resend_release",
+]);
 
 /** `resentAs`: the newer command sent again for this one, if any. `author`: who is looking. */
 export const presentSteeringCommand = (
   entry: SteeringOutboxEntry,
-  target: { readonly canQueue: boolean; readonly author?: SteeringAuthorId | null | undefined } = {
+  target: {
+    readonly canQueue: boolean;
+    readonly author?: SteeringAuthorId | null | undefined;
+    /** A Stop holds the command's step now (`stopHolds`). */
+    readonly stepHeld?: boolean;
+  } = {
     canQueue: false,
   },
   resentAs: SteeringOutboxEntry | null = null,
@@ -308,7 +370,10 @@ export const presentSteeringCommand = (
   const hold = entry.record === null ? ({ kind: "none" } as const) : holdLine(entry.record);
   const receipt = entry.record?.receipt ?? null;
   const escalated = entry.record?.status.blockedEscalation ?? null;
-  const actions = actionsFor(headline, hold, target.canQueue, escalated !== null);
+  const actions = whileHeld(
+    actionsFor(headline, hold, target.canQueue, escalated !== null),
+    target.stepHeld ?? false,
+  );
   const resendable =
     resentAs === null && (target.author === undefined || target.author === entry.send.author);
   // A session the server names no author for can't act; a recorded escalation still shows.
@@ -330,6 +395,8 @@ export const presentSteeringCommand = (
     resentAs: resentAs === null ? null : headlineFor(resentAs),
     duplicateAtMs: entry.record?.status.duplicateAtMs ?? null,
     escalated,
+    stopRelease: entry.record?.receipt.stopRelease ?? null,
+    releaseDuplicate: entry.releaseDuplicate === true,
     actions: resendable ? visible : visible.filter((action) => !RESENDS.has(action)),
   };
 };
@@ -337,6 +404,8 @@ export const presentSteeringCommand = (
 /** Commands still worth showing: not withdrawn, not verified as passing, unless run twice (Q8). */
 export const isSteeringCommandOpen = (entry: SteeringOutboxEntry): boolean => {
   if (entry.record?.status.duplicateAtMs != null) return true;
+  // S13: "Send it anyway" changed nothing; the row stays to say so, even after a passing check.
+  if (entry.releaseDuplicate === true) return true;
   const headline = headlineFor(entry);
   return !(headline.kind === "withdrawn" || (headline.kind === "verified" && headline.passed));
 };

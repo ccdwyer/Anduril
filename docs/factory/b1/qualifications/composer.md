@@ -233,6 +233,59 @@ project owner; one per command; never automatic; works under drain and freeze. S
   escalated record after the command moves on; a browser test covers the press under freeze, the escalated line and
   the moved-on reason; the connection test maps both escalate refusals.
 
+## Stop holds: the composer's side
+
+Fable ruled at 20:42, 02:44, 02:47 and 04:19 UTC: a Stop holds its step until a person lifts it, by a Send that names
+the Stop (`releasesStop`) or by `factory.steering.releaseStop`. Steering's `faad4a2e2a` and `3562d94ce9` add the hold,
+the receipt's `stopRelease`, the `step_stopped` Blocked reason, the status's `stoppedBy` and the state's `stopHolds`.
+The composer's side:
+
+- **Stopped steps.** Every thread of the request lists each stopped step's latest Stop, with either composer and also
+  while nothing runs (Q1). A Stop that holds reads "Stop sent at {time}: the factory asked the run to stop. Corrections
+  to this step are held" while a run of the step is live, and "Stopped. The Stop was sent at {time}; it stays stopped until
+  it is released" once none is. Only `runLive` decides this (Fable 04:19 UTC); `settledBy` adds a line for `startup` and
+  `no_open_turn`, and no run-ended time is read while F1 is open.
+- A Stop that is not holding reads "Stop is not holding: the run restarted, or kept running, after the factory asked
+  it to stop" and offers Escalate once. A released Stop stays listed: "Released by {who} at {time}; the step can run
+  again". The factory's own stops are listed as requests ("the factory asked it to stop again at {time}"),
+  with the inferred one as "likely restarted".
+- "Let this step run again" calls `releaseStop`; it starts nothing. `released` and `already_released` wait for the
+  refetched state; `stale` and `not_a_stop` are toasts.
+- **Send with release (conditions 5 and 6).** When the chosen step is held, the composer says "{label} is stopped." (or
+  "A Stop was sent to {label}." while its run is live) and "Sending this lets it run again.", adds that the freeze or
+  drain still applies, and the buttons read "Steer {label}
+  and let it run again" and "Queue and let it run again". The Send names the Stop holding the step at that moment.
+  Enter does not send while the step is held: only the labelled button lets it run again.
+- **Parked Sends (condition 7).** A Send still unsent when its step is held, and not naming the Stop holding it now,
+  stops going on its own: "Not sent: you stopped this step after writing it", with "Send it anyway" (same command id, naming the Stop
+  holding the step then) and "Withdraw it" (dropped here; the server never had it from this tab). Parked Sends stay
+  parked across a reload. A parked Send again still counts as the original's one resend until it is withdrawn.
+- **Blocked, `step_stopped`.** "Blocked, not sent: the step is stopped", with Stop, Escalate, and "Send it again and
+  let the step run again" while the step is held, or a plain Send again once it is not. Queue is not offered. On any
+  row whose step is held, Send again becomes the release resend and Queue is not offered.
+- **Caught by a Stop (condition 4).** A hand-off with `stoppedBy` reads "Stopped: your Stop caught this on its way to
+  the agent. It is not sent again" once no run of the step is live, and "Stop sent: …" until then, also after a newer
+  Stop replaced the one that caught it. It reads so even with a check's verdict. Its author may send it again through
+  the release rule.
+- **Receipt (condition 2).** A Send that lifted the Stop reads "This let the stopped step run again". One that named
+  an older Stop reads "The step was stopped again after you wrote this, so it is still stopped".
+- Known limits: a stock message written before the Stop and resent after a release will run. A release does not
+  cancel an interrupt already under way, so a released Stop may list "The factory had already asked it to stop at
+  {time}". Parking runs beside the Stopped steps list, with either composer, on any thread of the request. While no
+  thread of the request is open, or before its state loads, the app-wide retry still sends the Send; the server then
+  blocks it as `step_stopped`, and the Stop stands. "Send it anyway" for a Send whose earlier try reached the server
+  unanswered returns `duplicate`, which only that reply carries: the row keeps the first receipt and adds "The factory
+  already had this correction, so sending it again changed nothing" until the page reloads, and the row stays open
+  for that time even when its first receipt passed its check. Parked rows, like every outbox row, show
+  only in the factory composer; while the stock composer is shown they stay stored and parked, and are not retried.
+- Failed Stops (Decision A, option (ii)) come with Steering's Stop-settlement slice.
+- Tests: the view test covers the release notice and labels under freeze, Enter on a held step, the parked row, the caught row by
+  `runLive` after a newer Stop, the `step_stopped` actions and the receipt lines. The strip test covers the `runLive` copy, release,
+  Escalate on a Stop that is not holding, a release followed by a factory stop, and a session with no author. The
+  slot test covers parking and the Stop named by a new Send and by "Send it anyway". The outbox and logic tests cover
+  parking (including a replaced Stop), sending anyway, withdrawal, a parked resend, the held resend actions, a caught
+  row with a verdict and the resend's Stop.
+
 ## Command ids: client side of Fable's 19:48 and 19:55 UTC rules
 
 Fable made two checks scoring prerequisites (19:48 UTC): a malformed `commandId` is refused at receipt, and a repeat

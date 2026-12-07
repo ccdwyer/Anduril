@@ -84,6 +84,8 @@ export const buildSteeringSend = <T extends SteeringComposerTarget>(input: {
   readonly requestId: FactoryRequestId;
   readonly expectedIntentRevision: FactoryIntentRevision;
   readonly content: string;
+  /** The Stop holding the step, which this Send lets run again (Fable 02:44 UTC). */
+  readonly releasesStop?: CommandId | null;
 }): SteeringSend | null => {
   if (input.state.kind !== "ready") return null;
   return {
@@ -94,6 +96,7 @@ export const buildSteeringSend = <T extends SteeringComposerTarget>(input: {
     expectedIntentRevision: input.expectedIntentRevision,
     kind: input.kind,
     content: input.content,
+    ...(input.releasesStop == null ? {} : { releasesStop: input.releasesStop }),
   };
 };
 
@@ -109,18 +112,24 @@ export const buildSteeringResend = (input: {
   readonly kind: "steer" | "queue";
   readonly expectedIntentRevision: FactoryIntentRevision;
   readonly currentAttemptId: FactoryAttemptId | null;
-}): SteeringSend => ({
-  ...input.blocked,
-  commandId: input.commandId,
-  target:
-    input.currentAttemptId === null
-      ? input.blocked.target
-      : { stepId: input.blocked.target.stepId, seenAttemptId: input.currentAttemptId },
-  author: input.author,
-  kind: input.kind,
-  expectedIntentRevision: input.expectedIntentRevision,
-  resendOf: input.blocked.commandId,
-});
+  /** The Stop holding the step now; the earlier command's own choice never carries over. */
+  readonly releasesStop?: CommandId | null;
+}): SteeringSend => {
+  const { releasesStop: _, ...blocked } = input.blocked;
+  return {
+    ...blocked,
+    ...(input.releasesStop == null ? {} : { releasesStop: input.releasesStop }),
+    commandId: input.commandId,
+    target:
+      input.currentAttemptId === null
+        ? input.blocked.target
+        : { stepId: input.blocked.target.stepId, seenAttemptId: input.currentAttemptId },
+    author: input.author,
+    kind: input.kind,
+    expectedIntentRevision: input.expectedIntentRevision,
+    resendOf: input.blocked.commandId,
+  };
+};
 
 /**
  * Context chips in the stock draft stay there and are never sent: the factory composer edits only

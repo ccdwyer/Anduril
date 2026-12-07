@@ -62,6 +62,53 @@ export const claimSteeringResend = (
 export const unsentSteeringCommands = (outbox: SteeringOutbox): ReadonlyArray<CommandId> =>
   outbox.filter((entry) => entry.transport === "unsent").map((entry) => entry.send.commandId);
 
+/**
+ * Fable 02:44 UTC, condition 7: once a Stop holds a step, an unsent Send to it is no longer sent
+ * again on its own; it was written before the person stopped the step. One the person confirmed
+ * against the Stop holding the step now keeps going; one naming a Stop since replaced parks (S5).
+ * `holding`: each held step's Stop.
+ */
+export const parkSteeringSends = (
+  outbox: SteeringOutbox,
+  holding: ReadonlyMap<string, CommandId>,
+): SteeringOutbox => {
+  const parks = (entry: SteeringOutboxEntry) => {
+    const stop = holding.get(entry.send.target.stepId);
+    return (
+      entry.record === null &&
+      entry.transport === "unsent" &&
+      stop !== undefined &&
+      entry.send.releasesStop !== stop
+    );
+  };
+  return outbox.some(parks)
+    ? outbox.map((entry) => (parks(entry) ? { ...entry, transport: "parked" as const } : entry))
+    : outbox;
+};
+
+/**
+ * "Send it anyway": the same command id, so a Send the server already has stays one command; it
+ * names the Stop holding the step, when one does, so the person's choice lets it run again.
+ */
+export const sendParkedSteering = (
+  outbox: SteeringOutbox,
+  commandId: CommandId,
+  releasesStop: CommandId | null,
+): SteeringOutbox =>
+  update(outbox, commandId, (entry) => {
+    if (entry.transport !== "parked") return entry;
+    const { releasesStop: _, ...send } = entry.send;
+    return {
+      ...entry,
+      transport: "unsent",
+      send: releasesStop === null ? send : { ...send, releasesStop },
+    };
+  });
+
+/** "Withdraw it": a parked Send is dropped here; the server never saw it from this client. */
+export const discardSteeringSend = (outbox: SteeringOutbox, commandId: CommandId): SteeringOutbox =>
+  outbox.filter((entry) => !(entry.send.commandId === commandId && entry.transport === "parked"));
+
 export type SteeringSendOutcome =
   | { readonly type: "received"; readonly record: SteeringCommandRecord }
   /** No answer (offline, dropped, timed out): whether the server committed it is unknown. */
@@ -85,6 +132,10 @@ export const settleSteeringSend = (
           transport: "received",
           rejection: null,
           record: entry.record ?? outcome.record,
+          ...(entry.send.releasesStop !== undefined &&
+          outcome.record.receipt.stopRelease?.outcome === "duplicate"
+            ? { releaseDuplicate: true as const }
+            : {}),
         };
       case "unknown":
         // Only an in-flight Send goes back to unsent: a record proves the receipt, and a refusal
@@ -166,7 +217,13 @@ export const findSteeringResend = (
   const resends = outbox.filter((entry) => entry.send.resendOf === commandId);
   return (
     resends.find((entry) => entry.record !== null) ??
-    resends.find((entry) => entry.transport === "unsent" || entry.transport === "sending") ??
+    // A parked one still counts until it is withdrawn, so the original is not sent twice (S7).
+    resends.find(
+      (entry) =>
+        entry.transport === "unsent" ||
+        entry.transport === "sending" ||
+        entry.transport === "parked",
+    ) ??
     resends.find((entry) => entry.rejection === "resend_exists") ??
     null
   );

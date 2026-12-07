@@ -170,4 +170,22 @@ describe("buildSteeringResend", () => {
       resendOf: blocked.commandId,
     });
   });
+
+  // Fable 02:44 UTC: only the Stop holding the step now may be named, never the earlier one's.
+  it("names the Stop holding the step now, and drops one the Blocked command named", () => {
+    const blocked = send({ kind: "ready", target: ios, seenAttemptId: ios.attemptId });
+    if (blocked === null) throw new Error("no send");
+    const input = {
+      blocked: { ...blocked, releasesStop: CommandId.make("stop:old") },
+      commandId: CommandId.make("command:2"),
+      author: SteeringAuthorId.make("pm:alice"),
+      kind: "steer" as const,
+      expectedIntentRevision: FactoryIntentRevision.make(3),
+      currentAttemptId: null,
+    };
+    expect(buildSteeringResend(input).releasesStop).toBeUndefined();
+    expect(
+      buildSteeringResend({ ...input, releasesStop: CommandId.make("stop:new") }).releasesStop,
+    ).toBe(CommandId.make("stop:new"));
+  });
 });
