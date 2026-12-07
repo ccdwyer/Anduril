@@ -107,7 +107,8 @@ Each item below is in force when Fable signs the merged amendment.
 15. **Q9 closed for scoring (Fable, 2026-12-07 20:12 UTC)** at `e26647e46a`, with Steering's close-out `c47155e927`
     (the transaction fails on an empty `RETURNING seq`, and the two tests).
 16. **The classifier and Q2 calibration (Fable, 2026-12-07 20:13 and 20:24 UTC).**
-    - **Candidate:** `claudeAgent/claude-haiku-5-5`, set by configuration only (`T3CODE_FACTORY_STEERING_CLASSIFIER`),
+    - **Candidate:** `claude-haiku-5-5`, set by configuration only (`T3CODE_FACTORY_STEERING_CLASSIFIER`, the bare
+      model ID; the server refuses an instance prefix such as `claudeAgent/`),
       with no built-in default. Unset, every hold stays ambiguous. The model used in scored trials is fixed after
       Fable sees the calibration, and goes into this amendment with the prompt-template version. Sonnet 5.5 is the
       fallback candidate; changing the model means running all 40 messages again.
@@ -183,14 +184,22 @@ Each item below is in force when Fable signs the merged amendment.
     - **Reproducibility (20:36 UTC conditions 6 and 7).** The runner uses the server's `claude` binary and
       environment; reports record its version, never the binary's path. Claude Code's per-call facts mean
       classifications are not bit-reproducible.
-    - **Live calibration waits** until Steering's runner merges and its canary check passes. Probe output that
+    - **Live calibration waits** for the 21:22 UTC order below: the S2 fix merged, then the canary passing on the
+      merged commit. Probe output that
       quotes real instruction files is never committed; records say only that user-level instruction files were
       loaded.
-    - **The runner's S1 guard (Fable, 2026-12-07 21:03 UTC), in progress with Steering.** A stored model verdict
-      with no attested answering model, or one whose answering model does not match the model now requested, is
-      stale and is classified again; it never releases a hold. A verdict from another Claude Code version is
-      stale too if the row stores the version, or that is recorded as a limit. The guard is a precaution: no such
-      row is known to exist.
+    - **The runner's S1 guard (Fable, 2026-12-07 21:03 UTC), met (21:22 UTC).** A stored model verdict with no
+      attested answering model, or one whose answering model does not match the model now requested, is stale and
+      is classified again; it never releases a hold. The row stores the Claude Code version, so a verdict from
+      another version is stale too. The guard is a precaution: no such row is known to exist. Steering's runner
+      (`c286365f21`, Sol approved after four rounds) is merged at `d2d42280dd`. Fable's 21:22 UTC points:
+      - Treating another version's verdict as stale does not replace 20:36 UTC condition 6. A scored run on a
+        version other than the calibrated one still goes to Fable before it counts.
+      - A version read that fails or stalls attests nothing, and stored verdicts wait. Those waits are counted by
+        cause, so a slow or missing binary shows in a report.
+      - `unattested` is a new refusal value, in the vocabulary Live Progress validates against.
+      - The order for calibration is: the runner merged, Live Progress's S2 fix merged, the canary passing on the
+        merged commit, and then the 40 messages. The result goes to Fable before any scored race trial.
     - **Known defect S2 in Live Progress's calibration reader (Fable, 2026-12-07 20:49 UTC).** `a1fc9e85d1` was
       merged with Sol's S2 open: the reader checks source and cause names, and the models that answered, by shape
       only. **Until S2 is fixed, no calibration report from this code is signable, and none goes to Fable as a
@@ -199,6 +208,16 @@ Each item below is in force when Fable signs the merged amendment.
       `modelsAnswered` is validated against the run's requested model with the matching rule fixed under 20:36
       UTC condition 1; (4) a label or model outside the pinned set makes the report unsignable and names the
       value, never dropped or mapped to "other"; (5) the fix is its own slice with its own Sol review.
+      **The fix: Live Progress `09a15fe3c5`, `198ff9ca4d` and `a74313fb92`, not yet merged.**
+      - The reader imports its vocabulary from the committed code: the refusal values, `modelsMatch` and the
+        canary's result type from Steering's runner; the server's own model-ID rule; and the classification causes
+        and labels from the contracts.
+      - The precheck names its checks by the refusal each gives, so the source names come from the runner too.
+      - A well-shaped value outside that vocabulary is kept and named, and makes the report unsignable.
+      - The canary is recorded as Steering's A and B result.
+      - Every refusal is counted by cause, `unattested` and `attestation_timeout` included.
+      - `driver.ts calibrate` runs the canary, the precheck, the 40 messages and the precheck again, through
+        Steering's committed classifier, and classifies nothing if the canary or the first precheck fails.
 19. **Q7 closed, and Q6 part one (Fable, 2026-12-07 20:41 UTC).** Q7 is closed for scoring: Composer Commit 2
     (`6e83d5ea93`, merged at `e511948c9d`) answers the 18:47 UTC open case with the outcome sentence "Under drain
     and with the flag off, a builder's top-level MCP launch starts as `builder` or does not start", and three named
@@ -291,9 +310,8 @@ Each closes by Fable's ruling. None is decided here.
 
 - [PENDING: Fable's signature on Q6 part one and Condition 5 against the doc blob that records them (settled item
   19), and D9 condition 3, builder MCP isolation, on both harnesses (settled item 20; in progress with Composer).]
-- [PENDING: Steering's one-shot classifier runner (settled item 18) merged, with its 21:03 UTC S1 guard and a
-  passing canary check (A and B),
-  and Live Progress's S2 fix against its committed vocabulary (settled item 18, 20:49 UTC); then Q2's
+- [PENDING: Live Progress's S2 fix merged (settled item 18, 20:49 UTC; `09a15fe3c5`, `198ff9ca4d` and `a74313fb92`), then the canary passing on
+  the merged commit, with Steering's runner already merged at `d2d42280dd` (settled item 18); then Q2's
   40-message calibration and the immaterial drill on the configured classifier (settled items 16 and 18). Fable's
   20:24 UTC question on user-level memory, plugins and hooks stays open: no calibration result is accepted until it
   is answered. A classification must depend only on the model, the template, the Claude Code version and the

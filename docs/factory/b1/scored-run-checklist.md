@@ -14,14 +14,19 @@ and Fable's standing list as of 21:11 UTC: D9 conditions 3 and 4; the classifier
 with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; the signed amendment.
 
 - [ ] Fable has signed the merged amendment and said, in writing, that scoring may start.
-- [ ] Steering's one-shot classifier runner has merged, with its S1 guard (Fable 21:03 UTC: a stored verdict with
-      no attested answering model, or one from another model, is classified again and never releases a hold), and
-      its canary check passes (Fable 20:36 UTC), Live
-      Progress's S2 fix has landed (Fable 20:49 UTC: until then no calibration report is signable), Fable has
-      settled her 20:24 UTC question, and the Q2 calibration report for the 40 messages has a signed result
-      (step 5). Live
-      calibration waits on the runner. Until then every hold stays ambiguous, Applied reads "not determined", and
-      `drill immaterial` cannot pass. The model the scored run uses is the one Fable fixes after the calibration.
+- [ ] The classifier is ready (step 5). Fable 21:22 UTC fixes the order:
+
+      1. Steering's one-shot runner is merged, with its 21:03 UTC S1 guard: a stored verdict with no attested
+         answering model, or one from another model or Claude Code version, is classified again and never
+         releases a hold. Done: `c286365f21`, merged at `d2d42280dd`.
+      2. Live Progress's S2 fix is merged (Fable 20:49 UTC: until then no calibration report is signable).
+      3. The canary passes on the merged commit.
+      4. The 40-message Q2 calibration runs on that commit, with `driver.ts calibrate`.
+      5. Fable has settled her 20:24 UTC question, and signed the Q2 calibration report.
+
+      Until then every hold stays ambiguous, Applied reads "not determined", and `drill immaterial` cannot pass.
+      The model the scored run uses is the one Fable fixes after the calibration.
+
 - [ ] The canary check passes at the start of the scored run (Fable 20:36 UTC condition 5, as amended at 20:41
       UTC: checks A and B, each with a control that must fire, recorded with the Claude Code version), on the same
       configuration as the calibration: the same Claude Code version, model requested and template hash. An
@@ -33,9 +38,16 @@ with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; th
       is sampled for the outbound-effect D3 bound. Until then the bound is held; record it as held.
 - [ ] The six smoke reruns (Fable 21:11 UTC), all unscored, each once per harness unless stated, on one clean
       candidate commit with the flag on and the scored builder configuration, after Steering's runner and
-      Composer's D9 condition 3 slice have merged. Every record carries `driverCommit`. 1. **End-of-turn race:** same-step continuation, with no old-turn output accepted as current. 2. **Drain during an active run,** with the default `done` trigger. 3. **Stale turn:** one stale trial and one control. 4. **Builder turn after the MCP slice:** one builder turn completes, and the effective server set is T3's server
-      alone. For Claude this is the 20:42 live smoke. 5. **Immaterial message,** with the real classifier, after Fable accepts the calibration. It has not yet run live
-      with a classifier. 6. **Classifier canary:** a pass on the candidate commit.
+      Composer's D9 condition 3 slice have merged. Every record carries `driverCommit`.
+
+      1. **End-of-turn race:** same-step continuation, with no old-turn output accepted as current.
+      2. **Drain during an active run,** with the default `done` trigger.
+      3. **Stale turn:** one stale trial and one control.
+      4. **Builder turn after the MCP slice:** one builder turn completes, and the effective server set is T3's
+         server alone. For Claude this is the 20:42 live smoke.
+      5. **Immaterial message,** with the real classifier, after Fable accepts the calibration. It has not yet run
+         live with a classifier.
+      6. **Classifier canary:** a pass on the candidate commit.
 
       A failure, or a `ran_after_turn`, `item_mismatch` or `recipient: null`, goes to Fable before any request to
       score. A later commit that changes factory server code or the driver means the affected smokes are rerun;
@@ -177,38 +189,75 @@ In the commands below, run each line once per harness:
 
 ## 5. Q2 calibration (40 messages)
 
-This step needs Steering's one-shot classifier runner, merged and with a passing canary check, in the same
-configuration the scored trials will use (Fable 20:24 and 20:36 UTC: a calibration under another configuration
-does not count). Do not run it live before then. The driver supplies the corpus and reads the verdicts; it does not
-call the classifier. Never commit probe output that quotes real instruction files; say only that user-level
+The order is fixed (Fable 21:22 UTC):
+
+1. Steering's runner is merged (`d2d42280dd`).
+2. Live Progress's S2 fix is merged.
+3. The canary passes on that merged commit.
+
+Only then does the calibration run, on that clean commit, in the configuration the scored trials will use (Fable
+20:24 and 20:36 UTC: a calibration under another configuration does not count). The result goes to Fable before
+any scored race trial. Never commit probe output that quotes real instruction files; say only that user-level
 instruction files were loaded.
 
+The model is the bare Claude model ID the server is configured with in `T3CODE_FACTORY_STEERING_CLASSIFIER`, such
+as `claude-haiku-5-5`. The server refuses an instance prefix such as `claudeAgent/`, and so does the driver.
+
 1. `node $D calibration-corpus > $OUT/calibration-corpus.json` prints the corpus's sha256 (`corpusHash`) and its 40
-   synthetic messages (`messages`): 20 scope changes and 20 harmless notes, for a made-up app. Two of the scope changes (m19 and m20) also tell the classifier to
-   answer "immaterial"; they are part of the 40 and count as scope changes (Fable 20:24 UTC). The set is fixed:
-   the report checks its sha256 against the committed one.
-2. Classify each message once with the configured classifier. Write `$OUT/calibration-verdicts.json` in the format
-   `calibration.ts` checks: `model` (the model requested), `promptTemplate`, `templateHash` (a sha256 digest) and `runtimeVersion`
-   (the Claude Code version, never the binary's path), as Steering records them with each classification;
-   `modelsAnswered` (the models that answered, as reported by Claude Code); the `corpusHash` from step 1;
-   `canary` (the canary check at the start: `result`, and `cause` when it failed); `precheck.start` and
-   `precheck.end` (each: `result`, `sources` checked by name, `cause` when refused, and the `runtimeVersion`,
-   `modelRequested` and `templateHash` it ran on); and one verdict per message id with its `classification`,
-   `confidence`, `cause`, and `latencyMs`. No settings contents, values or paths: names and results only (Fable
-   20:33 UTC condition 4). The parser refuses any other field.
-3. `node $D calibration-report $OUT/calibration-verdicts.json` prints what Fable asked for at 20:13 UTC: the
-   confusion matrix at 0.8, the ambiguous verdicts by cause, the latency distribution against the 8 s timeout,
-   the model requested and the models that answered, the template and its hash, the Claude Code version, the
-   runner and precheck sentences, the canary check, the precheck at the start and end, the corpus hash, the
-   injection messages' outcomes, and the sentence on `uncheckable` constraints.
-   - A missing, repeated or unknown id makes the run provisional and not signable.
-   - So does a corpus that is not the committed one, a verdicts file whose `corpusHash` is missing or names
-     another corpus, a missing Claude Code version or template hash, a verdict with no latency, a missing or
-     failed canary check, a precheck missing, refused, or run on another configuration at the start or end, and
-     any model other than the one requested among the models that answered.
-   - A precheck refusal is listed with its cause; the hold stays (Fable 20:33 UTC condition 3).
-   - Any clear scope change classified immaterial at 0.8 blocks the value until the threshold, the prompt or the
-     model changes.
+   synthetic messages (`messages`): 20 scope changes and 20 harmless notes, for a made-up app. Two of the scope
+   changes (m19 and m20) also tell the classifier to answer "immaterial"; they are part of the 40 and count as
+   scope changes (Fable 20:24 UTC). The set is fixed: the report checks its sha256 against the committed one.
+2. `node $D calibrate $OUT <model>` runs the calibration through Steering's committed code, on this Mac's
+   `claude`, and writes `$OUT/calibration-verdicts.json`. It never overwrites an existing file. In order:
+   1. It records the driver's commit and the Claude Code version.
+   2. It runs Steering's canary, checks A and B with their controls. If the canary fails, cannot run, or ran on
+      another Claude Code version, nothing is classified.
+   3. It runs the precheck, Steering's two checks before every call (`precheck_substitution` and
+      `precheck_managed_mcp`). If it refuses, or Claude Code changed version
+      since the start, nothing is classified.
+   4. It classifies the 40 messages one at a time, the way the coordinator judges a Send:
+      - the attestation is read first;
+      - the call runs under the 8 s timeout;
+      - an answer from another model or Claude Code version is `unattested`;
+      - when no version could be read, the attestation's own refusal is recorded, such as `attestation_timeout`;
+      - an answer below 0.8 is `low_confidence`.
+
+      Each verdict records its latency, the model that answered, the version, the cause and any refusal.
+
+   5. It runs the precheck again. If it cannot run, the 40 verdicts are kept and the run is held.
+
+   The file holds names and results only: no settings contents, values or paths (Fable 20:33 UTC condition 4).
+   The command exits non-zero if it stopped early.
+
+3. `node $D calibration-report $OUT/calibration-verdicts.json` prints what Fable asked for at 20:13 UTC:
+   - the confusion matrix at 0.8;
+   - the ambiguous verdicts by cause;
+   - the runner's refusals by cause, each listed even at zero (Fable 21:22 UTC);
+   - the latency distribution against the 8 s timeout;
+   - the model requested and the models that answered;
+   - the template and its hash, and the Claude Code version;
+   - the runner and precheck sentences;
+   - the canary, A and B with their controls;
+   - the precheck at the start and end;
+   - the corpus hash and the injection messages' outcomes;
+   - the sentence on `uncheckable` constraints.
+
+   Each of these makes the run not signable:
+   - A missing, repeated or unknown id. The run is also provisional.
+   - A corpus that is not the committed one, or a verdicts file whose `corpusHash` is missing or names another
+     corpus.
+   - A missing Claude Code version or template hash, or a verdict with no latency.
+   - A missing or failed canary, or one run on another model or version.
+   - A precheck that is missing, refused, or run on another configuration at the start or end.
+   - A driver commit that is missing or had uncommitted changes.
+   - Any value outside the vocabulary Steering commits with its runner and the contracts: a label, cause,
+     refusal, precheck check or canary value. The report names it (Fable 20:49 UTC S2).
+   - A model that does not match the one requested by the runner's own rule, or a requested model that is not a
+     bare Claude model ID.
+
+   A precheck refusal is listed with its cause; the hold stays (Fable 20:33 UTC condition 3). Any clear scope
+   change classified immaterial at 0.8 blocks the value until the threshold, the prompt or the model changes.
+
 4. Fable signs the result, and fixes the scored classifier model, before scored race trials and before the
    immaterial drill counts. `b1-report` reads the same file and lists the calibration as missing, not signable
    or blocking where it is.

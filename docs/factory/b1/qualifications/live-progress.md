@@ -1605,3 +1605,83 @@ conditions belong to Composer's D9 condition 3 slice.
 
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## S2 fixed, and `driver.ts calibrate` (Fable 20:49 and 21:22 UTC; 2026-12-07)
+
+**Fable 21:22 UTC.** Steering's runner met the 21:03 UTC conditions and is merged at `d2d42280dd`. Fable made
+three points for this slice:
+
+- `unattested` is a new refusal value, and belongs in the vocabulary the calibration validates against.
+- When a version read fails, nothing is attested and stored verdicts wait. Those waits are counted by cause.
+- Calibration runs only after the runner is merged, this fix is merged, and the canary passes on the merged
+  commit. The result goes to her before any scored race trial.
+
+**The S2 fix (`09a15fe3c5`, with Sol's fixes in `198ff9ca4d` and `a74313fb92`; not yet merged).** The calibration reader no longer checks names by shape alone. It
+imports its vocabulary from the committed code:
+
+- from Steering's runner, the refusal values, `modelsMatch`, and the canary's result type;
+- the server's own rule for a bare Claude model ID, the one that refuses `claudeAgent/claude-haiku-5-5` at start;
+- from the contracts, the classification causes and labels.
+
+The precheck names its two checks by the refusals they give, `precheck_substitution` and `precheck_managed_mcp`.
+So the source names come from the runner too, and there is no separate list to keep in step.
+
+The reader has two tiers:
+
+- A malformed value throws, and the error never names it.
+- A well-shaped value outside the vocabulary is kept and named, and makes the report unsignable. It is never
+  dropped or mapped to another value.
+
+A model is checked with the runner's `modelsMatch`, against both the run's models and each verdict's.
+
+The canary is recorded as Steering's A and B result, with the model it ran on. A canary on another model or
+Claude Code version than the run makes the run unsignable.
+
+Every refusal is counted by cause in the calibration report and in `b1-report`, each value listed even at zero,
+`unattested` and `attestation_timeout` included. A verdict with a refusal is always held.
+
+After Sol's first round, these also make a run unsignable, each named:
+
+- a call refused as `model_mismatch`, `model_usage_missing`, `unattested` or by a precheck;
+- a verdict on another Claude Code version than the run's;
+- a canary pass that its recorded A and B results do not support;
+- a passing precheck that did not run one of the two checks;
+- uncommitted changes in the driver or in the server, contracts and shared code it imports.
+
+**`driver.ts calibrate <out-dir> <model>`.** It takes a bare model ID, refuses a prefixed one, and never overwrites
+an earlier verdicts file. In order, it:
+
+1. records the driver's commit and the Claude Code version;
+2. runs Steering's `canary()`, and classifies nothing if it fails, cannot run, or ran on another Claude Code
+   version;
+3. runs the precheck, Steering's two checks before every call, and classifies nothing if it refuses or Claude
+   Code changed version since the start;
+4. classifies the 40 messages one at a time through `SteeringClassifierModel.layerWith(...).classify`, judged the
+   way the coordinator judges a Send:
+   - the attestation is read first;
+   - the call runs under the 8 s timeout;
+   - an answer from another model or version is `unattested`;
+   - when no version could be read, the attestation's own refusal is recorded instead, such as
+     `attestation_timeout` (Steering's `eb9a34990e`, merged at `8fedeb2da0`);
+   - an answer below 0.8 is `low_confidence`;
+5. runs the precheck again. If that cannot run, the 40 verdicts are kept and the run is held.
+
+The version read and the canary are bounded, so a stalled `claude` cannot hang the command. Each precheck records
+the version read when it ran. A verdict's latency is the classifier call alone.
+
+The template hash is the sha256 of Steering's `buildPrompt` for a fixed empty `steer`, and the template name is
+read from Steering's service.
+
+**Limits.**
+
+- The calibration runs in the driver's shell on this Mac, not inside the server process. It uses the same
+  `claude` resolved on the same PATH, and the precheck covers the substitution settings.
+- `modelMaySubstitute` is not exported, so its three lines (the environment, the user's settings, the managed
+  settings) are repeated, built from Steering's exported parts.
+- The scripts project lists the ten server files the import reaches. A new import there fails the typecheck until
+  it is listed.
+
+**Not run live.** Per the 21:22 UTC order, the canary and the 40 messages run only after this slice is merged.
+
+**Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).
