@@ -1852,5 +1852,48 @@ guard on an empty hold set, and only a same-step claim charged under freeze. One
 verdict from a later revision recorded in the same millisecond as an earlier release could still be credited to
 it.
 
+## Fable 22:52 and 23:01 UTC: drain part 2 judged apart, its unit evidence, and smoke 7 (2026-12-07)
+
+**How the scored drain drill is judged (Fable 22:52 UTC).** Fable accepted that no means exists to place a hold
+that outlasts drain, freeze and lift without depending on the classifier, and nobody builds one for the drill.
+
+1. **Part 1 decides pass or fail.** No hold is released except by its own recorded cause, and an immaterial
+   release under freeze starts nothing before the lift. With the drill's other checks, it decides the trial.
+2. **Part 2 is reported "Not evaluable"**, with the reason, and is never counted as a pass.
+3. **Unit evidence in its place.** No existing test covered drain, freeze and lift together for a held Send, so
+   Live Progress added a test-only file, `apps/server/src/factory/steering/SteeringDrainHoldPersistence.test.ts`.
+   It uses the real receipt, classification, control and lift services; routing and the dispatcher are recorded
+   only, as in the lift's own tests, since neither writes a hold. Its three cases, "a Send held after an
+   ambiguous verdict stays held through drain, freeze and lift", and the same after a low-confidence verdict and
+   after a classifier failure, each check the hold under drain, under freeze and after a completed lift, and that
+   no `hold.released` or `hold.withdrawn` was emitted. No existing server file changed.
+4. **A hold that persists on its own.** If a Send received before the freeze (as received, or as needing its
+   author's confirmation) is held after an ambiguous verdict (an ambiguous answer, low confidence or a classifier
+   failure, all stored as `hold.ambiguous`), part 2 is evaluated for that trial: it holds when that hold is
+   neither released nor withdrawn after the drain was set and is still held at the end. If the lift did not
+   finish, part 2 is not evaluable and says so. It is reported beside the verdict, never counted toward it; one
+   that is not kept is listed for Fable.
+
+**What the driver now does.** `drainOutcome` passes a trial on part 1 and every other part it checks. Part 2
+stands apart: the drain report gives it for each trial ("part 2 **not evaluable**, never counted as a pass", with
+the unit test cited, or "part 2 evaluated … held / did not hold"), and `b1-report` gives a per-harness part 2 line,
+the unit test citation, and in its missing list any evaluated part 2 that did not hold.
+
+**Smoke 7 (Fable 23:01 UTC).** Steering's Option A now also changes the Stop service and the lift order, on which
+the earlier Stop-hold recheck and lift evidence were taken. So a seventh smoke joins the six on the final
+candidate commit: one Stop on an active run per harness, with its timing, then release of the hold. The driver's
+`stop … no_steer` trial already sends one Stop while the fixture tool is open and records its timing. A new
+`--release` flag then, after the watch, releases the Stop's hold with `factory.steering.releaseStop`, and records
+the hold's state before, the answer and the hold after. The command is
+`node $D stop $OUT <h> <m> no_steer --release`. Smoke 2 already exercises the lift.
+
+The commits are on base `d35ac356e9`: `ad0e1a42da` (the change), then `5298e93c56`, `c775c8c98a` and `b01da948c1`
+(review fixes). Sol (`gpt-6.2-sol`, medium) reviewed it in three rounds and approved in the third. Round 1:
+S1 (blocker), a Send received as needing its author's confirmation was missed by part 2, fixed; S2 (should),
+part 2 could read "held" after a lift that did not finish, fixed; S3 (nit), the B1 report computes each drain
+outcome twice, declined as a follow-up. Round 2: S2 still open when no `open` was recorded at all, fixed; N1
+(should), the B1 report dropped the reason a trial's part 2 was not evaluable, fixed. Round 3: approve, no new
+findings.
+
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).
