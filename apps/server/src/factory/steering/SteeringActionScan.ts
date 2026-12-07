@@ -302,19 +302,26 @@ export const layer = Layer.effect(
             SELECT json_extract(payload_json, '$.fileName') AS file_name
             FROM orchestration_events WHERE sequence = ${sighting.first_sequence}
           `;
-          yield* application.observeAction({
-            attemptId,
-            actionId: sighting.item_id,
-            startedAtMs: sighting.started_at_ms,
-            harness,
-            itemType: sighting.item_type,
-            toolName: sighting.tool_name,
-            touchedPaths: typeof touched?.file_name === "string" ? [touched.file_name] : [],
-            citations,
-          });
+          yield* application.observeAction(
+            {
+              attemptId,
+              actionId: sighting.item_id,
+              startedAtMs: sighting.started_at_ms,
+              harness,
+              itemType: sighting.item_type,
+              toolName: sighting.tool_name,
+              touchedPaths: typeof touched?.file_name === "string" ? [touched.file_name] : [],
+              citations,
+            },
+            close.turn_epoch,
+          );
         }
       }
-      yield* application.closeWindow({ attemptId, closedAtMs: close.closed_at_ms });
+      yield* application.closeWindow({
+        attemptId,
+        closedAtMs: close.closed_at_ms,
+        turnEpoch: close.turn_epoch,
+      });
       yield* sql`
         UPDATE factory_steering_window_closes SET done = 1
         WHERE attempt_id = ${close.attempt_id} AND turn_epoch = ${close.turn_epoch}
@@ -443,6 +450,7 @@ export const layer = Layer.effect(
             ) VALUES (${attemptId}, ${turnEpoch}, ${nativeTurnRef}, ${closedAtMs}, ${after})
             ON CONFLICT (attempt_id, turn_epoch) DO NOTHING
           `;
+          yield* application.recordUnboundAtClose({ attemptId, turnEpoch, closedAtMs });
         },
         Effect.mapError((cause) => new SteeringActionScanError({ cause })),
       ),

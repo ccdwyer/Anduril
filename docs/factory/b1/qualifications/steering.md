@@ -124,6 +124,14 @@ that is not read-only decides. The outcomes are:
 - **Every constraint is `uncheckable` for now.** So `contradicted` cannot occur yet. The first checkable form goes
   to Fable with the classifier and the Q2 calibration.
 - **A period the action scan cannot see gives "not determined", never Ignored**, and the report counts them.
+- **A correction never classified closes as "not determined" too** (Fable, 22:50 UTC). A hand-off with no
+  binding (no revision, no immaterial verdict) when its turn ends is `not_determined` with blind source
+  `unclassified`, whatever the agent did or named; `ignored` is only for bound hand-offs. The row keeps whether
+  the agent named it in the window (`citation_seen`) and its speculative actions; it is counted apart from the
+  other blind sources and never upgraded by a later binding. The PM reads "Correction outcome not determined: the
+  correction was never classified". Scored race trials stay not Applied until the classifier and the Q2
+  calibration land; clarifying a correction immaterial on the author's behalf is allowed only in clearly marked
+  unscored exploration, and never for a plainly material fix.
   Touched paths are project data: they may sit in the factory's local record, never in exported evidence.
 
 ## Q5. What freeze stops (2026-12-06 00:49 UTC)
@@ -510,6 +518,21 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     in place of a fixed sentence (Composer's side finding (a)).
   - A Send that receipt already held as `needs_confirmation` logs one `steer.needs_confirmation`, not a second
     one when classification finds it stale at the same revision.
+  - The activity row for an Applied verdict says the agent acknowledged the correction, not that the work was done,
+    and each not-Applied cause has its own sentence (`not_determined` reads "outcome not determined", never "not
+    applied"). The switch over causes is exhaustive, so a new cause cannot ship without a label (Composer's finding).
+  - Fable, 22:50 UTC: an unbound hand-off at its window's close is `not_determined` with blind source
+    `unclassified` (Live Progress found 8 of 8 live steers called Ignored though the agent named them). The
+    `steer.not_applied` event and the composer receipt carry the blind source (`blindSource`,
+    `notAppliedBlindSource`), and the row records `citation_seen` (migration 22). The turn-end hook records which hand-offs are unbound at that moment, per queued close
+    (`factory_steering_unbound_at_close`), so a binding that lands before the scan decides that turn changes
+    neither its actions nor its close, and another queued close's record does not leak into it. A blind period
+    does not decide a hand-off whose queued close found it unbound: that close records `unclassified`. Known
+    limit: a close already queued when migration 22 runs has no record and is decided with the binding at scan
+    time; B1 has no deployed or scored data, so this is accepted. Fable, 23:14 UTC: accepted with no backfill, on
+    one condition: no scored run uses a database that had a close queued when migration 22 ran (the B1-19 pilot
+    homes are created fresh by the helper). If the factory ever upgrades a database with live runs on it, this
+    limit goes back to Fable first.
 - Q4 wiring, slice 4a (Fable, 20:45 UTC):
   - `SteeringDeliveredText.ts` adds the fixed citation line to every delivered steer; the Claude observer's
     whole-block check reads it from the header, so both sides agree. `citationOf` finds a command's id in an
@@ -540,7 +563,7 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     the deletion, also when the deletion is still ahead of the ingestor. Everything before the scan's first run is
     a blind period too. Blind periods are kept (`factory_steering_blind_periods`) and checked again when a turn is
     decided, so a receipt written later but seen within the period is still not determined. A period only
-    extends. Each "not determined" verdict records its source (`blind_source`: `start`, `prune` or `deletion`),
+    extends. Each "not determined" verdict records its source (`blind_source`: `start`, `prune`, `deletion`, or `unclassified` from Fable's 22:50 ruling),
     so over-coverage from pruning is counted apart (Fable condition 4). The delivery record carries no upstream
     sequence, only its time; recording one is not part of this slice. The unheld-Send scan
     already records the same periods in the shared gap record; the verdict's cause (`not_determined`) is the action

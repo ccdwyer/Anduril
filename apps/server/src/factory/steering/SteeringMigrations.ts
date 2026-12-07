@@ -563,6 +563,23 @@ const migration0021 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN wait_label TEXT`;
 });
 
+// Fable, 22:50 UTC: whether the agent named the correction in its closed window (condition 2),
+// and the hand-offs still unbound when their turn ended, so a later binding never decides them
+// (condition 4).
+const migration0022 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_steering_applications ADD COLUMN citation_seen INTEGER`;
+  yield* sql`
+    CREATE TABLE factory_steering_unbound_at_close (
+      attempt_id TEXT NOT NULL,
+      turn_epoch INTEGER NOT NULL,
+      command_id TEXT NOT NULL,
+      delivery_id TEXT NOT NULL,
+      PRIMARY KEY (attempt_id, turn_epoch, command_id, delivery_id)
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -585,9 +602,10 @@ const loader = Migrator.fromRecord({
   "19_SteeringResendOf": migration0019,
   "20_SteeringActionScan": migration0020,
   "21_SteeringToolWaitLabel": migration0021,
+  "22_SteeringCitationSeen": migration0022,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 21;
+const LATEST_STEERING_MIGRATION_ID = 22;
 
 const run = Migrator.make({});
 

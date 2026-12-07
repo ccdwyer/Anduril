@@ -178,6 +178,25 @@ const verdict = Effect.flatMap(SqlClient.SqlClient, (sql) =>
   `.pipe(Effect.map(([row]) => row ?? null)),
 );
 
+const blindSource = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql<{ readonly blind_source: string | null }>`
+    SELECT blind_source FROM factory_steering_applications WHERE command_id = ${commandId}
+  `.pipe(Effect.map(([row]) => row?.blind_source ?? null)),
+);
+const unclassify = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) => sql`DELETE FROM factory_steering_classifications WHERE command_id = ${commandId}`,
+);
+const classifyImmaterial = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) => sql`
+    INSERT INTO factory_steering_classifications (
+      command_id, attempt, evaluated_revision, classification, cause, confidence,
+      affected_step_ids_json, constraints_json, classified_at
+    ) VALUES (${commandId}, 9, 0, 'immaterial', 'model', 0.9, '[]', '[]', ${iso(20_000)})
+  `,
+);
+
 const APPLIED = { state: "decided", verdict: "applied", cause: null };
 const IGNORED = { state: "decided", verdict: "not_applied", cause: "ignored" };
 const NOT_DETERMINED = { state: "decided", verdict: "not_applied", cause: "not_determined" };
@@ -226,6 +245,127 @@ it.layer(testLayer)("SteeringActionScan", (it) => {
       yield* ingested();
       yield* scanned;
       assert.deepStrictEqual(yield* verdict, IGNORED);
+    }),
+  );
+});
+
+it.layer(testLayer)("SteeringActionScan", (it) => {
+  it.effect(
+    "a correction unbound when its turn ended stays not determined though bound later",
+    () =>
+      Effect.gen(function* () {
+        yield* setup;
+        // Not classified yet: nothing binds the steer while the agent names it and acts.
+        yield* unclassify;
+        yield* message("item:msg", 2_000, "Acting on command:1. Updating the ledger.");
+        yield* edit("item:edit", 3_000);
+        yield* turnEnds();
+        // Classified after the turn ended, before the scan decides it (Fable, 22:50 UTC).
+        yield* classifyImmaterial;
+        yield* ingested();
+        yield* scanned;
+        assert.deepStrictEqual(yield* verdict, NOT_DETERMINED);
+        assert.strictEqual(yield* blindSource, "unclassified");
+      }),
+  );
+});
+
+it.layer(testLayer)("SteeringActionScan", (it) => {
+  it.effect("each queued close keeps the binding its own turn ended with", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* setup;
+      yield* message("item:msg", 2_000, "Acting on command:1. Updating the ledger.");
+      yield* edit("item:edit", 3_000);
+      // Bound when the first turn ends; unbound only when a second one ends, both unscanned.
+      yield* turnEnds();
+      yield* unclassify;
+      yield* sql`
+        INSERT INTO factory_turns (attempt_id, native_turn_ref, turn_epoch)
+        VALUES (${attemptId}, 'provider-turn:2', 2)
+      `;
+      yield* turnEnds(2, "provider-turn:2");
+      yield* classifyImmaterial;
+      yield* ingested();
+      yield* scanned;
+      assert.deepStrictEqual(yield* verdict, APPLIED);
+    }),
+  );
+});
+
+it.layer(testLayer)("SteeringActionScan", (it) => {
+  it.effect(
+    "a later queued close's record does not keep the blind period from an earlier one",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* delivered(1_000);
+        yield* TestClock.adjust("10 seconds");
+        const scan = yield* SteeringActionScan.SteeringActionScan;
+        // Bound when turn 1 ends, unbound when turn 2 ends, bound again: all before the first scan.
+        yield* scan.requestClose({ attemptId, turnEpoch: 1, nativeTurnRef: providerTurn });
+        yield* event("turn.ended", {});
+        yield* unclassify;
+        yield* sql`
+        INSERT INTO factory_turns (attempt_id, native_turn_ref, turn_epoch)
+        VALUES (${attemptId}, 'provider-turn:2', 2)
+      `;
+        yield* ingested();
+        yield* scan.requestClose({ attemptId, turnEpoch: 2, nativeTurnRef: "provider-turn:2" });
+        yield* event("turn.ended", {});
+        yield* classifyImmaterial;
+        yield* ingested();
+        yield* scanned;
+        // Turn 1 decides it, and the scan could not see that turn.
+        assert.deepStrictEqual(yield* verdict, NOT_DETERMINED);
+        assert.strictEqual(yield* blindSource, "start");
+      }),
+  );
+});
+
+it.layer(testLayer)("SteeringActionScan", (it) => {
+  it.effect(
+    "the earliest queued close that found it unbound decides, though a later one is bound",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* delivered(1_000);
+        yield* unclassify;
+        yield* TestClock.adjust("10 seconds");
+        const scan = yield* SteeringActionScan.SteeringActionScan;
+        // Unbound when turn 1 ends, bound when turn 2 ends: both before the first scan.
+        yield* scan.requestClose({ attemptId, turnEpoch: 1, nativeTurnRef: providerTurn });
+        yield* event("turn.ended", {});
+        yield* classifyImmaterial;
+        yield* sql`
+        INSERT INTO factory_turns (attempt_id, native_turn_ref, turn_epoch)
+        VALUES (${attemptId}, 'provider-turn:2', 2)
+      `;
+        yield* ingested();
+        yield* scan.requestClose({ attemptId, turnEpoch: 2, nativeTurnRef: "provider-turn:2" });
+        yield* event("turn.ended", {});
+        yield* ingested();
+        yield* scanned;
+        // Turn 1 decides it, and found it unbound (Fable, 22:50 and 23:14 UTC).
+        assert.deepStrictEqual(yield* verdict, NOT_DETERMINED);
+        assert.strictEqual(yield* blindSource, "unclassified");
+      }),
+  );
+});
+
+it.layer(testLayer)("SteeringActionScan", (it) => {
+  it.effect("an unbound close queued before the first scan says unclassified, not start", () =>
+    Effect.gen(function* () {
+      yield* delivered(1_000);
+      yield* unclassify;
+      yield* TestClock.adjust("10 seconds");
+      const scan = yield* SteeringActionScan.SteeringActionScan;
+      yield* scan.requestClose({ attemptId, turnEpoch: 1, nativeTurnRef: providerTurn });
+      yield* event("turn.ended", {});
+      yield* ingested();
+      yield* scanned;
+      assert.deepStrictEqual(yield* verdict, NOT_DETERMINED);
+      assert.strictEqual(yield* blindSource, "unclassified");
     }),
   );
 });

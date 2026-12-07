@@ -7,7 +7,9 @@ import {
   type FactoryEventKind,
   FactoryRequestId,
   FactorySteeringPayload,
+  type SteeringBlindSource,
   SteeringEventPayload,
+  type SteeringNotAppliedCause,
 } from "@t3tools/contracts";
 import { FACTORY_COORDINATOR_EMITTER_PREFIX } from "@t3tools/shared/factoryActivity";
 import * as Effect from "effect/Effect";
@@ -39,6 +41,36 @@ const bounded = (label: string) =>
 
 const kindOf = (type: SteeringEventPayload["type"]): FactoryEventKind =>
   type.startsWith("effect.") ? "effect" : type.startsWith("decision.") ? "decision" : "steer";
+
+/** Each cause says what the factory saw, not more (Composer, agreed with Steering). */
+const undeterminedLabel = (source: SteeringBlindSource | undefined): string => {
+  switch (source) {
+    // Fable, 22:50 UTC: never bound, so nothing the agent did could be judged against it.
+    case "unclassified":
+      return "Correction outcome not determined: the correction was never classified";
+    case "start":
+    case "prune":
+    case "deletion":
+    case undefined:
+      return "Correction outcome not determined: the factory could not see part of the run";
+  }
+};
+
+const notAppliedLabel = (
+  cause: SteeringNotAppliedCause,
+  source: SteeringBlindSource | undefined,
+): string => {
+  switch (cause) {
+    case "ignored":
+      return "Correction not acted on: no action after it reached the agent named it";
+    case "speculative":
+      return "Correction not confirmed: the agent's action did not show it had the changed plan";
+    case "contradicted":
+      return "Correction not followed: the agent's action broke one of its rules";
+    case "not_determined":
+      return undeterminedLabel(source);
+  }
+};
 
 /** What the PM reads in the activity rows; ids and states only, never the instruction text. */
 const labelOf = (payload: SteeringEventPayload): string => {
@@ -74,9 +106,10 @@ const labelOf = (payload: SteeringEventPayload): string => {
     case "steer.continued":
       return "Correction carried into the next turn";
     case "steer.applied":
-      return "Correction applied";
+      // The agent named it: an acknowledgement, not proof the work was done (Fable Q4).
+      return "Correction acknowledged by the agent (not proof the work was done)";
     case "steer.not_applied":
-      return `Correction not applied: ${payload.cause}`;
+      return notAppliedLabel(payload.cause, payload.blindSource);
     case "steer.verified":
       return payload.passed ? "Check passed" : `Check failed: ${payload.checkRef}`;
     case "stop.received":

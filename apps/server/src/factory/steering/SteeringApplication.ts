@@ -4,6 +4,7 @@ import {
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
+  type SteeringBlindSource as BlindSource,
   type SteeringNotAppliedCause,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -61,7 +62,7 @@ export type SteeringActionEffect =
  * separate, later fact that Applied never implies.
  */
 /** Why the scan was blind: before its first run, a pruned event log, or a deleted thread. */
-export type SteeringBlindSource = "start" | "prune" | "deletion";
+export type SteeringBlindSource = Exclude<BlindSource, "unclassified">;
 
 export class SteeringApplication extends Context.Service<
   SteeringApplication,
@@ -72,17 +73,22 @@ export class SteeringApplication extends Context.Service<
      */
     readonly observeAction: (
       action: SteeringObservedAction,
+      /** The queued turn close deciding it, whose recorded bindings it uses. */
+      closingTurnEpoch?: number,
     ) => Effect.Effect<
       ReadonlyArray<{ readonly commandId: CommandId; readonly effect: SteeringActionEffect }>,
       ApplicationError
     >;
     /**
      * The turn or attempt ended: every hand-off delivered to it by then with no deciding action is
-     * ignored. A hand-off delivered later belongs to a later turn and stays open.
+     * ignored, or "not determined" when it was never bound (Fable, 22:50 UTC). A hand-off
+     * delivered later belongs to a later turn and stays open.
      */
     readonly closeWindow: (input: {
       readonly attemptId: FactoryAttemptId;
       readonly closedAtMs: number;
+      /** The queued turn close, whose recorded bindings it uses. */
+      readonly turnEpoch?: number;
     }) => Effect.Effect<number, ApplicationError>;
     /**
      * Fable Q4, 20:45 UTC: the action scan was blind for a period, so open hand-offs it could have
@@ -95,6 +101,16 @@ export class SteeringApplication extends Context.Service<
       readonly source: SteeringBlindSource;
     }) => Effect.Effect<number, ApplicationError>;
     /** The bound revision of a material command reached the agent; from now on it can decide. */
+    /**
+     * The turn ended: records which hand-offs delivered to it by then are unbound now, so a binding
+     * that arrives before the scan decides the turn changes nothing (Fable, 22:50 UTC condition 4).
+     * Runs in the transaction that ends the turn.
+     */
+    readonly recordUnboundAtClose: (input: {
+      readonly attemptId: FactoryAttemptId;
+      readonly turnEpoch: number;
+      readonly closedAtMs: number;
+    }) => Effect.Effect<void, ApplicationError>;
     readonly recordRevisionDelivered: (input: {
       readonly commandId: CommandId;
       readonly intentRevision: FactoryIntentRevision;
@@ -190,6 +206,38 @@ const make = Effect.gen(function* () {
     } satisfies Binding;
   });
 
+  // As it stood when the hand-off's turn ended: unbound then stays unbound for its verdict.
+  const bindingAtClose = Effect.fn("SteeringApplication.bindingAtClose")(function* (
+    row: CandidateRow,
+    turnEpoch: number | undefined,
+  ) {
+    const unbound =
+      turnEpoch === undefined
+        ? []
+        : yield* sql`
+            SELECT 1 AS unbound FROM factory_steering_unbound_at_close
+            WHERE attempt_id = ${row.target_attempt_id} AND turn_epoch = ${turnEpoch}
+              AND command_id = ${row.command_id} AND delivery_id = ${row.delivery_id}
+          `;
+    return unbound.length > 0 ? null : yield* bindingOf(row.command_id);
+  });
+
+  // The queued close that will decide the hand-off (the first in commit order whose turn ended
+  // after it was delivered) found it unbound: that close decides it as unclassified.
+  const awaitsUnboundClose = (row: CandidateRow) =>
+    sql<{ readonly unbound: number }>`
+      SELECT EXISTS (
+        SELECT 1 FROM factory_steering_unbound_at_close u
+        WHERE u.attempt_id = w.attempt_id AND u.turn_epoch = w.turn_epoch
+          AND u.command_id = ${row.command_id} AND u.delivery_id = ${row.delivery_id}
+      ) AS unbound
+      FROM factory_steering_window_closes w
+      WHERE w.attempt_id = ${row.target_attempt_id} AND w.done = 0
+        AND w.closed_at_ms >= ${Date.parse(row.delivered_at)}
+      ORDER BY w.after_sequence
+      LIMIT 1
+    `.pipe(Effect.map(([deciding]) => deciding?.unbound === 1));
+
   const eventFor = (row: CandidateRow) => ({
     requestId: FactoryRequestId.make(row.request_id),
     stepId: FactoryStepId.make(row.step_id),
@@ -215,14 +263,20 @@ const make = Effect.gen(function* () {
           readonly intentRevision: number | null;
           readonly actionId: string;
         }
-      | { readonly applied: false; readonly cause: SteeringNotAppliedCause },
+      | {
+          readonly applied: false;
+          readonly cause: SteeringNotAppliedCause;
+          readonly blindSource?: BlindSource;
+        },
     actionId: string | null,
   ) {
     const now = DateTime.formatIso(yield* DateTime.now);
+    const blindSource = verdict.applied ? undefined : verdict.blindSource;
     const [decided] = yield* sql<{ readonly read_only_skipped: number }>`
       UPDATE factory_steering_applications
       SET state = 'decided', verdict = ${verdict.applied ? "applied" : "not_applied"},
-          cause = ${verdict.applied ? null : verdict.cause}, deciding_action_id = ${actionId},
+          cause = ${verdict.applied ? null : verdict.cause}, blind_source = ${blindSource ?? null},
+          deciding_action_id = ${actionId},
           intent_revision = ${verdict.applied ? verdict.intentRevision : null}, decided_at = ${now}
       WHERE command_id = ${row.command_id} AND delivery_id = ${row.delivery_id}
         AND state = 'open'
@@ -238,6 +292,7 @@ const make = Effect.gen(function* () {
           commandId,
           deliveryId: row.delivery_id,
           cause: verdict.cause,
+          ...(blindSource === undefined ? {} : { blindSource }),
           actionId,
           readOnlySkipped: decided.read_only_skipped,
         },
@@ -312,7 +367,7 @@ const make = Effect.gen(function* () {
 
   const observeAction: SteeringApplication["Service"]["observeAction"] = Effect.fn(
     "SteeringApplication.observeAction",
-  )(function* (action) {
+  )(function* (action, closingTurnEpoch) {
     return yield* store(
       sql.withTransaction(
         Effect.gen(function* () {
@@ -338,7 +393,7 @@ const make = Effect.gen(function* () {
               results.push({ commandId, effect: { _tag: "ReadOnlySkipped" } });
               continue;
             }
-            const binding = yield* bindingOf(row.command_id);
+            const binding = yield* bindingAtClose(row, closingTurnEpoch);
             if (!decidable(row, binding, action.startedAtMs)) {
               yield* sql`
                 UPDATE factory_steering_applications
@@ -365,7 +420,7 @@ const make = Effect.gen(function* () {
 
   const closeWindow: SteeringApplication["Service"]["closeWindow"] = Effect.fn(
     "SteeringApplication.closeWindow",
-  )(function* ({ attemptId, closedAtMs }) {
+  )(function* ({ attemptId, closedAtMs, turnEpoch }) {
     return yield* store(
       sql.withTransaction(
         Effect.gen(function* () {
@@ -373,7 +428,28 @@ const make = Effect.gen(function* () {
           for (const row of yield* candidates(attemptId)) {
             if (Date.parse(row.delivered_at) > closedAtMs) continue;
             yield* openRow(row);
-            if (yield* decide(row, { applied: false, cause: "ignored" }, null)) count += 1;
+            // Kept on the row whatever the verdict (Fable, 22:50 UTC condition 2).
+            yield* sql`
+              UPDATE factory_steering_applications
+              SET citation_seen = EXISTS (
+                SELECT 1 FROM factory_steering_citations
+                WHERE command_id = ${row.command_id} AND attempt_id = ${row.target_attempt_id}
+                  AND cited_at_ms BETWEEN ${Date.parse(row.delivered_at)} AND ${closedAtMs}
+              )
+              WHERE command_id = ${row.command_id} AND delivery_id = ${row.delivery_id}
+                AND state = 'open'
+            `;
+            // Never bound, so nothing it did can be judged against it: not "ignored", even when
+            // it acted or named the correction (Fable, 22:50 UTC).
+            const verdict =
+              (yield* bindingAtClose(row, turnEpoch)) === null
+                ? ({
+                    applied: false,
+                    cause: "not_determined",
+                    blindSource: "unclassified",
+                  } as const)
+                : ({ applied: false, cause: "ignored" } as const);
+            if (yield* decide(row, verdict, null)) count += 1;
           }
           return count;
         }),
@@ -397,14 +473,15 @@ const make = Effect.gen(function* () {
             for (const row of yield* candidates(attempt.target_attempt_id)) {
               // Delivered after the blind period: the scan sees all of its window.
               if (Date.parse(row.delivered_at) > throughMs) continue;
+              // Never bound when its turn ended: its queued close says so, whatever the scan saw.
+              if (yield* awaitsUnboundClose(row)) continue;
               yield* openRow(row);
-              if (!(yield* decide(row, { applied: false, cause: "not_determined" }, null)))
-                continue;
-              yield* sql`
-                UPDATE factory_steering_applications SET blind_source = ${source}
-                WHERE command_id = ${row.command_id} AND delivery_id = ${row.delivery_id}
-              `;
-              count += 1;
+              const verdict = {
+                applied: false,
+                cause: "not_determined",
+                blindSource: source,
+              } as const;
+              if (yield* decide(row, verdict, null)) count += 1;
             }
           }
           return count;
@@ -491,10 +568,30 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const recordUnboundAtClose: SteeringApplication["Service"]["recordUnboundAtClose"] = Effect.fn(
+    "SteeringApplication.recordUnboundAtClose",
+  )(function* ({ attemptId, turnEpoch, closedAtMs }) {
+    return yield* store(
+      Effect.gen(function* () {
+        for (const row of yield* candidates(attemptId)) {
+          if (Date.parse(row.delivered_at) > closedAtMs) continue;
+          if ((yield* bindingOf(row.command_id)) !== null) continue;
+          yield* sql`
+            INSERT INTO factory_steering_unbound_at_close (
+              attempt_id, turn_epoch, command_id, delivery_id
+            ) VALUES (${attemptId}, ${turnEpoch}, ${row.command_id}, ${row.delivery_id})
+            ON CONFLICT DO NOTHING
+          `;
+        }
+      }),
+    );
+  });
+
   return SteeringApplication.of({
     observeAction,
     closeWindow,
     markUndetermined,
+    recordUnboundAtClose,
     recordRevisionDelivered,
     recordVerification,
   });
