@@ -22,8 +22,16 @@ export const COMPETING_WITHIN_MS = 1_000;
 /** How long the second Send waits for the first to advance the revision, inside that second. */
 export const COMPETING_ADVANCE_WAIT_MS = 900;
 
+/** The session subject the driver issues for author A or B, never a credential. */
+export const competingSubject = (author: string) => `b1-drill-author-${author.toLowerCase()}`;
+
 export interface CompetingSend {
   readonly commandId: string;
+  /**
+   * Fable Q9: the subject steering recorded for this Send, from `factory_steering_actors`; null
+   * when none was recorded, absent from older records.
+   */
+  readonly sessionSubject?: string | null;
   readonly expectedRevision: number;
   /** Host clock, ms. */
   readonly sentAtMs: number;
@@ -100,6 +108,18 @@ export function competingOutcome(record: CompetingTrialRecord): DrillOutcome {
   } else {
     const gap = second.sentAtMs - first.sentAtMs;
     part("second within 1 s", gap <= COMPETING_WITHIN_MS, `gap ${gap} ms`);
+    // Fable Q9: the row runs with two separate sessions, the two the driver issued, as steering
+    // recorded them (Sol S3: steering's "server" fallback is no session at all).
+    const subjects = [first.sessionSubject, second.sessionSubject];
+    part(
+      "two separate sessions",
+      subjects[0] === competingSubject("A") && subjects[1] === competingSubject("B"),
+      subjects.some((each) => each === undefined)
+        ? "sessions not recorded (older driver)"
+        : subjects.some((each) => each === null)
+          ? "no session recorded for a Send"
+          : `recorded ${subjects.join(" and ")}, not the two issued sessions`,
+    );
     part(
       "second carried a stale revision",
       record.revisionAtSecond !== null && second.expectedRevision < record.revisionAtSecond,

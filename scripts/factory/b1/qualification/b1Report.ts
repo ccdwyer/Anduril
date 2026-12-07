@@ -53,6 +53,10 @@ export const B1_16_WORDING = "part one passed; part two not met, accepted by Chr
 export const Q6_SENTENCE =
   "A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the pilot (D9, Chris 2026-12-07 15:19:53 UTC).";
 
+/** Fable Q9 (2026-12-06 06:20 UTC): the B1 report must say this, as given. */
+export const Q9_SENTENCE =
+  "separation of author, PM and owner between real people was not exercised, and everyone with an operate session held every power";
+
 export const UNSCORED_HEADLINE =
   "**B1 is not passed by this report.** No run here is scored: scoring waits on the § 11 items below and Fable's signoff. Every count is unscored driver evidence.";
 
@@ -293,6 +297,7 @@ export function renderB1Report(input: B1ReportInput): string {
     `| B1-16 | Credential reach (A-5 probes, Codex sandbox read scope) | § 11 | not from trial records | not from trial records | ${B1_16_WORDING} |`,
     "",
     `- B1-16: ${B1_16_WORDING}. ${Q6_SENTENCE}`,
+    `- Q9: every session with \`orchestration:operate\` acted as one principal, \`environment-owner\`; ${Q9_SENTENCE}. Two principals were tested only at the identity lookup, through the real steering handlers.`,
     "- A trial that held is what the driver can see, never a scored result. R6 counts 10 of 10 over the race classes; R8 to R10 need 100 samples per harness (N8).",
     "",
     "## § 3.7 drills (2 of 2 per drill per harness; each variant counted apart)",

@@ -6,6 +6,7 @@ import {
   type Evidence,
   GATES,
   Q6_SENTENCE,
+  Q9_SENTENCE,
   renderB1Report,
   UNSCORED_HEADLINE,
 } from "./b1Report.ts";
@@ -72,6 +73,20 @@ describe("B1-20 qualification report", () => {
     );
     assert.include(report, `- B1-16: ${B1_16_WORDING}. ${Q6_SENTENCE}`);
     assert.include(report, `- Q6: ${Q6_SENTENCE}`);
+  });
+
+  it("says that author, PM and owner were never separated between real people (Fable Q9)", () => {
+    const report = renderB1Report(full());
+    assert.strictEqual(
+      Q9_SENTENCE,
+      "separation of author, PM and owner between real people was not exercised, and everyone with an operate session held every power",
+    );
+    // Sol S4: said once, by the gates.
+    assert.strictEqual(report.split(Q9_SENTENCE).length, 2);
+    assert.include(
+      report,
+      `acted as one principal, \`environment-owner\`; ${Q9_SENTENCE}. Two principals were tested only at the identity lookup`,
+    );
   });
 
   it("needs each source of a gate on each harness (Sol S1, S2, S6)", () => {
