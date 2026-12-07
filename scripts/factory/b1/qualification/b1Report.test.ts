@@ -195,10 +195,13 @@ describe("B1-20 qualification report", () => {
           { harness: "codex", held: true, driver: dirty },
           { harness: "codex", held: true, driver: null },
         ],
-        // Clean, but another commit: mixed, not dirty.
-        race: [...both([true]), { harness: "claudeAgent", held: true, driver: other }],
+        // Another commit: mixed. One dirty end-of-turn race, also in end_of_turn (Sol S2).
+        race: [
+          ...both([true]),
+          { harness: "claudeAgent", held: true, driver: other },
+          { harness: "codex", held: true, driver: dirty },
+        ],
         continuation: [...trials("claudeAgent", [true]), { harness: "codex", held: true }],
-        // end_of_turn repeats race, so its records are not flagged twice.
         end_of_turn: [{ harness: "codex", held: true, driver: dirty }],
       },
     });
@@ -207,8 +210,10 @@ describe("B1-20 qualification report", () => {
       "- not clean committed evidence: drain on codex, 2 with uncommitted driver changes and 1 with no driver recorded",
       "- not clean committed evidence: continuation on codex, 1 with no driver recorded",
     ]);
-    assert.isFalse(
-      missing.some((line) => /not clean committed evidence: (race|end_of_turn)/.test(line)),
+    // The trial is flagged once, under race, never under end_of_turn.
+    assert.deepStrictEqual(
+      missing.filter((line) => /not clean committed evidence: (race|end_of_turn)/.test(line)),
+      ["- not clean committed evidence: race on codex, 1 with uncommitted driver changes"],
     );
     assert.include(
       report,

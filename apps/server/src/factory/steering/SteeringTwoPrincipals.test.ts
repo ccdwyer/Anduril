@@ -269,7 +269,8 @@ it.effect("person B holds none of person A's powers, on every steering write", (
       )).mode,
       "drain",
     );
-    // The same mode again changes nothing.
+    // The same mode again, and the lead's loosen, change nothing and record no actor (Sol S1).
+    const afterDrain = (yield* actors).length;
     assert.deepInclude(
       yield* rpc.setControl(
         { mode: "drain", reason: TrimmedNonEmptyString.make("again") },
@@ -281,6 +282,7 @@ it.effect("person B holds none of person A's powers, on every steering write", (
       rpc.setControl({ mode: "open", reason: TrimmedNonEmptyString.make("drill over") }, sessionA),
     );
     assert.equal(loosen.reason, "loosen_needs_owner");
+    assert.equal((yield* actors).length, afterDrain);
     assert.deepInclude(
       yield* rpc.setControl(
         { mode: "open", reason: TrimmedNonEmptyString.make("drill over") },

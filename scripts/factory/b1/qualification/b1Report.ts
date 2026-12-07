@@ -238,7 +238,7 @@ function cell(evidence: ReadonlyArray<Evidence>): string {
  * clean evidence of any commit. Each record set with such trials gets a line, per harness, so none
  * passes into a report unnoticed. `end_of_turn` repeats `race` and is left out.
  */
-export function provenanceGaps(evidence: B1ReportInput["evidence"]): Array<string> {
+function provenanceGaps(evidence: B1ReportInput["evidence"]): Array<string> {
   return (Object.keys(evidence) as Array<EvidenceKind>)
     .filter((kind) => kind !== "end_of_turn")
     .flatMap((kind) =>
@@ -258,7 +258,7 @@ export function provenanceGaps(evidence: B1ReportInput["evidence"]): Array<strin
 }
 
 /** More than one driver commit across the trials; null when one or none. */
-export function mixedDriverLine(evidence: ReadonlyArray<Evidence>): string | null {
+function mixedDriverLine(evidence: ReadonlyArray<Evidence>): string | null {
   const commits = new Set(evidence.flatMap((each) => (each.driver ? [each.driver.commit] : [])));
   return commits.size < 2
     ? null
