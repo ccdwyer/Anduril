@@ -4690,6 +4690,10 @@ function raceReportText(outDir: string) {
     text: [
       renderRaceReport(records),
       ...(claude ? [renderQ8Report(records)] : []),
+      // Sol R1 S2: the publication race's refusals, by the same rule as the drills.
+      ...(records.some((record) => record.raceClass === "publication")
+        ? [["", ...renderUnboundLines(unboundRefusals(records)), ""].join("\n")]
+        : []),
       renderStopReport(records),
       renderRerouteReport(records),
     ].join("\n"),
@@ -5041,7 +5045,7 @@ function b1ReportText(outDir: string) {
     },
     unreadable,
     // Fable 19:59 UTC: every unbound_turn refusal the publish-fixture trials recorded.
-    unbound: unboundRefusals([...drills, ...fence.records]),
+    unbound: unboundRefusals([...race.records, ...drills, ...fence.records]),
     sections: [run, steer, race, continuation, drill, fence, stop].map((each) => each.text),
   });
 }

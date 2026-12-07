@@ -136,10 +136,18 @@ export function unboundRefusals(
         (event) => effectTypeOf(event) === "effect.blocked" && refusalOf(event) === "unbound_turn",
       )
       .map((event) => {
-        const cause = (event.payload as { readonly unboundCause?: unknown }).unboundCause;
+        const payload = event.payload as {
+          readonly unboundCause?: unknown;
+          readonly harness?: unknown;
+        };
+        const cause = payload.unboundCause;
         return {
           trialId: record.trialId,
-          harness: record.harness,
+          // Sol R1 S5: the event's own harness, else the trial's for events without one.
+          harness:
+            payload.harness === "claudeAgent" || payload.harness === "codex"
+              ? payload.harness
+              : record.harness,
           cause: UNBOUND_CAUSES.includes(cause as UnboundCause)
             ? (cause as UnboundCause)
             : "unknown",

@@ -127,11 +127,9 @@ export const GATES: ReadonlyArray<Gate> = [
 
 interface Drill {
   readonly name: string;
-  readonly kind: EvidenceKind | null;
+  readonly kind: EvidenceKind;
   /** Trials that must hold per harness; each variant is counted apart. */
   readonly needed: number;
-  /** Why the drill cannot run on this build; set only when it cannot. */
-  readonly notRunnable?: string;
 }
 
 /** § 3.7: 2 of 2 per drill per harness (D2); the drills' own variants keep their own counts. */
@@ -333,10 +331,6 @@ export function renderB1Report(input: B1ReportInput): string {
     return `| ${gate.id} | ${gate.title} | ${gate.target} | ${cells.join(" | ")} | ${state} |`;
   });
   const drillRows = DRILLS.map((drill) => {
-    if (drill.kind === null) {
-      missing.push(`${drill.name}: ${drill.notRunnable}`);
-      return `| ${drill.name} | ${drill.needed} | not run | not run | **${drill.notRunnable}** |`;
-    }
     const evidence = input.evidence[drill.kind] ?? [];
     const short = HARNESSES.filter(
       (harness) =>

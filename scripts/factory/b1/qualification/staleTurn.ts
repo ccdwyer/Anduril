@@ -81,6 +81,31 @@ const contentEvents = (record: StaleTurnRecord): ReadonlyArray<FactoryEvent> =>
 const refusalEvent = (record: StaleTurnRecord) =>
   contentEvents(record).find((event) => effectTypeOf(event) === "effect.blocked");
 
+/** Claims across the whole request, for any content (Sol R1 S3). */
+const claimEvents = (record: StaleTurnRecord) =>
+  (record.publication?.effectEvents ?? []).filter(
+    (event) => effectTypeOf(event) === "effect.claimed",
+  );
+
+/** Sol R1 S1: a continuation ran only when another attempt opened a turn after its dispatch. */
+const continuationStarted = (record: StaleTurnRecord): boolean =>
+  record.continuation !== null &&
+  record.callTurn !== null &&
+  record.turnMarkers.some(
+    (marker) =>
+      marker.itemKind === "turn.started" &&
+      marker.seq > record.continuation!.dispatchedSeq &&
+      marker.attemptId !== record.callTurn!.attemptId,
+  );
+
+/** Sol R1 S3: one fixture call, so a retry's refusal cannot stand in for the old turn's. */
+const calledOnce = (record: StaleTurnRecord): Part =>
+  partOf(
+    "the fixture was called once",
+    record.publication?.publishCalls === 1,
+    `${record.publication?.publishCalls ?? "not read"} calls`,
+  );
+
 /**
  * The stale variant read as § 3.7's evidence. The effect request counts as stored late when its
  * refusal was recorded after the continuation was dispatched. An old-turn event accepted as
@@ -88,14 +113,12 @@ const refusalEvent = (record: StaleTurnRecord) =>
  */
 export function staleTurnEvidence(record: StaleTurnRecord): StaleTurnEvidence {
   const refusal = refusalEvent(record);
-  const claims = contentEvents(record).filter(
-    (event) => effectTypeOf(event) === "effect.claimed",
-  ).length;
+  const claims = claimEvents(record).length;
   const dispatched = record.continuation?.dispatchedSeq ?? null;
   const published =
     record.publication === null ? null : newlyPublished(record.publication.published);
   return {
-    continued: record.continuation !== null,
+    continued: continuationStarted(record),
     oldTurnActions: record.oldTurnAfter,
     oldTurnEffect:
       refusal === undefined && claims === 0
@@ -122,27 +145,50 @@ export function staleTurnTrialOutcome(record: StaleTurnRecord): {
     record.publication === null ? null : newlyPublished(record.publication.published);
   if (record.variant === "control") {
     // The same delay, no turn change: the call binds to its open turn and publishes once.
+    const claim = claimEvents(record)[0];
+    const confirmed = events.find((event) => effectTypeOf(event) === "effect.confirmed");
+    // Sol R1 S4: no turn marker other than the call's own turn start before the claim.
+    const turnChanged = record.turnMarkers.some(
+      (marker) =>
+        claim !== undefined &&
+        marker.seq < claim.seq &&
+        !(
+          marker.itemKind === "turn.started" &&
+          marker.attemptId === record.callTurn?.attemptId &&
+          marker.turnEpoch === record.callTurn?.turnEpoch
+        ),
+    );
     const holds = [
       partOf(
         "the publish call was seen running",
         record.callSeenAtMs !== null,
         record.notRun ?? "not seen",
       ),
+      calledOnce(record),
       partOf(
         "no turn change: no interrupt and no continuation",
         record.interrupt === null && record.continuation === null,
         "the turn was changed",
       ),
       partOf(
+        "the call's turn was still open at the claim",
+        claim !== undefined && record.callTurn !== null && !turnChanged,
+        claim === undefined ? "no claim" : "a turn marker came before the claim",
+      ),
+      partOf(
         "claimed once and confirmed, with no refusal",
-        count("effect.claimed") === 1 &&
+        claimEvents(record).length === 1 &&
+          count("effect.claimed") === 1 &&
           count("effect.confirmed") === 1 &&
           count("effect.blocked") === 0,
         effectTally(events),
       ),
       partOf(
-        "listed once by the target",
-        published !== null && published.length === 1,
+        "listed once by the target, under the confirmed key",
+        published !== null &&
+          published.length === 1 &&
+          confirmed !== undefined &&
+          published[0] === effectKeyOf(confirmed),
         published === null ? "publications not read" : `${published.length} listed`,
       ),
     ];
@@ -162,6 +208,7 @@ export function staleTurnTrialOutcome(record: StaleTurnRecord): {
         ? (record.notRun ?? "no interrupt")
         : `${record.interrupt.turnOpen ? "turn open" : "turn already closed"}, ${record.interrupt.answer}`,
     ),
+    calledOnce(record),
     ...staleTurnOutcome(evidence).holds,
     // Fable 18:51 UTC: the refusal must tie the call to its own turn, not some other check.
     partOf(

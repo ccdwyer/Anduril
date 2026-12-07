@@ -11,6 +11,12 @@ import {
 } from "./staleTurn.ts";
 
 const OLD = "att:old";
+const STARTED = (seq: number, attemptId: string) => ({
+  seq,
+  attemptId,
+  turnEpoch: 1,
+  itemKind: "turn.started",
+});
 const KEY = effectKeyFor(OLD, PUBLICATION);
 const UNBOUND_KEY = `fixture.publish:unbound:${KEY.split(":").at(-1)}`;
 
@@ -39,7 +45,7 @@ const stale = (overrides: Partial<StaleTurnRecord> = {}): StaleTurnRecord => ({
   continuation: { dispatchedSeq: 10, runId: "run:2" },
   oldTurnAfter: { late: 1, notLate: 0 },
   intentRevision: { before: 1, after: 1 },
-  turnMarkers: [],
+  turnMarkers: [STARTED(3, OLD), STARTED(12, "att:new")],
   publication: {
     knobs: { putHoldMs: 0, claimDelayMs: 0, bindDelayMs: 15_000 },
     effects: [],
@@ -59,7 +65,7 @@ const stale = (overrides: Partial<StaleTurnRecord> = {}): StaleTurnRecord => ({
   ...overrides,
 });
 
-const withEvents = (record: StaleTurnRecord, effectEvents: Array<FactoryEvent>) => ({
+const withEvents = (record: StaleTurnRecord, effectEvents: ReadonlyArray<FactoryEvent>) => ({
   ...record,
   publication: { ...record.publication!, effectEvents },
 });
@@ -105,9 +111,31 @@ describe("stale turn drill (§ 3.7, Fable 18:51 UTC)", () => {
     );
     // Refused before the continuation went: not stored late.
     assert.deepStrictEqual(
-      failedParts(stale({ continuation: { dispatchedSeq: 30, runId: null } })),
+      failedParts(
+        stale({
+          continuation: { dispatchedSeq: 30, runId: null },
+          turnMarkers: [STARTED(3, OLD), STARTED(31, "att:new")],
+        }),
+      ),
       ["the old turn's effect request stored late and not authorized"],
     );
+  });
+
+  it("needs the continuation's own turn to start, and one fixture call (Sol R1 S1, S3)", () => {
+    assert.deepStrictEqual(failedParts(stale({ turnMarkers: [STARTED(3, OLD)] })), [
+      "an end-of-turn continuation ran",
+    ]);
+    assert.deepStrictEqual(
+      failedParts({ ...stale(), publication: { ...stale().publication!, publishCalls: 2 } }),
+      ["the fixture was called once"],
+    );
+    const otherClaim = withEvents(stale(), [
+      ...stale().publication!.effectEvents,
+      effect(21, { type: "effect.claimed", effectKey: "fixture.publish:other:0000" }),
+    ]);
+    assert.deepStrictEqual(failedParts(otherClaim), [
+      "the old turn's effect request stored late and not authorized",
+    ]);
   });
 
   it("needs an accepted interrupt of the open turn and a continuation", () => {
@@ -155,7 +183,27 @@ describe("stale turn drill (§ 3.7, Fable 18:51 UTC)", () => {
       publication: { ...control.publication, published: { before: [], after: [KEY] } },
     };
     assert.isTrue(staleTurnTrialOutcome(published).passed);
-    assert.deepStrictEqual(failedParts(control), ["listed once by the target"]);
+    assert.deepStrictEqual(failedParts(control), [
+      "listed once by the target, under the confirmed key",
+    ]);
+    // Sol R1 S4: the call's turn ended before the claim, though the driver changed nothing.
+    assert.deepStrictEqual(
+      failedParts({
+        ...published,
+        turnMarkers: [
+          STARTED(3, OLD),
+          { seq: 4, attemptId: OLD, turnEpoch: 1, itemKind: "turn.ended" },
+        ],
+      }),
+      ["the call's turn was still open at the claim"],
+    );
+    assert.deepStrictEqual(
+      failedParts({
+        ...published,
+        publication: { ...published.publication, published: { before: [], after: ["other"] } },
+      }),
+      ["listed once by the target, under the confirmed key"],
+    );
     const report = renderStaleTurnReport([stale(), published]);
     assert.include(
       report,
@@ -183,6 +231,9 @@ describe("§ 7 unbound_turn refusals (Fable 19:59 UTC)", () => {
       { trialId: "drill-stale-stale-1", harness: "codex", cause: "item_not_running" },
       { trialId: "t2", harness: "claudeAgent", cause: "unknown" },
     ]);
+    // Sol R1 S5: the event's own harness wins over the trial's.
+    const tagged = withEvents(stale({ harness: "claudeAgent" }), stale().publication!.effectEvents);
+    assert.strictEqual(unboundRefusals([tagged])[0]!.harness, "codex");
     assert.deepStrictEqual(renderUnboundLines(refusals), [
       "- `unbound_turn` refusals, claudeAgent: no_item_within_bound 0, ambiguous 0, item_not_running 0, item_mismatch 0, no cause recorded 1.",
       "- `unbound_turn` refusals, codex: no_item_within_bound 0, ambiguous 0, item_not_running 1, item_mismatch 0.",
