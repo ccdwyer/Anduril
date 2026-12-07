@@ -6,8 +6,8 @@ into the register amendment that comes before B1 scoring, and that amendment nee
 blob. Live-progress rulings are in [`live-progress.md`](live-progress.md).
 
 All rulings were made by Claude Fable 5.2, an AI model, as Chris's single delegate in T3 thread
-`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. Fable ruled from the builder's description, plan 3.4 and 3.5 and the signed
-register, without reading the branch. There is no independent second reviewer. Each ruling permits
+`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. Fable ruled mostly from the builder's description, with plan 3.4 and 3.5 and
+the signed register. There is no independent second reviewer. Each ruling permits
 implementation, not scoring.
 
 ## Q1. Retroactive staleness (2026-12-05 22:43 UTC)
@@ -115,7 +115,7 @@ that is not read-only decides. The outcomes are:
 - **The "mid-step corrections, 10 of 10" row is not scored from Applied alone.** Each scored correction needs an
   outcome the trial driver can verify in the fabricated workload; a trial counts only when Applied and that check
   both hold.
-- **A bound revision reaches the agent by one follow-up** (slice 4b, not built). When a delivered command is
+- **A bound revision reaches the agent by one follow-up** (slice 4b, built). When a delivered command is
   classified material, steering sends into the same attempt the header and a fixed line binding it to the
   revision, which also tells the agent how to cite it. Ties are per delivery: the original and at most one
   follow-up, each by its whole text. An immaterial result sends nothing; an ambiguous one nothing until resolved.
@@ -238,7 +238,7 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
        nothing to it, as every other harness does (a security review of c5c46cd632; recorded under Fable's 18:30
        rule, not fixed). Refusing the prompt would refuse the person's own words for text they did not write.
     2. Header-like text cannot mark a steer delivered unless it sits at the start of a block and carries the whole
-       delivered text of a command in flight on that thread (Fable, 19:32 UTC, replacing her 18:18 wording).
+       delivered text of a command in flight on that thread (Fable, 19:32 UTC, replacing Fable's 18:18 wording).
     3. An agent cannot tell a real header from a convincing copy. What protects it is who may send to it.
   - No nonce. The lookalike list is not extended without Fable.
   - Cost is bounded (Fable, 18:26 UTC): marks and invisible characters are dropped first, then only the first 2,048
@@ -420,6 +420,9 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
           to its turn's actual end (`run_ended_at`). Over 30 s, or never, is a miss: counted, not dropped. An end
           time unknown is neither a hit nor a miss; those are counted separately and reported. Stops settled by
           `turn_end`, `startup` or `no_open_turn` are not samples (Fable 03:51 and 04:19 UTC).
+        - Each report gives, per harness, the count of Stops by `settledBy`, failed Stops, misses, "end time
+          unknown" samples, and `schedule.refused` refusals. Refusals are counted from the gate's record, so one
+          whose thread was never mapped to a step counts too (Fable, 05:14 UTC).
       - The factory's own later stops on the held step read "Stop sent again", since they too are requests.
       - A failed Stop, of any cause, is listed in the composer state (`failedStops`) as the step's latest failed
         Stop until a newer Stop is received on that step or no run is live there; then `stop.failure_cleared`
@@ -534,7 +537,8 @@ checks MCP calls only; the sender is the calling thread the server attached to t
   uses. A request follows the subagent parent chain, not `rootThreadId`, so a fork's subagent belongs to the fork.
   The Q7 role table does not exist yet; when it lands it becomes the membership source, on the same chain.
 - **Only an agent's own message counts as its send.** A message that a person or the server wrote, such as a
-  scheduled task's prompt, passes even when an agent triggers it.
+  scheduled task's prompt, is not an agent's send even when an agent triggers it. A scheduled task's prompt is
+  still refused into a held step or a running request, by its own check (Fable, 04:21 UTC; see Q8).
 - **Every agent send into a factory request is recorded** before dispatch in `factory_steering_agent_sends`, whether
   allowed or refused. The record holds the sender thread, the target thread and step, the command and message ids,
   and the refusal. It also holds the revision the sender's current attempt started under and the request's current
@@ -684,6 +688,29 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - `SteeringConstraintChecker.layerUncheckable` answers `uncheckable` for every constraint.
   - Touched paths (`file_change.fileName`) go to the checker only; the scan never stores them.
 
+- Q4 wiring, slice 4b (Fable, 20:45 UTC and 05:14 UTC):
+  - A steer delivered with its revision in the header (`[Factory correction <id> · intent revision <n>]`) delivers
+    that revision with it: the hand-off's header revision is recorded by hand-off id, and its receipt records the
+    revision as reached at the receipt's time.
+  - A delivered steer classified material since, whose header did not carry that revision, gets one follow-up
+    into the turn it reached (`SteeringRouting.followUpRevisions`, swept about once a second): the header naming
+    the revision, "The correction above is now bound to intent revision <n>.", and the citation line. Its hand-off
+    id is `<commandId>#r<n>`, so the Codex receipt and the Claude observer's tie (by the follow-up's whole text)
+    map back to it. Its receipt records the revision as reached. At most one per command
+    (`factory_steering_revision_followups`); the steer's own hand-off is untouched. It ignores drain and freeze,
+    as a steer into an open turn does, and goes out whatever verdict the steer already has (Sol K2).
+  - The Claude observer ties a block that delivers a revision only under the header the server wrote for that
+    hand-off, so a block naming another revision, or none, ties nothing (Sol K1).
+  - A follow-up that cannot be sent (the turn ended, the adapter refused or failed, or the Claude observer saw it
+    only after its turn), or still has no receipt when its turn ends (`unanswered`, Sol K4), is recorded `failed`
+    with that reason, and nothing retries it.
+  - When the turn closes, a material steer whose bound revision did not reach the agent by then is not Applied
+    with cause `revision_not_delivered` ("Correction not applied: the changed plan did not reach the agent"),
+    never Ignored (Fable, 05:14 UTC). Ignored needs a bound revision that reached the agent and no action naming
+    it. A blind period gives "not determined" only to a steer bound by its end, and for a material one only when
+    the revision had reached the agent by then; otherwise no action in it could decide the steer, and the close
+    names the cause (Sol K3). A steer still unbound at the close is `unclassified`, as before.
+
   The read-only list (condition 2) is closed, in `readOnlyActions.ts`:
 
   | Harness                | Read-only actions                                               |
@@ -735,9 +762,7 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q3 condition 4: the coordinator adapter must take deadlines from the activity projection, so that D5
   adjustments carry over. The adapter is not yet wired.
 - Q3 condition 5: the pilot's distribution of steer waits by class is B1-20 reporting.
-- Q4 wiring (slice 4a built: feed, close, checker; see Q4 wiring below). Still to do:
-  - slice 4b: the revision follow-up and `recordRevisionDelivered`. Until then a material command's actions stay
-    Speculative, and its window ends Ignored;
+- Q4 wiring (slices 4a and 4b built; see Q4 wiring below). Still to do:
   - the composer and report wording of what Applied proves (Composer);
   - the trial driver's work-product check for the "10 of 10" row (the qualification driver);
   - an attempt that ends with no turn open closes no window. Routing delivers only into an open turn or a

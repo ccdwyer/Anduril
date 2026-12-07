@@ -686,6 +686,34 @@ const migration0025 = Effect.gen(function* () {
   `;
 });
 
+// Q4 slice 4b (Fable 20:45 UTC): a bound revision reaches the agent in the header it was delivered
+// with, or by one follow-up into the same turn; each is recorded by its hand-off id.
+const migration0026 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_steering_delivery_revisions (
+      delivery_id TEXT PRIMARY KEY NOT NULL,
+      command_id TEXT NOT NULL,
+      intent_revision INTEGER NOT NULL
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE factory_steering_revision_followups (
+      command_id TEXT PRIMARY KEY NOT NULL,
+      delivery_id TEXT NOT NULL UNIQUE,
+      intent_revision INTEGER NOT NULL,
+      attempt_id TEXT NOT NULL,
+      -- The turn the hand-off reached; null when it never had one, so nothing was sent.
+      turn_epoch INTEGER,
+      state TEXT NOT NULL,
+      sent_at TEXT NOT NULL,
+      delivered_at TEXT,
+      failed_at TEXT,
+      failure TEXT
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -712,9 +740,10 @@ const loader = Migrator.fromRecord({
   "23_SteeringBlockedEscalations": migration0023,
   "24_SteeringStopHolds": migration0024,
   "25_SteeringStopSettlement": migration0025,
+  "26_SteeringRevisionFollowUp": migration0026,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 25;
+const LATEST_STEERING_MIGRATION_ID = 26;
 
 const run = Migrator.make({});
 

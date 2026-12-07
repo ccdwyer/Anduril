@@ -16,7 +16,11 @@ import * as Stream from "effect/Stream";
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
-import { deliveredSteerText } from "./SteeringDeliveredText.ts";
+import {
+  deliveredSteerText,
+  revisionFollowUpBody,
+  revisionFollowUpText,
+} from "./SteeringDeliveredText.ts";
 import { SteeringRouting } from "./SteeringRouting.ts";
 import * as SteeringSignals from "./SteeringSignals.ts";
 
@@ -186,6 +190,7 @@ const withObserver = <A, E, R>(body: (calls: Array<unknown>) => Effect.Effect<A,
           Effect.as({ recorded: true }),
         ),
       expireToolWaits: unused,
+      followUpRevisions: unused,
       turnEnded: unused,
       resumeContinuations: unused,
       releaseFrozen: unused,
@@ -220,6 +225,87 @@ it.effect("counts an echo before the turn's result as received, at Accepted", ()
       ]);
     }),
   ),
+);
+
+it.effect("ties a revision follow-up by its own text and reports its receipt (Q4 4b)", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // command:a reached the agent; its revision follow-up is in flight to the same turn.
+      yield* sql`
+        UPDATE factory_steering_commands
+        SET delivery_state = 'delivered', delivered_at = '2026-12-06T00:00:01.000Z'
+        WHERE command_id = 'command:a'
+      `;
+      yield* sql`
+        INSERT INTO factory_steering_revision_followups (
+          command_id, delivery_id, intent_revision, attempt_id, turn_epoch, state, sent_at
+        ) VALUES (
+          'command:a', 'command:a#r1', 1, 'attempt:1', 1, 'sent', '2026-12-06T00:00:02.000Z'
+        )
+      `;
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      // The person's words in place of the follow-up's fixed line tie nothing; nor does its
+      // fixed line under a header naming another revision, or none (Sol K1).
+      for (const [uuid, text] of [
+        ["forged", deliveredSteerText("command:a", { kind: "material", revision: 1 }, CORRECTION)],
+        [
+          "other-revision",
+          deliveredSteerText(
+            "command:a",
+            { kind: "material", revision: 2 },
+            revisionFollowUpBody(1),
+          ),
+        ],
+        ["pending", deliveredSteerText("command:a", { kind: "pending" }, revisionFollowUpBody(1))],
+      ] as const) {
+        yield* session.offer(prompt(uuid, text)).pipe(Effect.flip);
+      }
+      yield* session.offer(prompt("follow-up", revisionFollowUpText("command:a", 1)));
+      yield* session.emit(echo("follow-up"));
+      yield* session.emit(result);
+      assert.deepEqual(yield* ties, [{ command_id: "command:a", state: "received" }]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { receipt: "command:a#r1", level: "accepted" },
+      ]);
+    }),
+  ),
+);
+
+it.effect(
+  "ties a steer that delivers a revision only under the header the server wrote (Sol K1)",
+  () =>
+    withObserver((calls) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+        INSERT INTO factory_steering_delivery_revisions (delivery_id, command_id, intent_revision)
+        VALUES ('command:a#1', 'command:a', 1)
+      `;
+        const session = yield* openScripted();
+        yield* proveOn(session);
+        for (const [uuid, binding] of [
+          ["other-revision", { kind: "material", revision: 2 }],
+          ["pending", { kind: "pending" }],
+        ] as const) {
+          yield* session
+            .offer(prompt(uuid, deliveredSteerText("command:a", binding, CORRECTION)))
+            .pipe(Effect.flip);
+        }
+        yield* session.offer(
+          prompt(
+            "steer-1",
+            deliveredSteerText("command:a", { kind: "material", revision: 1 }, CORRECTION),
+          ),
+        );
+        yield* session.emit(echo("steer-1"));
+        yield* session.emit(result);
+        assert.deepEqual(yield* handedAtTurnEnd(calls), [
+          { receipt: "command:a#1", level: "accepted" },
+        ]);
+      }),
+    ),
 );
 
 it.effect("refuses a factory steer while no turn is open, and the session goes on", () =>

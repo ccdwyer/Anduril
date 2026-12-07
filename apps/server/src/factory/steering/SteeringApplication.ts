@@ -124,6 +124,25 @@ export class SteeringApplication extends Context.Service<
   }
 >()("t3/factory/steering/SteeringApplication") {}
 
+/** The bound revision reached the agent at `atMs`; a repeat keeps the first arrival time. */
+export const markRevisionDelivered = (
+  sql: SqlClient.SqlClient,
+  commandId: string,
+  intentRevision: number,
+  atMs: number,
+): Effect.Effect<boolean, SqlError.SqlError> =>
+  sql`
+    UPDATE factory_steering_commands
+    SET revision_delivered = ${intentRevision}, revision_delivered_ms = ${atMs}
+    WHERE command_id = ${commandId}
+      AND (revision_delivered IS NULL OR revision_delivered <> ${intentRevision})
+      AND EXISTS (
+        SELECT 1 FROM factory_steering_revisions
+        WHERE command_id = ${commandId} AND intent_revision = ${intentRevision}
+      )
+    RETURNING command_id
+  `.pipe(Effect.map((rows) => rows.length > 0));
+
 interface CandidateRow {
   readonly command_id: string;
   readonly request_id: string;
@@ -440,15 +459,24 @@ const make = Effect.gen(function* () {
                 AND state = 'open'
             `;
             // Never bound, so nothing it did can be judged against it: not "ignored", even when
-            // it acted or named the correction (Fable, 22:50 UTC).
+            // it acted or named the correction (Fable, 22:50 UTC). Bound to a revision that never
+            // reached the agent: not "ignored" either (Fable, 05:14 UTC).
+            const binding = yield* bindingAtClose(row, turnEpoch);
             const verdict =
-              (yield* bindingAtClose(row, turnEpoch)) === null
+              binding === null
                 ? ({
                     applied: false,
                     cause: "not_determined",
                     blindSource: "unclassified",
                   } as const)
-                : ({ applied: false, cause: "ignored" } as const);
+                : binding.kind === "material" &&
+                    !(
+                      row.revision_delivered === binding.revision &&
+                      row.revision_delivered_ms !== null &&
+                      row.revision_delivered_ms <= closedAtMs
+                    )
+                  ? ({ applied: false, cause: "revision_not_delivered" } as const)
+                  : ({ applied: false, cause: "ignored" } as const);
             if (yield* decide(row, verdict, null)) count += 1;
           }
           return count;
@@ -475,6 +503,20 @@ const make = Effect.gen(function* () {
               if (Date.parse(row.delivered_at) > throughMs) continue;
               // Never bound when its turn ended: its queued close says so, whatever the scan saw.
               if (yield* awaitsUnboundClose(row)) continue;
+              // Not bound yet, or a material revision that had not reached the agent by then: no
+              // action in the period could decide it, so its close says what it was (Sol K3).
+              const binding = yield* bindingOf(row.command_id);
+              if (
+                binding === null ||
+                (binding.kind === "material" &&
+                  !(
+                    row.revision_delivered === binding.revision &&
+                    row.revision_delivered_ms !== null &&
+                    row.revision_delivered_ms <= throughMs
+                  ))
+              ) {
+                continue;
+              }
               yield* openRow(row);
               const verdict = {
                 applied: false,
@@ -493,19 +535,11 @@ const make = Effect.gen(function* () {
   const recordRevisionDelivered: SteeringApplication["Service"]["recordRevisionDelivered"] =
     Effect.fn("SteeringApplication.recordRevisionDelivered")(function* (input) {
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      const changed = yield* store(sql`
-        UPDATE factory_steering_commands
-        SET revision_delivered = ${input.intentRevision}, revision_delivered_ms = ${nowMs}
-        WHERE command_id = ${input.commandId}
-          -- A repeated acknowledgment keeps the first arrival time.
-          AND (revision_delivered IS NULL OR revision_delivered <> ${input.intentRevision})
-          AND EXISTS (
-            SELECT 1 FROM factory_steering_revisions
-            WHERE command_id = ${input.commandId} AND intent_revision = ${input.intentRevision}
-          )
-        RETURNING command_id
-      `);
-      return { recorded: changed.length > 0 };
+      return {
+        recorded: yield* store(
+          markRevisionDelivered(sql, input.commandId, input.intentRevision, nowMs),
+        ),
+      };
     });
 
   const recordVerification: SteeringApplication["Service"]["recordVerification"] = Effect.fn(

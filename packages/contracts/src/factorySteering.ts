@@ -304,6 +304,8 @@ export const SteeringNotAppliedCause = Schema.Literals([
   "contradicted",
   // Fable Q4, 20:45 UTC: the action scan was blind for part of the window.
   "not_determined",
+  // Fable 05:14 UTC: a material command whose bound revision never reached the agent.
+  "revision_not_delivered",
 ]);
 export type SteeringNotAppliedCause = typeof SteeringNotAppliedCause.Type;
 
