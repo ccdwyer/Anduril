@@ -30,7 +30,20 @@ const CAUSES: ReadonlyArray<string> = SteeringClassificationCause.literals.filte
   (cause) => cause !== "author" && cause !== "scope_change",
 );
 /** The precheck's two checks, named by the refusal each gives. */
-const PRECHECKS: ReadonlyArray<string> = REFUSALS.filter((each) => each.startsWith("precheck_"));
+export const PRECHECKS: ReadonlyArray<string> = REFUSALS.filter((each) =>
+  each.startsWith("precheck_"),
+);
+/**
+ * Sol R1 S1: refusals that mean the run's configuration did not hold for a call: another model
+ * answered or none was reported, the answer was not attested, or a substitution appeared.
+ */
+const CONFIGURATION_REFUSALS = [
+  "model_mismatch",
+  "model_usage_missing",
+  "unattested",
+  "precheck_substitution",
+  "precheck_managed_mcp",
+] as const satisfies ReadonlyArray<SteeringClassifierRefusal>;
 type CanaryReply = CanaryResult["live"]["runner"];
 type ListedSource = NonNullable<CanaryResult["listing"]["runner"]>[number];
 // Typed against the runner's own result, so a value it adds or drops fails the typecheck.
@@ -53,8 +66,8 @@ export const isClassifierModelId = (value: string) =>
       ),
     ),
   ) &&
-  value.trim() === value &&
-  value !== "";
+  // Sol R1 S11: and one the verdicts file can hold, so a run is never written unreadable.
+  fits(value, MODEL);
 
 export const CALIBRATION_THRESHOLD = 0.8;
 /** The classifier's timeout (Q2): the latency distribution is reported against it (Fable 20:13 UTC). */
@@ -186,10 +199,8 @@ export interface CalibrationVerdict {
   /** The model Claude Code reported for this call, and the version it ran on. */
   readonly answeredModel?: string;
   readonly runtimeVersion?: string;
-  /** How long the classification took, against the 8 s timeout; null when not recorded. */
+  /** How long the classifier call took, against the 8 s timeout; null when not recorded. */
   readonly latencyMs?: number | null;
-  /** The constraints the model set; kept for the record, never rendered. */
-  readonly constraints?: ReadonlyArray<string>;
 }
 
 /**
@@ -294,7 +305,6 @@ const VERDICT_KEYS = [
   "answeredModel",
   "runtimeVersion",
   "latencyMs",
-  "constraints",
 ];
 const SNAPSHOT_KEYS = [
   "result",
@@ -413,7 +423,7 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
     if (!isObject(each)) return fail(`verdict ${index} not an object`);
     onlyKeys(each, VERDICT_KEYS, `verdict ${index}`, fail);
     const { id, classification, confidence, cause, refusal, answeredModel, runtimeVersion } = each;
-    const { latencyMs, constraints } = each;
+    const { latencyMs } = each;
     if (!fits(id, NAME)) fail(`verdict ${index}: id must be a message id`);
     if (!fits(classification, IDENT)) fail(`verdict ${index}: classification must be a label`);
     // Sol S9: an omitted confidence is a missing one, ambiguous by Q2.
@@ -437,15 +447,6 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
       (typeof latencyMs !== "number" || !Number.isFinite(latencyMs) || latencyMs < 0)
     )
       fail(`verdict ${index}: latencyMs must be absent, null or a number of 0 or more`);
-    if (
-      constraints !== undefined &&
-      !(
-        Array.isArray(constraints) &&
-        constraints.length <= 32 &&
-        constraints.every((text) => typeof text === "string" && text.length <= 500)
-      )
-    )
-      fail(`verdict ${index}: constraints must be absent or a short list of short texts`);
     return {
       id: id as string,
       classification: classification as string,
@@ -455,7 +456,6 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
       ...(answeredModel === undefined ? {} : { answeredModel: answeredModel as string }),
       ...(runtimeVersion === undefined ? {} : { runtimeVersion: runtimeVersion as string }),
       latencyMs: (latencyMs ?? null) as number | null,
-      ...(constraints === undefined ? {} : { constraints: constraints as ReadonlyArray<string> }),
     };
   });
   return {
@@ -684,10 +684,14 @@ function precheckProblems(run: CalibrationRun): Array<string> {
         ? []
         : [`template hash \`${snapshot.templateHash}\``]),
     ];
+    // Sol R1 S4: a pass counts only with every check Steering runs before a call.
+    const skipped = PRECHECKS.filter((each) => !snapshot.checks.includes(each));
     return [
       ...(snapshot.result === "refused"
         ? [`the precheck refused at the ${at} (${snapshot.cause})`]
-        : []),
+        : skipped.length === 0
+          ? []
+          : [`the precheck at the ${at} did not run ${skipped.join(", ")}`]),
       ...(other.length === 0
         ? []
         : [`the precheck at the ${at} ran on another configuration (${other.join(", ")})`]),
@@ -744,6 +748,54 @@ export function configurationLines(run: CalibrationRun): Array<string> {
   ];
 }
 
+/**
+ * Sol R1 S3: the pass Steering's `canary()` computes, read back from the recorded parts, so a file
+ * whose parts contradict its `passed` never clears: A's runner unaffected and its control steered,
+ * B's runner listing nothing and its control listing both markers.
+ */
+function canarySupportsPass(canary: CanaryRecord): boolean {
+  return (
+    canary.live.runner === "absent" &&
+    canary.live.control === "present" &&
+    canary.listing.runner !== null &&
+    canary.listing.runner.length === 0 &&
+    canary.listing.control !== null &&
+    canary.listing.control.length === 2 &&
+    canary.listing.control.includes("user") &&
+    canary.listing.control.includes("project")
+  );
+}
+
+/** Sol R1 S1: a call whose configuration did not hold holds the run, whatever the others say. */
+function configurationRefusals(verdicts: ReadonlyArray<CalibrationVerdict>): Array<string> {
+  const counts = CONFIGURATION_REFUSALS.map(
+    (refusal) => [refusal, verdicts.filter((each) => each.refusal === refusal).length] as const,
+  ).filter(([, n]) => n > 0);
+  return counts.length === 0
+    ? []
+    : [
+        `calls ran outside the run's configuration (${counts.map(([refusal, n]) => `${refusal} ${n}`).join(", ")})`,
+      ];
+}
+
+/** Sol R1 S5: every call ran on the run's own Claude Code version. */
+function versionDrift(run: CalibrationRun): Array<string> {
+  const others = [
+    ...new Set(
+      run.verdicts.flatMap((each) =>
+        each.runtimeVersion === undefined || each.runtimeVersion === run.runtimeVersion
+          ? []
+          : [each.runtimeVersion],
+      ),
+    ),
+  ];
+  return others.length === 0
+    ? []
+    : [
+        `verdicts ran on another Claude Code version (${others.map((each) => `\`${each}\``).join(", ")})`,
+      ];
+}
+
 /** Whether Fable can sign the result as it stands, and what stops it if not. */
 export function calibrationSignable(
   run: CalibrationRun,
@@ -771,6 +823,9 @@ export function calibrationSignable(
       ? ["the canary check at the start is not recorded"]
       : [
           ...(run.canary.passed ? [] : ["the canary check failed"]),
+          ...(!run.canary.passed || canarySupportsPass(run.canary)
+            ? []
+            : ["the canary's recorded A and B results do not support its pass"]),
           // Fable 20:36 UTC condition 5: the canary ran on the run's own configuration.
           ...(run.canary.model === run.model
             ? []
@@ -785,6 +840,8 @@ export function calibrationSignable(
         ? ["the driver had uncommitted changes"]
         : []),
     ...vocabularyProblems(run),
+    ...configurationRefusals(run.verdicts),
+    ...versionDrift(run),
     ...precheckProblems(run),
     ...(noLatency === 0 ? [] : [`no latency recorded for ${noLatency} verdicts`]),
   ];

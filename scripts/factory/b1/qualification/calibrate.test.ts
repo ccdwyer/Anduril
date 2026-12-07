@@ -19,7 +19,6 @@ const canaryPassed = {
 /** Fake ports that answer each message as labelled, and record what was called. */
 const fake = (change: Partial<CalibrationPorts> = {}) => {
   const calls: Array<string> = [];
-  let clock = 0;
   const ports: CalibrationPorts = {
     version: async () => "2.1.337",
     canary: async () => {
@@ -38,10 +37,9 @@ const fake = (change: Partial<CalibrationPorts> = {}) => {
         cause: "model",
         answeredModel: "claude-haiku-5-5",
         runtimeVersion: "2.1.337",
-        constraints: [],
+        latencyMs: 500,
       };
     },
-    now: () => (clock += 500),
     ...change,
   };
   return { ports, calls };
@@ -100,6 +98,49 @@ describe("driver.ts calibrate (Fable 21:22 UTC sequence)", () => {
     assert.deepStrictEqual(calls, ["canary"]);
     assert.strictEqual(run.precheck?.start?.cause, "precheck_managed_mcp");
     assert.isUndefined(run.precheck?.end);
+  });
+
+  it("classifies nothing when the canary ran on another Claude Code version", async () => {
+    const { ports, calls } = fake({
+      canary: async () => {
+        calls.push("canary");
+        return { ...canaryPassed, runtimeVersion: "2.1.336" };
+      },
+    });
+    const { run, stopped } = await calibrate(ports);
+    assert.strictEqual(stopped, "canary ran on Claude Code 2.1.336, not 2.1.337");
+    assert.deepStrictEqual(calls, ["canary"]);
+    assert.include(calibrationSignable(run).reasons, "the canary ran on Claude Code `2.1.336`");
+  });
+
+  it("runs nothing when the version cannot be read at the start (Sol R1 S2)", async () => {
+    const { ports, calls } = fake({
+      version: async () => {
+        throw new Error("timeout");
+      },
+    });
+    let thrown: unknown;
+    await calibrate(ports).catch((cause: unknown) => (thrown = cause));
+    assert.strictEqual((thrown as Error).message, "timeout");
+    assert.deepStrictEqual(calls, []);
+  });
+
+  it("keeps the 40 verdicts and holds the run when the precheck at the end cannot run", async () => {
+    let reads = 0;
+    const { ports, calls } = fake({
+      // The start, the start precheck, then the end precheck's read fails.
+      version: async () => {
+        reads += 1;
+        if (reads > 2) throw new Error("attestation_timeout");
+        return "2.1.337";
+      },
+    });
+    const { run, stopped } = await calibrate(ports);
+    assert.strictEqual(stopped, "precheck at the end did not run (attestation_timeout)");
+    assert.strictEqual(calls.length, 1 + 1 + 40 + 1);
+    assert.strictEqual(run.verdicts.length, 40);
+    assert.isUndefined(run.precheck?.end);
+    assert.include(calibrationSignable(run).reasons, "the precheck at the end is not recorded");
   });
 
   it("hashes Steering's committed prompt", () => {

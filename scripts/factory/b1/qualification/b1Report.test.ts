@@ -516,7 +516,7 @@ describe("B1-20 qualification report", () => {
     );
     assert.include(
       clean,
-      "- Refusals by cause (Fable 21:22 UTC), each holding the Send: unconfigured 0, timeout 0, unattested 0,",
+      "- Refusals by cause (Fable 21:22 UTC), each holding the Send: unconfigured 0, timeout 0, attestation_timeout 0, unattested 0,",
     );
     assert.include(
       clean,

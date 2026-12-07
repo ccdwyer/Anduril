@@ -10,6 +10,7 @@ import {
   corpusHash,
   decide,
   evaluateCalibration,
+  isClassifierModelId,
   latencyLines,
   parseCalibrationRun,
   type PrecheckSnapshot,
@@ -222,7 +223,7 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     );
     assert.include(
       report,
-      "- Refusals by cause (Fable 21:22 UTC), each holding the Send: unconfigured 0, timeout 0, unattested 0, precheck_substitution 0, precheck_managed_mcp 0, no_binary 0, version_unreadable 0, exit 0, invalid_reply 0, model_usage_missing 0, model_mismatch 0.",
+      "- Refusals by cause (Fable 21:22 UTC), each holding the Send: unconfigured 0, timeout 0, attestation_timeout 0, unattested 0, precheck_substitution 0, precheck_managed_mcp 0, no_binary 0, version_unreadable 0, exit 0, invalid_reply 0, model_usage_missing 0, model_mismatch 0.",
     );
     assert.include(
       report,
@@ -285,6 +286,35 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     assert.deepStrictEqual(reasons({ driver: { ...driver, uncommitted: true } }), [
       "the driver had uncommitted changes",
     ]);
+    // Sol R1 S3: a pass the recorded A and B results contradict is not a pass.
+    assert.deepStrictEqual(
+      reasons({ canary: { ...canaryPass, listing: { runner: ["user"], control: ["user"] } } }),
+      ["the canary's recorded A and B results do not support its pass"],
+    );
+    // Sol R1 S1 and S5: a call outside the run's configuration or version holds the run.
+    const calls = (change: Partial<CalibrationVerdict>) =>
+      full.verdicts.map((each) =>
+        each.id === "h01"
+          ? { ...each, classification: "ambiguous", confidence: null, cause: "error", ...change }
+          : each,
+      );
+    assert.deepStrictEqual(reasons({ verdicts: calls({ refusal: "model_mismatch" }) }), [
+      "calls ran outside the run's configuration (model_mismatch 1)",
+    ]);
+    assert.deepStrictEqual(
+      reasons({ verdicts: calls({ refusal: "unattested", runtimeVersion: "2.1.338" }) }),
+      [
+        "calls ran outside the run's configuration (unattested 1)",
+        "verdicts ran on another Claude Code version (`2.1.338`)",
+      ],
+    );
+    // Sol R1 S4: a passing precheck that skipped a check is not a pass.
+    assert.deepStrictEqual(
+      reasons({
+        precheck: { start: { ...passed, checks: ["precheck_substitution"] }, end: passed },
+      }),
+      ["the precheck at the start did not run precheck_managed_mcp"],
+    );
     assert.deepStrictEqual(
       reasons({
         precheck: {
@@ -541,6 +571,13 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     );
   });
 
+  it("takes the model as Steering's configuration does, and only one the file can hold (Sol R1 S11)", () => {
+    assert.isTrue(isClassifierModelId("claude-haiku-5-5"));
+    assert.isFalse(isClassifierModelId(""));
+    assert.isFalse(isClassifierModelId("claude haiku"));
+    assert.isFalse(isClassifierModelId(`claude-${"a".repeat(200)}`));
+  });
+
   it("counts the runner's refusals by cause, `unattested` included (Fable 21:22 UTC)", () => {
     const verdicts: Array<CalibrationVerdict> = [
       {
@@ -571,10 +608,17 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
         cause: "error",
         refusal: "later",
       },
+      {
+        id: "m05",
+        classification: "ambiguous",
+        confidence: null,
+        cause: "error",
+        refusal: "attestation_timeout",
+      },
     ];
     assert.strictEqual(
       refusalLine(verdicts),
-      "- Refusals by cause (Fable 21:22 UTC), each holding the Send: unconfigured 0, timeout 1, unattested 1, precheck_substitution 0, precheck_managed_mcp 0, no_binary 0, version_unreadable 1, exit 0, invalid_reply 0, model_usage_missing 0, model_mismatch 0; **outside the runner's vocabulary: `later` 1**.",
+      "- Refusals by cause (Fable 21:22 UTC), each holding the Send: unconfigured 0, timeout 1, attestation_timeout 1, unattested 1, precheck_substitution 0, precheck_managed_mcp 0, no_binary 0, version_unreadable 1, exit 0, invalid_reply 0, model_usage_missing 0, model_mismatch 0; **outside the runner's vocabulary: `later` 1**.",
     );
     // An unattested answer never counts as the model's verdict, whatever it said.
     assert.deepStrictEqual(decide(verdicts[0]!), { as: "ambiguous", why: "error" });

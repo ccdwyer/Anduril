@@ -5192,11 +5192,18 @@ async function main(argv: ReadonlyArray<string>) {
       model,
       promptTemplate: await livePromptTemplate(model),
       templateHash: templateHash(),
-      driver: driverVersion(REPO),
+      // Sol R1 S6: the server code and contracts it runs count as the driver's own files here.
+      driver: driverVersion(REPO, [
+        "scripts/tsconfig.json",
+        "apps/server/src",
+        "packages/contracts/src",
+        "packages/shared/src",
+      ]),
       ports: livePorts(model),
     });
     NodeFS.mkdirSync(outDir, { recursive: true });
-    NodeFS.writeFileSync(file, `${JSON.stringify(run, null, 2)}\n`);
+    // Sol R1 S12: created exclusively, so a second run into the same folder fails instead.
+    NodeFS.writeFileSync(file, `${JSON.stringify(run, null, 2)}\n`, { flag: "wx" });
     console.log(stopped === null ? `wrote ${file}` : `stopped: ${stopped}; wrote ${file}`);
     if (stopped !== null) process.exitCode = 1;
     return;
