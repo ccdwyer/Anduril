@@ -154,6 +154,21 @@ export const SteeringStopHoldView = Schema.Struct({
 });
 export type SteeringStopHoldView = typeof SteeringStopHoldView.Type;
 
+/**
+ * A step's latest failed Stop (Fable 04:19 UTC): the Stop did not take and the step may still be
+ * running. Listed until a newer Stop is received on the step or no run is live there.
+ */
+export const SteeringFailedStopView = Schema.Struct({
+  commandId: CommandId,
+  stepId: FactoryStepId,
+  /** The step's thread label, or its step id when it has none. */
+  label: TrimmedNonEmptyString,
+  failedAtMs: NonNegativeInt,
+  /** `startup`: the server restarted before the Stop reached the run. */
+  settledBy: SteeringStopSettledBy,
+});
+export type SteeringFailedStopView = typeof SteeringFailedStopView.Type;
+
 /** The server's fold of a command's steer events, so a reload shows the same state. */
 export const SteeringReceiptStatus = Schema.Struct({
   blockedReason: Schema.NullOr(SteeringBlockedReason),
@@ -265,6 +280,8 @@ export const SteeringComposerState = Schema.Struct({
    * A Stop a newer one replaced is not listed.
    */
   stopHolds: Schema.Array(SteeringStopHoldView),
+  /** Each step's latest failed Stop whose notice has not closed, oldest first. */
+  failedStops: Schema.Array(SteeringFailedStopView),
 });
 export type SteeringComposerState = typeof SteeringComposerState.Type;
 

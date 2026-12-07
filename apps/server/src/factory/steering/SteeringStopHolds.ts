@@ -4,8 +4,11 @@ import {
   FactoryRequestId,
   FactoryStepId,
   type SteeringAuthorId,
+  SteeringScheduleRefusal,
   SteeringStop,
   type SteeringStopSettledBy,
+  ThreadId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -147,6 +150,7 @@ export const makeDeliverStop = Effect.gen(function* () {
 });
 
 const decodeStopJson = Schema.decodeUnknownSync(Schema.fromJsonString(SteeringStop));
+const decodeScheduleRefusal = Schema.decodeUnknownSync(SteeringScheduleRefusal);
 
 /** What lifting a named Stop did (Fable, 02:44 and 02:47 UTC). */
 export type LiftOutcome = "released" | "already_released" | "stale" | "wrong_step" | "not_a_stop";
@@ -238,6 +242,61 @@ export const makeHeldThreadOf = Effect.gen(function* () {
     return row === undefined ? null : CommandId.make(row.command_id);
   });
 });
+
+/**
+ * A run is live on the step while upstream's projection has an active run on its threads or the
+ * factory's ingest has a turn open (Sol R1 S4): the composer's `runLive`.
+ */
+export const stepRunLive = (
+  sql: SqlClient.SqlClient,
+  requestId: string,
+  stepId: string,
+): Effect.Effect<boolean, SqlError.SqlError> =>
+  sql<{ readonly live: number }>`
+    SELECT (EXISTS (
+      SELECT 1 FROM factory_threads t
+      JOIN orchestration_v2_projection_runs r ON r.thread_id = t.thread_id
+      WHERE t.request_id = ${requestId} AND t.step_id = ${stepId}
+        AND r.status IN ${sql.in(ACTIVE_RUN_STATES)}
+    ) OR EXISTS (
+      SELECT 1 FROM factory_attempts a
+      WHERE a.request_id = ${requestId} AND a.step_id = ${stepId}
+        AND a.active = 1 AND a.turn_open = 1
+    )) AS live
+  `.pipe(Effect.map(([row]) => row?.live === 1));
+
+/**
+ * Sol H1: a Stop that fails after a newer Stop on its step was received opens no notice, since
+ * only the step's latest failed Stop shows one. Runs in the failure's own transaction.
+ */
+export const closeIfSuperseded = (
+  sql: SqlClient.SqlClient,
+  commandId: CommandId,
+  now: string,
+): Effect.Effect<boolean, SqlError.SqlError> =>
+  sql`
+    UPDATE factory_steering_stops
+    SET failure_cleared_at = ${now}, failure_cleared_cause = 'newer_stop'
+    WHERE command_id = ${commandId} AND failed_at IS NOT NULL AND failure_cleared_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM factory_steering_stops n
+        WHERE n.request_id = factory_steering_stops.request_id
+          AND json_extract(n.payload_json, '$.stepId')
+            = json_extract(factory_steering_stops.payload_json, '$.stepId')
+          AND (n.received_at > factory_steering_stops.received_at
+            OR (n.received_at = factory_steering_stops.received_at
+              AND n.command_id > factory_steering_stops.command_id))
+      )
+    RETURNING command_id
+  `.pipe(Effect.map((rows) => rows.length > 0));
+
+/**
+ * A test seam (Fable 04:19 UTC): runs between the startup scan's read and each Stop's own
+ * transaction, where a retry can claim the Stop. Nothing in production sets it.
+ */
+export class StartupSettleGap extends Context.Reference<
+  (commandId: CommandId) => Effect.Effect<void>
+>("t3/factory/steering/StartupSettleGap", { defaultValue: () => () => Effect.void }) {}
 
 /**
  * The Stop-hold guard (Fable 20:42, 02:44 and 02:47 UTC): a live turn on a held step is stopped
@@ -474,7 +533,7 @@ const make = Effect.gen(function* () {
       FROM factory_steering_stop_holds h
       JOIN factory_steering_stops s ON s.command_id = h.command_id
       WHERE h.state = 'holding' AND h.reapplied_at IS NULL AND h.inferred_at IS NULL
-        AND s.settled_by = 'interrupt_requested' AND s.run_ended_at IS NULL
+        AND s.settled_by = 'interrupt_requested' AND s.run_end_recorded_at IS NULL
         AND h.cursor_attempt_id = s.attempt_id AND h.cursor_epoch = s.turn_epoch
     `;
     let changed = 0;
@@ -491,12 +550,103 @@ const make = Effect.gen(function* () {
     return changed;
   });
 
+  // Fable 04:19 UTC: a failed Stop's notice closes once no run is live on its step.
+  const clearFailures = Effect.gen(function* () {
+    const open = yield* sql<{ readonly payload_json: string; readonly attempt_id: string }>`
+      SELECT payload_json, attempt_id FROM factory_steering_stops
+      WHERE failed_at IS NOT NULL AND failure_cleared_at IS NULL
+      ORDER BY failed_at, command_id
+    `;
+    let cleared = 0;
+    for (const row of open) {
+      const stop = decodeStopJson(row.payload_json);
+      const closed = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (yield* stepRunLive(sql, stop.requestId, stop.stepId)) return false;
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const updated = yield* sql`
+            UPDATE factory_steering_stops
+            SET failure_cleared_at = ${now}, failure_cleared_cause = 'no_run_live'
+            WHERE command_id = ${stop.commandId}
+              AND failed_at IS NOT NULL AND failure_cleared_at IS NULL
+            RETURNING command_id
+          `;
+          if (updated.length === 0) return false;
+          yield* appendEvent({
+            requestId: stop.requestId,
+            stepId: stop.stepId,
+            attemptId: FactoryAttemptId.make(row.attempt_id),
+            payload: {
+              type: "stop.failure_cleared",
+              commandId: stop.commandId,
+              cause: "no_run_live",
+            },
+          });
+          return true;
+        }),
+      );
+      if (closed) cleared += 1;
+    }
+    return cleared;
+  });
+
+  // Sol S2 (Fable 04:21 UTC): a refused scheduled task shows on its step. The gate that refuses
+  // it runs below the coordinator, so it records the refusal and this appends the event; a
+  // thread the factory has not mapped to a step yet waits for it (Sol H3).
+  const surfaceScheduleRefusals = Effect.gen(function* () {
+    const refused = yield* sql<{
+      readonly command_id: string;
+      readonly scheduled_task_id: string;
+      readonly thread_id: string;
+      readonly request_id: string;
+      readonly step_id: string;
+      readonly reason: string;
+    }>`
+      SELECT r.command_id, r.scheduled_task_id, r.thread_id, t.request_id, t.step_id, r.reason
+      FROM factory_steering_schedule_refusals r
+      JOIN factory_threads t ON t.thread_id = r.thread_id
+      WHERE r.surfaced_at IS NULL
+      ORDER BY r.refused_at, r.command_id
+    `;
+    let surfaced = 0;
+    for (const row of refused) {
+      const shown = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const updated = yield* sql`
+            UPDATE factory_steering_schedule_refusals SET surfaced_at = ${now}
+            WHERE command_id = ${row.command_id} AND surfaced_at IS NULL
+            RETURNING command_id
+          `;
+          if (updated.length === 0) return false;
+          yield* appendEvent({
+            requestId: FactoryRequestId.make(row.request_id),
+            stepId: FactoryStepId.make(row.step_id),
+            attemptId: null,
+            payload: {
+              type: "schedule.refused",
+              commandId: CommandId.make(row.command_id),
+              scheduledTaskId: TrimmedNonEmptyString.make(row.scheduled_task_id),
+              threadId: ThreadId.make(row.thread_id),
+              reason: decodeScheduleRefusal(row.reason),
+            },
+          });
+          return true;
+        }),
+      );
+      if (shown) surfaced += 1;
+    }
+    return surfaced;
+  });
+
   const sweep: SteeringStopHolds["Service"]["sweep"] = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const stuck = yield* unsettled(nowMs);
     const found = yield* restarts;
     let changed = stuck;
     for (const row of found) changed += yield* onRestart(row, nowMs);
+    changed += yield* clearFailures;
+    changed += yield* surfaceScheduleRefusals;
     return changed;
   }).pipe(Effect.catchTags({ SqlError: storeError }), Effect.withSpan("SteeringStopHolds.sweep"));
 
@@ -516,9 +666,11 @@ const make = Effect.gen(function* () {
         ORDER BY received_at, command_id
       `;
       let settled = 0;
+      const gap = yield* StartupSettleGap;
       for (const row of pending) {
         const command = decodeStopJson(row.payload_json);
         const attemptId = FactoryAttemptId.make(row.attempt_id);
+        yield* gap(command.commandId);
         const changed = yield* sql.withTransaction(
           Effect.gen(function* () {
             const now = yield* DateTime.now;
@@ -544,7 +696,9 @@ const make = Effect.gen(function* () {
             const failed = yield* sql`
               UPDATE factory_steering_stops
               SET state = 'failed', finished_at = ${DateTime.formatIso(now)},
-                  settled_by = 'startup'
+                  settled_by = 'startup', failed_at = ${DateTime.formatIso(now)},
+                  failure_settled_by = 'startup', failure_cleared_at = NULL,
+                  failure_cleared_cause = NULL
               WHERE command_id = ${command.commandId} AND state = 'received'
                 AND attempt = ${row.attempt}
               RETURNING command_id
@@ -557,6 +711,18 @@ const make = Effect.gen(function* () {
               attemptId,
               payload: { type: "stop.failed", commandId: command.commandId, settledBy: "startup" },
             });
+            if (yield* closeIfSuperseded(sql, command.commandId, DateTime.formatIso(now))) {
+              yield* appendEvent({
+                requestId: command.requestId,
+                stepId: command.stepId,
+                attemptId,
+                payload: {
+                  type: "stop.failure_cleared",
+                  commandId: command.commandId,
+                  cause: "newer_stop",
+                },
+              });
+            }
             return true;
           }),
         );

@@ -140,13 +140,24 @@ const labelOf = (payload: SteeringEventPayload): string => {
         : "Stop sent again: a run restarted on the stopped step";
     case "stop.not_holding":
       return "Stop is not holding: the run restarted, or kept running, after the factory asked it to stop";
+    case "schedule.refused":
+      return payload.reason === "step_stopped"
+        ? "Scheduled task not sent: a person stopped this step"
+        : "Scheduled task not sent: the factory request is running";
+    case "stop.failure_cleared":
+      return payload.cause === "newer_stop"
+        ? "Failed Stop closed: a newer Stop was sent"
+        : "Failed Stop closed: the step is no longer running";
     case "stop.released":
       // Sol R1 S6: a newer Stop releases the older hold too.
       return "Stop hold released";
     case "hold.ambiguous":
       return "Publication held: the classifier is unsure";
     case "hold.escalated":
-      return "Publication held: needs your decision";
+      // Fable 03:16 UTC: each escalation shows at its level, also where only the label shows.
+      return payload.level === "owner"
+        ? "Publication held: needs your decision (escalated to the project owner)"
+        : "Publication held: needs your decision";
     case "hold.released":
       return "Publication released";
     case "hold.withdrawn":

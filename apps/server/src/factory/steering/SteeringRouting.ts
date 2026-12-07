@@ -784,13 +784,33 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               yield* deliverStop(decodeStopJson(row.payload_json), attemptId, nowUtc, "turn_end");
             }
             // Fable 04:05 UTC: a Stop that only asked the run to stop has it stopped only now.
+            // Its timing sample ends when upstream says the turn completed, not when the factory
+            // saw it; with no time from upstream the end is unknown (Sol F1, Fable 04:19 UTC).
+            // Only these are timing samples, so only they look upstream (Sol H7).
+            const unended = yield* sql`
+              SELECT 1 FROM factory_steering_stops
+              WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+                AND state = 'delivered' AND run_end_recorded_at IS NULL
+                AND settled_by = 'interrupt_requested'
+            `;
+            const [completed] =
+              unended.length === 0
+                ? []
+                : yield* sql<{ readonly completed_at: string | null }>`
+                    SELECT MAX(pt.completed_at) AS completed_at FROM factory_turns ft
+                    JOIN orchestration_v2_projection_provider_turns pt
+                      ON pt.provider_turn_id = ft.native_turn_ref
+                    WHERE ft.attempt_id = ${attemptId} AND ft.turn_epoch = ${turnEpoch}
+                  `;
             const ended = yield* sql<{
               readonly payload_json: string;
               readonly settled_by: string;
             }>`
-              UPDATE factory_steering_stops SET run_ended_at = ${now}
+              UPDATE factory_steering_stops
+              SET run_end_recorded_at = ${now},
+                  run_ended_at = ${completed?.completed_at ?? null}
               WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
-                AND state = 'delivered' AND run_ended_at IS NULL
+                AND state = 'delivered' AND run_end_recorded_at IS NULL
               RETURNING payload_json, settled_by
             `;
             for (const row of ended) {

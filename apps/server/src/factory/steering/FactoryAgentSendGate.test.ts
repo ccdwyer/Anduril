@@ -509,16 +509,60 @@ it.effect("treats an agent's answer to another thread's question as a send", () 
   }).pipe(Effect.provide(layerWith())),
 );
 
-it.effect("leaves a message the agent did not write, such as a scheduled prompt, alone", () =>
+it.effect("leaves a message the agent did not write alone", () =>
   Effect.gen(function* () {
     yield* tree;
-    const scheduled = { ...send("root"), createdBy: "user" };
-    assert.isTrue(yield* allowed("child", scheduled));
+    const written = { ...send("root"), createdBy: "user" };
+    assert.isTrue(yield* allowed("child", written));
+    assert.isUndefined(yield* recordOf(written));
+  }).pipe(Effect.provide(layerWith())),
+);
+
+/** A schedule firing on the server path: no session, so no MCP scope. */
+const fire = (command: ReturnType<typeof send> & { readonly scheduledTaskId?: string }) =>
+  Effect.flatMap(FactoryAgentSendGate.FactoryAgentSendGate, (gate) =>
+    gate.guard(command)(Effect.void),
+  ).pipe(Effect.exit);
+
+const scheduleRefusalOf = (commandId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ readonly reason: string; readonly thread_id: string }>`
+      SELECT reason, thread_id FROM factory_steering_schedule_refusals
+      WHERE command_id = ${commandId}
+    `,
+  );
+
+it.effect("refuses a scheduled task's message into a running request (Sol S2, Fable 04:21)", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* tree;
+    yield* step("root", "root", null);
+    // A schedule an agent created keeps its author, but firing it is not the agent's send.
+    const scheduled = { ...send("root"), scheduledTaskId: "schedule-1" };
+    const refused = yield* fire(scheduled);
+    assert.isTrue(Exit.isFailure(refused));
+    assert.include(String(Exit.isFailure(refused) && refused.cause), "a scheduled task cannot");
     assert.isUndefined(yield* recordOf(scheduled));
-    // A schedule an agent created keeps its author, but triggering it is not the caller's send.
-    const agentSchedule = { ...send("root"), scheduledTaskId: "schedule-1" };
-    assert.isTrue(yield* allowed("child", agentSchedule));
-    assert.isUndefined(yield* recordOf(agentSchedule));
+    assert.deepEqual(yield* scheduleRefusalOf(scheduled.commandId), [
+      { reason: "request_running", thread_id: "root" },
+    ]);
+    // A thread the factory has not mapped to a step yet is refused and recorded too (Sol H3).
+    const unmapped = { ...send("sibling"), scheduledTaskId: "schedule-1" };
+    assert.isTrue(Exit.isFailure(yield* fire(unmapped)));
+    assert.deepEqual(yield* scheduleRefusalOf(unmapped.commandId), [
+      { reason: "request_running", thread_id: "sibling" },
+    ]);
+    // Into a thread with no running request it is sent as before.
+    assert.isTrue(Exit.isSuccess(yield* fire({ ...send("other"), scheduledTaskId: "schedule-1" })));
+    // A replay of a command upstream already accepted starts no work and passes.
+    const accepted = { ...send("root"), scheduledTaskId: "schedule-1" };
+    yield* sql`
+      INSERT INTO orchestration_v2_command_receipts (
+        command_id, thread_id, command_type, accepted_at, result_sequence, status
+      ) VALUES (${accepted.commandId}, 'root', 'message.dispatch', '0', 1, 'accepted')
+    `;
+    assert.isTrue(Exit.isSuccess(yield* fire(accepted)));
   }).pipe(Effect.provide(layerWith())),
 );
 
@@ -625,6 +669,13 @@ it.effect("refuses an agent's send or delegation into a step a person stopped", 
     assert.include(String(refused.cause), "stopped this step");
     // Its other steps are not held.
     assert.isTrue(yield* allowed("child", send("grandchild")));
+    // A scheduled task firing into it is refused too, and recorded for the step (Sol S2).
+    const scheduled = { ...send("child"), scheduledTaskId: "schedule-1" };
+    const fired = yield* fire(scheduled);
+    assert.include(String(Exit.isFailure(fired) && fired.cause), "stopped this step");
+    assert.deepEqual(yield* scheduleRefusalOf(scheduled.commandId), [
+      { reason: "step_stopped", thread_id: "child" },
+    ]);
     // Lifted by a person: the parent may send to it again.
     yield* sql`UPDATE factory_steering_stop_holds SET state = 'released'`;
     assert.isTrue(yield* allowed("root", send("child")));
