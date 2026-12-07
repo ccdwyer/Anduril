@@ -1,3 +1,4 @@
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 // @effect-diagnostics nodeBuiltinImport:off - the test makes a disposable pilot-shaped home.
 import { assert, it } from "@effect/vitest";
 import {
@@ -20,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -67,6 +69,7 @@ const layerWith = (settings: Record<string, unknown>) =>
         identity,
         Layer.mock(ThreadManagement.ThreadManagementService)({}),
         Layer.mock(ProviderInstanceRegistry)({}),
+        NodeFileSystem.layer,
       ),
     ),
     Layer.provide(
@@ -830,3 +833,26 @@ it("§ 7: only the call id is read from a request's metadata", () => {
   assert.strictEqual(PublishCallBinding.callIdOf({ callId: "x".repeat(257) }), null);
   assert.strictEqual(PublishCallBinding.callIdOf(undefined), null);
 });
+
+it.effect("the runtime classifies with the model its setting names, and refuses a bad name", () =>
+  Effect.gen(function* () {
+    const failure = (settings: Record<string, unknown>) =>
+      Layer.build(layerWith({ T3CODE_FACTORY: true, ...settings })).pipe(
+        Effect.scoped,
+        Effect.flip,
+        Effect.map((error) => error._tag),
+        Effect.option,
+      );
+    assert.deepStrictEqual(
+      yield* failure({ T3CODE_FACTORY_STEERING_CLASSIFIER: "claude-haiku-5-5" }),
+      Option.some("SteeringClassifierConfigInvalid"),
+    );
+    // Unset or well-formed, it starts; the model is reached only when a Send is classified.
+    assert.isTrue(Option.isNone(yield* failure({})));
+    assert.isTrue(
+      Option.isNone(
+        yield* failure({ T3CODE_FACTORY_STEERING_CLASSIFIER: "claudeAgent/claude-haiku-5-5" }),
+      ),
+    );
+  }),
+);

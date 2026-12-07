@@ -790,6 +790,12 @@ const migration0030 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_steering_holds ADD COLUMN escalation_recipient_missing TEXT`;
 });
 
+const migration0031 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable 20:13 UTC: the harness's version beside the model and prompt template.
+  yield* sql`ALTER TABLE factory_steering_classifications ADD COLUMN runtime_version TEXT`;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -821,9 +827,10 @@ const loader = Migrator.fromRecord({
   "28_SteeringLiveContinuation": migration0028,
   "29_SteeringPublishCalls": migration0029,
   "30_SteeringEscalationRecipient": migration0030,
+  "31_SteeringClassifierRuntimeVersion": migration0031,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 30;
+const LATEST_STEERING_MIGRATION_ID = 31;
 
 const run = Migrator.make({});
 

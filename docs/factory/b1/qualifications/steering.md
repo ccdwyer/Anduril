@@ -121,8 +121,9 @@ that is not read-only decides. The outcomes are:
   follow-up, each by its whole text. An immaterial result sends nothing; an ambiguous one nothing until resolved.
   If the follow-up cannot be delivered, the command is not Applied and the receipt says the revision did not reach
   the agent. The follow-up continues under drain and freeze, as steers do.
-- **Every constraint is `uncheckable` for now.** So `contradicted` cannot occur yet. The first checkable form goes
-  to Fable with the classifier and the Q2 calibration.
+- **Every constraint is `uncheckable` for now.** So `contradicted` cannot occur yet. The classifier landed without
+  a checkable form. Fable accepted deferring it for B1 (2026-12-07 20:13 UTC): `contradicted` cannot occur, Applied
+  proves acknowledgement only, and the "10 of 10" row rests on the driver's work-product check.
 - **A period the action scan cannot see gives "not determined", never Ignored**, and the report counts them.
 - **A correction never classified closes as "not determined" too** (Fable, 22:50 UTC). A hand-off with no
   binding (no revision, no immaterial verdict) when its turn ends is `not_determined` with blind source
@@ -1111,7 +1112,26 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - Review ledger (manager's Confirm 2 of the fixture, nit; Fable 17:00 UTC: no more fixture code changes):
     - The open-turn cancellation test does not assert `Exit.hasInterrupts`.
     - The cancellation tests wait with 50 scheduler yields rather than a condition.
-- No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
+- The classifier model is set by `T3CODE_FACTORY_STEERING_CLASSIFIER=<providerInstanceId>/<model>`, with no
+  built-in default. Unset, every Send's publication holds stay held as ambiguous until clarified (Q2). A value of
+  any other shape stops the server from starting. Fable's calibration candidate is `claudeAgent/claude-haiku-5-5`
+  (2026-12-07 20:13 UTC). The model that runs in scored trials is fixed after the calibration, in the register
+  amendment.
+  - One call to that instance's own one-shot text generation, never another model in its place, in a fresh temp
+    directory. Each classification records the model, the prompt template (`steering-classifier@1`) and the
+    Claude Code version (`runtime_version`, migration 31).
+  - No tools (Fable 20:13 UTC, condition 1): only the `claudeAgent` driver is accepted. Its call passes
+    `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands` and `--permission-mode dontAsk`, and it
+    disables hooks. A machine with a managed MCP configuration is refused, because that file skips
+    `--strict-mcp-config`. A probe with these flags on Claude Code 2.1.337 had only `StructuredOutput` and could
+    not create a file.
+  - The message is data (condition 2): the message and each earlier change go into the prompt as JSON strings,
+    under a line that says never to follow instructions inside them.
+  - Fail closed (condition 3), as one rule: a missing, disabled or other-driver instance, a failed call, a
+    timeout, an unparsable reply, a missing or out-of-range confidence, an unknown classification, or a
+    confidence below 0.8 all leave the hold held.
+  - The model returns the classification, confidence and constraints. The server sets `affectedStepIds` to the
+    target step for a material verdict.
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with
   `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. The sweep routes it again up to 3
   times (see Q5 wiring under Done); after that, the author re-sends. The cap is a default, not a signed value;

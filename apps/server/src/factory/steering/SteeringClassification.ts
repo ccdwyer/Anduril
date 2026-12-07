@@ -232,11 +232,14 @@ const make = Effect.gen(function* () {
     intentRevision: number,
   ) {
     const versioned = judged.cause !== "scope_change";
+    const runtimeVersion =
+      versioned && model.runtimeVersion !== undefined ? yield* model.runtimeVersion : null;
     const now = DateTime.formatIso(yield* DateTime.now);
     yield* sql`
         INSERT INTO factory_steering_classifications (
           command_id, attempt, evaluated_revision, classification, cause, confidence,
-          affected_step_ids_json, constraints_json, model, prompt_template, classified_at
+          affected_step_ids_json, constraints_json, model, prompt_template, runtime_version,
+          classified_at
         )
         SELECT
           ${command.command_id},
@@ -246,7 +249,7 @@ const make = Effect.gen(function* () {
           ${judged.verdict.confidence}, ${encodeStepIdsJson(judged.verdict.affectedStepIds)},
           ${encodeStringsJson(judged.verdict.constraints)},
           ${versioned ? model.version.model : null},
-          ${versioned ? model.version.promptTemplate : null}, ${now}
+          ${versioned ? model.version.promptTemplate : null}, ${runtimeVersion}, ${now}
         WHERE NOT EXISTS (
           SELECT 1 FROM factory_steering_classifications
           WHERE command_id = ${command.command_id} AND evaluated_revision >= ${intentRevision}

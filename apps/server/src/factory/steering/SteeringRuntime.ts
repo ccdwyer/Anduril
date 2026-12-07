@@ -122,10 +122,16 @@ export const layerStopHolds = SteeringStopHolds.layer.pipe(
   Layer.provide(layerRouting),
 );
 
+/**
+ * The classifier T3CODE_FACTORY_STEERING_CLASSIFIER names, or none. One value, so every user shares
+ * one instance (layers memoize by reference).
+ */
+const layerClassifierModel = SteeringClassifierModel.layer;
+
 /** The abandoned-hold escalation's sweep, on routing's coordinator. */
 const layerResolution = SteeringResolution.layer.pipe(
   Layer.provide(SteeringClassification.layer),
-  Layer.provide(SteeringClassifierModel.layerUnconfigured),
+  Layer.provide(layerClassifierModel),
   Layer.provide(layerRouting),
 );
 
@@ -161,7 +167,7 @@ const layerPublication = Layer.unwrap(
 const layerLift = FactoryControlLift.layer.pipe(
   Layer.provide(layerPublication),
   Layer.provide(SteeringClassification.layer),
-  Layer.provide(SteeringClassifierModel.layerUnconfigured),
+  Layer.provide(layerClassifierModel),
   Layer.provide(layerRouting),
 );
 
@@ -284,7 +290,7 @@ export const layerRpc = Layer.merge(SteeringRpc.layer, layerPublication).pipe(
       FactoryControlLift.layer.pipe(Layer.provide(layerPublication)),
     ).pipe(
       Layer.provideMerge(SteeringClassification.layer),
-      Layer.provideMerge(SteeringClassifierModel.layerUnconfigured),
+      Layer.provideMerge(layerClassifierModel),
       Layer.provideMerge(SteeringUpstreamTurnControl.layer),
       Layer.provideMerge(ClaudeSteerObserver.layerSessions),
       Layer.provideMerge(layerRouting),
