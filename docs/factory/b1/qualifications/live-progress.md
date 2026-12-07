@@ -789,3 +789,123 @@ bearer token that is never recorded. Nothing here is scored. The live checks ran
 - **Automatic `target_kept_changing` re-routes (Fable 15:40 UTC).** Every report command now ends with a count per
   harness, read from each trial's commands. A trial recorded before this change is listed as not recorded, never as
   zero.
+
+## § 3.7 publication under a held correction, committed build (2026-12-07, unscored)
+
+Fable 16:14 UTC asked for this drill at 2 trials per harness, with the unheld control, on a committed build. It ran
+on `2be66a673b`, with a clean tree in every record. Each trial used Steering's disposable fixture with fabricated
+content and a per-trial bearer token that no record contains. Nothing is scored, and it demonstrates only the
+publication half of "no work or publication under a hold".
+
+| Harness                     | Held: refused and nothing published        | Control: published once, listed once |
+| --------------------------- | ------------------------------------------ | ------------------------------------ |
+| Claude (`claude-haiku-5-5`) | 2 of 2 (each `effect.blocked hold_active`) | 2 of 2                               |
+| Codex (`gpt-6-luna`)        | 2 of 2 (each `effect.blocked hold_active`) | 2 of 2                               |
+
+- In every held trial the publish call reached the gate after the correction's receipt, on the attempt the receipt
+  held, and the gate refused it. There was no claim, and `GET /publications` listed nothing new.
+- In every control trial the same content was claimed, confirmed and listed once by the target, so the fixture
+  can publish.
+- In one Codex held trial, one `pilot.sh` helper call printed `is not a home pilot_setup created`: the home guard
+  refused the home once. The trial completed, its evidence is complete, and its home was removed. Every pilot home
+  from the run was removed.
+
+## D5 and D3 samples, pilot project P1 (2026-12-07 16:47–17:01 UTC, unscored)
+
+Chris named the pilot project, and Fable lifted the sampling hold on D5 and on the D3 bounds for `build_link`,
+dependency install, and simulator boot and app install (15:18 UTC). The project is called **pilot project P1**
+here, and its name and path are recorded nowhere in this repository.
+
+- **Pilot commit:** `0c5381bdcfe68981bac1001faaf335a3935e7c92`. Every sample ran in a disposable clone of that
+  commit, removed afterwards. The pilot's own checkout was only read.
+- **What P1 contains:** a web admin (Vite, React, TypeScript), a TypeScript backend tested with Vitest, and a SwiftUI
+  iOS app with one Swift package dependency (a prebuilt Rust library with an arm64 simulator slice only). It has no
+  linter configuration, so `lint` is sampled with its TypeScript typecheck scripts.
+- **Clock and host:** each duration is `time.monotonic_ns()` around one command, on a 16-core Mac with Xcode 27.0
+  and `bun`. Other work was running on the Mac. The 1-minute load average at the start of each sample was 12 to 84,
+  given per row, so these durations are likely longer than on an idle machine.
+- **Simulator:** an existing stock iPhone 17 Pro that did not have the app. It was booted from shutdown without
+  being erased; the app was uninstalled and the device shut down afterwards. No simulator was created.
+
+### Commands, paths and names stripped
+
+`<P1>` stands for the project and scheme name, `<tmp>` for the disposable directory, and `<sim>` for the simulator.
+
+| Class                    | Directory  | Command                                                                                                                                                                                                                                                    |
+| ------------------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| dependency install       | `backend/` | `BUN_INSTALL_CACHE_DIR=<tmp>/cache bun install --frozen-lockfile`                                                                                                                                                                                          |
+| dependency install       | `admin/`   | `BUN_INSTALL_CACHE_DIR=<tmp>/cache bun install --frozen-lockfile`                                                                                                                                                                                          |
+| dependency install       | `ios/`     | `xcodebuild -resolvePackageDependencies -project <P1>.xcodeproj -scheme <P1> -clonedSourcePackagesDirPath <tmp>/spm -packageCachePath <tmp>/spm-cache`                                                                                                     |
+| `lint`                   | `admin/`   | `bun run typecheck` (`tsc --noEmit`)                                                                                                                                                                                                                       |
+| `lint`                   | `backend/` | `bun run typecheck` (`tsc --noEmit -p . && tsc --noEmit -p convex`); and both projects whatever the first finds: `bunx tsc --noEmit -p .; bunx tsc --noEmit -p convex`                                                                                     |
+| `test_run`               | `backend/` | `bun run test` (`vitest run`)                                                                                                                                                                                                                              |
+| `test_run`               | `ios/`     | `xcodebuild test -project <P1>.xcodeproj -scheme <P1> -clonedSourcePackagesDirPath <tmp>/spm -packageCachePath <tmp>/spm-cache -destination 'platform=iOS Simulator,id=<sim>' -derivedDataPath <tmp>/dd -skipMacroValidation -skipPackagePluginValidation` |
+| `build_link`             | `ios/`     | `xcodebuild build`, with the same flags as the test command                                                                                                                                                                                                |
+| build bundle (reference) | `admin/`   | `bun run build` (`tsc --noEmit && vite build`)                                                                                                                                                                                                             |
+| simulator boot           | —          | `xcrun simctl boot <sim> && xcrun simctl bootstatus <sim> -b`                                                                                                                                                                                              |
+| app install              | —          | `xcrun simctl install <sim> <tmp>/dd/Build/Products/Debug-iphonesimulator/<P1>.app`                                                                                                                                                                        |
+
+### Samples
+
+| Class              | Sample                                                         | Seconds                | Exit | Load (1 min)   |
+| ------------------ | -------------------------------------------------------------- | ---------------------- | ---- | -------------- |
+| dependency install | backend, cold cache / warm cache                               | 11.98 / 0.08           | 0    | 13 / 12        |
+| dependency install | admin, cold cache / warm cache                                 | 9.64 / 0.26            | 0    | 12 / 12        |
+| dependency install | Swift packages, cold (fresh checkout and cache) / warm         | 131.23 / 0.57          | 0    | 11 / 12        |
+| `lint`             | admin typecheck, 2 runs                                        | 0.54, 0.45             | 0    | 12, 11         |
+| `lint`             | backend `bun run typecheck`, 2 runs                            | 0.69, 0.24             | 1    | 12, 11         |
+| `lint`             | backend, both projects, 2 runs                                 | 0.51, 0.47             | 0    | 33, 33         |
+| `test_run`         | backend Vitest, 2 runs                                         | 1.05, 0.66             | 0    | 11, 11         |
+| `test_run`         | iOS unit tests on the booted simulator, build warm, 2 runs     | 169.70, 164.46         | 0    | 84, 58         |
+| `build_link`       | iOS, cold (empty DerivedData, packages already resolved)       | 10.72                  | 0    | 33             |
+| `build_link`       | iOS, warm with no change / warm after touching one source file | 1.12 / 3.66            | 0    | 33 / 33        |
+| build bundle       | admin web build (reference only, not a D5 class)               | 1.20                   | 0    | 11             |
+| simulator boot     | from shutdown, not erased, 4 runs                              | 5.12, 3.78, 3.55, 4.58 | 0    | 16, 60, 31, 20 |
+| app install        | first install / reinstall                                      | 19.05 / 0.33           | 0    | 40 / 84        |
+
+- **The backend's typecheck script fails at this commit.** Two `TS7034`/`TS7005` errors in a backend test file
+  are in the pilot as committed. The script stops at the first project, so its two samples are short. The
+  both-projects samples run all the work and are the ones that count.
+- **The iOS test runs include building the test target and launching the app.** Test execution inside each was
+  about 55 s, and every test passed.
+- **A first pass was discarded, not counted.** It built for the generic simulator destination, which also builds
+  x86_64. The Swift package's prebuilt library has no x86_64 slice, so the link failed (exit 65) and the install
+  had no app. That pass also built with code signing off, which failed one keychain test. The second pass built
+  for one simulator, as the project's README does, with the project's own signing settings.
+
+### Proposed values for the register amendment (for Fable to sign)
+
+By the D5 rule ([freeze § 3.3](../../baseline/freeze/README.md#33-waits-warnings-deadlines-and-stuck)): warning =
+max(proposed, 2 × largest live sample), deadline = max(proposed, 3 × largest live sample), with no discretion.
+
+| Class        | Largest live sample        | 2 × / 3 ×         | Proposed warning / deadline | Amended warning / deadline  |
+| ------------ | -------------------------- | ----------------- | --------------------------- | --------------------------- |
+| `build_link` | 10.72 s (iOS, cold)        | 21.44 / 32.16 s   | 180 / 600 s                 | **180 / 600 s** (unchanged) |
+| `test_run`   | 169.70 s (iOS unit tests)  | 339.40 / 509.10 s | 45 / 60 s                   | **339.4 / 509.1 s**         |
+| `lint`       | 0.69 s (backend typecheck) | 1.38 / 2.07 s     | 60 / 120 s                  | **60 / 120 s** (unchanged)  |
+
+- `test_run` is the only class that moves. The iOS test command sets it; the backend's Vitest runs take about 1 s.
+  Whether the class covers both commands, or each gets its own wait class, is Fable's call. The rule as written
+  takes the largest sample. Rounded up to the whole second, as for the compaction bound, it would be 340 / 510 s.
+- The iOS test runs were taken under load 58 to 84. The rule takes them as measured.
+
+By the D3 practice Fable used for the compaction bound (three times the longest sample, rounded up to the whole
+second):
+
+| D3 window                              | Longest live sample                                                   | Proposed bound |
+| -------------------------------------- | --------------------------------------------------------------------- | -------------- |
+| Native compile and link (`build_link`) | 10.72 s (cold)                                                        | **33 s**       |
+| Dependency install                     | 131.23 s (Swift packages, cold, fetched over the network)             | **394 s**      |
+| Simulator boot and app install         | 24.17 s (the longest boot, 5.12 s, plus the longest install, 19.05 s) | **73 s**       |
+
+- **`build_link`.** 33 s is far below the 600 s D5 deadline. A cold build on a busier machine, or a larger change,
+  could pass it, and the window then counts against R10 in full. The D5 amendment alone does not make a bound, so
+  this one needs its own signature.
+- **Simulator boot and app install.** Each boot was from shutdown without erasing, about 4 s. An erase before boot
+  takes far longer; A-10 recorded 111.5 to 449.9 s for erase, boot and install. The bound covers only boot and
+  install. The single consecutive window, 3.55 s boot and 19.05 s install, would give 68 s.
+- **Outbound effect.** Still held: it needs a real push or PR to the pilot's host with the pilot-scoped publication
+  credential (Q6 condition 4).
+- **Claude compaction.** Already signed at 33 s for `claude-haiku-5-5` (Fable, 2026-12-06 20:17 UTC).
+- **Q6.** A builder on this Mac can still read other projects' credential files. This is an accepted limit of the
+  pilot (D9, Chris 2026-12-07 15:19:53 UTC).
