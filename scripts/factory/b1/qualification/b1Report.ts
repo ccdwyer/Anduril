@@ -233,6 +233,38 @@ function cell(evidence: ReadonlyArray<Evidence>): string {
   return `${trials}, ${held} held${known.length < evidence.length ? ` (${evidence.length - known.length} not judged)` : ""}`;
 }
 
+/**
+ * Manager 2026-12-07: a trial that ran with uncommitted driver changes, or names no driver, is not
+ * clean evidence of any commit. Each record set with such trials gets a line, per harness, so none
+ * passes into a report unnoticed. `end_of_turn` repeats `race` and is left out.
+ */
+function provenanceGaps(evidence: B1ReportInput["evidence"]): Array<string> {
+  return (Object.keys(evidence) as Array<EvidenceKind>)
+    .filter((kind) => kind !== "end_of_turn")
+    .flatMap((kind) =>
+      HARNESSES.flatMap((harness) => {
+        const trials = ofHarness(evidence[kind] ?? [], harness);
+        const dirty = trials.filter((each) => each.driver?.uncommitted === true).length;
+        const unrecorded = trials.filter((each) => each.driver == null).length;
+        const parts = [
+          ...(dirty === 0 ? [] : [`${dirty} with uncommitted driver changes`]),
+          ...(unrecorded === 0 ? [] : [`${unrecorded} with no driver recorded`]),
+        ];
+        return parts.length === 0
+          ? []
+          : [`not clean committed evidence: ${kind} on ${harness}, ${parts.join(" and ")}`];
+      }),
+    );
+}
+
+/** More than one driver commit across the trials; null when one or none. */
+function mixedDriverLine(evidence: ReadonlyArray<Evidence>): string | null {
+  const commits = new Set(evidence.flatMap((each) => (each.driver ? [each.driver.commit] : [])));
+  return commits.size < 2
+    ? null
+    : `- **Mixed drivers:** the trials ran on ${commits.size} driver commits. Each is listed above; a scored report names the one build it scores.`;
+}
+
 export function renderB1Report(input: B1ReportInput): string {
   const missing: Array<string> = [];
   const unreadable = input.unreadable ?? [];
@@ -284,6 +316,8 @@ export function renderB1Report(input: B1ReportInput): string {
   const all = (Object.keys(input.evidence) as Array<EvidenceKind>)
     .filter((kind) => kind !== "end_of_turn")
     .flatMap((kind) => input.evidence[kind] ?? []);
+  missing.push(...provenanceGaps(input.evidence));
+  const mixed = mixedDriverLine(all);
   return [
     "# B1-20 qualification report (unscored driver output)",
     "",
@@ -325,6 +359,7 @@ export function renderB1Report(input: B1ReportInput): string {
     "## Provenance",
     "",
     driverLine(all),
+    ...(mixed === null ? [] : [mixed]),
     "",
     "## Missing or not evaluable",
     "",

@@ -269,10 +269,20 @@ it.effect("person B holds none of person A's powers, on every steering write", (
       )).mode,
       "drain",
     );
+    // The same mode again, and the lead's loosen, change nothing and record no actor (Sol S1).
+    const afterDrain = (yield* actors).length;
+    assert.deepInclude(
+      yield* rpc.setControl(
+        { mode: "drain", reason: TrimmedNonEmptyString.make("again") },
+        sessionA,
+      ),
+      { changed: false, mode: "drain" },
+    );
     const loosen = yield* Effect.flip(
       rpc.setControl({ mode: "open", reason: TrimmedNonEmptyString.make("drill over") }, sessionA),
     );
     assert.equal(loosen.reason, "loosen_needs_owner");
+    assert.equal((yield* actors).length, afterDrain);
     assert.deepInclude(
       yield* rpc.setControl(
         { mode: "open", reason: TrimmedNonEmptyString.make("drill over") },
@@ -282,7 +292,7 @@ it.effect("person B holds none of person A's powers, on every steering write", (
     );
 
     // Each accepted command write (send, stop, clarify, escalate, withdraw, release_stop) names its
-    // own principal and the session it came from; control changes are asserted apart below.
+    // own principal and the session it came from; control changes are joined to theirs below.
     const recorded = (yield* actors).map((row) => [
       row.command_id,
       row.action,
@@ -306,19 +316,45 @@ it.effect("person B holds none of person A's powers, on every steering write", (
         ([, , principal, subject]) => (subject === sessionB.subject) === (principal === personB),
       ),
     );
-    // Q9 gap (Sol R1 S1, flagged to Steering): a control change records its principal and role,
-    // but no session subject and no actor row. Only what is recorded is asserted here.
+    // Q9 (Steering `2794f70f41`): each accepted control change names its principal and session in
+    // an actor row keyed `control:<seq>`. B's refusal, A's unchanged drain and A's refused loosen
+    // record nothing.
     const changes = yield* sql<{
       readonly mode: string;
       readonly set_by: string;
       readonly role: string;
+      readonly action: string;
+      readonly principal: string;
+      readonly session_subject: string;
     }>`
-      SELECT mode, set_by, role FROM factory_steering_control_changes ORDER BY seq
+      SELECT c.mode, c.set_by, c.role, a.action, a.principal, a.session_subject
+      FROM factory_steering_control_changes c
+      JOIN factory_steering_actors a ON a.command_id = 'control:' || c.seq
+      ORDER BY c.seq
     `;
     assert.deepEqual(changes, [
-      { mode: "drain", set_by: personA, role: "lead" },
-      { mode: "open", set_by: owner, role: "owner" },
+      {
+        mode: "drain",
+        set_by: personA,
+        role: "lead",
+        action: "set_control",
+        principal: personA,
+        session_subject: sessionA.subject,
+      },
+      {
+        mode: "open",
+        set_by: owner,
+        role: "owner",
+        action: "set_control",
+        principal: owner,
+        session_subject: sessionOwner.subject,
+      },
     ]);
+    assert.lengthOf(yield* sql`SELECT 1 FROM factory_steering_control_changes`, 2);
+    assert.lengthOf(
+      yield* sql`SELECT 1 FROM factory_steering_actors WHERE action = 'set_control'`,
+      2,
+    );
   }).pipe(Effect.provide(layer));
 });
 

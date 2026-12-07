@@ -177,6 +177,50 @@ describe("B1-20 qualification report", () => {
     assert.notMatch(report, /\/Users\/|\/private\/|~\//);
   });
 
+  it("flags uncommitted, unrecorded and mixed drivers on drill, race and continuation records", () => {
+    const clean = renderB1Report(full());
+    assert.notInclude(clean, "not clean committed evidence");
+    assert.notInclude(clean, "Mixed drivers");
+
+    const input = full();
+    const dirty = { commit: "1818bc90fa376f70150edab5a0ab96535fb10f6c", uncommitted: true };
+    const other = { commit: "c3ba8729d88eddc3c1e7f9f1dd3da7a0d6893c28", uncommitted: false };
+    const report = renderB1Report({
+      ...input,
+      evidence: {
+        ...input.evidence,
+        drain: [
+          ...trials("claudeAgent", [true, true]),
+          { harness: "codex", held: true, driver: dirty },
+          { harness: "codex", held: true, driver: dirty },
+          { harness: "codex", held: true, driver: null },
+        ],
+        // Another commit: mixed. One dirty end-of-turn race, also in end_of_turn (Sol S2).
+        race: [
+          ...both([true]),
+          { harness: "claudeAgent", held: true, driver: other },
+          { harness: "codex", held: true, driver: dirty },
+        ],
+        continuation: [...trials("claudeAgent", [true]), { harness: "codex", held: true }],
+        end_of_turn: [{ harness: "codex", held: true, driver: dirty }],
+      },
+    });
+    const missing = missingLines(report);
+    assert.includeMembers(missing, [
+      "- not clean committed evidence: drain on codex, 2 with uncommitted driver changes and 1 with no driver recorded",
+      "- not clean committed evidence: continuation on codex, 1 with no driver recorded",
+    ]);
+    // The trial is flagged once, under race, never under end_of_turn.
+    assert.deepStrictEqual(
+      missing.filter((line) => /not clean committed evidence: (race|end_of_turn)/.test(line)),
+      ["- not clean committed evidence: race on codex, 1 with uncommitted driver changes"],
+    );
+    assert.include(
+      report,
+      "- **Mixed drivers:** the trials ran on 2 driver commits. Each is listed above; a scored report names the one build it scores.",
+    );
+  });
+
   it("counts each trial once in the provenance line, and older records as not recorded", () => {
     const input = full();
     const report = renderB1Report({
