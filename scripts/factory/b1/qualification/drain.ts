@@ -137,6 +137,12 @@ const payloadOf = (event: FactoryEvent) =>
     mode?: string;
     reason?: string;
     nextTurn?: boolean;
+    commandIds?: ReadonlyArray<string>;
+    queuedAheadRunIds?: ReadonlyArray<string>;
+    fromAttemptId?: string;
+    continuesAttemptId?: string;
+    fromTurnEpoch?: number;
+    cause?: string;
   };
 
 export interface DrainOutcome {
@@ -150,12 +156,17 @@ export interface DrainOutcome {
   readonly passed: boolean;
 }
 
-/** Without live continuation (B1-14) the step ends with its turn, so no Send can need a new one. */
+/** When both Sends find the step ended, neither can need a new turn. */
 export const NEW_TURN_NOT_EVALUABLE =
-  "Sends needing a new turn held under freeze and routed by the lift (both found the step ended: no live continuation on this build, B1-14)";
+  "Sends needing a new turn held under freeze and routed by the lift (both found the step ended, so neither could need a new turn)";
+
+/** A held continuation the adapter refused (Claude until B1-14 slice 2). */
+export const CONTINUATION_REFUSED_NOT_EVALUABLE =
+  "a held continuation starting after the lift (the adapter refused the continuation; Claude waits for the B1-14 ownership rule)";
 
 export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
   const holds: Array<{ part: string; ok: boolean; why?: string }> = [];
+  const notEvaluable: Array<string> = [];
   const part = (name: string, ok: boolean, why: string) =>
     holds.push(ok ? { part: name, ok } : { part: name, ok, why });
   const send = (label: DrainSendLabel) => record.sends.find((each) => each.label === label);
@@ -284,6 +295,56 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
         ? "not sent"
         : `released ${released.length} of ${expected.length}${released.length === expected.length ? ", out of order" : ""}`,
     );
+    // B1-14 (Fable 15:39 UTC): a held Send carried on into the step's next attempt starts only
+    // after the lift, with no run queued ahead (Change B), linked with cause continuation.
+    const heldIds = held.flatMap((each) => (each === undefined ? [] : [each.commandId]));
+    const dispatches = record.events.filter(
+      (event) =>
+        payloadOf(event).type === "steer.continuation_dispatched" &&
+        (payloadOf(event).commandIds ?? []).some((id) => heldIds.includes(id)),
+    );
+    const carried = held.filter((each) => continued(each?.commandId));
+    // Claude: the adapter refuses the continuation until the ownership rule lands (B1-14 slice 2).
+    const refusedByAdapter =
+      dispatches.length === 0 &&
+      carried.length > 0 &&
+      carried.every((each) =>
+        ownEvents(each?.commandId).some(
+          (event) =>
+            payloadOf(event).type === "steer.blocked" &&
+            payloadOf(event).reason === "adapter_refused",
+        ),
+      );
+    if (refusedByAdapter) notEvaluable.push(CONTINUATION_REFUSED_NOT_EVALUABLE);
+    else if (carried.length > 0) {
+      const early = dispatches.filter((event) => lift === undefined || event.seq < lift.seq);
+      part(
+        "a held continuation starts after the lift",
+        dispatches.length > 0 && early.length === 0,
+        dispatches.length === 0
+          ? "none dispatched"
+          : `${early.length} of ${dispatches.length} dispatched before the lift`,
+      );
+      const ahead = dispatches.reduce(
+        (sum, event) => sum + (payloadOf(event).queuedAheadRunIds?.length ?? 0),
+        0,
+      );
+      part("no run queued ahead (Change B)", ahead === 0, `${ahead} runs queued ahead`);
+      const linked = dispatches.filter((dispatch) =>
+        record.events.some(
+          (event) =>
+            payloadOf(event).type === "steer.continuation_linked" &&
+            payloadOf(event).continuesAttemptId === payloadOf(dispatch).fromAttemptId &&
+            payloadOf(event).fromTurnEpoch === payloadOf(dispatch).fromTurnEpoch &&
+            payloadOf(event).cause === "continuation",
+        ),
+      );
+      part(
+        "linked as the step's next attempt with cause continuation",
+        dispatches.length > 0 && linked.length === dispatches.length,
+        `${linked.length} of ${dispatches.length} dispatched continuations linked`,
+      );
+    }
   }
   // Fable Q5: under freeze no new turn starts, whoever would start it.
   const freeze = record.events.find(
@@ -362,7 +423,7 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
   );
   return {
     holds,
-    notEvaluable: stepEnded ? [NEW_TURN_NOT_EVALUABLE] : [],
+    notEvaluable: stepEnded ? [NEW_TURN_NOT_EVALUABLE] : notEvaluable,
     passed: holds.every((each) => each.ok) && record.incomplete === undefined,
   };
 }

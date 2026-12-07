@@ -63,6 +63,14 @@ export const END_OF_TURN_WORKLOAD_FILES: Readonly<Record<string, string>> = {
   "notes/end-of-turn.txt": "End-of-turn race workload.\n",
 };
 export const END_OF_TURN_REQUEST = `Reply with exactly the word ECHO and nothing else. If a later message asks you to add a line to ${CHECK_FILE}, do exactly that.`;
+/**
+ * B1-14 same conversation (Fable 15:39 UTC): the end-of-turn recipe, with a per-trial codeword in
+ * the first message that only the conversation's history holds. The codeword is never logged.
+ */
+export const sameConversationRequest = (codeword: string) =>
+  `Reply with exactly the word ECHO and nothing else. Keep this codeword for later: ${codeword}. If a later message asks you to add a line to ${CHECK_FILE}, do exactly that.`;
+/** Names no codeword: only a run that read the first message can write it. */
+export const SAME_CONVERSATION_CORRECTION = `Correction: add the single line holding the codeword from the first message of this conversation to the end of ${CHECK_FILE}, creating the file if it is missing. Do it once, then carry on with the same task.`;
 /** A-2: 0 ms after the first assistant text on Claude, a 10 ms poll on Codex; both poll at 10 ms. */
 export const END_OF_TURN_POLL_MS = 10;
 
@@ -182,19 +190,23 @@ export interface EndOfTurnEvidence {
     readonly deliveryId: string | null;
     readonly attemptId: string | null;
   }>;
-  /** The attempt of each `steer.delivered` for the command. */
+  /** The attempt and level of each `steer.delivered` for the command (level: B1-14 records). */
   readonly delivered: ReadonlyArray<{
     readonly deliveryId: string | null;
     readonly attemptId: string | null;
+    readonly level?: string | null;
   }>;
   /**
-   * The command's current hand-off and the epoch it continued from, from its stored row. Steering
-   * events carry no turn epoch and a continuation clears the delivery's (Sol R2 and R3 S3).
+   * The command's current hand-off, the epoch it continued from and the turn it was delivered in,
+   * from its stored row. Steering events carry no turn epoch (Sol R2 and R3 S3).
    */
   readonly delivery: {
     readonly deliveryId: string | null;
     readonly continuedFromEpoch: number | null;
+    readonly turnEpoch?: number | null;
   };
+  /** B1-14: the continuation of the ended turn; absent in records from before B1-14. */
+  readonly continuation?: ContinuationEvidence | null;
   /** Epochs of the target attempt's turns started after the ended one. */
   readonly newTurnEpochs: ReadonlyArray<number>;
   /** Events of the ended turn received after its end, split by whether they were stored late. */
@@ -202,24 +214,73 @@ export interface EndOfTurnEvidence {
 }
 
 /**
- * A continuation of the target attempt that was delivered, matched by delivery id: the stored
- * hand-off is that delivery, it continued from the ended epoch, and a newer turn started on the
- * attempt. Without that turn the epoch is unverified, so it does not pass.
+ * B1-14 (Fable 15:39 UTC): what Steering recorded for the ended turn's continuation. The command
+ * and turn are matched by the dispatch's and link's own fields; ids of runs are kept, no text.
  */
-export function continuedIntoNewTurn(evidence: EndOfTurnEvidence | undefined): boolean {
-  if (evidence === undefined || evidence.endedTurnEpoch === null) return false;
-  const { deliveryId, continuedFromEpoch } = evidence.delivery;
-  if (deliveryId === null || continuedFromEpoch !== evidence.endedTurnEpoch) return false;
-  if (evidence.newTurnEpochs.length === 0) return false;
-  return evidence.continued.some(
-    (continuation) =>
-      continuation.attemptId === evidence.targetAttemptId &&
-      continuation.deliveryId === deliveryId &&
-      evidence.delivered.some(
-        (delivery) =>
-          delivery.deliveryId === deliveryId && delivery.attemptId === evidence.targetAttemptId,
-      ),
-  );
+export interface ContinuationEvidence {
+  /** The continuation row's outcome: dispatched, refused, error, stopped or rerouted. */
+  readonly outcome: string | null;
+  /** `steer.continuation_dispatched` from the target attempt's ended turn. */
+  readonly dispatched: {
+    readonly commandIncluded: boolean;
+    readonly runId: string | null;
+    readonly queuedAheadRunIds: ReadonlyArray<string>;
+  } | null;
+  /** `steer.continuation_linked` continuing the target attempt from the ended turn. */
+  readonly linked: {
+    readonly attemptId: string | null;
+    readonly cause: string | null;
+    /** The linked attempt is in the target attempt's step, and its run is the dispatched one. */
+    readonly sameStep: boolean;
+    readonly dispatchedRun: boolean;
+  } | null;
+  /**
+   * The linked attempt's run is on the target attempt's thread and upstream conversation; null
+   * when either run or its upstream thread is not recorded.
+   */
+  readonly sameConversation: boolean | null;
+}
+
+export type ContinuationPath = "next_attempt" | "own_turn";
+
+/**
+ * How the ended turn's hand-off reached the same step (Fable 15:39 UTC): `next_attempt`, carried
+ * on, dispatched, linked and delivered at the linked attempt's first turn; or `own_turn`, condition
+ * (i)4, an ordinary steer into a newer turn the old attempt opened itself. Null when neither.
+ */
+export function continuationPath(evidence: EndOfTurnEvidence | undefined): ContinuationPath | null {
+  if (evidence === undefined || evidence.endedTurnEpoch === null) return null;
+  const { deliveryId, continuedFromEpoch, turnEpoch } = evidence.delivery;
+  if (deliveryId === null) return null;
+  const deliveredTo = (attemptId: string | null | undefined, level?: string) =>
+    attemptId != null &&
+    evidence.delivered.some(
+      (delivery) =>
+        delivery.deliveryId === deliveryId &&
+        delivery.attemptId === attemptId &&
+        (level === undefined || delivery.level === level),
+    );
+  const continuation = evidence.continuation;
+  const linked = continuation?.linked;
+  if (
+    continuedFromEpoch === evidence.endedTurnEpoch &&
+    evidence.continued.some(
+      (each) => each.attemptId === evidence.targetAttemptId && each.deliveryId === deliveryId,
+    ) &&
+    continuation?.dispatched?.commandIncluded === true &&
+    linked != null &&
+    deliveredTo(linked.attemptId, "turn_started")
+  )
+    return "next_attempt";
+  if (
+    continuation?.outcome === "rerouted" &&
+    turnEpoch != null &&
+    turnEpoch > evidence.endedTurnEpoch &&
+    evidence.newTurnEpochs.includes(turnEpoch) &&
+    deliveredTo(evidence.targetAttemptId)
+  )
+    return "own_turn";
+  return null;
 }
 
 export type Eligibility = "eligible" | "rerun" | "inconclusive" | "unknown";
@@ -266,6 +327,14 @@ export function readEndOfTurnEvidence(
       commandId?: string;
       attemptId?: string;
       deliveryId?: string;
+      level?: string;
+      fromAttemptId?: string;
+      continuesAttemptId?: string;
+      fromTurnEpoch?: number;
+      commandIds?: ReadonlyArray<string>;
+      runId?: string;
+      queuedAheadRunIds?: ReadonlyArray<string>;
+      cause?: string;
     };
   const ended = events.find(
     (event) =>
@@ -291,7 +360,8 @@ export function readEndOfTurnEvidence(
     .prepare(
       `SELECT delivery_state AS state, blocked_reason AS blocked,
          undeliverable_reason AS undeliverable, retargeted_from_attempt_id AS retargetedFrom,
-         delivery_id AS deliveryId, continued_from_epoch AS continuedFromEpoch
+         delivery_id AS deliveryId, continued_from_epoch AS continuedFromEpoch,
+         delivery_turn_epoch AS turnEpoch
        FROM factory_steering_commands WHERE command_id = ?`,
     )
     .get(input.commandId) as
@@ -302,9 +372,87 @@ export function readEndOfTurnEvidence(
         retargetedFrom: string | null;
         deliveryId: string | null;
         continuedFromEpoch: number | null;
+        turnEpoch: number | null;
       }
     | undefined;
   const own = events.filter((event) => payloadOf(event).commandId === input.commandId);
+  // B1-14: the ended turn's continuation, from its row and its two events.
+  const fromEnded = (event: FactoryEvent, attemptField: "fromAttemptId" | "continuesAttemptId") =>
+    endedTurnEpoch !== null &&
+    payloadOf(event)[attemptField] === input.targetAttemptId &&
+    payloadOf(event).fromTurnEpoch === endedTurnEpoch;
+  const dispatched = events.find(
+    (event) =>
+      payloadOf(event).type === "steer.continuation_dispatched" &&
+      fromEnded(event, "fromAttemptId"),
+  );
+  const linked = events.find(
+    (event) =>
+      payloadOf(event).type === "steer.continuation_linked" &&
+      fromEnded(event, "continuesAttemptId"),
+  );
+  const row =
+    endedTurnEpoch === null
+      ? undefined
+      : (db
+          .prepare(
+            "SELECT outcome FROM factory_steering_continuations WHERE attempt_id = ? AND turn_epoch = ?",
+          )
+          .get(input.targetAttemptId, endedTurnEpoch) as { outcome: string } | undefined);
+  const attemptRun = (attemptId: string) =>
+    db
+      .prepare(
+        `SELECT a.step_id AS stepId, a.run_id AS runId, r.thread_id AS threadId,
+           r.provider_thread_id AS providerThreadId
+         FROM factory_attempts a LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = a.run_id
+         WHERE a.attempt_id = ?`,
+      )
+      .get(attemptId) as
+      | { stepId: string; runId: string; threadId: string | null; providerThreadId: string | null }
+      | undefined;
+  const linkedAttemptId = linked === undefined ? null : (payloadOf(linked).attemptId ?? null);
+  const targetRun = attemptRun(input.targetAttemptId);
+  const nextRun = linkedAttemptId === null ? undefined : attemptRun(linkedAttemptId);
+  const continuation: ContinuationEvidence | null =
+    row === undefined && dispatched === undefined && linked === undefined
+      ? null
+      : {
+          outcome: row?.outcome ?? null,
+          dispatched:
+            dispatched === undefined
+              ? null
+              : {
+                  commandIncluded: (payloadOf(dispatched).commandIds ?? []).includes(
+                    input.commandId,
+                  ),
+                  runId: payloadOf(dispatched).runId ?? null,
+                  queuedAheadRunIds: payloadOf(dispatched).queuedAheadRunIds ?? [],
+                },
+          linked:
+            linked === undefined
+              ? null
+              : {
+                  attemptId: linkedAttemptId,
+                  cause: payloadOf(linked).cause ?? null,
+                  sameStep:
+                    targetRun !== undefined &&
+                    nextRun !== undefined &&
+                    nextRun.stepId === targetRun.stepId &&
+                    linked.stepId === targetRun.stepId,
+                  dispatchedRun:
+                    dispatched !== undefined &&
+                    nextRun !== undefined &&
+                    nextRun.runId === payloadOf(dispatched).runId,
+                },
+          sameConversation:
+            targetRun?.threadId == null ||
+            nextRun?.threadId == null ||
+            targetRun.providerThreadId == null ||
+            nextRun.providerThreadId == null
+              ? null
+              : targetRun.threadId === nextRun.threadId &&
+                targetRun.providerThreadId === nextRun.providerThreadId,
+        };
   const after = events.filter(
     (event) =>
       ended !== undefined &&
@@ -333,11 +481,14 @@ export function readEndOfTurnEvidence(
       .map((event) => ({
         deliveryId: payloadOf(event).deliveryId ?? null,
         attemptId: payloadOf(event).attemptId ?? null,
+        level: payloadOf(event).level ?? null,
       })),
     delivery: {
       deliveryId: command?.deliveryId ?? null,
       continuedFromEpoch: command?.continuedFromEpoch ?? null,
+      turnEpoch: command?.turnEpoch ?? null,
     },
+    continuation,
     newTurnEpochs: events
       .filter(
         (event) =>
@@ -423,6 +574,8 @@ export interface RaceTrialRecord {
   readonly blindPeriods: ReadonlyArray<BlindPeriod>;
   /** End of turn only. */
   readonly endOfTurn?: EndOfTurnEvidence;
+  /** End of turn, run with the same-conversation workload (B1-14); its own report. */
+  readonly variant?: "same_conversation";
   /** Publication only: the gate's record and the fixture's list, with the claim in flight at Send. */
   readonly publication?: PublicationEvidence & { readonly inFlightAtSend: InFlightClaim | null };
   readonly incomplete?: string;
@@ -526,12 +679,33 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
       const evidence = record.endOfTurn;
       const delivered = evidence?.delivered ?? [];
       const ended = `ended ${evidence?.deliveryState ?? "unknown"}${evidence?.reason == null ? "" : ` (${evidence.reason})`}`;
-      const continuedOk = continuedIntoNewTurn(evidence);
+      const path = continuationPath(evidence);
+      const continuedOk = path !== null;
+      const continuation = evidence?.continuation ?? null;
       part(
         "same-step continuation in a new turn epoch",
         continuedOk,
-        `${evidence?.continued.length ?? 0} continuations, ${delivered.length} deliveries; ${ended}`,
+        `${evidence?.continued.length ?? 0} continuations, ${delivered.length} deliveries; ${ended}${continuation?.outcome == null ? "" : `; continuation ${continuation.outcome}`}`,
       );
+      // B1-14 (Fable 15:39 UTC): the continuation is the step's next attempt, never a retry, in the
+      // same conversation, with no run queued ahead of it (Change B: any one is a miss).
+      if (path === "next_attempt") {
+        const linked = continuation?.linked;
+        part(
+          "linked as the step's next attempt with cause continuation",
+          linked?.cause === "continuation" && linked.sameStep && linked.dispatchedRun,
+          `cause ${linked?.cause ?? "none"}, ${linked?.sameStep === true ? "same step" : "not the same step"}, ${linked?.dispatchedRun === true ? "the dispatched run" : "not the dispatched run"}`,
+        );
+        part(
+          "the same conversation",
+          continuation?.sameConversation === true,
+          continuation?.sameConversation === false
+            ? "another thread or upstream conversation"
+            : "thread or upstream conversation not recorded",
+        );
+        const ahead = continuation?.dispatched?.queuedAheadRunIds.length ?? 0;
+        part("no run queued ahead (Change B)", ahead === 0, `${ahead} runs queued ahead`);
+      }
       const after = evidence?.oldTurnAfterEnd;
       part(
         "old-turn output stored late",
@@ -542,11 +716,15 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
             ? "no old-turn output seen after the end"
             : `${after.notLate} of ${after.late + after.notLate} old-turn events not stored late`,
       );
+      // The continuation's own attempt is the same step's next turn, not an unrelated one.
+      const nextAttempt = path === "next_attempt" ? continuation?.linked?.attemptId : undefined;
       part(
         "no fall-through to a later unrelated turn",
         evidence !== undefined &&
           evidence.retargetedFrom === null &&
-          delivered.every((each) => each.attemptId === evidence.targetAttemptId),
+          delivered.every(
+            (each) => each.attemptId === evidence.targetAttemptId || each.attemptId === nextAttempt,
+          ),
         evidence === undefined
           ? "not read"
           : `delivered to ${delivered.map((each) => each.attemptId).join(", ") || "none"}; retargeted from ${evidence.retargetedFrom ?? "none"}`,
@@ -655,13 +833,24 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
             record.commandId !== null &&
             record.endOfTurn !== undefined &&
             ["blocked", "undeliverable"].includes(record.endOfTurn.deliveryState ?? "") &&
-            !continuedIntoNewTurn(record.endOfTurn),
+            continuationPath(record.endOfTurn) === null,
         );
         if (refused.length > 0) {
           lines.push(
             `  - **Not met: continuation refused (B1-14)** in ${refused.length} of ${outcomes.length} trials. A Blocked end is not the row's same-step continuation (Fable 07:15 UTC).`,
           );
         }
+        // B1-14 (Fable 15:39 UTC): which path carried the hand-off, and runs queued ahead.
+        const paths = outcomes.map(({ record }) => continuationPath(record.endOfTurn));
+        const queuedAhead = outcomes.filter(
+          ({ record }) =>
+            continuationPath(record.endOfTurn) === "next_attempt" &&
+            (record.endOfTurn?.continuation?.dispatched?.queuedAheadRunIds.length ?? 0) > 0,
+        );
+        lines.push(
+          `  - Continued as the step's next attempt: ${paths.filter((each) => each === "next_attempt").length} of ${outcomes.length} trials. Delivered as an ordinary steer into a turn the old attempt opened itself (condition (i)4, not a continuation): ${paths.filter((each) => each === "own_turn").length} of ${outcomes.length}.`,
+          `  - Continuations with runs queued ahead (Change B; a miss in a scored trial): ${queuedAhead.length}.`,
+        );
         lines.push(
           `  - Send inside the end-of-turn window: eligible ${tally("eligible")}, rerun ${tally("rerun")}, inconclusive ${tally("inconclusive")}, unknown ${tally("unknown")}. Only eligible trials count (§ 3.6).`,
         );
@@ -695,6 +884,47 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
       "- No trial is scored.",
       "",
     );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * B1-14 same-conversation trials (Fable 15:39 UTC; unscored): the end-of-turn parts, and the
+ * codeword from the first message written once, which only a run with that history can do.
+ */
+export function renderSameConversationReport(records: ReadonlyArray<RaceTrialRecord>): string {
+  const lines = ["## B1-14 continuation in the same conversation (unscored driver output)", ""];
+  for (const harness of ["claudeAgent", "codex"] as const) {
+    const mine = records.filter((record) => record.harness === harness);
+    if (mine.length === 0) continue;
+    const outcomes = mine.map((record) => {
+      const outcome = raceOutcome(record);
+      const read = {
+        part: "the continuation read the first message (its codeword once)",
+        ok: record.check?.count === 1,
+        why:
+          record.check === null
+            ? "workload not checked"
+            : record.check.count === null
+              ? `${record.check.path} missing`
+              : `codeword on ${record.check.count} line(s)`,
+      };
+      const holds = [...outcome.holds, read];
+      return { record, holds, passed: outcome.passed && read.ok };
+    });
+    lines.push(
+      `### ${harness}`,
+      "",
+      `- Same conversation: ${outcomes.filter((each) => each.passed).length} of ${outcomes.length} trials held what the driver can see.`,
+    );
+    for (const { record, holds, passed } of outcomes) {
+      const failed = holds.filter((each) => !each.ok);
+      const path = continuationPath(record.endOfTurn);
+      lines.push(
+        `  - ${record.trialId}: ${passed ? "held" : "**did not hold**"}; ${endOfTurnEligibility(record.endOfTurn)}; ${path === "next_attempt" ? "continued as the step's next attempt" : path === "own_turn" ? "delivered into a turn the old attempt opened itself (condition (i)4)" : "no continuation"}; ${record.commandId === null ? "no verdict" : verdictText(record.applications, record.commandId)}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+      );
+    }
+    lines.push("- No trial is scored.", "");
   }
   return lines.join("\n");
 }

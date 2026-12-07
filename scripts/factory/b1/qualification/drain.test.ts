@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   DRAIN_DONE_SQL,
   type DrainSend,
+  CONTINUATION_REFUSED_NOT_EVALUABLE,
   drainOutcome,
   type DrainTrialRecord,
   renderDrainReport,
@@ -241,6 +242,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       outcome.holds.filter((each) => !each.ok),
       [],
     );
+    assert.deepStrictEqual(outcome.notEvaluable, [CONTINUATION_REFUSED_NOT_EVALUABLE]);
     // A continuation that ended before the lift started a turn under freeze.
     const early = drainOutcome(
       record({
@@ -258,6 +260,80 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       part: "Sends needing a new turn start none under freeze",
       ok: false,
       why: "received, received before the lift; 1 ended under freeze",
+    });
+  });
+
+  it("holds Codex's continuation started after the lift, and fails one before it (B1-14)", () => {
+    const codex = (
+      afterLift: ReadonlyArray<FactoryEvent>,
+      beforeLift: ReadonlyArray<FactoryEvent> = [],
+    ) =>
+      drainOutcome(
+        record({
+          sends: [
+            sent("under_drain", "waiting_on_tool", 2),
+            sent("open_turn_under_freeze", "waiting_on_tool", 3),
+            sent("new_turn_1", "routed", 4),
+            sent("new_turn_2", "routed", 5),
+          ],
+          // Numbered by position, since the dispatch and link events are made first.
+          events: [
+            event({ type: "steer.received", commandId: "t-hold", targetAttemptId: "att:1" }),
+            event({ type: "control.changed", mode: "drain" }),
+            event({ type: "control.changed", mode: "freeze" }),
+            event({ type: "steer.routed", commandId: "t-open_turn_under_freeze", nextTurn: false }),
+            event({ type: "steer.continued", commandId: "t-new_turn_1" }),
+            event({ type: "steer.continued", commandId: "t-new_turn_2" }),
+            ...beforeLift,
+            event({ type: "control.changed", mode: "open" }),
+            ...afterLift,
+            event({ type: "steer.delivered", commandId: "t-new_turn_1", attemptId: "att:2" }),
+            event({ type: "steer.delivered", commandId: "t-new_turn_2", attemptId: "att:2" }),
+          ].map((each, index) => ({ ...each, seq: index + 1 }) as FactoryEvent),
+        }),
+      );
+    const dispatched = (queuedAheadRunIds: ReadonlyArray<string> = []) =>
+      event({
+        type: "steer.continuation_dispatched",
+        fromAttemptId: "att:1",
+        fromTurnEpoch: 1,
+        commandIds: ["t-new_turn_1", "t-new_turn_2"],
+        runId: "run:2",
+        queuedAheadRunIds,
+      });
+    const linked = (cause = "continuation") =>
+      event({
+        type: "steer.continuation_linked",
+        attemptId: "att:2",
+        continuesAttemptId: "att:1",
+        fromTurnEpoch: 1,
+        cause,
+      });
+    const held = codex([dispatched(), linked()]);
+    assert.deepStrictEqual(
+      held.holds.filter((each) => !each.ok),
+      [],
+    );
+    assert.deepStrictEqual(held.notEvaluable, []);
+    assert.deepInclude(codex([linked()], [dispatched()]).holds, {
+      part: "a held continuation starts after the lift",
+      ok: false,
+      why: "1 of 1 dispatched before the lift",
+    });
+    assert.deepInclude(codex([dispatched(["run:0"]), linked()]).holds, {
+      part: "no run queued ahead (Change B)",
+      ok: false,
+      why: "1 runs queued ahead",
+    });
+    assert.deepInclude(codex([dispatched(), linked("retry")]).holds, {
+      part: "linked as the step's next attempt with cause continuation",
+      ok: false,
+      why: "0 of 1 dispatched continuations linked",
+    });
+    assert.deepInclude(codex([]).holds, {
+      part: "a held continuation starts after the lift",
+      ok: false,
+      why: "none dispatched",
     });
   });
 
@@ -357,7 +433,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     assert.isFalse(outcome.holds.some((each) => each.part.includes("new turn")));
     assert.include(
       renderDrainReport([record_]),
-      "; not evaluable: Sends needing a new turn held under freeze and routed by the lift (both found the step ended: no live continuation on this build, B1-14).",
+      "; not evaluable: Sends needing a new turn held under freeze and routed by the lift (both found the step ended, so neither could need a new turn).",
     );
     // Sol S7: undeliverable for another reason is not the build limit; the legs are judged.
     const other = drainOutcome(
