@@ -51,7 +51,9 @@ export const RECEIVED_AT_LIFT_COVERAGE =
  * that is unambiguous (`done_seen` only on `done`; `turn_end_*` only on `turn_end`), else null.
  */
 export function drainTrigger(record: DrainTrialRecord): "done" | "turn_end" | null {
-  if (record.newTurnAt !== undefined) return record.newTurnAt;
+  // Sol R1 S5: a record from disk naming any other trigger is unknown, not inferred.
+  if (record.newTurnAt === "done" || record.newTurnAt === "turn_end") return record.newTurnAt;
+  if (record.newTurnAt !== undefined) return null;
   if (record.newTurnTrigger === "done_seen") return "done";
   if (record.newTurnTrigger === "turn_end_seen" || record.newTurnTrigger === "turn_end_missed")
     return "turn_end";

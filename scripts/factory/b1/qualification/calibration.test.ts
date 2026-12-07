@@ -309,13 +309,59 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     bad(at({ cause: "fallback_model" }));
     bad(at({ result: "refused" }));
     bad(at({ templateHash: "" }));
-    bad({ precheck: { start: passed } });
     bad({ canary: { result: "pass", reply: "marker text" } });
     bad({ canary: { result: "failed" } });
     bad({ canary: { result: "pass", cause: "x" } });
     bad({ modelsAnswered: [] });
     bad({ modelsAnswered: ["a model with spaces"] });
     bad({ templateHash: "" });
+    // Sol R1 S1: unknown fields at any level are refused, and the error never names them.
+    for (const change of [
+      { settings: "x" },
+      { precheck: { start: passed, end: passed, contents: "x" } },
+      { verdicts: [{ ...perfect()[0], reply: "x" }] },
+      { canary: { result: "pass", secretish: "x" } },
+    ])
+      assert.throws(
+        () => parseCalibrationRun({ ...good, ...change }),
+        /has fields outside the verdicts format$/,
+      );
+    assert.throws(
+      () => parseCalibrationRun({ ...good, precheck: { start: { ...passed, leaked: 1 } } }),
+      /^invalid calibration run: precheck\.start has fields outside the verdicts format$/,
+    );
+    // Sol R1 S2: configuration fields have narrow shapes, so no path or text fits.
+    bad({ templateHash: "/Users/x/template.md" });
+    bad(at({ templateHash: "/Users/x/template.md" }));
+    bad(at({ runtimeVersion: "2.1.337\nmore" }));
+    bad(at({ modelRequested: "/Users/x" }));
+    bad(at({ sources: ["Server_Env"] }));
+    bad(at({ result: "refused", cause: "sk-ant-abc" }));
+    bad({ runtimeVersion: "latest" });
+    bad({ model: "claude haiku" });
+    assert.strictEqual(
+      parseCalibrationRun({ ...good, model: "claudeAgent/claude-haiku-5-5" }).model,
+      "claudeAgent/claude-haiku-5-5",
+    );
+    // Sol R1 S3: a run refused at its start, with no end, is read and held, with the cause kept.
+    const refused = parseCalibrationRun({
+      ...good,
+      precheck: {
+        start: { ...passed, modelRequested: "m", result: "refused", cause: "fallback_model" },
+      },
+    });
+    assert.strictEqual(refused.precheck?.end, undefined);
+    assert.includeMembers(
+      [...calibrationSignable(refused).reasons],
+      [
+        "the precheck refused at the start (fallback_model)",
+        "the precheck at the end is not recorded",
+      ],
+    );
+    assert.include(
+      renderCalibrationReport(refused),
+      "- Precheck at the end (Fable 20:33 UTC): **not recorded**.",
+    );
   });
 
   it("rejects a run file the evaluator could misread", () => {

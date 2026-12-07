@@ -55,6 +55,8 @@ export interface Evidence {
   readonly driver?: DriverVersion | null;
   /** Drain trials only: where both new-turn Sends stood at the lift; null when no lift was recorded. */
   readonly liftShape?: LiftShape | null;
+  /** The trial's id, where a report names the trial (Sol R1 S4). */
+  readonly trialId?: string;
   /** Drain trials only: the trigger it ran with; null when not recorded (Fable 20:25 UTC). */
   readonly drainTrigger?: "done" | "turn_end" | null;
 }
@@ -356,10 +358,12 @@ function drainShapeLines(evidence: ReadonlyArray<Evidence>, missing: Array<strin
     const triggers = (["done", "turn_end", null] as const).map(
       (trigger) => trials.filter((each) => (each.drainTrigger ?? null) === trigger).length,
     );
-    const offTrigger = triggers[1]! + triggers[2]!;
-    if (offTrigger > 0)
+    const offTrigger = trials.filter(
+      (each) => (each.drainTrigger ?? null) !== SCORED_DRAIN_TRIGGER,
+    );
+    if (offTrigger.length > 0)
       missing.push(
-        `Drain, ${harness}: ${offTrigger} trial${offTrigger === 1 ? "" : "s"} not on the scored \`${SCORED_DRAIN_TRIGGER}\` trigger (Fable 20:25 UTC)`,
+        `Drain, ${harness}: ${offTrigger.length} trial${offTrigger.length === 1 ? "" : "s"} not on the scored \`${SCORED_DRAIN_TRIGGER}\` trigger (Fable 20:25 UTC): ${offTrigger.map((each) => `${each.trialId ?? "trial id not recorded"} (${each.drainTrigger ?? "not recorded"})`).join(", ")}`,
       );
     return [
       `- Drain trigger, ${harness} (Fable 20:25 UTC: scored trials use \`${SCORED_DRAIN_TRIGGER}\`): done ${triggers[0]}, turn_end ${triggers[1]}, not recorded ${triggers[2]}.`,

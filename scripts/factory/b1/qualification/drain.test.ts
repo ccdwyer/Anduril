@@ -899,6 +899,10 @@ describe("drain trigger recorded on each trial (Fable 20:25 UTC)", () => {
     // DONE never seen: either trigger could have been chosen.
     assert.isNull(drainTrigger(record({ newTurnTrigger: "missed" })));
     assert.isNull(drainTrigger(record({ newTurnTrigger: null })));
+    // Sol R1 S5: a record naming another trigger is unknown, not inferred from its outcome.
+    assert.isNull(
+      drainTrigger(record({ newTurnAt: "DONE" as never, newTurnTrigger: "done_seen" })),
+    );
   });
 });
 

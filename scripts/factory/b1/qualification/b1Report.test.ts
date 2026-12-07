@@ -367,7 +367,11 @@ describe("B1-20 qualification report", () => {
             ...each,
             drainTrigger: "done" as const,
           })),
-          { ...trials("codex", [true])[0]!, drainTrigger: "turn_end" as const },
+          {
+            ...trials("codex", [true])[0]!,
+            trialId: "drill-drain-a",
+            drainTrigger: "turn_end" as const,
+          },
           { ...trials("codex", [true])[0]!, drainTrigger: null },
         ],
       },
@@ -382,7 +386,7 @@ describe("B1-20 qualification report", () => {
     );
     assert.include(
       missingLines(report),
-      "- Drain, codex: 2 trials not on the scored `done` trigger (Fable 20:25 UTC)",
+      "- Drain, codex: 2 trials not on the scored `done` trigger (Fable 20:25 UTC): drill-drain-a (turn_end), trial id not recorded (not recorded)",
     );
     assert.notInclude(missingLines(report).join("\n"), "Drain, claudeAgent");
   });

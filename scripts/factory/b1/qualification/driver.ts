@@ -5024,6 +5024,7 @@ function b1ReportText(outDir: string) {
       // Fable 19:30 UTC: each drain trial also says where its new-turn Sends stood at the lift.
       drain: drained.map((record) => ({
         ...evidence([record], (each) => drainOutcome(each).passed)[0]!,
+        trialId: record.trialId,
         liftShape: liftShape(record),
         drainTrigger: drainTrigger(record),
       })),
