@@ -19,6 +19,7 @@ import {
   SteeringBlockedReason,
   SteeringDeliveryLevel,
   SteeringEscalationReason,
+  SteeringEscalationRecipientMissing,
   SteeringNotAppliedCause,
   SteeringReceipt,
   SteeringSend,
@@ -183,6 +184,13 @@ export const SteeringReceiptStatus = Schema.Struct({
   notAppliedBlindSource: Schema.optionalKey(SteeringBlindSource),
   verified: Schema.NullOr(Schema.Struct({ passed: Schema.Boolean })),
   escalation: Schema.NullOr(Schema.Literals(["author", "owner"])),
+  /**
+   * Who that escalation went to when it fired (Fable 19:53 UTC). Null with a reason when nobody
+   * could receive it (Fable 19:59 UTC); both null before an escalation, or for one recorded
+   * before this was.
+   */
+  escalationRecipient: Schema.NullOr(SteeringAuthorId),
+  escalationRecipientMissingReason: Schema.NullOr(SteeringEscalationRecipientMissing),
   /** A Blocked command a person escalated to the project owner (B1-13); null until then. */
   blockedEscalation: Schema.NullOr(SteeringBlockedEscalation),
   /**

@@ -55,14 +55,33 @@ const verdict = (
   constraints: [],
 });
 
+/** Each escalation as written when it fired: its level and who it went to, or why nobody. */
+const escalated = Effect.map(FakeSteeringCoordinator.events, (events) =>
+  events.flatMap((event) => {
+    if (event.type !== "hold.escalated") return [];
+    const { type: _type, holdId: _holdId, commandId: _commandId, ...written } = event;
+    return [written];
+  }),
+);
+const toAuthor = { level: "author", recipient: alice } as const;
+const toOwner = { level: "owner", recipient: owner } as const;
+
 const testLayer = (
   classification: SteeringClassifierVerdict["classification"],
   deadlines = SteeringResolution.DEFAULT_ESCALATION_DEADLINES,
 ) => testLayerOn(SteeringResolution.layerWith(deadlines), classification);
 
+const defaultDeadlines = SteeringResolution.layerWith(
+  SteeringResolution.DEFAULT_ESCALATION_DEADLINES,
+);
+
 const testLayerOn = (
   resolutionLayer: typeof SteeringResolution.layer,
   classification: SteeringClassifierVerdict["classification"],
+  coordinatorState: Parameters<typeof FakeSteeringCoordinator.layer>[0] = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    owner,
+  },
 ) =>
   resolutionLayer.pipe(
     Layer.provideMerge(Layer.mergeAll(SteeringClassification.layer, SteeringReceipts.layer)),
@@ -77,12 +96,7 @@ const testLayerOn = (
     ),
     Layer.provideMerge(FactoryDrainControl.layer),
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
-    Layer.provideMerge(
-      FakeSteeringCoordinator.layer({
-        step: { _tag: "Active", currentAttemptId: attempt1 },
-        owner,
-      }),
-    ),
+    Layer.provideMerge(FakeSteeringCoordinator.layer(coordinatorState)),
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   );
 
@@ -100,6 +114,24 @@ const holdStates = (commandId = commandA) =>
 const eventTypes = Effect.map(FakeSteeringCoordinator.events, (events) =>
   events.map((event) => event.type),
 );
+
+/** The held hold's escalation as recorded for the composer: level, recipient, why nobody. */
+const recipientRows = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{
+    readonly escalation_level: string | null;
+    readonly escalation_recipient: string | null;
+    readonly escalation_recipient_missing: string | null;
+  }>`
+    SELECT escalation_level, escalation_recipient, escalation_recipient_missing
+    FROM factory_steering_holds WHERE command_id = ${commandA}
+  `;
+  return rows.map((row) => [
+    row.escalation_level,
+    row.escalation_recipient,
+    row.escalation_recipient_missing,
+  ]);
+});
 
 const revisionRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -237,9 +269,6 @@ it.effect("an abandoned hold escalates to the author, then the owner, and is nev
   Effect.gen(function* () {
     yield* receiveAndClassify(makeSend());
     const resolution = yield* SteeringResolution.SteeringResolution;
-    const escalations = Effect.map(FakeSteeringCoordinator.events, (events) =>
-      events.flatMap((event) => (event.type === "hold.escalated" ? [event.level] : [])),
-    );
 
     yield* TestClock.adjust("9 minutes");
     assert.strictEqual(yield* resolution.escalateDue, 0);
@@ -251,7 +280,7 @@ it.effect("an abandoned hold escalates to the author, then the owner, and is nev
     yield* TestClock.adjust("10 hours");
     assert.strictEqual(yield* resolution.escalateDue, 0);
 
-    assert.deepStrictEqual(yield* escalations, ["author", "owner"]);
+    assert.deepStrictEqual(yield* escalated, [toAuthor, toOwner]);
     assert.deepStrictEqual(yield* holdStates(), [["held", "ambiguous"]]);
   }).pipe(Effect.provide(testLayer("ambiguous"))),
 );
@@ -297,10 +326,7 @@ it.effect("the drill's shortened deadlines reach the server's escalation", () =>
     assert.strictEqual(yield* resolution.escalateDue, 1);
     yield* TestClock.adjust("8 seconds");
     assert.strictEqual(yield* resolution.escalateDue, 0);
-    const levels = Effect.map(FakeSteeringCoordinator.events, (events) =>
-      events.flatMap((event) => (event.type === "hold.escalated" ? [event.level] : [])),
-    );
-    assert.deepStrictEqual(yield* levels, ["author", "owner"]);
+    assert.deepStrictEqual(yield* escalated, [toAuthor, toOwner]);
     assert.deepStrictEqual(yield* holdStates(), [["held", "ambiguous"]]);
   }).pipe(
     Effect.provide(testLayerOn(SteeringResolution.layer, "ambiguous")),
@@ -344,12 +370,64 @@ it.effect("a late first sweep escalates to the author, then the owner", () =>
     const resolution = yield* SteeringResolution.SteeringResolution;
     yield* TestClock.adjust("31 minutes");
     assert.strictEqual(yield* resolution.escalateDue, 1);
-    const levels = Effect.map(FakeSteeringCoordinator.events, (events) =>
-      events.flatMap((event) => (event.type === "hold.escalated" ? [event.level] : [])),
-    );
-    assert.deepStrictEqual(yield* levels, ["author", "owner"]);
+    assert.deepStrictEqual(yield* escalated, [toAuthor, toOwner]);
     assert.strictEqual(yield* resolution.escalateDue, 0);
   }).pipe(Effect.provide(testLayer("ambiguous"))),
+);
+
+it.effect("each escalation keeps the principal it was addressed to when it fired", () => {
+  const coordinator: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    owner,
+  };
+  return Effect.gen(function* () {
+    yield* receiveAndClassify(makeSend());
+    const resolution = yield* SteeringResolution.SteeringResolution;
+    yield* TestClock.adjust("10 minutes");
+    assert.strictEqual(yield* resolution.escalateDue, 1);
+    // The request changes owner after the author's escalation: the owner's names the new one.
+    coordinator.owner = SteeringAuthorId.make("owner:oscar");
+    yield* TestClock.adjust("20 minutes");
+    assert.strictEqual(yield* resolution.escalateDue, 1);
+    // And a later change rewrites neither.
+    coordinator.owner = SteeringAuthorId.make("owner:otto");
+    const sent = [
+      toAuthor,
+      { level: "owner", recipient: SteeringAuthorId.make("owner:oscar") } as const,
+    ];
+    assert.deepStrictEqual(yield* escalated, sent);
+    assert.deepStrictEqual(yield* recipientRows, [["owner", "owner:oscar", null]]);
+  }).pipe(Effect.provide(testLayerOn(defaultDeadlines, "ambiguous", coordinator)));
+});
+
+it.effect("an escalation with nobody to receive it still fires, null with the reason", () =>
+  Effect.gen(function* () {
+    yield* receiveAndClassify(makeSend());
+    const sql = yield* SqlClient.SqlClient;
+    // An author that does not read as a principal, as from a store written by hand.
+    yield* sql`UPDATE factory_steering_commands SET author = ' ' WHERE command_id = ${commandA}`;
+    const resolution = yield* SteeringResolution.SteeringResolution;
+    yield* TestClock.adjust("10 minutes");
+    assert.strictEqual(yield* resolution.escalateDue, 1);
+    assert.deepStrictEqual(yield* recipientRows, [["author", null, "no_author"]]);
+    yield* TestClock.adjust("20 minutes");
+    assert.strictEqual(yield* resolution.escalateDue, 1);
+    assert.deepStrictEqual(yield* escalated, [
+      { level: "author", recipient: null, recipientMissingReason: "no_author" },
+      { level: "owner", recipient: null, recipientMissingReason: "no_project_owner" },
+    ]);
+    assert.deepStrictEqual(yield* recipientRows, [["owner", null, "no_project_owner"]]);
+    // Time never releases it.
+    yield* TestClock.adjust("10 hours");
+    assert.strictEqual(yield* resolution.escalateDue, 0);
+    assert.deepStrictEqual(yield* holdStates(), [["held", "ambiguous"]]);
+  }).pipe(
+    Effect.provide(
+      testLayerOn(defaultDeadlines, "ambiguous", {
+        step: { _tag: "Active", currentAttemptId: attempt1 },
+      }),
+    ),
+  ),
 );
 
 it.effect("withdrawing an earlier pending Send lets a queued material Send apply", () =>

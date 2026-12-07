@@ -151,6 +151,8 @@ running turn.
     completes. Reconciliation is readback only.
 - Nothing fires automatically on lift without a fresh check. Held hand-offs deliver in `seq` order. Held effect
   requests and releases are checked again against the current revision and fence before any claim.
+- A held Send is `received` at lift only when it arrived between its turn's end row and its attempt's end, and
+  `releaseFrozen` then gathers such Sends into one continuation (Fable, 2026-12-07 19:53 UTC).
 - A frozen run is still active and must be ended with Stop before the modules are turned off. Contact and wait
   states show freeze as the reason.
 - Tests: under freeze no new turn, attempt, claim or release starts; a `claimed` effect still settles; lifting
@@ -1119,6 +1121,14 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   `T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS`, 10 and 30 minutes when unset. The server does not start unless
   both are positive and the owner's is later than the author's. Shortened values are for the § 3.7 drill only
   (Fable, 2026-12-07 03:16 UTC).
+  - Each `hold.escalated` carries its `recipient`, the principal it was addressed to when it fired: the Send's
+    author, then the request's project owner. It is written with the event and never looked up later, since the
+    owner of a request can change (Fable, 19:53 UTC). The hold row keeps the latest one for the composer
+    (`escalationRecipient`, migration 30).
+  - With nobody to receive it, the escalation still fires at its deadline with `recipient: null` and
+    `recipientMissingReason` (`no_project_owner`, or `no_author` when the stored author is not a principal). The
+    hold stays held, and the label reads "escalated with no project owner to receive it", never "escalated to the
+    project owner". Qualification reports must count these separately as anomalies (Fable, 19:59 UTC).
 - Q1: the composer state now carries each held Send's `confirmation`: the changes since the revision it was
   written against, oldest first, with their author and time. Showing it before Confirm is the composer's part
   (Fable, 2026-12-06 07:36 UTC, composer S5). It is a scoring prerequisite.
