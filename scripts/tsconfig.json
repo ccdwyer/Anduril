@@ -5,5 +5,19 @@
     "types": ["node"],
     "lib": ["ESNext", "esnext.disposable"]
   },
-  "include": ["**/*.ts"]
+  "include": [
+    "**/*.ts",
+    // The B1 calibration runs Steering's committed classifier (Fable 20:49 UTC S2), and these are
+    // the server files it reaches. A new import there fails this typecheck until it is listed.
+    "../apps/server/src/factory/steering/SteeringClassifierModel.ts",
+    "../apps/server/src/factory/steering/SteeringClassifierRunner.ts",
+    "../apps/server/src/observability/Attributes.ts",
+    "../apps/server/src/observability/Metrics.ts",
+    "../apps/server/src/processRunner.ts",
+    "../apps/server/src/project/worktreeContainer.ts",
+    "../apps/server/src/provider/Drivers/ClaudeHome.ts",
+    "../apps/server/src/provider/Drivers/ClaudeSkills.ts",
+    "../apps/server/src/provider/claudeResetCredits.ts",
+    "../apps/server/src/vcs/VcsProcess.ts"
+  ]
 }

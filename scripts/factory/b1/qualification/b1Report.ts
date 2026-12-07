@@ -16,6 +16,7 @@ import {
   calibrationSignable,
   evaluateCalibration,
   configurationLines,
+  refusalLine,
 } from "./calibration.ts";
 import { type LiftShape, RECEIVED_AT_LIFT_COVERAGE, SCORED_DRAIN_TRIGGER } from "./drain.ts";
 import { renderUnboundLines, type UnboundRefusal } from "./effects.ts";
@@ -117,6 +118,7 @@ function calibrationLines(
   return [
     `- Model requested \`${run.model}\`, prompt template \`${run.promptTemplate}\` (hash ${run.templateHash === undefined ? "**not recorded**" : `\`${run.templateHash}\``}), Claude Code ${run.runtimeVersion === undefined ? "**not recorded**" : `\`${run.runtimeVersion}\``}; corpus sha256 \`${result.corpusHash}\`.`,
     ...configurationLines(run),
+    refusalLine(run.verdicts),
     `- Clear scope changes classified immaterial at ${CALIBRATION_THRESHOLD}: ${result.fn.length}; ambiguous (held): ${result.ambiguous.length}.`,
     signable
       ? "- Every field Fable asked for at 20:13 UTC is recorded; the full report is in its own section below."
