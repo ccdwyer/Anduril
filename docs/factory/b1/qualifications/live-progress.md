@@ -1057,5 +1057,3 @@ same-conversation trial and the Question 8 end-of-turn comparison wait for that.
   issued it) is live on Codex since B1-14 slice 1 (`62dfcd0c3e`) and will be live on Claude when slice 2 lands. The
   outbound-effect bound stays held for it and for Chris's pilot-scoped credential. Recorded in the
   [register amendment draft](../register-amendment-draft.md).
-- **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
-  the pilot (D9, Chris 2026-12-07 15:19:53 UTC).

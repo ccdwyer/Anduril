@@ -457,6 +457,10 @@ describe("end of turn (register § 3.6)", () => {
       "  - Late storage exercised (a recorded fact, not a pass): 0 of 1 trials stored old-turn output late, 0 events in all. Late storage was not triggered in 1 of 1 trials; unit and ingestor tests cover late storage for now, and the stale-turn drill proves fencing once § 7 lands.",
     );
     assert.include(
+      renderRaceReport([(({ endOfTurn: _, ...rest }) => rest)(none)]),
+      "0 of 1 trials stored old-turn output late, 0 events in all. Evidence not read in 1 of 1 trials.",
+    );
+    assert.include(
       renderRaceReport([race({ ...base, endOfTurn: nextAttempt() })]),
       "  - Late storage exercised (a recorded fact, not a pass): 1 of 1 trials stored old-turn output late, 2 events in all.\n",
     );
@@ -776,7 +780,7 @@ describe("end of turn (register § 3.6)", () => {
 
 describe("mid-step corrections (R6 over R12's corrections, Fable Q4 condition 4)", () => {
   it("counts 2 per class, end of turn eligible only, Applied in its step with the check held", () => {
-    const eligible = endOfTurn();
+    const eligible = nextAttempt();
     const trials = [
       race({ trialId: "m1", startedAtMs: 1 }),
       race({ trialId: "m2", startedAtMs: 2 }),
@@ -802,6 +806,13 @@ describe("mid-step corrections (R6 over R12's corrections, Fable Q4 condition 4)
         endOfTurn: endOfTurn({ sendInterval: { lo: 990, hi: 1_010 } }),
       }),
       race({ trialId: "e1", raceClass: "end_of_turn", startedAtMs: 1, endOfTurn: eligible }),
+      // Fable 17:47 UTC: old-turn output accepted as current keeps it out of R6.
+      race({
+        trialId: "e2",
+        raceClass: "end_of_turn",
+        startedAtMs: 2,
+        endOfTurn: nextAttempt({ oldTurnAfterEnd: { late: 1, notLate: 1 } }),
+      }),
     ];
     const counted = midStepCorrections(trials);
     assert.strictEqual(counted.counted, 4);
@@ -811,18 +822,18 @@ describe("mid-step corrections (R6 over R12's corrections, Fable Q4 condition 4)
         ["mid_tool", 2, 2],
         ["duplicate", 2, 1],
         ["reconnect", 1, 0],
-        ["end_of_turn", 1, 1],
+        ["end_of_turn", 2, 1],
         ["publication", 0, 0],
       ],
     );
     const report = renderRaceReport(trials);
     assert.include(
       report,
-      "- Mid-step corrections (R6): 4 of 10, each Applied in its own step with the workload check holding; per class mid-tool 2, duplicate 1, reconnect 0, end of turn 1, publication 0. Classes with fewer than 2 trials to count: reconnect 1, end of turn 1, publication 0.",
+      "- Mid-step corrections (R6): 4 of 10, each Applied in its own step with the workload check holding; per class mid-tool 2, duplicate 1, reconnect 0, end of turn 1, publication 0. Classes with fewer than 2 trials to count: reconnect 1, publication 0.",
     );
     assert.include(
       report,
-      "  - Send inside the end-of-turn window: eligible 1, rerun 0, inconclusive 1, unknown 0. Only eligible trials count (§ 3.6).",
+      "  - Send inside the end-of-turn window: eligible 2, rerun 0, inconclusive 1, unknown 0. Only eligible trials count (§ 3.6).",
     );
     assert.include(report, "- No trial is scored.");
   });

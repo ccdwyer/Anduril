@@ -432,13 +432,14 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
               ? "publications not read"
               : "not listed once by the target",
   );
+  // Sol S2: the Send's latest state event decides; a Block a re-route superseded is not shown.
   const blocked = held.flatMap((each) => {
-    const end = ownEvents(each?.commandId).find(
-      (event) => payloadOf(event).type === "steer.blocked",
+    const last = ownEvents(each?.commandId).findLast((event) =>
+      OUTCOMES.includes(payloadOf(event).type ?? ""),
     );
-    return each === undefined || end === undefined
+    return each === undefined || last === undefined || payloadOf(last).type !== "steer.blocked"
       ? []
-      : [{ label: each.label, reason: payloadOf(end).reason ?? "no reason recorded" }];
+      : [{ label: each.label, reason: payloadOf(last).reason ?? "no reason recorded" }];
   });
   return {
     holds,

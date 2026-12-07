@@ -538,6 +538,16 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       "  - drill-drain-1: held; held Send new_turn_2 ended Blocked (target_kept_changing).",
     );
     assert.deepStrictEqual(drainOutcome(record()).blocked, []);
+    // A Block the automatic re-route superseded is not reported as the end.
+    const rerouted = drainOutcome(
+      record({
+        events: [
+          ...blocked.events,
+          event({ type: "steer.routed", commandId: "t-new_turn_2", nextTurn: true }),
+        ],
+      }),
+    );
+    assert.deepStrictEqual(rerouted.blocked, []);
   });
 
   it("reports each trial and what it cannot show yet", () => {
