@@ -575,6 +575,59 @@ it.layer(layer)("FactoryIngestor", (it) => {
     }),
   );
 
+  it.effect("places a thread whose role committed at creation where the role row says (Q7)", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const role = (threadId: string, requestKey: string) => sql`
+        INSERT INTO factory_thread_roles (
+          thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at
+        ) VALUES (${threadId}, 'builder', ${requestKey}, ${threadId}, 'web/root', 'test', 0)
+      `;
+      const drained = (event: OrchestrationV2StoredEvent) =>
+        ingest(event).pipe(
+          Effect.provideService(FactoryAdmission.FactoryAdmission, {
+            admitsNewRequest: Effect.succeed(false),
+          }),
+        );
+      // Admitted at creation; the drain began before the ingestor saw it.
+      yield* role("q7-root", "q7-root");
+      yield* drained(thread("q7-root"));
+      // A fork admitted at creation, and its subagent whose lineage root the drain refused.
+      yield* role("q7-fork", "q7-fork");
+      yield* drained(
+        thread("q7-fork", { parentThreadId: "q7-root", relationshipToParent: "fork" }),
+      );
+      yield* drained(thread("q7-refused"));
+      yield* role("q7-fork-sub", "q7-fork");
+      yield* drained(
+        thread("q7-fork-sub", {
+          parentThreadId: "q7-fork",
+          rootThreadId: "q7-refused",
+          relationshipToParent: "subagent",
+        }),
+      );
+      const placed = yield* sql<{ readonly thread_id: string; readonly request_id: string }>`
+        SELECT thread_id, request_id FROM factory_threads
+        WHERE thread_id LIKE 'q7-%' ORDER BY thread_id
+      `;
+      assert.deepStrictEqual(
+        placed.map((row) => [row.thread_id, row.request_id]),
+        [
+          ["q7-fork", "q7-fork"],
+          ["q7-fork-sub", "q7-fork"],
+          ["q7-root", "q7-root"],
+        ],
+      );
+      const stock = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM factory_stock_threads WHERE thread_id LIKE 'q7-%'
+      `;
+      assert.deepStrictEqual(
+        stock.map((row) => row.thread_id),
+        ["q7-refused"],
+      );
+    }),
+  );
+
   it.effect("keeps a request started through the fallback when draining begins after it", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
