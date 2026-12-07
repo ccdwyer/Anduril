@@ -219,6 +219,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
   it("holds Claude's live shape: continuations recorded under freeze, refused only after the lift", () => {
     const outcome = drainOutcome(
       record({
+        harness: "claudeAgent",
         sends: [
           sent("under_drain", "waiting_on_tool", 2),
           sent("open_turn_under_freeze", "waiting_on_tool", 3),
@@ -369,6 +370,35 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ok: false,
       why: "1 runs queued ahead",
     });
+    // Sol S2: a Change A Send routed to the next turn and then refused, with no dispatch, is a
+    // continuation tried and failed; only Claude's adapter refusal is not evaluable.
+    const failed = drainOutcome(
+      record({
+        sends: [
+          sent("under_drain", "delivered", 2),
+          sent("open_turn_under_freeze", "delivered", 3),
+          sent("new_turn_1", "received", 4),
+          sent("new_turn_2", "received", 5),
+        ],
+        events: [
+          event({ type: "steer.received", commandId: "t-hold", targetAttemptId: "att:1" }),
+          event({ type: "control.changed", mode: "drain" }),
+          event({ type: "control.changed", mode: "freeze" }),
+          event({ type: "steer.routed", commandId: "t-open_turn_under_freeze", nextTurn: false }),
+          event({ type: "control.changed", mode: "open" }),
+          event({ type: "steer.routed", commandId: "t-new_turn_1", nextTurn: true }),
+          event({ type: "steer.routed", commandId: "t-new_turn_2", nextTurn: true }),
+          event({ type: "steer.blocked", commandId: "t-new_turn_1", reason: "adapter_refused" }),
+          event({ type: "steer.blocked", commandId: "t-new_turn_2", reason: "adapter_refused" }),
+        ],
+      }),
+    );
+    assert.deepInclude(failed.holds, {
+      part: "a held continuation starts after the lift",
+      ok: false,
+      why: "none dispatched",
+    });
+    assert.deepStrictEqual(failed.notEvaluable, []);
   });
 
   it("fails a turn started under freeze, a continued open-turn steer and a hold-only lift (Sol R2)", () => {

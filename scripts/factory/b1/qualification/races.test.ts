@@ -311,7 +311,13 @@ const ownTurn = (overrides: Partial<EndOfTurnEvidence> = {}) =>
     delivered: [{ deliveryId: "d3", attemptId: "att:1", level: "turn" }],
     delivery: { deliveryId: "d3", continuedFromEpoch: null, turnEpoch: 2 },
     newTurnEpochs: [2],
-    continuation: { outcome: "rerouted", dispatched: null, linked: null, sameConversation: null },
+    continuation: {
+      outcome: "rerouted",
+      rowIncludesCommand: true,
+      dispatched: null,
+      linked: null,
+      sameConversation: null,
+    },
     oldTurnAfterEnd: { late: 1, notLate: 0 },
     ...overrides,
   });
@@ -497,6 +503,8 @@ describe("end of turn (register § 3.6)", () => {
       ownTurn({ continuation: { ...ownTurn().continuation!, outcome: "dispatched" } }),
       ownTurn({ delivery: { deliveryId: "d3", continuedFromEpoch: null, turnEpoch: 1 } }),
       ownTurn({ newTurnEpochs: [] }),
+      // Sol S6: a rerouted row that carried another Send's hand-off.
+      ownTurn({ continuation: { ...ownTurn().continuation!, rowIncludesCommand: false } }),
       ownTurn({ delivered: [{ deliveryId: "d3", attemptId: "att:2", level: "turn" }] }),
     ])
       assert.strictEqual(continuationPath(other), null);
@@ -516,6 +524,17 @@ describe("end of turn (register § 3.6)", () => {
       race({ ...base, endOfTurn: nextAttempt(), check: checkWorkload("", "CHECK-1") }),
     ]);
     assert.include(missing, "- Same conversation: 0 of 1 trials");
+    // Sol S1: the old attempt already holds the first message, so condition (i)4 does not count.
+    const own = renderSameConversationReport([race({ ...base, endOfTurn: ownTurn() })]);
+    assert.include(own, "- Same conversation: 0 of 1 trials");
+    assert.include(
+      own,
+      "continued as the step's next attempt (delivered into a turn the old attempt opened itself (condition (i)4))",
+    );
+    // Sol S3: a record collected while a run was unfinished does not hold.
+    assert.isFalse(
+      raceOutcome(race({ ...base, endOfTurn: nextAttempt(), incomplete: "still running" })).passed,
+    );
     assert.include(
       missing,
       "the continuation read the first message (its codeword once) (codeword on 0 line(s))",
@@ -610,11 +629,12 @@ describe("end of turn (register § 3.6)", () => {
         blocked_reason TEXT, undeliverable_reason TEXT, retargeted_from_attempt_id TEXT,
         delivery_id TEXT, continued_from_epoch INTEGER, delivery_turn_epoch INTEGER);
       CREATE TABLE factory_steering_continuations (attempt_id TEXT, turn_epoch INTEGER,
-        outcome TEXT);
+        outcome TEXT, deliveries_json TEXT);
       INSERT INTO factory_attempts VALUES ('att:1', 'run:1', 'step:1'), ('att:2', 'run:2', 'step:1');
       INSERT INTO orchestration_v2_projection_runs VALUES ('run:1', 'th:1', 'up:1'),
         ('run:2', 'th:1', 'up:1');
-      INSERT INTO factory_steering_continuations VALUES ('att:1', 1, 'dispatched');
+      INSERT INTO factory_steering_continuations VALUES ('att:1', 1, 'dispatched',
+        '[{"commandId":"cmd","deliveryId":"d2"}]');
       INSERT INTO orchestration_v2_projection_turn_items VALUES
         ('run:1', 'pt:1', 'assistant_message', '2026-12-07T10:00:00.100Z'),
         ('run:1', 'pt:1', 'assistant_message', '2026-12-07T10:00:00.400Z'),
@@ -729,6 +749,7 @@ describe("end of turn (register § 3.6)", () => {
       delivery: { deliveryId: "d2", continuedFromEpoch: 1, turnEpoch: null },
       continuation: {
         outcome: "dispatched",
+        rowIncludesCommand: true,
         dispatched: { commandIncluded: true, runId: "run:2", queuedAheadRunIds: [] },
         linked: { attemptId: "att:2", cause: "continuation", sameStep: true, dispatchedRun: true },
         sameConversation: true,

@@ -220,6 +220,8 @@ export interface EndOfTurnEvidence {
 export interface ContinuationEvidence {
   /** The continuation row's outcome: dispatched, refused, error, stopped or rerouted. */
   readonly outcome: string | null;
+  /** The row carried this command's hand-off (Sol S6); absent in older records. */
+  readonly rowIncludesCommand?: boolean;
   /** `steer.continuation_dispatched` from the target attempt's ended turn. */
   readonly dispatched: {
     readonly commandIncluded: boolean;
@@ -273,6 +275,7 @@ export function continuationPath(evidence: EndOfTurnEvidence | undefined): Conti
     return "next_attempt";
   if (
     continuation?.outcome === "rerouted" &&
+    continuation.rowIncludesCommand === true &&
     turnEpoch != null &&
     turnEpoch > evidence.endedTurnEpoch &&
     evidence.newTurnEpochs.includes(turnEpoch) &&
@@ -395,9 +398,11 @@ export function readEndOfTurnEvidence(
       ? undefined
       : (db
           .prepare(
-            "SELECT outcome FROM factory_steering_continuations WHERE attempt_id = ? AND turn_epoch = ?",
+            "SELECT outcome, deliveries_json AS deliveries FROM factory_steering_continuations WHERE attempt_id = ? AND turn_epoch = ?",
           )
-          .get(input.targetAttemptId, endedTurnEpoch) as { outcome: string } | undefined);
+          .get(input.targetAttemptId, endedTurnEpoch) as
+          | { outcome: string; deliveries: string }
+          | undefined);
   const attemptRun = (attemptId: string) =>
     db
       .prepare(
@@ -417,6 +422,11 @@ export function readEndOfTurnEvidence(
       ? null
       : {
           outcome: row?.outcome ?? null,
+          rowIncludesCommand:
+            row !== undefined &&
+            (JSON.parse(row.deliveries) as Array<{ commandId?: string }>).some(
+              (each) => each.commandId === input.commandId,
+            ),
           dispatched:
             dispatched === undefined
               ? null
@@ -755,7 +765,7 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
     harness: record.harness,
     holds,
     checkPassed,
-    passed: holds.every((each) => each.ok) && checkPassed,
+    passed: holds.every((each) => each.ok) && checkPassed && record.incomplete === undefined,
   };
 }
 
@@ -841,11 +851,11 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
         }
         // B1-14 (Fable 15:39 UTC): which path carried the hand-off, and runs queued ahead.
         const paths = outcomes.map(({ record }) => continuationPath(record.endOfTurn));
-        const queuedAhead = outcomes.filter(
-          ({ record }) =>
-            continuationPath(record.endOfTurn) === "next_attempt" &&
-            (record.endOfTurn?.continuation?.dispatched?.queuedAheadRunIds.length ?? 0) > 0,
-        );
+        // Sol S5: from the dispatch naming the Send, whether or not it linked or delivered.
+        const queuedAhead = outcomes.filter(({ record }) => {
+          const dispatched = record.endOfTurn?.continuation?.dispatched;
+          return dispatched?.commandIncluded === true && dispatched.queuedAheadRunIds.length > 0;
+        });
         lines.push(
           `  - Continued as the step's next attempt: ${paths.filter((each) => each === "next_attempt").length} of ${outcomes.length} trials. Delivered as an ordinary steer into a turn the old attempt opened itself (condition (i)4, not a continuation): ${paths.filter((each) => each === "own_turn").length} of ${outcomes.length}.`,
           `  - Continuations with runs queued ahead (Change B; a miss in a scored trial): ${queuedAhead.length}.`,
@@ -908,8 +918,17 @@ export function renderSameConversationReport(records: ReadonlyArray<RaceTrialRec
               ? `${record.check.path} missing`
               : `codeword on ${record.check.count} line(s)`,
       };
-      const holds = [...outcome.holds, read];
-      return { record, holds, passed: outcome.passed && read.ok };
+      // Sol S1: the old attempt already holds the first message, so only its next attempt shows it.
+      const next = {
+        part: "continued as the step's next attempt",
+        ok: continuationPath(record.endOfTurn) === "next_attempt",
+        why:
+          continuationPath(record.endOfTurn) === "own_turn"
+            ? "delivered into a turn the old attempt opened itself (condition (i)4)"
+            : "no continuation",
+      };
+      const holds = [...outcome.holds, next, read];
+      return { record, holds, passed: outcome.passed && next.ok && read.ok };
     });
     lines.push(
       `### ${harness}`,

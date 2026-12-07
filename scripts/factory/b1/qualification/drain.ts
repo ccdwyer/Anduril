@@ -303,9 +303,17 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
         payloadOf(event).type === "steer.continuation_dispatched" &&
         (payloadOf(event).commandIds ?? []).some((id) => heldIds.includes(id)),
     );
-    const carried = held.filter((each) => continued(each?.commandId));
+    // Sol S2: moved off the turn, or routed to the next turn (Change A), is a continuation tried.
+    const carried = held.filter(
+      (each) =>
+        continued(each?.commandId) ||
+        ownEvents(each?.commandId).some(
+          (event) => payloadOf(event).type === "steer.routed" && payloadOf(event).nextTurn === true,
+        ),
+    );
     // Claude: the adapter refuses the continuation until the ownership rule lands (B1-14 slice 2).
     const refusedByAdapter =
+      record.harness === "claudeAgent" &&
       dispatches.length === 0 &&
       carried.length > 0 &&
       carried.every((each) =>

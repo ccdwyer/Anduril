@@ -1918,6 +1918,7 @@ async function waitForThreadRuns(home: string, requestId: string, waitMs: number
   const running = () => {
     const db = openDb(home);
     try {
+      // Sol S4: a continuation still pending or starting has no run in the projection yet.
       return (
         db
           .prepare(
@@ -1926,9 +1927,13 @@ async function waitForThreadRuns(home: string, requestId: string, waitMs: number
                JOIN orchestration_v2_projection_runs r ON r.run_id = a.run_id
                WHERE a.request_id = ?)
                AND status NOT IN (${RUN_ENDED.map(() => "?").join(", ")})
+             UNION ALL
+             SELECT 1 FROM factory_steering_turn_ends t
+             JOIN factory_attempts a ON a.attempt_id = t.attempt_id
+             WHERE a.request_id = ? AND t.continuation IN ('pending', 'starting')
              LIMIT 1`,
           )
-          .get(requestId, ...RUN_ENDED) !== undefined
+          .get(requestId, ...RUN_ENDED, requestId) !== undefined
       );
     } finally {
       db.close();
@@ -2146,9 +2151,13 @@ async function runEndOfTurnTrial(
         ? await waitForThreadRuns(home, requestId, CONTINUATION_RUN_WAIT_MS)
         : false;
     if (commandId !== null) await waitForVerdicts(home, [commandId], VERDICT_WAIT_MS);
+    // Sol S4: checked again, since a continuation can start during the verdict wait.
+    const runningAtRead =
+      stillRunning ||
+      (commandId !== null && requestId !== null && (await waitForThreadRuns(home, requestId, 0)));
     write(
-      stillRunning
-        ? `a run on the thread was still unfinished after ${CONTINUATION_RUN_WAIT_MS / 1_000} s`
+      runningAtRead
+        ? "a run or continuation on the thread was still unfinished when the evidence was read"
         : undefined,
     );
     console.log(`${trialId}: ${status}, ${commandId === null ? `not sent (${notSent})` : "sent"}`);
