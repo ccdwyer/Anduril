@@ -265,6 +265,58 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
     }),
   );
 
+  it.effect("labels each Applied outcome by what the factory saw", () =>
+    Effect.gen(function* () {
+      const port = yield* SteeringCoordinatorPort;
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const before = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).length;
+      const commandId = CommandId.make("command:outcome");
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId,
+        attemptId: attempt2,
+        sourceSeq: 101,
+        payload: {
+          type: "steer.applied",
+          commandId,
+          deliveryState: "delivered",
+          deliveryId: "command:outcome#1",
+          actionId: "action-1",
+          intentRevision: null,
+          readOnlySkipped: 0,
+        },
+      });
+      const causes = ["ignored", "speculative", "contradicted", "not_determined"] as const;
+      for (const [index, cause] of causes.entries()) {
+        yield* port.appendSteeringEvent({
+          requestId,
+          stepId,
+          attemptId: attempt2,
+          sourceSeq: 102 + index,
+          payload: {
+            type: "steer.not_applied",
+            commandId,
+            deliveryId: "command:outcome#1",
+            cause,
+            actionId: null,
+            readOnlySkipped: 0,
+          },
+        });
+      }
+      const events = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).slice(before);
+      assert.deepEqual(
+        events.map((event) => event.label),
+        [
+          "Correction acknowledged by the agent (not proof the work was done)",
+          "Correction not acted on: no action after it reached the agent named it",
+          "Correction not confirmed: the agent's action did not show it had the changed plan",
+          "Correction not followed: the agent's action broke one of its rules",
+          "Correction outcome not determined: the factory could not see part of the run",
+        ],
+      );
+    }),
+  );
+
   it.effect("reports a lost revision race as stale", () =>
     Effect.gen(function* () {
       const port = yield* SteeringCoordinatorPort;

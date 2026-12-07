@@ -510,6 +510,9 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     in place of a fixed sentence (Composer's side finding (a)).
   - A Send that receipt already held as `needs_confirmation` logs one `steer.needs_confirmation`, not a second
     one when classification finds it stale at the same revision.
+  - The activity row for an Applied verdict says the agent acknowledged the correction, not that the work was done,
+    and each not-Applied cause has its own sentence (`not_determined` reads "outcome not determined", never "not
+    applied"). The switch over causes is exhaustive, so a new cause cannot ship without a label (Composer's finding).
 - Q4 wiring, slice 4a (Fable, 20:45 UTC):
   - `SteeringDeliveredText.ts` adds the fixed citation line to every delivered steer; the Claude observer's
     whole-block check reads it from the header, so both sides agree. `citationOf` finds a command's id in an
