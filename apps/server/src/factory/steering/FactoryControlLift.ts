@@ -114,9 +114,9 @@ const make = Effect.gen(function* () {
     }));
     // Frozen again part way: nothing further starts, and the lift stays owed.
     const frozenAgain = Effect.map(control.admitsNewWork, (admits) => !admits);
-    report.sends = yield* routing.releaseFrozen();
+    report.sends = yield* routing.releaseFrozen(throughSeq);
     if (yield* frozenAgain) return yield* incomplete;
-    report.continuations = yield* routing.resumeContinuations();
+    report.continuations = yield* routing.resumeContinuations(throughSeq);
     if (yield* frozenAgain) return yield* incomplete;
     report.pendingVerdicts = yield* classification.classifyPending;
     if (yield* frozenAgain) return yield* incomplete;
@@ -127,9 +127,15 @@ const make = Effect.gen(function* () {
         report.effectsDispatched += 1;
       }
     }
-    // A continuation a failed start left behind keeps the lift owed.
-    if ((yield* liftLeft(sql, null)).continuations > 0) return yield* incomplete;
-    if (!(yield* control.markLifted(throughSeq))) return yield* incomplete;
+    // A continuation a failed start left behind keeps the lift owed. Checked with the mark, in one
+    // transaction (Sol L2): a run that ends first left its continuation to this lift, still owed.
+    const marked = yield* sql.withTransaction(
+      Effect.gen(function* () {
+        if ((yield* liftLeft(sql, null)).continuations > 0) return false;
+        return yield* control.markLifted(throughSeq);
+      }),
+    );
+    if (!marked) return yield* incomplete;
     return { _tag: "Completed", report } as const;
   });
 

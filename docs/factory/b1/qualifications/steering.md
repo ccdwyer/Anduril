@@ -804,7 +804,15 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   state), checked in the same statement that reopens it, with the mode, so the correction is never delivered
   twice and a freeze committed during a sweep spends no retry. A Send it
   reopened whose routing failed before the claim is routed again by the next sweep, with no retry charged. It
-  waits while frozen; the first sweep after the lift takes it. The cap of 3 is a default the builder chose,
+  waits while frozen; the first sweep after the lift takes it. A Send Blocked because the continuation it would
+  join had started spends no retry while that continuation is still being dispatched, or its run has not yet
+  registered as an attempt and begun its first turn: the sweep leaves it, and the link routes it (Fable,
+  2026-12-07 17:51 UTC). One whose run ended before that is retried as before: upstream says so for a run that
+  never registered (checked again in the statement that charges the retry); once it is an attempt, only the factory's own record
+  does, since the factory takes in a first turn before the attempt's end. Routing never takes a Send into a
+  continuation's attempt before its first turn: it stays Blocked, uncharged, for that turn (Sol L1). Limit, open with Fable (Sol R5 L1): when upstream reports the run ended
+  before the factory has taken in its registration, the sweep can spend one retry; the Send is still routed at
+  that attempt's first turn (the link ignores the count), so only the per-harness re-route count is one high. The cap of 3 is a default the builder chose,
   not a value Fable signed. Each Send's row keeps its count (`auto_reroutes`), so the B1 report counts
   automatic re-routes per harness (Fable, 2026-12-07 15:40 UTC).
 - B1-14 live continuation (Fable, 2026-12-07 15:39 UTC), in `SteeringRouting.ts`,
@@ -821,10 +829,39 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     included (`turnStarted`), and the continuation is recorded `rerouted`.
   - Change A: a Send received while the step ran, after its turn ended, joins that turn's continuation (one per
     turn end). A Send received after the step ended is undeliverable (`step_ended`). A Send before the attempt's
-    first turn is Blocked `no_open_turn`, a queued one `no_next_turn`. A Send arriving once the continuation has
-    started is Blocked `target_kept_changing`; the sweep routes it again to the step's next attempt. A steer
+    first turn is Blocked `no_open_turn`, a queued one `no_next_turn`. A Send routed once the continuation has
+    started is Blocked `target_kept_changing`. Once the continuation's run has registered (`attemptRegistered`,
+    or the dispatch's own record) and begun its first turn (`turnStarted`), whichever is seen second routes
+    each such Send at once, with no retry charged (before that first turn, routing would find no turn and
+    Block it `no_open_turn`). It is marked `reroute_owed` in the same transaction, so a crash leaves it to the
+    sweep, still uncharged. Under freeze it goes only into a turn already open, as any steer does (Q5), and is
+    otherwise held for the lift (Fable, 2026-12-07 17:51 UTC). A Send whose step has ended is not `step_ended` when the step's last attempt
+    continued its target through linked continuations: it goes to that attempt and joins its latest turn's
+    continuation. A steer
     Codex refuses because upstream closed the turn before the factory saw it end stays routed, and the turn's
     end carries it on like any hand-off the turn never read.
+  - At a lift (Fable, 2026-12-07 17:51 UTC, after drain trial `9a875fcf`): `releaseFrozen` routes every held
+    Send first, in receipt order, then starts each continuation they joined once per attempt and turn, so one
+    continuation carries them all. Before, the first held Send started it and the second found it started.
+    While a lift from freeze is owed, only that lift starts a continuation (Sol L2, L4): a run's or a turn's end
+    leaves it pending, checked in the statement that authorizes the start, so none starts between the lift's
+    control change and its held Sends joining, and a lift starts none once a newer lift is owed (freeze and
+    lift again while it ran). The lift's `resumeContinuations` step starts any the held Sends did not join. It
+    is marked done in the same transaction that finds no continuation left for it, so a run that ends just
+    before keeps it owed for the next lift sweep. A crash in between leaves them pending for the lift.
+    `SteeringRouting.test.ts`: "at a lift after the run ended, one continuation carries every held Send", "at
+    a lift while the run is still ending, ...", "starts one continuation per attempt and turn, also when its
+    start is retried", "at a lift, a run ending between two held Sends still starts one continuation", "routes
+    a Send that found the continuation started once it links, no retry spent",
+    "spends no retry while the continuation is still being dispatched", "holds a Send its continuation's link
+    reopens under freeze, for the lift", "under freeze, a link still steers the waiting Send into a turn
+    already open (Q5)", "waits for the linked attempt's first turn before routing the Send (Sol L1)", "trusts only the factory's record once the continuation's run is an attempt", "never routes a Send into a
+    continuation's attempt before its first turn (Sol L1)", "a lift starts nothing once a newer lift is owed
+    (Sol L4)", "a run ending after the lift is owed, before its held
+    Sends route, waits for them", "retries
+    as before a Send whose
+    continuation's run ended without linking", and "continues a Send whose continuation's run finished before
+    it was routed again". Live check, one drain trial per harness with LP, still to run.
   - Gates: a Stop hold refuses the continuation, and each hand-off is Blocked `step_stopped`. A hand-off the
     server still holds for a continuation is not recorded as in flight by the Stop, since it never went
     upstream; the gate blocks it. Freeze holds it
