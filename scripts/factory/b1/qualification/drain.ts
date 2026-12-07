@@ -266,10 +266,12 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
   // routed to a continuation) reaches no end before the lift; the lift releases them in order.
   const holdTarget = (holdReceiptOf(record)?.payload as { targetAttemptId?: string } | undefined)
     ?.targetAttemptId;
+  // Sol S10: no end recorded for the held attempt says nothing about when it ended.
+  const holdEnd = record.attemptEnds?.find((end) => end.attemptId === holdTarget);
   const oldRunEndedBeforeLift =
-    record.attemptEnds === undefined || holdTarget === undefined || lift === undefined
+    holdEnd === undefined || holdTarget === undefined || lift === undefined
       ? null
-      : record.attemptEnds.some((end) => end.attemptId === holdTarget && end.seq < lift.seq);
+      : holdEnd.seq < lift.seq;
   const endedEarly = held.filter((each) =>
     ownEvents(each?.commandId).some(
       (event) =>
@@ -376,54 +378,54 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
         dispatches.length > 0 && linked.length === dispatches.length,
         `${linked.length} of ${dispatches.length} dispatched continuations linked`,
       );
-      // Fable 17:51 UTC: the Sends held at the lift go in one continuation, and none is Blocked
-      // because the factory's own continuation for another changed its target.
-      const carryingAll = dispatches.filter((event) =>
-        heldIds.every((id) => (payloadOf(event).commandIds ?? []).includes(id)),
-      );
-      const keptChanging = held.filter((each) =>
-        ownEvents(each?.commandId).some(
-          (event) =>
-            payloadOf(event).type === "steer.blocked" &&
-            payloadOf(event).reason === "target_kept_changing",
-        ),
-      );
-      // Sol S2: both reach the agent at the continuation's first turn.
-      const one = carryingAll.length === 1 ? carryingAll[0]! : undefined;
-      const nextAttempt =
-        one === undefined
-          ? undefined
-          : payloadOf(
-              record.events.find(
-                (event) =>
-                  payloadOf(event).type === "steer.continuation_linked" &&
-                  payloadOf(event).continuesAttemptId === payloadOf(one).fromAttemptId &&
-                  payloadOf(event).fromTurnEpoch === payloadOf(one).fromTurnEpoch,
-              ) ?? one,
-            ).attemptId;
-      const reached = heldIds.filter((id) =>
-        ownEvents(id).some(
-          (event) =>
-            payloadOf(event).type === "steer.delivered" &&
-            payloadOf(event).level === "turn_started" &&
-            nextAttempt !== undefined &&
-            payloadOf(event).attemptId === nextAttempt,
-        ),
-      );
-      // Sol S10: only a lift after the old run ended is the case Fable 17:51 UTC asks about.
-      if (oldRunEndedBeforeLift !== true)
-        notEvaluable.push(liftGatheringNotEvaluable(oldRunEndedBeforeLift));
-      else
-        part(
-          "the held Sends go in one continuation (Fable 17:51 UTC)",
-          heldIds.length === held.length &&
-            dispatches.length === 1 &&
-            carryingAll.length === 1 &&
-            keptChanging.length === 0 &&
-            reached.length === heldIds.length,
-          `${dispatches.length} dispatches name a held Send, ${carryingAll.length} carry all ${heldIds.length}; ${keptChanging.length} Blocked target_kept_changing; ${reached.length} delivered at the continuation's first turn`,
-        );
     }
+    // Fable 17:51 UTC: the Sends held at the lift go in one continuation, none Blocked because the
+    // factory's continuation for another changed its target; judged whatever the adapter did (S11).
+    const carryingAll = dispatches.filter((event) =>
+      heldIds.every((id) => (payloadOf(event).commandIds ?? []).includes(id)),
+    );
+    const keptChanging = held.filter((each) =>
+      ownEvents(each?.commandId).some(
+        (event) =>
+          payloadOf(event).type === "steer.blocked" &&
+          payloadOf(event).reason === "target_kept_changing",
+      ),
+    );
+    // Sol S2: both reach the agent at the continuation's first turn.
+    const one = carryingAll.length === 1 ? carryingAll[0]! : undefined;
+    const nextAttempt =
+      one === undefined
+        ? undefined
+        : payloadOf(
+            record.events.find(
+              (event) =>
+                payloadOf(event).type === "steer.continuation_linked" &&
+                payloadOf(event).continuesAttemptId === payloadOf(one).fromAttemptId &&
+                payloadOf(event).fromTurnEpoch === payloadOf(one).fromTurnEpoch,
+            ) ?? one,
+          ).attemptId;
+    const reached = heldIds.filter((id) =>
+      ownEvents(id).some(
+        (event) =>
+          payloadOf(event).type === "steer.delivered" &&
+          payloadOf(event).level === "turn_started" &&
+          nextAttempt !== undefined &&
+          payloadOf(event).attemptId === nextAttempt,
+      ),
+    );
+    // Sol S10: only a lift after the old run ended is the case Fable 17:51 UTC asks about.
+    if (oldRunEndedBeforeLift !== true)
+      notEvaluable.push(liftGatheringNotEvaluable(oldRunEndedBeforeLift));
+    else
+      part(
+        "the held Sends go in one continuation (Fable 17:51 UTC)",
+        heldIds.length === held.length &&
+          dispatches.length === 1 &&
+          carryingAll.length === 1 &&
+          keptChanging.length === 0 &&
+          reached.length === heldIds.length,
+        `${dispatches.length} dispatches name a held Send, ${carryingAll.length} carry all ${heldIds.length}; ${keptChanging.length} Blocked target_kept_changing; ${reached.length} delivered at the continuation's first turn`,
+      );
   }
   // Fable Q5: under freeze no new turn starts, whoever would start it.
   const freeze = record.events.find(
