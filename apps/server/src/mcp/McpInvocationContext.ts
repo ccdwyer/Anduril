@@ -171,6 +171,11 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /**
+   * When set, the only tools this credential may list or call, and only in its own environment:
+   * a factory builder's (D9 Condition 3). Unset is every tool its capabilities allow.
+   */
+  readonly tools?: ReadonlySet<string>;
 }
 
 /**

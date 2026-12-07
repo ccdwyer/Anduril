@@ -2736,6 +2736,11 @@ export function makeClaudeQueryOptions(input: {
   readonly appendSystemPromptFileText?: string;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
+  /**
+   * A factory builder (D9 Condition 3, Fable 2026-12-07 20:42 UTC): only the MCP servers passed
+   * here, and no user settings, so none of the user's own servers, hooks or plugins load.
+   */
+  readonly builder?: boolean;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -2767,9 +2772,17 @@ export function makeClaudeQueryOptions(input: {
     extraArgs["thinking-display"] = "summarized";
   }
   const pluginDirectories =
-    input.settings === undefined ? [] : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
+    input.settings === undefined || input.builder === true
+      ? []
+      : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
   // A bare --plugin-dir still reaches Claude, which reports the missing path.
-  if (launchArgPluginDir === null) extraArgs["plugin-dir"] = null;
+  if (launchArgPluginDir === null && input.builder !== true) extraArgs["plugin-dir"] = null;
+  // D9 Condition 3 (Sol S3): the instance's launch arguments cannot add MCP servers, plugins or
+  // setting sources to a builder.
+  if (input.builder === true) {
+    for (const flag of ["mcp-config", "strict-mcp-config", "setting-sources"])
+      delete extraArgs[flag];
+  }
   const threadIdentity: ClaudeAgentSdkThreadIdentity = input.resume
     ? { resume: input.nativeThreadId }
     : { sessionId: input.nativeThreadId };
@@ -2876,6 +2889,9 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(input.environment === undefined ? {} : { env: input.environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    ...(input.builder === true
+      ? { strictMcpConfig: true, settingSources: ["project", "local"] }
+      : {}),
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
@@ -14768,7 +14784,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
           const sdkSettings = withThreadSkillSettings(
-            launchArgSettings === undefined
+            // A builder takes no `--settings` from the instance (D9 Condition 3, Sol S3).
+            launchArgSettings === undefined || input.builder !== undefined
               ? undefined
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
@@ -14820,6 +14837,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            ...(input.builder === undefined ? {} : { builder: true }),
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({

@@ -544,8 +544,9 @@ Fable's Q6 conditions 1, 2 and 5 (2026-12-07 15:18 UTC), on the single-user devi
   It is unset in the pilot, so the builder runs as the server's user (D9).
 - **Other harnesses.** A builder on any other harness does not start: the session manager refuses it before the
   adapter runs, and records nothing.
-- **MCP tools.** The credential withholds the `pull-requests` and `issues` families. A credential issued before the
-  thread was a builder is replaced, not reused.
+- **MCP tools.** The credential withholds the `pull-requests`, `issues`, `preview` and `device` families, and names
+  the only tools it may use (D9 Condition 3, below). A credential issued before the thread was a builder is replaced,
+  not reused.
 - **Its own session.** A builder thread gets a provider session of its own, Codex included, which otherwise shares one
   per instance. With the flag on every thread does, because a prompted thread's session is chosen before its role
   row is written. With it off, a thread with a `builder` row does. A stock thread never opens or joins a builder's
@@ -639,7 +640,10 @@ check.
   flag to the adapter, the attach refusal and MCP withholding.
 - `orchestration-v2/Adapters/{Claude,Codex}AdapterV2.ts`: the builder environment and launch.
 - `packages/provider-core/src/server/ProviderAdapter.ts` L581–585: the `builder` field on the open input.
-- `McpHttpServer.ts` is unchanged.
+- D9 Condition 3: `mcp/McpHttpServer.ts` (`layerToolAllowlist`, the `tool_call` schema fallback),
+  `mcp/McpInvocationContext.ts` and `mcp/McpSessionRegistry.ts` (the credential's `tools`), `mcp/McpToolExposure.ts`
+  and `mcp/toolkits/toolSearch/handlers.ts` (`tool_search`'s `allowed`), and the MCP lines of
+  `ProviderSessionManager.ts`, `ClaudeAdapterV2.ts` and `CodexAdapterV2.ts`.
 
 **Tests.**
 
@@ -674,8 +678,8 @@ check.
   `CodexDriver.ts`), and under D9 the builder can read it anyway.
 - A Codex instance with a managed runtime gives a builder `builderEnvironment` of that runtime's environment, so the
   instance's own variables are dropped for builders.
-- The builder's Claude CLI still loads the user's Claude settings, hooks and MCP servers from its home (A-5 item 6).
-  The allow-list does not change files the CLI reads.
+- The builder's Claude CLI still reads its sign-in from the user's home (A-5 item 6). Since D9 Condition 3 it loads
+  no user settings and only T3's MCP servers; the limits that remain are under D9 Condition 3 below.
 
 ### Condition 5: exposure record (Fable 2026-12-07 15:18 and 18:14 UTC)
 
@@ -709,6 +713,181 @@ access settings. That is not a file read, so the fabricated test does not cover 
 
 The list is what such a builder can reach in general on a Mac set up like this; nothing on Chris's machine was
 inspected to produce it. Full audit: [A-5 capability audit](../../baseline/runtime/A-5-capability-audit.md).
+
+### D9 Condition 3: what MCP a builder gets (Fable 2026-12-07 20:42 and 21:05 UTC)
+
+A builder thread gets T3's MCP server alone, and on it only an explicit list of tools. Stock threads keep their
+behaviour. Like the rest of B1-16, the restrictions follow a thread's `builder` role (Fable 2026-12-07 21:25 UTC):
+with the flag off, an existing builder thread stays restricted and so differs from stock, and new threads are stock.
+
+**T3's server, on both harnesses.** `ProviderSessionManager` gives a builder none of the user's T3-managed MCP
+servers; skills switched off stay off. Tests: `ProviderSessionManager.test.ts`, "gives a codex builder T3's server
+alone" and the `claudeAgent` twin: the builder's session config lists no servers and only the `orchestration` and
+`worktree` families, while a stock thread with the same settings keeps the user's server.
+
+**The tool allowlist.** `BUILDER_MCP_TOOLS` (`apps/server/src/factory/builder/BuilderIsolation.ts`) lists the tools
+a builder's credential may list or call. Any tool not on the list is withheld, including a tool upstream adds
+later. The list is:
+
+- its own work and delegated children: `orchestrator_capabilities`, `delegate_task`, `task_status`, `task_cancel`,
+  `t3_background_wait`, `t3_submit_output`;
+- threads it starts, which are builders or do not start (Q7): `create_threads`, `t3_thread_launch`;
+- reads: `t3_thread_read`, `t3_thread_list`, `t3_thread_wait`, `t3_thread_search`, `t3_project_list`,
+  `t3_project_read`, `t3_worktree_list`, `t3_worktree_status`, `t3_environment_read`;
+- deferred listing: `tool_search`, `tool_call`.
+
+The list holds no pull request or issue tool, no `ci_rerun`, no environment link or handoff, no
+`t3_mcp_server_update`, nothing that writes to an outside service or changes its own tool access, and no `preview_*`
+or `device_*` tool. `html_preview` is out too: its page scripts can reach public services (Sol S2).
+`BuilderIsolation.test.ts`, "allows a builder exactly these T3 tools", asserts the exact list.
+The credential also withholds the `preview` and `device` families. A call must stay in the builder's own
+environment: a call is refused when it is routed to another environment, by the tool's own `environmentId` or by
+`delegate_task`'s target, sent as an object or as JSON text. An `environmentId` elsewhere in the arguments is data,
+such as a result, and is let through (Sol S12). Behind that check,
+the two places that route a call to another environment (`delegate_task`'s target and the linked-environment
+wrapper in `McpToolAccess.ts`) refuse a builder with `capability_denied` before forwarding (Sol S10).
+
+**How it is enforced.** `McpHttpServer.layerToolAllowlist` is a global visibility on T3's MCP server, driven by the
+tools the credential names (`McpInvocationScope.tools`, set only for builders).
+
+- A withheld tool is not listed, and calling it fails as if it did not exist.
+- A call through `tool_call` is checked again for the tool it names.
+- `tool_call`'s bad-arguments fallback no longer attaches a withheld tool's schema.
+- `tool_search` finds only allowed tools.
+- A builder sees neither the name nor the schema of a withheld tool (Fable 21:05 UTC condition 4). The refusal is
+  the same as for a tool that does not exist; it repeats only the name the builder sent.
+
+`McpHttpServer.test.ts`, "lists optional tools…", builder session:
+
+- the list;
+- direct calls and `tool_call` calls to three withheld tools, each refused exactly as a missing tool, with no
+  `inputSchema`;
+- four `tool_search` queries that return nothing and no withheld name or description;
+- another environment refused, directly and through `tool_call`, by `environmentId` and by a target sent as JSON
+  text;
+- its own environment, and another named only as data (in JSON text or in an array), let through.
+
+**What a builder cannot do without `preview_*` and `device_*` (Fable 21:05 UTC conditions 1 to 3).**
+
+- **Condition 1.** A builder cannot drive a browser or a device through T3 tools: nothing in the Device panel, no
+  screenshot or tap through T3, and no signed-in browser. For pilot project P1's `ios` component, a builder can
+  still run from its shell:
+  - `xcodebuild` builds and tests;
+  - `xcrun simctl boot`, `bootstatus` and `install`;
+  - the dependency install.
+
+  These are shell commands, not T3 tools, so the allowlist does not touch them. Whether they succeed in a builder's
+  shell depends on B1-16's environment and run-as user, which this slice does not change and did not re-measure.
+
+- **Condition 2.** If a pilot task needs a browser or device tool, the request goes to Fable before any tool is
+  added back. Nobody widens the allowlist to make a trial pass.
+- **Condition 3.** The 17:09 UTC bound of 68 s for simulator boot and app install stays open to a builder. Its
+  samples were shell commands, not `device_*` calls:
+  - `xcrun simctl boot <sim> && xcrun simctl bootstatus <sim> -b` and `xcrun simctl install <sim> …`
+    (`live-progress.md` lines 845–846);
+  - "direct command runs, not agent runs" (`register-amendment-merged-draft.md` item 1).
+
+  No part of that bound used a `device_*` tool.
+
+**Claude.** A builder's query sets `strictMcpConfig: true` and `settingSources: ["project", "local"]`, and a stock
+one sets neither (`ClaudeAdapterV2.test.ts`, "B1-16"). The CLI loads only the MCP servers T3 passes and none of the
+user's settings. The instance's launch arguments cannot widen that: for a builder, `--mcp-config`,
+`--strict-mcp-config`, `--setting-sources`, `--plugin-dir` and `--settings` are dropped (Sol S3; the same test, with
+all five set on the instance, checks that a stock thread keeps them).
+
+Live one-turn smoke, 2026-12-07, unscored:
+
+- **Setup.** The installed `claude` 2.1.337, with options from `makeClaudeQueryOptions` with `builder: true`, the
+  builder environment, a disposable cwd, no MCP servers, Haiku, and a synthetic prompt. It used a throwaway test
+  file, deleted after the run.
+- **Result.** It signed in with the CLI's own sign-in (`apiKeySource: none`; no user settings were needed) and
+  completed one turn (`success`, 1 turn, the expected reply). Its init listed 0 MCP servers.
+- **Limits.**
+  - Init also listed five plugins named `cc-plugin-*` (`agents-md`, `telemetry`, `privacy`, `plugin-authoring`,
+    `verbs`). See "Plugins a builder loads" below.
+  - Project and local settings still load from the builder's worktree, so hooks the project commits there run in a
+    builder.
+  - The CLI's sign-in comes from the user's home (D9).
+
+**Plugins a builder loads (Fable 2026-12-07 21:25 UTC item 4).** A second disposable run, unscored, answered it
+from what the session reports at start. It used the same builder options and a synthetic prompt, plus one disposable
+plugin that declares a stub MCP server recording each spawn, passed in on purpose although a builder never gets one.
+It read no home files and printed categories and counts only.
+
+- **Category: bundled with Claude Code.** Each `cc-plugin-*` plugin reports a `builtin` path, not a file path: none
+  is under the user's Claude folder, the project, or anything T3 passed. T3 passes a builder no plugin, since S3
+  drops `--plugin-dir`, and no user-level plugin appeared. Bundled plugins can contribute hooks, skills and commands
+  like any plugin; this run did not list what each carries.
+- **Plugin MCP servers, for the plugin tested.** The disposable plugin loaded (it is in init's plugin list), yet
+  under strict MCP config its server never spawned, and init listed 0 MCP servers, none prefixed `plugin:`. That
+  shows strict config kept this one plugin's stdio server out in this invocation; it does not prove the same for
+  every plugin or server kind (Sol S13). Limit: there was no control run without strict config, since that would
+  have loaded the user's own MCP configuration.
+- The disposable directory and the stub processes were cleaned up, and the throwaway test file was deleted.
+
+**Codex.** Probe (authorized 20:42 UTC; 2026-12-07, unscored):
+
+- **Setup.** The installed `codex` 0.173.0 `app-server`, with a disposable `CODEX_HOME` and `HOME` and no sign-in
+  copied. Its config named one synthetic stub MCP server that records each spawn.
+- **Control.** No per-thread override. `config/read` listed 1 server; `thread/start` succeeded, and the stub
+  spawned (2 records).
+- **Probe.** The same, with the per-thread override `mcp_servers.<stub>.enabled = false`: 0 spawns.
+
+Both runs needed no sign-in. The disposable directories and the stub processes were cleaned up.
+
+Wiring (`CodexAdapterV2.ts`):
+
+- A builder reads `config/read` at every thread start, resume and fork, and on the turn path's recheck. It switches
+  off every configured server other than T3's two with `mcp_servers.<name>.enabled = false`.
+- It does not start when the read fails, or when a name contains a dot, since Codex splits override keys on dots
+  and cannot switch that server off.
+- A read without a cwd, on the recovery and rollback resumes, uses the session's cwd, so a workspace's own servers
+  are switched off too.
+- Before each turn a builder reads its config again. It does not run the turn when the read fails, and it reloads
+  the thread when a server was added as well as removed.
+- A builder skips the child-model lookup that sends a raw `thread/resume`; the model is only a label.
+- The refusal and the debug log give a count, never a name, and a builder's app-server writes no native protocol
+  log, whose frames would name the servers.
+
+Tests: `CodexAdapterV2.test.ts`:
+
+- "switches off every other MCP server in a builder's thread": a stdio server and an HTTP server are switched off,
+  T3's is not, and a stock thread with the same config keeps both;
+- "does not start a builder's thread when its MCP config cannot be read";
+- "… with a server it cannot switch off": the count only, never the name.
+
+Codex hooks were not probed and are unknown.
+
+**Open for Fable.**
+
+- **Prose names withheld tools (Sol S1; a recorded limit, Fable 2026-12-07 21:25 UTC).** A builder can read the
+  names below, but listing or calling any of them fails as for a missing tool. Scored reports count a builder's calls
+  to withheld tools per trial.
+  - The orchestration instructions both harnesses inject (`t3CodeOrchestrationSections` in
+    `packages/provider-core/src/server/orchestrationInstructions.ts`, which Claude appends to its system prompt and
+    `CodexDeveloperInstructions.ts` sends to Codex): `html_preview`, `html_render`, `preview_*`, `request_secret`,
+    `schedule_task`, `t3_environment_link`, `t3_environment_links`, `t3_mcp_server_update`, `t3_thread_handoff`,
+    `t3_thread_interrupt`, `t3_thread_organize` and `t3_thread_send`.
+  - The runtime instructions both harnesses inject (`buildRuntimeInstructions` in
+    `packages/provider-core/src/server/runtimeInstructions.ts`): the pull request linking block names
+    `link_pull_request`, `link_pull_requests`, `watch_pull_request`, `unwatch_pull_request`, `pull_request_*`,
+    `pull_request_create`, `ci_logs`, `ci_rerun` and `link_issue`; with agent feedback on, a line names
+    `t3_feedback`.
+  - Claude only (`ClaudeAdapterV2.ts`): the mid-turn text section names `send_to_user`. The device section is not
+    sent, since a builder's session has no device tools.
+  - Not sent to a builder: the same file's deferred-proxy note for ACP harnesses names more of them, but a builder
+    runs only on Claude or Codex.
+  - `tool_search`'s own description (`mcp/toolkits/toolSearch/tools.ts`): `preview_*`, `device_*`, `html_preview`,
+    `html_render`, `schedule_task` and `request_secret` by name, and the pull request and guide, attachment and
+    environment link tools by kind.
+  - Allowed tools' descriptions: `t3_worktree_status` and its `startFromOrigin` result field name
+    `t3_worktree_handoff`, and a `t3_thread_launch` parameter description names `t3_thread_send`.
+- **It follows the role, not the flag (Sol S4; role-based ruled by Fable 2026-12-07 21:25 UTC).** With the flag off,
+  an existing builder thread stays restricted and so differs from stock, and new threads are stock.
+
+**Scheduled tasks (Fable 21:05 UTC item 1).** Pausing (`scheduledTasksSetEnabled`) and deleting
+(`scheduledTasksDelete`) are separate WS methods that the agent-task edit gate does not wrap; only
+`scheduledTasksUpsert` goes through it.
 
 ## Not done
 

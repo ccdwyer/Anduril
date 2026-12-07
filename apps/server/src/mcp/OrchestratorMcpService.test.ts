@@ -4288,6 +4288,35 @@ describe("OrchestratorMcpService thread lookup", () => {
       ),
     );
 
+  // D9 Condition 3 (Sol S10): however the target arrived, a builder's delegation stays here.
+  it.effect("refuses a builder's delegation to another environment before forwarding it", () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make(0);
+      return yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const builder: McpInvocationScope = {
+          ...client,
+          thread: {
+            threadId: ThreadId.make("thread:builder"),
+            providerSessionId: "builder-session",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          linkedEnvironments: true,
+          tools: new Set(["delegate_task"]),
+        };
+        const error = yield* mcp
+          .delegateTask(builder, {
+            task: "Continue.",
+            target: { environmentId: EnvironmentId.make("environment:other") },
+          } as never)
+          .pipe(Effect.flip);
+        assert.equal(error.code, "capability_denied");
+        assert.include(error.message, "factory builder");
+      }).pipe(Effect.provide(service([], sent)));
+    }),
+  );
+
   it.effect("refuses waiting without orchestration capability before reading the target", () =>
     Effect.gen(function* () {
       const sent = yield* Ref.make(0);

@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 
 import {
+  BUILDER_MCP_TOOLS,
   builderEnvironment,
   builderLaunch,
   builderMcpCapabilities,
@@ -64,15 +65,40 @@ describe("builder environment", () => {
     assert.notInclude(JSON.stringify(environment), fabricated);
   });
 
-  it("withholds the pull request and issue tool families", () => {
+  it("withholds the pull request, issue, browser and device tool families", () => {
     assert.deepStrictEqual(
       [
         ...builderMcpCapabilities(
-          new Set(["orchestration", "worktree", "pull-requests", "issues"]),
+          new Set(["orchestration", "worktree", "pull-requests", "issues", "preview", "device"]),
         ),
       ],
       ["orchestration", "worktree"],
     );
+  });
+
+  // D9 Condition 3 (Fable 2026-12-07 20:42 UTC): the exact list, so adding a tool is a decision.
+  it("allows a builder exactly these T3 tools", () => {
+    assert.deepStrictEqual([...BUILDER_MCP_TOOLS].toSorted(), [
+      "create_threads",
+      "delegate_task",
+      "orchestrator_capabilities",
+      "t3_background_wait",
+      "t3_environment_read",
+      "t3_project_list",
+      "t3_project_read",
+      "t3_submit_output",
+      "t3_thread_launch",
+      "t3_thread_list",
+      "t3_thread_read",
+      "t3_thread_search",
+      "t3_thread_wait",
+      "t3_worktree_list",
+      "t3_worktree_status",
+      "task_cancel",
+      "task_status",
+      "tool_call",
+      "tool_search",
+    ]);
   });
 });
 

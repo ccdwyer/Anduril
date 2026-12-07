@@ -86,6 +86,13 @@ export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
     "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.",
 });
 
+/** D9 Condition 3 (Sol S10): a factory builder's tools act only in its own environment. */
+export const builderStaysHere = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message:
+    "A factory builder works only on this machine, so no tool can act on another. Leave out environmentId.",
+});
+
 const isRuntimeMode = Schema.is(RuntimeMode);
 
 const linkStorageFailure = (error: PeerLinkError) =>

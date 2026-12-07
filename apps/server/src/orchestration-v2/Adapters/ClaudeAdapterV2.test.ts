@@ -1703,7 +1703,13 @@ describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
             displayName: undefined,
             environment: [],
             enabled: true,
-            config: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: "claude" },
+            config: {
+              ...DEFAULT_CLAUDE_SETTINGS,
+              binaryPath: "claude",
+              // D9 Condition 3 (Sol S3): none of these reach a builder.
+              launchArgs:
+                "--mcp-config /tmp/user-mcp.json --setting-sources user --plugin-dir ./user-plugin --settings '{\"hooks\":{}}'",
+            },
           },
           {},
         ).pipe(
@@ -1776,6 +1782,20 @@ describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
         assert.equal(builder?.options.env?.GIT_TERMINAL_PROMPT, "0");
         assert.equal(builder?.options.env?.HOME, "/Users/fabricated");
         assert.deepStrictEqual(builder?.launchAs, { runAsUser: "t3builder" });
+        // D9 Condition 3: a builder loads only the MCP servers T3 passes and no user settings.
+        assert.isUndefined(stock?.options.strictMcpConfig);
+        assert.isUndefined(stock?.options.settingSources);
+        assert.isTrue(builder?.options.strictMcpConfig);
+        assert.deepStrictEqual(builder?.options.settingSources, ["project", "local"]);
+        assert.equal(stock?.options.extraArgs?.["mcp-config"], "/tmp/user-mcp.json");
+        assert.equal(stock?.options.extraArgs?.["setting-sources"], "user");
+        assert.lengthOf(stock?.options.plugins ?? [], 1);
+        assert.isDefined(stock?.options.settings);
+        for (const flag of ["mcp-config", "setting-sources", "strict-mcp-config", "plugin-dir"]) {
+          assert.notProperty(builder?.options.extraArgs ?? {}, flag);
+        }
+        assert.isUndefined(builder?.options.plugins);
+        assert.notInclude(JSON.stringify(builder?.options.settings ?? {}), "hooks");
       }),
     ).pipe(
       Effect.provide(

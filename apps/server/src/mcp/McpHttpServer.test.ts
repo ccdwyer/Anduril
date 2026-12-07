@@ -1924,6 +1924,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ["deferringToken", scopeFor("deferringToken")],
         ["proxyToken", scopeFor("proxyToken")],
         ["otherToken", scopeFor("otherToken")],
+        // D9 Condition 3: a builder's credential names its tools.
+        [
+          "builderToken",
+          {
+            ...scopeFor("builderToken"),
+            tools: new Set(["delegate_task", "tool_call", "tool_search"]),
+          },
+        ],
       ]);
       const tool = (name: string, description: string) =>
         Tool.make(name, {
@@ -1982,6 +1990,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           ),
           McpHttpServer.layerDeviceToolkit,
           McpHttpServer.layerToolSearch,
+          McpHttpServer.layerToolAllowlist,
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
@@ -2214,6 +2223,88 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
+
+      // D9 Condition 3: a builder lists and calls only its tools, directly or through tool_call,
+      // and only in its own environment.
+      const builder = yield* session("builderToken", "deferred-proxy");
+      expect(yield* builder.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      expect((yield* builder.call("delegate_task", {})).result?.structuredContent).toEqual({
+        ok: true,
+      });
+      expect(
+        (yield* builder.call("tool_call", { name: "delegate_task", arguments: {} })).result
+          ?.structuredContent,
+      ).toEqual({ ok: true });
+      // A withheld tool answers exactly as a tool that does not exist: the refusal repeats only
+      // the name the builder sent, with no schema or description (Fable 21:05 UTC condition 4).
+      const refusal = (name: string, reply: { readonly error?: { readonly message: string } }) =>
+        reply.error?.message.replaceAll(name, "<name>");
+      const missing = "no_such_tool";
+      const missingDirect = refusal(missing, yield* builder.call(missing, {}));
+      const missingViaCall = refusal(
+        missing,
+        yield* builder.call("tool_call", { name: missing, arguments: {} }),
+      );
+      expect(missingDirect).toContain("not found");
+      expect(missingViaCall).toContain("not found");
+      for (const name of ["schedule_task", "device_screenshot", "preview_open"]) {
+        const direct = yield* builder.call(name, {});
+        const viaCall = yield* builder.call("tool_call", { name, arguments: {} });
+        expect(refusal(name, direct), name).toEqual(missingDirect);
+        expect(refusal(name, viaCall), `tool_call ${name}`).toEqual(missingViaCall);
+        expect(JSON.stringify(viaCall)).not.toContain("inputSchema");
+      }
+      const elsewhere = { target: { environmentId: "environment:other" } };
+      expect((yield* builder.call("delegate_task", elsewhere)).error?.message).toContain(
+        "not found",
+      );
+      expect(
+        (yield* builder.call("tool_call", { name: "delegate_task", arguments: elsewhere })).error
+          ?.message,
+      ).toContain("not found");
+      // A target sent as JSON text routes it too, directly and through tool_call (Sol S10), and
+      // so does a tool's own environmentId.
+      for (const args of [
+        { target: JSON.stringify({ environmentId: "environment:other" }) },
+        { environmentId: "environment:other" },
+      ]) {
+        expect((yield* builder.call("delegate_task", args)).error?.message).toContain("not found");
+        expect(
+          (yield* builder.call("tool_call", { name: "delegate_task", arguments: args })).error
+            ?.message,
+        ).toContain("not found");
+      }
+      // Its own environment, and another named only as data such as a result (Sol S12), pass
+      // the gate and reach the tool, which rejects the test arguments.
+      for (const args of [
+        { target: { environmentId } },
+        // Padded, as the tool's decoder trims it (Sol S14).
+        { target: { environmentId: ` ${environmentId} ` } },
+        { environmentId: ` ${environmentId} ` },
+        { json: JSON.stringify({ environmentId: "environment:other" }) },
+        { items: [{ environmentId: "environment:other" }] },
+      ]) {
+        expect(
+          (yield* builder.call("tool_call", { name: "delegate_task", arguments: args })).result
+            ?.content?.[0]?.text,
+        ).toContain("Invalid parameters for tool 'delegate_task'");
+        expect(JSON.stringify(yield* builder.call("delegate_task", args))).not.toContain(
+          "not found",
+        );
+      }
+      // tool_search finds only its tools: no withheld name, description or schema.
+      for (const query of ["browser", "schedule", "remind me tomorrow", "device screenshot"]) {
+        const search = yield* builder.call("tool_search", { query });
+        expect(search.result?.structuredContent, query).toEqual({ tools: [] });
+        for (const hidden of ["preview_open", "schedule_task", "device_", "Opens a browser"]) {
+          expect(JSON.stringify(search), `${query} ${hidden}`).not.toContain(hidden);
+        }
+      }
+      expect(
+        (yield* builder.call("tool_search", { query: "delegate" })).result?.structuredContent,
+      ).toEqual({
+        tools: [expect.objectContaining({ name: "delegate_task" })],
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
