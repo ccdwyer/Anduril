@@ -875,6 +875,13 @@ here, and its name and path are recorded nowhere in this repository.
 
 ### Proposed values for the register amendment (for Fable to sign)
 
+**Fable 2026-12-07 17:09 UTC: approved for the merged register amendment, in force when Fable signs it.** D5:
+`build_link` 180 / 600 s and `lint` 60 / 120 s unchanged, `test_run` **340 / 510 s** (rounded up, one class).
+D3: `build_link` **33 s**, dependency install **394 s**, simulator boot and app install **68 s** (3 × the 22.60 s
+consecutive window, not 73 s); the outbound effect stays held. The values and notes are in the
+[register amendment draft](../register-amendment-draft.md#-33-waits-warnings-deadlines-and-stuck). The proposals
+below are kept as sent.
+
 By the D5 rule ([freeze § 3.3](../../baseline/freeze/README.md#33-waits-warnings-deadlines-and-stuck)): warning =
 max(proposed, 2 × largest live sample), deadline = max(proposed, 3 × largest live sample), with no discretion.
 
@@ -941,3 +948,30 @@ all with a 15000 ms claim delay. Nothing is scored, and it does not count toward
   race with temporary `t3-write-*` cache files that were removed mid-scan. The same message appeared once in the
   § 3.7 run above. The trial's evidence is complete and every pilot home was removed. It is noted here, not
   changed in this slice.
+
+### Committed-driver rerun (Fable 17:09 UTC, condition 4; 2026-12-07 17:19–17:21 UTC, unscored)
+
+Fable 17:09 UTC asked for the fence check again on the committed driver, after the report wording and Sol's C1–C3
+fixes merged. Every record gives driver commit `8291377245` and no uncommitted changes. The run had 1 control, 2
+Stop and 2 interrupt trials per harness, each with a 15000 ms claim delay.
+
+| Harness                     | Control: claimed, confirmed, listed once | Stop: turn ended, `stale_fence`, list unchanged | Interrupt: turn ended, `stale_fence`, list unchanged |
+| --------------------------- | ---------------------------------------- | ----------------------------------------------- | ---------------------------------------------------- |
+| Claude (`claude-haiku-5-5`) | 1 of 1                                   | 2 of 2                                          | 2 of 2                                               |
+| Codex (`gpt-6-luna`)        | 1 of 1                                   | 2 of 2                                          | 2 of 2                                               |
+
+- **The report, per harness, as the trials recorded:**
+  - call cancelled by the turn's end (its item ended `interrupted`): 4 of 4;
+  - claim attempted after the delay and refused with `stale_fence`: 4 of 4;
+  - fixture failures: 0 of 4.
+- **No record is incomplete.** At the end of each wait, the gate's outcome was read and no claim was still sending.
+- **Stops.** Every Stop row settled `interrupt_requested` on the call's turn. Each run ended `interrupted`. Each
+  target list was empty before and after the trial.
+- **Controls.** Each control's call completed, and the target listed the publication once.
+- **No silent worker failure or shutdown fault** was seen, and the `pilot.sh` guard refused no home in this run.
+  Every pilot home was removed.
+- **`pilot.sh` guard fix (Fable 17:09 UTC, after this run).** The guard's link scan is now one Python scan,
+  `no-links-inside.py`, in place of `find`. It skips an entry the server removed between listing and checking, and it
+  is never retried, so a later clean scan cannot override an earlier finding (Sol R4 and R5 on `5fe54e8497`). Any
+  other error, such as an unreadable directory, still refuses the home, and the guard never falls back to `~/.t3`.
+  `test-guard.sh` adds a churn case and a nested symlink case; the old guard refused 9 of the churn case's 20 checks.

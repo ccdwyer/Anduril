@@ -20,15 +20,15 @@ PILOT_PATH="${PILOT_PATH:-$HOME/.local/bin:$(dirname "$(command -v node)"):/usr/
 PILOT_MARKER=pilot-marker
 
 # A home pilot_setup made: the exact mktemp pattern, its own realpath, a directory (not a link)
-# the current user owns, not ~/.t3 or around it, and no symlink or hard-linked file inside (a find
-# that cannot read the whole tree fails). Every helper also needs its random-token marker.
+# the current user owns, not ~/.t3 or around it, and no symlink or hard-linked file inside (one scan
+# that cannot read the whole tree fails; an entry removed mid-scan is skipped, never retried). Every
+# helper also needs its random-token marker.
 pilot_home_shape_ok() {
-  local links
   [[ "$1" =~ ^/private/tmp/t3-pilot\.[A-Za-z0-9]{8}$ ]] &&
     [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] &&
     [ "$(cd -P -- "$1" 2>/dev/null && pwd -P)" = "$1" ] &&
     python3 -I "$PILOT_HERE/outside-t3.py" "$1" &&
-    links="$(find "$1" \( -type l -o ! -type d -links +1 \) -print -quit)" && [ -z "$links" ]
+    python3 -I "$PILOT_HERE/no-links-inside.py" "$1"
 }
 
 pilot_home_ok() {
