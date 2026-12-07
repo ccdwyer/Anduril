@@ -6,6 +6,7 @@ import {
   EVIDENCE_KINDS,
   type Evidence,
   GATES,
+  ONE_PRINCIPAL_SENTENCE,
   Q6_SENTENCE,
   Q9_SENTENCE,
   renderB1Report,
@@ -445,6 +446,48 @@ describe("B1-20 qualification report", () => {
       report,
       "- `hold.escalated`, claudeAgent: 0 with a named recipient; 0 with no recipient (an anomaly); 1 with no recipient field (written before it existed).\n- `hold.escalated`, codex: 2 with a named recipient; 1 with no recipient (an anomaly).\n  - **Anomaly: `hold.escalated` with no recipient in trial drill-abandoned-b** (codex, owner level): no_project_owner (Fable 19:59 UTC).",
     );
+    // Fable 21:04 UTC condition 2: said whether or not escalations were recorded.
+    assert.include(report, `- ${ONE_PRINCIPAL_SENTENCE}`);
+    assert.include(renderB1Report(full()), `- ${ONE_PRINCIPAL_SENTENCE}`);
+  });
+
+  it("lists each null-recipient escalation with its reason and checks its hold at the end (Fable 21:04 UTC)", () => {
+    const none = (trialId: string, level: string, why: string) =>
+      ({ trialId, harness: "codex", level, recipient: "none", why }) as const;
+    const report = renderB1Report({
+      ...full(),
+      escalations: [
+        { trialId: "drill-abandoned-a", harness: "codex", level: "owner", recipient: "named" },
+        none("drill-abandoned-b", "owner", "no_project_owner"),
+        none("drill-abandoned-c", "author", "no_author"),
+        none("drill-abandoned-d", "owner", "no_project_owner"),
+      ],
+      abandonedHolds: [
+        { trialId: "drill-abandoned-a", holdState: "released" },
+        { trialId: "drill-abandoned-b", holdState: "held" },
+        { trialId: "drill-abandoned-c", holdState: "released" },
+      ],
+    });
+    assert.include(
+      report,
+      "- Hold at the end of trial drill-abandoned-b, after its owner-level escalation with no recipient: held (Fable 21:04 UTC).",
+    );
+    assert.include(
+      report,
+      "- Hold at the end of trial drill-abandoned-c, after its author-level escalation with no recipient: **released, not held** (Fable 21:04 UTC).",
+    );
+    assert.include(
+      report,
+      "- Hold at the end of trial drill-abandoned-d, after its owner-level escalation with no recipient: **not recorded, not held** (Fable 21:04 UTC).",
+    );
+    assert.includeMembers(missingLines(report), [
+      "- Anomaly: `hold.escalated` with no recipient in trial drill-abandoned-b (codex, owner level): no_project_owner; hold at the end of the trial: held (Fable 21:04 UTC)",
+      "- Anomaly: `hold.escalated` with no recipient in trial drill-abandoned-c (codex, author level): no_author; hold at the end of the trial: **released** (Fable 21:04 UTC)",
+      "- Anomaly: `hold.escalated` with no recipient in trial drill-abandoned-d (codex, owner level): no_project_owner; hold at the end of the trial: **not recorded** (Fable 21:04 UTC)",
+    ]);
+    // A named escalation is not an anomaly, whatever its hold.
+    assert.notInclude(report, "trial drill-abandoned-a, after");
+    assert.notInclude(missingLines(report).join("\n"), "drill-abandoned-a");
   });
 
   it("states Q2 calibration's fields, and lists a missing, unsignable or blocking run (Fable 20:13 UTC)", () => {
