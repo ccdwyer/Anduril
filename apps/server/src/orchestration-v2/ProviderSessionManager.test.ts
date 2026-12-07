@@ -505,6 +505,7 @@ function unimplemented(detail: string) {
 const makeProviderAdapter = Effect.fnUntraced(function* (
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
+    readonly driver?: ProviderDriverKind;
     readonly failEventStream?: boolean;
     readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -562,7 +563,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   );
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: ProviderInstanceId.make("codex"),
-    driver: CODEX_DRIVER,
+    driver: options.driver ?? CODEX_DRIVER,
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
@@ -700,6 +701,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly driver?: ProviderDriverKind;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
@@ -770,6 +772,7 @@ function layerTest(input: {
       ...(input.normalizeThreadLoadModelSelection === undefined
         ? {}
         : { normalizeThreadLoadModelSelection: input.normalizeThreadLoadModelSelection }),
+      ...(input.driver === undefined ? {} : { driver: input.driver }),
       ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
       ...(input.extensionStatuses === undefined
         ? {}
@@ -1442,6 +1445,144 @@ it.effect("ProviderSessionManagerV2 refuses a factory thread whose role is missi
 
     yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
   }),
+);
+
+const insertBuilderRow = (sql: SqlClient.SqlClient, threadId: ThreadId) => sql`
+  INSERT INTO factory_thread_roles (
+    thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at
+  ) VALUES (${threadId}, 'builder', ${threadId}, ${threadId}, 'web/root', 'test', 0)
+`;
+
+it.effect(
+  "ProviderSessionManagerV2 starts a builder isolated, without publication tools, alone (B1-16)",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const opened = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const builderThreadId = ThreadId.make("thread-builder");
+        const otherBuilderThreadId = ThreadId.make("thread-builder-other");
+        const stockThreadId = ThreadId.make("thread-stock");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: builderThreadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: otherBuilderThreadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: stockThreadId, now }),
+          ],
+        });
+        yield* insertBuilderRow(sql, builderThreadId);
+        yield* insertBuilderRow(sql, otherBuilderThreadId);
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: builderThreadId,
+        });
+        yield* manager.open({
+          threadId: builderThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.deepStrictEqual(yield* Ref.get(opened), [{ runAsUser: null }]);
+
+        const token = (yield* Ref.get(mcpConfigs))
+          .at(-1)
+          ?.authorizationHeader.replace(/^Bearer\s+/, "");
+        const resolved = yield* registry.resolve(token!);
+        assert.isTrue(resolved?.capabilities.has("orchestration"));
+        assert.isFalse(resolved?.capabilities.has("pull-requests"));
+        assert.isFalse(resolved?.capabilities.has("issues"));
+        assert.deepStrictEqual(
+          yield* sql`
+          SELECT thread_id, role, isolation, run_as_user, driver FROM factory_session_launches
+        `,
+          [
+            {
+              thread_id: builderThreadId,
+              role: "builder",
+              isolation: "builder-environment",
+              run_as_user: null,
+              driver: "codex",
+            },
+          ],
+        );
+
+        const stock = yield* manager
+          .open({ threadId: stockThreadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.flip);
+        assert.include(String(stock.cause), "never share a session");
+        const shared = yield* Effect.exit(
+          manager.open({
+            threadId: otherBuilderThreadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(shared));
+        assert.include(String(Exit.isFailure(shared) ? shared.cause : ""), "takes no other thread");
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            mcpConfigs,
+            beforeOpen: (input) =>
+              Ref.update(opened, (all) => [
+                ...all,
+                (input as { readonly builder?: unknown }).builder,
+              ]),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 refuses a builder on a harness that cannot isolate it (B1-16)",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-builder-other-harness");
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* insertBuilderRow(sql, threadId);
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const error = yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.flip);
+        assert.include(String(error.cause), "cannot start a builder session");
+        assert.equal((yield* Ref.get(state)).openCount, 0);
+        assert.lengthOf(yield* sql`SELECT 1 FROM factory_session_launches`, 0);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 60_000, driver: ProviderDriverKind.make("opencode") }),
+        ),
+      );
+    }),
 );
 
 it.effect("ProviderSessionManagerV2 cleans up an open interrupted mid-handshake", () =>

@@ -30,6 +30,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -53,6 +54,9 @@ import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1Thre
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { launchRole, recordThreadSpawner } from "../factory/builder/ThreadRoles.ts";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -83,7 +87,9 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
-  Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+  Layer.provide(
+    Layer.mock(ThreadLaunchService.ThreadLaunchService)({ recordSpawner: () => Effect.void }),
+  ),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
 
@@ -2845,6 +2851,225 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(untouched.runs.length, 0);
         }).pipe(Effect.provide(layerTest));
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  // Factory Q7 (Fable 2026-12-07 18:47 UTC): a builder's create_threads starts a builder or nothing.
+  it.effect.each([
+    { name: "admitted", factory: true, mode: "open", role: "builder" },
+    { name: "under drain", factory: true, mode: "drain", role: undefined },
+    { name: "with the factory off", factory: false, mode: "open", role: undefined },
+  ] as const)("a builder's created thread never starts stock: $name", ({ factory, mode, role }) =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("codex");
+      const cwd = yield* checkpointWorkspace("mcp-create-builder");
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        {
+          instanceId: codexInstanceId,
+          driver,
+          getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+          planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+          openSession: () => Effect.die("No provider runs in this test."),
+        },
+      ]);
+      const layerDatabase = SqlitePersistence.layerMemory;
+      const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+        { name: "mcp-create-builder", runtimePolicyOverride: { cwd } },
+        layerRegistry,
+        { databaseLayer: layerDatabase, runEffectWorker: false },
+      );
+      const layerSettings = ServerSettings.layerTest({
+        providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
+      });
+      const layerThreads = ThreadManagementService.layer.pipe(
+        Layer.provideMerge(layerOrchestrator),
+        Layer.provide(
+          LegacyV1ThreadImporter.layer.pipe(
+            Layer.provide(layerOrchestrator),
+            Layer.provide(layerDatabase),
+          ),
+        ),
+        Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+        Layer.provideMerge(layerSettings),
+      );
+      // The real recorder, as ThreadLaunchService runs it.
+      const layerLaunch = Layer.effect(
+        ThreadLaunchService.ThreadLaunchService,
+        Effect.map(SqlClient.SqlClient, (sql) =>
+          ThreadLaunchService.ThreadLaunchService.of({
+            recordSpawner: (threadId: ThreadId, spawnerThreadId: ThreadId) =>
+              recordThreadSpawner(threadId, spawnerThreadId).pipe(
+                Effect.provideService(SqlClient.SqlClient, sql),
+              ),
+          } as unknown as ThreadLaunchService.ThreadLaunchService["Service"]),
+        ),
+      ).pipe(Layer.provide(layerDatabase));
+      const layerTest = OrchestratorMcpService.layer.pipe(
+        Layer.provide(layerLaunch),
+        Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+        Layer.provideMerge(layerThreads),
+        Layer.provideMerge(layerDatabase),
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerRegistry,
+            layerSettings,
+            providerRegistryLayer([
+              providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
+            ]),
+            Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ),
+        ),
+        Layer.provideMerge(
+          Layer.succeed(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown(factory ? { T3CODE_FACTORY: true } : {}),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("builder-parent:create"),
+          threadId: parentThreadId,
+          projectId,
+          title: "Builder parent",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("builder-parent:start"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("builder-parent:message"),
+          text: "Create a thread.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        if (!factory) {
+          // A builder made while the flag was on.
+          yield* sql`
+            INSERT INTO factory_thread_roles (
+              thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at
+            ) VALUES (${parentThreadId}, 'builder', ${parentThreadId}, ${parentThreadId}, 'web/root', 'test', 0)
+          `;
+          // Sol S6: a thread bound to the shared session before its builder row existed takes a
+          // session of its own on its next turn, and keeps its provider thread.
+          const shared = (yield* IdAllocator.IdAllocatorV2.pipe(
+            Effect.provide(IdAllocator.layer),
+          )).derive.providerSession({ providerInstanceId: codexInstanceId });
+          const laterId = ThreadId.make("thread:builder-later");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("builder-later:create"),
+            threadId: laterId,
+            projectId,
+            title: "Later builder",
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          const send = (turn: number) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`builder-later:send-${turn}`),
+              threadId: laterId,
+              messageId: MessageId.make(`builder-later:message-${turn}`),
+              text: "Work.",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+            });
+          const bindings = () =>
+            Effect.map(orchestrator.getThreadProjection(laterId), (projection) =>
+              projection.providerThreads.map((thread) => ({
+                id: thread.id,
+                session: thread.providerSessionId,
+              })),
+            );
+          yield* send(1);
+          const first = yield* bindings();
+          assert.deepStrictEqual(
+            first.map((binding) => binding.session),
+            [shared],
+          );
+          yield* sql`
+            INSERT INTO factory_thread_roles (
+              thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at
+            ) VALUES (${laterId}, 'builder', ${laterId}, ${laterId}, 'web/root', 'test', 0)
+          `;
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("builder-later:stop"),
+            threadId: laterId,
+          });
+          yield* send(2);
+          const next = yield* bindings();
+          assert.deepStrictEqual(
+            next.map((binding) => binding.id),
+            first.map((binding) => binding.id),
+          );
+          assert.notEqual(next[0]?.session, shared);
+          assert.isNotNull(next[0]?.session);
+        }
+        assert.equal(yield* launchRole(parentThreadId), "builder");
+        yield* sql`
+          INSERT INTO factory_steering_control_changes (
+            mode, previous_mode, set_by, role, set_at, reason
+          ) VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-07T18:00:00.000Z', 'test')
+        `;
+        const created = yield* service.createThreads(scope, {
+          threads: [{ target: { driverKind: driver, model: "gpt-5.4" }, prompt: "Start work." }],
+          clientRequestId: "builder-spawn",
+        });
+        const childId = created.threads[0]!.threadId;
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(childId)).thread.lineage.parentThreadId,
+          null,
+        );
+        const [row] = yield* sql<{ readonly role: string }>`
+          SELECT role FROM factory_thread_roles WHERE thread_id = ${childId}
+        `;
+        assert.equal(row?.role, role);
+        const launch = yield* Effect.result(launchRole(childId));
+        if (role === "builder") {
+          assert.deepStrictEqual(launch, Result.succeed("builder"));
+        } else {
+          assert.isTrue(Result.isFailure(launch) && launch.failure.reason === "role_missing");
+        }
+        if (factory) {
+          // Its prompted run is bound before its role row exists, and still not to the shared session.
+          const shared = (yield* IdAllocator.IdAllocatorV2.pipe(
+            Effect.provide(IdAllocator.layer),
+          )).derive.providerSession({
+            providerInstanceId: codexInstanceId,
+          });
+          const bound = (yield* orchestrator.getThreadProjection(childId)).providerThreads.map(
+            (thread) => thread.providerSessionId,
+          );
+          assert.isNotEmpty(bound);
+          assert.notInclude(bound, shared);
+        }
+      }).pipe(Effect.provide(layerTest));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect.each(["local", "remote"] as const)(

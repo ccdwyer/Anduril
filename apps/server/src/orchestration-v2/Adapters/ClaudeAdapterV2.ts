@@ -216,6 +216,11 @@ import {
   resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
+  builderEnvironment,
+  builderLaunch,
+  type FactoryBuilderConfig,
+} from "../../factory/builder/BuilderIsolation.ts";
+import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   resolveClaudeCatalogContextWindowTokens,
   type ClaudeModelCatalog,
@@ -850,6 +855,8 @@ export interface ClaudeAgentSdkQueryOpenInput {
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
   readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;
+  /** A factory builder's launch: the CLI runs through `builderLaunch`. */
+  readonly launchAs?: FactoryBuilderConfig;
 }
 
 export interface ClaudeAgentSdkQuerySession {
@@ -1931,7 +1938,13 @@ export const layerQueryRunner: Layer.Layer<
       let descendants: ReturnType<typeof trackDescendants> | undefined;
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
-        ((spawnOptions: ClaudeSpawnOptions) => {
+        ((requested: ClaudeSpawnOptions) => {
+          const launched =
+            input.launchAs === undefined ? undefined : builderLaunch(input.launchAs, requested);
+          const spawnOptions =
+            launched === undefined
+              ? requested
+              : { ...requested, ...launched, args: [...launched.args] };
           if (platform !== "win32") {
             // Node can report "exit" before it has read the stderr the CLI wrote.
             let stderrDone = () => {};
@@ -6476,6 +6489,8 @@ export interface ClaudeAdapterV2Options {
   readonly settings: ClaudeSettings;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
+  /** A factory builder session's CLI environment; without it a builder session is refused. */
+  readonly builderEnvironment?: NodeJS.ProcessEnv;
   readonly attachmentsDir: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
@@ -6767,6 +6782,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     }),
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
+        // B1-16: a builder's CLI starts from the allow-listed environment, never the server's.
+        const sessionEnvironment =
+          input.builder === undefined
+            ? adapterOptions.environment
+            : adapterOptions.builderEnvironment;
+        if (sessionEnvironment === undefined) {
+          return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver: CLAUDE_PROVIDER,
+            providerSessionId: input.providerSessionId,
+            cause:
+              "This Claude adapter has no builder environment, so a builder session cannot start.",
+          });
+        }
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
@@ -14764,7 +14792,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
-              adapterOptions.environment,
+              sessionEnvironment,
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
@@ -14816,6 +14844,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   threadId: turnInput.threadId,
                   providerSessionId: input.providerSessionId,
                   options: queryOptions,
+                  ...(input.builder === undefined
+                    ? {}
+                    : { launchAs: { runAsUser: input.builder.runAsUser } }),
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: reportStartupPhase,
                 })
@@ -16748,6 +16779,14 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       hostEnvironment,
     );
     const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
+    const claudeBuilderEnvironment = yield* makeClaudeEnvironment(
+      config,
+      yield* mergeClaudeProcessEnvironment(
+        { ...config, enabled },
+        environment,
+        builderEnvironment(hostEnvironment),
+      ),
+    );
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = yield* resolveClaudeSdkExecutablePath(
@@ -16758,6 +16797,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       instanceId,
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
+      builderEnvironment: claudeBuilderEnvironment,
       attachmentsDir: serverConfig.attachmentsDir,
       fileSystem,
       path,

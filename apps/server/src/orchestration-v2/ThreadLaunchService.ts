@@ -72,6 +72,9 @@ import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { recordThreadSpawner } from "../factory/builder/ThreadRoles.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
@@ -115,6 +118,8 @@ export interface ThreadLaunchInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly toolOverrides?: ThreadToolOverrides;
+  /** Factory Q7: the thread whose agent launched this one through MCP; it counts as the parent. */
+  readonly spawnerThreadId?: ThreadId;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -302,6 +307,11 @@ export class ThreadLaunchService extends Context.Service<
       | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
     readonly prepareRun: (input: ThreadLaunchPreparationInput) => Effect.Effect<void>;
+    /** Factory Q7: records the calling thread of an MCP launch before the thread is created. */
+    readonly recordSpawner: (
+      threadId: ThreadId,
+      spawnerThreadId: ThreadId,
+    ) => Effect.Effect<void, SqlError.SqlError>;
   }
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
@@ -336,6 +346,11 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const sql = yield* SqlClient.SqlClient;
+  const recordSpawner = (threadId: ThreadId, spawnerThreadId: ThreadId) =>
+    recordThreadSpawner(threadId, spawnerThreadId).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+    );
   // A project-folder launch that names no branch records the folder's checkout, as the composer does.
   const launchBranch = (strategy: ThreadLaunchWorkspaceStrategy, workspaceRoot: string) =>
     strategy.type === "root" && strategy.branch === undefined
@@ -1604,6 +1619,11 @@ const make = Effect.gen(function* () {
                   : { outputSchema: input.initialMessage.outputSchema }),
                 ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
               };
+        if (input.reuseExistingThread !== true && input.spawnerThreadId !== undefined) {
+          yield* recordSpawner(candidateThreadId, input.spawnerThreadId).pipe(
+            Effect.mapError(mapError(input, "create-thread", candidateThreadId)),
+          );
+        }
         const claimDispatch =
           input.reuseExistingThread === true
             ? threads.dispatch({
@@ -1943,6 +1963,7 @@ const make = Effect.gen(function* () {
     resolveClientWorkspaceStrategy,
     retryPreparation,
     prepareRun,
+    recordSpawner,
   });
 });
 

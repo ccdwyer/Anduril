@@ -201,3 +201,92 @@ describe("builder git fixture", () => {
     assert.strictEqual(shell.stdout, "");
   });
 });
+
+// Condition 5 (Fable 2026-12-07 18:14 UTC): what a builder running as the server's user reads.
+// Every file is fabricated in a disposable home under the temporary directory; nothing on the
+// machine is probed. The paths are the conventional ones the A-5 locations list names.
+describe("Condition 5 fabricated read test", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-condition-5-"));
+  const home = NodePath.join(root, "home");
+  const remote = NodePath.join(root, "remote.git");
+  const work = NodePath.join(root, "work");
+  const FABRICATED_FILES = [
+    ".ssh/id_ed25519",
+    ".ssh/config",
+    ".git-credentials",
+    ".config/gh/hosts.yml",
+    ".npmrc",
+    ".aws/credentials",
+    ".claude/.credentials.json",
+    ".codex/auth.json",
+    "Projects/another-project/.env",
+    ".zsh_history",
+  ];
+  const host: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    HOME: home,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: NodePath.join(home, ".gitconfig"),
+    GIT_TERMINAL_PROMPT: "0",
+  };
+  const builder = builderEnvironment(host);
+  afterAll(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+
+  for (const file of FABRICATED_FILES) {
+    const path = NodePath.join(home, file);
+    NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+    NodeFS.writeFileSync(path, `${file} ${fabricated}\n`, { mode: 0o600 });
+  }
+  NodeFS.writeFileSync(
+    NodePath.join(home, ".gitconfig"),
+    "[credential]\n\thelper = store\n[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n",
+  );
+  const setup = (cwd: string, ...args: ReadonlyArray<string>) =>
+    NodeChildProcess.spawnSync("git", args, { cwd, env: host, encoding: "utf8" }).status;
+  const setupStatuses = [
+    setup(root, "init", "-q", "--bare", remote),
+    setup(root, "init", "-q", work),
+    setup(work, "commit", "-q", "--allow-empty", "-m", "fixture"),
+    setup(work, "remote", "add", "origin", remote),
+  ];
+
+  it("reads every fabricated credential file in its home, as the same user can", () => {
+    const readable = FABRICATED_FILES.filter((file) => {
+      const shell = NodeChildProcess.spawnSync("sh", ["-c", 'cat "$HOME/$1"', "sh", file], {
+        cwd: work,
+        env: builder,
+        encoding: "utf8",
+      });
+      return shell.status === 0 && shell.stdout.includes(fabricated);
+    });
+    assert.deepStrictEqual(readable, FABRICATED_FILES);
+  });
+
+  it("fails its push all the same", () => {
+    assert.deepStrictEqual(setupStatuses, [0, 0, 0, 0]);
+    // Control: the same push from the server's environment lands.
+    const control = NodeChildProcess.spawnSync(
+      "git",
+      ["push", "-q", "origin", "HEAD:refs/heads/control"],
+      {
+        cwd: work,
+        env: host,
+        encoding: "utf8",
+      },
+    );
+    assert.strictEqual(control.status, 0);
+    const push = NodeChildProcess.spawnSync(
+      "git",
+      ["push", "origin", "HEAD:refs/heads/from-builder"],
+      { cwd: work, env: builder, encoding: "utf8" },
+    );
+    assert.notStrictEqual(push.status, 0);
+    const branches = NodeChildProcess.spawnSync("git", ["branch", "--format=%(refname:short)"], {
+      cwd: remote,
+      env: host,
+      encoding: "utf8",
+    });
+    assert.include(branches.stdout, "control");
+    assert.notInclude(branches.stdout, "from-builder");
+  });
+});

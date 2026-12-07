@@ -170,6 +170,44 @@ const Migration0007 = Effect.gen(function* () {
   `;
 });
 
+// B1-16 and Q7: who spawned a top-level thread through MCP, and how each factory session started.
+const Migration0008 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Written before the MCP launch commits the thread, so the role write sees the spawner.
+  yield* sql`
+    CREATE TABLE factory_thread_spawners (
+      thread_id TEXT PRIMARY KEY NOT NULL,
+      spawner_thread_id TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TRIGGER factory_thread_spawners_keep_first BEFORE INSERT ON factory_thread_spawners
+    WHEN EXISTS (SELECT 1 FROM factory_thread_spawners WHERE thread_id = NEW.thread_id)
+    BEGIN SELECT RAISE(IGNORE); END
+  `;
+  yield* sql`
+    CREATE TRIGGER factory_thread_spawners_no_update BEFORE UPDATE ON factory_thread_spawners
+    BEGIN SELECT RAISE(ABORT, 'factory thread spawners are immutable'); END
+  `;
+  yield* sql`
+    CREATE TRIGGER factory_thread_spawners_no_delete BEFORE DELETE ON factory_thread_spawners
+    BEGIN SELECT RAISE(ABORT, 'factory thread spawners are immutable'); END
+  `;
+  // Q7 rule 8: one row per factory session start, with the role and the isolation it used.
+  yield* sql`
+    CREATE TABLE factory_session_launches (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider_session_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('builder', 'pm')),
+      isolation TEXT NOT NULL,
+      run_as_user TEXT,
+      driver TEXT NOT NULL,
+      launched_at INTEGER NOT NULL
+    )
+  `;
+});
+
 const migrations = {
   "1_FactoryCoordinator": Migration0001,
   "2_FactoryIngestor": Migration0002,
@@ -178,8 +216,9 @@ const migrations = {
   "5_FactoryStockThreads": Migration0005,
   "6_FactoryRequestSecrets": Migration0006,
   "7_FactoryThreadRoles": Migration0007,
+  "8_FactoryBuilderLaunches": Migration0008,
 };
-const LATEST_FACTORY_MIGRATION_ID = 7;
+const LATEST_FACTORY_MIGRATION_ID = 8;
 
 const run = Migrator.make({});
 
