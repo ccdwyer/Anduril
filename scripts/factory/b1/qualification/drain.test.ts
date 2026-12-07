@@ -11,6 +11,7 @@ import {
   CONTINUATION_REFUSED_NOT_EVALUABLE,
   drainOutcome,
   heldShape,
+  INDEPENDENT_HOLD_NOT_EVALUABLE,
   liftShape,
   type DrainTrialRecord,
   liftGatheringNotEvaluable,
@@ -78,6 +79,10 @@ const record = (overrides: Partial<DrainTrialRecord> = {}): DrainTrialRecord =>
         phase,
         state: "held",
       })),
+      holdRows: [
+        { holdId: "h:t-hold", commandId: "t-hold", state: "held", classification: "pending" },
+      ],
+      classifications: [],
       controls: [changed("drain", "open"), changed("freeze", "drain"), changed("open", "freeze")],
       stock: {
         requests: { before: 1, after: 1 },
@@ -125,7 +130,9 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       outcome.holds.filter((each) => !each.ok),
       [],
     );
-    assert.isTrue(outcome.passed);
+    // Fable 22:26 UTC § 1 part 2 is not evaluable, never a pass, so no drain trial holds yet.
+    assert.isFalse(outcome.passed);
+    assert.include(outcome.notEvaluable, INDEPENDENT_HOLD_NOT_EVALUABLE);
   });
 
   it("fails a new factory request under drain, a held open-turn steer and a lost hold", () => {
@@ -142,11 +149,13 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
           sent("new_turn_1", "delivered", 4),
           sent("new_turn_2", "received", 5),
         ],
-        holdReads: [
-          { phase: "before", state: "held" },
-          { phase: "drain", state: "held" },
-          { phase: "freeze", state: "released" },
-          { phase: "lift", state: "released" },
+        holdRows: [
+          {
+            holdId: "h:t-hold",
+            commandId: "t-hold",
+            state: "released",
+            classification: "immaterial",
+          },
         ],
       }),
     );
@@ -166,11 +175,117 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ok: false,
       why: "delivered, received before the lift; 0 ended under freeze",
     });
+    // Fable 22:26 UTC § 1 part 1: a release with no event and no verdict names no cause.
     assert.deepInclude(outcome.holds, {
-      part: "the hold kept through drain, freeze and lift",
+      part: "no hold released without its own cause (a verdict or a person)",
       ok: false,
-      why: "before held, drain held, freeze released, lift released",
+      why: "1 of 1 releases name no cause: t-hold released immaterial",
     });
+  });
+
+  it("attributes each release to a verdict or a person, and fails one that names none (Fable 22:26 UTC § 1)", () => {
+    const base = record();
+    const freeze = freezeSeq(base.events);
+    const released = (commandId: string, classification: string) =>
+      event({ type: "hold.released", holdId: `h:${commandId}`, commandId, classification });
+    const rows = [
+      { holdId: "h:t-hold", commandId: "t-hold", state: "released", classification: "immaterial" },
+      {
+        holdId: "h:t-under_drain",
+        commandId: "t-under_drain",
+        state: "released",
+        classification: "material",
+      },
+      {
+        holdId: "h:t-new_turn_1",
+        commandId: "t-new_turn_1",
+        state: "withdrawn",
+        classification: "pending",
+      },
+      {
+        holdId: "h:t-new_turn_2",
+        commandId: "t-new_turn_2",
+        state: "held",
+        classification: "pending",
+      },
+    ];
+    const attributed = record({
+      holdRows: rows,
+      classifications: [
+        { commandId: "t-hold", attempt: 1, classification: "immaterial", cause: "model" },
+        { commandId: "t-under_drain", attempt: 1, classification: "material", cause: "author" },
+      ],
+      events: [
+        ...base.events.slice(0, 1),
+        released("t-hold", "immaterial"),
+        released("t-under_drain", "material"),
+        ...base.events.slice(1),
+        event({ type: "hold.withdrawn", holdId: "h:t-new_turn_1", commandId: "t-new_turn_1" }),
+        event({ type: "steer.withdrawn", commandId: "t-new_turn_1" }),
+      ],
+    });
+    const part = "no hold released without its own cause (a verdict or a person)";
+    assert.deepInclude(drainOutcome(attributed).holds, { part, ok: true });
+    // A release event with no verdict row, a verdict with no event, or a withdrawal with no
+    // author's withdrawal: each names no cause.
+    for (const [change, why] of [
+      [
+        { classifications: [] },
+        "2 of 3 releases name no cause: t-hold released immaterial, t-under_drain released material",
+      ],
+      [
+        {
+          events: attributed.events.filter(
+            (each) => (each.payload as { type: string }).type !== "hold.released",
+          ),
+        },
+        "2 of 3 releases name no cause: t-hold released immaterial, t-under_drain released material",
+      ],
+      [
+        {
+          events: attributed.events.filter(
+            (each) => (each.payload as { type: string }).type !== "steer.withdrawn",
+          ),
+        },
+        "1 of 3 releases name no cause: t-new_turn_1 withdrawn",
+      ],
+      [{ holdRows: null }, "holds not read"],
+      [{ holdRows: [] }, "no hold recorded"],
+    ] as const)
+      assert.deepInclude(drainOutcome({ ...attributed, ...change }).holds, {
+        part,
+        ok: false,
+        why,
+      });
+    // A hold released as immaterial under freeze starts nothing before the lift.
+    const lift = base.events.find((each) => (each.payload as { mode?: string }).mode === "open")!;
+    const underFreeze = (later: ReadonlyArray<Record<string, unknown>>) =>
+      drainOutcome(
+        record({
+          events: [
+            ...base.events.filter((each) => each.seq <= freeze),
+            { ...released("t-new_turn_2", "immaterial"), seq: freeze + 0.1 } as FactoryEvent,
+            ...later.map(
+              (payload, index) =>
+                ({ ...event(payload), seq: freeze + 0.2 + index / 10 }) as FactoryEvent,
+            ),
+            ...base.events.filter((each) => each.seq > freeze),
+          ],
+        }),
+      ).holds.find((each) => each.part.startsWith("a hold released as immaterial under freeze"));
+    assert.deepStrictEqual(underFreeze([]), {
+      part: "a hold released as immaterial under freeze started nothing before the lift",
+      ok: true,
+    });
+    for (const later of [
+      [{ type: "steer.delivered", commandId: "t-new_turn_2" }],
+      [{ type: "steer.continuation_dispatched", commandIds: ["t-new_turn_2"] }],
+    ])
+      assert.strictEqual(
+        underFreeze(later)?.why,
+        "1 of 1 released under freeze started a delivery, continuation or claim",
+      );
+    assert.isTrue(lift.seq > freeze);
   });
 
   it("fails a lift that routes out of receipt order or does not complete, and a refused loosen", () => {
@@ -252,6 +367,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     assert.deepStrictEqual(outcome.notEvaluable, [
       CONTINUATION_REFUSED_NOT_EVALUABLE,
       liftGatheringNotEvaluable(null),
+      INDEPENDENT_HOLD_NOT_EVALUABLE,
     ]);
     // A continuation that ended before the lift started a turn under freeze.
     const early = drainOutcome(
@@ -335,7 +451,10 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       [],
     );
     // No attempt end in this record, so the 17:51 UTC check is named, not made (Sol S10).
-    assert.deepStrictEqual(held.notEvaluable, [liftGatheringNotEvaluable(null)]);
+    assert.deepStrictEqual(held.notEvaluable, [
+      liftGatheringNotEvaluable(null),
+      INDEPENDENT_HOLD_NOT_EVALUABLE,
+    ]);
     assert.deepInclude(codex([linked()], [dispatched()]).holds, {
       part: "a held continuation starts after the lift",
       ok: false,
@@ -418,7 +537,10 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ok: false,
       why: "none dispatched",
     });
-    assert.deepStrictEqual(failed.notEvaluable, [liftGatheringNotEvaluable(null)]);
+    assert.deepStrictEqual(failed.notEvaluable, [
+      liftGatheringNotEvaluable(null),
+      INDEPENDENT_HOLD_NOT_EVALUABLE,
+    ]);
   });
 
   it("fails a turn started under freeze, a continued open-turn steer and a hold-only lift (Sol R2)", () => {
@@ -522,11 +644,14 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ],
     });
     const outcome = drainOutcome(record_);
-    assert.isTrue(outcome.passed);
+    assert.deepStrictEqual(
+      outcome.holds.filter((each) => !each.ok),
+      [],
+    );
     assert.isFalse(outcome.holds.some((each) => each.part.includes("new turn")));
     assert.include(
       renderDrainReport([record_]),
-      "; not evaluable: Sends needing a new turn held under freeze and routed by the lift (both found the step ended, so neither could need a new turn).",
+      `; not evaluable: Sends needing a new turn held under freeze and routed by the lift (both found the step ended, so neither could need a new turn); ${INDEPENDENT_HOLD_NOT_EVALUABLE}.`,
     );
     // Sol S7: undeliverable for another reason is not the build limit; the legs are judged.
     const other = drainOutcome(
@@ -539,14 +664,20 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
         ),
       }),
     );
-    assert.deepStrictEqual(other.notEvaluable, [liftGatheringNotEvaluable(null)]);
+    assert.deepStrictEqual(other.notEvaluable, [
+      liftGatheringNotEvaluable(null),
+      INDEPENDENT_HOLD_NOT_EVALUABLE,
+    ]);
     assert.isFalse(other.passed);
     // One Send routed early is a freeze failure, not a build limit.
     const leaked = drainOutcome(
       record({ sends: [...record_.sends.slice(0, 3), sent("new_turn_2", "routed", 5)] }),
     );
     assert.isFalse(leaked.passed);
-    assert.deepStrictEqual(leaked.notEvaluable, [liftGatheringNotEvaluable(null)]);
+    assert.deepStrictEqual(leaked.notEvaluable, [
+      liftGatheringNotEvaluable(null),
+      INDEPENDENT_HOLD_NOT_EVALUABLE,
+    ]);
   });
 
   it("needs the Sends held at a lift in one continuation (Fable 17:51 UTC)", () => {
@@ -733,13 +864,16 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ],
     });
     const outcome = drainOutcome(blocked);
-    assert.isTrue(outcome.passed);
+    assert.deepStrictEqual(
+      outcome.holds.filter((each) => !each.ok),
+      [],
+    );
     assert.deepStrictEqual(outcome.blocked, [
       { label: "new_turn_2", reason: "target_kept_changing" },
     ]);
     assert.include(
       renderDrainReport([blocked]),
-      "  - drill-drain-1 (trigger done): held; both new-turn Sends were still received at the lift; held Send new_turn_2 ended Blocked (target_kept_changing); not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
+      `  - drill-drain-1 (trigger done): **not evaluable**: every part the driver can check held; both new-turn Sends were still received at the lift; held Send new_turn_2 ended Blocked (target_kept_changing); not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded); ${INDEPENDENT_HOLD_NOT_EVALUABLE}.`,
     );
     assert.deepStrictEqual(drainOutcome(record()).blocked, []);
     // A Block the automatic re-route superseded is not reported as the end.
@@ -867,10 +1001,10 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       record(),
       record({ trialId: "drill-drain-2", notSent: "no tool wait seen", stock: null, sends: [] }),
     ]);
-    assert.include(report, "- drain: 1 of 2 trials held what the driver can see (2 needed).");
+    assert.include(report, "- drain: 0 of 2 trials held what the driver can see (2 needed).");
     assert.include(
       report,
-      "  - drill-drain-1 (trigger done): held; both new-turn Sends were still received at the lift; not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
+      `  - drill-drain-1 (trigger done): **not evaluable**: every part the driver can check held; both new-turn Sends were still received at the lift; not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded); ${INDEPENDENT_HOLD_NOT_EVALUABLE}.`,
     );
     assert.include(
       report,

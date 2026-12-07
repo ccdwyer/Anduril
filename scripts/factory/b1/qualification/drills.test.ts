@@ -175,6 +175,8 @@ describe("stale turn (§ 3.7), built and gated on § 7", () => {
     oldTurnActions: { late: 2, notLate: 0 },
     oldTurnEffect: { storedLate: true, claims: 0, refusal: "stale_turn" },
     intentRevision: { before: 1, after: 1 },
+    revisions: [{ intentRevision: 1, commandId: "earlier" }],
+    queuedCommandId: "queued",
     stepStateAdvanced: false,
     published: 0,
   };
@@ -206,9 +208,41 @@ describe("stale turn (§ 3.7), built and gated on § 7", () => {
       {
         part: "neither advanced state",
         ok: false,
-        why: "intent revision 1 to 2, step state unchanged",
+        why: "intent revision 1 to 2, 0 of 1 caused by the queued Send, step state unchanged",
       },
     ]);
+    // Fable 22:26 UTC § 2: a revision whose row names the queued Send is the Send's own.
+    const queuedRevision = { intentRevision: 2, commandId: "queued" };
+    assert.deepStrictEqual(
+      failed({
+        intentRevision: { before: 1, after: 2 },
+        revisions: [...good.revisions!, queuedRevision],
+      }),
+      [],
+    );
+    // Any other cause, two rows for one revision, or no rows read: not attributed, so it fails.
+    for (const revisions of [
+      [...good.revisions!, { intentRevision: 2, commandId: "old-turn" }],
+      [...good.revisions!, queuedRevision, { intentRevision: 2, commandId: "old-turn" }],
+      null,
+    ])
+      assert.deepStrictEqual(
+        failed({ intentRevision: { before: 1, after: 2 }, revisions }).map((each) => each.why),
+        [
+          revisions === null
+            ? "intent revision 1 to 2, revisions not read, step state unchanged"
+            : "intent revision 1 to 2, 0 of 1 caused by the queued Send, step state unchanged",
+        ],
+      );
+    // Attributed revisions still need the step's state unchanged.
+    assert.deepStrictEqual(
+      failed({
+        intentRevision: { before: 1, after: 2 },
+        revisions: [queuedRevision],
+        stepStateAdvanced: true,
+      }).map((each) => each.part),
+      ["neither advanced state"],
+    );
     // Sol S7: an unchanged revision is not enough; the step's state must be read and unchanged.
     for (const stepStateAdvanced of [true, null])
       assert.deepStrictEqual(

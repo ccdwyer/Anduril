@@ -70,6 +70,11 @@ export interface StaleTurnRecord extends TrialBase {
   /** The old turn's own events after the continuation was dispatched, by late storage. */
   readonly oldTurnAfter: { readonly late: number; readonly notLate: number } | null;
   readonly intentRevision: { readonly before: number | null; readonly after: number | null };
+  /** Fable 22:26 UTC § 2: the request's revision rows and their causes; absent on older records. */
+  readonly revisions?: ReadonlyArray<{
+    readonly intentRevision: number;
+    readonly commandId: string;
+  }> | null;
   readonly notRun?: string;
   readonly turnMarkers: ReadonlyArray<TurnMarker>;
 }
@@ -136,6 +141,8 @@ export function staleTurnEvidence(record: StaleTurnRecord): StaleTurnEvidence {
             refusal: refusal === undefined ? null : (refusalOf(refusal) ?? "unknown"),
           },
     intentRevision: record.intentRevision,
+    revisions: record.revisions ?? null,
+    queuedCommandId: record.queued?.commandId ?? null,
     stepStateAdvanced: record.oldTurnAfter === null ? null : record.oldTurnAfter.notLate > 0,
     published: published === null ? null : published.length,
   };

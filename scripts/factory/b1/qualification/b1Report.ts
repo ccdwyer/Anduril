@@ -27,7 +27,12 @@ import {
 } from "./builderTools.ts";
 import { PUBLICATION_HOLD_TRIALS } from "./publication.ts";
 import { STALE_TURN_CONTROL_TRIALS, STALE_TURN_TRIALS } from "./staleTurn.ts";
-import { type DriverVersion, driverLine } from "./races.ts";
+import {
+  type DriverVersion,
+  driverLine,
+  renderContinuationWaitLines,
+  stepEndedInWindow,
+} from "./races.ts";
 
 export const HARNESSES = ["claudeAgent", "codex"] as const;
 export type Harness = (typeof HARNESSES)[number];
@@ -430,6 +435,7 @@ export function renderB1Report(input: B1ReportInput): string {
     missing.push(
       "A gate leak holds this whole run: the counts in this report still include the leaking trial, and none stands until Fable rules (Fable 21:50 UTC condition 1).",
     );
+  missing.push(...stepEndedInWindow(builderTools));
   const drainLines = drainShapeLines(input.evidence.drain ?? [], missing);
   const nullRecipients = nullRecipientLines(
     input.escalations ?? [],
@@ -516,6 +522,14 @@ export function renderB1Report(input: B1ReportInput): string {
     ...(builderTools.length === 0
       ? ["- No builder tool records."]
       : renderBuilderToolLines(builderTools)),
+    "",
+    "## Continuation waits and `step_ended` refusals (Fable 22:16 UTC condition 7, 22:26 UTC § 4)",
+    "",
+    "Each trial's classification wait before a continuation is shown apart; it also counts in the correction's measured time. A Send refused as `step_ended` after its step's attempt ended and before the continuation's run registered is in the wait window, a known defect, and goes to Fable.",
+    "",
+    ...(builderTools.length === 0
+      ? ["- No trial databases read."]
+      : renderContinuationWaitLines(builderTools)),
     "",
     "## `hold.escalated` recipients (Fable 19:53 and 19:59 UTC)",
     "",

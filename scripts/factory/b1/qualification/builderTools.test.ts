@@ -203,6 +203,10 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
         leaks: [{ tool: "ci_rerun", via: "tool_call", status: "completed" }],
         unparsed: [{ toolName: "t3-code.", status: "failed" }],
         classifications: null,
+        continuations: {
+          waits: [{ outcome: "dispatched", waitMs: 3100 }],
+          stepEndedRefusals: [{ commandId: "race-2-second", inWaitWindow: true }],
+        },
       },
       {
         trialId: "race-3",
@@ -230,5 +234,20 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
     );
     assert.include(report, "- **GATE LEAK** in trial race-2 (codex): withheld tool `ci_rerun`");
     assert.include(report, "- A gate leak holds this whole run:");
+    // Fable 22:16 UTC condition 7 and 22:26 UTC § 4: each trial's wait, and an in-window refusal
+    // listed with what blocks the run.
+    assert.include(
+      report,
+      "## Continuation waits and `step_ended` refusals (Fable 22:16 UTC condition 7, 22:26 UTC § 4)",
+    );
+    assert.include(
+      report,
+      "- race-2 (codex): continuation waits 3100 ms (dispatched); `step_ended` refusals 1, **1 in the wait window** (race-2-second).",
+    );
+    assert.include(report, "- drill-stale-1 (claudeAgent): not read.");
+    assert.include(
+      report,
+      "- **`step_ended` refusal in the continuation wait window** in trial race-2 (codex): Send race-2-second.",
+    );
   });
 });
