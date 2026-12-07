@@ -177,6 +177,45 @@ describe("B1-20 qualification report", () => {
     assert.notMatch(report, /\/Users\/|\/private\/|~\//);
   });
 
+  it("flags uncommitted, unrecorded and mixed drivers on drill, race and continuation records", () => {
+    const clean = renderB1Report(full());
+    assert.notInclude(clean, "not clean committed evidence");
+    assert.notInclude(clean, "Mixed drivers");
+
+    const input = full();
+    const dirty = { commit: "1818bc90fa376f70150edab5a0ab96535fb10f6c", uncommitted: true };
+    const other = { commit: "c3ba8729d88eddc3c1e7f9f1dd3da7a0d6893c28", uncommitted: false };
+    const report = renderB1Report({
+      ...input,
+      evidence: {
+        ...input.evidence,
+        drain: [
+          ...trials("claudeAgent", [true, true]),
+          { harness: "codex", held: true, driver: dirty },
+          { harness: "codex", held: true, driver: dirty },
+          { harness: "codex", held: true, driver: null },
+        ],
+        // Clean, but another commit: mixed, not dirty.
+        race: [...both([true]), { harness: "claudeAgent", held: true, driver: other }],
+        continuation: [...trials("claudeAgent", [true]), { harness: "codex", held: true }],
+        // end_of_turn repeats race, so its records are not flagged twice.
+        end_of_turn: [{ harness: "codex", held: true, driver: dirty }],
+      },
+    });
+    const missing = missingLines(report);
+    assert.includeMembers(missing, [
+      "- not clean committed evidence: drain on codex, 2 with uncommitted driver changes and 1 with no driver recorded",
+      "- not clean committed evidence: continuation on codex, 1 with no driver recorded",
+    ]);
+    assert.isFalse(
+      missing.some((line) => /not clean committed evidence: (race|end_of_turn)/.test(line)),
+    );
+    assert.include(
+      report,
+      "- **Mixed drivers:** the trials ran on 2 driver commits. Each is listed above; a scored report names the one build it scores.",
+    );
+  });
+
   it("counts each trial once in the provenance line, and older records as not recorded", () => {
     const input = full();
     const report = renderB1Report({
