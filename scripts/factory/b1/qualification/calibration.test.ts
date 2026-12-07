@@ -36,7 +36,7 @@ const passed: PrecheckSnapshot = {
   sources: ["server_env", "user_settings", "managed_settings"],
   runtimeVersion: "2.1.337",
   modelRequested: "test-model",
-  templateHash: "tpl-1",
+  templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 };
 const replace = (id: string, verdict: Omit<CalibrationVerdict, "id">) =>
   perfect().map((each) => (each.id === id ? { id, ...verdict } : each));
@@ -189,7 +189,7 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       ...run(timed),
       runtimeVersion: "2.1.337",
       corpusHash: CALIBRATION_CORPUS_SHA256,
-      templateHash: "tpl-1",
+      templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       modelsAnswered: ["test-model"],
       canary: { result: "pass" },
       precheck: { start: passed, end: passed },
@@ -198,7 +198,7 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     const report = renderCalibrationReport(full);
     assert.include(
       report,
-      "- Model requested `test-model`, prompt template `v1` (hash `tpl-1`), Claude Code `2.1.337`, threshold 0.8.",
+      "- Model requested `test-model`, prompt template `v1` (hash `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`), Claude Code `2.1.337`, threshold 0.8.",
     );
     assert.include(report, "- Models that answered, as reported by Claude Code: `test-model`.");
     assert.include(report, `- ${RUNNER_SENTENCE}`);
@@ -206,7 +206,7 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     assert.include(report, "- Canary check at the start (Fable 20:36 UTC): pass.");
     assert.include(
       report,
-      "- Precheck at the start (Fable 20:33 UTC): pass; sources checked: server_env, user_settings, managed_settings; Claude Code `2.1.337`, model requested `test-model`, template hash `tpl-1`.",
+      "- Precheck at the start (Fable 20:33 UTC): pass; sources checked: server_env, user_settings, managed_settings; Claude Code `2.1.337`, model requested `test-model`, template hash `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`.",
     );
     assert.include(report, `\`${CALIBRATION_CORPUS_SHA256}\`, the committed corpus.`);
     assert.include(report, `- ${UNCHECKABLE_SENTENCE}`);
@@ -240,7 +240,7 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       ...run(perfect().map((each) => ({ ...each, latencyMs: 900 }))),
       runtimeVersion: "2.1.337",
       corpusHash: CALIBRATION_CORPUS_SHA256,
-      templateHash: "tpl-1",
+      templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       modelsAnswered: ["test-model"],
       canary: { result: "pass" },
       precheck: { start: passed, end: passed },
@@ -262,12 +262,16 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     assert.deepStrictEqual(
       reasons({
         precheck: {
-          start: { ...passed, templateHash: "tpl-0", runtimeVersion: "2.1.336" },
+          start: {
+            ...passed,
+            templateHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            runtimeVersion: "2.1.336",
+          },
           end: passed,
         },
       }),
       [
-        "the precheck at the start ran on another configuration (Claude Code `2.1.336`, template hash `tpl-0`)",
+        "the precheck at the start ran on another configuration (Claude Code `2.1.336`, template hash `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`)",
       ],
     );
     const report = renderCalibrationReport({
@@ -335,6 +339,12 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     bad(at({ templateHash: "/Users/x/template.md" }));
     bad(at({ runtimeVersion: "2.1.337\nmore" }));
     bad(at({ modelRequested: "/Users/x" }));
+    // Sol R2 S2 and S6.
+    bad({ model: "../settings.json" });
+    bad({ modelsAnswered: ["a/../b"] });
+    bad({ templateHash: "tpl-1" });
+    bad({ corpusHash: "earlier" });
+    bad({ precheck: [] });
     bad(at({ sources: ["Server_Env"] }));
     bad(at({ result: "refused", cause: "sk-ant-abc" }));
     bad({ runtimeVersion: "latest" });

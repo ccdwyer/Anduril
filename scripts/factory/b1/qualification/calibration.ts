@@ -189,7 +189,10 @@ const CAUSES = ["model", "low_confidence", "timeout", "error"] as const;
  */
 const IDENT = /^[a-z][a-z0-9_]{0,63}$/;
 const NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
-const MODEL = /^[A-Za-z0-9_.:-]{1,64}(?:\/[A-Za-z0-9_.:-]{1,64})?$/;
+// Sol R2 S2: each part starts with a letter or digit, so `..` or a leading `/` never fits.
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]{0,63})?$/;
+/** A sha256 digest, as the corpus and the prompt template are hashed. */
+const DIGEST = /^[0-9a-f]{64}$/;
 const TEMPLATE = /^[A-Za-z0-9_.:@-]{1,64}$/;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,32})?$/;
 const fits = (value: unknown, shape: RegExp) => typeof value === "string" && shape.test(value);
@@ -242,7 +245,7 @@ function parsePrecheck(input: unknown, at: string, fail: (why: string) => never)
     fail(`precheck.${at}.cause must name why it refused, and only when it refused`);
   if (!fits(runtimeVersion, VERSION)) fail(`precheck.${at}.runtimeVersion must be a version`);
   if (!fits(modelRequested, MODEL)) fail(`precheck.${at}.modelRequested must be a model name`);
-  if (!fits(templateHash, NAME)) fail(`precheck.${at}.templateHash must be a hash`);
+  if (!fits(templateHash, DIGEST)) fail(`precheck.${at}.templateHash must be a sha256 digest`);
   return {
     result: result as PrecheckSnapshot["result"],
     sources: sources as ReadonlyArray<string>,
@@ -288,12 +291,15 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
     fail("modelsAnswered must be absent or name the models that answered");
   if (run.runtimeVersion !== undefined && !fits(run.runtimeVersion, VERSION))
     fail("runtimeVersion must be absent or a version");
-  if (run.corpusHash !== undefined && !fits(run.corpusHash, NAME))
-    fail("corpusHash must be absent or a hash");
-  if (run.templateHash !== undefined && !fits(run.templateHash, NAME))
-    fail("templateHash must be absent or a hash");
+  if (run.corpusHash !== undefined && !fits(run.corpusHash, DIGEST))
+    fail("corpusHash must be absent or a sha256 digest");
+  if (run.templateHash !== undefined && !fits(run.templateHash, DIGEST))
+    fail("templateHash must be absent or a sha256 digest");
   const precheckInput = run.precheck as Record<string, unknown> | undefined;
-  if (precheckInput !== undefined && (typeof precheckInput !== "object" || precheckInput === null))
+  if (
+    precheckInput !== undefined &&
+    (typeof precheckInput !== "object" || precheckInput === null || Array.isArray(precheckInput))
+  )
     fail("precheck must be absent or an object with start and end");
   if (precheckInput !== undefined) onlyKeys(precheckInput, ["start", "end"], "precheck", fail);
   // Sol R1 S3: a run refused at its start may have no end; each snapshot is read on its own.

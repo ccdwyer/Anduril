@@ -370,7 +370,8 @@ function drainShapeLines(evidence: ReadonlyArray<Evidence>, missing: Array<strin
       `- Drain at the lift, ${harness} (Fable 19:30 UTC): ${counts.map(([name, count]) => `${name} ${count}`).join(", ")}.${unlifted === 0 ? "" : ` No lift recorded: ${unlifted} trial${unlifted === 1 ? "" : "s"}.`}${received > 0 ? "" : ` No trial left both new-turn Sends received at the lift; at a lift, live trials reached only: ${seen.length === 0 ? "none" : seen.join(", ")}.`}`,
     ];
   });
-  return lines.length === 0 ? [] : [...lines, `- ${RECEIVED_AT_LIFT_COVERAGE}`];
+  // Sol R2 S7: Fable 20:25 UTC condition 3 is stated whether or not drain trials ran.
+  return [...lines, `- ${RECEIVED_AT_LIFT_COVERAGE}`];
 }
 
 export function renderB1Report(input: B1ReportInput): string {
