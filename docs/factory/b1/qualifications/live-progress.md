@@ -941,3 +941,25 @@ all with a 15000 ms claim delay. Nothing is scored, and it does not count toward
   race with temporary `t3-write-*` cache files that were removed mid-scan. The same message appeared once in the
   § 3.7 run above. The trial's evidence is complete and every pilot home was removed. It is noted here, not
   changed in this slice.
+
+### Committed-driver rerun (Fable 17:09 UTC, condition 4; 2026-12-07 17:19–17:21 UTC, unscored)
+
+Fable 17:09 UTC asked for the fence check again on the committed driver, after the report wording and Sol's C1–C3
+fixes merged. Every record gives driver commit `8291377245` and no uncommitted changes. The run had 1 control, 2
+Stop and 2 interrupt trials per harness, each with a 15000 ms claim delay.
+
+| Harness                     | Control: claimed, confirmed, listed once | Stop: turn ended, `stale_fence`, list unchanged | Interrupt: turn ended, `stale_fence`, list unchanged |
+| --------------------------- | ---------------------------------------- | ----------------------------------------------- | ---------------------------------------------------- |
+| Claude (`claude-haiku-5-5`) | 1 of 1                                   | 2 of 2                                          | 2 of 2                                               |
+| Codex (`gpt-6-luna`)        | 1 of 1                                   | 2 of 2                                          | 2 of 2                                               |
+
+- **The report, per harness, as the trials recorded:**
+  - call cancelled by the turn's end (its item ended `interrupted`): 4 of 4;
+  - claim attempted after the delay and refused with `stale_fence`: 4 of 4;
+  - fixture failures: 0 of 4.
+- **No record is incomplete.** At the end of each wait, the gate's outcome was read and no claim was still sending.
+- **Stops.** Every Stop row settled `interrupt_requested` on the call's turn. Each run ended `interrupted`. Each
+  target list was empty before and after the trial.
+- **Controls.** Each control's call completed, and the target listed the publication once.
+- **No silent worker failure or shutdown fault** was seen, and the `pilot.sh` guard refused no home in this run.
+  Every pilot home was removed.
