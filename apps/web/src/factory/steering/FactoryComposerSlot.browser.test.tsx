@@ -253,9 +253,13 @@ it("parks an earlier unsent Send when its step is stopped, and names the Stop on
     .toHaveTextContent("Unsent: the factory has not received this yet");
 
   await screen.rerender(held(true));
+  // Parked, it moves from the composer's list to the request's Stopped steps (Fable 04:47 UTC).
   await expect
-    .element(screen.getByTestId("factory-command-status"))
-    .toHaveTextContent("Not sent: you stopped this step after writing it");
+    .element(screen.getByTestId("factory-parked-send"))
+    .toHaveTextContent(
+      "To Web builder: Use the red iconNot sent: you stopped this step after writing itSend it anyway and let the step run againWithdraw it",
+    );
+  await expect.element(screen.getByTestId("factory-command-status")).not.toBeInTheDocument();
 
   await userEvent.type(screen.getByRole("textbox"), "Try again");
   await userEvent.click(

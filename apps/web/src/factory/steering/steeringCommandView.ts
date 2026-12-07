@@ -146,10 +146,7 @@ export type SteeringCommandAction =
   | "choose_target"
   | "escalate"
   // Send again naming the Stop that holds the step, so it runs again (Fable 02:44 UTC).
-  | "resend_release"
-  // A parked Send (condition 7): send it under its own id, or drop it here.
-  | "send_anyway"
-  | "discard";
+  | "resend_release";
 
 export interface SteeringCommandPresentation {
   readonly commandId: CommandId;
@@ -283,7 +280,8 @@ const blockedActions = (
   if (reason !== null && MISSED_TURN.has(reason)) return stop;
   if (reason === "session_ended_unrun") return [...stop, "resend"];
   // It never reached the agent; Queue would need the same release, so Send again only.
-  if (reason === "step_stopped") return [...stop, "resend"];
+  // Fable 04:47 UTC (S1): Withdraw too, since a retry may have sent it before it could park.
+  if (reason === "step_stopped") return [...stop, "resend", "withdraw"];
   return [
     ...stop,
     ...(reason === "adapter_refused" ||
@@ -307,14 +305,18 @@ const actionsFor = (
   switch (headline.kind) {
     case "needs_confirmation":
       return ["confirm", "withdraw"];
+    // Fable 04:47 UTC (S9): its actions are in the request's Stopped steps list.
     case "parked":
-      return ["send_anyway", "discard"];
+      return [];
     // Q2: the server never resends it; the author may, through the release rule.
     case "stopped":
       return ["resend"];
     case "blocked": {
       const fallback = blockedActions(headline.reason, canQueue, escalated);
-      return hold.kind === "ambiguous" ? ["clarify", "withdraw", ...fallback] : fallback;
+      // One Withdraw, in front: step_stopped already offers it (Sol confirm S1).
+      return hold.kind === "ambiguous"
+        ? ["clarify", "withdraw", ...fallback.filter((action) => action !== "withdraw")]
+        : fallback;
     }
     case "undeliverable":
       // Never re-sent to a different child: the author picks the new target. An ambiguous hold
