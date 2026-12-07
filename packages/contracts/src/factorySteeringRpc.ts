@@ -15,6 +15,7 @@ import {
 import {
   FactoryControlMode,
   SteeringAuthorId,
+  SteeringBlindSource,
   SteeringBlockedReason,
   SteeringDeliveryLevel,
   SteeringNotAppliedCause,
@@ -89,6 +90,8 @@ export const SteeringReceiptStatus = Schema.Struct({
   deliveryLevel: Schema.NullOr(SteeringDeliveryLevel),
   continued: Schema.Boolean,
   notApplied: Schema.NullOr(SteeringNotAppliedCause),
+  /** Present only when `notApplied` is "not_determined" (Fable, 22:50 UTC). */
+  notAppliedBlindSource: Schema.optionalKey(SteeringBlindSource),
   verified: Schema.NullOr(Schema.Struct({ passed: Schema.Boolean })),
   escalation: Schema.NullOr(Schema.Literals(["author", "owner"])),
   /**

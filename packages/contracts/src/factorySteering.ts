@@ -234,6 +234,14 @@ export const SteeringNotAppliedCause = Schema.Literals([
 ]);
 export type SteeringNotAppliedCause = typeof SteeringNotAppliedCause.Type;
 
+/**
+ * Why a hand-off is "not determined" (Fable Q4): the action scan was blind before its first run,
+ * over a pruned event log or a deleted thread, or (Fable, 22:50 UTC) the correction was never
+ * classified, so no action could be judged against it. Each is counted apart.
+ */
+export const SteeringBlindSource = Schema.Literals(["start", "prune", "deletion", "unclassified"]);
+export type SteeringBlindSource = typeof SteeringBlindSource.Type;
+
 /** A remote effect's logical key: at most one claim per key (plan 3.6). */
 export const SteeringEffectKey = TrimmedNonEmptyString.pipe(Schema.brand("SteeringEffectKey"));
 export type SteeringEffectKey = typeof SteeringEffectKey.Type;
@@ -385,6 +393,8 @@ export const SteeringEventPayload = Schema.Union([
     commandId: CommandId,
     deliveryId: TrimmedNonEmptyString,
     cause: SteeringNotAppliedCause,
+    /** Present only for "not_determined": what the factory could not see or judge. */
+    blindSource: Schema.optionalKey(SteeringBlindSource),
     /** Null when the turn or attempt ended with no deciding action. */
     actionId: Schema.NullOr(TrimmedNonEmptyString),
     readOnlySkipped: NonNegativeInt,
