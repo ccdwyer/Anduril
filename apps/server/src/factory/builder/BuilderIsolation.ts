@@ -103,6 +103,18 @@ export const BUILDER_MCP_TOOLS: ReadonlySet<string> = new Set([
   "tool_call",
 ]);
 
+/** Steering's disposable publish fixture tool (§ 3.7); it reaches only a local target. */
+export const BUILDER_PUBLISH_FIXTURE_TOOL = "factory_fixture_publish";
+
+/**
+ * The tools a builder may use (Fable 2026-12-07 21:56 UTC): the fixture's tool joins the list
+ * only while the fixture is on. Pass `FactoryPublishFixture.enabled`, the switch that registers it.
+ */
+export const builderAllowedMcpTools = (publishFixtureEnabled: boolean): ReadonlySet<string> =>
+  publishFixtureEnabled
+    ? new Set([...BUILDER_MCP_TOOLS, BUILDER_PUBLISH_FIXTURE_TOOL])
+    : BUILDER_MCP_TOOLS;
+
 export const builderMcpCapabilities = (
   capabilities: ReadonlySet<McpCapability>,
 ): ReadonlySet<McpCapability> =>

@@ -767,6 +767,42 @@ tools the credential names (`McpInvocationScope.tools`, set only for builders).
   text;
 - its own environment, and another named only as data (in JSON text or in an array), let through.
 
+**Steering's publish fixture (Fable 2026-12-07 21:56 and 21:58 UTC).** A builder may also use
+`factory_fixture_publish`, the disposable publish fixture's tool, but only while that fixture is on.
+
+- **One switch.** `FactoryPublishFixture.enabled` (`T3CODE_FACTORY=1` and `T3CODE_FACTORY_PUBLISH_FIXTURE=1`) both
+  registers the tool (`FactoryPublishFixtureTools.whenEnabled`) and, when `ProviderSessionManager` issues a builder's
+  credential, adds it to the builder's tools. With `T3CODE_FACTORY_PUBLISH_FIXTURE` unset, the tool is neither
+  registered nor allowed, whatever else is set.
+- **The default list is unchanged.** With the fixture off, a builder's tools are exactly `BUILDER_MCP_TOOLS`, as
+  merged at `40c7a84f83`. `BuilderIsolation.ts` exports `BUILDER_PUBLISH_FIXTURE_TOOL` and
+  `builderAllowedMcpTools(publishFixtureEnabled)`, the effective list for a trial. They are the API for LP's
+  withheld-tool reader to use rather than its own copy of the names.
+- **Loopback only, by construction.** The fixture's only target runs inside the server and listens on `127.0.0.1`;
+  its sender dials only that address. Only the port and a made-up token are configurable, not the host. Making the
+  host or URL configurable reopens D9 Condition 3.
+- **Scored trials differ from production by this one tool.** Scored trials run with the disposable publish fixture
+  on, so a builder then has one tool more than it would in production: `factory_fixture_publish`. A real publishing
+  tool for builders is a separate decision, which goes to Fable together with the dispatcher.
+- **Its gates still apply.** A builder's call reaches the fixture's own handler, which checks that the caller owns a
+  live run and then passes the call to `FactoryPublishFixture.publish`, where Steering's claim, hold and turn-binding
+  gates are. No Steering classifier, runner or template file changed.
+
+Tests:
+
+- `BuilderPublishFixture.test.ts`:
+  - The fixture's toolkit names exactly `BUILDER_PUBLISH_FIXTURE_TOOL`, and the default list is unchanged.
+  - The fixture's target socket is bound to `127.0.0.1` (its bound address, not only the URL it reports).
+  - With the fixture off (nothing set; the fixture switch alone; or the factory switch, port and token without the
+    fixture switch), a builder cannot list, find with `tool_search` (an empty result), or call the tool, directly or
+    through `tool_call`. Each refusal equals a missing tool's.
+  - With the tool registered but not on the builder's list, it is withheld the same way.
+  - With the fixture on, a builder lists it, finds it with `tool_search`, and calls it directly and through
+    `tool_call`. Both calls reach the
+    fixture's `publish`, and its answer (here a hold's refusal) comes back.
+- `ProviderSessionManager.test.ts`, B1-16 (fixture false and true): the builder's credential carries
+  `builderAllowedMcpTools` for that setting.
+
 **What a builder cannot do without `preview_*` and `device_*` (Fable 21:05 UTC conditions 1 to 3).**
 
 - **Condition 1.** A builder cannot drive a browser or a device through T3 tools: nothing in the Device panel, no
