@@ -1246,3 +1246,54 @@ freeze, and the old run ended before the lift.
 - Both pilot homes were removed by the driver.
 - **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
   the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## The `received`-at-lift drain shape (Fable 19:30 UTC; 2026-12-07 19:41–19:50 UTC, unscored)
+
+Fable asked whether a live drain trial can leave both new-turn Sends `received` at the lift, rather than the
+already-joined shape of the 19:25–19:27 UTC trials. Four trials ran, one Claude and one Codex on each of two driver
+commits, with `claude-haiku-5-5` (Claude Code 2.1.337) and `gpt-6-luna` (codex-cli 0.173.0). Every record names its
+commit with `uncommitted: false`, and no commit was made while trials ran. Steering production code was read only.
+
+**What the code says leaves a Send `received` at the lift.**
+
+- Under freeze, the claim in `SteeringRouting.routeOnce` refuses when the target attempt has no open turn, or when
+  that turn already has a `factory_steering_turn_ends` row. The Send then stays `received`.
+- A Send that arrives while its turn is still open is bound to that turn. At the turn's end it is carried to the
+  continuation (`steer.continued`). This is the already-joined shape.
+- A Send that arrives after the step has ended is `undeliverable` (`step_ended`). The report then says the new-turn
+  legs are not evaluable.
+- At the lift, `releaseFrozen` takes the `received` Sends that have a target, in receipt order. It re-targets each
+  one and starts one continuation per gathered attempt and turn.
+- So the `received` shape needs both Sends to arrive after the turn's end row and before the step ends. On the
+  drain workload, DONE ends the run's last turn, so that window is the gap between the last turn's end and the
+  attempt's end.
+
+**What the driver tried.** `drill … drain --new-turn-at turn_end` (`08a606b2df`, corrected in `325507654c`) waits,
+after the run's DONE text, for the factory to record the turn's end. Only then does it send both new-turn Sends.
+The default (`done`) sends them on the DONE text itself.
+
+| Trial                  | Harness     | Driver       | Trigger                     | New-turn Sends before the lift                             | After the lift                                                            |
+| ---------------------- | ----------- | ------------ | --------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `drill-drain-766c3f0f` | claudeAgent | `08a606b2df` | any new turn end (count)    | both `received`; the old attempt ended just after          | both routed together; one `steer.continuation_dispatched`; both delivered |
+| `drill-drain-badb9ae8` | codex       | `08a606b2df` | any new turn end (count)    | both `received`; the old attempt ended just after          | both routed together; one `steer.continuation_dispatched`; both delivered |
+| `drill-drain-8c5bbece` | claudeAgent | `325507654c` | the DONE turn's own end row | both `undeliverable` (`step_ended`): the attempt had ended | not evaluable: both found the step ended                                  |
+| `drill-drain-56d760e6` | codex       | `325507654c` | the DONE turn's own end row | both `undeliverable` (`step_ended`): the attempt had ended | not evaluable: both found the step ended                                  |
+
+- **The shape is reachable live.** The two `08a606b2df` trials (19:43 UTC) show it on both harnesses. Both Sends
+  were `received` under freeze, with no `steer.continued`. The old attempt ended between their receipt and their
+  hold events, under 40 ms later. At the lift, one continuation carried both Sends, and both were delivered. There
+  were no `steer.blocked` events and no automatic re-routes. The report line reads "both new-turn Sends were still
+  received at the lift".
+- **It cannot be produced reliably on demand.** The window between the last turn's recorded end and the attempt's
+  end is tens of milliseconds. A 10 ms poll plus one Send round trip lands on either side of it. On `325507654c`
+  (19:49 UTC), both Sends arrived just after the attempt ended, on both harnesses.
+- **The two trials that reached the shape ran on a superseded trigger.** In review, Sol found that `08a606b2df`
+  counts any new turn-end row of the attempt, not the DONE turn's own row. `325507654c` fixes that. The two
+  `08a606b2df` records are clean committed evidence of what happened in those runs. The trigger that timed them
+  was the less precise one.
+- **For Fable, clause (c).** Live clean trials reached the `received`-at-lift shape twice, once per harness, and the
+  already-joined or step-ended shapes otherwise. Whether the two `08a606b2df` trials count, or whether Steering's
+  unit test stands in, is Fable's call.
+- The driver removed all four pilot homes.
+- **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
+  the pilot (D9, Chris 2026-12-07 15:19:53 UTC).

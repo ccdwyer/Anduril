@@ -142,6 +142,8 @@ import {
   DRAIN_STOCK_REQUEST,
   DRAIN_TEXT,
   DRAIN_TRIALS,
+  DRAIN_DONE_TURN_END_SQL,
+  TURN_END_WAIT_MS,
   type DrainPhase,
   type DrainSend,
   type DrainSendLabel,
@@ -466,6 +468,8 @@ async function runTrial(
   outDir: string,
   display: boolean,
 ): Promise<void> {
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const { home, server } = startPilot(fixture.id, port);
   // R3: the panel, opened in a browser once the request registers, closed when the thread ends.
   let session: Promise<DisplaySession> | null = null;
@@ -650,6 +654,7 @@ async function runTrial(
     const record: TrialRecord = {
       autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
+      driver,
       fixtureId: fixture.id,
       fixtureHash: fixtureHash(fixture),
       harness,
@@ -1131,6 +1136,8 @@ async function runSteerTrial(
   port: number,
   outDir: string,
 ): Promise<void> {
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `r10-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const { home, server } = startPilot(trialId, port);
   let token = "";
@@ -1200,6 +1207,7 @@ async function runSteerTrial(
     incomplete?: string,
   ): SteerTrialRecord => ({
     trialId,
+    driver,
     workloadHash: steerWorkloadHash(),
     harness,
     model,
@@ -2205,6 +2213,7 @@ async function runDrainTrial(
   model: string,
   port: number,
   outDir: string,
+  newTurnAt: "done" | "turn_end" = "done",
 ): Promise<void> {
   const startedAtMs = Date.now();
   // Read once, before the server starts: a commit made mid-trial must not rename the driver.
@@ -2490,10 +2499,22 @@ async function runDrainTrial(
           if (!seen) await sleep(END_OF_TURN_POLL_MS);
         }
         newTurnTrigger = seen ? "done_seen" : "missed";
+        // Fable 19:30 UTC: after DONE, wait for the factory to record the end of DONE's own turn
+        // (Sol S1), so no open turn takes the Sends and freeze keeps both received until the lift.
+        if (seen && newTurnAt === "turn_end") {
+          const ended = db.prepare(DRAIN_DONE_TURN_END_SQL);
+          const deadline = Date.now() + TURN_END_WAIT_MS;
+          let recorded = false;
+          while (!recorded && Date.now() < deadline) {
+            recorded = ended.get(last.attemptId) !== undefined;
+            if (!recorded) await sleep(END_OF_TURN_POLL_MS);
+          }
+          newTurnTrigger = recorded ? "turn_end_seen" : "turn_end_missed";
+        }
       } finally {
         db.close();
       }
-      if (newTurnTrigger === "done_seen") {
+      if (newTurnTrigger === "done_seen" || newTurnTrigger === "turn_end_seen") {
         await Promise.all([send("new_turn_1", last), send("new_turn_2", last)]);
       }
       await thread;
@@ -2546,6 +2567,8 @@ async function runCompetingTrial(
   outDir: string,
 ): Promise<void> {
   const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `drill-competing-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const tokens = ["first", "second"].map(
     () => `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`,
@@ -2625,6 +2648,7 @@ async function runCompetingTrial(
       autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
+      driver,
       drill: "competing_sends",
       workloadHash: raceWorkloadHash(),
       harness,
@@ -4724,7 +4748,7 @@ async function main(argv: ReadonlyArray<string>) {
     const [outDir, harness, model, given] = rest;
     if (outDir === undefined || model === undefined) {
       throw new Error(
-        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain|publication_hold|publication_control|immaterial|stale_turn] [--trials N] [--base-port P]",
+        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain|publication_hold|publication_control|immaterial|stale_turn] [--trials N] [--base-port P] [--new-turn-at done|turn_end (drain only)]",
       );
     }
     if (harness !== "claudeAgent" && harness !== "codex")
@@ -4763,8 +4787,13 @@ async function main(argv: ReadonlyArray<string>) {
       return;
     }
     if (drill === "drain") {
+      // Sol S4: an explicit flag must name a known trigger; only an omitted flag defaults.
+      const flag = rest.indexOf("--new-turn-at");
+      const newTurnAt = flag === -1 ? "done" : rest[flag + 1];
+      if (newTurnAt !== "done" && newTurnAt !== "turn_end")
+        throw new Error(`--new-turn-at takes done or turn_end, not ${newTurnAt ?? "nothing"}`);
       for (let trial = 0; trial < option("--trials", DRAIN_TRIALS); trial += 1) {
-        await runDrainTrial(harness, model, port, outDir);
+        await runDrainTrial(harness, model, port, outDir, newTurnAt);
       }
       return;
     }
