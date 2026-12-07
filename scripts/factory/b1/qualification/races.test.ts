@@ -787,9 +787,10 @@ describe("end of turn (register § 3.6)", () => {
 });
 
 describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
-  it("reads where a ran_after_turn hand-off ran and what was stored of that turn", () => {
-    const db = new NodeSqlite.DatabaseSync(":memory:");
-    db.exec(`
+  it("names a ran_after_turn hand-off's turn only when the step started one turn after the end", () => {
+    const read = (rows: ReadonlyArray<object>) => {
+      const db = new NodeSqlite.DatabaseSync(":memory:");
+      db.exec(`
       CREATE TABLE factory_events (seq INTEGER, event_json TEXT);
       CREATE TABLE factory_attempts (attempt_id TEXT, run_id TEXT, step_id TEXT);
       CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT,
@@ -807,7 +808,19 @@ describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
       INSERT INTO factory_steering_commands VALUES
         ('cmd', 'blocked', 'ran_after_turn', NULL, NULL, 'd1', NULL, 1);
     `);
-    const insert = db.prepare("INSERT INTO factory_events VALUES (?, ?)");
+      const insert = db.prepare("INSERT INTO factory_events VALUES (?, ?)");
+      rows.forEach((row, index) =>
+        insert.run(index + 1, JSON.stringify({ ...row, seq: index + 1 })),
+      );
+      const evidence = readEndOfTurnEvidence(db, {
+        commandId: "cmd",
+        targetAttemptId: "att:1",
+        providerTurnId: null,
+        sendInterval: null,
+      });
+      db.close();
+      return evidence;
+    };
     const at = (epoch: number | null, kind: string, late: boolean, payload: object) => ({
       attemptId: "att:1",
       stepId: "step:1",
@@ -827,29 +840,36 @@ describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
         reason: "ran_after_turn",
       }),
       at(2, "action", true, { type: "action", itemKind: "command_execution" }),
-      at(3, "action", false, { type: "action", itemKind: "turn.started" }),
     ];
-    rows.forEach((row, index) => insert.run(index + 1, JSON.stringify({ ...row, seq: index + 1 })));
-    const evidence = readEndOfTurnEvidence(db, {
-      commandId: "cmd",
-      targetAttemptId: "att:1",
-      providerTurnId: null,
-      sendInterval: null,
-    });
-    db.close();
-    assert.deepStrictEqual(evidence.claudeTie, {
+    const one = read(rows);
+    assert.deepStrictEqual(one.claudeTie, {
       state: "ran",
-      ranAfterTurnEpoch: 2,
-      ranInNextTurn: true,
-      ranTurnEvents: { late: 1, notLate: 1 },
+      turnsAfterEnd: [{ attemptId: "att:1", turnEpoch: 2 }],
+      onlyTurn: { sameAttempt: true, turnEpoch: 2, events: { late: 1, notLate: 1 } },
     });
-    assert.strictEqual(q8Outcome(evidence), "ran_after_turn");
+    assert.strictEqual(q8Outcome(one), "ran_after_turn");
+    // Sol S3: two turns after the end, and nothing ties the echo to either; not guessed.
+    const two = read([
+      ...rows,
+      {
+        ...at(1, "action", false, { type: "action", itemKind: "turn.started" }),
+        attemptId: "att:2",
+      },
+    ]);
+    assert.deepStrictEqual(two.claudeTie, {
+      state: "ran",
+      turnsAfterEnd: [
+        { attemptId: "att:1", turnEpoch: 2 },
+        { attemptId: "att:2", turnEpoch: 1 },
+      ],
+      onlyTurn: null,
+    });
   });
 
   it("counts Claude trials by outcome and names where each ran_after_turn ran", () => {
     const base = { raceClass: "end_of_turn" as const, tool: null };
     const claude = { ...base, harness: "claudeAgent" as const };
-    const ran = (ranInNextTurn: boolean, trialId: string) =>
+    const ran = (sameAttempt: boolean | null, trialId: string) =>
       race({
         ...claude,
         trialId,
@@ -858,16 +878,24 @@ describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
           reason: "ran_after_turn",
           claudeTie: {
             state: "ran",
-            ranAfterTurnEpoch: ranInNextTurn ? 2 : 3,
-            ranInNextTurn,
-            ranTurnEvents: { late: 0, notLate: 4 },
+            turnsAfterEnd:
+              sameAttempt === null
+                ? [
+                    { attemptId: "att:1", turnEpoch: 2 },
+                    { attemptId: "att:2", turnEpoch: 1 },
+                  ]
+                : [{ attemptId: sameAttempt ? "att:1" : "att:2", turnEpoch: 2 }],
+            onlyTurn:
+              sameAttempt === null
+                ? null
+                : { sameAttempt, turnEpoch: 2, events: { late: 0, notLate: 4 } },
           },
         }),
       });
     const records = [
       race({ ...claude, trialId: "c1", endOfTurn: nextAttempt() }),
       ran(true, "c2"),
-      ran(false, "c3"),
+      ran(null, "c3"),
       race({
         ...claude,
         trialId: "c4",
@@ -893,12 +921,15 @@ describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
     );
     assert.include(
       report,
-      "  - c2: `ran_after_turn`; eligible; tie ran; ran after turn 2 of the old attempt started (the very next turn after the end); that turn's events stored current 4, late 0.",
+      "  - c2: `ran_after_turn`; eligible; tie ran; the step's only turn after the end was turn 2 of the old attempt (the same session), its events stored current 4, late 0.",
     );
-    assert.include(report, "(not the very next turn)");
     assert.include(
       report,
-      "  - c5: `ran_after_turn`; eligible; tie not read; no turn of the old attempt had started when steering saw it run.",
+      "  - c3: `ran_after_turn`; eligible; tie ran; its turn and fence not established: the step started 2 turns after the end.",
+    );
+    assert.include(
+      report,
+      "  - c5: `ran_after_turn`; eligible; tie not read; its turn and fence not established (tie not read).",
     );
     assert.include(report, "  - c6: other; eligible; tie not read (delivered, no_open_turn).");
     assert.notInclude(report, "x1");

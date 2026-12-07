@@ -288,8 +288,18 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
             ...beforeLift,
             event({ type: "control.changed", mode: "open" }),
             ...afterLift,
-            event({ type: "steer.delivered", commandId: "t-new_turn_1", attemptId: "att:2" }),
-            event({ type: "steer.delivered", commandId: "t-new_turn_2", attemptId: "att:2" }),
+            event({
+              type: "steer.delivered",
+              commandId: "t-new_turn_1",
+              attemptId: "att:2",
+              level: "turn_started",
+            }),
+            event({
+              type: "steer.delivered",
+              commandId: "t-new_turn_2",
+              attemptId: "att:2",
+              level: "turn_started",
+            }),
           ].map((each, index) => ({ ...each, seq: index + 1 }) as FactoryEvent),
         }),
       );
@@ -554,11 +564,19 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       fromTurnEpoch: 1,
       cause: "continuation",
     };
+    const delivered = (commandId: string) => ({
+      type: "steer.delivered",
+      commandId,
+      attemptId: "att:2",
+      level: "turn_started",
+    });
     const gathered = lifted([
       { type: "steer.routed", commandId: "t-new_turn_1" },
       { type: "steer.routed", commandId: "t-new_turn_2" },
       dispatch(["t-new_turn_1", "t-new_turn_2"]),
       link,
+      delivered("t-new_turn_1"),
+      delivered("t-new_turn_2"),
     ]);
     const ended = (made: DrainTrialRecord, at: number) => ({
       ...made,
@@ -593,7 +611,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     assert.deepInclude(split.holds, {
       part: "the held Sends go in one continuation (Fable 17:51 UTC)",
       ok: false,
-      why: "1 dispatches name a held Send, 0 carry all 2; 1 Blocked target_kept_changing",
+      why: "1 dispatches name a held Send, 0 carry all 2; 1 Blocked target_kept_changing; 0 delivered at the continuation's first turn",
     });
     assert.isFalse(split.passed);
     // Two dispatches, one each, also miss; the old run still running at the lift is reported.
@@ -611,6 +629,37 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     );
     assert.isFalse(two.holds.find((each) => each.part.includes("one continuation"))!.ok);
     assert.isFalse(two.oldRunEndedBeforeLift);
+    // Sol S2: dispatched and linked, but never delivered at the continuation's first turn.
+    const undelivered = drainOutcome(
+      ended(
+        lifted([
+          { type: "steer.routed", commandId: "t-new_turn_1" },
+          { type: "steer.routed", commandId: "t-new_turn_2" },
+          dispatch(["t-new_turn_1", "t-new_turn_2"]),
+          link,
+        ]),
+        liftSeq - 0.5,
+      ),
+    );
+    assert.isFalse(undelivered.holds.find((each) => each.part.includes("one continuation"))!.ok);
+    // Sol S1: after the old run ended, both Sends Blocked with no dispatch is a miss, not a skip.
+    const none = drainOutcome(
+      ended(
+        lifted([
+          { type: "steer.routed", commandId: "t-new_turn_1" },
+          { type: "steer.blocked", commandId: "t-new_turn_1", reason: "target_kept_changing" },
+          { type: "steer.routed", commandId: "t-new_turn_2" },
+          { type: "steer.blocked", commandId: "t-new_turn_2", reason: "target_kept_changing" },
+        ]),
+        liftSeq - 0.5,
+      ),
+    );
+    assert.isFalse(none.passed);
+    assert.deepInclude(none.holds, {
+      part: "a held continuation starts after the lift",
+      ok: false,
+      why: "none dispatched",
+    });
     // A record from before 17:51 UTC has no attempt ends: nothing said about the old run.
     assert.isNull(drainOutcome(gathered).oldRunEndedBeforeLift);
   });

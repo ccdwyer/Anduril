@@ -18,6 +18,7 @@ const record = (overrides: Partial<ImmaterialTrialRecord> = {}): ImmaterialTrial
   status: "completed",
   startedAtMs: 0,
   commandId: "drill-immaterial-1-1",
+  toolWaitOpenAtReceipt: true,
   classifications: [
     {
       classification: "immaterial",
@@ -78,12 +79,21 @@ describe("immaterial message drill (§ 3.7)", () => {
       "no revision follow-up sent: follow-ups 0 to 1",
     ]);
     assert.deepStrictEqual(
-      failed({ commandId: null, notSent: "no tool wait seen", classifications: [] }),
+      failed({
+        commandId: null,
+        notSent: "no tool wait seen",
+        toolWaitOpenAtReceipt: null,
+        classifications: [],
+      }),
       [
         "the note was sent during the tool: no tool wait seen",
         "the classifier marked it immaterial at 0.8: no classification recorded",
       ],
     );
+    // Sol S6: the tool finished before the server had the note.
+    assert.deepStrictEqual(failed({ toolWaitOpenAtReceipt: false }), [
+      "the note was sent during the tool: the tool wait had closed by the time the server answered",
+    ]);
   });
 
   it("never passes, and says why, while no classifier model is configured", () => {

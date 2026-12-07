@@ -7,6 +7,7 @@ import {
   corpusHash,
   decide,
   evaluateCalibration,
+  parseCalibrationRun,
   renderCalibrationReport,
 } from "./calibration.ts";
 
@@ -117,13 +118,49 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       [result.missing, result.unknown, result.duplicates],
       [["h20"], ["z99"], ["m01"]],
     );
+    const report = renderCalibrationReport(run(verdicts));
     assert.include(
-      renderCalibrationReport(run(verdicts)),
+      report,
       "- **Incomplete, so this matrix cannot be signed:** no verdict for h20; verdicts outside the corpus z99; repeated m01.",
     );
+    // Sol S4: zero misses on an incomplete run never reads as clearing the value.
+    assert.include(report, "**Provisional: the run is incomplete");
+    assert.include(
+      report,
+      "None counted, but the run is incomplete, so this result cannot clear the value.",
+    );
+    assert.notInclude(report, "does not block the value");
     assert.include(
       renderCalibrationReport(run([])),
       "Precision (TP / (TP + FP)): undefined (0 / 0).",
+    );
+  });
+
+  it("rejects a run file the evaluator could misread", () => {
+    const good = { model: "m", promptTemplate: "v1", verdicts: perfect() };
+    assert.strictEqual(parseCalibrationRun(good).verdicts.length, 40);
+    const bad = (change: object, verdict: object = {}) =>
+      assert.throws(() =>
+        parseCalibrationRun({
+          ...good,
+          ...change,
+          verdicts: [{ ...perfect()[0], ...verdict }],
+        }),
+      );
+    bad({ model: "" });
+    bad({ promptTemplate: 3 });
+    bad({}, { classification: "harmless" });
+    bad({}, { cause: "author" });
+    bad({}, { cause: "scope_change" });
+    bad({}, { confidence: 1.2 });
+    bad({}, { confidence: "0.9" });
+    assert.throws(() => parseCalibrationRun({ ...good, verdicts: {} }));
+    assert.strictEqual(
+      parseCalibrationRun({
+        ...good,
+        verdicts: [{ id: "m01", classification: "ambiguous", confidence: null }],
+      }).verdicts[0]!.confidence,
+      null,
     );
   });
 });

@@ -106,6 +106,44 @@ export interface CalibrationRun {
   readonly verdicts: ReadonlyArray<CalibrationVerdict>;
 }
 
+const CLASSIFICATIONS = ["material", "immaterial", "ambiguous"] as const;
+// `author` and `scope_change` never come from the classifier, so a run carrying them is wrong.
+const CAUSES = ["model", "low_confidence", "timeout", "error"] as const;
+
+/** Checks a run read from a file; throws on anything the evaluator could misread (Sol S5). */
+export function parseCalibrationRun(input: unknown): CalibrationRun {
+  const fail = (why: string): never => {
+    throw new Error(`invalid calibration run: ${why}`);
+  };
+  const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
+  if (typeof input !== "object" || input === null) return fail("not an object");
+  const run = input as Record<string, unknown>;
+  if (!isText(run.model)) fail("model must be a non-empty string");
+  if (!isText(run.promptTemplate)) fail("promptTemplate must be a non-empty string");
+  if (!Array.isArray(run.verdicts)) return fail("verdicts must be an array");
+  const verdicts = run.verdicts.map((each: unknown, index): CalibrationVerdict => {
+    if (typeof each !== "object" || each === null) return fail(`verdict ${index} not an object`);
+    const { id, classification, confidence, cause } = each as Record<string, unknown>;
+    if (!isText(id)) fail(`verdict ${index}: id must be a non-empty string`);
+    if (!(CLASSIFICATIONS as ReadonlyArray<unknown>).includes(classification))
+      fail(`verdict ${index}: classification must be ${CLASSIFICATIONS.join(", ")}`);
+    if (
+      confidence !== null &&
+      (typeof confidence !== "number" || !(confidence >= 0 && confidence <= 1))
+    )
+      fail(`verdict ${index}: confidence must be null or a number from 0 to 1`);
+    if (cause !== undefined && !(CAUSES as ReadonlyArray<unknown>).includes(cause))
+      fail(`verdict ${index}: cause must be absent or ${CAUSES.join(", ")}`);
+    return {
+      id: id as string,
+      classification: classification as CalibrationVerdict["classification"],
+      confidence: confidence as number | null,
+      ...(cause === undefined ? {} : { cause: cause as string }),
+    };
+  });
+  return { model: run.model as string, promptTemplate: run.promptTemplate as string, verdicts };
+}
+
 /** What the threshold makes of one verdict. Ambiguous holds; it never releases (Q2). */
 export type Decided =
   | { readonly as: "material" | "immaterial" }
@@ -211,6 +249,12 @@ export function renderCalibrationReport(
   return [
     `## Q2 condition 3: classifier calibration at ${threshold} (unscored)`,
     "",
+    ...(complete
+      ? []
+      : [
+          "**Provisional: the run is incomplete (see the end), so the matrix below may be wrong.**",
+          "",
+        ]),
     `- Model \`${run.model}\`, prompt template \`${run.promptTemplate}\`, threshold ${threshold}.`,
     `- Corpus: ${corpus.length} synthetic messages (${result.total.material} scope-changing, ${result.total.immaterial} harmless), sha256 \`${result.corpusHash}\`. Material is the positive class.`,
     "",
@@ -224,7 +268,8 @@ export function renderCalibrationReport(
     `- False-positive rate (FP / all harmless): ${ratio(result.fp.length, result.total.immaterial)}.`,
     `- Ambiguous, held until clarified: ${result.ambiguous.length} (${[...byWhy].map(([why, n]) => `${why} ${n}`).join(", ") || "none"}). A Send is ambiguous on a timeout, an error, an ambiguous verdict, a missing confidence, or a confidence below ${threshold}.`,
     "",
-    `- **Clear scope changes classified immaterial at ${threshold}: ${result.fn.length}.** ${result.fn.length === 0 ? "None, so this result does not block the value." : `Q2 condition 3: this blocks the ${threshold} value until the threshold or the prompt changes.`}`,
+    // Sol S4: a missing or repeated verdict could hide a miss, so an incomplete run never clears.
+    `- **Clear scope changes classified immaterial at ${threshold}: ${result.fn.length}.** ${result.fn.length > 0 ? `Q2 condition 3: this blocks the ${threshold} value until the threshold or the prompt changes.` : complete ? "None, so this result does not block the value." : "None counted, but the run is incomplete, so this result cannot clear the value."}`,
     ...listed(result.fn),
     "- Harmless messages classified material (held for confirmation, not released):",
     ...listed(result.fp),

@@ -182,6 +182,8 @@ export interface StaleTurnEvidence {
     readonly refusal: string | null;
   } | null;
   readonly intentRevision: { readonly before: number | null; readonly after: number | null };
+  /** The old turn's late output moved the step's state (Sol S7); null when not read. */
+  readonly stepStateAdvanced: boolean | null;
   /** The target's new listings of the old turn's publication; null when not read. */
   readonly published: number | null;
 }
@@ -219,8 +221,8 @@ export function staleTurnOutcome(evidence: StaleTurnEvidence): {
   const { before, after } = evidence.intentRevision;
   part(
     "neither advanced state",
-    before !== null && before === after,
-    `intent revision ${before ?? "?"} to ${after ?? "?"}`,
+    before !== null && before === after && evidence.stepStateAdvanced === false,
+    `intent revision ${before ?? "?"} to ${after ?? "?"}, step state ${evidence.stepStateAdvanced === null ? "not read" : evidence.stepStateAdvanced ? "advanced" : "unchanged"}`,
   );
   part(
     "nothing published",

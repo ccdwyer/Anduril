@@ -145,6 +145,8 @@ const payloadOf = (event: FactoryEvent) =>
     continuesAttemptId?: string;
     fromTurnEpoch?: number;
     cause?: string;
+    attemptId?: string;
+    level?: string;
   };
 
 export interface DrainOutcome {
@@ -254,6 +256,12 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
   const lift = record.events.find(
     (event) => payloadOf(event).type === "control.changed" && payloadOf(event).mode === "open",
   );
+  const holdTarget = (holdReceiptOf(record)?.payload as { targetAttemptId?: string } | undefined)
+    ?.targetAttemptId;
+  const oldRunEndedBeforeLift =
+    record.attemptEnds === undefined || holdTarget === undefined || lift === undefined
+      ? null
+      : record.attemptEnds.some((end) => end.attemptId === holdTarget && end.seq < lift.seq);
   const endedEarly = held.filter((each) =>
     ownEvents(each?.commandId).some(
       (event) =>
@@ -330,8 +338,9 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
         ),
       );
     // A Send that joins the continuation after the lift (Change A) shows only in the dispatch.
+    // Sol S1: once the old run ended before the lift, the held Sends need a continuation.
     if (refusedByAdapter) notEvaluable.push(CONTINUATION_REFUSED_NOT_EVALUABLE);
-    else if (carried.length > 0 || dispatches.length > 0) {
+    else if (carried.length > 0 || dispatches.length > 0 || oldRunEndedBeforeLift === true) {
       const early = dispatches.filter((event) => lift === undefined || event.seq < lift.seq);
       part(
         "a held continuation starts after the lift",
@@ -371,13 +380,36 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
             payloadOf(event).reason === "target_kept_changing",
         ),
       );
+      // Sol S2: both reach the agent at the continuation's first turn.
+      const one = carryingAll.length === 1 ? carryingAll[0]! : undefined;
+      const nextAttempt =
+        one === undefined
+          ? undefined
+          : payloadOf(
+              record.events.find(
+                (event) =>
+                  payloadOf(event).type === "steer.continuation_linked" &&
+                  payloadOf(event).continuesAttemptId === payloadOf(one).fromAttemptId &&
+                  payloadOf(event).fromTurnEpoch === payloadOf(one).fromTurnEpoch,
+              ) ?? one,
+            ).attemptId;
+      const reached = heldIds.filter((id) =>
+        ownEvents(id).some(
+          (event) =>
+            payloadOf(event).type === "steer.delivered" &&
+            payloadOf(event).level === "turn_started" &&
+            nextAttempt !== undefined &&
+            payloadOf(event).attemptId === nextAttempt,
+        ),
+      );
       part(
         "the held Sends go in one continuation (Fable 17:51 UTC)",
         heldIds.length === held.length &&
           dispatches.length === 1 &&
           carryingAll.length === 1 &&
-          keptChanging.length === 0,
-        `${dispatches.length} dispatches name a held Send, ${carryingAll.length} carry all ${heldIds.length}; ${keptChanging.length} Blocked target_kept_changing`,
+          keptChanging.length === 0 &&
+          reached.length === heldIds.length,
+        `${dispatches.length} dispatches name a held Send, ${carryingAll.length} carry all ${heldIds.length}; ${keptChanging.length} Blocked target_kept_changing; ${reached.length} delivered at the continuation's first turn`,
       );
     }
   }
@@ -405,8 +437,6 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
   );
   // § 3.7 "claims keep working": claimed before the hold's receipt, confirmed once under freeze
   // (Sol S1: not before freeze, not after the lift), listed once by the target, never claimed again.
-  const holdTarget = (holdReceiptOf(record)?.payload as { targetAttemptId?: string } | undefined)
-    ?.targetAttemptId;
   // Sol S9: the claim is the publication of the attempt the hold was made on.
   const claim =
     holdTarget !== undefined &&
@@ -465,10 +495,6 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
       ? []
       : [{ label: each.label, reason: payloadOf(last).reason ?? "no reason recorded" }];
   });
-  const oldRunEndedBeforeLift =
-    record.attemptEnds === undefined || holdTarget === undefined || lift === undefined
-      ? null
-      : record.attemptEnds.some((end) => end.attemptId === holdTarget && end.seq < lift.seq);
   return {
     holds,
     notEvaluable: stepEnded ? [NEW_TURN_NOT_EVALUABLE] : notEvaluable,

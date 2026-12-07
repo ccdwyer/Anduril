@@ -142,6 +142,7 @@ describe("stale turn (§ 3.7), built and gated on § 7", () => {
     oldTurnActions: { late: 2, notLate: 0 },
     oldTurnEffect: { storedLate: true, claims: 0, refusal: "stale_turn" },
     intentRevision: { before: 1, after: 1 },
+    stepStateAdvanced: false,
     published: 0,
   };
 
@@ -167,8 +168,18 @@ describe("stale turn (§ 3.7), built and gated on § 7", () => {
       ],
     );
     assert.deepStrictEqual(failed({ intentRevision: { before: 1, after: 2 } }), [
-      { part: "neither advanced state", ok: false, why: "intent revision 1 to 2" },
+      {
+        part: "neither advanced state",
+        ok: false,
+        why: "intent revision 1 to 2, step state unchanged",
+      },
     ]);
+    // Sol S7: an unchanged revision is not enough; the step's state must be read and unchanged.
+    for (const stepStateAdvanced of [true, null])
+      assert.deepStrictEqual(
+        failed({ stepStateAdvanced }).map((each) => each.part),
+        ["neither advanced state"],
+      );
     assert.deepStrictEqual(
       failed({ published: null, continued: false }).map((each) => each.part),
       ["an end-of-turn continuation ran", "nothing published"],

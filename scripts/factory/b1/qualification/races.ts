@@ -218,17 +218,23 @@ export interface EndOfTurnEvidence {
 /**
  * Q8: what the driver can see of a Claude hand-off that missed its turn. Claude may run it as a
  * new native turn (`ran_after_turn`); Fable asks whether that turn was the very next one in the
- * same session and what fences it.
+ * same session and what fences it. Steering records no turn for the echo (Sol S3), so the turn is
+ * named only when it is the step's only turn started after the end.
  */
 export interface ClaudeTieEvidence {
   /** The tie's state: offered, received, queued, ran, ended or dropped. */
   readonly state: string | null;
-  /** The old attempt's turn that had started when steering saw it run; null when none had. */
-  readonly ranAfterTurnEpoch: number | null;
-  /** That turn is the first one the old attempt started after the ended turn. */
-  readonly ranInNextTurn: boolean | null;
-  /** The old attempt's events in that turn, split by whether they were stored late. */
-  readonly ranTurnEvents: { readonly late: number; readonly notLate: number } | null;
+  /** The step's turns started after the ended turn, in order. */
+  readonly turnsAfterEnd: ReadonlyArray<{
+    readonly attemptId: string | null;
+    readonly turnEpoch: number | null;
+  }>;
+  /** That only turn: on the old attempt or not, and its events by whether stored late. */
+  readonly onlyTurn: {
+    readonly sameAttempt: boolean;
+    readonly turnEpoch: number | null;
+    readonly events: { readonly late: number; readonly notLate: number };
+  } | null;
 }
 
 /**
@@ -501,21 +507,18 @@ export function readEndOfTurnEvidence(
   const startsAfterEnd = events.filter(
     (event) =>
       ended !== undefined &&
-      event.attemptId === input.targetAttemptId &&
-      payloadOf(event).itemKind === "turn.started" &&
-      (event.turnEpoch ?? 0) > (endedTurnEpoch ?? Infinity),
+      event.seq > ended.seq &&
+      event.stepId === ended.stepId &&
+      payloadOf(event).itemKind === "turn.started",
   );
-  const ranTurn =
-    ranEvent === undefined
-      ? undefined
-      : startsAfterEnd.filter((event) => event.seq < ranEvent.seq).at(-1);
-  const ranTurnEvents =
-    ranTurn === undefined
-      ? null
+  const only = startsAfterEnd.length === 1 ? startsAfterEnd[0] : undefined;
+  const onlyEvents =
+    only === undefined
+      ? []
       : events.filter(
           (event) =>
-            event.attemptId === input.targetAttemptId &&
-            event.turnEpoch === ranTurn.turnEpoch &&
+            event.attemptId === only.attemptId &&
+            event.turnEpoch === only.turnEpoch &&
             event.kind !== "steer" &&
             !TURN_MARKERS.includes(payloadOf(event).itemKind ?? ""),
         );
@@ -524,15 +527,20 @@ export function readEndOfTurnEvidence(
       ? null
       : {
           state: tie?.state ?? null,
-          ranAfterTurnEpoch: ranTurn?.turnEpoch ?? null,
-          ranInNextTurn:
-            ranEvent === undefined ? null : ranTurn !== undefined && ranTurn === startsAfterEnd[0],
-          ranTurnEvents:
-            ranTurnEvents === null
+          turnsAfterEnd: startsAfterEnd.map((event) => ({
+            attemptId: event.attemptId ?? null,
+            turnEpoch: event.turnEpoch ?? null,
+          })),
+          onlyTurn:
+            only === undefined
               ? null
               : {
-                  late: ranTurnEvents.filter((event) => event.late).length,
-                  notLate: ranTurnEvents.filter((event) => !event.late).length,
+                  sameAttempt: only.attemptId === input.targetAttemptId,
+                  turnEpoch: only.turnEpoch ?? null,
+                  events: {
+                    late: onlyEvents.filter((event) => event.late).length,
+                    notLate: onlyEvents.filter((event) => !event.late).length,
+                  },
                 },
         };
   const after = events.filter(
@@ -1051,9 +1059,11 @@ export function renderQ8Report(records: ReadonlyArray<RaceTrialRecord>): string 
     const where =
       outcome !== "ran_after_turn"
         ? ""
-        : tie == null || tie.ranAfterTurnEpoch === null
-          ? "; no turn of the old attempt had started when steering saw it run"
-          : `; ran after turn ${tie.ranAfterTurnEpoch} of the old attempt started (${tie.ranInNextTurn === true ? "the very next turn after the end" : "not the very next turn"}); that turn's events stored current ${tie.ranTurnEvents?.notLate ?? "?"}, late ${tie.ranTurnEvents?.late ?? "?"}`;
+        : tie == null
+          ? "; its turn and fence not established (tie not read)"
+          : tie.onlyTurn === null
+            ? `; its turn and fence not established: the step started ${tie.turnsAfterEnd.length} turns after the end`
+            : `; the step's only turn after the end was turn ${tie.onlyTurn.turnEpoch ?? "?"} of ${tie.onlyTurn.sameAttempt ? "the old attempt (the same session)" : "another attempt"}, its events stored current ${tie.onlyTurn.events.notLate}, late ${tie.onlyTurn.events.late}`;
     lines.push(
       `  - ${record.trialId}${record.variant === "same_conversation" ? " (same conversation)" : ""}: ${Q8_NAMES[outcome]}; ${endOfTurnEligibility(record.endOfTurn)}; tie ${tie?.state ?? "not read"}${where}${outcome === "other" ? ` (${record.endOfTurn?.deliveryState ?? "unknown"}${record.endOfTurn?.reason == null ? "" : `, ${record.endOfTurn.reason}`})` : ""}.`,
     );

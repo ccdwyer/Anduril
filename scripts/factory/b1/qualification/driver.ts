@@ -122,7 +122,7 @@ import {
   type ImmaterialTrialRecord,
   renderImmaterialReport,
 } from "./immaterial.ts";
-import { CALIBRATION_CORPUS, type CalibrationRun, renderCalibrationReport } from "./calibration.ts";
+import { CALIBRATION_CORPUS, parseCalibrationRun, renderCalibrationReport } from "./calibration.ts";
 import { readStops, renderStopReport, type StopEvidence } from "./stops.ts";
 import {
   type ControlAnswer,
@@ -2784,6 +2784,7 @@ async function runImmaterialTrial(
   let requestId: string | null = null;
   let commandId: string | null = null;
   let notSent: string | undefined;
+  let toolWaitOpenAtReceipt: boolean | null = null;
   let status = "unknown";
   let before: ImmaterialState | null = null;
   let written = false;
@@ -2834,6 +2835,7 @@ async function runImmaterialTrial(
       ...(notSent === undefined ? {} : { notSent }),
       startedAtMs,
       commandId,
+      toolWaitOpenAtReceipt,
       classifications,
       hold,
       before,
@@ -2880,6 +2882,7 @@ async function runImmaterialTrial(
       notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
     } else {
       commandId = `${trialId}-1`;
+      const waitId = fixtureToolWait(read)!.id;
       before = immaterialState(home, requestId, commandId);
       const answer = await client
         .call("factory.steering.send", {
@@ -2894,6 +2897,9 @@ async function runImmaterialTrial(
           refused: redactToken(String(cause), session),
           answeredAtMs: null,
         }));
+      // Sol S6: the same tool wait must still be open once the server has the note.
+      toolWaitOpenAtReceipt =
+        fixtureToolWait(readSendSnapshot(home, requestId), waitId) !== undefined;
       if (answer.refused !== undefined) {
         notSent = `refused: ${answer.refused}`;
       } else {
@@ -4294,7 +4300,7 @@ async function main(argv: ReadonlyArray<string>) {
     const file = rest[0];
     if (file === undefined) throw new Error("usage: driver.ts calibration-report <verdicts.json>");
     console.log(
-      renderCalibrationReport(JSON.parse(NodeFS.readFileSync(file, "utf8")) as CalibrationRun),
+      renderCalibrationReport(parseCalibrationRun(JSON.parse(NodeFS.readFileSync(file, "utf8")))),
     );
     return;
   }

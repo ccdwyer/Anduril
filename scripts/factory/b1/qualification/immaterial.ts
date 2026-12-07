@@ -57,6 +57,8 @@ export interface ImmaterialTrialRecord {
   readonly notSent?: string;
   readonly startedAtMs: number;
   readonly commandId: string | null;
+  /** The tool wait seen before the Send was still open after its answer; null when not sent. */
+  readonly toolWaitOpenAtReceipt: boolean | null;
   /** Every classification of the command, first first; the first verdict decides (N6). */
   readonly classifications: ReadonlyArray<ImmaterialClassification>;
   readonly hold: { readonly state: string; readonly classification: string } | null;
@@ -92,8 +94,13 @@ export function immaterialOutcome(record: ImmaterialTrialRecord): ImmaterialOutc
   const notEvaluable = [PROOF_NOT_EVALUABLE];
   part(
     "the note was sent during the tool",
-    record.commandId !== null && record.notSent === undefined,
-    record.notSent ?? "no command",
+    record.commandId !== null &&
+      record.notSent === undefined &&
+      record.toolWaitOpenAtReceipt === true,
+    record.notSent ??
+      (record.commandId === null
+        ? "no command"
+        : "the tool wait had closed by the time the server answered"),
   );
   const configured = classifierConfigured(record);
   const first = record.classifications[0];
