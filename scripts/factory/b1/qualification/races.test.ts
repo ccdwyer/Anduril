@@ -11,7 +11,7 @@ import type { ApplicationRow } from "./applied.ts";
 import { applicationRows, removeClaudeTranscripts } from "./driver.ts";
 import {
   checkWorkload,
-  continuedIntoNewTurn,
+  continuationPath,
   type EndOfTurnEvidence,
   endOfTurnEligibility,
   midStepCorrections,
@@ -19,6 +19,7 @@ import {
   type RaceTrialRecord,
   readEndOfTurnEvidence,
   renderRaceReport,
+  renderSameConversationReport,
 } from "./races.ts";
 import { type SendRecord, type SteerTrialRecord, summarizeSteering } from "./steering.ts";
 
@@ -279,9 +280,56 @@ const endOfTurn = (overrides: Partial<EndOfTurnEvidence> = {}): EndOfTurnEvidenc
 });
 
 const continuation = { deliveryId: "d2", attemptId: "att:1" };
-const intoNewTurn = { deliveryId: "d2", attemptId: "att:1" };
+/** B1-14: delivered at the first turn of att:2, the step's next attempt. */
+const intoNextAttempt = { deliveryId: "d2", attemptId: "att:2", level: "turn_started" };
 /** The stored hand-off: delivery d2, continued from the ended epoch 1. */
-const storedNewTurn = { deliveryId: "d2", continuedFromEpoch: 1 };
+const storedNewTurn = { deliveryId: "d2", continuedFromEpoch: 1, turnEpoch: null };
+const linkedContinuation = {
+  outcome: "dispatched",
+  dispatched: { commandIncluded: true, runId: "run:2", queuedAheadRunIds: [] },
+  linked: { attemptId: "att:2", cause: "continuation", sameStep: true, dispatchedRun: true },
+  sameConversation: true,
+};
+/** Carried on into att:2, with old-turn output stored late. */
+const nextAttempt = (overrides: Partial<EndOfTurnEvidence> = {}) =>
+  endOfTurn({
+    deliveryState: "delivered",
+    reason: null,
+    continued: [continuation],
+    delivered: [intoNextAttempt],
+    delivery: storedNewTurn,
+    continuation: linkedContinuation,
+    oldTurnAfterEnd: { late: 2, notLate: 0 },
+    ...overrides,
+  });
+/** Condition (i)4: att:1 opened turn 2 itself and took the hand-off as an ordinary steer. */
+const ownTurn = (overrides: Partial<EndOfTurnEvidence> = {}) =>
+  endOfTurn({
+    deliveryState: "delivered",
+    reason: null,
+    continued: [continuation],
+    delivered: [{ deliveryId: "d3", attemptId: "att:1", level: "turn" }],
+    delivery: { deliveryId: "d3", continuedFromEpoch: null, turnEpoch: 2 },
+    newTurnEpochs: [2],
+    continuation: {
+      outcome: "rerouted",
+      rowIncludesCommand: true,
+      dispatched: null,
+      linked: null,
+      sameConversation: null,
+    },
+    oldTurnAfterEnd: { late: 1, notLate: 0 },
+    ...overrides,
+  });
+const partOk = (evidence: EndOfTurnEvidence, name: string) =>
+  raceOutcome(
+    race({
+      raceClass: "end_of_turn",
+      tool: null,
+      events: [event(1_020, { type: "steer.received", commandId: "race-test" })],
+      endOfTurn: evidence,
+    }),
+  ).holds.find((each) => each.part === name)?.ok;
 
 describe("end of turn (register § 3.6)", () => {
   it("is eligible only with the whole Send interval strictly inside the window", () => {
@@ -311,73 +359,194 @@ describe("end of turn (register § 3.6)", () => {
     assert.strictEqual(endOfTurnEligibility(undefined), "unknown");
   });
 
-  it("holds a continuation delivered in a newer epoch with old output late, and fails a refused one", () => {
+  it("holds a continuation into the step's next attempt (B1-14, Fable 15:39 UTC)", () => {
     const base = {
       raceClass: "end_of_turn" as const,
       tool: null,
       events: [event(1_020, { type: "steer.received", commandId: "race-test" })],
     };
-    const held = raceOutcome(
-      race({
-        ...base,
-        endOfTurn: endOfTurn({
-          deliveryState: "delivered",
-          reason: null,
-          continued: [continuation],
-          delivered: [intoNewTurn],
-          delivery: storedNewTurn,
-          newTurnEpochs: [2],
-          oldTurnAfterEnd: { late: 2, notLate: 0 },
-        }),
-      }),
-    );
+    const held = raceOutcome(race({ ...base, endOfTurn: nextAttempt() }));
     assert.deepStrictEqual(
       held.holds.filter((each) => !each.ok),
       [],
     );
     assert.isTrue(held.passed);
-    // Sol S3: a delivery of another hand-off, or a stored hand-off in the old epoch, is not the
-    // continuation. Steering events carry no epoch, so the stored row gives it (Sol R2 S3).
-    // Sol R3 S3: a continuation clears the delivery's epoch, so a newer turn start proves it.
-    for (const [delivered, delivery, newTurnEpochs] of [
-      [{ ...intoNewTurn, deliveryId: "d1" }, storedNewTurn, [2]],
-      [intoNewTurn, { ...storedNewTurn, continuedFromEpoch: 0 }, [2]],
-      [intoNewTurn, { ...storedNewTurn, deliveryId: "d3" }, [2]],
-      [intoNewTurn, storedNewTurn, []],
-    ] as const) {
-      const other = raceOutcome(
-        race({
-          ...base,
-          endOfTurn: endOfTurn({
-            continued: [continuation],
-            delivered: [delivered],
-            delivery,
-            newTurnEpochs,
-          }),
-        }),
-      );
+    assert.strictEqual(continuationPath(nextAttempt()), "next_attempt");
+    // Change A: a Send received after the turn ended joins its continuation with no
+    // `steer.continued`; its stored row and the dispatch still show it (live Codex, 2026-12-07).
+    assert.strictEqual(continuationPath(nextAttempt({ continued: [] })), "next_attempt");
+    // Not shown: the dispatch without this command, no link, another level or attempt, or a
+    // hand-off continued from another epoch.
+    for (const other of [
+      nextAttempt({
+        continuation: {
+          ...linkedContinuation,
+          dispatched: { ...linkedContinuation.dispatched, commandIncluded: false },
+        },
+      }),
+      nextAttempt({ continuation: { ...linkedContinuation, linked: null } }),
+      nextAttempt({ delivered: [{ ...intoNextAttempt, level: "turn" }] }),
+      nextAttempt({ delivered: [{ ...intoNextAttempt, attemptId: "att:3" }] }),
+      nextAttempt({ delivery: { ...storedNewTurn, continuedFromEpoch: 0 } }),
+      nextAttempt({ continuation: null }),
+    ])
+      assert.isFalse(partOk(other, "same-step continuation in a new turn epoch"));
+    // Never a retry: cause continuation, the same step, the dispatched run.
+    for (const linked of [
+      { ...linkedContinuation.linked, cause: "retry" },
+      { ...linkedContinuation.linked, sameStep: false },
+      { ...linkedContinuation.linked, dispatchedRun: false },
+    ])
       assert.isFalse(
-        other.holds.find((each) => each.part === "same-step continuation in a new turn epoch")!.ok,
+        partOk(
+          nextAttempt({ continuation: { ...linkedContinuation, linked } }),
+          "linked as the step's next attempt with cause continuation",
+        ),
       );
-    }
-    // Sol S3: old-turn output must be seen and stored late; none seen shows nothing.
-    const quiet = raceOutcome(
+    // The same conversation, shown by the run's thread and upstream conversation.
+    for (const [sameConversation, why] of [
+      [false, "another thread or upstream conversation"],
+      [null, "thread or upstream conversation not recorded"],
+    ] as const)
+      assert.deepInclude(
+        raceOutcome(
+          race({
+            ...base,
+            endOfTurn: nextAttempt({
+              continuation: { ...linkedContinuation, sameConversation },
+            }),
+          }),
+        ).holds,
+        { part: "the same conversation", ok: false, why },
+      );
+    // Change B: any run queued ahead is a miss, and the report counts it.
+    const queued = race({
+      ...base,
+      endOfTurn: nextAttempt({
+        continuation: {
+          ...linkedContinuation,
+          dispatched: { ...linkedContinuation.dispatched, queuedAheadRunIds: ["run:0"] },
+        },
+      }),
+    });
+    assert.deepInclude(raceOutcome(queued).holds, {
+      part: "no run queued ahead (Change B)",
+      ok: false,
+      why: "1 runs queued ahead",
+    });
+    assert.include(
+      renderRaceReport([queued]),
+      "Continuations with runs queued ahead (Change B; a miss in a scored trial): 1.",
+    );
+    assert.include(
+      renderRaceReport([race({ ...base, endOfTurn: nextAttempt() })]),
+      "Continued as the step's next attempt: 1 of 1 trials.",
+    );
+    // Old-turn output must be seen and stored late; none seen shows nothing.
+    assert.deepInclude(
+      raceOutcome(
+        race({ ...base, endOfTurn: nextAttempt({ oldTurnAfterEnd: { late: 0, notLate: 0 } }) }),
+      ).holds,
+      {
+        part: "old-turn output stored late",
+        ok: false,
+        why: "no old-turn output seen after the end",
+      },
+    );
+    assert.deepInclude(
+      raceOutcome(
+        race({ ...base, endOfTurn: nextAttempt({ oldTurnAfterEnd: { late: 1, notLate: 1 } }) }),
+      ).holds,
+      {
+        part: "old-turn output stored late",
+        ok: false,
+        why: "1 of 2 old-turn events not stored late",
+      },
+    );
+    // A delivery to any attempt other than the target and its linked continuation falls through.
+    const fellThrough = raceOutcome(
       race({
         ...base,
-        endOfTurn: endOfTurn({
-          continued: [continuation],
-          delivered: [intoNewTurn],
-          delivery: storedNewTurn,
-          newTurnEpochs: [2],
+        endOfTurn: nextAttempt({
+          delivered: [intoNextAttempt, { ...intoNextAttempt, attemptId: "att:3" }],
+          retargetedFrom: "att:1",
         }),
       }),
     );
-    assert.deepInclude(quiet.holds, {
-      part: "old-turn output stored late",
+    assert.deepInclude(fellThrough.holds, {
+      part: "no fall-through to a later unrelated turn",
       ok: false,
-      why: "no old-turn output seen after the end",
+      why: "delivered to att:2, att:3; retargeted from att:1",
     });
-    // This build refuses live continuation (B1-14), so the Send ends Blocked and the class fails.
+  });
+
+  it("reports a turn the old attempt opened itself as condition (i)4, not a continuation", () => {
+    const base = {
+      raceClass: "end_of_turn" as const,
+      tool: null,
+      events: [event(1_020, { type: "steer.received", commandId: "race-test" })],
+    };
+    const own = race({ ...base, endOfTurn: ownTurn() });
+    assert.strictEqual(continuationPath(ownTurn()), "own_turn");
+    const outcome = raceOutcome(own);
+    assert.isTrue(outcome.passed);
+    assert.notInclude(
+      outcome.holds.map((each) => each.part),
+      "linked as the step's next attempt with cause continuation",
+    );
+    assert.include(
+      renderRaceReport([own]),
+      "Delivered as an ordinary steer into a turn the old attempt opened itself (condition (i)4, not a continuation): 1 of 1.",
+    );
+    // Only with the continuation recorded rerouted, in a newer turn that started on the attempt.
+    for (const other of [
+      ownTurn({ continuation: { ...ownTurn().continuation!, outcome: "dispatched" } }),
+      ownTurn({ delivery: { deliveryId: "d3", continuedFromEpoch: null, turnEpoch: 1 } }),
+      ownTurn({ newTurnEpochs: [] }),
+      // Sol S6: a rerouted row that carried another Send's hand-off.
+      ownTurn({ continuation: { ...ownTurn().continuation!, rowIncludesCommand: false } }),
+      ownTurn({ delivered: [{ deliveryId: "d3", attemptId: "att:2", level: "turn" }] }),
+    ])
+      assert.strictEqual(continuationPath(other), null);
+  });
+
+  it("reports the same-conversation trial: codeword once, in the step's next attempt", () => {
+    const base = {
+      raceClass: "end_of_turn" as const,
+      tool: null,
+      variant: "same_conversation" as const,
+      events: [event(1_020, { type: "steer.received", commandId: "race-test" })],
+    };
+    const held = renderSameConversationReport([race({ ...base, endOfTurn: nextAttempt() })]);
+    assert.include(held, "- Same conversation: 1 of 1 trials held what the driver can see.");
+    assert.include(held, "continued as the step's next attempt");
+    const missing = renderSameConversationReport([
+      race({ ...base, endOfTurn: nextAttempt(), check: checkWorkload("", "CHECK-1") }),
+    ]);
+    assert.include(missing, "- Same conversation: 0 of 1 trials");
+    // Sol S1: the old attempt already holds the first message, so condition (i)4 does not count.
+    const own = renderSameConversationReport([race({ ...base, endOfTurn: ownTurn() })]);
+    assert.include(own, "- Same conversation: 0 of 1 trials");
+    assert.include(
+      own,
+      "continued as the step's next attempt (delivered into a turn the old attempt opened itself (condition (i)4))",
+    );
+    // Sol S3: a record collected while a run was unfinished does not hold.
+    assert.isFalse(
+      raceOutcome(race({ ...base, endOfTurn: nextAttempt(), incomplete: "still running" })).passed,
+    );
+    assert.include(
+      missing,
+      "the continuation read the first message (its codeword once) (codeword on 0 line(s))",
+    );
+  });
+
+  it("fails a refused continuation and reports it", () => {
+    const base = {
+      raceClass: "end_of_turn" as const,
+      tool: null,
+      events: [event(1_020, { type: "steer.received", commandId: "race-test" })],
+    };
     const refused = raceOutcome(race({ ...base, endOfTurn: endOfTurn() }));
     assert.isFalse(refused.passed);
     assert.deepInclude(refused.holds, {
@@ -390,15 +559,29 @@ describe("end of turn (register § 3.6)", () => {
       ok: false,
       why: "no continuation, so no old turn to check",
     });
-    // Live, Claude: the continuation was attempted, then the adapter refused it (Fable 07:15 UTC).
+    // Claude: the continuation was attempted, then the adapter refused it (Fable 07:15 UTC).
     const attempted = race({
       ...base,
-      endOfTurn: endOfTurn({ continued: [continuation], reason: "adapter_refused" }),
+      endOfTurn: endOfTurn({
+        continued: [continuation],
+        reason: "adapter_refused",
+        continuation: {
+          outcome: "refused",
+          dispatched: null,
+          linked: null,
+          sameConversation: null,
+        },
+      }),
     });
     assert.include(
       renderRaceReport([attempted]),
       "**Not met: continuation refused (B1-14)** in 1 of 1 trials.",
     );
+    assert.deepInclude(raceOutcome(attempted).holds, {
+      part: "same-step continuation in a new turn epoch",
+      ok: false,
+      why: "1 continuations, 0 deliveries; ended blocked (adapter_refused); continuation refused",
+    });
     // Sol S5: no Send, or no evidence, is not reported as a refusal.
     const unsent = race({
       ...base,
@@ -407,38 +590,6 @@ describe("end of turn (register § 3.6)", () => {
       notSent: "no attempt registered",
     });
     assert.notInclude(renderRaceReport([unsent]), "Not met: continuation refused");
-    const leaked = raceOutcome(
-      race({
-        ...base,
-        endOfTurn: endOfTurn({
-          continued: [continuation],
-          delivered: [intoNewTurn],
-          delivery: storedNewTurn,
-          newTurnEpochs: [2],
-          oldTurnAfterEnd: { late: 1, notLate: 1 },
-        }),
-      }),
-    );
-    assert.deepInclude(leaked.holds, {
-      part: "old-turn output stored late",
-      ok: false,
-      why: "1 of 2 old-turn events not stored late",
-    });
-    const fellThrough = raceOutcome(
-      race({
-        ...base,
-        endOfTurn: endOfTurn({
-          continued: [continuation],
-          delivered: [{ ...intoNewTurn, attemptId: "att:2" }],
-          retargetedFrom: "att:1",
-        }),
-      }),
-    );
-    assert.deepInclude(fellThrough.holds, {
-      part: "no fall-through to a later unrelated turn",
-      ok: false,
-      why: "delivered to att:2; retargeted from att:1",
-    });
   });
 
   it("judges the receipt by the stored command and counts eligible trials only (Sol S1, S4)", () => {
@@ -455,15 +606,7 @@ describe("end of turn (register § 3.6)", () => {
     const passing = {
       ...base,
       events: [event(1_020, { type: "steer.received", commandId: "race-test" })],
-      endOfTurn: endOfTurn({
-        sendInterval: { lo: 990, hi: 1_010 },
-        deliveryState: "delivered",
-        continued: [continuation],
-        delivered: [intoNewTurn],
-        delivery: storedNewTurn,
-        newTurnEpochs: [2],
-        oldTurnAfterEnd: { late: 1, notLate: 0 },
-      }),
+      endOfTurn: nextAttempt({ sendInterval: { lo: 990, hi: 1_010 } }),
     };
     assert.isTrue(raceOutcome(race(passing)).passed);
     // Inconclusive, so it is listed but not counted toward the 2.
@@ -477,13 +620,21 @@ describe("end of turn (register § 3.6)", () => {
     const db = new NodeSqlite.DatabaseSync(":memory:");
     db.exec(`
       CREATE TABLE factory_events (seq INTEGER, event_json TEXT);
-      CREATE TABLE factory_attempts (attempt_id TEXT, run_id TEXT);
+      CREATE TABLE factory_attempts (attempt_id TEXT, run_id TEXT, step_id TEXT);
+      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT,
+        provider_thread_id TEXT);
       CREATE TABLE orchestration_v2_projection_turn_items (run_id TEXT, provider_turn_id TEXT,
         type TEXT, updated_at TEXT);
       CREATE TABLE factory_steering_commands (command_id TEXT, delivery_state TEXT,
         blocked_reason TEXT, undeliverable_reason TEXT, retargeted_from_attempt_id TEXT,
-        delivery_id TEXT, continued_from_epoch INTEGER);
-      INSERT INTO factory_attempts VALUES ('att:1', 'run:1'), ('att:2', 'run:2');
+        delivery_id TEXT, continued_from_epoch INTEGER, delivery_turn_epoch INTEGER);
+      CREATE TABLE factory_steering_continuations (attempt_id TEXT, turn_epoch INTEGER,
+        outcome TEXT, deliveries_json TEXT);
+      INSERT INTO factory_attempts VALUES ('att:1', 'run:1', 'step:1'), ('att:2', 'run:2', 'step:1');
+      INSERT INTO orchestration_v2_projection_runs VALUES ('run:1', 'th:1', 'up:1'),
+        ('run:2', 'th:1', 'up:1');
+      INSERT INTO factory_steering_continuations VALUES ('att:1', 1, 'dispatched',
+        '[{"commandId":"cmd","deliveryId":"d2"}]');
       INSERT INTO orchestration_v2_projection_turn_items VALUES
         ('run:1', 'pt:1', 'assistant_message', '2026-12-07T10:00:00.100Z'),
         ('run:1', 'pt:1', 'assistant_message', '2026-12-07T10:00:00.400Z'),
@@ -491,7 +642,7 @@ describe("end of turn (register § 3.6)", () => {
         ('run:1', 'pt:1', 'command_execution', '2026-12-07T10:00:00.450Z'),
         ('run:2', 'pt:1', 'assistant_message', '2026-12-07T10:00:00.480Z');
       INSERT INTO factory_steering_commands VALUES
-        ('cmd', 'delivered', NULL, NULL, NULL, 'd2', 1);
+        ('cmd', 'delivered', NULL, NULL, NULL, 'd2', 1, NULL);
     `);
     const t0 = Date.parse("2026-12-07T10:00:00.000Z");
     const insert = db.prepare("INSERT INTO factory_events VALUES (?, ?)");
@@ -501,8 +652,10 @@ describe("end of turn (register § 3.6)", () => {
       kind: string,
       late: boolean,
       payload: object,
+      attemptId = "att:1",
     ) => ({
-      attemptId: "att:1",
+      attemptId,
+      stepId: "step:1",
       turnEpoch: epoch,
       receivedAt: t0 + ms,
       kind,
@@ -521,14 +674,54 @@ describe("end of turn (register § 3.6)", () => {
         attemptId: "att:1",
         deliveryId: "d2",
       }),
-      at(790, 2, "action", false, { type: "action", itemKind: "turn.started" }),
-      at(800, 2, "action", false, { type: "action", itemKind: "assistant_message" }),
-      at(810, null, "steer", false, {
-        type: "steer.delivered",
-        commandId: "cmd",
-        attemptId: "att:1",
-        deliveryId: "d2",
+      // B1-14: dispatched once the old run ended, linked as the step's next attempt.
+      at(720, null, "steer", false, {
+        type: "steer.continuation_dispatched",
+        fromAttemptId: "att:1",
+        fromTurnEpoch: 1,
+        commandIds: ["cmd"],
+        runId: "run:2",
+        queuedAheadRunIds: [],
       }),
+      // Another turn's continuation is not this one.
+      at(730, null, "steer", false, {
+        type: "steer.continuation_dispatched",
+        fromAttemptId: "att:1",
+        fromTurnEpoch: 0,
+        commandIds: [],
+        runId: "run:9",
+        queuedAheadRunIds: ["run:8"],
+      }),
+      at(
+        760,
+        null,
+        "steer",
+        false,
+        {
+          type: "steer.continuation_linked",
+          attemptId: "att:2",
+          continuesAttemptId: "att:1",
+          fromTurnEpoch: 1,
+          cause: "continuation",
+        },
+        "att:2",
+      ),
+      at(790, 1, "action", false, { type: "action", itemKind: "turn.started" }, "att:2"),
+      at(800, 1, "action", false, { type: "action", itemKind: "assistant_message" }, "att:2"),
+      at(
+        810,
+        null,
+        "steer",
+        false,
+        {
+          type: "steer.delivered",
+          commandId: "cmd",
+          attemptId: "att:2",
+          deliveryId: "d2",
+          level: "turn_started",
+        },
+        "att:2",
+      ),
     ];
     rows.forEach((row, index) => insert.run(index + 1, JSON.stringify({ ...row, seq: index + 1 })));
     const read = (providerTurnId: string | null) =>
@@ -552,15 +745,23 @@ describe("end of turn (register § 3.6)", () => {
       reason: null,
       retargetedFrom: null,
       continued: [{ deliveryId: "d2", attemptId: "att:1" }],
-      delivered: [{ deliveryId: "d2", attemptId: "att:1" }],
-      delivery: { deliveryId: "d2", continuedFromEpoch: 1 },
-      newTurnEpochs: [2],
-      // Markers and steer events are not old-turn output; the new epoch is not the old turn.
+      delivered: [{ deliveryId: "d2", attemptId: "att:2", level: "turn_started" }],
+      delivery: { deliveryId: "d2", continuedFromEpoch: 1, turnEpoch: null },
+      continuation: {
+        outcome: "dispatched",
+        rowIncludesCommand: true,
+        dispatched: { commandIncluded: true, runId: "run:2", queuedAheadRunIds: [] },
+        linked: { attemptId: "att:2", cause: "continuation", sameStep: true, dispatchedRun: true },
+        sameConversation: true,
+      },
+      // The next attempt's turns are not the target attempt's.
+      newTurnEpochs: [],
+      // Markers and steer events are not old-turn output; the next attempt is not the old turn.
       oldTurnAfterEnd: { late: 1, notLate: 0 },
     });
     assert.strictEqual(endOfTurnEligibility(evidence), "eligible");
     // Read with the server's envelope (no epoch on steering events), a continuation still shows.
-    assert.isTrue(continuedIntoNewTurn(evidence));
+    assert.strictEqual(continuationPath(evidence), "next_attempt");
     assert.strictEqual(unbound.window.start, t0 + 9_000);
     assert.notStrictEqual(endOfTurnEligibility(unbound), "eligible");
   });

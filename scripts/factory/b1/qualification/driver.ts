@@ -1,9 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off globalDate:off globalFetch:off - A host-side trial driver; plain Node keeps it small.
 /**
  * B1-20 live trials, unscored, one guarded pilot home per trial. Commands: `run`, `steer`, `race`,
- * `drill`, `stop`, `fence` (claim-time fence check) and `hashes`; reports: `report`,
- * `steer-report`, `race-report`, `drill-report`, `stop-report`, `fence-report <out>`.
- * No arguments shows usage.
+ * `continuation`, `drill`, `stop`, `fence` and `hashes`; each has a `-report` command, plus
+ * `report`. No arguments shows usage.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -49,6 +48,9 @@ import {
   readEndOfTurnEvidence,
   RECONNECT_AWAY_MS,
   renderRaceReport,
+  renderSameConversationReport,
+  SAME_CONVERSATION_CORRECTION,
+  sameConversationRequest,
 } from "./races.ts";
 import { type ApplicationRow, type BlindPeriod } from "./applied.ts";
 import {
@@ -1404,6 +1406,23 @@ export const raceWorkloadHash = () =>
     )
     .digest("hex");
 
+/** The B1-14 same-conversation workload's hash: the end-of-turn recipe with its own texts. */
+export const sameConversationWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      canonical({
+        files: END_OF_TURN_WORKLOAD_FILES,
+        request: sameConversationRequest("<codeword>"),
+        correction: SAME_CONVERSATION_CORRECTION,
+        timing: { END_OF_TURN_POLL_MS },
+        baseWorkload: NodeFS.readFileSync(
+          NodePath.join(REPO, "docs/factory/b1/pilot/make-workload.sh"),
+          "utf8",
+        ),
+      }),
+    )
+    .digest("hex");
+
 /** The end-of-turn workload's hash, recorded with each end-of-turn trial. */
 export const endOfTurnWorkloadHash = () =>
   NodeCrypto.createHash("sha256")
@@ -1886,14 +1905,57 @@ async function runRaceTrial(
  * a one-word turn (A-2 recipe), timed on the coordinator clock with the session offset so the
  * report can say whether it fell inside the end-of-turn window. Texts and tokens are never logged.
  */
+/** B1-14: a continuation runs on the thread after its hand-off is delivered; the wait for it. */
+const CONTINUATION_RUN_WAIT_MS = 180_000;
+const RUN_ENDED = ["completed", "interrupted", "failed", "cancelled", "rolled_back"];
+
+/**
+ * Waits until no run on the request's threads is unfinished, so a continuation's check and its
+ * Applied verdict are read before the server stops. Returns whether one was still running.
+ */
+async function waitForThreadRuns(home: string, requestId: string, waitMs: number) {
+  const deadline = Date.now() + waitMs;
+  const running = () => {
+    const db = openDb(home);
+    try {
+      // Sol S4: a continuation still pending or starting has no run in the projection yet.
+      return (
+        db
+          .prepare(
+            `SELECT 1 FROM orchestration_v2_projection_runs
+             WHERE thread_id IN (SELECT r.thread_id FROM factory_attempts a
+               JOIN orchestration_v2_projection_runs r ON r.run_id = a.run_id
+               WHERE a.request_id = ?)
+               AND status NOT IN (${RUN_ENDED.map(() => "?").join(", ")})
+             UNION ALL
+             SELECT 1 FROM factory_steering_turn_ends t
+             JOIN factory_attempts a ON a.attempt_id = t.attempt_id
+             WHERE a.request_id = ? AND t.continuation IN ('pending', 'starting')
+             LIMIT 1`,
+          )
+          .get(requestId, ...RUN_ENDED, requestId) !== undefined
+      );
+    } finally {
+      db.close();
+    }
+  };
+  while (running()) {
+    if (Date.now() >= deadline) return true;
+    await sleep(1_000);
+  }
+  return false;
+}
+
 async function runEndOfTurnTrial(
   harness: TrialRecord["harness"],
   model: string,
   port: number,
   outDir: string,
+  variant: "race" | "same_conversation" = "race",
 ): Promise<void> {
   const startedAtMs = Date.now();
-  const trialId = `race-end-of-turn-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const sameConversation = variant === "same_conversation";
+  const trialId = `${sameConversation ? "continuation-same-conversation" : "race-end-of-turn"}-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const checkToken = `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`;
   const { home, server } = startPilot(trialId, port);
   const origin = `http://127.0.0.1:${port}`;
@@ -1949,7 +2011,8 @@ async function runEndOfTurnTrial(
       stops: stopsOf(home),
       trialId,
       raceClass: "end_of_turn",
-      workloadHash: endOfTurnWorkloadHash(),
+      workloadHash: sameConversation ? sameConversationWorkloadHash() : endOfTurnWorkloadHash(),
+      ...(sameConversation ? { variant: "same_conversation" as const } : {}),
       harness,
       model,
       ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
@@ -1970,9 +2033,10 @@ async function runEndOfTurnTrial(
       ...(endOfTurn === undefined ? {} : { endOfTurn }),
       ...(incomplete === undefined ? {} : { incomplete }),
     };
-    NodeFS.mkdirSync(NodePath.join(outDir, "race", harness), { recursive: true });
+    const folder = NodePath.join(outDir, sameConversation ? "continuation" : "race", harness);
+    NodeFS.mkdirSync(folder, { recursive: true });
     NodeFS.writeFileSync(
-      NodePath.join(outDir, "race", harness, `${trialId}.json`),
+      NodePath.join(folder, `${trialId}.json`),
       `${JSON.stringify(record, null, 2)}\n`,
       { flag: "wx" },
     );
@@ -1993,7 +2057,7 @@ async function runEndOfTurnTrial(
     const thread = pilotAsync(
       'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
       [home, trialId, harness, model],
-      END_OF_TURN_REQUEST,
+      sameConversation ? sameConversationRequest(checkToken) : END_OF_TURN_REQUEST,
     );
     let finished = false;
     void thread.then(() => (finished = true));
@@ -2045,7 +2109,7 @@ async function runEndOfTurnTrial(
           target: { stepId: read.stepId, seenAttemptId: read.attemptId },
           expectedIntentRevision: read.revision,
           kind: "steer",
-          content: correctionText(checkToken),
+          content: sameConversation ? SAME_CONVERSATION_CORRECTION : correctionText(checkToken),
         });
         const mapped = sentAtClientMs + calibration.offsetMs;
         sendInterval = {
@@ -2081,8 +2145,18 @@ async function runEndOfTurnTrial(
       if (ended !== undefined) break;
       await sleep(1_000);
     }
+    // B1-14: let a continuation the Send started finish before its evidence is read.
+    if (commandId !== null && requestId !== null)
+      await waitForThreadRuns(home, requestId, CONTINUATION_RUN_WAIT_MS);
     if (commandId !== null) await waitForVerdicts(home, [commandId], VERDICT_WAIT_MS);
-    write();
+    // Sol S4: checked again after the verdict wait, which a continuation can start or end in.
+    const runningAtRead =
+      commandId !== null && requestId !== null && (await waitForThreadRuns(home, requestId, 0));
+    write(
+      runningAtRead
+        ? "a run or continuation on the thread was still unfinished when the evidence was read"
+        : undefined,
+    );
     console.log(`${trialId}: ${status}, ${commandId === null ? `not sent (${notSent})` : "sent"}`);
   } catch (cause) {
     if (!written) write(redactToken(String(cause), token));
@@ -4285,6 +4359,56 @@ async function main(argv: ReadonlyArray<string>) {
     }
     return;
   }
+  if (command === "continuation") {
+    const [outDir, harness, model] = rest;
+    if (outDir === undefined || model === undefined) {
+      throw new Error(
+        "usage: driver.ts continuation <out-dir> <claudeAgent|codex> <model> [--trials N] [--base-port P]",
+      );
+    }
+    if (harness !== "claudeAgent" && harness !== "codex")
+      throw new Error(`unknown harness ${harness}`);
+    const option = (name: string, fallback: number) => {
+      const index = rest.indexOf(name);
+      return index === -1 ? fallback : Number(rest[index + 1]);
+    };
+    for (let trial = 0; trial < option("--trials", 1); trial += 1)
+      await runEndOfTurnTrial(
+        harness,
+        model,
+        option("--base-port", 47_500),
+        outDir,
+        "same_conversation",
+      );
+    return;
+  }
+  if (command === "continuation-report") {
+    const outDir = rest[0]!;
+    const records = ["claudeAgent", "codex"].flatMap((harness) => {
+      const dir = NodePath.join(outDir, "continuation", harness);
+      if (!NodeFS.existsSync(dir)) return [];
+      return NodeFS.readdirSync(dir)
+        .filter((name) => name.endsWith(".json"))
+        .map(
+          (name) =>
+            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as RaceTrialRecord,
+        );
+    });
+    for (const record of records) {
+      if (record.workloadHash !== sameConversationWorkloadHash())
+        throw new Error(
+          `${record.trialId}: ran a different same-conversation workload than this one`,
+        );
+    }
+    console.log(
+      [
+        renderSameConversationReport(records),
+        renderStopReport(records),
+        renderRerouteReport(records),
+      ].join("\n"),
+    );
+    return;
+  }
   if (command === "steer") {
     const [outDir, harness, model] = rest;
     if (outDir === undefined || model === undefined) {
@@ -4304,7 +4428,7 @@ async function main(argv: ReadonlyArray<string>) {
   }
   if (command !== "run")
     throw new Error(
-      "usage: driver.ts run|steer|race|drill|fence|stop|hashes|report|steer-report|race-report|drill-report|fence-report|stop-report ...",
+      "usage: driver.ts run|steer|race|continuation|drill|fence|stop|hashes|report|steer-report|race-report|continuation-report|drill-report|fence-report|stop-report ...",
     );
   const [outDir, harness, model, selector] = rest;
   if (outDir === undefined || model === undefined || selector === undefined) {

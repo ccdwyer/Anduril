@@ -975,3 +975,58 @@ Stop and 2 interrupt trials per harness, each with a 15000 ms claim delay.
   is never retried, so a later clean scan cannot override an earlier finding (Sol R4 and R5 on `5fe54e8497`). Any
   other error, such as an unreadable directory, still refuses the home, and the guard never falls back to `~/.t3`.
   `test-guard.sh` adds a churn case and a nested symlink case; the old guard refused 9 of the churn case's 20 checks.
+
+## B1-14 continuation evidence in the driver, and Codex smoke checks (2026-12-07, unscored)
+
+Steering's B1-14 slice 1 (`e53fc52c79`, merged at `62dfcd0c3e`) carries a Codex correction that missed its turn
+into the same step's next attempt, on the same thread. Per Fable 15:39 and 15:46 UTC, the driver now reads that
+evidence. Claude still refuses the continuation (`adapter_refused`) until Steering's slice 2 lands. Its
+same-conversation trial and the Question 8 end-of-turn comparison wait for that.
+
+- **End-of-turn race class.** A hand-off reaches the same step by one of two paths, and the report counts each:
+  - **Continued as the step's next attempt.** The stored hand-off continued from the ended turn. A
+    `steer.continuation_dispatched` names the command, a `steer.continuation_linked` continues the attempt, and
+    the hand-off is delivered at the linked attempt's first turn (`turn_started`). This path adds three parts:
+    - linked with cause `continuation` in the same step, on the dispatched run;
+    - the same conversation: the same thread and the same upstream conversation;
+    - no run queued ahead (Change B). Any run queued ahead is a miss, and the report counts it.
+  - **Condition (i)4.** The old attempt opened a newer turn itself and took the hand-off as an ordinary steer, and
+    the continuation row carrying the command is recorded `rerouted`. It is reported apart and never called a
+    continuation.
+  - A delivery to the linked attempt is not a fall-through.
+- **Same-conversation trial (`continuation`).** It uses the end-of-turn recipe with its own workload hash. The
+  first message carries a synthetic per-trial codeword. The correction asks for it without naming it, so it is
+  written once only if the next attempt read the earlier turn. The trial passes only when the hand-off continued
+  as the step's next attempt; condition (i)4 does not count, since the old attempt already has the message.
+- **Drain drill.** A held continuation must be dispatched only after the lift, with no run queued ahead, and be
+  linked with cause `continuation`. When Claude's adapter refuses every held continuation and nothing is
+  dispatched, that leg is reported not evaluable.
+- **Both runners** wait up to 180 s for the thread's runs, including a continuation still pending or starting,
+  before reading the evidence. A run still unfinished then makes the record incomplete, and an incomplete record
+  does not hold.
+
+### Codex smoke checks (driver `0fa99ffc60`, clean tree; `gpt-6-luna`)
+
+| Check             | Trials | Result                                                                                |
+| ----------------- | ------ | ------------------------------------------------------------------------------------- |
+| Same conversation | 1      | Continued as the next attempt; the codeword from the first message was written once   |
+| End-of-turn race  | 2      | Both eligible, both continued as the next attempt; the token was written once in each |
+| Drain drill       | 2      | 2 of 2 held; in one, both held Sends were dispatched together after the lift          |
+
+- **Every continuation:**
+  - was linked with cause `continuation` in the same step, on the dispatched run;
+  - stayed on the same thread and the same upstream conversation;
+  - had no run queued ahead (`queuedAheadRunIds` empty).
+- **Change A.** Two of the three end-of-turn Sends arrived after the turn ended and joined its continuation with no
+  `steer.continued`. The first driver build required that event; `6f9cf1f431` reads the stored epoch and the
+  dispatch instead. The table is from the same records re-read with the final driver, `0ebc28e2b9`, after Sol's
+  three rounds (APPROVE).
+- **Still failing in every end-of-turn and same-conversation trial:**
+  - Applied is `not_determined` (unclassified), since the pilot has no classifier, as in every earlier race run.
+  - "Old-turn output stored late" fails because the old run had ended before the continuation started, so no
+    old-turn output came after the end. Whether that part passes with nothing to check is Fable's call.
+- **Drain trial `drill-drain-9a875fcf`.** Both held Sends were still `received` at the lift. The first joined the
+  continuation. The second was Blocked `target_kept_changing` and was not re-routed before the trial ended.
+  The drill counts a refusal as released in order (Sol R2 S10), so it held. Reported to Steering.
+- **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
+  the pilot (D9, Chris 2026-12-07 15:19:53 UTC).

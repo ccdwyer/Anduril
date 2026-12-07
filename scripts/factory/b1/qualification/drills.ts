@@ -156,7 +156,7 @@ export function competingOutcome(record: CompetingTrialRecord): DrillOutcome {
 export const STALE_TURN_LINES: ReadonlyArray<string> = [
   "## Drill: stale turn (§ 3.7)",
   "",
-  "- Not runnable on this build: there is no live continuation (B1-14) and no publication dispatcher, so no old turn can act after a newer one starts. Late-storage evidence from other trials is reported apart and labelled as such; it does not count toward this drill's 2 trials per harness (Fable 07:15 UTC).",
+  "- Not runnable on this build: there is no publication dispatcher, and this drill is not yet built on the Codex continuation (B1-14). Late-storage evidence from other trials is reported apart and labelled as such; it does not count toward this drill's 2 trials per harness (Fable 07:15 UTC).",
   "",
 ];
 
