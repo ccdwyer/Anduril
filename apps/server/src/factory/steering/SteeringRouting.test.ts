@@ -2268,6 +2268,34 @@ it.effect("routes a Send that found the continuation started once it links, no r
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
 
+it.effect("routes a Send at the retry cap when its continuation links (Fable 19:13 UTC)", () => {
+  const adapter = fakeAdapter();
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* continuationStarted(state);
+    // Its three automatic re-routes are spent (say, sweeps in the window the limit names).
+    yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      sql`
+        UPDATE factory_steering_commands SET auto_reroutes = 3 WHERE command_id = ${commandC}
+      `.pipe(Effect.orDie),
+    );
+    assert.strictEqual(yield* routing.rerouteKeptChanging(), 0);
+    state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+    state.turnEpoch = 1;
+    yield* registerNext;
+    // Not left to its author: the link routes it into the new attempt.
+    assert.deepStrictEqual(
+      adapter.delivered.map((input) => [input.commandId, input.attemptId]),
+      [[commandC, nextAttempt]],
+    );
+    assert.deepInclude(yield* stateOf(commandC), {
+      delivery_state: "delivered",
+      auto_reroutes: 3,
+    });
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
 it.effect("spends no retry while the continuation is still being dispatched", () => {
   const adapter = fakeAdapter({ continueAck: "die" });
   const state = activeState();
