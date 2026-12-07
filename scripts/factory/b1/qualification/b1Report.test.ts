@@ -358,6 +358,35 @@ describe("B1-20 qualification report", () => {
       report,
       "- The `received`-at-lift shape is covered by Steering's unit test and the accepted unscored trials `drill-drain-766c3f0f` and `drill-drain-badb9ae8`, not by the scored trials (Fable 20:25 UTC).",
     );
+    // Fable 22:52 UTC: part 2 per harness apart from the pass, the unit test cited, and an
+    // ambiguous hold not kept listed for Fable.
+    const part2 = renderB1Report({
+      ...full(),
+      evidence: {
+        ...full().evidence,
+        drain: [
+          {
+            ...shaped("codex", ["joined"])[0]!,
+            trialId: "drill-drain-a",
+            drainPart2: { evaluated: false, why: "the lift did not finish (lift false)" },
+          },
+          {
+            ...shaped("codex", ["joined"])[0]!,
+            trialId: "drill-drain-b",
+            drainPart2: { evaluated: true, ok: false, why: "t-hold **not kept**" },
+          },
+        ],
+      },
+    });
+    assert.include(
+      part2,
+      "- Drain part 2, codex (Fable 22:52 UTC; never counted as a pass): evaluated in 1 of 2 trials, held in 0; not evaluable in 1 (drill-drain-a: the lift did not finish (lift false)).",
+    );
+    assert.include(
+      part2,
+      "- Drain part 2 did not hold in trial drill-drain-b (codex): a Send held after an ambiguous verdict was not kept through drain, freeze and lift (t-hold **not kept**) (Fable 22:52 UTC § 4)",
+    );
+    assert.include(report, "SteeringDrainHoldPersistence.test.ts");
     // No drain records: no line, the drill row already says so.
     const none = renderB1Report({ ...full(), evidence: { ...full().evidence, drain: [] } });
     assert.notInclude(none, "Drain at the lift");

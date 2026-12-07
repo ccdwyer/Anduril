@@ -90,6 +90,18 @@ export interface StopTrialRecord {
       }
     | null
     | "not read";
+  /**
+   * Smoke 7 (Fable 23:01 UTC): the Stop's hold released by a person after the watch, with
+   * `releaseStop`; absent when the trial was not asked to release it.
+   */
+  readonly release?: {
+    readonly sentAtMs: number;
+    /** The Stop hold's state just before the release; null when there was none. */
+    readonly holdBefore: string | null;
+    readonly answer:
+      | { readonly outcome: string; readonly heldBy: string | null }
+      | { readonly refused: string };
+  } | null;
   /** Runs with no completion when the watch ended; null when unread. */
   readonly runningAtEnd: number | null;
   readonly workload: {
@@ -226,8 +238,17 @@ export function renderStopTrialReport(records: ReadonlyArray<StopTrialRecord>): 
           : outcome.workloadChanged
             ? "**workload changed after the Stop**"
             : "workload unchanged after the Stop";
+      // Smoke 7: a release is shown with the hold before it; the hold above is read after it.
+      const release =
+        record.release === undefined
+          ? ""
+          : record.release === null
+            ? "; **release asked for but not sent**"
+            : "refused" in record.release.answer
+              ? `; **release refused** (${record.release.answer.refused}), hold before ${record.release.holdBefore ?? "none"}`
+              : `; release ${record.release.answer.outcome}${record.release.answer.heldBy === null ? "" : ` (still held by ${record.release.answer.heldBy})`}, hold before ${record.release.holdBefore ?? "none"}`;
       lines.push(
-        `- ${record.trialId} (${record.variant}): ${stop}; ${steer}; ${hold}; restarted runs ${record.restartedRuns?.length ?? "not read"}; ${workload}; runs still open at the end ${record.runningAtEnd ?? "not read"}.${outcome.toFable ? " **Goes to Fable before it counts.**" : ""}${record.incomplete === undefined ? "" : ` Incomplete: ${record.incomplete}.`}`,
+        `- ${record.trialId} (${record.variant}): ${stop}; ${steer}; ${hold}${release}; restarted runs ${record.restartedRuns?.length ?? "not read"}; ${workload}; runs still open at the end ${record.runningAtEnd ?? "not read"}.${outcome.toFable ? " **Goes to Fable before it counts.**" : ""}${record.incomplete === undefined ? "" : ` Incomplete: ${record.incomplete}.`}`,
         ...outcome.runs.map(({ run, actions }) => `  - ${describeRun(run, actions)}`),
         ...(record.driver === null
           ? []

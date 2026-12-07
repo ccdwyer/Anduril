@@ -394,6 +394,19 @@ Each item below is in force when Fable signs the merged amendment.
        0.80 on both harnesses, against a threshold of 0.8; a scored race correction below it is a miss and goes to
        Fable (item 27 condition 2). Expect it. Nobody rewords the correction text to raise the score.
 
+31. **Drain part 2 judged apart, with unit evidence (Fable, 2026-12-07 22:52 UTC).** No means exists to place a
+    hold that outlasts drain, freeze and lift without depending on the classifier, and none is built for the
+    drill. (1) Part 1 decides the scored drain trial: no hold is released except by its own recorded cause, and an
+    immaterial release under freeze starts nothing before the lift. (2) Part 2 is reported "Not evaluable" with the
+    reason, never counted as a pass. (3) Unit evidence in place of a live result:
+    `apps/server/src/factory/steering/SteeringDrainHoldPersistence.test.ts`, a test-only file showing a Send held
+    after an ambiguous verdict, a low-confidence verdict or a classifier failure stays held through drain, freeze
+    and a completed lift. (4) If a Send in a scored drain trial happens to be held after an ambiguous verdict and
+    stays held through all three phases, part 2 is evaluated for that trial and reported.
+32. **Smoke 7: a Stop and its release (Fable, 2026-12-07 23:01 UTC).** Option A also changes the Stop service and
+    the lift order. One Stop on an active run per harness, with its timing, then release of the hold with
+    `releaseStop`, joins the six smokes on the final candidate commit. Smoke 2 already exercises the lift.
+
 ## Still pending
 
 Each closes by Fable's ruling. None is decided here.
@@ -402,8 +415,8 @@ Each closes by Fable's ruling. None is decided here.
   19), and D9 condition 3, builder MCP isolation, closed again when smoke 4 passes on the final candidate commit
   (settled items 25 and 30).]
 - [PENDING: Fable's signature on the amendment blob that states the calibration values (settled item 27).]
-- [PENDING: the six smoke reruns on one clean final candidate commit, with their rules (settled item 24), after
-  Steering's Option A (settled item 28) and Live Progress's corrected checks (settled item 30) merge. The runs on
+- [PENDING: the seven smoke reruns on one clean final candidate commit, with their rules (settled items 24 and 32),
+  after Steering's Option A (settled item 28) and Live Progress's corrected checks (settled items 30 and 31) merge. The runs on
   `f52f3fd562` and `e84652e04b` do not count. The work-product check is closed (settled item 23).]
 - [PENDING: Fable's signature on the candidate `composer.md` blob `7c2d729409a71fa3e53c792a1c96756343e1665e`
   (settled item 29), once the smokes pass on the final candidate.]

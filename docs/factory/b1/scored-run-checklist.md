@@ -46,12 +46,12 @@ with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; th
       and the unit tests: the rollout does not show the full tool list.
 - [ ] D9 condition 4: Chris's pilot-scoped publication credential exists, and a real push or PR to the pilot's host
       is sampled for the outbound-effect D3 bound. Until then the bound is held; record it as held.
-- [ ] The six smoke reruns (Fable 21:11 UTC), all unscored, each once per harness unless stated, on one clean
+- [ ] The seven smoke reruns (Fable 21:11 and 23:01 UTC), all unscored, each once per harness unless stated, on one clean
       candidate commit with the flag on, the scored builder configuration and
       `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`, after Steering's runner, Composer's D9 condition 3
       slice, its fixture-tool fix and Live Progress's withheld-tool reader have merged, and then Steering's
       Option A (Fable 22:16 UTC) and Live Progress's classifier-aware drain and stale-turn checks (Fable 22:26
-      UTC). Every record carries `driverCommit`. All six rerun on that one final commit; the runs on
+      UTC). Every record carries `driverCommit`. All seven run on that one final commit; the runs on
       `f52f3fd562` and `e84652e04b` do not count, and their failures stay in the record as unscored smoke
       failures (live-progress.md).
 
@@ -64,6 +64,9 @@ with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; th
       5. **Immaterial message,** with the real classifier, after Fable accepts the calibration. It has not yet run
          live with a classifier.
       6. **Classifier canary:** a pass on the candidate commit.
+      7. **A Stop and its release** (Fable 23:01 UTC): one Stop on an active run, with its timing, then release
+         of the hold: `node $D stop $OUT <h> <m> no_steer --release`. The Stop report shows the hold before the
+         release, the release's answer and the hold after.
 
       A failure, or a `ran_after_turn`, `item_mismatch` or `recipient: null`, goes to Fable before any request to
       score. A later commit that changes factory server code or the driver means the affected smokes are rerun;
@@ -195,9 +198,10 @@ In the commands below, run each line once per harness:
   trials `drill-drain-766c3f0f` and `drill-drain-badb9ae8`, not by the scored trials (Fable 20:25 UTC condition 3).
   With the classifier on (Fable 22:26 UTC § 1), each release of a hold must name its own cause in the record, a
   verdict or a person's withdrawal, and a hold released as immaterial under freeze must start nothing before the
-  lift. The half that needs a hold placed without the classifier is "Not evaluable": no such means exists. So a
-  drain trial reads at best "not evaluable: every part the driver can check held"; that is not a pass, and the
-  scored report goes to Fable with it.
+  lift. Part 1 and the drill's other parts decide the trial (Fable 22:52 UTC). Part 2, a hold persisting through
+  drain, freeze and lift, is reported apart: "Not evaluable", never a pass, with the unit test
+  `SteeringDrainHoldPersistence.test.ts` cited in its place; or, when a Send received before the freeze was held
+  after an ambiguous verdict, evaluated for that trial and reported, and one not kept goes to Fable.
 - **Stale turn.** Evaluable on both harnesses (Fable 20:25 UTC). The fixture holds the publish call 15 s before it
   binds to its turn. In the stale trials the driver queues a Send and interrupts the call's turn, so a
   continuation starts in that window. The drill passes on the fence half: one refusal per stale call, zero claims,
@@ -324,6 +328,8 @@ Check `b1-report.md` before anyone reads it as a result:
       confidence. A refused call does not fail a trial. Codex's count is a lower bound. Every unparsed name is
       listed. A **GATE LEAK** (a withheld call that did not fail) stops the run when it happens. That trial does
       not count, `b1-report` holds the whole run, it goes to Fable, and D9 condition 3 reopens (Fable 21:50 UTC).
+- [ ] **Drain part 2.** The drain lines give part 2 apart from each trial's verdict, the unit test citation
+      is present, and the missing list names any evaluated part 2 that did not hold (Fable 22:52 UTC).
 - [ ] **Continuation waits.** The section on continuation waits and `step_ended` refusals gives each trial's
       classification wait separately, which counts in the correction's measured time against 30 s (Fable 22:16
       UTC condition 7). A `step_ended` refusal inside a wait window is listed in the missing list and goes to

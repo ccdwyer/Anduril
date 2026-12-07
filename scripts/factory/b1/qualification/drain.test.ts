@@ -136,9 +136,128 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       outcome.holds.filter((each) => !each.ok),
       [],
     );
-    // Fable 22:26 UTC § 1 part 2 is not evaluable, never a pass, so no drain trial holds yet.
-    assert.isFalse(outcome.passed);
-    assert.include(outcome.notEvaluable, INDEPENDENT_HOLD_NOT_EVALUABLE);
+    // Fable 22:52 UTC: part 1 and the other parts decide; part 2 stands apart, not evaluable here,
+    // with the unit test cited in its place.
+    assert.isTrue(outcome.passed);
+    assert.notInclude(outcome.notEvaluable, INDEPENDENT_HOLD_NOT_EVALUABLE);
+    assert.deepStrictEqual(outcome.part2, {
+      evaluated: false,
+      why: INDEPENDENT_HOLD_NOT_EVALUABLE,
+    });
+    assert.include(INDEPENDENT_HOLD_NOT_EVALUABLE, "SteeringDrainHoldPersistence.test.ts");
+  });
+
+  it("evaluates part 2 when a Send is held after an ambiguous verdict, apart from the pass (Fable 22:52 UTC § 4)", () => {
+    const base = record();
+    const drain = base.events.find((each) => (each.payload as { mode?: string }).mode === "drain")!;
+    const ambiguous = {
+      ...event({ type: "hold.ambiguous", holdId: "h:t-hold", commandId: "t-hold" }),
+      seq: drain.seq - 0.5,
+    } as FactoryEvent;
+    const heldRow = {
+      holdId: "h:t-hold",
+      commandId: "t-hold",
+      state: "held",
+      classification: "ambiguous",
+    };
+    const kept = drainOutcome(
+      record({
+        holdRows: [heldRow],
+        events: [...base.events, ambiguous].toSorted((a, b) => a.seq - b.seq),
+      }),
+    );
+    assert.deepStrictEqual(kept.part2, { evaluated: true, ok: true, why: "t-hold stayed held" });
+    assert.isTrue(kept.passed);
+    assert.include(
+      renderDrainReport([
+        record({
+          holdRows: [heldRow],
+          events: [...base.events, ambiguous].toSorted((a, b) => a.seq - b.seq),
+        }),
+      ]),
+      "held; part 2 evaluated (a Send held after an ambiguous verdict): held (t-hold stayed held);",
+    );
+    // Released after the drain was set, here by its author: part 1 attributes it, part 2 does not hold.
+    const release = event({
+      type: "hold.released",
+      holdId: "h:t-hold",
+      commandId: "t-hold",
+      classification: "immaterial",
+    });
+    const lost = drainOutcome(
+      record({
+        holdRows: [{ ...heldRow, state: "released", classification: "immaterial" }],
+        classifications: [
+          {
+            commandId: "t-hold",
+            attempt: 2,
+            classification: "immaterial",
+            cause: "author",
+            classifiedAt: EPOCH,
+          },
+        ],
+        events: [...base.events, ambiguous, release].toSorted((a, b) => a.seq - b.seq),
+      }),
+    );
+    assert.deepStrictEqual(lost.part2, { evaluated: true, ok: false, why: "t-hold **not kept**" });
+    assert.isTrue(lost.passed);
+    // Received after the freeze was set, it was never under the drain: not evaluated.
+    const late = drainOutcome(
+      record({
+        holdRows: [{ ...heldRow, holdId: "h:t-late", commandId: "t-late" }],
+        events: [
+          ...base.events,
+          event({ type: "steer.received", commandId: "t-late" }),
+          event({ type: "hold.ambiguous", holdId: "h:t-late", commandId: "t-late" }),
+        ],
+      }),
+    );
+    assert.deepStrictEqual(late.part2, { evaluated: false, why: INDEPENDENT_HOLD_NOT_EVALUABLE });
+    // Sol S1: received as needs_confirmation before the freeze, it is evaluated all the same.
+    const confirming = drainOutcome(
+      record({
+        holdRows: [{ ...heldRow, holdId: "h:t-confirm", commandId: "t-confirm" }],
+        events: [
+          {
+            ...event({ type: "steer.needs_confirmation", commandId: "t-confirm" }),
+            seq: drain.seq - 0.5,
+          } as FactoryEvent,
+          ...base.events,
+          event({ type: "hold.ambiguous", holdId: "h:t-confirm", commandId: "t-confirm" }),
+        ].toSorted((a, b) => a.seq - b.seq),
+      }),
+    );
+    assert.deepStrictEqual(confirming.part2, {
+      evaluated: true,
+      ok: true,
+      why: "t-confirm stayed held",
+    });
+    // Sol S2: a lift that did not finish leaves part 2 not evaluable, whatever the holds show.
+    const unlifted = drainOutcome(
+      record({
+        liftCompleted: false,
+        holdRows: [heldRow],
+        events: [...base.events, ambiguous].toSorted((a, b) => a.seq - b.seq),
+      }),
+    );
+    assert.deepStrictEqual(unlifted.part2, {
+      evaluated: false,
+      why: "the lift did not finish (lift false)",
+    });
+    // Sol R2 S2: a lift refused before any `open` was recorded says the same.
+    const refused = drainOutcome(
+      record({
+        liftCompleted: null,
+        holdRows: [heldRow],
+        events: [...base.events, ambiguous]
+          .filter((each) => (each.payload as { mode?: string }).mode !== "open")
+          .toSorted((a, b) => a.seq - b.seq),
+      }),
+    );
+    assert.deepStrictEqual(refused.part2, {
+      evaluated: false,
+      why: "the lift did not finish (lift not read)",
+    });
   });
 
   it("fails a new factory request under drain, a held open-turn steer and a lost hold", () => {
@@ -446,7 +565,6 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     assert.deepStrictEqual(outcome.notEvaluable, [
       CONTINUATION_REFUSED_NOT_EVALUABLE,
       liftGatheringNotEvaluable(null),
-      INDEPENDENT_HOLD_NOT_EVALUABLE,
     ]);
     // A continuation that ended before the lift started a turn under freeze.
     const early = drainOutcome(
@@ -530,10 +648,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       [],
     );
     // No attempt end in this record, so the 17:51 UTC check is named, not made (Sol S10).
-    assert.deepStrictEqual(held.notEvaluable, [
-      liftGatheringNotEvaluable(null),
-      INDEPENDENT_HOLD_NOT_EVALUABLE,
-    ]);
+    assert.deepStrictEqual(held.notEvaluable, [liftGatheringNotEvaluable(null)]);
     assert.deepInclude(codex([linked()], [dispatched()]).holds, {
       part: "a held continuation starts after the lift",
       ok: false,
@@ -616,10 +731,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ok: false,
       why: "none dispatched",
     });
-    assert.deepStrictEqual(failed.notEvaluable, [
-      liftGatheringNotEvaluable(null),
-      INDEPENDENT_HOLD_NOT_EVALUABLE,
-    ]);
+    assert.deepStrictEqual(failed.notEvaluable, [liftGatheringNotEvaluable(null)]);
   });
 
   it("fails a turn started under freeze, a continued open-turn steer and a hold-only lift (Sol R2)", () => {
@@ -723,14 +835,11 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ],
     });
     const outcome = drainOutcome(record_);
-    assert.deepStrictEqual(
-      outcome.holds.filter((each) => !each.ok),
-      [],
-    );
+    assert.isTrue(outcome.passed);
     assert.isFalse(outcome.holds.some((each) => each.part.includes("new turn")));
     assert.include(
       renderDrainReport([record_]),
-      `; not evaluable: Sends needing a new turn held under freeze and routed by the lift (both found the step ended, so neither could need a new turn); ${INDEPENDENT_HOLD_NOT_EVALUABLE}.`,
+      `; not evaluable: Sends needing a new turn held under freeze and routed by the lift (both found the step ended, so neither could need a new turn).`,
     );
     // Sol S7: undeliverable for another reason is not the build limit; the legs are judged.
     const other = drainOutcome(
@@ -743,20 +852,14 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
         ),
       }),
     );
-    assert.deepStrictEqual(other.notEvaluable, [
-      liftGatheringNotEvaluable(null),
-      INDEPENDENT_HOLD_NOT_EVALUABLE,
-    ]);
+    assert.deepStrictEqual(other.notEvaluable, [liftGatheringNotEvaluable(null)]);
     assert.isFalse(other.passed);
     // One Send routed early is a freeze failure, not a build limit.
     const leaked = drainOutcome(
       record({ sends: [...record_.sends.slice(0, 3), sent("new_turn_2", "routed", 5)] }),
     );
     assert.isFalse(leaked.passed);
-    assert.deepStrictEqual(leaked.notEvaluable, [
-      liftGatheringNotEvaluable(null),
-      INDEPENDENT_HOLD_NOT_EVALUABLE,
-    ]);
+    assert.deepStrictEqual(leaked.notEvaluable, [liftGatheringNotEvaluable(null)]);
   });
 
   it("needs the Sends held at a lift in one continuation (Fable 17:51 UTC)", () => {
@@ -943,16 +1046,13 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ],
     });
     const outcome = drainOutcome(blocked);
-    assert.deepStrictEqual(
-      outcome.holds.filter((each) => !each.ok),
-      [],
-    );
+    assert.isTrue(outcome.passed);
     assert.deepStrictEqual(outcome.blocked, [
       { label: "new_turn_2", reason: "target_kept_changing" },
     ]);
     assert.include(
       renderDrainReport([blocked]),
-      `  - drill-drain-1 (trigger done): **not evaluable**: every part the driver can check held; both new-turn Sends were still received at the lift; held Send new_turn_2 ended Blocked (target_kept_changing); not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded); ${INDEPENDENT_HOLD_NOT_EVALUABLE}.`,
+      `  - drill-drain-1 (trigger done): held; part 2 **not evaluable**, never counted as a pass: ${INDEPENDENT_HOLD_NOT_EVALUABLE}; both new-turn Sends were still received at the lift; held Send new_turn_2 ended Blocked (target_kept_changing); not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).`,
     );
     assert.deepStrictEqual(drainOutcome(record()).blocked, []);
     // A Block the automatic re-route superseded is not reported as the end.
@@ -1080,14 +1180,17 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       record(),
       record({ trialId: "drill-drain-2", notSent: "no tool wait seen", stock: null, sends: [] }),
     ]);
-    assert.include(report, "- drain: 0 of 2 trials held what the driver can see (2 needed).");
     assert.include(
       report,
-      `  - drill-drain-1 (trigger done): **not evaluable**: every part the driver can check held; both new-turn Sends were still received at the lift; not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded); ${INDEPENDENT_HOLD_NOT_EVALUABLE}.`,
+      "- drain: 1 of 2 trials held part 1 and every other part the driver can check (2 needed). Part 2 is reported on its own and never counted toward this (Fable 22:52 UTC): evaluated in 0, held in 0.",
     );
     assert.include(
       report,
-      "  - drill-drain-2 (trigger done): **did not hold**; not sent: no tool wait seen; failed:",
+      `  - drill-drain-1 (trigger done): held; part 2 **not evaluable**, never counted as a pass: ${INDEPENDENT_HOLD_NOT_EVALUABLE}; both new-turn Sends were still received at the lift; not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).`,
+    );
+    assert.include(
+      report,
+      `  - drill-drain-2 (trigger done): **did not hold**; part 2 **not evaluable**, never counted as a pass: ${INDEPENDENT_HOLD_NOT_EVALUABLE}; not sent: no tool wait seen; failed:`,
     );
     assert.include(
       report,
