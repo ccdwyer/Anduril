@@ -25,6 +25,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -65,6 +66,8 @@ const PILOT_MARKER = /^[0-9a-f]{32}\n?$/;
 
 /** Node runs a longer timer after 1 ms, so a PUT delay above it would not hold (Sol R3 S8). */
 const MAX_TIMER_MS = 2_147_483_647;
+/** The drill's claim delay: long enough to end a turn by hand, short enough to wait out. */
+const MAX_CLAIM_DELAY_MS = 60_000;
 
 /**
  * Run before the fixture's dispatcher or target starts (Sol R3 S7): its delay settings need a
@@ -74,6 +77,11 @@ export const checkDelays = Effect.gen(function* () {
   const claimDelay = yield* claimDelayMs;
   const { delayMs } = yield* targetConfig;
   if (claimDelay <= 0 && delayMs <= 0) return;
+  if (claimDelay > MAX_CLAIM_DELAY_MS) {
+    return yield* Effect.die(
+      new Error(`The publish fixture's claim delay must be at most ${MAX_CLAIM_DELAY_MS} ms.`),
+    );
+  }
   if (delayMs > MAX_TIMER_MS) {
     return yield* Effect.die(
       new Error(`The publish fixture's PUT delay must be at most ${MAX_TIMER_MS} ms.`),
@@ -402,36 +410,43 @@ export const layerOn = Layer.effect(
         },
         payload: encodePublication({ title, body }),
       });
-      // A live turn end cancels the call. With the drill's delay, the claim still runs, so the
-      // gate itself records the stale fence (Live Progress's smoke check, 2026-12-07).
-      const claimed = yield* claimDelay > 0
-        ? Effect.uninterruptible(Effect.andThen(Effect.sleep(Duration.millis(claimDelay)), claim))
-        : claim;
-      switch (claimed._tag) {
-        case "Duplicate":
-          return { _tag: "Duplicate", effectKey, state: claimed.state } as const;
-        case "KeyConflict":
-          return { _tag: "KeyConflict", effectKey } as const;
-        case "Refused":
-          return claimed.reason === "frozen"
-            ? ({ _tag: "Kept", effectKey } as const)
-            : ({ _tag: "Refused", effectKey, reason: claimed.reason } as const);
-        case "Claimed":
-          break;
-      }
-      const sent = yield* dispatcher.dispatch(effectKey);
-      switch (sent._tag) {
-        case "Confirmed":
-          return { _tag: "Published", effectKey, remoteRef: sent.remoteRef } as const;
-        case "Rejected":
-          return { _tag: "Rejected", effectKey } as const;
-        case "Ambiguous":
-          return { _tag: "Ambiguous", effectKey } as const;
-        case "Refused":
-          return { _tag: "Refused", effectKey, reason: sent.reason } as const;
-        case "NotDispatchable":
-          return { _tag: "Duplicate", effectKey, state: sent.state } as const;
-      }
+      const claimAndSend = Effect.gen(function* () {
+        const claimed = yield* claim;
+        switch (claimed._tag) {
+          case "Duplicate":
+            return { _tag: "Duplicate", effectKey, state: claimed.state } as const;
+          case "KeyConflict":
+            return { _tag: "KeyConflict", effectKey } as const;
+          case "Refused":
+            return claimed.reason === "frozen"
+              ? ({ _tag: "Kept", effectKey } as const)
+              : ({ _tag: "Refused", effectKey, reason: claimed.reason } as const);
+          case "Claimed":
+            break;
+        }
+        const sent = yield* dispatcher.dispatch(effectKey);
+        switch (sent._tag) {
+          case "Confirmed":
+            return { _tag: "Published", effectKey, remoteRef: sent.remoteRef } as const;
+          case "Rejected":
+            return { _tag: "Rejected", effectKey } as const;
+          case "Ambiguous":
+            return { _tag: "Ambiguous", effectKey } as const;
+          case "Refused":
+            return { _tag: "Refused", effectKey, reason: sent.reason } as const;
+          case "NotDispatchable":
+            return { _tag: "Duplicate", effectKey, state: sent.state } as const;
+        }
+      });
+      if (claimDelay <= 0) return yield* claimAndSend;
+      // A live turn end cancels the call. With the drill's delay, the claim and its send run
+      // apart from the call, so the gate itself records a stale fence, and a publication claimed
+      // while the turn was open is still sent (Live Progress's smoke check, 2026-12-07).
+      return yield* Fiber.join(
+        yield* Effect.forkDetach(
+          Effect.andThen(Effect.sleep(Duration.millis(claimDelay)), claimAndSend),
+        ),
+      );
     });
     return FactoryPublishFixture.of({ publish });
   }),

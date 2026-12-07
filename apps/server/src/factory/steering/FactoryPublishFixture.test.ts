@@ -416,16 +416,28 @@ it.effect(
         reason: "interrupted",
       });
       // The provider drops its in-flight tool call when the turn ends.
-      const cancelling = yield* Effect.forkChild(Fiber.interrupt(call));
-      for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
+      yield* Fiber.interrupt(call);
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(call)));
       yield* TestClock.adjust("1 second");
-      yield* Fiber.join(cancelling);
-      assert.deepStrictEqual(yield* published, []);
+      const events = yield* effectEvents.pipe(Effect.repeat({ until: (rows) => rows.length > 0 }));
       assert.deepStrictEqual(
-        (yield* effectEvents).map((payload) => [payload.type, payload.reason]),
+        events.map((payload) => [payload.type, payload.reason]),
         [["effect.blocked", "stale_fence"]],
       );
+      assert.deepStrictEqual(yield* published, []);
     }).pipe(Effect.provide(fixtureWith({ T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS: 1000 }))),
+);
+
+it.effect("a call cancelled while its turn stays open still sends what it claims", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const call = yield* Effect.forkChild(publish("Kept going"));
+    for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
+    yield* Fiber.interrupt(call);
+    yield* TestClock.adjust("1 second");
+    const sent = yield* published.pipe(Effect.repeat({ until: (rows) => rows.length > 0 }));
+    assert.strictEqual(sent.length, 1);
+  }).pipe(Effect.provide(fixtureWith({ T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS: 1000 }))),
 );
 
 it.live("with a target delay the claim stays sent and unconfirmed until the target answers", () =>
@@ -475,6 +487,13 @@ it.effect("the delay settings refuse to start outside a pilot home the helper ma
     assert.isFalse(yield* starts(claimDelay, homeLayer({ nested: true })));
     assert.isFalse(yield* starts(claimDelay, homeLayer({ marker: false })));
     assert.isTrue(yield* starts(claimDelay, pilotHome));
+    // Bounded, so a cancelled call or a shutdown never waits long on the drill's delay.
+    assert.isFalse(
+      yield* starts({ T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS: 60_001 }, pilotHome),
+    );
+    assert.isTrue(
+      yield* starts({ T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS: 60_000 }, pilotHome),
+    );
     // Past Node's timer limit a PUT delay would fire at once; it refuses even in a pilot home.
     assert.isFalse(
       yield* starts({ T3CODE_FACTORY_PUBLISH_FIXTURE_DELAY_MS: 2_147_483_648 }, pilotHome),
