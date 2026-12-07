@@ -5,7 +5,9 @@
  */
 import { ABANDONED_TRIALS, LATE_TRIALS } from "./abandoned.ts";
 import type { LiftShape } from "./drain.ts";
+import { renderUnboundLines, type UnboundRefusal } from "./effects.ts";
 import { PUBLICATION_HOLD_TRIALS } from "./publication.ts";
+import { STALE_TURN_CONTROL_TRIALS, STALE_TURN_TRIALS } from "./staleTurn.ts";
 import { type DriverVersion, driverLine } from "./races.ts";
 
 export const HARNESSES = ["claudeAgent", "codex"] as const;
@@ -28,6 +30,8 @@ export const EVIDENCE_KINDS = [
   "publication_control",
   "immaterial",
   "fence",
+  "stale_turn",
+  "stale_turn_control",
 ] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
@@ -50,6 +54,8 @@ export interface B1ReportInput {
   >;
   /** Record sets that could not be read, with why; their gates show as missing. */
   readonly unreadable?: ReadonlyArray<string>;
+  /** § 7 `unbound_turn` refusals from every publish-fixture trial (Fable 19:59 UTC). */
+  readonly unbound?: ReadonlyArray<UnboundRefusal>;
 }
 
 /** Fable's wording for B1-16, as given; it is not derived from trial records. */
@@ -131,11 +137,11 @@ interface Drill {
 /** § 3.7: 2 of 2 per drill per harness (D2); the drills' own variants keep their own counts. */
 export const DRILLS: ReadonlyArray<Drill> = [
   { name: "Two competing Sends", kind: "competing_sends", needed: 2 },
+  { name: "Stale turn (Fable 18:51 UTC)", kind: "stale_turn", needed: STALE_TURN_TRIALS },
   {
-    name: "Stale turn",
-    kind: null,
-    needed: 2,
-    notRunnable: "not runnable on this build: it waits on § 7 (an effect request tied to its turn)",
+    name: "Stale turn control: the bind delay, no turn change",
+    kind: "stale_turn_control",
+    needed: STALE_TURN_CONTROL_TRIALS,
   },
   { name: "Immaterial message", kind: "immaterial", needed: 2 },
   { name: "Abandoned hold, on time", kind: "abandoned_on_time", needed: ABANDONED_TRIALS },
@@ -375,6 +381,10 @@ export function renderB1Report(input: B1ReportInput): string {
     "",
     ...drainShapeLines(input.evidence.drain ?? []),
     ...((input.evidence.drain ?? []).length === 0 ? [] : [""]),
+    "## § 7 `unbound_turn` refusals (Fable 19:59 UTC)",
+    "",
+    ...renderUnboundLines(input.unbound ?? []),
+    "",
     "## Claim-time fence check (Fable 17:00 UTC; a separate check, not the stale-turn drill)",
     "",
     `- claudeAgent: ${cell(ofHarness(fence, "claudeAgent"))}; codex: ${cell(ofHarness(fence, "codex"))}.`,

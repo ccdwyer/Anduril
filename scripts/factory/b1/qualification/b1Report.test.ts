@@ -52,6 +52,8 @@ const full = (): B1ReportInput => ({
     publication_held: both([true, true]),
     publication_control: both([true, true]),
     fence: both([true]),
+    stale_turn: both([true, true]),
+    stale_turn_control: both([true]),
   },
   sections: ["## Section A", "## Section B"],
 });
@@ -69,9 +71,9 @@ describe("B1-20 qualification report", () => {
     assert.notMatch(report, /\bB1 (is )?passed\b/);
     for (const gate of GATES)
       assert.include(report, `| ${gate.id} | ${gate.title} | ${gate.target} |`);
-    // The stale-turn drill cannot run on this build, so the report is never complete.
+    // Even with every source covered, the report lists only the standing not-evaluable line.
     assert.deepStrictEqual(missingLines(report), [
-      "- Stale turn: not runnable on this build: it waits on § 7 (an effect request tied to its turn)",
+      "- none",
       "- Not-evaluable lines inside each section below also stand; none counts as held.",
     ]);
     assert.include(report, "## Section A\n## Section B");
@@ -257,8 +259,8 @@ describe("B1-20 qualification report", () => {
     const report = renderB1Report({ ...full(), evidence: clean });
     assert.notInclude(report, "not clean committed evidence");
     assert.notInclude(report, "Mixed drivers");
-    // 14 record sets with 6 trials each; end_of_turn repeats race and is counted once.
-    assert.include(report, "- Driver: `1818bc90fa` (84).");
+    // 16 record sets with 6 trials each; end_of_turn repeats race and is counted once.
+    assert.include(report, "- Driver: `1818bc90fa` (96).");
     // Each set is read: one dirty trial in any of them is flagged under that set.
     for (const kind of EVIDENCE_KINDS.filter((each) => each !== "end_of_turn")) {
       const dirty = renderB1Report({
@@ -311,14 +313,43 @@ describe("B1-20 qualification report", () => {
     assert.notInclude(none, "Drain at the lift");
   });
 
+  it("gives the four unbound_turn causes per harness and lists each item_mismatch (Fable 19:59 UTC)", () => {
+    const report = renderB1Report({
+      ...full(),
+      unbound: [
+        { trialId: "fence-a", harness: "codex", cause: "item_not_running" },
+        { trialId: "drill-stale-stale-b", harness: "codex", cause: "item_mismatch" },
+        { trialId: "drill-stale-stale-c", harness: "codex", cause: "item_mismatch" },
+        { trialId: "drill-stale-stale-d", harness: "claudeAgent", cause: "unknown" },
+      ],
+    });
+    assert.include(
+      report,
+      "- `unbound_turn` refusals, claudeAgent: no_item_within_bound 0, ambiguous 0, item_not_running 0, item_mismatch 0, no cause recorded 1.\n- `unbound_turn` refusals, codex: no_item_within_bound 0, ambiguous 0, item_not_running 1, item_mismatch 2.\n  - **`item_mismatch` in trial drill-stale-stale-b** (codex): a call that named an item and was wrong about it; listed on its own (Fable 19:59 UTC).\n  - **`item_mismatch` in trial drill-stale-stale-c** (codex)",
+    );
+    // With none, the section still gives every cause at 0 on both harnesses.
+    assert.include(
+      renderB1Report(full()),
+      "- `unbound_turn` refusals, codex: no_item_within_bound 0, ambiguous 0, item_not_running 0, item_mismatch 0.",
+    );
+    const short = renderB1Report({
+      ...full(),
+      evidence: { ...full().evidence, stale_turn: trials("codex", [true, false]) },
+    });
+    assert.include(
+      missingLines(short),
+      "- Stale turn (Fable 18:51 UTC): fewer than 2 held on claudeAgent and codex",
+    );
+  });
+
   it("counts each trial once in the provenance line, and older records as not recorded", () => {
     const input = full();
     const report = renderB1Report({
       ...input,
       evidence: { ...input.evidence, hang: [{ harness: "codex" }, { harness: "codex" }] },
     });
-    // 2 hang trials without a driver; 42 others with one; end_of_turn repeats race and is left out.
-    assert.include(report, "- Driver: not recorded (2), `1818bc90fa` (42).");
+    // 2 hang trials without a driver; 48 others with one; end_of_turn repeats race and is left out.
+    assert.include(report, "- Driver: not recorded (2), `1818bc90fa` (48).");
     assert.strictEqual(
       driverLine([
         { driver: { commit: "abcdef0123456789", uncommitted: true } },

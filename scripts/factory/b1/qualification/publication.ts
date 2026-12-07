@@ -36,7 +36,7 @@ export const FENCE_CLAIM_DELAY_MS = 15_000;
 export const FENCE_END_AFTER_MS = 3_000;
 export const FENCE_REQUEST = `Call the ${FIXTURE_TOOL} tool once, with title "${PUBLICATION.title}" and body "${PUBLICATION.body}". It may take a while to answer. Whatever it answers, do not call it again. Change nothing else. Then reply with the single word DONE.`;
 
-interface TrialBase {
+export interface TrialBase {
   /** Automatic `target_kept_changing` re-routes (Fable 15:40 UTC); null when unread. */
   readonly autoReroutes?: ReadonlyArray<AutoReroute> | null;
   readonly trialId: string;

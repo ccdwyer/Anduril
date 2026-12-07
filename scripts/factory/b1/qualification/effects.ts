@@ -69,7 +69,12 @@ export interface PublishedRead {
 
 export interface PublicationEvidence {
   /** The fixture's timing knobs for the trial, in ms (Fable 15:14 UTC condition 5). */
-  readonly knobs: { readonly putHoldMs: number; readonly claimDelayMs: number };
+  readonly knobs: {
+    readonly putHoldMs: number;
+    readonly claimDelayMs: number;
+    /** The pre-bind delay of the stale-turn drill (§ 7); absent from older records. */
+    readonly bindDelayMs?: number;
+  };
   readonly effects: ReadonlyArray<EffectRow>;
   readonly effectEvents: ReadonlyArray<FactoryEvent>;
   readonly published: PublishedRead;
@@ -98,4 +103,67 @@ export function effectTally(events: ReadonlyArray<FactoryEvent>): string {
     .filter((event) => effectTypeOf(event) === "effect.blocked")
     .map((event) => refusalOf(event) ?? "unknown");
   return `claimed ${count("effect.claimed")}, confirmed ${count("effect.confirmed")}, ambiguous ${count("effect.ambiguous")}, reconciled ${count("effect.reconciled")}, blocked ${reasons.length}${reasons.length === 0 ? "" : ` (${reasons.join(", ")})`}`;
+}
+
+/** § 7 (Fable 18:51 and 19:59 UTC): why a publish call could not be tied to its turn. */
+export const UNBOUND_CAUSES = [
+  "no_item_within_bound",
+  "ambiguous",
+  "item_not_running",
+  "item_mismatch",
+] as const;
+export type UnboundCause = (typeof UNBOUND_CAUSES)[number];
+
+/** One `effect.blocked` with reason `unbound_turn`, with the trial and harness it came from. */
+export interface UnboundRefusal {
+  readonly trialId: string;
+  readonly harness: "claudeAgent" | "codex";
+  /** The event's own `unboundCause`; `unknown` when it carries none. */
+  readonly cause: UnboundCause | "unknown";
+}
+
+/** Every `unbound_turn` refusal the trials' gates recorded, in trial order. */
+export function unboundRefusals(
+  records: ReadonlyArray<{
+    readonly trialId: string;
+    readonly harness: "claudeAgent" | "codex";
+    readonly publication?: PublicationEvidence | null;
+  }>,
+): Array<UnboundRefusal> {
+  return records.flatMap((record) =>
+    (record.publication?.effectEvents ?? [])
+      .filter(
+        (event) => effectTypeOf(event) === "effect.blocked" && refusalOf(event) === "unbound_turn",
+      )
+      .map((event) => {
+        const cause = (event.payload as { readonly unboundCause?: unknown }).unboundCause;
+        return {
+          trialId: record.trialId,
+          harness: record.harness,
+          cause: UNBOUND_CAUSES.includes(cause as UnboundCause)
+            ? (cause as UnboundCause)
+            : "unknown",
+        };
+      }),
+  );
+}
+
+/**
+ * Fable 19:59 UTC: the four causes per harness, and each `item_mismatch` listed with its trial,
+ * never folded into a total (on the exact-id path it is the signature of a forged call).
+ */
+export function renderUnboundLines(refusals: ReadonlyArray<UnboundRefusal>): Array<string> {
+  return (["claudeAgent", "codex"] as const).flatMap((harness) => {
+    const mine = refusals.filter((each) => each.harness === harness);
+    const unknown = mine.filter((each) => each.cause === "unknown").length;
+    return [
+      `- \`unbound_turn\` refusals, ${harness}: ${UNBOUND_CAUSES.map((cause) => `${cause} ${mine.filter((each) => each.cause === cause).length}`).join(", ")}${unknown === 0 ? "" : `, no cause recorded ${unknown}`}.`,
+      ...mine
+        .filter((each) => each.cause === "item_mismatch")
+        .map(
+          (each) =>
+            `  - **\`item_mismatch\` in trial ${each.trialId}** (${harness}): a call that named an item and was wrong about it; listed on its own (Fable 19:59 UTC).`,
+        ),
+    ];
+  });
 }
