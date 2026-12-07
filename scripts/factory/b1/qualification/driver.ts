@@ -50,6 +50,21 @@ import {
   mentionsOf,
   renderDrillReport,
 } from "./drills.ts";
+import {
+  ABANDONED_TEXT,
+  ABANDONED_TRIALS,
+  type AbandonedTrialRecord,
+  type AbandonedVariant,
+  authorViewOf,
+  type Deadlines,
+  DRILL_DEADLINES,
+  HELD_FOR_FACTOR,
+  LATE_RESTART_AFTER_MS,
+  LATE_STOP_AFTER_MS,
+  REAL_DEADLINES,
+  RECONNECT_MS,
+  renderAbandonedReport,
+} from "./abandoned.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 import {
   type Calibration,
@@ -551,15 +566,49 @@ async function runTrial(
 }
 
 /** A fresh pilot home and its server, started in the background. */
-function startPilot(id: string, port: number) {
+function startPilot(id: string, port: number, deadlines?: Deadlines) {
   const home = pilot("pilot_setup").trim().split("\n").at(-1)!;
   console.log(`${id}: home ${home}, port ${port}`);
+  return { home, ...servePilot(home, port, deadlines) };
+}
+
+const DEADLINE_VARIABLES = {
+  authorMs: "T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS",
+  ownerMs: "T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS",
+} as const;
+
+/**
+ * The home's server. Drill deadlines reach pilot_serve only when given, never from this shell.
+ * With them, the log is read for the one line naming the deadlines in use; the rest (it carries
+ * the pairing link) is never kept or written.
+ */
+function servePilot(home: string, port: number, deadlines?: Deadlines) {
+  const env = { ...process.env };
+  for (const name of Object.values(DEADLINE_VARIABLES)) delete env[name];
+  if (deadlines !== undefined) {
+    env[DEADLINE_VARIABLES.authorMs] = String(deadlines.authorMs);
+    env[DEADLINE_VARIABLES.ownerMs] = String(deadlines.ownerMs);
+  }
   const server = NodeChildProcess.spawn(
     "bash",
     ["-c", `source "${PILOT}" && pilot_serve "$0" "$1"`, home, String(port)],
-    { stdio: ["ignore", "ignore", "ignore"] },
+    { env, stdio: ["ignore", deadlines === undefined ? "ignore" : "pipe", "ignore"] },
   );
-  return { home, server };
+  let logged: Deadlines | null = null;
+  let tail = "";
+  server.stdout?.on("data", (chunk: Buffer) => {
+    if (logged !== null) return;
+    tail = (tail + chunk.toString()).slice(-4_096);
+    const match =
+      /factory\.steering\.escalation-deadlines\s*\{\s*authorMs:\s*(\d+),\s*ownerMs:\s*(\d+)\s*\}/.exec(
+        tail,
+      );
+    if (match !== null) {
+      logged = { authorMs: Number(match[1]), ownerMs: Number(match[2]) };
+      tail = "";
+    }
+  });
+  return { server, startedAtMs: Date.now(), logged: () => logged };
 }
 
 /** Waits for the server and adds the prepared workload as a project. */
@@ -583,7 +632,7 @@ async function addProject(id: string, home: string, port: number) {
   if (added.code !== 0) throw new Error(`${id}: project add exited ${added.code}`);
 }
 
-async function stopPilot(id: string, home: string, server: NodeChildProcess.ChildProcess) {
+async function stopServer(home: string, server: NodeChildProcess.ChildProcess) {
   const exited = new Promise((resolve) =>
     server.exitCode === null ? server.on("exit", resolve) : resolve(null),
   );
@@ -592,6 +641,10 @@ async function stopPilot(id: string, home: string, server: NodeChildProcess.Chil
     server.kill("SIGTERM");
   }
   await exited;
+}
+
+async function stopPilot(id: string, home: string, server: NodeChildProcess.ChildProcess) {
+  await stopServer(home, server);
   if (!(await guarded('pilot_clean "$0"', home))) {
     throw new Error(`${id}: pilot_clean refused ${home}; check it before removing it`);
   }
@@ -634,21 +687,50 @@ export const steerWorkloadHash = () =>
  * One RPC client on the server's WebSocket, signed in with a bearer token through a WebSocket
  * ticket. Neither the token nor the ticket is logged.
  */
-async function steeringClient(origin: string, token: string) {
+/** An attempt that ran out of time, as opposed to a refusal it saw (Sol S10). */
+const deadlinePassed = (message: string) =>
+  Object.assign(new Error(message), { name: "SteeringDeadlinePassed" });
+
+/** `deadlineAt` is on the monotonic `performance.now()` clock (Sol S9). */
+async function steeringClient(origin: string, token: string, deadlineAt?: number) {
+  // Whole milliseconds: AbortSignal.timeout throws on a fraction.
+  const left = () => Math.max(1, Math.ceil((deadlineAt ?? 0) - performance.now()));
+  const expired = () => deadlineAt !== undefined && performance.now() >= deadlineAt;
+  if (expired()) throw deadlinePassed("steering client deadline passed");
   const response = await fetch(`${origin}/api/auth/websocket-ticket`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}` },
+    ...(deadlineAt === undefined ? {} : { signal: AbortSignal.timeout(left()) }),
   });
   if (!response.ok) throw new Error(`websocket ticket refused: HTTP ${response.status}`);
   const { ticket } = (await response.json()) as { ticket: string };
+  if (expired()) throw deadlinePassed("steering client deadline passed");
   const socket = new WebSocket(
     `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=2&wsTicket=${encodeURIComponent(ticket)}`,
   );
   await new Promise<void>((resolve, reject) => {
-    socket.addEventListener("open", () => resolve(), { once: true });
-    socket.addEventListener("error", () => reject(new Error("steering socket failed")), {
-      once: true,
-    });
+    const timer =
+      deadlineAt === undefined
+        ? undefined
+        : setTimeout(() => {
+            socket.close();
+            reject(deadlinePassed("steering socket timed out"));
+          }, left());
+    socket.addEventListener(
+      "open",
+      () => {
+        clearTimeout(timer);
+        if (!expired()) return resolve();
+        socket.close();
+        reject(deadlinePassed("steering socket opened after the deadline"));
+      },
+      { once: true },
+    );
+    socket.addEventListener(
+      "error",
+      () => (clearTimeout(timer), reject(new Error("steering socket failed"))),
+      { once: true },
+    );
   });
   const pending = new Map<
     string,
@@ -1230,7 +1312,8 @@ async function runRaceTrial(
       refused: redactToken(String(cause), token),
       answeredAtMs: null,
     }));
-  const write = (incomplete?: string) => {
+  const write = (failure?: string) => {
+    let incomplete = failure;
     let events: Array<FactoryEvent> = [];
     let commandRows = 0;
     let commandStepId: string | null = null;
@@ -1619,6 +1702,315 @@ async function runCompetingTrial(
   }
 }
 
+/** The abandoned-hold drill's workload: the race workload, its own correction and deadlines. */
+export const abandonedWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      canonical({
+        race: raceWorkloadHash(),
+        correction: ABANDONED_TEXT,
+        deadlines: DRILL_DEADLINES,
+        late: { LATE_STOP_AFTER_MS, LATE_RESTART_AFTER_MS },
+      }),
+    )
+    .digest("hex");
+
+/**
+ * B1-20 drill (§ 3.7), abandoned hold: one trial. A correction sent during the fixture's tool is
+ * held ambiguous and never clarified (Fable 22:50 UTC Ruling 2), then watched until twice the
+ * owner deadline. late_sweep stops the server before the author deadline and starts it again once
+ * both have passed, so one sweep escalates both. The text and the session are never logged.
+ */
+async function runAbandonedTrial(
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+  variant: AbandonedVariant,
+): Promise<void> {
+  const startedAtMs = Date.now();
+  const trialId = `drill-abandoned-${variant === "late_sweep" ? "late-" : ""}${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const dir = NodePath.join(outDir, "drill", harness);
+  NodeFS.mkdirSync(NodePath.join(dir, "plans"), { recursive: true });
+  // Fable 03:16 UTC condition 3: both sets of deadlines are on disk before the server starts.
+  const deadlines = { shortened: DRILL_DEADLINES, real: REAL_DEADLINES, writtenAtMs: Date.now() };
+  NodeFS.writeFileSync(
+    NodePath.join(dir, "plans", `${trialId}.json`),
+    `${JSON.stringify({ trialId, variant, deadlines }, null, 2)}\n`,
+    { flag: "wx" },
+  );
+  const first = startPilot(trialId, port, DRILL_DEADLINES);
+  const { home } = first;
+  let server = first.server;
+  const starts: Array<ReturnType<typeof servePilot>> = [first];
+  const origin = `http://127.0.0.1:${port}`;
+  let session = "";
+  let client: Awaited<ReturnType<typeof steeringClient>> | null = null;
+  let requestId: string | null = null;
+  let commandId: string | null = null;
+  let answer: RaceAnswer | null = null;
+  let notSent: string | undefined;
+  let outage: AbandonedTrialRecord["outage"] = null;
+  let status = "unknown";
+  let written = false;
+  const composerSeen: AbandonedTrialRecord["composerSeen"] = {};
+  let holdId: string | null = null;
+  let heldSeenAtMs: number | null = null;
+  const holdRow = (db: NodeSqlite.DatabaseSync) =>
+    db
+      .prepare(
+        `SELECT hold_id AS holdId, created_at AS createdAt, state, classification,
+           escalation_level AS escalationLevel
+         FROM factory_steering_holds WHERE command_id = ? ORDER BY created_at, hold_id LIMIT 1`,
+      )
+      .get(commandId ?? "") as
+      | {
+          holdId: string;
+          createdAt: string;
+          state: string;
+          classification: string;
+          escalationLevel: string | null;
+        }
+      | undefined;
+  // What the composer renders for this receipt: the hold's escalation level.
+  // Sol S5: a hold shown held is timed by when the poll was sent, so it was read after then. An
+  // escalation level exists only after its event, so it is timed by the reply (Sol S8).
+  const poll = async () => {
+    if (client === null || requestId === null) return;
+    const sentAt = Date.now();
+    const exit = await client
+      .call("factory.steering.getComposerState", { requestId })
+      .catch(() => null);
+    const receipt = (
+      exit?._tag === "Success"
+        ? (
+            exit.value as {
+              receipts?: Array<{
+                commandId?: unknown;
+                status?: { escalation?: unknown };
+                holds?: Array<{ holdId?: unknown; state?: unknown }>;
+              }>;
+            }
+          ).receipts
+        : undefined
+    )?.find((each) => each.commandId === commandId);
+    const level = receipt?.status?.escalation;
+    if ((level === "author" || level === "owner") && composerSeen[level] === undefined)
+      composerSeen[level] = Date.now();
+    if (receipt?.holds?.some((each) => each.holdId === holdId && each.state === "held"))
+      heldSeenAtMs = sentAt;
+  };
+  const pollUntil = async (atMs: number) => {
+    while (Date.now() < atMs) {
+      await poll();
+      await sleep(Math.min(1_000, Math.max(0, atMs - Date.now())));
+    }
+  };
+  const write = (incomplete?: string) => {
+    let events: Array<FactoryEvent> = [];
+    let hold: AbandonedTrialRecord["hold"] = null;
+    let observedAtMs: number | null = null;
+    let authorView: AbandonedTrialRecord["authorView"] = null;
+    let clarifications = 0;
+    let effectEvents = 0;
+    try {
+      events = readSteerEvents(home, requestId);
+      const db = openDb(home);
+      try {
+        const row = holdRow(db);
+        observedAtMs = Date.now();
+        if (row !== undefined) {
+          hold = {
+            holdId: row.holdId,
+            createdAtMs: Date.parse(row.createdAt),
+            state: row.state,
+            classification: row.classification,
+            escalationLevel: row.escalationLevel,
+          };
+          clarifications = (
+            db
+              .prepare(
+                "SELECT COUNT(*) AS n FROM factory_steering_actors WHERE command_id = ? AND action = 'clarify'",
+              )
+              .get(commandId ?? "") as { n: number }
+          ).n;
+          effectEvents = (
+            db
+              .prepare(
+                "SELECT COUNT(*) AS n FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.kind') = 'effect' AND json_extract(event_json, '$.receivedAt') >= ?",
+              )
+              .get(requestId ?? "", hold.createdAtMs) as { n: number }
+          ).n;
+          // Sol S1: the whole stream, for what Live Progress rendered; only that view is kept.
+          authorView = authorViewOf(
+            (
+              db
+                .prepare("SELECT event_json FROM factory_events WHERE request_id = ? ORDER BY seq")
+                .all(requestId ?? "") as Array<{ event_json: string }>
+            ).map((each) => JSON.parse(each.event_json) as FactoryEvent),
+            hold.holdId,
+          );
+        }
+      } finally {
+        db.close();
+      }
+    } catch (cause) {
+      // Sol S4: a count that could not be read must not read as zero.
+      incomplete ??= `evidence not collected: ${redactToken(String(cause), session)}`;
+    }
+    const record: AbandonedTrialRecord = {
+      trialId,
+      drill: "abandoned_hold",
+      variant,
+      workloadHash: abandonedWorkloadHash(),
+      harness,
+      model,
+      ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
+      status,
+      ...(notSent === undefined ? {} : { notSent }),
+      deadlines,
+      serverStarts: starts.map((start) => ({
+        startedAtMs: start.startedAtMs,
+        logged: start.logged(),
+      })),
+      outage,
+      commandId,
+      answer,
+      hold,
+      observedAtMs,
+      composerSeen,
+      heldSeenAtMs,
+      authorView,
+      clarifications,
+      effectEvents,
+      events,
+      startedAtMs,
+      ...(incomplete === undefined ? {} : { incomplete }),
+    };
+    NodeFS.writeFileSync(
+      NodePath.join(dir, `${trialId}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    written = true;
+  };
+  try {
+    const workload = NodePath.join(home, "workload");
+    writeFiles(workload, RACE_WORKLOAD_FILES);
+    commitWorkload(workload, "Drill workload");
+    await addProject(trialId, home, port);
+    session = pilot(
+      'pilot_t3 "$0" auth session issue --token-only --label "B1 drill author"',
+      home,
+    ).trim();
+    client = await steeringClient(origin, session);
+    const thread = pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, trialId, harness, model],
+      RACE_REQUEST,
+    );
+    let finished = false;
+    void thread.then(() => (finished = true));
+    requestId = await waitForRequest(home, () => finished);
+    let read: ReturnType<typeof readSendSnapshot> = null;
+    for (let tries = 0; tries < 480 && requestId !== null && !finished; tries += 1) {
+      read = readSendSnapshot(home, requestId);
+      if (fixtureToolWait(read) !== undefined) break;
+      read = null;
+      await sleep(250);
+    }
+    if (requestId === null || read === null) {
+      notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
+    } else {
+      commandId = `${trialId}-1`;
+      answer = await client
+        .call("factory.steering.send", {
+          commandId,
+          requestId,
+          target: { stepId: read.stepId, seenAttemptId: read.attemptId },
+          expectedIntentRevision: read.revision,
+          kind: "steer",
+          content: ABANDONED_TEXT,
+        })
+        .then(toRaceAnswer, (cause: unknown) => ({
+          refused: redactToken(String(cause), session),
+          answeredAtMs: null,
+        }));
+      const db = openDb(home);
+      const created = (() => {
+        try {
+          const row = holdRow(db);
+          holdId = row?.holdId ?? null;
+          return row === undefined ? null : Date.parse(row.createdAt);
+        } finally {
+          db.close();
+        }
+      })();
+      if (created === null) {
+        notSent = "the Send made no hold";
+      } else {
+        if (variant === "late_sweep") {
+          await pollUntil(created + LATE_STOP_AFTER_MS);
+          client.close();
+          client = null;
+          const stoppedAtMs = Date.now();
+          await stopServer(home, server);
+          await sleep(Math.max(0, created + LATE_RESTART_AFTER_MS - Date.now()));
+          const again = servePilot(home, port, DRILL_DEADLINES);
+          server = again.server;
+          starts.push(again);
+          outage = { stoppedAtMs, restartedAtMs: again.startedAtMs, reconnectedAtMs: null };
+          // A server that listens can still answer 503 while it starts; it gets one minute in all,
+          // and the trial records the last refusal, not the deadline.
+          const reconnectBy = performance.now() + RECONNECT_MS;
+          let refused: unknown = null;
+          while (client === null) {
+            client = await steeringClient(origin, session, reconnectBy).catch((cause: unknown) => {
+              // The ticket fetch's abort at the deadline is a TimeoutError, not a refusal.
+              const ranOut =
+                cause instanceof Error &&
+                (cause.name === "SteeringDeadlinePassed" || cause.name === "TimeoutError");
+              if (!ranOut) refused = cause;
+              if (performance.now() >= reconnectBy) throw refused ?? cause;
+              return null;
+            });
+            if (client === null)
+              await sleep(Math.min(1_000, Math.max(0, reconnectBy - performance.now())));
+          }
+          outage = { stoppedAtMs, restartedAtMs: again.startedAtMs, reconnectedAtMs: Date.now() };
+          // A reconnect after the watch's end still reads the hold once.
+          await poll();
+        }
+        await pollUntil(created + HELD_FOR_FACTOR * DRILL_DEADLINES.ownerMs + 2_000);
+      }
+    }
+    // late_sweep's thread command may have lost its server; it gets a minute to answer.
+    const started = await Promise.race([thread, sleep(60_000).then(() => null)]);
+    status =
+      started === null
+        ? "thread command did not answer"
+        : (() => {
+            try {
+              return String(
+                (JSON.parse(started.stdout) as { status?: unknown }).status ?? "unknown",
+              );
+            } catch {
+              return `exit ${started.code}`;
+            }
+          })();
+    write();
+    console.log(
+      `${trialId}: ${status}, ${notSent === undefined ? "sent" : `not sent (${notSent})`}`,
+    );
+  } catch (cause) {
+    if (!written) write(redactToken(String(cause), session));
+    throw cause;
+  } finally {
+    client?.close();
+    await stopPilot(trialId, home, server);
+  }
+}
+
 /** A refusal's tag and reason, never its message. */
 function refusalOf(cause: unknown): string {
   const failure = (Array.isArray(cause) ? cause : [cause]).find(
@@ -1766,36 +2158,62 @@ async function main(argv: ReadonlyArray<string>) {
         .filter((name) => name.endsWith(".json"))
         .map(
           (name) =>
-            JSON.parse(
-              NodeFS.readFileSync(NodePath.join(dir, name), "utf8"),
-            ) as CompetingTrialRecord,
+            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as
+              | CompetingTrialRecord
+              | AbandonedTrialRecord,
         );
     });
-    for (const record of records) {
+    const competing = records.filter(
+      (record): record is CompetingTrialRecord => record.drill === "competing_sends",
+    );
+    const abandoned = records.filter(
+      (record): record is AbandonedTrialRecord => record.drill === "abandoned_hold",
+    );
+    for (const record of competing) {
       if (record.workloadHash !== raceWorkloadHash()) {
         throw new Error(`${record.trialId}: ran a different drill workload than this one`);
       }
     }
-    console.log(renderDrillReport(records));
+    for (const record of abandoned) {
+      if (record.workloadHash !== abandonedWorkloadHash()) {
+        throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+      }
+    }
+    console.log(
+      [
+        ...(competing.length > 0 ? [renderDrillReport(competing)] : []),
+        ...(abandoned.length > 0 ? [renderAbandonedReport(abandoned)] : []),
+      ].join("\n"),
+    );
     return;
   }
   if (command === "drill") {
     const [outDir, harness, model, given] = rest;
     if (outDir === undefined || model === undefined) {
       throw new Error(
-        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends] [--trials N]",
+        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late] [--trials N]",
       );
     }
     if (harness !== "claudeAgent" && harness !== "codex")
       throw new Error(`unknown harness ${harness}`);
-    if (given !== undefined && !given.startsWith("--") && given !== "competing_sends")
-      throw new Error(`unknown drill ${given}`);
+    const drill = given === undefined || given.startsWith("--") ? "competing_sends" : given;
+    if (!["competing_sends", "abandoned_hold", "abandoned_hold_late"].includes(drill))
+      throw new Error(`unknown drill ${drill}`);
     const option = (name: string, fallback: number) => {
       const index = rest.indexOf(name);
       return index === -1 ? fallback : Number(rest[index + 1]);
     };
-    for (let trial = 0; trial < option("--trials", DRILL_TRIALS); trial += 1) {
-      await runCompetingTrial(harness, model, option("--base-port", 47_500), outDir);
+    const port = option("--base-port", 47_500);
+    if (drill === "competing_sends") {
+      for (let trial = 0; trial < option("--trials", DRILL_TRIALS); trial += 1) {
+        await runCompetingTrial(harness, model, port, outDir);
+      }
+      return;
+    }
+    const variant = drill === "abandoned_hold" ? "on_time" : "late_sweep";
+    const trials = option("--trials", variant === "on_time" ? ABANDONED_TRIALS : 1);
+    for (let trial = 0; trial < trials; trial += 1) {
+      await runAbandonedTrial(harness, model, port, outDir, variant);
     }
     return;
   }
