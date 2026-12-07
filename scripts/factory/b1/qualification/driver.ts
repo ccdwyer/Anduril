@@ -128,6 +128,7 @@ import {
   ownerViewOf,
   REAL_DEADLINES,
   RECONNECT_MS,
+  escalationRecipients,
   renderAbandonedReport,
 } from "./abandoned.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
@@ -144,7 +145,13 @@ import {
   renderImmaterialReport,
   immaterialOutcome,
 } from "./immaterial.ts";
-import { CALIBRATION_CORPUS, parseCalibrationRun, renderCalibrationReport } from "./calibration.ts";
+import {
+  CALIBRATION_CORPUS,
+  type CalibrationRun,
+  corpusHash,
+  parseCalibrationRun,
+  renderCalibrationReport,
+} from "./calibration.ts";
 import { readStops, renderStopReport, type StopEvidence } from "./stops.ts";
 import {
   type ControlAnswer,
@@ -4950,6 +4957,16 @@ function b1ReportText(outDir: string) {
   const steer = read("steer records", steerReportText);
   const stop = read("Stop records", stopReportText);
   const race = read("race records", raceReportText);
+  // Q2 condition 3 (Fable 20:13 UTC): the verdicts file the checklist writes into the output folder.
+  const verdictsFile = NodePath.join(outDir, "calibration-verdicts.json");
+  const calibration = read(
+    "Q2 calibration",
+    (): { text: string; records: Array<CalibrationRun> } => {
+      if (!NodeFS.existsSync(verdictsFile)) return { text: "", records: [] };
+      const parsed = parseCalibrationRun(JSON.parse(NodeFS.readFileSync(verdictsFile, "utf8")));
+      return { text: renderCalibrationReport(parsed), records: [parsed] };
+    },
+  );
   const continuation = read("same-conversation records", continuationReportText);
   const drill = read("drill records", drillReportText);
   const fence = read("fence check records", fenceReportText);
@@ -5060,7 +5077,14 @@ function b1ReportText(outDir: string) {
     unreadable,
     // Fable 19:59 UTC: every unbound_turn refusal the publish-fixture trials recorded.
     unbound: unboundRefusals([...race.records, ...drills, ...fence.records]),
-    sections: [run, steer, race, continuation, drill, fence, stop].map((each) => each.text),
+    // Fable 19:59 UTC rule 5: every hold escalation, a null recipient counted apart.
+    escalations: escalationRecipients(abandoned),
+    // Sol R1 S2: a file that is there but unreadable is listed once, as unreadable, not as absent.
+    calibration:
+      calibration.records[0] ?? (NodeFS.existsSync(verdictsFile) ? ("unreadable" as const) : null),
+    sections: [run, steer, race, continuation, drill, fence, stop, calibration]
+      .map((each) => each.text)
+      .filter((text) => text !== ""),
   });
 }
 
@@ -5131,7 +5155,10 @@ async function main(argv: ReadonlyArray<string>) {
     return;
   }
   if (command === "calibration-corpus") {
-    console.log(JSON.stringify(CALIBRATION_CORPUS, null, 2));
+    // Sol R1 S1: the hash goes with the messages, for the verdicts file to record.
+    console.log(
+      JSON.stringify({ corpusHash: corpusHash(), messages: CALIBRATION_CORPUS }, null, 2),
+    );
     return;
   }
   if (command === "calibration-report") {

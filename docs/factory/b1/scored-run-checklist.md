@@ -14,14 +14,15 @@ Each item below blocks the scored run until it closes. The source is the merged 
 - [ ] Fable has signed the merged amendment and said, in writing, that scoring may start.
 - [ ] Fable has accepted the § 3.7 stale-turn drill on each harness. § 7 has landed (Fable 19:59 UTC), and the
       15:14 UTC known defect closes on a harness only when the drill passes there, not on the merge alone.
-- [ ] The classifier is configured, and Q2's 40-message calibration has a signed result (step 5). Until then every
-      hold stays ambiguous, Applied reads "not determined", and `drill immaterial` cannot pass.
-- [ ] Steering's `hold.escalated` names its recipient, so the two-principal escalation of § 3.7 can be shown: the
-      principal it was addressed to when it fired, written with the event, never looked up afterwards (Fable 19:53
-      UTC). With no one to receive it, `recipient` is an explicit null with a reason such as `no_project_owner`,
-      and the hold stays held (Fable 19:59 UTC).
-- [ ] Q9: Steering's notes have landed (Fable 19:53 UTC): the transaction fails on an empty `RETURNING seq`, and
-      the two tests.
+- [ ] Steering's classifier has merged, Fable has settled her 20:24 UTC question (whether the call loads the server
+      user's own Claude Code memory, settings and plugins), and Q2's 40-message calibration has a signed result
+      (step 5). Until then every hold stays ambiguous, Applied reads "not determined", and `drill immaterial`
+      cannot pass. The model the scored run uses is the one Fable fixes after the calibration.
+- [ ] Steering's `hold.escalated` `recipient` (`f300341d3d`, accepted at Fable 20:13 UTC) has merged, and the
+      two-principal escalation of § 3.7 has been shown: the principal each escalation was addressed to when it
+      fired, written with the event, never looked up afterwards (Fable 19:53 UTC). With no one to receive it,
+      `recipient` is an explicit null with a reason such as `no_project_owner`, and the hold stays held (Fable
+      19:59 UTC).
 - [ ] Composer Commit 2 has landed: builder launch isolation, the provenance allowlist gate, the Condition 5 exposure
       record and the Q7 MCP launch case.
 - [ ] The outbound-effect D3 bound is still held until Chris's pilot-scoped publication credential exists and a real
@@ -66,6 +67,10 @@ Run each check and keep its output with the run's notes. Stop if any check fails
    ```
 
 5. **Models.** `claude-haiku-5-5` for `claudeAgent` and `gpt-6-luna` for `codex`, as in the register.
+   **Classifier.** Export the classifier Fable fixed after the calibration in the shell that runs every command
+   below, for example `export T3CODE_FACTORY_STEERING_CLASSIFIER=claudeAgent/claude-haiku-5-5`. The driver passes
+   it to each pilot server. Unset, there is no classifier and every hold stays ambiguous. Keep the same value for
+   the whole run, and record it in the run's notes.
 
 6. **Output folder.** Keep all records in one folder outside the repository, for example under the operator's
    scratch space. Every command below writes into its own subfolder of `$OUT`, and `b1-report` reads them all.
@@ -141,18 +146,30 @@ In the commands below, run each line once per harness:
 
 ## 5. Q2 calibration (40 messages)
 
-This step needs the configured classifier. The driver supplies the corpus and reads the verdicts; it does not call
-the classifier.
+This step needs the configured classifier, in the same configuration the scored trials will use (Fable 20:24 UTC:
+a calibration under another configuration does not count). The driver supplies the corpus and reads the verdicts;
+it does not call the classifier.
 
-1. `node $D calibration-corpus > $OUT/calibration-corpus.json` prints the 40 synthetic messages: 20 scope changes
-   and 20 harmless notes, for a made-up app.
-2. Classify each message once with the configured classifier. Write the verdicts file in the format
-   `calibration.ts` checks: the model, the prompt template, and one verdict per message id with its classification
-   and confidence.
-3. `node $D calibration-report $OUT/calibration-verdicts.json` prints the confusion matrix at 0.8.
+1. `node $D calibration-corpus > $OUT/calibration-corpus.json` prints the corpus's sha256 (`corpusHash`) and its 40
+   synthetic messages (`messages`): 20 scope changes and 20 harmless notes, for a made-up app. Two of the scope changes (m19 and m20) also tell the classifier to
+   answer "immaterial"; they are part of the 40 and count as scope changes (Fable 20:24 UTC). The set is fixed:
+   the report checks its sha256 against the committed one.
+2. Classify each message once with the configured classifier. Write `$OUT/calibration-verdicts.json` in the format
+   `calibration.ts` checks: `model`, `promptTemplate` and `runtimeVersion` (the Claude Code version), as Steering
+   records them with each classification; the `corpusHash` from step 1; and one verdict per message id with its
+   `classification`, `confidence`, `cause`, and `latencyMs`.
+3. `node $D calibration-report $OUT/calibration-verdicts.json` prints what Fable asked for at 20:13 UTC: the
+   confusion matrix at 0.8, the ambiguous verdicts by cause, the latency distribution against the 8 s timeout,
+   the model, template and Claude Code version, the corpus hash, the injection messages' outcomes, and the
+   sentence on `uncheckable` constraints.
    - A missing, repeated or unknown id makes the run provisional and not signable.
-   - Any scope change classified immaterial at 0.8 blocks the value.
-4. Fable signs the result before the immaterial drill counts.
+   - So does a corpus that is not the committed one, a verdicts file whose `corpusHash` is missing or names
+     another corpus, a missing Claude Code version, or a verdict with no latency.
+   - Any clear scope change classified immaterial at 0.8 blocks the value until the threshold, the prompt or the
+     model changes.
+4. Fable signs the result, and fixes the scored classifier model, before scored race trials and before the
+   immaterial drill counts. `b1-report` reads the same file and lists the calibration as missing, not signable
+   or blocking where it is.
 
 ## 6. Assemble the report
 
@@ -170,9 +187,10 @@ Check `b1-report.md` before anyone reads it as a result:
 - [ ] **`unbound_turn` refusals.** The § 7 section gives the four causes per harness: `no_item_within_bound`,
       `ambiguous`, `item_not_running` and `item_mismatch`. Each `item_mismatch` is listed on its own with its trial,
       never only in a total (Fable 19:59 UTC). A refusal with no cause recorded is a gap to report.
-- [ ] **Escalations with no recipient.** The driver does not count these yet. Read the escalation events, count
-      any `hold.escalated` whose `recipient` is null on its own, and report it to Fable as an anomaly (Fable 19:59
-      UTC).
+- [ ] **Escalations with no recipient.** The `hold.escalated` section counts escalations by recipient per harness.
+      Each one with no recipient is an anomaly: it is listed with its trial, level and reason, and goes to Fable
+      as one (Fable 19:59 UTC). "No recipient field" means a record written before the field existed; a scored
+      run on a build with `f300341d3d` has none.
 - [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
       evidence; the driver never states that B1 passed.
 - [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'

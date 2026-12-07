@@ -7,8 +7,10 @@
 #   pilot_setup                          prints a new home: workload, provider settings, CPU helper
 #   pilot_serve <home> <port>            foreground server with T3CODE_FACTORY=1 (use a job runner);
 #                                        passes on T3CODE_FACTORY_STEERING_ESCALATION_{AUTHOR,OWNER}_MS
-#                                        when set, for the abandoned-hold drill, and the
-#                                        T3CODE_FACTORY_PUBLISH_FIXTURE* settings when set
+#                                        when set, for the abandoned-hold drill, the
+#                                        T3CODE_FACTORY_PUBLISH_FIXTURE* settings when set, and
+#                                        T3CODE_FACTORY_STEERING_CLASSIFIER when set (unset: no
+#                                        classifier, every hold stays ambiguous)
 #   pilot_t3 <home> <args...>            the T3 CLI against that home
 #   pilot_stop <home>                    signals only the PID the server wrote
 #   pilot_clean <home>                   removes the home
@@ -113,8 +115,10 @@ pilot_serve() {
   pilot_home_ok "$home" || return 1
   # Only when set: the abandoned-hold drill's shortened hold-escalation deadlines (Fable 03:16 UTC),
   # and Steering's disposable publish fixture, its port, its fabricated bearer value and its
-  # timing knobs (§ 3.7 drills; the server refuses the knobs outside a pilot home).
+  # timing knobs (§ 3.7 drills; the server refuses the knobs outside a pilot home), and the steering
+  # classifier's instance and model (Q2, Fable 20:13 UTC).
   for name in T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS \
+    T3CODE_FACTORY_STEERING_CLASSIFIER \
     T3CODE_FACTORY_PUBLISH_FIXTURE T3CODE_FACTORY_PUBLISH_FIXTURE_PORT \
     T3CODE_FACTORY_PUBLISH_FIXTURE_TOKEN T3CODE_FACTORY_PUBLISH_FIXTURE_DELAY_MS \
     T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS T3CODE_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS; do

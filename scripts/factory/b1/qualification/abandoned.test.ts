@@ -6,6 +6,7 @@ import {
   type AbandonedTrialRecord,
   authorViewOf,
   DRILL_DEADLINES,
+  escalationRecipients,
   IDENTITIES_OPEN,
   INVALID_BY_NOTE,
   NO_WORK_NOT_EVALUABLE,
@@ -14,6 +15,7 @@ import {
   PARTIAL_RESULT,
   REAL_DEADLINES,
   renderAbandonedReport,
+  renderEscalationRecipientLines,
 } from "./abandoned.ts";
 
 const CREATED = 1_000_000;
@@ -293,5 +295,54 @@ describe("abandoned hold (register § 3.7, Fable 03:16 UTC)", () => {
     assert.include(short, "observed in 1 trial for claudeAgent and 0 trials for codex");
     assert.include(short, NO_WORK_NOT_EVALUABLE);
     assert.include(short, IDENTITIES_OPEN);
+  });
+
+  it("counts escalations by recipient, a null one apart as an anomaly (Fable 19:59 UTC rule 5)", () => {
+    const at = (level: string, extra: Record<string, unknown>) =>
+      event(CREATED, { type: "hold.escalated", holdId: "h1", level, ...extra });
+    const escalations = escalationRecipients([
+      record({
+        trialId: "named",
+        events: [at("author", { recipient: "owner:1" }), at("owner", { recipient: "owner:1" })],
+      }),
+      record({
+        trialId: "no-owner",
+        events: [
+          at("author", { recipient: "owner:1" }),
+          at("owner", { recipient: null, recipientMissingReason: "no_project_owner" }),
+        ],
+      }),
+      record({
+        trialId: "odd",
+        harness: "claudeAgent",
+        events: [at("author", { recipient: null }), at("owner", { recipient: "" }), ...onTime()],
+      }),
+    ]);
+    assert.deepStrictEqual(
+      escalations.map((each) => [each.trialId, each.level, each.recipient, each.why]),
+      [
+        ["named", "author", "named", undefined],
+        ["named", "owner", "named", undefined],
+        ["no-owner", "author", "named", undefined],
+        ["no-owner", "owner", "none", "no_project_owner"],
+        ["odd", "author", "none", "no reason recorded"],
+        ["odd", "owner", "none", "recipient empty or malformed"],
+        ["odd", "author", "unrecorded", undefined],
+        ["odd", "owner", "unrecorded", undefined],
+      ],
+    );
+    assert.deepStrictEqual(renderEscalationRecipientLines(escalations), [
+      "- `hold.escalated`, claudeAgent: 0 with a named recipient; 2 with no recipient (an anomaly); 2 with no recipient field (written before it existed).",
+      "  - **Anomaly: `hold.escalated` with no recipient in trial odd** (claudeAgent, author level): no reason recorded (Fable 19:59 UTC).",
+      "  - **Anomaly: `hold.escalated` with no recipient in trial odd** (claudeAgent, owner level): recipient empty or malformed (Fable 19:59 UTC).",
+      "- `hold.escalated`, codex: 3 with a named recipient; 1 with no recipient (an anomaly).",
+      "  - **Anomaly: `hold.escalated` with no recipient in trial no-owner** (codex, owner level): no_project_owner (Fable 19:59 UTC).",
+    ]);
+    assert.include(
+      renderAbandonedReport([
+        record({ events: [at("owner", { recipient: null, recipientMissingReason: "no_author" })] }),
+      ]),
+      "  - **Anomaly: `hold.escalated` with no recipient in trial drill-abandoned-test** (codex, owner level): no_author (Fable 19:59 UTC).",
+    );
   });
 });

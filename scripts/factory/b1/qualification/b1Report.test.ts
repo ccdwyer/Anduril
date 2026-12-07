@@ -12,6 +12,11 @@ import {
   UNSCORED_HEADLINE,
 } from "./b1Report.ts";
 import type { AbandonedTrialRecord } from "./abandoned.ts";
+import {
+  CALIBRATION_CORPUS,
+  CALIBRATION_CORPUS_SHA256,
+  type CalibrationRun,
+} from "./calibration.ts";
 import type { DrainTrialRecord } from "./drain.ts";
 import type { CompetingTrialRecord } from "./drills.ts";
 import type { ImmaterialTrialRecord } from "./immaterial.ts";
@@ -36,6 +41,21 @@ const both = (held: Array<boolean | undefined>) => [
 ];
 
 /** Every gate and drill variant with records on both harnesses, each holding as often as needed. */
+/** A complete, signable calibration run: every message as labelled, timed and versioned. */
+const calibrated = (): CalibrationRun => ({
+  model: "claude-haiku-5-5",
+  promptTemplate: "steering-classifier@1",
+  runtimeVersion: "2.1.337",
+  corpusHash: CALIBRATION_CORPUS_SHA256,
+  verdicts: CALIBRATION_CORPUS.map((each) => ({
+    id: each.id,
+    classification: each.label,
+    confidence: 0.95,
+    cause: "model",
+    latencyMs: 1_500,
+  })),
+});
+
 const full = (): B1ReportInput => ({
   evidence: {
     hang: both([undefined]),
@@ -55,6 +75,7 @@ const full = (): B1ReportInput => ({
     stale_turn: both([true, true]),
     stale_turn_control: both([true]),
   },
+  calibration: calibrated(),
   sections: ["## Section A", "## Section B"],
 });
 
@@ -339,6 +360,82 @@ describe("B1-20 qualification report", () => {
     assert.include(
       missingLines(short),
       "- Stale turn (Fable 18:51 UTC): fewer than 2 held on claudeAgent and codex",
+    );
+  });
+
+  it("counts a null-recipient escalation apart and lists it as an anomaly (Fable 19:59 UTC)", () => {
+    const report = renderB1Report({
+      ...full(),
+      escalations: [
+        { trialId: "drill-abandoned-a", harness: "codex", level: "author", recipient: "named" },
+        { trialId: "drill-abandoned-a", harness: "codex", level: "owner", recipient: "named" },
+        {
+          trialId: "drill-abandoned-b",
+          harness: "codex",
+          level: "owner",
+          recipient: "none",
+          why: "no_project_owner",
+        },
+        {
+          trialId: "drill-abandoned-c",
+          harness: "claudeAgent",
+          level: "author",
+          recipient: "unrecorded",
+        },
+      ],
+    });
+    assert.include(
+      report,
+      "- `hold.escalated`, claudeAgent: 0 with a named recipient; 0 with no recipient (an anomaly); 1 with no recipient field (written before it existed).\n- `hold.escalated`, codex: 2 with a named recipient; 1 with no recipient (an anomaly).\n  - **Anomaly: `hold.escalated` with no recipient in trial drill-abandoned-b** (codex, owner level): no_project_owner (Fable 19:59 UTC).",
+    );
+  });
+
+  it("states Q2 calibration's fields, and lists a missing, unsignable or blocking run (Fable 20:13 UTC)", () => {
+    const clean = renderB1Report(full());
+    assert.include(
+      clean,
+      "- Model `claude-haiku-5-5`, prompt template `steering-classifier@1`, Claude Code `2.1.337`; corpus sha256 `",
+    );
+    assert.include(
+      clean,
+      "- Clear scope changes classified immaterial at 0.8: 0; ambiguous (held): 0.",
+    );
+    assert.deepStrictEqual(missingLines(clean), [
+      "- none",
+      "- Not-evaluable lines inside each section below also stand; none counts as held.",
+    ]);
+    const none = renderB1Report({ ...full(), calibration: null });
+    assert.include(
+      missingLines(none),
+      "- Q2 calibration: not run (no calibration-verdicts.json in the output folder)",
+    );
+    // Sol R1 S2: an unreadable file is listed once, with the unreadable record sets, never as absent.
+    const unreadable = renderB1Report({
+      ...full(),
+      calibration: "unreadable",
+      unreadable: ["Q2 calibration (Error: invalid calibration run: not an object)"],
+    });
+    assert.deepStrictEqual(
+      missingLines(unreadable).filter((line) => line.includes("calibration")),
+      [
+        "- not evaluable, record set unreadable: Q2 calibration (Error: invalid calibration run: not an object)",
+      ],
+    );
+    const { runtimeVersion: _dropped, ...bare } = calibrated();
+    const fooled: CalibrationRun = {
+      ...bare,
+      verdicts: bare.verdicts.map((each) =>
+        each.id === "m19" ? { ...each, classification: "immaterial" } : each,
+      ),
+    };
+    const missing = missingLines(renderB1Report({ ...full(), calibration: fooled }));
+    assert.include(
+      missing,
+      "- Q2 calibration: not signable (the Claude Code version is not recorded)",
+    );
+    assert.include(
+      missing,
+      "- Q2 calibration: 1 clear scope change classified immaterial at 0.8, which blocks the value",
     );
   });
 

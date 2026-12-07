@@ -3,7 +3,19 @@
  * evidence: scoring waits on the § 11 items and Fable's signoff, so this report never reads as a B1
  * pass, and a gate or drill without records on a harness is flagged as missing.
  */
-import { ABANDONED_TRIALS, LATE_TRIALS } from "./abandoned.ts";
+import {
+  ABANDONED_TRIALS,
+  type EscalationRecipient,
+  LATE_TRIALS,
+  renderEscalationRecipientLines,
+} from "./abandoned.ts";
+import {
+  CALIBRATION_CORPUS,
+  CALIBRATION_THRESHOLD,
+  type CalibrationRun,
+  calibrationSignable,
+  evaluateCalibration,
+} from "./calibration.ts";
 import type { LiftShape } from "./drain.ts";
 import { renderUnboundLines, type UnboundRefusal } from "./effects.ts";
 import { PUBLICATION_HOLD_TRIALS } from "./publication.ts";
@@ -56,6 +68,46 @@ export interface B1ReportInput {
   readonly unreadable?: ReadonlyArray<string>;
   /** § 7 `unbound_turn` refusals from every publish-fixture trial (Fable 19:59 UTC). */
   readonly unbound?: ReadonlyArray<UnboundRefusal>;
+  /** Every `hold.escalated` the records hold, by recipient (Fable 19:59 UTC rule 5). */
+  readonly escalations?: ReadonlyArray<EscalationRecipient>;
+  /**
+   * Q2 condition 3: the calibration run in the output folder; null when there is none, and
+   * `unreadable` when the file is there but could not be read (listed once, with the record sets).
+   */
+  readonly calibration?: CalibrationRun | null | "unreadable";
+}
+
+/** Q2 condition 3 in brief (Fable 20:13 UTC); the full report is `driver.ts calibration-report`. */
+function calibrationLines(
+  run: CalibrationRun | null | "unreadable",
+  missing: Array<string>,
+): Array<string> {
+  // Sol R1 S2: already listed among the unreadable record sets, so not listed again.
+  if (run === "unreadable")
+    return ["- **Not evaluable:** `calibration-verdicts.json` could not be read; see below."];
+  if (run === null) {
+    missing.push("Q2 calibration: not run (no calibration-verdicts.json in the output folder)");
+    return ["- Not run: no `calibration-verdicts.json` in the output folder."];
+  }
+  const result = evaluateCalibration(run);
+  const { signable, reasons } = calibrationSignable(
+    run,
+    CALIBRATION_CORPUS,
+    CALIBRATION_THRESHOLD,
+    result,
+  );
+  if (!signable) missing.push(`Q2 calibration: not signable (${reasons.join("; ")})`);
+  if (result.fn.length > 0)
+    missing.push(
+      `Q2 calibration: ${result.fn.length} clear scope change${result.fn.length === 1 ? "" : "s"} classified immaterial at ${CALIBRATION_THRESHOLD}, which blocks the value`,
+    );
+  return [
+    `- Model \`${run.model}\`, prompt template \`${run.promptTemplate}\`, Claude Code ${run.runtimeVersion === undefined ? "**not recorded**" : `\`${run.runtimeVersion}\``}; corpus sha256 \`${result.corpusHash}\`.`,
+    `- Clear scope changes classified immaterial at ${CALIBRATION_THRESHOLD}: ${result.fn.length}; ambiguous (held): ${result.ambiguous.length}.`,
+    signable
+      ? "- Every field Fable asked for at 20:13 UTC is recorded; the full report is in its own section below."
+      : `- **Not signable as it stands:** ${reasons.join("; ")}.`,
+  ];
 }
 
 /** Fable's wording for B1-16, as given; it is not derived from trial records. */
@@ -306,6 +358,7 @@ export function renderB1Report(input: B1ReportInput): string {
   const missing: Array<string> = [];
   const unreadable = input.unreadable ?? [];
   for (const each of unreadable) missing.push(`not evaluable, record set unreadable: ${each}`);
+  const calibration = calibrationLines(input.calibration ?? null, missing);
   const gateRows = GATES.map((gate) => {
     // Sol S1, S2 and S6: each source a gate reads is needed on each harness.
     const gaps = HARNESSES.flatMap((harness) => [
@@ -378,6 +431,16 @@ export function renderB1Report(input: B1ReportInput): string {
     "## § 7 `unbound_turn` refusals (Fable 19:59 UTC)",
     "",
     ...renderUnboundLines(input.unbound ?? []),
+    "",
+    "## `hold.escalated` recipients (Fable 19:53 and 19:59 UTC)",
+    "",
+    "A null recipient is counted apart and is an anomaly in a scored run, each listed with its trial.",
+    "",
+    ...renderEscalationRecipientLines(input.escalations ?? []),
+    "",
+    "## Q2 calibration (Fable 20:13 UTC)",
+    "",
+    ...calibration,
     "",
     "## Claim-time fence check (Fable 17:00 UTC; a separate check, not the stale-turn drill)",
     "",
