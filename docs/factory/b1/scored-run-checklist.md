@@ -12,11 +12,16 @@ Each item below blocks the scored run until it closes. The source is the merged 
 ([register-amendment-merged-draft.md](register-amendment-merged-draft.md)), whose pending list is the current one.
 
 - [ ] Fable has signed the merged amendment and said, in writing, that scoring may start.
-- [ ] Steering § 7 has landed: an effect request is tied to the turn that issued it. Until then `drill stale_turn`
-      refuses to run, and the report shows the stale-turn drill as not runnable.
+- [ ] Fable has accepted the § 3.7 stale-turn drill on each harness. § 7 has landed (Fable 19:59 UTC), and the
+      15:14 UTC known defect closes on a harness only when the drill passes there, not on the merge alone.
 - [ ] The classifier is configured, and Q2's 40-message calibration has a signed result (step 5). Until then every
       hold stays ambiguous, Applied reads "not determined", and `drill immaterial` cannot pass.
-- [ ] Steering's `hold.escalated` names its recipient, so the two-principal escalation of § 3.7 can be shown.
+- [ ] Steering's `hold.escalated` names its recipient, so the two-principal escalation of § 3.7 can be shown: the
+      principal it was addressed to when it fired, written with the event, never looked up afterwards (Fable 19:53
+      UTC). With no one to receive it, `recipient` is an explicit null with a reason such as `no_project_owner`,
+      and the hold stays held (Fable 19:59 UTC).
+- [ ] Q9: Steering's notes have landed (Fable 19:53 UTC): the transaction fails on an empty `RETURNING seq`, and
+      the two tests.
 - [ ] Composer Commit 2 has landed: builder launch isolation, the provenance allowlist gate, the Condition 5 exposure
       record and the Q7 MCP launch case.
 - [ ] The outbound-effect D3 bound is still held until Chris's pilot-scoped publication credential exists and a real
@@ -110,7 +115,8 @@ In the commands below, run each line once per harness:
 | Drill                              | Command                                                     | Trials per harness, all must hold        |
 | ---------------------------------- | ----------------------------------------------------------- | ---------------------------------------- |
 | Two competing Sends                | `node $D drill $OUT <h> <m> competing_sends`                | 2                                        |
-| Stale turn                         | `node $D drill $OUT <h> <m> stale_turn`                     | 2, once § 7 lands                        |
+| Stale turn                         | `node $D drill $OUT <h> <m> stale_turn`                     | 2                                        |
+| Stale turn control                 | `node $D drill $OUT <h> <m> stale_turn_control`             | 1                                        |
 | Immaterial message                 | `node $D drill $OUT <h> <m> immaterial`                     | 2, once the classifier is set            |
 | Abandoned hold, on time            | `node $D drill $OUT <h> <m> abandoned_hold`                 | 2                                        |
 | Abandoned hold, late sweep         | `node $D drill $OUT <h> <m> abandoned_hold_late`            | 3                                        |
@@ -125,6 +131,12 @@ In the commands below, run each line once per harness:
   the factory has recorded the end of the DONE text's own turn. The report then says, per harness, whether both
   were still `received` at the lift, had joined a continuation, or found the step ended. The window for the
   `received` shape is tens of milliseconds, so it cannot be produced on demand (Fable 19:30 UTC, clause (c)).
+- **Stale turn.** The fixture holds the publish call 15 s before it binds to its turn. In the stale trials the
+  driver queues a Send and interrupts the call's turn, so a continuation starts in that window; the call must be
+  refused `unbound_turn` or `stale_fence` after the continuation, and nothing published. The control keeps the
+  delay and changes no turn, and must publish once. An interrupted turn usually emits nothing afterwards, so the
+  "old turn's action stored late" part is then not evaluable, not passed.
+- **Lift gathering** is closed (Fable 19:53 UTC). The drain report still carries the re-route over-count note.
 - `node $D drill-report $OUT`, `node $D fence-report $OUT` and `node $D stop-report $OUT` print each part on its own.
 
 ## 5. Q2 calibration (40 messages)
@@ -155,6 +167,12 @@ Check `b1-report.md` before anyone reads it as a result:
       with no "uncommitted driver changes", no "not recorded" and no "Mixed drivers".
 - [ ] **Missing or not evaluable.** Read every line. Each is a gap in the evidence, not a pass.
 - [ ] **Drain at the lift.** The per-harness line says which shapes the drain trials reached.
+- [ ] **`unbound_turn` refusals.** The § 7 section gives the four causes per harness: `no_item_within_bound`,
+      `ambiguous`, `item_not_running` and `item_mismatch`. Each `item_mismatch` is listed on its own with its trial,
+      never only in a total (Fable 19:59 UTC). A refusal with no cause recorded is a gap to report.
+- [ ] **Escalations with no recipient.** The driver does not count these yet. Read the escalation events, count
+      any `hold.escalated` whose `recipient` is null on its own, and report it to Fable as an anomaly (Fable 19:59
+      UTC).
 - [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
       evidence; the driver never states that B1 passed.
 - [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'

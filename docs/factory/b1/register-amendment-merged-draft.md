@@ -72,10 +72,31 @@ Each item below is in force when Fable signs the merged amendment.
     routed. The cap of 3 is a builder's default, not a signed value. The live check: one drain trial per harness
     on the committed lift-gathering build, each with one continuation carrying both held Sends
     ([live-progress.md](qualifications/live-progress.md)).
+    **Closed (Fable, 2026-12-07 19:53 UTC):** "the lift-gathering prerequisite is closed. I accept the two live
+    trials, with Steering's unit test behind them": `drill-drain-766c3f0f` (Claude) and `drill-drain-badb9ae8`
+    (Codex), with the cap-of-3 test (19:13 UTC) and the over-count note in every report. The trigger caveat on
+    those trials is "a fault in how the driver chose its moment, and it does not touch what the factory then
+    recorded". Drain trials that found the step ended had the correct outcome, and no Steering-side hook is to be
+    built to reach the `received` shape on demand. Steering's notes keep the rule: a held Send is `received` at a
+    lift only when it arrived between its turn's end row and its attempt's end, and `releaseFrozen` then gathers
+    such Sends into one continuation.
 13. **§ 7 design approved (Fable, 2026-12-07 18:51 UTC)**, to build: an exact call id where the harness sends one
     (Claude's `claudecode/toolUseId`, Codex's `callId`), matching otherwise, the same checks on both paths, one
     claim per item, `unbound_turn` refusals counted by cause, a 2 s configurable default wait, and a pre-bind
-    fixture delay for the stale-turn drill. The build is pending (below).
+    fixture delay for the stale-turn drill. **Built and accepted (Fable, 2026-12-07 19:59 UTC):** Steering
+    `55cea9cdb7`, merged at `03ee3a0bfb`. A call that cannot be tied to its turn is refused `effect.blocked` with
+    reason `unbound_turn`, its cause and its harness; a late call that is tied to an old turn is refused
+    `stale_fence`. Four causes: `no_item_within_bound`, `ambiguous`, `item_not_running`, and `item_mismatch`
+    (approved at 19:59 UTC as the fourth; on the exact-id path a mismatch is the signature of a forged call).
+    **Reporting rule:** reports give the four causes per harness, and any `item_mismatch` in a scored run is
+    listed with its trial, not folded into a total. **The 15:14 UTC known defect closes on each harness when the
+    stale-turn drill passes there**, not on the merge alone (pending, below).
+14. **`hold.escalated` with no recipient (Fable, 2026-12-07 19:59 UTC).** When a hold reaches the owner level and
+    the project has no owner: (1) the event is still emitted at the owner level at its deadline; (2) `recipient`
+    is an explicit null with a reason such as `no_project_owner`, never omitted or empty; (3) the person sees it as
+    escalated with no project owner to receive it, shown to the author and the PM; (4) the hold stays held; (5)
+    reports count these separately. The same applies at the author level. B1 has one `environment-owner`, so it
+    should not occur; Steering adds a test anyway, and in a scored run a null recipient is reported as an anomaly.
 
 ## Still pending
 
@@ -83,19 +104,34 @@ Each closes by Fable's ruling. None is decided here.
 
 - Q9 `setControl` attribution: the gap is closed in code. Steering's `2794f70f41` records an accepted control
   change's principal and session in an actor row keyed `control:<seq>`, and nothing for a refused or unchanged
-  one. The two-principal test asserts exactly that through the real handlers. [PENDING: Fable's review of
-  `2794f70f41`.]
+  one. The two-principal test asserts exactly that through the real handlers. [PENDING: Q9 closes when
+  Steering's notes land (Fable, 2026-12-07 19:53 UTC): (a) the transaction fails on an empty `RETURNING seq`, and
+  (b) two tests.]
 - [PENDING: Composer Commit 2: Q6 part-one builder launch isolation, the provenance allowlist gate, the Condition 5
   exposure record (standard locations by category, "not probed on disk", per Fable 18:14 UTC), and the Q7 MCP
   top-level launch case with its test (Fable 18:47 UTC). B1-16 part one closes when it lands.]
-- [PENDING: Steering § 7 build (tying an effect request to its turn) and the § 3.7 stale-turn drill, two trials per
-  harness with a control. Until then the stale-turn drill is reported not runnable, and the 15:14 UTC defect and
-  the outbound-effect hold stand.]
+- [PENDING: the § 3.7 stale-turn drill on § 7, two trials per harness and a control: the old turn's publish call
+  is held by the fixture's pre-bind delay, the turn ends and a continuation starts, and the call must be refused
+  `unbound_turn` or `stale_fence` with nothing published; the control, with the same delay and no turn change,
+  publishes once. The 15:14 UTC defect closes per harness when Fable accepts the drill there; the
+  outbound-effect hold also waits on Chris's credential. Unscored results:
+  [live-progress.md](qualifications/live-progress.md).]
+- [PENDING: § 3.7 escalation to two distinct principals, waiting on `hold.escalated`'s `recipient` field (Fable,
+  2026-12-07 19:53 UTC): "the recipient is the principal the escalation was addressed to when it fired, written
+  with the event. It must not be looked up afterwards." The explicit-null rule (settled item 14) applies.]
 - [PENDING: the classifier, Q2's 40-message calibration, and the immaterial drill on a configured classifier. Until
   then every hold stays ambiguous and Applied reads not determined.]
 - [PENDING: Chris's pilot-scoped publication credential (Q6 condition 4), then a real push or PR to the pilot's host
   sampled for the outbound-effect D3 bound.]
 - [PENDING: the register's own text, written once the items above close and Fable has read this draft.]
+
+**§ 3.7 drills, where each stands (Fable, 2026-12-07 19:53 UTC).** Nothing here grants permission to score.
+
+| § 3.7 part                            | State                                                                 |
+| ------------------------------------- | --------------------------------------------------------------------- |
+| No work or publication under a hold   | Evaluable (settled item 3)                                            |
+| Escalation to two distinct principals | Open: waits on `hold.escalated`'s `recipient` field                   |
+| Stale turn                            | Open: § 7 is built (19:59 UTC); waits on the stale-turn drill passing |
 
 ## Driver provenance
 
@@ -329,7 +365,8 @@ Known limits:
   consequence before B1-14. The defect is live on Codex since B1-14 slice 1 (`e53fc52c79`) and on Claude as of
   slice 2: a late call from the old attempt can be claimed under the new attempt's fence. So no real dispatcher
   is wired or enabled, and the outbound-effect bound stays held, until § 7 (tying an effect request to its turn)
-  is built and tested, alongside Chris's pilot-scoped credential (Fable, 2026-12-07 17:25 UTC).
+  is built and tested, alongside Chris's pilot-scoped credential (Fable, 2026-12-07 17:25 UTC). § 7 is built and
+  accepted (19:59 UTC, settled item 13); the defect closes on each harness when the stale-turn drill passes there.
 - Claim-time fence check (Fable, 2026-12-07 15:14 UTC, option d): the publish fixture's claim delay is accepted as
   its own check, not as the stale-turn drill. Off by default, refused outside a helper-made pilot home, with a
   control trial, both halves asserted (`effect.blocked` `stale_fence` and an unchanged `GET /publications`), run
@@ -418,7 +455,8 @@ the pending list at the top of this draft are current.
   `3562d94ce9`). The Stop settlement slice fixes known defects F1, S1 and S2. The guard stays a prerequisite until
   that slice has no open blocker and the composer's part has landed (Fable 04:19 UTC), and it needs a live recheck
   on Claude.
-- § 3.7, abandoned holds: escalation to two distinct principals (see the drill limit above).
+- § 3.7, abandoned holds: escalation to two distinct principals, waiting on `hold.escalated`'s `recipient`
+  field (pending list above).
 - Q2's 40-message calibration.
 - Q3, Q4 and Q5 wiring, Q6 and Q7 wiring, and the provenance allowlist gate.
 - Q4 known defect (Fable, 05:14 UTC): a material command's window ended Ignored when its revision never reached
