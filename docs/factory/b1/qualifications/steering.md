@@ -765,7 +765,7 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     one at a time. A lift is marked done (`lift_completed_at`, migration 27) only after every step, with no
     continuation left unstarted, and in the same statement only if the factory is not frozen again. No outbound
     dispatcher is wired in the B1 runtime (publication stays disabled), so that step runs only where one is
-    provided.
+    provided. The § 3.7 publication fixture (below) provides one when its switch is on.
   - Lift outcomes (Fable, 06:08 UTC): `liftPending` returns `NotOwed`, `Completed`, or `Incomplete` with what is
     left (held Sends, unstarted continuations); a failed lift is its error. Frozen again between steps, it stops
     there: nothing further starts, and the lift stays owed. At startup (`recoverAtStartup`) the owed lift goes
@@ -889,6 +889,31 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     `existing: true`, even after the command has moved on. Drain and freeze are not read.
   - A receipt Blocked past its tool's deadline keeps `toolWait` (label, class, deadline), so the composer names the
     tool it waited for after a reload (Composer, 2026-12-06).
+- § 3.7 publication fixture, effect-gate side (Fable, 2026-12-07 05:40 UTC, option C; the drill is Live
+  Progress's part). Off unless `T3CODE_FACTORY=1` and `T3CODE_FACTORY_PUBLISH_FIXTURE=1`. It reaches no real
+  service and holds no real credential (Q6 is still open):
+  - Target: a loopback listener on `127.0.0.1` (`T3CODE_FACTORY_PUBLISH_FIXTURE_PORT`, any free port when unset),
+    with a fabricated bearer token (`T3CODE_FACTORY_PUBLISH_FIXTURE_TOKEN`, a random one when unset). `PUT
+    /publications/<effectKey>` stores a publication once; `GET /publications` and `GET /publications/<effectKey>`
+    read them back. A wrong token gets 401. Its URL is logged as `factory.steering.publish-fixture.listening`.
+  - Tool: `factory_fixture_publish {title, body}` on the MCP server, advertised only while the switch is on. It
+    finds the calling thread's running attempt (`factory_threads` to the active `factory_attempts` row, its
+    emitter and open turn) and claims `fixture.publish:<attemptId>:<hash of title and body>` through
+    `OutboundDispatcher` with that fence. A thread with no running attempt, emitter or open turn publishes
+    nothing (`not_published`).
+  - Gate: a held correction on the step refuses the claim (`refused`, `effect.blocked` with `hold_active`), and
+    nothing reaches the target. Under freeze the claim is kept (`kept`, `effect.blocked` with `frozen`) and sent
+    after the lift. An unheld control run is claimed and sent (`effect.claimed`, then `effect.confirmed`). The
+    same publication again from the attempt is a `duplicate` and is not sent twice.
+  - Timing knobs for the drill, both off unless set (Live Progress, 2026-12-07):
+    `T3CODE_FACTORY_PUBLISH_FIXTURE_DELAY_MS` holds each PUT that long before answering, so a claim stays sent and
+    unconfirmed (the dispatcher's send timeout is 60 s; past it the effect is `ambiguous`).
+    `T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS` waits that long between reading the call's turn fence and
+    claiming, so a call whose turn ends meanwhile is refused `stale_fence`. A tool call does not carry its turn, so
+    without it a late call takes the turn open when it lands. With either set, the server refuses to start unless
+    its base directory is a home the pilot helper made (`/tmp/t3-pilot.XXXXXXXX` by real path, with the helper's
+    `pilot-marker`), per Fable 15:14 UTC. The claim delay is the "claim-time fence check", not the stale-turn
+    drill (see the register amendment).
 - No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with
   `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. The sweep routes it again up to 3

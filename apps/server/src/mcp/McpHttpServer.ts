@@ -56,6 +56,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as FactoryPublishFixtureTools from "../factory/steering/FactoryPublishFixtureTools.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -1915,8 +1916,19 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
-export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
-    Layer.provide(ToolFailures.layer),
+// B1 Steering § 3.7 fixture: advertised only with T3CODE_FACTORY_PUBLISH_FIXTURE=1.
+const layerFactoryPublishFixture = FactoryPublishFixtureTools.whenEnabled(
+  toolkitRegistration(
+    FactoryPublishFixtureTools.PublishFixtureToolkit,
+    FactoryPublishFixtureTools.handlers,
   ),
+);
+
+export const layer = layerMcpTransport(
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    layerFactoryPublishFixture,
+  ).pipe(Layer.provide(ToolFailures.layer)),
 );
