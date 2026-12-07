@@ -568,8 +568,8 @@ export function renderSteeringReport(summaries: ReadonlyArray<SteerSummary>): st
       ...(summary.harness === "claudeAgent"
         ? [`- ${claudeCodeVersionLine(summary.claudeCodeVersions)}`]
         : []),
-      `- R10: ${r10.n} scored samples (${SAMPLES_NEEDED} needed); p95 ${ms(r10.p95Ms)}, max ${ms(r10.maxMs)}, target ${ms(R10_TARGET_MS)}. Delivered ${r10.delivered.n} (p95 ${ms(r10.delivered.p95Ms)}, max ${ms(r10.delivered.maxMs)}); blocked ${r10.blocked.n} (p95 ${ms(r10.blocked.p95Ms)}, max ${ms(r10.blocked.maxMs)}; ${counts(r10.blocked.reasons)}).`,
-      `- R10 unscored at Send, outside the ${SAMPLES_NEEDED}: ${summary.unscoredSends} Sends (causes: ${counts(summary.unscoredCauses)}).`,
+      `- R10: ${r10.n} samples eligible for the p95 (${SAMPLES_NEEDED} needed; none is scored yet); p95 ${ms(r10.p95Ms)}, max ${ms(r10.maxMs)}, target ${ms(R10_TARGET_MS)}. Delivered ${r10.delivered.n} (p95 ${ms(r10.delivered.p95Ms)}, max ${ms(r10.delivered.maxMs)}); blocked ${r10.blocked.n} (p95 ${ms(r10.blocked.p95Ms)}, max ${ms(r10.blocked.maxMs)}; ${counts(r10.blocked.reasons)}).`,
+      `- R10 excluded at Send, outside the ${SAMPLES_NEEDED}: ${summary.unscoredSends} Sends (causes: ${counts(summary.unscoredCauses)}).`,
       `- Outbound-effect anomalies (expected 0): ${summary.effectAnomalies.length === 0 ? "none" : summary.effectAnomalies.join("; ")}.`,
       ...missLines("R10", r10),
       `- R8: ${summary.r8.n} samples; p95 ${ms(summary.r8.p95Ms)}, max ${ms(summary.r8.maxMs)}, target ${ms(R8_TARGET_MS)}, offset uncertainty added. Trials refused at preflight: ${summary.r8.refusedTrials}; voided by an offset shift: ${summary.r8.voidedTrials}.`,
@@ -578,7 +578,7 @@ export function renderSteeringReport(summaries: ReadonlyArray<SteerSummary>): st
       ...missLines("R9", r9),
       `- N6: ${n6.n} samples; p95 ${ms(n6.p95Ms)}, max ${ms(n6.maxMs)}, target ${ms(N6_TARGET_MS)}.`,
       ...missLines("N6", n6),
-      `- Compactions: ${compactions.windows.length}; ${compactions.overBound} over ${ms(COMPACTION_BOUND_MS)}, ${compactions.unfinished} unfinished. Durations are the adapter's wall clock, and overlap with a Send is approximate: ${compactions.spanningScoredSends} scored samples overlapped one and were counted in full, since the window is not on the coordinator clock.`,
+      `- Compactions: ${compactions.windows.length}; ${compactions.overBound} over ${ms(COMPACTION_BOUND_MS)}, ${compactions.unfinished} unfinished. Durations are the adapter's wall clock, and overlap with a Send is approximate: ${compactions.spanningScoredSends} eligible samples overlapped one and were counted in full, since the window is not on the coordinator clock.`,
       ...compactions.windows.map(
         (window) =>
           `  - ${window.trialId}: started ${new Date(window.startedAt).toISOString()}, ${duration(window)}, ${window.beforeTokenCount ?? "?"} tokens before.`,

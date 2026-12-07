@@ -253,7 +253,7 @@ export function renderDrillReport(records: ReadonlyArray<CompetingTrialRecord>):
     }
     lines.push(
       ...appliedReportLines(mine),
-      `- Not evaluable yet: ${outcomes[0]!.outcome.notEvaluable.join("; ")}. No trial is scored; the other four drills are not run by this driver yet.`,
+      `- Not evaluable yet: ${outcomes[0]!.outcome.notEvaluable.join("; ")}. No trial is scored.`,
       "",
     );
   }
