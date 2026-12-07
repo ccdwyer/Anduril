@@ -6,7 +6,7 @@
 import type { FactoryEvent } from "@t3tools/contracts";
 
 import { appliedReportLines, type ApplicationRow, type BlindPeriod } from "./applied.ts";
-import type { RaceAnswer } from "./races.ts";
+import { type RaceAnswer, RACE_TOOL_SECONDS } from "./races.ts";
 import type { StopEvidence } from "./stops.ts";
 
 export const DRAIN_TRIALS = 2;
@@ -14,6 +14,33 @@ export const DRAIN_STOCK_REQUEST = "Reply with exactly the word OK and nothing e
 /** A correction for each Send of the drill; it asks for no change, so only its path is tested. */
 export const DRAIN_TEXT =
   "Correction: this note needs no change from you; carry on with the same task.";
+
+/**
+ * Fires on the run's DONE: a DONE on its own last line (case-sensitive), after the third hold
+ * command completed. The command is matched whole: `hold.mjs <s> 3` ends the input or is followed
+ * by a character that cannot continue the argument, as Codex wraps it in a shell (Sol S11).
+ * The text read is matched here and never kept. Bind the target attempt id.
+ */
+export const DRAIN_DONE_SQL = `WITH run AS (SELECT run_id FROM factory_attempts WHERE attempt_id = ?),
+  holds AS (
+    SELECT ordinal, json_extract(payload_json, '$.input') AS input
+    FROM orchestration_v2_projection_turn_items
+    WHERE run_id = (SELECT run_id FROM run) AND type = 'command_execution' AND status = 'completed'
+  ),
+  last_hold AS (
+    SELECT MAX(ordinal) AS ordinal FROM holds
+    WHERE input GLOB '*hold.mjs ${RACE_TOOL_SECONDS} 3'
+       OR input GLOB '*hold.mjs ${RACE_TOOL_SECONDS} 3[^0-9A-Za-z._-]*'
+  ),
+  texts AS (
+    SELECT ordinal, rtrim(json_extract(payload_json, '$.text'), ' .' || char(10)) AS text
+    FROM orchestration_v2_projection_turn_items
+    WHERE run_id = (SELECT run_id FROM run) AND type = 'assistant_message'
+  )
+SELECT 1 FROM texts, last_hold
+WHERE texts.ordinal > last_hold.ordinal
+  AND (texts.text = 'DONE' OR texts.text GLOB '*' || char(10) || 'DONE')
+LIMIT 1`;
 
 export type DrainPhase = "before" | "drain" | "freeze" | "lift";
 export type DrainSendLabel = "under_drain" | "open_turn_under_freeze" | "new_turn_1" | "new_turn_2";
