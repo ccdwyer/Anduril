@@ -580,6 +580,20 @@ const migration0022 = Effect.gen(function* () {
   `;
 });
 
+// B1-13: one escalation per Blocked command, kept across restarts.
+const migration0023 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_steering_blocked_escalations (
+      command_id TEXT PRIMARY KEY NOT NULL REFERENCES factory_steering_commands(command_id),
+      blocked_reason TEXT NOT NULL,
+      escalated_by TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      escalated_at TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -603,9 +617,10 @@ const loader = Migrator.fromRecord({
   "20_SteeringActionScan": migration0020,
   "21_SteeringToolWaitLabel": migration0021,
   "22_SteeringCitationSeen": migration0022,
+  "23_SteeringBlockedEscalations": migration0023,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 22;
+const LATEST_STEERING_MIGRATION_ID = 23;
 
 const run = Migrator.make({});
 

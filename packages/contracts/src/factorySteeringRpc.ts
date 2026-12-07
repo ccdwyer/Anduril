@@ -33,6 +33,7 @@ export const FACTORY_STEERING_WS_METHODS = {
   withdraw: "factory.steering.withdraw",
   clarify: "factory.steering.clarify",
   stop: "factory.steering.stop",
+  escalate: "factory.steering.escalate",
 } as const;
 
 /**
@@ -81,6 +82,18 @@ export const SteeringComposerTargetView = Schema.Struct({
 });
 export type SteeringComposerTargetView = typeof SteeringComposerTargetView.Type;
 
+/**
+ * Who escalated a Blocked command, to whom, when, and the Blocked reason it was escalated with,
+ * which stays though the command moves on (B1-13). One per command.
+ */
+export const SteeringBlockedEscalation = Schema.Struct({
+  by: SteeringAuthorId,
+  recipient: SteeringAuthorId,
+  reason: SteeringBlockedReason,
+  atMs: NonNegativeInt,
+});
+export type SteeringBlockedEscalation = typeof SteeringBlockedEscalation.Type;
+
 /** The server's fold of a command's steer events, so a reload shows the same state. */
 export const SteeringReceiptStatus = Schema.Struct({
   blockedReason: Schema.NullOr(SteeringBlockedReason),
@@ -94,6 +107,8 @@ export const SteeringReceiptStatus = Schema.Struct({
   notAppliedBlindSource: Schema.optionalKey(SteeringBlindSource),
   verified: Schema.NullOr(Schema.Struct({ passed: Schema.Boolean })),
   escalation: Schema.NullOr(Schema.Literals(["author", "owner"])),
+  /** A Blocked command a person escalated to the project owner (B1-13); null until then. */
+  blockedEscalation: Schema.NullOr(SteeringBlockedEscalation),
   /**
    * When this command reached the agent after it was sent again: a duplicate application
    * (Fable Q8, 18:08 UTC). Null while it has not.
@@ -249,5 +264,22 @@ export class FactorySteeringStopRefused extends Schema.TaggedError<FactorySteeri
   {
     commandId: CommandId,
     reason: Schema.Literals(["not_permitted", "step_not_active", "command_id_reused", "store"]),
+  },
+) {}
+
+/** Escalate a Blocked command to the project owner: it only records and shows (B1-13). */
+export const SteeringEscalateInput = Schema.Struct({ commandId: SteeringCommandId });
+export const SteeringEscalateResult = Schema.Struct({
+  ...SteeringBlockedEscalation.fields,
+  /** It was already escalated: this is the first record, unchanged. */
+  existing: Schema.Boolean,
+});
+export type SteeringEscalateResult = typeof SteeringEscalateResult.Type;
+
+export class FactorySteeringEscalateRefused extends Schema.TaggedError<FactorySteeringEscalateRefused>()(
+  "FactorySteeringEscalateRefused",
+  {
+    commandId: CommandId,
+    reason: Schema.Literals(["not_blocked", "not_permitted", "unknown_command", "store"]),
   },
 ) {}

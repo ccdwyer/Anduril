@@ -17,7 +17,15 @@ export class SteeringSessionSubject extends Context.Reference<string>(
 export const recordTransition = Effect.fn("SteeringAttribution.recordTransition")(function* (
   sql: SqlClient.SqlClient,
   commandId: CommandId,
-  action: "send" | "confirm" | "withdraw" | "clarify" | "stop" | "stop_delivered" | "stop_failed",
+  action:
+    | "send"
+    | "confirm"
+    | "withdraw"
+    | "clarify"
+    | "stop"
+    | "stop_delivered"
+    | "stop_failed"
+    | "escalate",
   principal: SteeringAuthorId,
 ) {
   const subject = yield* SteeringSessionSubject;
