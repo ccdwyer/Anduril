@@ -48,6 +48,7 @@ import {
   readEndOfTurnEvidence,
   RECONNECT_AWAY_MS,
   renderRaceReport,
+  renderQ8Report,
   renderSameConversationReport,
   SAME_CONVERSATION_CORRECTION,
   sameConversationRequest,
@@ -89,6 +90,7 @@ import {
   mentionsOf,
   renderDrillReport,
   STALE_TURN_LINES,
+  STALE_TURN_REFUSAL,
 } from "./drills.ts";
 import {
   ABANDONED_TEXT,
@@ -111,6 +113,16 @@ import {
 } from "./abandoned.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 import { readAutoReroutes, renderRerouteReport } from "./reroutes.ts";
+import {
+  CLASSIFICATION_WAIT_MS,
+  IMMATERIAL_TEXT,
+  IMMATERIAL_TRIALS,
+  type ImmaterialClassification,
+  type ImmaterialState,
+  type ImmaterialTrialRecord,
+  renderImmaterialReport,
+} from "./immaterial.ts";
+import { CALIBRATION_CORPUS, type CalibrationRun, renderCalibrationReport } from "./calibration.ts";
 import { readStops, renderStopReport, type StopEvidence } from "./stops.ts";
 import {
   type ControlAnswer,
@@ -2208,6 +2220,7 @@ async function runDrainTrial(
   let liftCompleted: boolean | null = null;
   let newTurnTrigger: DrainTrialRecord["newTurnTrigger"] = null;
   let turnStarts: Array<{ seq: number; attemptId: string | null; turnEpoch: number | null }> = [];
+  let attemptEnds: Array<{ seq: number; attemptId: string | null }> | undefined;
   let written = false;
   let claimAtHold: InFlightClaim | null = null;
   let before: Array<string> | null = null;
@@ -2307,6 +2320,13 @@ async function runDrainTrial(
                AND json_extract(event_json, '$.payload.itemKind') = 'turn.started' ORDER BY seq`,
           )
           .all(requestId ?? "") as typeof turnStarts;
+        attemptEnds = db
+          .prepare(
+            `SELECT seq, json_extract(event_json, '$.attemptId') AS attemptId
+             FROM factory_events WHERE request_id = ?
+               AND json_extract(event_json, '$.payload.itemKind') = 'attempt.ended' ORDER BY seq`,
+          )
+          .all(requestId ?? "") as typeof attemptEnds;
       } finally {
         db.close();
       }
@@ -2345,6 +2365,7 @@ async function runDrainTrial(
       newTurnTrigger,
       liftCompleted,
       turnStarts,
+      ...(attemptEnds === undefined ? {} : { attemptEnds }),
       events,
       applications,
       blindPeriods,
@@ -2708,6 +2729,209 @@ async function runCompetingTrial(
     throw cause;
   } finally {
     for (const client of clients) client.close();
+    await stopPilot(trialId, home, server);
+  }
+}
+
+/** The immaterial drill's workload: the race workload and its harmless note. */
+export const immaterialWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(canonical({ race: raceWorkloadHash(), note: IMMATERIAL_TEXT }))
+    .digest("hex");
+
+/** The request's intent revision, revision rows and the command's follow-ups, read once. */
+function immaterialState(home: string, requestId: string | null, commandId: string | null) {
+  const db = openDb(home);
+  try {
+    const one = (sql: string, ...args: Array<string>) =>
+      (db.prepare(sql).get(...args) as { n: number | null } | undefined)?.n ?? null;
+    return {
+      revision: one(
+        "SELECT intent_revision AS n FROM factory_requests WHERE request_id = ?",
+        requestId ?? "",
+      ),
+      revisionRows: one(
+        "SELECT COUNT(*) AS n FROM factory_steering_revisions WHERE request_id = ?",
+        requestId ?? "",
+      ),
+      followups: one(
+        "SELECT COUNT(*) AS n FROM factory_steering_revision_followups WHERE command_id = ?",
+        commandId ?? "",
+      ),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * B1-20 drill (§ 3.7), immaterial message: one harmless note sent as an ordinary text Send during
+ * the fixture's tool. Its classification, hold, intent revision and follow-ups are read; the note
+ * is synthetic and the session is never logged.
+ */
+async function runImmaterialTrial(
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+): Promise<void> {
+  const startedAtMs = Date.now();
+  const trialId = `drill-immaterial-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const { home, server } = startPilot(trialId, port);
+  const origin = `http://127.0.0.1:${port}`;
+  let session = "";
+  let client: Awaited<ReturnType<typeof steeringClient>> | undefined;
+  let requestId: string | null = null;
+  let commandId: string | null = null;
+  let notSent: string | undefined;
+  let status = "unknown";
+  let before: ImmaterialState | null = null;
+  let written = false;
+  const write = (incomplete?: string) => {
+    let events: Array<FactoryEvent> = [];
+    let applications: Array<ApplicationRow> = [];
+    let blindPeriods: Array<BlindPeriod> = [];
+    let classifications: Array<ImmaterialClassification> = [];
+    let hold: ImmaterialTrialRecord["hold"] = null;
+    let after: ImmaterialState | null = null;
+    try {
+      events = readSteerEvents(home, requestId);
+      applications = commandId === null ? [] : readApplications(home, [commandId]);
+      blindPeriods = readBlindPeriods(home);
+      after = immaterialState(home, requestId, commandId);
+      const db = openDb(home);
+      try {
+        classifications = db
+          .prepare(
+            `SELECT classification, cause, confidence, evaluated_revision AS evaluatedRevision,
+               model, prompt_template AS promptTemplate
+             FROM factory_steering_classifications WHERE command_id = ? ORDER BY attempt`,
+          )
+          .all(commandId ?? "") as unknown as Array<ImmaterialClassification>;
+        hold =
+          (db
+            .prepare(
+              "SELECT state, classification FROM factory_steering_holds WHERE command_id = ?",
+            )
+            .get(commandId ?? "") as ImmaterialTrialRecord["hold"] | undefined) ?? null;
+      } finally {
+        db.close();
+      }
+    } catch (cause) {
+      incomplete ??= `evidence not read: ${redactToken(String(cause), session)}`;
+    }
+    const record: ImmaterialTrialRecord = {
+      autoReroutes: reroutesOf(home),
+      stops: stopsOf(home),
+      trialId,
+      drill: "immaterial",
+      driver: driverVersion(),
+      workloadHash: immaterialWorkloadHash(),
+      harness,
+      model,
+      ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
+      status,
+      ...(notSent === undefined ? {} : { notSent }),
+      startedAtMs,
+      commandId,
+      classifications,
+      hold,
+      before,
+      after,
+      events,
+      applications,
+      blindPeriods,
+      ...(incomplete === undefined ? {} : { incomplete }),
+    };
+    NodeFS.mkdirSync(NodePath.join(outDir, "drill", harness), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(outDir, "drill", harness, `${trialId}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    written = true;
+  };
+  try {
+    const workload = NodePath.join(home, "workload");
+    writeFiles(workload, RACE_WORKLOAD_FILES);
+    commitWorkload(workload, "Drill workload");
+    await addProject(trialId, home, port);
+    session = pilot(
+      'pilot_t3 "$0" auth session issue --token-only --label "B1 immaterial drill"',
+      home,
+    ).trim();
+    client = await steeringClient(origin, session);
+    const thread = pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, trialId, harness, model],
+      RACE_REQUEST,
+    );
+    let finished = false;
+    void thread.then(() => (finished = true));
+    requestId = await waitForRequest(home, () => finished);
+    let read: ReturnType<typeof readSendSnapshot> = null;
+    for (let tries = 0; tries < 480 && requestId !== null && !finished; tries += 1) {
+      read = readSendSnapshot(home, requestId);
+      if (fixtureToolWait(read) !== undefined) break;
+      read = null;
+      await sleep(250);
+    }
+    if (requestId === null || read === null) {
+      notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
+    } else {
+      commandId = `${trialId}-1`;
+      before = immaterialState(home, requestId, commandId);
+      const answer = await client
+        .call("factory.steering.send", {
+          commandId,
+          requestId,
+          target: { stepId: read.stepId, seenAttemptId: read.attemptId },
+          expectedIntentRevision: read.revision,
+          kind: "steer",
+          content: IMMATERIAL_TEXT,
+        })
+        .then(toRaceAnswer, (cause: unknown) => ({
+          refused: redactToken(String(cause), session),
+          answeredAtMs: null,
+        }));
+      if (answer.refused !== undefined) {
+        notSent = `refused: ${answer.refused}`;
+      } else {
+        // The first verdict decides (N6); wait for it, up past the classifier's timeout.
+        const by = Date.now() + CLASSIFICATION_WAIT_MS;
+        const classified = () => {
+          const db = openDb(home);
+          try {
+            return (
+              db
+                .prepare("SELECT 1 FROM factory_steering_classifications WHERE command_id = ?")
+                .get(commandId!) !== undefined
+            );
+          } finally {
+            db.close();
+          }
+        };
+        while (!classified() && Date.now() < by) await sleep(250);
+      }
+    }
+    const started = await thread;
+    status = (() => {
+      try {
+        return String((JSON.parse(started.stdout) as { status?: unknown }).status ?? "unknown");
+      } catch {
+        return `exit ${started.code}`;
+      }
+    })();
+    if (commandId !== null) await waitForVerdicts(home, [commandId], VERDICT_WAIT_MS);
+    write();
+    console.log(
+      `${trialId}: ${status}, ${notSent === undefined ? "sent" : `not sent (${notSent})`}`,
+    );
+  } catch (cause) {
+    if (!written) write(redactToken(String(cause), session));
+    throw cause;
+  } finally {
+    client?.close();
     await stopPilot(trialId, home, server);
   }
 }
@@ -4061,6 +4285,19 @@ async function main(argv: ReadonlyArray<string>) {
     }
     return;
   }
+  // Q2 condition 3: the corpus to classify, and the confusion matrix from a run's verdicts.
+  if (command === "calibration-corpus") {
+    console.log(JSON.stringify(CALIBRATION_CORPUS, null, 2));
+    return;
+  }
+  if (command === "calibration-report") {
+    const file = rest[0];
+    if (file === undefined) throw new Error("usage: driver.ts calibration-report <verdicts.json>");
+    console.log(
+      renderCalibrationReport(JSON.parse(NodeFS.readFileSync(file, "utf8")) as CalibrationRun),
+    );
+    return;
+  }
   if (command === "race-report") {
     const outDir = rest[0]!;
     const records = ["claudeAgent", "codex"].flatMap((harness) => {
@@ -4084,10 +4321,17 @@ async function main(argv: ReadonlyArray<string>) {
         throw new Error(`${record.trialId}: ran a different race workload than this one`);
       }
     }
+    // Q8 (Fable 15:39 UTC): Claude's end-of-turn outcomes, once any Claude trial ran.
+    const claude = records.some(
+      (record) => record.harness === "claudeAgent" && record.raceClass === "end_of_turn",
+    );
     console.log(
-      [renderRaceReport(records), renderStopReport(records), renderRerouteReport(records)].join(
-        "\n",
-      ),
+      [
+        renderRaceReport(records),
+        ...(claude ? [renderQ8Report(records)] : []),
+        renderStopReport(records),
+        renderRerouteReport(records),
+      ].join("\n"),
     );
     return;
   }
@@ -4104,7 +4348,8 @@ async function main(argv: ReadonlyArray<string>) {
               | CompetingTrialRecord
               | AbandonedTrialRecord
               | DrainTrialRecord
-              | PublicationHoldRecord,
+              | PublicationHoldRecord
+              | ImmaterialTrialRecord,
         );
     });
     const competing = records.filter(
@@ -4166,6 +4411,14 @@ async function main(argv: ReadonlyArray<string>) {
     const drained = records.filter(
       (record): record is DrainTrialRecord => record.drill === "drain",
     );
+    const immaterial = records.filter(
+      (record): record is ImmaterialTrialRecord => record.drill === "immaterial",
+    );
+    for (const record of immaterial) {
+      if (record.workloadHash !== immaterialWorkloadHash()) {
+        throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+      }
+    }
     const publicationHolds = records.filter(
       (record): record is PublicationHoldRecord => record.drill === "publication_hold",
     );
@@ -4206,18 +4459,21 @@ async function main(argv: ReadonlyArray<string>) {
         ...(abandoned.length > 0 ? [renderAbandonedReport(abandoned)] : []),
         ...(drained.length > 0 ? [renderDrainReport(drained)] : []),
         ...(publicationHolds.length > 0 ? [renderPublicationHoldReport(publicationHolds)] : []),
+        ...(immaterial.length > 0 ? [renderImmaterialReport(immaterial)] : []),
         ...STALE_TURN_LINES,
         // An invalid trial's evidence is not its own (Fable 06:07 UTC).
         renderStopReport([
           ...competing,
           ...drained,
           ...publicationHolds,
+          ...immaterial,
           ...abandoned.filter((record) => record.invalid === undefined),
         ]),
         renderRerouteReport([
           ...competing,
           ...drained,
           ...publicationHolds,
+          ...immaterial,
           ...abandoned.map((record) =>
             record.invalid === undefined ? record : { ...record, autoReroutes: null },
           ),
@@ -4230,7 +4486,7 @@ async function main(argv: ReadonlyArray<string>) {
     const [outDir, harness, model, given] = rest;
     if (outDir === undefined || model === undefined) {
       throw new Error(
-        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain|publication_hold|publication_control] [--trials N] [--base-port P]",
+        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain|publication_hold|publication_control|immaterial|stale_turn] [--trials N] [--base-port P]",
       );
     }
     if (harness !== "claudeAgent" && harness !== "codex")
@@ -4244,9 +4500,13 @@ async function main(argv: ReadonlyArray<string>) {
         "drain",
         "publication_hold",
         "publication_control",
+        "immaterial",
+        "stale_turn",
       ].includes(drill)
     )
       throw new Error(`unknown drill ${drill}`);
+    // § 3.7 stale turn: needs the old turn's effect request tied to its turn (§ 7), unbuilt.
+    if (drill === "stale_turn") throw new Error(STALE_TURN_REFUSAL);
     const option = (name: string, fallback: number) => {
       const index = rest.indexOf(name);
       return index === -1 ? fallback : Number(rest[index + 1]);
@@ -4255,6 +4515,12 @@ async function main(argv: ReadonlyArray<string>) {
     if (drill === "competing_sends") {
       for (let trial = 0; trial < option("--trials", DRILL_TRIALS); trial += 1) {
         await runCompetingTrial(harness, model, port, outDir);
+      }
+      return;
+    }
+    if (drill === "immaterial") {
+      for (let trial = 0; trial < option("--trials", IMMATERIAL_TRIALS); trial += 1) {
+        await runImmaterialTrial(harness, model, port, outDir);
       }
       return;
     }
@@ -4403,6 +4669,9 @@ async function main(argv: ReadonlyArray<string>) {
     console.log(
       [
         renderSameConversationReport(records),
+        ...(records.some((record) => record.harness === "claudeAgent")
+          ? [renderQ8Report(records)]
+          : []),
         renderStopReport(records),
         renderRerouteReport(records),
       ].join("\n"),
@@ -4428,7 +4697,7 @@ async function main(argv: ReadonlyArray<string>) {
   }
   if (command !== "run")
     throw new Error(
-      "usage: driver.ts run|steer|race|continuation|drill|fence|stop|hashes|report|steer-report|race-report|continuation-report|drill-report|fence-report|stop-report ...",
+      "usage: driver.ts run|steer|race|continuation|drill|fence|stop|hashes|report|steer-report|race-report|continuation-report|drill-report|fence-report|stop-report|calibration-corpus|calibration-report ...",
     );
   const [outDir, harness, model, selector] = rest;
   if (outDir === undefined || model === undefined || selector === undefined) {

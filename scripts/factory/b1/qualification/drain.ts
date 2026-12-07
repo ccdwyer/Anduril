@@ -111,6 +111,8 @@ export interface DrainTrialRecord {
     readonly attemptId: string | null;
     readonly turnEpoch: number | null;
   }>;
+  /** Every `attempt.ended` marker of the request; absent in records from before Fable 17:51 UTC. */
+  readonly attemptEnds?: ReadonlyArray<{ readonly seq: number; readonly attemptId: string | null }>;
   readonly events: ReadonlyArray<FactoryEvent>;
   readonly applications: ReadonlyArray<ApplicationRow>;
   readonly blindPeriods: ReadonlyArray<BlindPeriod>;
@@ -153,6 +155,8 @@ export interface DrainOutcome {
   }>;
   /** Legs this build cannot set up, named in the report and never counted as held. */
   readonly notEvaluable: ReadonlyArray<string>;
+  /** Whether the held attempt's run ended before the lift (Fable 17:51 UTC); null when not read. */
+  readonly oldRunEndedBeforeLift: boolean | null;
   /** Held Sends that ended Blocked, with the reason (Fable 17:47 UTC: never hidden by the order). */
   readonly blocked: ReadonlyArray<{ readonly label: DrainSendLabel; readonly reason: string }>;
   readonly passed: boolean;
@@ -355,6 +359,26 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
         dispatches.length > 0 && linked.length === dispatches.length,
         `${linked.length} of ${dispatches.length} dispatched continuations linked`,
       );
+      // Fable 17:51 UTC: the Sends held at the lift go in one continuation, and none is Blocked
+      // because the factory's own continuation for another changed its target.
+      const carryingAll = dispatches.filter((event) =>
+        heldIds.every((id) => (payloadOf(event).commandIds ?? []).includes(id)),
+      );
+      const keptChanging = held.filter((each) =>
+        ownEvents(each?.commandId).some(
+          (event) =>
+            payloadOf(event).type === "steer.blocked" &&
+            payloadOf(event).reason === "target_kept_changing",
+        ),
+      );
+      part(
+        "the held Sends go in one continuation (Fable 17:51 UTC)",
+        heldIds.length === held.length &&
+          dispatches.length === 1 &&
+          carryingAll.length === 1 &&
+          keptChanging.length === 0,
+        `${dispatches.length} dispatches name a held Send, ${carryingAll.length} carry all ${heldIds.length}; ${keptChanging.length} Blocked target_kept_changing`,
+      );
     }
   }
   // Fable Q5: under freeze no new turn starts, whoever would start it.
@@ -441,9 +465,14 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
       ? []
       : [{ label: each.label, reason: payloadOf(last).reason ?? "no reason recorded" }];
   });
+  const oldRunEndedBeforeLift =
+    record.attemptEnds === undefined || holdTarget === undefined || lift === undefined
+      ? null
+      : record.attemptEnds.some((end) => end.attemptId === holdTarget && end.seq < lift.seq);
   return {
     holds,
     notEvaluable: stepEnded ? [NEW_TURN_NOT_EVALUABLE] : notEvaluable,
+    oldRunEndedBeforeLift,
     blocked,
     passed: holds.every((each) => each.ok) && record.incomplete === undefined,
   };
@@ -471,7 +500,7 @@ export function renderDrainReport(records: ReadonlyArray<DrainTrialRecord>): str
     for (const { record, outcome } of outcomes) {
       const failed = outcome.holds.filter((each) => !each.ok);
       lines.push(
-        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.oldRunEndedBeforeLift === null ? "" : outcome.oldRunEndedBeforeLift ? "; the old run ended before the lift" : "; the old run was still running at the lift"}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
       );
     }
     lines.push(

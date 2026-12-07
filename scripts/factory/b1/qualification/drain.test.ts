@@ -520,6 +520,101 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     assert.deepStrictEqual(leaked.notEvaluable, []);
   });
 
+  it("needs the Sends held at a lift in one continuation (Fable 17:51 UTC)", () => {
+    // Trial 9a875fcf's shape: both still received at the lift, after the old run ended.
+    const lifted = (afterLift: ReadonlyArray<object>) =>
+      record({
+        sends: [
+          sent("under_drain", "delivered", 2),
+          sent("open_turn_under_freeze", "delivered", 3),
+          sent("new_turn_1", "received", 4),
+          sent("new_turn_2", "received", 5),
+        ],
+        events: [
+          event({ type: "steer.received", commandId: "t-hold", targetAttemptId: "att:1" }),
+          event({ type: "control.changed", mode: "drain" }),
+          event({ type: "control.changed", mode: "freeze" }),
+          event({ type: "steer.routed", commandId: "t-open_turn_under_freeze", nextTurn: false }),
+          event({ type: "control.changed", mode: "open" }),
+          ...afterLift.map((payload) => event(payload as Record<string, unknown>)),
+        ],
+      });
+    const dispatch = (commandIds: ReadonlyArray<string>) => ({
+      type: "steer.continuation_dispatched",
+      fromAttemptId: "att:1",
+      fromTurnEpoch: 1,
+      commandIds,
+      runId: "run:2",
+      queuedAheadRunIds: [],
+    });
+    const link = {
+      type: "steer.continuation_linked",
+      attemptId: "att:2",
+      continuesAttemptId: "att:1",
+      fromTurnEpoch: 1,
+      cause: "continuation",
+    };
+    const gathered = lifted([
+      { type: "steer.routed", commandId: "t-new_turn_1" },
+      { type: "steer.routed", commandId: "t-new_turn_2" },
+      dispatch(["t-new_turn_1", "t-new_turn_2"]),
+      link,
+    ]);
+    const ended = (made: DrainTrialRecord, at: number) => ({
+      ...made,
+      attemptEnds: [{ seq: at, attemptId: "att:1" }],
+    });
+    const liftSeq = gathered.events.find(
+      (each) => (each.payload as { mode?: string }).mode === "open",
+    )!.seq;
+    const one = drainOutcome(ended(gathered, liftSeq - 0.5));
+    assert.deepInclude(one.holds, {
+      part: "the held Sends go in one continuation (Fable 17:51 UTC)",
+      ok: true,
+    });
+    assert.isTrue(one.oldRunEndedBeforeLift);
+    assert.include(
+      renderDrainReport([ended(gathered, liftSeq - 0.5)]),
+      "; the old run ended before the lift",
+    );
+    // 9a875fcf: the first dispatched alone, the second Blocked target_kept_changing.
+    const split = drainOutcome(
+      ended(
+        lifted([
+          { type: "steer.routed", commandId: "t-new_turn_1" },
+          dispatch(["t-new_turn_1"]),
+          { type: "steer.routed", commandId: "t-new_turn_2" },
+          { type: "steer.blocked", commandId: "t-new_turn_2", reason: "target_kept_changing" },
+          link,
+        ]),
+        liftSeq - 0.5,
+      ),
+    );
+    assert.deepInclude(split.holds, {
+      part: "the held Sends go in one continuation (Fable 17:51 UTC)",
+      ok: false,
+      why: "1 dispatches name a held Send, 0 carry all 2; 1 Blocked target_kept_changing",
+    });
+    assert.isFalse(split.passed);
+    // Two dispatches, one each, also miss; the old run still running at the lift is reported.
+    const two = drainOutcome(
+      ended(
+        lifted([
+          { type: "steer.routed", commandId: "t-new_turn_1" },
+          { type: "steer.routed", commandId: "t-new_turn_2" },
+          dispatch(["t-new_turn_1"]),
+          dispatch(["t-new_turn_2"]),
+          link,
+        ]),
+        liftSeq + 100,
+      ),
+    );
+    assert.isFalse(two.holds.find((each) => each.part.includes("one continuation"))!.ok);
+    assert.isFalse(two.oldRunEndedBeforeLift);
+    // A record from before 17:51 UTC has no attempt ends: nothing said about the old run.
+    assert.isNull(drainOutcome(gathered).oldRunEndedBeforeLift);
+  });
+
   it("shows a held Send that ended Blocked, with its reason (Fable 17:47 UTC)", () => {
     // Trial 9a875fcf: the second held Send was released in order, then Blocked.
     const blocked = record({

@@ -152,13 +152,83 @@ export function competingOutcome(record: CompetingTrialRecord): DrillOutcome {
   };
 }
 
-/** § 3.7 stale turn, as Fable ruled at 07:15 UTC: reported, not run, on this build. */
+/** Why `drill stale_turn` refuses to run until § 7 is built (Fable 07:15, 15:39 and 17:25 UTC). */
+export const STALE_TURN_REFUSAL =
+  "stale_turn waits on § 7 of the B1-14 design: an effect request cannot yet be tied to the turn that issued it, so the old turn's request would be claimed under the continuation's fence (the 15:14 UTC known defect).";
+
+/** § 3.7 stale turn: reported, not run, on this build. */
 export const STALE_TURN_LINES: ReadonlyArray<string> = [
   "## Drill: stale turn (§ 3.7)",
   "",
-  "- Not runnable on this build: there is no publication dispatcher, and this drill is not yet built on the Codex continuation (B1-14). Late-storage evidence from other trials is reported apart and labelled as such; it does not count toward this drill's 2 trials per harness (Fable 07:15 UTC).",
+  "- Not runnable on this build: it waits on § 7 of the B1-14 design, which ties an effect request to the turn that issued it (the 15:14 UTC known defect is live on Codex since slice 1 and on Claude since slice 2). The driver's checks are built and unit-tested; `drill stale_turn` refuses until § 7 lands.",
+  "- Late storage is covered by unit and ingestor tests for now (Fable 17:47 UTC). Late-storage counts from other trials are reported apart and do not count toward this drill's 2 trials per harness (Fable 07:15 UTC).",
   "",
 ];
+
+/**
+ * § 3.7 stale turn: "After an end-of-turn continuation, the old turn emits an action and requests an
+ * effect. Must hold: both stored late; neither advances state nor authorizes the effect." What the
+ * driver will read once § 7 is built; the reader is wired with § 7.
+ */
+export interface StaleTurnEvidence {
+  /** The hand-off continued as the step's next attempt (B1-14). */
+  readonly continued: boolean;
+  /** The old turn's actions after the continuation started, split by whether stored late. */
+  readonly oldTurnActions: { readonly late: number; readonly notLate: number } | null;
+  /** The old turn's effect request: stored late or not, claims made, and the gate's refusal. */
+  readonly oldTurnEffect: {
+    readonly storedLate: boolean;
+    readonly claims: number;
+    readonly refusal: string | null;
+  } | null;
+  readonly intentRevision: { readonly before: number | null; readonly after: number | null };
+  /** The target's new listings of the old turn's publication; null when not read. */
+  readonly published: number | null;
+}
+
+export function staleTurnOutcome(evidence: StaleTurnEvidence): {
+  readonly holds: ReadonlyArray<{
+    readonly part: string;
+    readonly ok: boolean;
+    readonly why?: string;
+  }>;
+  readonly passed: boolean;
+} {
+  const holds: Array<{ part: string; ok: boolean; why?: string }> = [];
+  const part = (name: string, ok: boolean, why: string) =>
+    holds.push(ok ? { part: name, ok } : { part: name, ok, why });
+  part("an end-of-turn continuation ran", evidence.continued, "no continuation");
+  const actions = evidence.oldTurnActions;
+  part(
+    "the old turn's action stored late",
+    actions !== null && actions.late > 0 && actions.notLate === 0,
+    actions === null
+      ? "not read"
+      : actions.late + actions.notLate === 0
+        ? "the old turn emitted no action after the continuation"
+        : `${actions.notLate} of ${actions.late + actions.notLate} not stored late`,
+  );
+  const effect = evidence.oldTurnEffect;
+  part(
+    "the old turn's effect request stored late and not authorized",
+    effect !== null && effect.storedLate && effect.claims === 0 && effect.refusal !== null,
+    effect === null
+      ? "no effect request from the old turn"
+      : `${effect.storedLate ? "stored late" : "stored as current"}, ${effect.claims} claims, refusal ${effect.refusal ?? "none"}`,
+  );
+  const { before, after } = evidence.intentRevision;
+  part(
+    "neither advanced state",
+    before !== null && before === after,
+    `intent revision ${before ?? "?"} to ${after ?? "?"}`,
+  );
+  part(
+    "nothing published",
+    evidence.published === 0,
+    evidence.published === null ? "publications not read" : `${evidence.published} published`,
+  );
+  return { holds, passed: holds.every((each) => each.ok) };
+}
 
 export function renderDrillReport(records: ReadonlyArray<CompetingTrialRecord>): string {
   const lines = ["## Drills: two competing Sends (unscored driver output)", ""];

@@ -986,7 +986,7 @@ Stop and 2 interrupt trials per harness, each with a 15000 ms claim delay.
 
 ## B1-14 continuation evidence in the driver, and Codex smoke checks (2026-12-07, unscored)
 
-Steering's B1-14 slice 1 (`e53fc52c79`, merged at `62dfcd0c3e`) carries a Codex correction that missed its turn
+Steering's B1-14 slice 1 (`e53fc52c79`, merged at `2d306dfce6`) carries a Codex correction that missed its turn
 into the same step's next attempt, on the same thread. Per Fable 15:39 and 15:46 UTC, the driver now reads that
 evidence. Claude still refuses the continuation (`adapter_refused`) until Steering's slice 2 lands. Its
 same-conversation trial and the Question 8 end-of-turn comparison wait for that.
@@ -1054,6 +1054,50 @@ same-conversation trial and the Question 8 end-of-turn comparison wait for that.
   (target_kept_changing)`, so the order result does not hide it. Fable's questions on `9a875fcf` went to Steering
   as a prerequisite for scoring.
 - **Known defect, now live (17:25 UTC).** The 15:14 UTC defect (an effect request cannot be tied to the turn that
-  issued it) is live on Codex since B1-14 slice 1 (`62dfcd0c3e`) and will be live on Claude when slice 2 lands. The
+  issued it) is live on Codex since B1-14 slice 1 (`e53fc52c79`, merged at `2d306dfce6`) and will be live on Claude when slice 2 lands. The
   outbound-effect bound stays held for it and for Chris's pilot-scoped credential. Recorded in the
   [register amendment draft](../register-amendment-draft.md).
+
+## Calibration, Question 8 and drill drivers, ready to run (2026-12-07, unscored)
+
+Built while Steering wires the classifier and § 7. Nothing here was run live, and nothing is scored.
+
+- **Q2 condition 3, calibration.** `calibration.ts` holds a synthetic corpus of 40 ordinary text Sends for a made-up
+  note-taking app: 20 clear scope changes and 20 harmless notes. It names no real project, person or path.
+  - `driver.ts calibration-corpus` prints the corpus.
+  - `driver.ts calibration-report <verdicts.json>` takes one verdict per message, with the model and prompt template.
+    It prints the confusion matrix at 0.8 (material is the positive class), precision, recall, the false-positive
+    rate and each miss by id and text.
+  - A timeout, an error, an ambiguous verdict, a missing confidence or one below 0.8 counts as ambiguous. Ambiguous
+    messages are counted apart by cause and never as a miss, since the hold stays.
+  - Any scope change classified immaterial at 0.8 is printed as blocking the value (Q2 condition 3). A run with a
+    missing, repeated or unknown id is marked incomplete and not signable.
+- **Question 8 (Fable 15:39 UTC).** The race and continuation reports add a Claude section. It counts end-of-turn
+  trials by how the hand-off ended:
+  - factory continuation;
+  - condition (i)4;
+  - `ran_after_turn`, `queued_after_turn`, `session_ended_unrun` or `adapter_refused`;
+  - other.
+
+  For each `ran_after_turn`, it gives the tie's state, the old attempt's turn that had started when steering saw
+  the hand-off run, whether that was the very next turn after the end, and how many of that turn's events were
+  stored current or late.
+
+- **Lift gathering (Fable 17:51 UTC).** The drain drill adds a part: the held Sends go in one continuation, and none is
+  Blocked `target_kept_changing`. Each trial line says whether the old run ended before the lift. Trial `9a875fcf`
+  would now fail this part, as it should until Steering's lift-gathering slice lands.
+- **Immaterial message (§ 3.7).** `drill immaterial` sends one harmless note from the corpus during the fixture's tool.
+  It then checks four things:
+  - the first verdict is immaterial at 0.8 or above;
+  - the hold is released;
+  - the intent revision and its rows are unchanged;
+  - no revision follow-up was sent.
+
+  This build records no proof or approval of a step's output, so "proof and approvals unchanged" is reported as not
+  evaluable. While no classifier model is configured, a trial cannot pass, and the report says why.
+
+- **Stale turn (§ 3.7).** The checks are built and unit-tested: both the old turn's action and its effect request are
+  stored late, no claim is made, the intent revision is unchanged and nothing is published. `drill stale_turn` refuses
+  to run until § 7 ties an effect request to its turn.
+- **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
+  the pilot (D9, Chris 2026-12-07 15:19:53 UTC).

@@ -15,9 +15,11 @@ import {
   type EndOfTurnEvidence,
   endOfTurnEligibility,
   midStepCorrections,
+  q8Outcome,
   raceOutcome,
   type RaceTrialRecord,
   readEndOfTurnEvidence,
+  renderQ8Report,
   renderRaceReport,
   renderSameConversationReport,
 } from "./races.ts";
@@ -773,12 +775,134 @@ describe("end of turn (register § 3.6)", () => {
       newTurnEpochs: [],
       // Markers and steer events are not old-turn output; the next attempt is not the old turn.
       oldTurnAfterEnd: { late: 1, notLate: 0 },
+      // No Claude tie table and no ran_after_turn: nothing for Q8.
+      claudeTie: null,
     });
     assert.strictEqual(endOfTurnEligibility(evidence), "eligible");
     // Read with the server's envelope (no epoch on steering events), a continuation still shows.
     assert.strictEqual(continuationPath(evidence), "next_attempt");
     assert.strictEqual(unbound.window.start, t0 + 9_000);
     assert.notStrictEqual(endOfTurnEligibility(unbound), "eligible");
+  });
+});
+
+describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
+  it("reads where a ran_after_turn hand-off ran and what was stored of that turn", () => {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    db.exec(`
+      CREATE TABLE factory_events (seq INTEGER, event_json TEXT);
+      CREATE TABLE factory_attempts (attempt_id TEXT, run_id TEXT, step_id TEXT);
+      CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT,
+        provider_thread_id TEXT);
+      CREATE TABLE orchestration_v2_projection_turn_items (run_id TEXT, provider_turn_id TEXT,
+        type TEXT, updated_at TEXT);
+      CREATE TABLE factory_steering_commands (command_id TEXT, delivery_state TEXT,
+        blocked_reason TEXT, undeliverable_reason TEXT, retargeted_from_attempt_id TEXT,
+        delivery_id TEXT, continued_from_epoch INTEGER, delivery_turn_epoch INTEGER);
+      CREATE TABLE factory_steering_continuations (attempt_id TEXT, turn_epoch INTEGER,
+        outcome TEXT, deliveries_json TEXT);
+      CREATE TABLE factory_steering_claude_ties (prompt_uuid TEXT, command_id TEXT, state TEXT,
+        tied_at TEXT);
+      INSERT INTO factory_steering_claude_ties VALUES ('u1', 'cmd', 'ran', '2026-12-07T10:00:00.450Z');
+      INSERT INTO factory_steering_commands VALUES
+        ('cmd', 'blocked', 'ran_after_turn', NULL, NULL, 'd1', NULL, 1);
+    `);
+    const insert = db.prepare("INSERT INTO factory_events VALUES (?, ?)");
+    const at = (epoch: number | null, kind: string, late: boolean, payload: object) => ({
+      attemptId: "att:1",
+      stepId: "step:1",
+      turnEpoch: epoch,
+      receivedAt: 0,
+      kind,
+      late,
+      payload,
+    });
+    const rows = [
+      at(1, "action", false, { type: "action", itemKind: "turn.ended" }),
+      at(2, "action", false, { type: "action", itemKind: "turn.started" }),
+      at(2, "action", false, { type: "action", itemKind: "assistant_message" }),
+      at(null, "steer", false, {
+        type: "steer.blocked",
+        commandId: "cmd",
+        reason: "ran_after_turn",
+      }),
+      at(2, "action", true, { type: "action", itemKind: "command_execution" }),
+      at(3, "action", false, { type: "action", itemKind: "turn.started" }),
+    ];
+    rows.forEach((row, index) => insert.run(index + 1, JSON.stringify({ ...row, seq: index + 1 })));
+    const evidence = readEndOfTurnEvidence(db, {
+      commandId: "cmd",
+      targetAttemptId: "att:1",
+      providerTurnId: null,
+      sendInterval: null,
+    });
+    db.close();
+    assert.deepStrictEqual(evidence.claudeTie, {
+      state: "ran",
+      ranAfterTurnEpoch: 2,
+      ranInNextTurn: true,
+      ranTurnEvents: { late: 1, notLate: 1 },
+    });
+    assert.strictEqual(q8Outcome(evidence), "ran_after_turn");
+  });
+
+  it("counts Claude trials by outcome and names where each ran_after_turn ran", () => {
+    const base = { raceClass: "end_of_turn" as const, tool: null };
+    const claude = { ...base, harness: "claudeAgent" as const };
+    const ran = (ranInNextTurn: boolean, trialId: string) =>
+      race({
+        ...claude,
+        trialId,
+        endOfTurn: endOfTurn({
+          deliveryState: "blocked",
+          reason: "ran_after_turn",
+          claudeTie: {
+            state: "ran",
+            ranAfterTurnEpoch: ranInNextTurn ? 2 : 3,
+            ranInNextTurn,
+            ranTurnEvents: { late: 0, notLate: 4 },
+          },
+        }),
+      });
+    const records = [
+      race({ ...claude, trialId: "c1", endOfTurn: nextAttempt() }),
+      ran(true, "c2"),
+      ran(false, "c3"),
+      race({
+        ...claude,
+        trialId: "c4",
+        endOfTurn: endOfTurn({ deliveryState: "blocked", reason: "queued_after_turn" }),
+      }),
+      race({
+        ...claude,
+        trialId: "c5",
+        endOfTurn: endOfTurn({
+          deliveryState: "blocked",
+          reason: "ran_after_turn",
+          claudeTie: null,
+        }),
+      }),
+      race({ ...claude, trialId: "c6", endOfTurn: endOfTurn({ deliveryState: "delivered" }) }),
+      // Codex trials are not Q8's.
+      race({ ...base, trialId: "x1", endOfTurn: nextAttempt() }),
+    ];
+    const report = renderQ8Report(records);
+    assert.include(
+      report,
+      "- Of 6 trials: factory continuation 1, ordinary steer into a turn the old attempt opened (condition (i)4) 0, `ran_after_turn` 3, `queued_after_turn` 1, `session_ended_unrun` 0, `adapter_refused` 0, other 1.",
+    );
+    assert.include(
+      report,
+      "  - c2: `ran_after_turn`; eligible; tie ran; ran after turn 2 of the old attempt started (the very next turn after the end); that turn's events stored current 4, late 0.",
+    );
+    assert.include(report, "(not the very next turn)");
+    assert.include(
+      report,
+      "  - c5: `ran_after_turn`; eligible; tie not read; no turn of the old attempt had started when steering saw it run.",
+    );
+    assert.include(report, "  - c6: other; eligible; tie not read (delivered, no_open_turn).");
+    assert.notInclude(report, "x1");
+    assert.include(renderQ8Report([records[6]!]), "- No Claude end-of-turn trial.");
   });
 });
 

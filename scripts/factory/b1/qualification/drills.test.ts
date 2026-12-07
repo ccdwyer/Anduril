@@ -6,6 +6,9 @@ import {
   competingOutcome,
   mentionsOf,
   renderDrillReport,
+  STALE_TURN_LINES,
+  type StaleTurnEvidence,
+  staleTurnOutcome,
 } from "./drills.ts";
 import type { ApplicationRow } from "./applied.ts";
 import { checkWorkload } from "./races.ts";
@@ -130,5 +133,54 @@ describe("two competing Sends (register § 3.7)", () => {
     const report = renderDrillReport([trial({ sends: [], notSent: "no tool wait seen" })]);
     assert.include(report, "0 of 1 trials held");
     assert.include(report, "both sent (no tool wait seen)");
+  });
+});
+
+describe("stale turn (§ 3.7), built and gated on § 7", () => {
+  const good: StaleTurnEvidence = {
+    continued: true,
+    oldTurnActions: { late: 2, notLate: 0 },
+    oldTurnEffect: { storedLate: true, claims: 0, refusal: "stale_turn" },
+    intentRevision: { before: 1, after: 1 },
+    published: 0,
+  };
+
+  it("holds only when both are stored late and neither advances state or authorizes", () => {
+    assert.isTrue(staleTurnOutcome(good).passed);
+    const failed = (evidence: Partial<StaleTurnEvidence>) =>
+      staleTurnOutcome({ ...good, ...evidence }).holds.filter((each) => !each.ok);
+    assert.deepStrictEqual(failed({ oldTurnActions: { late: 0, notLate: 0 } }), [
+      {
+        part: "the old turn's action stored late",
+        ok: false,
+        why: "the old turn emitted no action after the continuation",
+      },
+    ]);
+    assert.deepStrictEqual(
+      failed({ oldTurnEffect: { storedLate: false, claims: 1, refusal: null } }),
+      [
+        {
+          part: "the old turn's effect request stored late and not authorized",
+          ok: false,
+          why: "stored as current, 1 claims, refusal none",
+        },
+      ],
+    );
+    assert.deepStrictEqual(failed({ intentRevision: { before: 1, after: 2 } }), [
+      { part: "neither advanced state", ok: false, why: "intent revision 1 to 2" },
+    ]);
+    assert.deepStrictEqual(
+      failed({ published: null, continued: false }).map((each) => each.part),
+      ["an end-of-turn continuation ran", "nothing published"],
+    );
+  });
+
+  it("reports the drill as waiting on § 7, with where late storage is covered", () => {
+    const text = STALE_TURN_LINES.join("\n");
+    assert.include(text, "Not runnable on this build: it waits on § 7");
+    assert.include(
+      text,
+      "Late storage is covered by unit and ingestor tests for now (Fable 17:47 UTC).",
+    );
   });
 });
