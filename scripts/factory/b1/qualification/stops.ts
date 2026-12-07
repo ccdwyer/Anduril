@@ -84,48 +84,81 @@ export type StopSample =
 export const STOP_MISS_MS = 30_000;
 
 /**
- * F1 and H5 (Fable 05:14 UTC): only a Stop settled by `interrupt_requested` is a timing sample,
- * from its receipt to upstream's end of the turn; over STOP_MISS_MS it is also a miss. No
- * recorded end is a miss; an end recorded without upstream's time is "end time unknown",
- * neither hit nor miss.
+ * Fable 06:57 UTC condition 1: the resolution of upstream's turn end time, declared per harness,
+ * never guessed from the value. Codex's `ServerNotification__Turn.completedAt` is integer Unix
+ * seconds (its generated schema; the adapter only multiplies by 1000). Claude's is milliseconds.
  */
-export function stopSample(row: StopRow): StopSample | null {
+export const END_TIME_RESOLUTION_MS: Readonly<Record<string, number>> = {
+  claudeAgent: 0,
+  codex: 1_000,
+};
+
+export function endTimeResolutionMs(harness: string): number {
+  const resolution = END_TIME_RESOLUTION_MS[harness];
+  if (resolution === undefined) throw new Error(`no end-time resolution declared for ${harness}`);
+  return resolution;
+}
+
+/**
+ * Only an `interrupt_requested` Stop is a sample, from receipt to upstream's end (Fable 05:14).
+ * No recorded end is a miss; no upstream time is "end time unknown". A coarse end is bounded by
+ * one resolution later and by when the factory saw it (Fable 06:57 UTC).
+ */
+export function stopSample(row: StopRow, resolutionMs: number): StopSample | null {
   if (row.settledBy !== "interrupt_requested") return null;
   if (row.runEndRecordedAtMs === null) return { kind: "miss" };
   if (row.runEndedAtMs === null) return { kind: "end_time_unknown" };
-  return { kind: "sample", ms: row.runEndedAtMs - row.receivedAtMs };
+  const end =
+    resolutionMs === 0
+      ? row.runEndedAtMs
+      : Math.min(row.runEndedAtMs + resolutionMs, row.runEndRecordedAtMs);
+  return { kind: "sample", ms: end - row.receivedAtMs };
 }
 
 const SETTLED_BY = ["interrupt_requested", "turn_end", "startup", "no_open_turn"] as const;
 
 export function renderStopReport(
   records: ReadonlyArray<{
+    readonly trialId: string;
     readonly harness: string;
     readonly stops?: StopEvidence | { readonly error: string };
   }>,
 ): string {
-  const lines = ["## Stops (unscored driver output; Fable 05:14 and 05:48 UTC)", ""];
+  const lines = ["## Stops (unscored driver output; Fable 05:14, 05:48 and 06:57 UTC)", ""];
   for (const harness of [...new Set(records.map((record) => record.harness))].toSorted()) {
     const mine = records.filter((record) => record.harness === harness);
+    const resolution = endTimeResolutionMs(harness);
     const collected = mine.flatMap((record) =>
-      record.stops === undefined || "error" in record.stops ? [] : [record.stops],
+      record.stops === undefined || "error" in record.stops
+        ? []
+        : [{ trialId: record.trialId, evidence: record.stops }],
     );
-    const stops = collected.flatMap((each) => each.stops);
-    const samples = stops.flatMap((row) => {
-      const sample = stopSample(row);
-      return sample === null ? [] : [sample];
-    });
+    const stops = collected.flatMap((each) => each.evidence.stops);
+    const samples = collected.flatMap(({ trialId, evidence }) =>
+      evidence.stops.flatMap((row) => {
+        const sample = stopSample(row, resolution);
+        return sample === null ? [] : [{ trialId, sample }];
+      }),
+    );
     const times = samples
-      .flatMap((sample) => (sample.kind === "sample" ? [sample.ms] : []))
+      .flatMap(({ sample }) => (sample.kind === "sample" ? [sample.ms] : []))
       .toSorted((a, b) => a - b);
     const count = (kind: StopSample["kind"]) =>
-      samples.filter((sample) => sample.kind === kind).length;
+      samples.filter(({ sample }) => sample.kind === kind).length;
+    // Fable 06:57 UTC condition 4: the 30 s bound is judged on the upper bound.
     const late = times.filter((time) => time > STOP_MISS_MS).length;
-    // Seen live on Codex: upstream's end time in whole seconds can fall before the receipt. Such a
-    // sample is counted, never used for the median or the max (Sol S4).
-    const early = times.filter((time) => time < 0).length;
+    // Condition 3: a sample still ending before the receipt is a clock anomaly, named by trial,
+    // never a hit, and never used for the median or the max.
+    const anomalies = samples.flatMap(({ trialId, sample }) =>
+      sample.kind === "sample" && sample.ms < 0 ? [`${trialId} (${sample.ms} ms)`] : [],
+    );
     const timed = times.filter((time) => time >= 0);
-    const refusals = collected.flatMap((each) => each.scheduleRefusals);
+    const atMost = resolution === 0 ? "" : "at most ";
+    const precision =
+      resolution === 0
+        ? ""
+        : ` Upper bounds: upstream gives the turn's end in steps of ${resolution} ms, so each end is the earlier of that time plus ${resolution} ms and when the factory saw it (Fable 06:57 UTC). Interrupt timing on ${harness} cannot be measured below ${resolution / 1_000} s, and these figures are not as precise as a millisecond harness's.`;
+    const refusals = collected.flatMap((each) => each.evidence.scheduleRefusals);
     const mapped = refusals.filter((refusal) => refusal.mapped).length;
     const settled = [...SETTLED_BY, null]
       .map((by) => `${by ?? "unsettled"} ${stops.filter((row) => row.settledBy === by).length}`)
@@ -135,8 +168,13 @@ export function renderStopReport(
       "",
       `- Stops: ${stops.length} (${settled}).`,
       `- Failed Stops: ${stops.filter((row) => row.failed).length}.`,
-      `- Interrupt timing, receipt to upstream's end of the turn: ${times.length} samples${timed.length === 0 ? "" : ` (median ${timed[Math.floor((timed.length - 1) / 2)]} ms, max ${timed.at(-1)} ms${early === 0 ? "" : `, of the ${timed.length} that end at or after the receipt`})`}; misses ${late + count("miss")} (over ${STOP_MISS_MS} ms ${late}, no end recorded ${count("miss")}); end time unknown ${count("end_time_unknown")} (end recorded without upstream's time; neither hit nor miss).${early === 0 ? "" : ` Ending before the Stop's receipt: ${early} (upstream's end time is coarser than the receipt; no delivery time).`}`,
-      `- Inferred restarts: ${collected.reduce((sum, each) => sum + each.inferredRestarts, 0)}.`,
+      `- Interrupt timing, receipt to upstream's end of the turn: ${times.length} samples${timed.length === 0 ? "" : ` (median ${atMost}${timed[Math.floor((timed.length - 1) / 2)]} ms, max ${atMost}${timed.at(-1)} ms${anomalies.length === 0 ? "" : `, of the ${timed.length} that end at or after the receipt`})`}; misses ${late + count("miss")} (over ${STOP_MISS_MS} ms ${late}, no end recorded ${count("miss")}); end time unknown ${count("end_time_unknown")} (end recorded without upstream's time; neither hit nor miss).${precision}`,
+      ...(anomalies.length === 0
+        ? []
+        : [
+            `- Clock anomalies: ${anomalies.length}, ending before the Stop's receipt; not hits (Fable 06:57 UTC): ${anomalies.join("; ")}.`,
+          ]),
+      `- Inferred restarts: ${collected.reduce((sum, each) => sum + each.evidence.inferredRestarts, 0)}.`,
       `- Refused scheduled tasks: ${refusals.length} (shown on a step ${mapped}, not mapped to a step ${refusals.length - mapped}).`,
     );
     const missing = mine.length - collected.length;

@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   readStops,
+  endTimeResolutionMs,
   renderStopReport,
   type StopEvidence,
   type StopRow,
@@ -19,13 +20,37 @@ const row = (overrides: Partial<StopRow>): StopRow => ({
   ...overrides,
 });
 
-describe("Stop settlement report (Fable 05:14 and 05:48 UTC)", () => {
+describe("Stop settlement report (Fable 05:14, 05:48 and 06:57 UTC)", () => {
   it("times only interrupt Stops, and counts a miss and an unknown end apart", () => {
-    assert.deepStrictEqual(stopSample(row({})), { kind: "sample", ms: 2_500 });
-    assert.deepStrictEqual(stopSample(row({ runEndRecordedAtMs: null })), { kind: "miss" });
-    assert.deepStrictEqual(stopSample(row({ runEndedAtMs: null })), { kind: "end_time_unknown" });
-    assert.isNull(stopSample(row({ settledBy: "turn_end" })));
-    assert.isNull(stopSample(row({ settledBy: null })));
+    assert.deepStrictEqual(stopSample(row({}), 0), {
+      kind: "sample",
+      ms: 2_500,
+    });
+    assert.deepStrictEqual(stopSample(row({ runEndRecordedAtMs: null }), 0), { kind: "miss" });
+    assert.deepStrictEqual(stopSample(row({ runEndedAtMs: null }), 0), {
+      kind: "end_time_unknown",
+    });
+    assert.isNull(stopSample(row({ settledBy: "turn_end" }), 0));
+    assert.isNull(stopSample(row({ settledBy: null }), 0));
+  });
+
+  it("bounds a whole-second end from above, by one second or by when the factory saw it", () => {
+    // The live Codex sample: received .829, upstream's end 57.000, recorded .874.
+    const codex = row({
+      receivedAtMs: 57_829,
+      runEndedAtMs: 57_000,
+      runEndRecordedAtMs: 57_874,
+    });
+    assert.deepStrictEqual(stopSample(codex, 1_000), { kind: "sample", ms: 45 });
+    // Recorded later than end + 1 s: the bound is end + 1 s.
+    assert.deepStrictEqual(stopSample({ ...codex, runEndRecordedAtMs: 60_000 }, 1_000), {
+      kind: "sample",
+      ms: 171,
+    });
+    // The resolution is declared per harness, never guessed from the value.
+    assert.strictEqual(endTimeResolutionMs("codex"), 1_000);
+    assert.strictEqual(endTimeResolutionMs("claudeAgent"), 0);
+    assert.throws(() => endTimeResolutionMs("other"), /no end-time resolution declared/);
   });
 
   it("gives per-harness counts and says where evidence was not collected", () => {
@@ -44,11 +69,32 @@ describe("Stop settlement report (Fable 05:14 and 05:48 UTC)", () => {
         { reason: "request_running", mapped: false },
       ],
     };
+    const codex: StopEvidence = {
+      stops: [
+        // Upper bound min(29_500 + 1_000, 31_000) - 0 = 30_500: a miss on the upper bound.
+        row({ receivedAtMs: 0, runEndedAtMs: 29_500, runEndRecordedAtMs: 31_000 }),
+        row({
+          commandId: "c2",
+          receivedAtMs: 5_000,
+          runEndedAtMs: 5_000,
+          runEndRecordedAtMs: 5_200,
+        }),
+        // Recorded before the receipt even so: a clock anomaly.
+        row({
+          commandId: "c3",
+          receivedAtMs: 9_000,
+          runEndedAtMs: 8_000,
+          runEndRecordedAtMs: 8_500,
+        }),
+      ],
+      inferredRestarts: 0,
+      scheduleRefusals: [],
+    };
     const report = renderStopReport([
-      { harness: "claudeAgent", stops: evidence },
-      { harness: "claudeAgent", stops: { error: "no such table" } },
-      { harness: "claudeAgent" },
-      { harness: "codex", stops: { stops: [], inferredRestarts: 0, scheduleRefusals: [] } },
+      { trialId: "t1", harness: "claudeAgent", stops: evidence },
+      { trialId: "t2", harness: "claudeAgent", stops: { error: "no such table" } },
+      { trialId: "t3", harness: "claudeAgent" },
+      { trialId: "t4", harness: "codex", stops: codex },
     ]);
     assert.include(
       report,
@@ -61,15 +107,24 @@ describe("Stop settlement report (Fable 05:14 and 05:48 UTC)", () => {
     );
     assert.include(
       report,
-      "Ending before the Stop's receipt: 1 (upstream's end time is coarser than the receipt; no delivery time).",
+      "- Clock anomalies: 1, ending before the Stop's receipt; not hits (Fable 06:57 UTC): t1 (-500 ms).",
     );
+    // Codex: labelled upper bounds, judged on them, with its own anomaly named.
+    assert.include(
+      report,
+      "3 samples (median at most 200 ms, max at most 30500 ms, of the 2 that end at or after the receipt); misses 1 (over 30000 ms 1, no end recorded 0)",
+    );
+    assert.include(report, "Interrupt timing on codex cannot be measured below 1 s");
+    assert.include(report, "t4 (-500 ms)");
     assert.include(report, "- Inferred restarts: 2.");
     assert.include(
       report,
       "- Refused scheduled tasks: 2 (shown on a step 1, not mapped to a step 1).",
     );
     assert.include(report, "- Stop evidence not collected in 2 of 3 trials");
-    assert.include(report, "### codex\n\n- Stops: 0");
+    assert.include(report, "### codex\n\n- Stops: 3");
+    // Claude's figures carry no upper-bound wording.
+    assert.notInclude(report.split("### codex")[0]!, "at most");
   });
 
   it("reads a trial's Stops, inferred restarts and every refusal from its database", () => {
@@ -93,7 +148,10 @@ describe("Stop settlement report (Fable 05:14 and 05:48 UTC)", () => {
     const evidence = readStops(db);
     db.close();
     assert.strictEqual(evidence.stops.length, 2);
-    assert.deepStrictEqual(stopSample(evidence.stops[0]!), { kind: "sample", ms: 2_000 });
+    assert.deepStrictEqual(stopSample(evidence.stops[0]!, 0), {
+      kind: "sample",
+      ms: 2_000,
+    });
     assert.isTrue(evidence.stops[1]!.failed);
     assert.strictEqual(evidence.inferredRestarts, 1);
     assert.deepStrictEqual(evidence.scheduleRefusals, [
