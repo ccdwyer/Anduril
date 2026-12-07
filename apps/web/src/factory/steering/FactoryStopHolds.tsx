@@ -13,7 +13,7 @@ import { Button } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
 import { currentStopHold, holdingStops } from "./factoryComposerModel";
 import type { FactoryComposerConnection } from "./FactoryComposerSlot";
-import { WithdrawUnconfirmedText } from "./FactorySteeringComposerView";
+import { stoppedText, WithdrawUnconfirmedText } from "./FactorySteeringComposerView";
 import { newCommandId, refusalText, reportStopOutcome, sendStop } from "./FactorySteeringComposer";
 import { SteeringRefusal } from "./steeringConnection";
 import { dispatchSteeringSend } from "./steeringDispatch";
@@ -95,6 +95,16 @@ export function FactoryStopHolds(props: {
         const headline = presentSteeringCommand(entry).headline;
         return headline.kind === "blocked" && headline.reason === "step_stopped";
       });
+  // Fable 05:48 UTC (observation b): under the stock composer, corrections a Stop caught on their
+  // way to the agent are listed with their step's Stop, so the stock notice is not all the PM sees.
+  const caught = active
+    ? []
+    : outbox.filter(
+        (entry) =>
+          entry.record !== null &&
+          entry.record.status.stoppedBy !== null &&
+          entry.record.receipt.deliveryState !== "withdrawn",
+      );
   if (
     stopHolds.length === 0 &&
     failedStops.length === 0 &&
@@ -237,6 +247,16 @@ export function FactoryStopHolds(props: {
                 ) : null}
               </div>
             )}
+            {caught
+              .filter((entry) => entry.send.target.stepId === hold.stepId)
+              .map((entry) => (
+                <CaughtSend
+                  key={entry.send.commandId}
+                  entry={entry}
+                  hold={hold}
+                  format={connection.formatServerDateTime}
+                />
+              ))}
           </li>
         ))}
       </ul>
@@ -309,6 +329,57 @@ export function FactoryStopHolds(props: {
         </ul>
       )}
     </section>
+  );
+}
+
+/** A correction a Stop caught on its way to the agent; the server never sends it again. */
+function CaughtSend(props: {
+  readonly entry: SteeringOutboxEntry;
+  readonly hold: SteeringStopHoldView;
+  readonly format: (serverMs: number) => string;
+}) {
+  const gt = useGT();
+  const { entry, hold } = props;
+  const label = entry.targetLabel;
+  const content = entry.send.content;
+  let known: string;
+  if (entry.record?.status.blockedReason !== "ran_after_turn") {
+    // Sol S1: routed or waiting on a tool is not proof it reached the agent; the factory
+    // composer's own words for a caught correction are.
+    known = stoppedText(hold.stepId, [hold], gt);
+  } else {
+    // `ran_after_turn`: the agent took it up in a run that started after the Stop. Sol S2: "stopped
+    // again" only from this Stop's own record of stopping that restart, and only once no run is
+    // live and the Stop still holds; whether the agent acted on it first is not known here.
+    const restop =
+      hold.commandId === entry.record.status.stoppedBy
+        ? hold.reapplied.reduce<(typeof hold.reapplied)[number] | null>(
+            (latest, next) => (latest === null || next.atMs > latest.atMs ? next : latest),
+            null,
+          )
+        : null;
+    if (restop === null) {
+      known = gt`It reached the agent as the step was being stopped, and the step restarted with it`;
+    } else {
+      const time = props.format(restop.atMs);
+      known =
+        !hold.runLive && hold.state === "holding"
+          ? gt`It reached the agent as the step was being stopped. The step restarted with it, and the factory stopped it again at ${{ time }}`
+          : gt`It reached the agent as the step was being stopped. The step restarted with it, and the factory asked it to stop again at ${{ time }}`;
+    }
+  }
+  return (
+    <div
+      className="mt-1 border-l-2 border-border pl-2"
+      data-command-id={entry.send.commandId}
+      data-testid="factory-caught-send"
+    >
+      <p className="truncate">{gt`To ${{ label }}: ${{ content }}`}</p>
+      <p className="text-muted-foreground">{known}</p>
+      {hold.state === "released" ? null : (
+        <p className="text-muted-foreground">{gt`Sending it again needs the step released first: let this step run again, then send it`}</p>
+      )}
+    </div>
   );
 }
 

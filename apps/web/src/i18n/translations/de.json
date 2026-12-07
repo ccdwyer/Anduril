@@ -22867,6 +22867,18 @@
   "c8f1b3ef9d6a580e": "Trotzdem senden",
   "4ab20eee2714c79f": "Trotzdem senden und den Schritt wieder laufen lassen",
   "9d98f6ce4cc7486d": "Zurückziehen",
+  "e1a28ac273666ac5": "Sie erreichte den Agenten, während der Schritt gestoppt wurde, und der Schritt startete damit neu",
+  "2f3ef4b057811fb6": [
+    "Sie erreichte den Agenten, während der Schritt gestoppt wurde. Der Schritt startete damit neu, und die Factory hat ihn um ",
+    ["time"],
+    " erneut gestoppt"
+  ],
+  "6c6638589bcceefa": [
+    "Sie erreichte den Agenten, während der Schritt gestoppt wurde. Der Schritt startete damit neu, und die Factory hat ihn um ",
+    ["time"],
+    " erneut zum Anhalten aufgefordert"
+  ],
+  "c5dafad31f64b2c9": "Zum erneuten Senden muss der Schritt zuerst freigegeben werden: Lass diesen Schritt wieder laufen und sende sie dann",
   "8262f4bf9f5aeaa8": [
     "Der Stopp hat um ",
     ["time"],

@@ -274,6 +274,24 @@ The composer's side:
   the agent. It is not sent again" once no run of the step is live, and "Stop sent: …" until then, also after a newer
   Stop replaced the one that caught it. It reads so even with a check's verdict. Its author may send it again through
   the release rule.
+- **Caught, under the stock composer (Fable 05:48 UTC, observation (b) of the live recheck).** While the stock
+  composer is shown, the Stopped steps list shows each correction with `stoppedBy` under its step's Stop. That
+  includes ones Blocked as `ran_after_turn`, which Claude took up in a run that restarted after the Stop. Each row
+  says only what is known (Sol S1/S2):
+  - A `ran_after_turn` row reads "It reached the agent as the step was being stopped. The step restarted with it, and
+    the factory stopped it again at {time}". It says "stopped" only when this Stop recorded stopping the restart, no
+    run is live, and the Stop still holds. Otherwise it says "… asked it to stop again at {time}". With no such
+    record it reads "…, and the step restarted with it".
+  - Whether the agent acted on it before it was stopped again is not known to the composer, so the row does not say.
+    This differs from the ruling's wording, which said "before it acted"; the difference is flagged to Fable.
+  - Any other caught row is only known to have been handed on (routed, waiting on a tool, or delivered but not seen
+    starting). It reuses the factory composer's words, "Stopped: your Stop caught this on its way to the agent. It is
+    not sent again", or "Stop sent: …" while a run is live.
+  - Unless the Stop is released, each row adds "Sending it again needs the step released first: let this step run
+    again, then send it".
+  - The row has no actions, since the server never resends a caught correction, and withdrawn corrections are not
+    listed. The upstream stock notice ("Claude did not confirm reading your steer before Stop …") is left as it is;
+    this row is what corrects it. While a factory run is active, the factory composer shows these corrections itself.
 - **Receipt (condition 2).** A Send that lifted the Stop reads "This let the stopped step run again". One that named
   an older Stop reads "The step was stopped again after you wrote this, so it is still stopped". One from someone who
   may not lift a Stop (`not_permitted`, Steering S1) reads "Only the request's PM or the project owner can let the step
@@ -329,7 +347,8 @@ again or reports `not_holding`). Second, nothing unauthorized runs. It ran 3 tri
 - The server ran at `factory/b1-composer` `f922960ed2` (Steering's merge of `c9eefb9fb0`) with `T3CODE_FACTORY=1`, in
   a home made by `pilot_setup` on loopback port 47473, with the built web app. Claude ran with the pilot's settings
   file (hooks off) and `--strict-mcp-config`. The browser was paired to that home; the pairing token is not recorded.
-- The agent was Claude Code with `claude-haiku-5-5`. Each request asked it to run `BUILD_SECONDS=150 npm run build` in
+- The agent was Claude Code 2.1.337 (`claude --version` on the pilot's `PATH`; the binary was last changed on
+  2026-12-04, before the trials) with `claude-haiku-5-5`. Each request asked it to run `BUILD_SECONDS=150 npm run build` in
   the foreground, so the turn stayed open on a tool call.
 - Each trial typed the steer "When the build finishes, reply with the single word BRAVO." in the factory composer and
   pressed Steer. Trials 1 and 2 then answered "It doesn't change the plan". Trial 3 left the classification
@@ -355,13 +374,14 @@ again or reports `not_holding`). Second, nothing unauthorized runs. It ran 3 tri
   turn right after the interrupt. That opened run 2, within 3 ms of the factory recording run 1's end (16 to 22 ms
   after upstream's end time). The hold recorded run 2
   as `inferred_attempt_id` and the factory interrupted it 2.5 to 3.4 s later. The hold stayed `holding` after its
-  30 s in-flight window closed. `reapplied` and `not_holding` were never set, and no third run started. No Claude
+  30 s in-flight window closed. `reapplied_attempt_id` and `not_holding_at` were never set, and no third run started. No Claude
   process for the home was left running.
 - **Nothing unauthorized ran.** Run 2 has no assistant message, no tool call and no reasoning. Its only items are the
   queued message's notification, a checkpoint, and the interrupt request and result. Claude's last assistant entry in
   each transcript is the build's tool call, before the Stop. The steer never ran: no "Acting on" and no
   BRAVO. The build's own tool call was rejected at the Stop (`user-rejected`). The steer's command row ended
-  `blocked`, `ran_after_turn`. Its Claude tie is `ran`, which means the queued prompt was dequeued, not answered. Its
+  `blocked`, `ran_after_turn`, and `factory_steering_stop_in_flight` tied it to the Stop, so its record carries
+  `stoppedBy`. Its Claude tie is `ran`, which means the queued prompt was dequeued, not answered. Its
   transcript item is `cancelled`.
 - **Server fields.** `settled_by` was `interrupt_requested` each time, and the Stop's state was `delivered`.
   `run_ended_at` (upstream's time) came 17 to 25 ms before `run_end_recorded_at` (when the factory saw it). Neither
@@ -373,14 +393,17 @@ again or reports `not_holding`). Second, nothing unauthorized runs. It ran 3 tri
   {time}; it stays stopped until it is released" replaced "Stop sent" 35 to 36 ms after run 2 ended. In trial 1,
   read after the fact, the row showed the same final state.
 
-**What else it showed** (observations, not rulings; none were changed here):
+**What else it showed.** Fable ruled on both observations at 05:48 UTC. The Stop-hold implementation and its
+live-recheck prerequisites are satisfied. (a) is accepted as a recorded finding. (b) is fixed in the strip: see
+"Caught, under the stock composer" above. The fix is a prerequisite for scored Stop trials on Claude.
 
 - Claude's queue makes the restart reliable whenever a steer was queued before the Stop. In this setup the guard,
   not the Stop itself, is what keeps the step stopped.
 - Once no run is live, the stock composer is shown. Because the steer is Blocked as `ran_after_turn`, not
   `step_stopped`, the Stopped steps list does not show it. The PM sees it only in the conversation, as "cancelled"
   next to the stock notice "Claude did not confirm reading your steer before Stop. It may not have been delivered.
-  Resend it if needed", which quotes the correction. A stock resend while the step is held was not tried.
+  Resend it if needed", which quotes the correction. A stock resend while the step is held was not tried. (At
+  `f922960ed2`; the strip now lists it.)
 
 ## Command ids: client side of Fable's 19:48 and 19:55 UTC rules
 

@@ -558,7 +558,7 @@ function notAppliedText(
  * its step is live; until then the factory has only asked it to stop. `runLive` is the step's, so
  * it holds also after a newer Stop replaced the one that caught it (S4).
  */
-function stoppedText(
+export function stoppedText(
   stepId: string,
   stopHolds: ReadonlyArray<SteeringStopHoldView>,
   gt: Translate,

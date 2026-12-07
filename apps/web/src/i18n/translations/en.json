@@ -22489,6 +22489,16 @@
   "c8f1b3ef9d6a580e": "Send it anyway",
   "4ab20eee2714c79f": "Send it anyway and let the step run again",
   "9d98f6ce4cc7486d": "Withdraw it",
+  "e1a28ac273666ac5": "It reached the agent as the step was being stopped, and the step restarted with it",
+  "2f3ef4b057811fb6": [
+    "It reached the agent as the step was being stopped. The step restarted with it, and the factory stopped it again at ",
+    ["time"]
+  ],
+  "6c6638589bcceefa": [
+    "It reached the agent as the step was being stopped. The step restarted with it, and the factory asked it to stop again at ",
+    ["time"]
+  ],
+  "c5dafad31f64b2c9": "Sending it again needs the step released first: let this step run again, then send it",
   "8262f4bf9f5aeaa8": ["The Stop did not take at ", ["time"], ": the step may still be running"],
   "133cab79e895ea0c": "The factory restarted before the Stop reached the run",
   "c436e3059ad63140": [

@@ -22822,6 +22822,16 @@
   "c8f1b3ef9d6a580e": "Enviar mesmo assim",
   "4ab20eee2714c79f": "Enviar mesmo assim e deixar a etapa executar de novo",
   "9d98f6ce4cc7486d": "Retirá-la",
+  "e1a28ac273666ac5": "Chegou ao agente enquanto a etapa era parada, e a etapa recomeçou com ela",
+  "2f3ef4b057811fb6": [
+    "Chegou ao agente enquanto a etapa era parada. A etapa recomeçou com ela, e a fábrica a parou de novo às ",
+    ["time"]
+  ],
+  "6c6638589bcceefa": [
+    "Chegou ao agente enquanto a etapa era parada. A etapa recomeçou com ela, e a fábrica pediu que parasse de novo às ",
+    ["time"]
+  ],
+  "c5dafad31f64b2c9": "Para enviá-la de novo, a etapa precisa ser liberada primeiro: deixe esta etapa rodar de novo e depois envie",
   "8262f4bf9f5aeaa8": [
     "A parada das ",
     ["time"],
