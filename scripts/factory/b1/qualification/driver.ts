@@ -1667,17 +1667,20 @@ function readCheckFile(home: string): string | null {
 function readSteerEvents(home: string, requestId: string | null): Array<FactoryEvent> {
   const db = openDb(home);
   try {
-    return (
-      db
-        .prepare(
-          "SELECT event_json FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.kind') = 'steer' AND json_extract(event_json, '$.payload.type') NOT IN ('steer.applied', 'steer.not_applied') ORDER BY seq",
-        )
-        .all(requestId ?? "") as Array<{ event_json: string }>
-    ).map((row) => JSON.parse(row.event_json) as FactoryEvent);
+    return steerEventsOf(db, requestId);
   } finally {
     db.close();
   }
 }
+
+const steerEventsOf = (db: NodeSqlite.DatabaseSync, requestId: string | null) =>
+  (
+    db
+      .prepare(
+        "SELECT event_json FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.kind') = 'steer' AND json_extract(event_json, '$.payload.type') NOT IN ('steer.applied', 'steer.not_applied') ORDER BY seq",
+      )
+      .all(requestId ?? "") as Array<{ event_json: string }>
+  ).map((row) => JSON.parse(row.event_json) as FactoryEvent);
 
 /** Steering's Applied verdicts for one command (slice 4a), one row per hand-off. */
 export function applicationRows(db: NodeSqlite.DatabaseSync, commandId: string) {
@@ -2476,14 +2479,17 @@ async function runDrainTrial(
     let holdRows: DrainTrialRecord["holdRows"] = null;
     let classifications: DrainTrialRecord["classifications"] = null;
     try {
-      events = readSteerEvents(home, requestId);
       applications = readApplications(home, [
         ...(holdCommandId === null ? [] : [holdCommandId]),
         ...sends.map((each) => each.commandId),
       ]);
       blindPeriods = readBlindPeriods(home);
       const db = openDb(home);
+      // Sol S4: the server is still running, so the events, holds and verdicts come from one
+      // snapshot; a release committed between two reads would otherwise look unattributed.
+      db.exec("BEGIN");
       try {
+        events = steerEventsOf(db, requestId);
         turnStarts = db
           .prepare(
             `SELECT seq, json_extract(event_json, '$.attemptId') AS attemptId,
@@ -2509,13 +2515,15 @@ async function runDrainTrial(
           .all(requestId ?? "") as unknown as NonNullable<DrainTrialRecord["holdRows"]>;
         classifications = db
           .prepare(
-            `SELECT k.command_id AS commandId, k.attempt, k.classification, k.cause
+            `SELECT k.command_id AS commandId, k.attempt, k.classification, k.cause,
+               k.classified_at AS classifiedAt
              FROM factory_steering_classifications k
              JOIN factory_steering_commands c ON c.command_id = k.command_id
              WHERE c.request_id = ? ORDER BY k.command_id, k.attempt`,
           )
           .all(requestId ?? "") as unknown as NonNullable<DrainTrialRecord["classifications"]>;
       } finally {
+        db.exec("COMMIT");
         db.close();
       }
     } catch (cause) {

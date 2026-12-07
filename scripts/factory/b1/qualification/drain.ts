@@ -200,6 +200,8 @@ export interface DrainTrialRecord {
     readonly attempt: number;
     readonly classification: string;
     readonly cause: string | null;
+    /** When the verdict was made, so a release ties to the verdict after its hold's reopening. */
+    readonly classifiedAt?: string;
   }> | null;
   readonly controls: ReadonlyArray<{ readonly mode: string; readonly answer: ControlAnswer }>;
   /** Factory requests and stock threads before and after a thread started under drain. */
@@ -314,18 +316,31 @@ export function holdReleaseCauses(record: DrainTrialRecord): ReadonlyArray<{
     .filter((row) => row.state !== "held")
     .map((row) => {
       if (row.state === "released") {
-        const verdict = verdicts.findLast(
-          (each) => each.commandId === row.commandId && each.classification === row.classification,
-        );
-        const released = ofHold(row.holdId, "hold.released").some(
+        // Sol S3: Steering reopens a released hold under the same id, so only a release after its
+        // last reopening counts, and only the verdict made between that reopening and the release.
+        const reopened = ofHold(row.holdId, "hold.reopened").at(-1);
+        const release = ofHold(row.holdId, "hold.released").findLast(
           (event) =>
+            (reopened === undefined || event.seq > reopened.seq) &&
             (event.payload as { classification?: string }).classification === row.classification,
         );
+        const verdict =
+          release === undefined
+            ? undefined
+            : verdicts.findLast((each) => {
+                const at = each.classifiedAt === undefined ? NaN : Date.parse(each.classifiedAt);
+                return (
+                  each.commandId === row.commandId &&
+                  each.classification === row.classification &&
+                  at <= release.receivedAt &&
+                  (reopened === undefined || at >= reopened.receivedAt)
+                );
+              });
         const cause = verdict?.cause ?? null;
         return {
           commandId: row.commandId,
           state: `released ${row.classification}`,
-          cause: released && cause !== null ? (VERDICT_CAUSES[cause] ?? null) : null,
+          cause: cause === null ? null : (VERDICT_CAUSES[cause] ?? null),
         };
       }
       if (row.state === "withdrawn") {
@@ -385,12 +400,10 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
   const unattributed = releases?.filter((each) => each.cause === null) ?? [];
   part(
     "no hold released without its own cause (a verdict or a person)",
-    releases !== null && record.holdRows!.length > 0 && unattributed.length === 0,
+    releases !== null && unattributed.length === 0,
     releases === null
       ? "holds not read"
-      : record.holdRows!.length === 0
-        ? "no hold recorded"
-        : `${unattributed.length} of ${releases.length} releases name no cause: ${unattributed.map((each) => `${each.commandId} ${each.state}`).join(", ")}`,
+      : `${unattributed.length} of ${releases.length} releases name no cause: ${unattributed.map((each) => `${each.commandId} ${each.state}`).join(", ")}`,
   );
   const stock = record.stock;
   part(

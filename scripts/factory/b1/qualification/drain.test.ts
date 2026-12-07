@@ -59,6 +59,12 @@ const claimEvidence = (
 });
 
 /** Between freeze and the next event: the claim confirms under freeze. */
+const EPOCH = "1970-01-01T00:00:00.000Z";
+/** An ISO time `ms` after the epoch; the test events' times are their small `seq`. */
+const isoAt = (ms: number) => {
+  assert.isBelow(ms, 1000);
+  return `1970-01-01T00:00:00.${String(ms).padStart(3, "0")}Z`;
+};
 const freezeSeq = (events: ReadonlyArray<FactoryEvent>) =>
   events.find((each) => (each.payload as { mode?: string }).mode === "freeze")!.seq;
 const confirmedAt = (at: number) => claimEvidence([effectEvent("effect.confirmed", at)]);
@@ -212,8 +218,20 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     const attributed = record({
       holdRows: rows,
       classifications: [
-        { commandId: "t-hold", attempt: 1, classification: "immaterial", cause: "model" },
-        { commandId: "t-under_drain", attempt: 1, classification: "material", cause: "author" },
+        {
+          commandId: "t-hold",
+          attempt: 1,
+          classification: "immaterial",
+          cause: "model",
+          classifiedAt: EPOCH,
+        },
+        {
+          commandId: "t-under_drain",
+          attempt: 1,
+          classification: "material",
+          cause: "author",
+          classifiedAt: EPOCH,
+        },
       ],
       events: [
         ...base.events.slice(0, 1),
@@ -250,13 +268,57 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
         "1 of 3 releases name no cause: t-new_turn_1 withdrawn",
       ],
       [{ holdRows: null }, "holds not read"],
-      [{ holdRows: [] }, "no hold recorded"],
     ] as const)
       assert.deepInclude(drainOutcome({ ...attributed, ...change }).holds, {
         part,
         ok: false,
         why,
       });
+    // Sol S5: no hold released is nothing unattributed; part 2 still keeps the trial from passing.
+    assert.deepInclude(drainOutcome({ ...attributed, holdRows: [] }).holds, { part, ok: true });
+    // Sol S3: a hold reopened under the same id needs a release after the reopening, and a verdict
+    // made between the two; the first release and its verdict explain nothing after it.
+    const reopen = event({ type: "hold.reopened", holdId: "h:t-hold", commandId: "t-hold" });
+    const again = released("t-hold", "immaterial");
+    const reopenedRecord = { ...attributed, events: [...attributed.events, reopen, again] };
+    assert.deepInclude(drainOutcome(reopenedRecord).holds, {
+      part,
+      ok: false,
+      why: "1 of 3 releases name no cause: t-hold released immaterial",
+    });
+    assert.deepInclude(
+      drainOutcome({
+        ...reopenedRecord,
+        events: [...attributed.events, reopen],
+        classifications: [
+          ...attributed.classifications!,
+          {
+            commandId: "t-hold",
+            attempt: 2,
+            classification: "immaterial",
+            cause: "model",
+            classifiedAt: isoAt(reopen.receivedAt),
+          },
+        ],
+      }).holds,
+      { part, ok: false, why: "1 of 3 releases name no cause: t-hold released immaterial" },
+    );
+    assert.deepInclude(
+      drainOutcome({
+        ...reopenedRecord,
+        classifications: [
+          ...attributed.classifications!,
+          {
+            commandId: "t-hold",
+            attempt: 2,
+            classification: "immaterial",
+            cause: "model",
+            classifiedAt: isoAt(reopen.receivedAt),
+          },
+        ],
+      }).holds,
+      { part, ok: true },
+    );
     // A hold released as immaterial under freeze starts nothing before the lift.
     const lift = base.events.find((each) => (each.payload as { mode?: string }).mode === "open")!;
     const underFreeze = (later: ReadonlyArray<Record<string, unknown>>) =>

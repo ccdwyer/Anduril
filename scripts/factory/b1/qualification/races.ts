@@ -1132,22 +1132,41 @@ export function renderSameConversationReport(records: ReadonlyArray<RaceTrialRec
   return lines.join("\n");
 }
 
+/** An ISO time as epoch milliseconds, in SQL. */
+const msOf = (column: string) => `ROUND((julianday(${column}) - 2440587.5) * 86400000)`;
+
 /**
- * Fable 22:26 UTC § 4 condition 3: every Send refused as `step_ended`, and whether it came in a
- * continuation's wait window, after its step's attempt ended and before that continuation's run
- * registered (`linked_at`). Read from the trial's database after the trial ends.
+ * Fable 22:26 UTC § 4 condition 3: each `step_ended` refusal, timed by its own event (Sol S2), and
+ * whether it fell between an attempt's end owing a continuation and that continuation's run
+ * registering, or its decision without a run; one still pending or starting is open (Sol S1).
  */
-export const STEP_ENDED_REFUSALS_SQL = `SELECT c.command_id AS commandId,
+export const STEP_ENDED_REFUSALS_SQL = `WITH refusals AS (
+  SELECT c.command_id, c.step_id, c.receipt_order, COALESCE(
+    (SELECT MIN(json_extract(ev.event_json, '$.receivedAt')) FROM factory_events ev
+     WHERE json_extract(ev.event_json, '$.payload.type') = 'steer.undeliverable'
+       AND json_extract(ev.event_json, '$.payload.commandId') = c.command_id),
+    ${msOf("c.received_at")}) AS refusedMs
+  FROM factory_steering_commands c
+  WHERE c.delivery_state = 'undeliverable' AND c.undeliverable_reason = 'step_ended'
+)
+SELECT r.command_id AS commandId,
   EXISTS (
-    SELECT 1 FROM factory_steering_continuations k
-    JOIN factory_steering_turn_ends e ON e.attempt_id = k.attempt_id AND e.turn_epoch = k.turn_epoch
-    WHERE k.step_id = c.step_id AND e.attempt_ended_at IS NOT NULL
-      AND e.attempt_ended_at <= c.received_at
-      AND (k.linked_at IS NULL OR k.linked_at > c.received_at)
+    SELECT 1 FROM factory_steering_turn_ends e
+    LEFT JOIN factory_steering_continuations k
+      ON k.attempt_id = e.attempt_id AND k.turn_epoch = e.turn_epoch
+    WHERE e.continuation IS NOT NULL AND e.attempt_ended_at IS NOT NULL
+      AND ${msOf("e.attempt_ended_at")} <= r.refusedMs
+      AND (k.step_id = r.step_id OR EXISTS (
+        SELECT 1 FROM factory_steering_commands m
+        WHERE m.target_attempt_id = e.attempt_id AND m.step_id = r.step_id))
+      AND (
+        (k.attempt_id IS NULL AND e.continuation IN ('pending', 'starting'))
+        OR (k.outcome = 'dispatched'
+          AND (k.linked_at IS NULL OR ${msOf("k.linked_at")} > r.refusedMs))
+        OR (k.outcome <> 'dispatched' AND ${msOf("k.decided_at")} > r.refusedMs))
   ) AS inWaitWindow
-FROM factory_steering_commands c
-WHERE c.delivery_state = 'undeliverable' AND c.undeliverable_reason = 'step_ended'
-ORDER BY c.receipt_order`;
+FROM refusals r
+ORDER BY r.receipt_order`;
 
 /**
  * Fable 22:16 UTC condition 7: how long each continuation waited for its Sends' verdicts, from
