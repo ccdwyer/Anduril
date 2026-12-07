@@ -186,6 +186,11 @@ Each item below is in force when Fable signs the merged amendment.
     - **Live calibration waits** until Steering's runner merges and its canary check passes. Probe output that
       quotes real instruction files is never committed; records say only that user-level instruction files were
       loaded.
+    - **The runner's S1 guard (Fable, 2026-12-07 21:03 UTC), in progress with Steering.** A stored model verdict
+      with no attested answering model, or one whose answering model does not match the model now requested, is
+      stale and is classified again; it never releases a hold. A verdict from another Claude Code version is
+      stale too if the row stores the version, or that is recorded as a limit. The guard is a precaution: no such
+      row is known to exist.
     - **Known defect S2 in Live Progress's calibration reader (Fable, 2026-12-07 20:49 UTC).** `a1fc9e85d1` was
       merged with Sol's S2 open: the reader checks source and cause names, and the models that answered, by shape
       only. **Until S2 is fixed, no calibration report from this code is signable, and none goes to Fable as a
@@ -214,38 +219,60 @@ Each item below is in force when Fable signs the merged amendment.
     clean listed in `composer.md`. Composer's sweep `193672fa20` (merged at `457c7e03e7`) met the five 20:43 UTC
     conditions as reported. At 20:54 UTC Fable chose option (a) for scheduled tasks: with the flag on, a client
     edit of a task not made by a person through `web` or `mobile` is refused, while deleting or pausing it stays
-    allowed; Composer is building it under Sol review.
+    allowed. Composer's `adfa9ad2a2` (Sol approved) is merged at `04cd515d1f`; pausing, disabling and deleting
+    stay allowed and tested, and with the flag off behaviour is unchanged.
+22. **§ 3.7 abandoned hold closed for scoring at `d5468851c8` (Fable, 2026-12-07 21:04 UTC)**, on test evidence:
+    escalation to the author, then to a different principal as project owner, with the recipient stored at fire
+    time and the hold never releasing itself; the missing-recipient cases match the 19:59 UTC ruling. Scoring
+    itself stays closed. Conditions, as given:
+    1. "**RPC layer.** My 03:16 ruling asked for two principals through the real RPC. This test runs on the real
+       coordinator and reader. The record states whether the principals entered through the RPC layer. If they
+       did not, record it as a limit and point to the 20:12 Q9 closure at `e26647e46a` as the evidence for
+       principal identity at the RPC boundary. I accept that combination."
+    2. "**Report wording for the scored drill.** In the pilot, Chris is both author and project owner (D9
+       condition 6). The scored abandoned-hold trials therefore show both escalations going to one principal.
+       The report says so, and says that escalation to a distinct principal is shown by
+       `SteeringTwoPrincipals.test.ts`, not by a live trial."
+    3. "**Missing recipient in a scored run.** A `recipient: null` escalation is listed individually with its
+       reason, as an anomaly, and the hold must still be held at the end of the trial."
+    4. "**Reopening.** A change to `abandoned.ts`, to the escalation path in the coordinator, or to migration 30
+       reopens this."
+
+    The record, for condition 1: the author, person A, entered through the real steering RPC handlers (`send` and
+    `getComposerState`, with person A's session resolved by `SteeringIdentity`), not through the WebSocket
+    transport. The project owner never entered through the RPC layer: it is resolved through `SteeringIdentity`
+    when the escalation fires, and the escalation sweep is not an RPC call. That is recorded as a limit; the
+    evidence for principal identity at the RPC boundary is the Q9 closure at `e26647e46a` (Fable 20:12 UTC),
+    and Fable accepts that combination. For conditions 2 and 3, the B1
+    report states the one-principal sentence, and lists each null-recipient escalation in its missing list with
+    its reason and the trial's hold as last read, which must be held (Live Progress `693c9f0f82`).
 
 ## Still pending
 
 Each closes by Fable's ruling. None is decided here.
 
 - [PENDING: Fable's signature on Q6 part one and Condition 5 against the doc blob that records them (settled item
-  19); D9 condition 3, builder MCP isolation (settled item 20); and the scheduled-task edit refusal (settled item
-  21).]
-- [PENDING: Fable's acceptance of § 3.7 escalation to two distinct principals (Fable, 2026-12-07 19:53 UTC): "the
-  recipient is the principal the escalation was addressed to when it fired, written with the event. It must not be
-  looked up afterwards." Steering's `recipient` (`f300341d3d`) and Composer's receipt display (`0552bf955d`) are
-  merged at `2e21103ae0`. Live Progress's two-principal test (`62d48ceb8c`..`2931838d01`, Sol approved) shows it through the real steering
-  handlers, with the explicit-null rule (settled item 14):
-  [live-progress.md](qualifications/live-progress.md#abandoned-hold-to-two-distinct-principals-test-2026-12-07).]
-- [PENDING: Steering's one-shot classifier runner (settled item 18) merged, with a passing canary check (A and B),
+  19), and D9 condition 3, builder MCP isolation, on both harnesses (settled item 20; in progress with Composer).]
+- [PENDING: Steering's one-shot classifier runner (settled item 18) merged, with its 21:03 UTC S1 guard and a
+  passing canary check (A and B),
   and Live Progress's S2 fix against its committed vocabulary (settled item 18, 20:49 UTC); then Q2's
   40-message calibration and the immaterial drill on the configured classifier (settled items 16 and 18). Fable's
   20:24 UTC question on user-level memory, plugins and hooks stays open: no calibration result is accepted until it
   is answered. A classification must depend only on the model, the template, the Claude Code version and the
-  input. Until then every hold stays ambiguous and Applied reads not determined.]
+  input. Until then every hold stays ambiguous and Applied reads not determined. The Q2 calibration report goes
+  to Fable only after this.]
+- [PENDING: the work-product check and the smoke reruns, as Fable's 21:04 UTC standing list names them.]
 - [PENDING: Chris's pilot-scoped publication credential (Q6 condition 4), then a real push or PR to the pilot's host
   sampled for the outbound-effect D3 bound.]
 - [PENDING: the register's own text, written once the items above close and Fable has read this draft.]
 
-**§ 3.7 drills, where each stands (Fable, 2026-12-07 19:53 and 20:25 UTC).** Nothing here grants permission to
+**§ 3.7 drills, where each stands (Fable, 2026-12-07 19:53, 20:25 and 21:04 UTC).** Nothing here grants permission to
 score.
 
 | § 3.7 part                            | State                                                         |
 | ------------------------------------- | ------------------------------------------------------------- |
 | No work or publication under a hold   | Evaluable (settled item 3)                                    |
-| Escalation to two distinct principals | Shown by test (`2931838d01`); awaiting Fable                  |
+| Escalation to two distinct principals | Closed for scoring at `d5468851c8` (settled item 22)          |
 | Stale turn                            | Evaluable on both harnesses, six conditions (settled item 17) |
 
 ## Driver provenance
@@ -553,7 +580,7 @@ listed separately where it is still to do. Detail and limits are in
 | Q4 how strict Applied is                               | **Slices 4a and 4b built.** One verdict per hand-off from the first non-read-only action, closed read-only list per harness, no upgrade, Verified separate. Fable 20:45 UTC: a citation is the agent's own message naming the command (and a material command's revision); one fixed factory line after the person's words asks for it; Applied proves acknowledgement only, and the 10-of-10 row also needs a work-product check; a blind scan gives "not determined"; every constraint is uncheckable for now. Fable 21:21 UTC: a pruned period ends at the prune's run time, counted by source; "not determined" on a scored correction is not Applied, and any prune overlapping a scored trial is reported. Fable 22:50 UTC: a never-classified hand-off closes "not determined" (`unclassified`), never Ignored; scored race trials stay not Applied until the classifier and Q2 calibration. Slice 4b: a revision in the delivered header, or one follow-up into the same turn, delivers the bound revision; one that never reached the agent closes `revision_not_delivered`, never Ignored (Fable 05:14 UTC).               | `c297fbb4bf`, `43fd12f324`, `b65ea9dc01`                                           | [Q4](qualifications/steering.md#q4-how-strict-applied-is-2026-12-05-2348-utc)                                |
 | Q5 what freeze stops (B1-18)                           | **Built and wired.** Drain and freeze control with who, when, why and the previous mode, set through `factory.steering.setControl`; `FactoryAdmission` from the control; steers into an open turn still go; new turns, effect claims, publication release and agent sends and delegations are held or refused; the lift releases each in order with fresh checks and reruns at startup if cut short; the composer state carries the mode's reason and time and which Sends and holds freeze holds. Still to do: the composer showing them (Composer). Freezing new attempts and steps sits in upstream's runtime and is not owned by steering.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `a74dabde62`, `daf93b9328`, `6880fa82d1`, `4769f862b5`, `b48474bf39`, `90b0337760` | [Q5](qualifications/steering.md#q5-what-freeze-stops-2026-12-06-0049-utc)                                    |
 | Q6 credential separation (B1-16)                       | **Part one built, not wired; part two an accepted limit (D9, Chris 2026-12-07 15:19:53 UTC).** Allow-listed builder environment, empty credential helper and failing push URL, withheld PR and issue MCP families, fixture test, run-as-builder switch. The separate uid is optional for B1.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `09c2841dfb`, `3f7d3ad0cd`                                                         | [Q6](qualifications/steering.md#q6-credential-separation-2026-12-06-0055-utc)                                |
-| Q7 role mapping                                        | **Mapping accepted (Fable, 2026-12-07 18:47 UTC).** Every creation source and lineage maps to `builder`; an unknown source or path resolves to `builder`; the list of `pm` threads with shell access is empty. The migration, triggers, launch gate and tests were accepted on Sol's approval, not read by Fable. Two recorded limits: no backfill (a factory thread made before the roles migration has no row and launches stock; scored runs use fresh helper-made pilot homes), and roles restrict nothing until the Q6 part-one isolation lands. [PENDING: the MCP top-level launch case: a thread with a `builder` row that launches a top-level thread through MCP, under drain and with the factory flag off, starts as `builder` or does not start, with its test (Composer Commit 2).]                                                                                                                                                                                                                                                                                                                                     | Composer's `856cc57dfd`                                                            | [steering.md](qualifications/steering.md#where-the-code-stands)                                              |
+| Q7 role mapping                                        | **Mapping accepted (Fable, 2026-12-07 18:47 UTC).** Every creation source and lineage maps to `builder`; an unknown source or path resolves to `builder`; the list of `pm` threads with shell access is empty. The migration, triggers, launch gate and tests were accepted on Sol's approval, not read by Fable. Two recorded limits: no backfill (a factory thread made before the roles migration has no row and launches stock; scored runs use fresh helper-made pilot homes), and roles restrict nothing until the Q6 part-one isolation lands. **Closed for scoring (Fable, 2026-12-07 20:41 UTC):** the MCP top-level launch case is answered by Composer Commit 2 (`6e83d5ea93`, merged at `e511948c9d`): under drain and with the flag off, a builder's top-level MCP launch starts as `builder` or does not start, with three named tests (settled item 19).                                                                                                                                                                                                                                                              | Composer's `856cc57dfd`                                                            | [steering.md](qualifications/steering.md#where-the-code-stands)                                              |
 | Q8 Claude corrections during a run                     | **Slices 2a and 2b built.** A Claude steer counts only if its prompt ran in the native turn it was handed to, tied by a block-start header carrying the whole correction. Send again links the new command to the Blocked one it replaces (`resendOf`), at most once, never for `queued_after_turn` or `ran_after_turn`; if the old one still reaches the agent it is marked a duplicate application. Live checks on real Claude, once each (unscored): a steer was confirmed inside the running native turn, and a resumed session did not replay a queued steer. Codex steers reach only the exact open provider turn. **Settled for scored runs (Fable, 2026-12-07 18:34 UTC):** the 2026-12-06 17:48 UTC rule stands unchanged. `ran_after_turn` stays a miss, never Applied; one that occurs is reported in full to Fable. On Claude Code 2.1.337, 5 of 5 unscored Claude end-of-turn trials were continued by the factory, recorded as a count, not a guarantee. Adding the turn a `ran_after_turn` steer ran in is not a prerequisite, unless one occurs in any run; then Steering adds it before the next scored Claude run. | `14c52e1247`, `749fee2bed`, `2eb8858298`, `c5c46cd632`, `09ac213e81`, `df77211b46` | [Q8](qualifications/steering.md#q8-claude-corrections-during-a-run-2026-12-06-0557-utc)                      |
 | Q9 who acts in steering                                | **Built.** One principal for every operate session, behind `SteeringIdentity`; agent and MCP sessions never act as it; actors recorded. The B1 report states that separation between real people was not exercised. Two principals are tested through the real steering handlers (`SteeringTwoPrincipals.test.ts`), and the competing-Sends drill uses two separate sessions. Q9 `setControl` attribution: Steering's `2794f70f41` records the principal and session of an accepted control change in an actor row keyed `control:<seq>`, and nothing for a refused or unchanged one; the two-principal test asserts both. **Closed for scoring (Fable, 2026-12-07 20:12 UTC) at `e26647e46a`** (Steering `c47155e927`).                                                                                                                                                                                                                                                                                                                                                                                                             | `5e251d8ddd`                                                                       | [Q9](qualifications/steering.md#q9-who-acts-in-steering-2026-12-06-0620-utc)                                 |
 | Q10 stock Sends and agent sends into a running request | **Built.** Client stock Sends refused; agent sends only down their own tree; unheld Sends and the gaps the check could not see recorded and shown; a launched thread's first prompt is not counted as an agent send. Still to do: the report count and voiding of scored trials.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `593dbf2032`, `7828de5086`, `a616d0b0d4`, `408a8909c3`, `d062f9ba88`               | [Q10](qualifications/steering.md#q10-stock-sends-and-agent-sends-into-a-running-request-2026-12-06-1529-utc) |
@@ -571,10 +598,11 @@ the pending list at the top of this draft are current.
   `3562d94ce9`). The Stop settlement slice fixes known defects F1, S1 and S2. The guard stays a prerequisite until
   that slice has no open blocker and the composer's part has landed (Fable 04:19 UTC), and it needs a live recheck
   on Claude.
-- § 3.7, abandoned holds: escalation to two distinct principals, shown by Live Progress's test and awaiting
-  Fable (pending list above).
+- § 3.7, abandoned holds: escalation to two distinct principals is closed for scoring (Fable 21:04 UTC, settled
+  item 22).
 - Q2's 40-message calibration (settled item 16).
-- Q3, Q4 and Q5 wiring, Q6 and Q7 wiring, and the provenance allowlist gate.
+- Q3, Q4 and Q5 wiring, and Q6 wiring. Q7 is closed (Fable 20:41 UTC, settled item 19), and the provenance
+  allowlist gate covers every client entry point (settled item 21).
 - Q4 known defect (Fable, 05:14 UTC): a material command's window ended Ignored when its revision never reached
   the agent. Slice 4b closes it not Applied with `revision_not_delivered`; it stays a prerequisite until Fable
   signs the slice.

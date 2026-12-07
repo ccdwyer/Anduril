@@ -1505,3 +1505,47 @@ agent. It uses the default deadlines, not the drill's shortened ones.
 
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## § 3.7 abandoned hold closed for scoring (Fable 21:04 UTC, `d5468851c8`)
+
+Fable closed the abandoned-hold prerequisite at `d5468851c8`, on test evidence. It covers two distinct principals
+and the explicit-null missing recipient. Scoring itself stays closed.
+
+**Condition 1, the RPC layer.** Did the principals enter through the RPC layer?
+
+- The author, person A, entered through the real steering RPC handlers, `send` and `getComposerState`. Person A's
+  session was resolved by `SteeringIdentity`.
+- Neither crossed the WebSocket transport.
+- The project owner never entered through the RPC layer. `SteeringIdentity` resolves it when the escalation fires,
+  and the escalation sweep is not an RPC call.
+
+This is recorded as a limit. The evidence for principal identity at the RPC boundary is the Q9 closure at
+`e26647e46a` (Fable 20:12 UTC). Fable accepts that combination.
+
+**Conditions 2 and 3, the report (`693c9f0f82`, `c3b04e98ae`).** The B1 report's `hold.escalated` section says:
+"In this pilot Chris is both author and project owner (D9 condition 6), so the scored abandoned-hold trials show both
+escalations going to one principal. Escalation to a distinct principal is shown by `SteeringTwoPrincipals.test.ts`,
+not by a live trial (Fable 21:04 UTC)."
+
+Each escalation with no recipient is listed on its own as an anomaly, with its trial, level and reason. It also goes
+in the missing list, with the trial's hold as last read at the end of the trial, which must be `held`. Another
+state, or no hold recorded, is named. The driver passes each abandoned-hold trial's hold state for this.
+
+**Condition 4, reopening.** A change to any of these reopens the closure:
+
+- `abandoned.ts`;
+- the escalation path in the coordinator;
+- migration 30.
+
+This slice changes none of them: it edits only `b1Report.ts`, `driver.ts` and `b1Report.test.ts`.
+
+**Review and checks.** Sol (`gpt-6.2-sol`, medium) approved in round 1. Its one nit, to pin the sentence's wording
+in the test, is fixed. The checks:
+
+- the qualification tests pass, 168 of 168;
+- the typecheck is clean;
+- lint is at the usual 24 warnings;
+- the driver hashes are unchanged.
+
+**Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).
