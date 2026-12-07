@@ -19,32 +19,43 @@ with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; th
       1. Steering's one-shot runner is merged, with its 21:03 UTC S1 guard: a stored verdict with no attested
          answering model, or one from another model or Claude Code version, is classified again and never
          releases a hold. Done: `c286365f21`, merged at `d2d42280dd`.
-      2. Live Progress's S2 fix is merged (Fable 20:49 UTC: until then no calibration report is signable).
-      3. The canary passes on the merged commit.
-      4. The 40-message Q2 calibration runs on that commit, with `driver.ts calibrate`.
-      5. Fable has settled her 20:24 UTC question, and signed the Q2 calibration report.
+      2. Live Progress's S2 fix is merged (Fable 20:49 UTC: until then no calibration report is signable). Done:
+         `9e90f464df`, merged at `f52f3fd562`.
+      3. The canary passes on the merged commit. Done on `f52f3fd562`.
+      4. The 40-message Q2 calibration runs on that commit, with `driver.ts calibrate`. Done on `f52f3fd562`.
+      5. Fable accepts the Q2 calibration report. Done at 21:51 UTC, for `claude-haiku-5-5`, threshold 0.8,
+         timeout 8 s, `steering-classifier@1` (hash `4896e151…0ed0fa`) and Claude Code 2.1.337. These become
+         signed values when she signs the amendment blob that states them.
 
-      Until then every hold stays ambiguous, Applied reads "not determined", and `drill immaterial` cannot pass.
-      The model the scored run uses is the one Fable fixes after the calibration.
+      The scored run uses exactly these values. A run on another Claude Code version goes to Fable first (21:51 UTC
+      condition 4). Each scored trial records the classifier's verdict and confidence for the message it sent
+      (condition 1). A correction classified immaterial, or held as ambiguous, in a scored race trial is a miss for
+      that trial and goes to Fable; nobody rewords the correction to get it through (condition 2).
 
 - [ ] The canary check passes at the start of the scored run (Fable 20:36 UTC condition 5, as amended at 20:41
       UTC: checks A and B, each with a control that must fire, recorded with the Claude Code version), on the same
       configuration as the calibration: the same Claude Code version, model requested and template hash. An
       inconclusive canary is a failure, and the run does not start.
 - [ ] Fable has signed Q6 part one and Condition 5 against the doc blob that records them.
-- [ ] D9 condition 3, builder MCP isolation, has closed on both harnesses (Fable 20:42 UTC; in progress with
-      Composer).
+- [ ] D9 condition 3, builder MCP isolation, has closed on both harnesses. Fable closed it at `40c7a84f83` (21:45
+      UTC), then reopened it at 21:56 UTC: the builder allowlist withheld Steering's publish fixture tool
+      `factory_fixture_publish`, so smokes 2 and 3 could not run. Composer's fix allows that tool only while
+      `FactoryPublishFixture.enabled` holds, the one predicate that also registers it (Fable 21:58 UTC). It closes
+      again once that fix merges and smoke 4 passes.
 - [ ] D9 condition 4: Chris's pilot-scoped publication credential exists, and a real push or PR to the pilot's host
       is sampled for the outbound-effect D3 bound. Until then the bound is held; record it as held.
 - [ ] The six smoke reruns (Fable 21:11 UTC), all unscored, each once per harness unless stated, on one clean
-      candidate commit with the flag on and the scored builder configuration, after Steering's runner and
-      Composer's D9 condition 3 slice have merged. Every record carries `driverCommit`.
+      candidate commit with the flag on, the scored builder configuration and
+      `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`, after Steering's runner, Composer's D9 condition 3
+      slice, its fixture-tool fix and Live Progress's withheld-tool reader have merged. Every record carries
+      `driverCommit`. All six rerun on that one commit (Fable 21:56 UTC); the runs on `f52f3fd562` do not count.
 
       1. **End-of-turn race:** same-step continuation, with no old-turn output accepted as current.
       2. **Drain during an active run,** with the default `done` trigger.
       3. **Stale turn:** one stale trial and one control.
       4. **Builder turn after the MCP slice:** one builder turn completes, and the effective server set is T3's
-         server alone. For Claude this is the 20:42 live smoke.
+         server alone. For Claude this is the 20:42 live smoke. It also shows each harness's effective tool list:
+         the fixture tool present, nothing else added (Fable 21:56 UTC).
       5. **Immaterial message,** with the real classifier, after Fable accepts the calibration. It has not yet run
          live with a classifier.
       6. **Classifier canary:** a pass on the candidate commit.
@@ -107,7 +118,7 @@ Run each check and keep its output with the run's notes. Stop if any check fails
 
 5. **Models.** `claude-haiku-5-5` for `claudeAgent` and `gpt-6-luna` for `codex`, as in the register.
    **Classifier.** Export the classifier Fable fixed after the calibration in the shell that runs every command
-   below, for example `export T3CODE_FACTORY_STEERING_CLASSIFIER=claudeAgent/claude-haiku-5-5`. The driver passes
+   below, for example `export T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`. The driver passes
    it to each pilot server. Unset, there is no classifier and every hold stays ambiguous. Keep the same value for
    the whole run, and record it in the run's notes.
 
@@ -296,6 +307,11 @@ Check `b1-report.md` before anyone reads it as a result:
       B1-14 also names. It says the driver does not record the step's final outcome, and lists each counted-over
       trial's recorded `thread start --wait` result. A result other than `completed` there is read before the R6
       count is quoted (Fable 21:11 UTC).
+- [ ] **Withheld tools.** The section on builder calls to withheld T3 tools gives, per harness and per trial, the
+      refused calls by tool, whether the trial ran the publish fixture, and each live classification with its
+      confidence. A refused call does not fail a trial. Codex's count is a lower bound. Every unparsed name is
+      listed. A **GATE LEAK** (a withheld call that did not fail) stops the run when it happens. That trial does
+      not count, `b1-report` holds the whole run, it goes to Fable, and D9 condition 3 reopens (Fable 21:50 UTC).
 - [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
       evidence; the driver never states that B1 passed.
 - [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'

@@ -8,7 +8,8 @@
   "include": [
     "**/*.ts",
     // The B1 calibration runs Steering's committed classifier (Fable 20:49 UTC S2), and these are
-    // the server files it reaches. A new import there fails this typecheck until it is listed.
+    // the server files it reaches; the withheld-tool reader reads Composer's builder allowlist
+    // (Fable 21:50 UTC). A new import there fails this typecheck until it is listed.
     "../apps/server/src/factory/steering/SteeringClassifierModel.ts",
     "../apps/server/src/factory/steering/SteeringClassifierRunner.ts",
     "../apps/server/src/observability/Attributes.ts",
@@ -18,6 +19,8 @@
     "../apps/server/src/provider/Drivers/ClaudeHome.ts",
     "../apps/server/src/provider/Drivers/ClaudeSkills.ts",
     "../apps/server/src/provider/claudeResetCredits.ts",
-    "../apps/server/src/vcs/VcsProcess.ts"
+    "../apps/server/src/vcs/VcsProcess.ts",
+    "../apps/server/src/mcp/McpInvocationContext.ts",
+    "../apps/server/src/factory/builder/BuilderIsolation.ts"
   ]
 }
