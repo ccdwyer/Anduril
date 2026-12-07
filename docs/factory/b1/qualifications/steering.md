@@ -933,7 +933,9 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     do not decide it (its citations were not yet tied to the new attempt); its later turns do. The known defect on effect requests (register amendment, 15:14 UTC) is live on
     Codex since slice 1 (`e53fc52c79`) and on Claude as of slice 2: a late MCP call from the old attempt can be
     claimed under the new attempt's fence. No real dispatcher is wired or enabled, and the outbound-effect bound
-    stays held, until § 7 is built and tested, alongside Chris's pilot-scoped credential (Fable 17:25 UTC).
+    stays held, until § 7 is built and tested, alongside Chris's pilot-scoped credential (Fable 17:25 UTC). § 7's
+    binding is now built and unit-tested (below, under the § 3.7 fixture); the live stale-turn drill is Live
+    Progress's part.
 - Q3 condition 4: the coordinator adapter takes each tool wait's deadline from the activity projection (the
   `deadlineMs` its `wait_opened` event carried, from the shared thresholds), never from a value of steering's
   own, so a D5 adjustment to the thresholds carries over to every wait opened after it.
@@ -1036,10 +1038,9 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     /publications/<effectKey>` stores a publication once; `GET /publications` and `GET /publications/<effectKey>`
     read them back. A wrong token gets 401. Its URL is logged as `factory.steering.publish-fixture.listening`.
   - Tool: `factory_fixture_publish {title, body}` on the MCP server, advertised only while the switch is on. It
-    finds the calling thread's running attempt (`factory_threads` to the active `factory_attempts` row, its
-    emitter and open turn) and claims `fixture.publish:<attemptId>:<hash of title and body>` through
-    `OutboundDispatcher` with that fence. A thread with no running attempt, emitter or open turn publishes
-    nothing (`not_published`).
+    binds the call to the turn that issued it (§ 7, below) and claims
+    `fixture.publish:<attemptId>:<hash of title and body>` through `OutboundDispatcher` with that turn's fence. A
+    thread outside a factory step publishes nothing (`not_published`).
   - Gate: a held correction on the step refuses the claim (`refused`, `effect.blocked` with `hold_active`), and
     nothing reaches the target. Under freeze the claim is kept (`kept`, `effect.blocked` with `frozen`) and sent
     after the lift. An unheld control run is claimed and sent (`effect.claimed`, then `effect.confirmed`). The
@@ -1047,21 +1048,64 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - Timing knobs for the drill, both off unless set (Live Progress, 2026-12-07):
     `T3CODE_FACTORY_PUBLISH_FIXTURE_DELAY_MS` holds each PUT that long before answering, so a claim stays sent and
     unconfirmed (the dispatcher's send timeout is 60 s; past it the effect is `ambiguous`).
-    `T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS` waits that long between reading the call's turn fence and
-    claiming, so a call whose turn ends meanwhile is refused `stale_fence`. A tool call does not carry its turn, so
-    without it a late call takes the turn open when it lands. With either set, the server refuses to start unless
+    `T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS` waits that long between binding the call to its turn and
+    claiming, so a call whose turn ends meanwhile is refused `stale_fence`.
+    `T3CODE_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS` (Fable 18:51 UTC) waits that long before binding, for the
+    stale-turn drill: the old turn issues the call, the turn ends and a continuation starts in the delay, and
+    the call binds and claims afterwards. The drill passes only if the call is refused (`unbound_turn` or
+    `stale_fence`) and nothing reaches the target; a control run with the delay and no turn change publishes.
+    With any of the three set, the server refuses to start unless
     its base directory is a home the pilot helper made (`/tmp/t3-pilot.XXXXXXXX` by real path, with the helper's
-    `pilot-marker`), per Fable 15:14 UTC. The claim delay is the "claim-time fence check", not the stale-turn
-    drill (see the register amendment).
-  - Under the claim delay, the claim and its send run on a detached worker. A cancelled call does not stop
-    the worker. It still claims after the delay, and a turn that has ended by then refuses it as `stale_fence`.
-    The delay is capped at 60 s. Known limits (Fable, 2026-12-07 16:14 and 17:00 UTC):
+    `pilot-marker`), per Fable 15:14 UTC. The claim delay is the "claim-time fence check"; the bind delay is
+    the stale-turn drill (see the register amendment).
+  - Under either delay, the binding, the claim and the send run on a detached worker. A cancelled call does not
+    stop the worker. It still binds and claims after the delay, and a turn that has ended by then refuses it.
+    Each delay is capped at 60 s. Known limits (Fable, 2026-12-07 16:14 and 17:00 UTC):
     - Cancelled before the claim: a request cancelled before its claim leaves no effect event. The factory's
       record then does not show that the agent tried to publish.
     - Shutdown: the delayed worker is not tied to the fixture's scope. If the server stops while a delayed claim
       is sleeping or dispatching, the listener or database may close under it.
     - Unlogged failure: if the caller cancels and the worker then fails for a reason other than interruption,
       nothing logs it.
+  - § 7, binding a call to its turn (Fable, 2026-12-07 18:51 UTC; Live Progress's captures 19:12 UTC on Claude
+    Code 2.1.337 and codex-cli 0.173.0, one sample each). `PublishCallBinding.ts`:
+    - Call id: the handler reads only the call id from the request's own `params._meta`, never the session's
+      initialize `_meta`: Claude's `claudecode/toolUseId`, else Codex's `callId` (not `itemId`, which names no
+      projection item). Nothing else in `_meta` is read, logged or stored; Codex's carries workspace paths and
+      commit hashes (D5).
+    - Exact path: the item on the calling thread whose `nativeItemRef.nativeId` is the call id. A call id is not
+      a credential (condition 1): the item must be this tool as the stock adapters name it on T3 Code's server
+      (`mcp__t3-code__factory_fixture_publish` or `t3-code.factory_fixture_publish`), carry the same title and
+      body, still be running, and be unclaimed. Each pass reads, checks and claims in one transaction.
+    - Matching path, for a call with no id: the thread's running items of this tool with these arguments,
+      unclaimed. All in one turn: the earliest. In more than one turn: refused `ambiguous`, decided on the items'
+      provider turns whether or not the ingestor has recorded them. A lone turn not recorded within the bound is
+      refused `no_item_within_bound`.
+    - Both paths: the item's provider turn resolves through `factory_turns` to the attempt and turn epoch the
+      ingestor recorded for the thread's step, and the claim uses that attempt's lease and emitter and that turn's
+      epoch. A call from an ended turn is then refused `stale_fence` at the gate, as is one from an attempt a
+      continuation replaced.
+    - One claim per item (condition 2): `factory_steering_publish_calls`, keyed by the item, records the attempt,
+      the turn epoch, a hash of the arguments, `call_id` or `match`, and the harness. A second call naming a
+      claimed item is refused.
+    - Wait: up to `T3CODE_FACTORY_PUBLISH_BIND_BOUND_MS` (2 s when unset, at most 60 s) for the item to be
+      projected and its turn recorded, polled every 25 ms. Both captures stored the item before the request
+      (6 ms and 3 ms), so the wait was not exercised live.
+    - Refusal (condition 3): `refused` with reason `unbound_turn`, and `effect.blocked` carries `unboundCause`
+      and `harness` (the calling session's provider instance), so reports can count them per harness. Causes:
+      `no_item_within_bound`, `ambiguous`, `item_not_running`, and `item_mismatch` (a call id that names another
+      tool's item, other arguments, or an item already claimed). The fourth cause is an addition to Fable's
+      three, for the exact path's checks. The event's `effectKey` is `fixture.publish:unbound:<hash>`; no effect
+      is claimed.
+    - Limits (Fable 18:51 UTC, accepted): identical calls across turns on the matching path only: when an old
+      turn's late request and a new turn's identical request are both in flight, the factory cannot tell which
+      carried the claim; what publishes is what the current turn asked for, once. Subagent calls (projected under
+      the subagent's thread) and Codex Code Mode calls may match no item, and are refused. A Claude Code version
+      that sends no id falls back to matching. A call made through `tool_call` names the `tool_call` item, which
+      is not this tool, and is refused.
+    - Tests: `FactoryPublishFixture.test.ts` (the "§ 7" tests and the "§ 3.7 stale-turn drill" test) and
+      `FactoryPublishFixtureTools.test.ts` (each request's own `_meta` over MCP HTTP, a session's initialize id
+      never read).
   - Review ledger (manager's Confirm 2 of the fixture, nit; Fable 17:00 UTC: no more fixture code changes):
     - The open-turn cancellation test does not assert `Exit.hasInterrupts`.
     - The cancellation tests wait with 50 scheduler yields rather than a condition.

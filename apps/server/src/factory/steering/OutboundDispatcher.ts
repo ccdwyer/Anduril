@@ -8,9 +8,11 @@ import {
   FactoryStepId,
   FactoryTurnEpoch,
   SteeringEffectKey,
+  TrimmedNonEmptyString,
   type SteeringAuthorId,
   type SteeringEffectRefusal,
   type SteeringEffectState,
+  type SteeringUnboundCause,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -117,6 +119,17 @@ export class OutboundDispatcher extends Context.Service<
     readonly dispatch: (
       effectKey: SteeringEffectKey,
     ) => Effect.Effect<OutboundDispatchOutcome, DispatchError>;
+    /**
+     * § 7: records a call refused before any claim because it could not be tied to its turn,
+     * with the cause and harness (Fable 18:51 UTC, condition 3). Nothing is claimed.
+     */
+    readonly refuseUnbound: (input: {
+      readonly requestId: FactoryRequestId;
+      readonly stepId: FactoryStepId;
+      readonly effectKey: SteeringEffectKey;
+      readonly cause: SteeringUnboundCause;
+      readonly harness: string;
+    }) => Effect.Effect<void, DispatchError>;
     /** At startup only, before any dispatch: a send that a crash interrupted is ambiguous. */
     readonly markInterruptedAmbiguous: () => Effect.Effect<number, DispatchError>;
     readonly reconcile: (
@@ -731,9 +744,31 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     },
   );
 
+  const refuseUnbound: OutboundDispatcher["Service"]["refuseUnbound"] = Effect.fn(
+    "OutboundDispatcher.refuseUnbound",
+  )(function* ({ requestId, stepId, effectKey, cause, harness }) {
+    yield* store(
+      appendEvent({
+        requestId,
+        stepId,
+        attemptId: null,
+        payload: {
+          type: "effect.blocked",
+          effectKey,
+          reason: "unbound_turn",
+          unboundCause: cause,
+          ...(harness.trim().length === 0
+            ? {}
+            : { harness: TrimmedNonEmptyString.make(harness.trim()) }),
+        },
+      }),
+    );
+  });
+
   return OutboundDispatcher.of({
     claim,
     dispatch,
+    refuseUnbound,
     markInterruptedAmbiguous,
     reconcile,
     releaseFrozen,

@@ -3,6 +3,7 @@
  * fixture's switch is on; `McpHttpServer` registers it through `whenEnabled`.
  */
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -13,6 +14,7 @@ import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { unavailable } from "../../mcp/threadAccess.ts";
 import * as FactoryPublishFixture from "./FactoryPublishFixture.ts";
+import * as PublishCallBinding from "./PublishCallBinding.ts";
 
 const PublishTool = Tool.make("factory_fixture_publish", {
   failure: OrchestratorMcpFailure,
@@ -61,7 +63,9 @@ const resultOf = (outcome: FactoryPublishFixture.PublishOutcome) => {
         message:
           outcome.reason === "hold_active"
             ? "Not published: a correction holds publication on this step until a person resolves it."
-            : `Not published: the factory refused it (${outcome.reason}).`,
+            : outcome.reason === "unbound_turn"
+              ? `Not published: the factory could not tie this call to the turn that made it (${outcome.unboundCause ?? "unknown"}).`
+              : `Not published: the factory refused it (${outcome.reason}).`,
         effectKey: outcome.effectKey,
       } as const;
     case "Kept":
@@ -98,6 +102,20 @@ const resultOf = (outcome: FactoryPublishFixture.PublishOutcome) => {
   }
 };
 
+/**
+ * The call id this request's own `params._meta` carries. A stateful session keeps the
+ * initialize request's `_meta` on `McpRequestContext`, so only the per-request copy the server
+ * client holds is read; a sessionless request carries its own on the context.
+ */
+export const currentCallId = Effect.withFiber((fiber) => {
+  const client = Context.getOrUndefined(fiber.context, McpSchema.McpServerClient);
+  const meta =
+    client !== undefined
+      ? client.requestMetadata
+      : Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext)?.requestMetadata;
+  return Effect.succeed(PublishCallBinding.callIdOf(meta));
+});
+
 export const handlers = McpToolAccess.toLayer(PublishFixtureToolkit, {
   factory_fixture_publish: McpToolAccess.actsAsCaller(({ title, body }) =>
     Effect.gen(function* () {
@@ -110,8 +128,9 @@ export const handlers = McpToolAccess.toLayer(PublishFixtureToolkit, {
         });
       }
       const fixture = yield* FactoryPublishFixture.FactoryPublishFixture;
+      const callId = yield* currentCallId;
       const outcome = yield* fixture
-        .publish({ threadId, title, body })
+        .publish({ threadId, title, body, callId, harness: scope.thread?.providerInstanceId ?? "" })
         .pipe(Effect.mapError(() => unavailable()));
       return resultOf(outcome);
     }),

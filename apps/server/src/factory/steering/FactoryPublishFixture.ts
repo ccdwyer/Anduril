@@ -15,6 +15,7 @@ import {
   SteeringEffectKey,
   type SteeringEffectRefusal,
   type SteeringEffectState,
+  type SteeringUnboundCause,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -36,6 +37,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as ServerConfig from "../../config.ts";
 import * as OutboundDispatcher from "./OutboundDispatcher.ts";
 import * as OutboundEffectSender from "./OutboundEffectSender.ts";
+import * as PublishCallBinding from "./PublishCallBinding.ts";
 
 const EFFECT_TYPE = "fixture.publish";
 
@@ -61,12 +63,25 @@ const claimDelayMs = Config.Int("T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS")
   Config.withDefault(0),
 );
 
+/**
+ * How long a call waits before it binds to its turn (Fable 18:51 UTC): the stale-turn drill ends
+ * the turn and starts a continuation in this window.
+ */
+const bindDelayMs = Config.Int("T3CODE_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS").pipe(
+  Config.withDefault(0),
+);
+
+/** How long a call waits for its tool item and turn to be recorded (§ 7, Fable: 2 s). */
+const bindBoundMs = Config.Int("T3CODE_FACTORY_PUBLISH_BIND_BOUND_MS").pipe(
+  Config.withDefault(2_000),
+);
+
 const PILOT_HOME_NAME = /^t3-pilot\.[A-Za-z0-9]{8}$/;
 const PILOT_MARKER = /^[0-9a-f]{32}\n?$/;
 
 /** Node runs a longer timer after 1 ms, so a PUT delay above it would not hold (Sol R3 S8). */
 const MAX_TIMER_MS = 2_147_483_647;
-/** The drill's claim delay: long enough to end a turn by hand, short enough to wait out. */
+/** The drill's delays: long enough to end a turn by hand, short enough to wait out. */
 const MAX_CLAIM_DELAY_MS = 60_000;
 
 /**
@@ -74,12 +89,24 @@ const MAX_CLAIM_DELAY_MS = 60_000;
  * pilot home, and a PUT delay Node's timers can hold. Without a server config it refuses.
  */
 export const checkDelays = Effect.gen(function* () {
+  const bound = yield* bindBoundMs;
+  if (bound < 0 || bound > MAX_CLAIM_DELAY_MS) {
+    return yield* Effect.die(
+      new Error(`The publish call's binding bound must be 0 to ${MAX_CLAIM_DELAY_MS} ms.`),
+    );
+  }
   const claimDelay = yield* claimDelayMs;
+  const bindDelay = yield* bindDelayMs;
   const { delayMs } = yield* targetConfig;
-  if (claimDelay <= 0 && delayMs <= 0) return;
+  if (claimDelay <= 0 && bindDelay <= 0 && delayMs <= 0) return;
   if (claimDelay > MAX_CLAIM_DELAY_MS) {
     return yield* Effect.die(
       new Error(`The publish fixture's claim delay must be at most ${MAX_CLAIM_DELAY_MS} ms.`),
+    );
+  }
+  if (bindDelay > MAX_CLAIM_DELAY_MS) {
+    return yield* Effect.die(
+      new Error(`The publish fixture's bind delay must be at most ${MAX_CLAIM_DELAY_MS} ms.`),
     );
   }
   if (delayMs > MAX_TIMER_MS) {
@@ -132,14 +159,18 @@ const Publication = Schema.Struct({ title: Schema.String, body: Schema.String })
 const decodePublication = Schema.decodeUnknownOption(Schema.fromJsonString(Publication));
 const encodePublication = Schema.encodeSync(Schema.fromJsonString(Publication));
 
+const publicationHash = (title: string, body: string) =>
+  NodeCrypto.createHash("sha256").update(encodePublication({ title, body })).digest("hex");
+
 /** One key per attempt and content, so a repeat from the same attempt is a duplicate. */
 export const effectKeyFor = (attemptId: FactoryAttemptId, title: string, body: string) =>
   SteeringEffectKey.make(
-    `${EFFECT_TYPE}:${attemptId}:${NodeCrypto.createHash("sha256")
-      .update(encodePublication({ title, body }))
-      .digest("hex")
-      .slice(0, 16)}`,
+    `${EFFECT_TYPE}:${attemptId}:${publicationHash(title, body).slice(0, 16)}`,
   );
+
+/** The key an unbound call's refusal names: it has no attempt, so only its content. */
+const unboundKeyFor = (title: string, body: string) =>
+  SteeringEffectKey.make(`${EFFECT_TYPE}:unbound:${publicationHash(title, body).slice(0, 16)}`);
 
 export interface PublishedEntry {
   readonly effectKey: string;
@@ -316,11 +347,12 @@ export type PublishOutcome =
       readonly effectKey: SteeringEffectKey;
       readonly remoteRef: string;
     }
-  /** Refused by the gate; recorded as `effect.blocked`. */
+  /** Refused by the gate, or unbound to its turn; recorded as `effect.blocked`. */
   | {
       readonly _tag: "Refused";
       readonly effectKey: SteeringEffectKey;
       readonly reason: SteeringEffectRefusal;
+      readonly unboundCause?: SteeringUnboundCause;
     }
   /** Kept under freeze; claimed again after the lift. */
   | { readonly _tag: "Kept"; readonly effectKey: SteeringEffectKey }
@@ -341,6 +373,10 @@ export class FactoryPublishFixture extends Context.Service<
       readonly threadId: string;
       readonly title: string;
       readonly body: string;
+      /** The tool item the harness named in `params._meta`, if it named one. */
+      readonly callId: string | null;
+      /** The calling session's provider instance, to count refusals per harness. */
+      readonly harness: string;
     }) => Effect.Effect<PublishOutcome, OutboundDispatcher.DispatchError | SqlError.SqlError>;
   }
 >()("t3/factory/steering/FactoryPublishFixture") {}
@@ -362,56 +398,33 @@ export const layerOn = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
     const claimDelay = yield* claimDelayMs;
+    const bindDelay = yield* bindDelayMs;
+    const bindBound = Duration.millis(yield* bindBoundMs);
+    const bind = yield* PublishCallBinding.makeBind;
     const publish: FactoryPublishFixture["Service"]["publish"] = Effect.fn(
       "FactoryPublishFixture.publish",
-    )(function* ({ threadId, title, body }) {
-      // The thread's step, and that step's running attempt with its current fence.
-      const [attempt] = yield* sql<{
-        readonly attempt_id: string;
-        readonly request_id: string;
-        readonly step_id: string;
-        readonly lease_fence: number;
-        readonly emitter_id: string | null;
-        readonly epoch: number | null;
-        readonly turn_epoch: number | null;
-      }>`
-        SELECT a.attempt_id, a.request_id, a.step_id, a.lease_fence, a.emitter_id, e.epoch,
-               a.turn_epoch
-        FROM factory_threads t
-        JOIN factory_attempts a
-          ON a.request_id = t.request_id AND a.step_id = t.step_id AND a.active = 1
-          AND a.turn_open = 1
-        LEFT JOIN factory_emitters e ON e.emitter_id = a.emitter_id
-        WHERE t.thread_id = ${threadId}
-        ORDER BY a.updated_at DESC LIMIT 1
+    )(function* ({ threadId, title, body, callId, harness }) {
+      const [place] = yield* sql<{ readonly request_id: string; readonly step_id: string }>`
+        SELECT request_id, step_id FROM factory_threads WHERE thread_id = ${threadId}
       `;
-      if (
-        attempt === undefined ||
-        attempt.emitter_id === null ||
-        attempt.epoch === null ||
-        attempt.turn_epoch === null
+      if (place === undefined) return { _tag: "NotInFactoryStep" } as const;
+      const requestId = FactoryRequestId.make(place.request_id);
+      const stepId = FactoryStepId.make(place.step_id);
+
+      const claimAndSend = Effect.fn("FactoryPublishFixture.claimAndSend")(function* (
+        attemptId: FactoryAttemptId,
+        fence: OutboundDispatcher.OutboundFence,
       ) {
-        return { _tag: "NotInFactoryStep" } as const;
-      }
-      const attemptId = FactoryAttemptId.make(attempt.attempt_id);
-      const effectKey = effectKeyFor(attemptId, title, body);
-      // The fence read above stands for the call's turn; a turn ended meanwhile is stale.
-      const claim = dispatcher.claim({
-        effectKey,
-        effectType: EFFECT_TYPE,
-        requestId: FactoryRequestId.make(attempt.request_id),
-        stepId: FactoryStepId.make(attempt.step_id),
-        attemptId,
-        fence: {
-          leaseFence: FactoryLeaseFence.make(attempt.lease_fence),
-          emitterId: FactoryEmitterId.make(attempt.emitter_id),
-          emitterEpoch: FactoryEmitterEpoch.make(attempt.epoch),
-          turnEpoch: FactoryTurnEpoch.make(attempt.turn_epoch),
-        },
-        payload: encodePublication({ title, body }),
-      });
-      const claimAndSend = Effect.gen(function* () {
-        const claimed = yield* claim;
+        const effectKey = effectKeyFor(attemptId, title, body);
+        const claimed = yield* dispatcher.claim({
+          effectKey,
+          effectType: EFFECT_TYPE,
+          requestId,
+          stepId,
+          attemptId,
+          fence,
+          payload: encodePublication({ title, body }),
+        });
         switch (claimed._tag) {
           case "Duplicate":
             return { _tag: "Duplicate", effectKey, state: claimed.state } as const;
@@ -438,15 +451,55 @@ export const layerOn = Layer.effect(
             return { _tag: "Duplicate", effectKey, state: sent.state } as const;
         }
       });
-      if (claimDelay <= 0) return yield* claimAndSend;
-      // A live turn end cancels the call. With the drill's delay, the claim and its send run
-      // apart from the call, so the gate itself records a stale fence, and a publication claimed
-      // while the turn was open is still sent (Live Progress's smoke check, 2026-12-07).
-      return yield* Fiber.join(
-        yield* Effect.forkDetach(
-          Effect.andThen(Effect.sleep(Duration.millis(claimDelay)), claimAndSend),
-        ),
-      );
+
+      // § 7: the fence is the issuing turn's, found from the call's own tool item.
+      const bindAndClaim = Effect.gen(function* () {
+        if (bindDelay > 0) yield* Effect.sleep(Duration.millis(bindDelay));
+        const binding = yield* bind({
+          threadId,
+          requestId,
+          stepId,
+          title,
+          body,
+          publicationHash: publicationHash(title, body),
+          callId,
+          harness,
+          bound: bindBound,
+        });
+        if (binding._tag === "Unbound") {
+          const effectKey = unboundKeyFor(title, body);
+          yield* dispatcher.refuseUnbound({
+            requestId,
+            stepId,
+            effectKey,
+            cause: binding.cause,
+            harness,
+          });
+          return {
+            _tag: "Refused",
+            effectKey,
+            reason: "unbound_turn",
+            unboundCause: binding.cause,
+          } as const;
+        }
+        if (binding.emitterId === null || binding.emitterEpoch === null) {
+          return { _tag: "NotInFactoryStep" } as const;
+        }
+        const attemptId = FactoryAttemptId.make(binding.attemptId);
+        const fence = {
+          leaseFence: FactoryLeaseFence.make(binding.leaseFence),
+          emitterId: FactoryEmitterId.make(binding.emitterId),
+          emitterEpoch: FactoryEmitterEpoch.make(binding.emitterEpoch),
+          turnEpoch: FactoryTurnEpoch.make(binding.turnEpoch),
+        };
+        if (claimDelay > 0) yield* Effect.sleep(Duration.millis(claimDelay));
+        return yield* claimAndSend(attemptId, fence);
+      });
+      if (claimDelay <= 0 && bindDelay <= 0) return yield* bindAndClaim;
+      // A live turn end cancels the call. With a drill delay, binding, claim and send run apart
+      // from the call, so the gate itself records the refusal, and a publication claimed while
+      // its turn was open is still sent (Live Progress's smoke check, 2026-12-07).
+      return yield* Fiber.join(yield* Effect.forkDetach(bindAndClaim));
     });
     return FactoryPublishFixture.of({ publish });
   }),

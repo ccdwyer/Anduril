@@ -122,6 +122,13 @@ Known limits:
   slice 2: a late call from the old attempt can be claimed under the new attempt's fence. So no real dispatcher
   is wired or enabled, and the outbound-effect bound stays held, until § 7 (tying an effect request to its turn)
   is built and tested, alongside Chris's pilot-scoped credential (Fable, 2026-12-07 17:25 UTC).
+- § 7 built (Fable, 2026-12-07 18:51 UTC): each publish call is bound to the turn that issued it, by the call id
+  the harness sends in `params._meta` (Claude `claudecode/toolUseId`, Codex `callId`) or, without one, by
+  matching the running tool item. The id is checked as a match is, each item is claimed once, the wait is
+  bounded (2 s), and an unmatched call is refused `unbound_turn` with its cause and harness recorded. A
+  pre-binding delay knob makes the § 3.7 stale-turn drill runnable (Live Progress's part). Limits accepted by
+  Fable: identical calls across turns on the matching path, subagent and Codex Code Mode calls, and Claude
+  Code versions without the id. Detail in [steering.md](qualifications/steering.md#where-the-code-stands).
 - Claim-time fence check (Fable, 2026-12-07 15:14 UTC, option d): the publish fixture's claim delay is accepted as
   its own check, not as the stale-turn drill. Off by default, refused outside a helper-made pilot home, with a
   control trial, both halves asserted (`effect.blocked` `stale_fence` and an unchanged `GET /publications`), run
