@@ -1,4 +1,5 @@
 import {
+  CommandId,
   FactoryControlMode,
   FactoryRequestId,
   FactoryAttemptId,
@@ -11,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { recordTransition } from "./SteeringAttribution.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 
@@ -110,13 +112,21 @@ const make = Effect.gen(function* () {
             });
           }
           const now = DateTime.formatIso(yield* DateTime.now);
-          yield* sql`
+          const [change] = yield* sql<{ readonly seq: number }>`
             INSERT INTO factory_steering_control_changes (
               mode, previous_mode, set_by, role, set_at, reason
             ) VALUES (
               ${input.mode}, ${previous}, ${input.setBy}, ${input.role}, ${now}, ${input.reason}
             )
+            RETURNING seq
           `;
+          // Q9: its principal and session, in the change's own transaction.
+          yield* recordTransition(
+            sql,
+            CommandId.make(`control:${change?.seq ?? 0}`),
+            "set_control",
+            input.setBy,
+          );
           const told = new Map<string, FactoryAttemptId | null>();
           for (const active of yield* coordinator.activeRequests()) {
             told.set(active.requestId, active.attemptId);

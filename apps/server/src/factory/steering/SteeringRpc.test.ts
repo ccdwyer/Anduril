@@ -958,6 +958,46 @@ const stopChild = (commandId: string) => ({
   stepId: childStep,
 });
 
+it.effect("records who changed the control mode, and from which session (Q9)", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    const reason = TrimmedNonEmptyString.make("drill");
+    // Refused and unchanged writes record nothing; each accepted change records both.
+    yield* Effect.flip(rpc.setControl({ mode: "freeze", reason }, bob));
+    yield* rpc.setControl({ mode: "freeze", reason }, alice);
+    yield* rpc.setControl({ mode: "freeze", reason }, olga);
+    yield* rpc.setControl({ mode: "open", reason }, olga);
+    assert.deepEqual(
+      yield* sql`
+        SELECT a.action, a.principal, a.session_subject, c.set_by, c.mode
+        FROM factory_steering_actors a
+        JOIN factory_steering_control_changes c ON a.command_id = 'control:' || c.seq
+        ORDER BY a.seq
+      `,
+      [
+        {
+          action: "set_control",
+          principal: "pm:alice",
+          session_subject: "alice-device",
+          set_by: "pm:alice",
+          mode: "freeze",
+        },
+        {
+          action: "set_control",
+          principal: "owner:olga",
+          session_subject: "olga-device",
+          set_by: "owner:olga",
+          mode: "open",
+        },
+      ],
+    );
+    assert.lengthOf(yield* sql`SELECT 1 FROM factory_steering_actors`, 2);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
 it.effect(
   "sets the control by role, shows why and when, and lifts what freeze held (B1-18)",
   () => {

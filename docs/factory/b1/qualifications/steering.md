@@ -498,6 +498,8 @@ and owner rules stay in code behind one replaceable lookup, `SteeringIdentity`.
   condition 1).
 - Read-only sessions cannot Send, Stop, confirm, withdraw or clarify.
 - Each accepted write records the principal and the session subject in `factory_steering_actors`.
+  A control change (`setControl`) does too, as action `set_control` keyed `control:<seq>` of its
+  `factory_steering_control_changes` row, in the change's own transaction (found by LP's two-principal test).
 - The project owner's powers from earlier rulings fall to this principal: lifting drain or freeze, and receiving
   escalations.
 - For scoring, a test with two principals injected at the lookup and run through the real RPC handlers is enough.
@@ -812,7 +814,9 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   does, since the factory takes in a first turn before the attempt's end. Routing never takes a Send into a
   continuation's attempt before its first turn: it stays Blocked, uncharged, for that turn (Sol L1). Limit, open with Fable (Sol R5 L1): when upstream reports the run ended
   before the factory has taken in its registration, the sweep can spend one retry; the Send is still routed at
-  that attempt's first turn (the link ignores the count), so only the per-harness re-route count is one high. The cap of 3 is a default the builder chose,
+  that attempt's first turn (the link ignores the count), so only the per-harness re-route count is one high. Accepted
+  as a recorded limit (Fable, 2026-12-07 19:13 UTC); a Send at the cap of 3 is still routed when its
+  continuation links ("routes a Send at the retry cap when its continuation links"). The cap of 3 is a default the builder chose,
   not a value Fable signed. Each Send's row keeps its count (`auto_reroutes`), so the B1 report counts
   automatic re-routes per harness (Fable, 2026-12-07 15:40 UTC).
 - B1-14 live continuation (Fable, 2026-12-07 15:39 UTC), in `SteeringRouting.ts`,
