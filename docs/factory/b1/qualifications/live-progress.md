@@ -1071,7 +1071,9 @@ Built while Steering wires the classifier and § 7. Nothing here was run live, a
   - A timeout, an error, an ambiguous verdict, a missing confidence or one below 0.8 counts as ambiguous. Ambiguous
     messages are counted apart by cause and never as a miss, since the hold stays.
   - Any scope change classified immaterial at 0.8 is printed as blocking the value (Q2 condition 3). A run with a
-    missing, repeated or unknown id is marked incomplete and not signable.
+    missing, repeated or unknown id is marked provisional and not signable, and it never clears the value.
+  - The verdicts file is checked first. A missing model or template, an unknown classification, an `author` or
+    `scope_change` cause, or a confidence outside 0 to 1 is refused. An omitted confidence counts as missing.
 - **Question 8 (Fable 15:39 UTC).** The race and continuation reports add a Claude section. It counts end-of-turn
   trials by how the hand-off ended:
   - factory continuation;
@@ -1079,15 +1081,18 @@ Built while Steering wires the classifier and § 7. Nothing here was run live, a
   - `ran_after_turn`, `queued_after_turn`, `session_ended_unrun` or `adapter_refused`;
   - other.
 
-  For each `ran_after_turn`, it gives the tie's state, the old attempt's turn that had started when steering saw
-  the hand-off run, whether that was the very next turn after the end, and how many of that turn's events were
-  stored current or late.
+  For each `ran_after_turn`, it gives the tie's state and how many turns the step started after the end. Steering
+  records no turn for Claude's echo: the tie keeps the turn the hand-off was offered to. So the report says the turn
+  it ran in, and what fences it, are not established on this build, rather than guess which later turn it was.
 
-- **Lift gathering (Fable 17:51 UTC).** The drain drill adds a part: the held Sends go in one continuation, and none is
-  Blocked `target_kept_changing`. Each trial line says whether the old run ended before the lift. Trial `9a875fcf`
-  would now fail this part, as it should until Steering's lift-gathering slice lands.
+- **Lift gathering (Fable 17:51 UTC).** The drain drill adds a part for a trial whose old run ended before the lift:
+  one continuation carries both held Sends, both are delivered at its first turn, and none is Blocked
+  `target_kept_changing`. A lift with nothing dispatched fails it. A trial whose old run was still running at the
+  lift, or with no end recorded, names the check not evaluable. Trial `9a875fcf` would now fail this part, as it
+  should until Steering's lift-gathering slice lands.
 - **Immaterial message (§ 3.7).** `drill immaterial` sends one harmless note from the corpus during the fixture's tool.
-  It then checks four things:
+  It then checks five things:
+  - the note reached the server while the same tool wait was still open;
   - the first verdict is immaterial at 0.8 or above;
   - the hold is released;
   - the intent revision and its rows are unchanged;
@@ -1097,7 +1102,7 @@ Built while Steering wires the classifier and § 7. Nothing here was run live, a
   evaluable. While no classifier model is configured, a trial cannot pass, and the report says why.
 
 - **Stale turn (§ 3.7).** The checks are built and unit-tested: both the old turn's action and its effect request are
-  stored late, no claim is made, the intent revision is unchanged and nothing is published. `drill stale_turn` refuses
+  stored late, no claim is made, the intent revision and the step's state are unchanged, and nothing is published. `drill stale_turn` refuses
   to run until § 7 ties an effect request to its turn.
 - **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
   the pilot (D9, Chris 2026-12-07 15:19:53 UTC).

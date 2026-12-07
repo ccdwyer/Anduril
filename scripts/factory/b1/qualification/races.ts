@@ -216,25 +216,17 @@ export interface EndOfTurnEvidence {
 }
 
 /**
- * Q8: what the driver can see of a Claude hand-off that missed its turn. Claude may run it as a
- * new native turn (`ran_after_turn`); Fable asks whether that turn was the very next one in the
- * same session and what fences it. Steering records no turn for the echo (Sol S3), so the turn is
- * named only when it is the step's only turn started after the end.
+ * Q8: a Claude hand-off that missed its turn. Steering records no turn for the echo (the tie keeps
+ * the turn it was offered to), so the turn it ran in and its fence are not established (Sol S3).
  */
 export interface ClaudeTieEvidence {
   /** The tie's state: offered, received, queued, ran, ended or dropped. */
   readonly state: string | null;
-  /** The step's turns started after the ended turn, in order. */
+  /** The step's turns started after the ended turn, in order; none is tied to the echo. */
   readonly turnsAfterEnd: ReadonlyArray<{
     readonly attemptId: string | null;
     readonly turnEpoch: number | null;
   }>;
-  /** That only turn: on the old attempt or not, and its events by whether stored late. */
-  readonly onlyTurn: {
-    readonly sameAttempt: boolean;
-    readonly turnEpoch: number | null;
-    readonly events: { readonly late: number; readonly notLate: number };
-  } | null;
 }
 
 /**
@@ -511,17 +503,6 @@ export function readEndOfTurnEvidence(
       event.stepId === ended.stepId &&
       payloadOf(event).itemKind === "turn.started",
   );
-  const only = startsAfterEnd.length === 1 ? startsAfterEnd[0] : undefined;
-  const onlyEvents =
-    only === undefined
-      ? []
-      : events.filter(
-          (event) =>
-            event.attemptId === only.attemptId &&
-            event.turnEpoch === only.turnEpoch &&
-            event.kind !== "steer" &&
-            !TURN_MARKERS.includes(payloadOf(event).itemKind ?? ""),
-        );
   const claudeTie: ClaudeTieEvidence | null =
     tie === undefined && ranEvent === undefined
       ? null
@@ -531,17 +512,6 @@ export function readEndOfTurnEvidence(
             attemptId: event.attemptId ?? null,
             turnEpoch: event.turnEpoch ?? null,
           })),
-          onlyTurn:
-            only === undefined
-              ? null
-              : {
-                  sameAttempt: only.attemptId === input.targetAttemptId,
-                  turnEpoch: only.turnEpoch ?? null,
-                  events: {
-                    late: onlyEvents.filter((event) => event.late).length,
-                    notLate: onlyEvents.filter((event) => !event.late).length,
-                  },
-                },
         };
   const after = events.filter(
     (event) =>
@@ -1056,14 +1026,13 @@ export function renderQ8Report(records: ReadonlyArray<RaceTrialRecord>): string 
   );
   for (const { record, outcome } of outcomes) {
     const tie = record.endOfTurn?.claudeTie;
+    // Sol S3: the tie keeps the turn it was offered to, not the one Claude ran it in. Sol S8: a
+    // record from before this field reads as not counted.
+    const later = tie?.turnsAfterEnd?.length;
     const where =
       outcome !== "ran_after_turn"
         ? ""
-        : tie == null
-          ? "; its turn and fence not established (tie not read)"
-          : tie.onlyTurn === null
-            ? `; its turn and fence not established: the step started ${tie.turnsAfterEnd.length} turns after the end`
-            : `; the step's only turn after the end was turn ${tie.onlyTurn.turnEpoch ?? "?"} of ${tie.onlyTurn.sameAttempt ? "the old attempt (the same session)" : "another attempt"}, its events stored current ${tie.onlyTurn.events.notLate}, late ${tie.onlyTurn.events.late}`;
+        : `; the turn it ran in and its fence not established (steering records no turn for the echo; the step started ${later ?? "an uncounted number of"} turns after the end)`;
     lines.push(
       `  - ${record.trialId}${record.variant === "same_conversation" ? " (same conversation)" : ""}: ${Q8_NAMES[outcome]}; ${endOfTurnEligibility(record.endOfTurn)}; tie ${tie?.state ?? "not read"}${where}${outcome === "other" ? ` (${record.endOfTurn?.deliveryState ?? "unknown"}${record.endOfTurn?.reason == null ? "" : `, ${record.endOfTurn.reason}`})` : ""}.`,
     );

@@ -787,7 +787,7 @@ describe("end of turn (register § 3.6)", () => {
 });
 
 describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
-  it("names a ran_after_turn hand-off's turn only when the step started one turn after the end", () => {
+  it("lists the step's turns after a ran_after_turn hand-off without tying one to it", () => {
     const read = (rows: ReadonlyArray<object>) => {
       const db = new NodeSqlite.DatabaseSync(":memory:");
       db.exec(`
@@ -845,10 +845,8 @@ describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
     assert.deepStrictEqual(one.claudeTie, {
       state: "ran",
       turnsAfterEnd: [{ attemptId: "att:1", turnEpoch: 2 }],
-      onlyTurn: { sameAttempt: true, turnEpoch: 2, events: { late: 1, notLate: 1 } },
     });
     assert.strictEqual(q8Outcome(one), "ran_after_turn");
-    // Sol S3: two turns after the end, and nothing ties the echo to either; not guessed.
     const two = read([
       ...rows,
       {
@@ -862,14 +860,13 @@ describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
         { attemptId: "att:1", turnEpoch: 2 },
         { attemptId: "att:2", turnEpoch: 1 },
       ],
-      onlyTurn: null,
     });
   });
 
   it("counts Claude trials by outcome and names where each ran_after_turn ran", () => {
     const base = { raceClass: "end_of_turn" as const, tool: null };
     const claude = { ...base, harness: "claudeAgent" as const };
-    const ran = (sameAttempt: boolean | null, trialId: string) =>
+    const ran = (turns: number, trialId: string) =>
       race({
         ...claude,
         trialId,
@@ -878,24 +875,17 @@ describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
           reason: "ran_after_turn",
           claudeTie: {
             state: "ran",
-            turnsAfterEnd:
-              sameAttempt === null
-                ? [
-                    { attemptId: "att:1", turnEpoch: 2 },
-                    { attemptId: "att:2", turnEpoch: 1 },
-                  ]
-                : [{ attemptId: sameAttempt ? "att:1" : "att:2", turnEpoch: 2 }],
-            onlyTurn:
-              sameAttempt === null
-                ? null
-                : { sameAttempt, turnEpoch: 2, events: { late: 0, notLate: 4 } },
+            turnsAfterEnd: Array.from({ length: turns }, (_, index) => ({
+              attemptId: "att:1",
+              turnEpoch: index + 2,
+            })),
           },
         }),
       });
     const records = [
       race({ ...claude, trialId: "c1", endOfTurn: nextAttempt() }),
-      ran(true, "c2"),
-      ran(null, "c3"),
+      ran(1, "c2"),
+      ran(2, "c3"),
       race({
         ...claude,
         trialId: "c4",
@@ -921,15 +911,28 @@ describe("Question 8: Claude end-of-turn outcomes (Fable 15:39 UTC)", () => {
     );
     assert.include(
       report,
-      "  - c2: `ran_after_turn`; eligible; tie ran; the step's only turn after the end was turn 2 of the old attempt (the same session), its events stored current 4, late 0.",
+      "  - c2: `ran_after_turn`; eligible; tie ran; the turn it ran in and its fence not established (steering records no turn for the echo; the step started 1 turns after the end).",
+    );
+    assert.include(report, "the step started 2 turns after the end).");
+    // Sol S8: a round-one record, with the older tie shape, still renders.
+    const old = race({
+      ...claude,
+      trialId: "c7",
+      endOfTurn: endOfTurn({
+        deliveryState: "blocked",
+        reason: "ran_after_turn",
+        claudeTie: JSON.parse(
+          '{"state":"ran","ranAfterTurnEpoch":2,"ranInNextTurn":true,"ranTurnEvents":null}',
+        ),
+      }),
+    });
+    assert.include(
+      renderQ8Report([old]),
+      "the step started an uncounted number of turns after the end).",
     );
     assert.include(
       report,
-      "  - c3: `ran_after_turn`; eligible; tie ran; its turn and fence not established: the step started 2 turns after the end.",
-    );
-    assert.include(
-      report,
-      "  - c5: `ran_after_turn`; eligible; tie not read; its turn and fence not established (tie not read).",
+      "  - c5: `ran_after_turn`; eligible; tie not read; the turn it ran in and its fence not established (steering records no turn for the echo; the step started an uncounted number of turns after the end).",
     );
     assert.include(report, "  - c6: other; eligible; tie not read (delivered, no_open_turn).");
     assert.notInclude(report, "x1");

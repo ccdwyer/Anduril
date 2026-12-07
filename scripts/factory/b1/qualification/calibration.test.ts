@@ -155,6 +155,15 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     bad({}, { confidence: 1.2 });
     bad({}, { confidence: "0.9" });
     assert.throws(() => parseCalibrationRun({ ...good, verdicts: {} }));
+    // Sol S9: an omitted confidence is a missing one, counted ambiguous.
+    const omitted = parseCalibrationRun({
+      ...good,
+      verdicts: [{ id: "m01", classification: "material" }],
+    });
+    assert.strictEqual(omitted.verdicts[0]!.confidence, null);
+    assert.deepStrictEqual(evaluateCalibration(omitted).ambiguous, [
+      { id: "m01", label: "material", why: "no_confidence" },
+    ]);
     assert.strictEqual(
       parseCalibrationRun({
         ...good,

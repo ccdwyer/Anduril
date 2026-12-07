@@ -9,6 +9,8 @@ import {
   CONTINUATION_REFUSED_NOT_EVALUABLE,
   drainOutcome,
   type DrainTrialRecord,
+  liftGatheringNotEvaluable,
+  NEW_TURN_NOT_EVALUABLE,
   renderDrainReport,
 } from "./drain.ts";
 import { effectKeyFor, PUBLICATION } from "./effects.ts";
@@ -325,7 +327,8 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       held.holds.filter((each) => !each.ok),
       [],
     );
-    assert.deepStrictEqual(held.notEvaluable, []);
+    // No attempt end in this record, so the 17:51 UTC check is named, not made (Sol S10).
+    assert.deepStrictEqual(held.notEvaluable, [liftGatheringNotEvaluable(null)]);
     assert.deepInclude(codex([linked()], [dispatched()]).holds, {
       part: "a held continuation starts after the lift",
       ok: false,
@@ -408,7 +411,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       ok: false,
       why: "none dispatched",
     });
-    assert.deepStrictEqual(failed.notEvaluable, []);
+    assert.deepStrictEqual(failed.notEvaluable, [liftGatheringNotEvaluable(null)]);
   });
 
   it("fails a turn started under freeze, a continued open-turn steer and a hold-only lift (Sol R2)", () => {
@@ -614,7 +617,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       why: "1 dispatches name a held Send, 0 carry all 2; 1 Blocked target_kept_changing; 0 delivered at the continuation's first turn",
     });
     assert.isFalse(split.passed);
-    // Two dispatches, one each, also miss; the old run still running at the lift is reported.
+    // Two dispatches, one each, also miss.
     const two = drainOutcome(
       ended(
         lifted([
@@ -624,11 +627,16 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
           dispatch(["t-new_turn_2"]),
           link,
         ]),
-        liftSeq + 100,
+        liftSeq - 0.5,
       ),
     );
     assert.isFalse(two.holds.find((each) => each.part.includes("one continuation"))!.ok);
-    assert.isFalse(two.oldRunEndedBeforeLift);
+    // Sol S10: the old run still running at the lift, or no end read, is not the 17:51 case.
+    const running = drainOutcome(ended(gathered, liftSeq + 100));
+    assert.isFalse(running.oldRunEndedBeforeLift);
+    assert.isUndefined(running.holds.find((each) => each.part.includes("one continuation")));
+    assert.include(running.notEvaluable, liftGatheringNotEvaluable(false));
+    assert.include(drainOutcome(gathered).notEvaluable, liftGatheringNotEvaluable(null));
     // Sol S2: dispatched and linked, but never delivered at the continuation's first turn.
     const undelivered = drainOutcome(
       ended(
@@ -656,6 +664,22 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     );
     assert.isFalse(none.passed);
     assert.deepInclude(none.holds, {
+      part: "a held continuation starts after the lift",
+      ok: false,
+      why: "none dispatched",
+    });
+    // Sol S1: held at the lift, then found the step ended: still a miss, not the build limit.
+    const droppedAfter = drainOutcome(
+      ended(
+        lifted([
+          { type: "steer.undeliverable", commandId: "t-new_turn_1", reason: "step_ended" },
+          { type: "steer.undeliverable", commandId: "t-new_turn_2", reason: "step_ended" },
+        ]),
+        liftSeq - 0.5,
+      ),
+    );
+    assert.notInclude(droppedAfter.notEvaluable, NEW_TURN_NOT_EVALUABLE);
+    assert.deepInclude(droppedAfter.holds, {
       part: "a held continuation starts after the lift",
       ok: false,
       why: "none dispatched",

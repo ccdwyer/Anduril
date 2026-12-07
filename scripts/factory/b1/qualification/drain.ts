@@ -169,6 +169,10 @@ export const NEW_TURN_NOT_EVALUABLE =
   "Sends needing a new turn held under freeze and routed by the lift (both found the step ended, so neither could need a new turn)";
 
 /** A held continuation the adapter refused (Claude until B1-14 slice 2). */
+/** Fable 17:51 UTC needs the old run ended before the lift; otherwise the check is not made. */
+export const liftGatheringNotEvaluable = (ended: boolean | null) =>
+  `the one-continuation check of Fable 17:51 UTC (${ended === null ? "no end of the old run recorded" : "the old run was still running at the lift"})`;
+
 export const CONTINUATION_REFUSED_NOT_EVALUABLE =
   "a held continuation starting after the lift (the adapter refused the continuation; Claude waits for the B1-14 ownership rule)";
 
@@ -236,12 +240,19 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
     open === undefined ? "not sent" : `stored ${open.stateBeforeLift ?? "unknown"}`,
   );
   const held = [send("new_turn_1"), send("new_turn_2")];
-  // The build limit applies only when each Send's own event says the step had ended.
-  const stepEnded = held.every((each) =>
-    ownEvents(each?.commandId).some(
-      (event) =>
-        payloadOf(event).type === "steer.undeliverable" && payloadOf(event).reason === "step_ended",
-    ),
+  const lift = record.events.find(
+    (event) => payloadOf(event).type === "control.changed" && payloadOf(event).mode === "open",
+  );
+  // The build limit applies only when each Send's own event says the step had ended, and it was
+  // already undeliverable before the lift (Sol S1): one held at the lift still needed a continuation.
+  const stepEnded = held.every(
+    (each) =>
+      each?.stateBeforeLift === "undeliverable" &&
+      ownEvents(each.commandId).some(
+        (event) =>
+          payloadOf(event).type === "steer.undeliverable" &&
+          payloadOf(event).reason === "step_ended",
+      ),
   );
   const modes = record.events
     .filter((event) => payloadOf(event).type === "control.changed")
@@ -253,9 +264,6 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
   );
   // Fable Q5: under freeze no new turn starts, so a Send that needs one (still received, or
   // routed to a continuation) reaches no end before the lift; the lift releases them in order.
-  const lift = record.events.find(
-    (event) => payloadOf(event).type === "control.changed" && payloadOf(event).mode === "open",
-  );
   const holdTarget = (holdReceiptOf(record)?.payload as { targetAttemptId?: string } | undefined)
     ?.targetAttemptId;
   const oldRunEndedBeforeLift =
@@ -402,15 +410,19 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
             payloadOf(event).attemptId === nextAttempt,
         ),
       );
-      part(
-        "the held Sends go in one continuation (Fable 17:51 UTC)",
-        heldIds.length === held.length &&
-          dispatches.length === 1 &&
-          carryingAll.length === 1 &&
-          keptChanging.length === 0 &&
-          reached.length === heldIds.length,
-        `${dispatches.length} dispatches name a held Send, ${carryingAll.length} carry all ${heldIds.length}; ${keptChanging.length} Blocked target_kept_changing; ${reached.length} delivered at the continuation's first turn`,
-      );
+      // Sol S10: only a lift after the old run ended is the case Fable 17:51 UTC asks about.
+      if (oldRunEndedBeforeLift !== true)
+        notEvaluable.push(liftGatheringNotEvaluable(oldRunEndedBeforeLift));
+      else
+        part(
+          "the held Sends go in one continuation (Fable 17:51 UTC)",
+          heldIds.length === held.length &&
+            dispatches.length === 1 &&
+            carryingAll.length === 1 &&
+            keptChanging.length === 0 &&
+            reached.length === heldIds.length,
+          `${dispatches.length} dispatches name a held Send, ${carryingAll.length} carry all ${heldIds.length}; ${keptChanging.length} Blocked target_kept_changing; ${reached.length} delivered at the continuation's first turn`,
+        );
     }
   }
   // Fable Q5: under freeze no new turn starts, whoever would start it.

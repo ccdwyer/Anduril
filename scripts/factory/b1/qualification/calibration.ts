@@ -127,8 +127,10 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
     if (!isText(id)) fail(`verdict ${index}: id must be a non-empty string`);
     if (!(CLASSIFICATIONS as ReadonlyArray<unknown>).includes(classification))
       fail(`verdict ${index}: classification must be ${CLASSIFICATIONS.join(", ")}`);
+    // Sol S9: an omitted confidence is a missing one, ambiguous by Q2.
     if (
       confidence !== null &&
+      confidence !== undefined &&
       (typeof confidence !== "number" || !(confidence >= 0 && confidence <= 1))
     )
       fail(`verdict ${index}: confidence must be null or a number from 0 to 1`);
@@ -137,7 +139,7 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
     return {
       id: id as string,
       classification: classification as CalibrationVerdict["classification"],
-      confidence: confidence as number | null,
+      confidence: (confidence ?? null) as number | null,
       ...(cause === undefined ? {} : { cause: cause as string }),
     };
   });
