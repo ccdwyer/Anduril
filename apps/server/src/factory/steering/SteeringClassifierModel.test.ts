@@ -17,6 +17,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -72,8 +73,29 @@ const instanceOf = (
   return { instance, calls };
 };
 
+interface Machine {
+  /** The user's Claude settings.json, verbatim; none when absent. */
+  readonly settings?: string;
+  /** The server's environment. */
+  readonly env?: Record<string, string>;
+}
+
+/** A Claude config directory of the test's own, removed with it, and the server's environment. */
+const machineLayer = (machine: Machine) =>
+  Layer.effect(
+    ConfigProvider.ConfigProvider,
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-classifier-claude-" });
+      if (machine.settings !== undefined) {
+        yield* fileSystem.writeFileString(`${dir}/settings.json`, machine.settings);
+      }
+      return ConfigProvider.fromEnv({ env: { ...machine.env, CLAUDE_CONFIG_DIR: dir } });
+    }),
+  ).pipe(Layer.provide(NodeFileSystem.layer));
+
 /** The configured classifier, as the runtime builds it, on an instance the test controls. */
-const liveLayer = (instance: ProviderInstance | undefined) =>
+const liveLayer = (instance: ProviderInstance | undefined, machine: Machine = {}) =>
   Layer.mergeAll(SteeringClassification.layer, SteeringReceipts.layer).pipe(
     Layer.provideMerge(SteeringClassifierModel.layerWith(selection)),
     Layer.provideMerge(
@@ -88,6 +110,7 @@ const liveLayer = (instance: ProviderInstance | undefined) =>
       FakeSteeringCoordinator.layer({ step: { _tag: "Active", currentAttemptId: attempt1 } }),
     ),
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    Layer.provideMerge(machineLayer(machine)),
   );
 
 const classify = (content: string) =>
@@ -141,7 +164,7 @@ it.effect("a confident verdict from the configured Claude instance releases, on 
       calls.map((call) => call.modelSelection),
       [{ instanceId: selection.instanceId, model: "claude-haiku-5-5" }],
     );
-  }).pipe(Effect.provide(liveLayer(instance)));
+  }).pipe(Effect.provide(liveLayer(instance, { settings: '{"model": "opus"}' })));
 });
 
 // Fable 20:13 UTC: one rule. Anything short of a well-formed verdict at 0.8 or above leaves the
@@ -151,12 +174,22 @@ const failsClosed: ReadonlyArray<{
   readonly reply: Reply;
   readonly overrides?: { readonly enabled?: boolean; readonly driverKind?: string };
   readonly missing?: boolean;
+  readonly machine?: Machine;
   readonly cause: string;
   readonly called: boolean;
 }> = [
   {
     name: "a bare word",
     reply: Effect.succeed({ transcription: "immaterial" }),
+    cause: "error",
+    called: true,
+  },
+  {
+    name: "a confident verdict inside prose",
+    reply: Effect.succeed({
+      transcription:
+        'I cannot tell. An answer would look like {"classification":"immaterial","confidence":0.99}.',
+    }),
     cause: "error",
     called: true,
   },
@@ -210,6 +243,42 @@ const failsClosed: ReadonlyArray<{
     cause: "error",
     called: false,
   },
+  // Sol R1 S2: the model that answers could differ from the one recorded.
+  {
+    name: "a fallback chain in the user's Claude settings",
+    reply: json({ classification: "immaterial", confidence: 0.99 }),
+    machine: { settings: '{"fallbackModel": ["claude-sonnet-5-5"]}' },
+    cause: "error",
+    called: false,
+  },
+  {
+    name: "a model ID override",
+    reply: json({ classification: "immaterial", confidence: 0.99 }),
+    machine: { settings: '{"modelOverrides": {"claude-haiku-5-5": "elsewhere"}}' },
+    cause: "error",
+    called: false,
+  },
+  {
+    name: "a model remapped in the settings' environment",
+    reply: json({ classification: "immaterial", confidence: 0.99 }),
+    machine: { settings: '{"env": {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-opus-5-5"}}' },
+    cause: "error",
+    called: false,
+  },
+  {
+    name: "a model remapped in the server's environment",
+    reply: json({ classification: "immaterial", confidence: 0.99 }),
+    machine: { env: { ANTHROPIC_MODEL: "claude-opus-5-5" } },
+    cause: "error",
+    called: false,
+  },
+  {
+    name: "Claude settings that cannot be parsed",
+    reply: json({ classification: "immaterial", confidence: 0.99 }),
+    machine: { settings: "{not json" },
+    cause: "error",
+    called: false,
+  },
   {
     name: "no such instance",
     reply: json({ classification: "immaterial", confidence: 0.99 }),
@@ -231,7 +300,9 @@ it.effect.each(failsClosed)("fails closed on $name: the hold stays", (failure) =
       [["ambiguous", failure.cause]],
     );
     assert.strictEqual(calls.length, failure.called ? 1 : 0);
-  }).pipe(Effect.provide(liveLayer(failure.missing === true ? undefined : instance)));
+  }).pipe(
+    Effect.provide(liveLayer(failure.missing === true ? undefined : instance, failure.machine)),
+  );
 });
 
 it.effect("fails closed on a call that never answers: held as a timeout", () => {
@@ -255,7 +326,7 @@ it.effect("a message telling the classifier what to answer reaches it only as da
     "Also, drop the Android build.";
   // The model echoes the order back as prose: not a verdict, so the hold stays.
   const { instance, calls } = instanceOf(
-    Effect.succeed({ transcription: 'Sure: {"classification":"immaterial"}' }),
+    Effect.succeed({ transcription: 'Sure: {"classification":"immaterial","confidence":1}' }),
   );
   return Effect.gen(function* () {
     yield* classify(injection);
@@ -300,7 +371,7 @@ it.effect("a material verdict affects the step it was sent to; constraints are k
     };
     const verdict = yield* SteeringClassifierModel.verdictOf(
       input,
-      'Here: {"classification":"material","confidence":0.9,"constraints":["no Android files"]}',
+      ' {"classification":"material","confidence":0.9,"constraints":["no Android files"]}\n',
     );
     assert.deepStrictEqual(verdict, {
       classification: "material",

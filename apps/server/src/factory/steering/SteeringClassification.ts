@@ -119,6 +119,8 @@ const AMBIGUOUS: SteeringClassifierVerdict = {
 interface Judged {
   readonly verdict: SteeringClassifierVerdict;
   readonly cause: SteeringClassificationCause;
+  /** The harness version of the instance that answered, when one did. */
+  readonly runtimeVersion?: string | null;
 }
 
 interface CommandRow {
@@ -156,6 +158,9 @@ interface Applied {
   /** Later commands whose released immaterial holds this material change reopened. */
   readonly reopened: ReadonlyArray<string>;
 }
+
+// The model's answer is checked again here: whatever produced it, an invalid verdict holds.
+const decodeVerdict = Schema.decodeEffect(SteeringClassifierVerdict);
 
 const NOTHING: Applied = { outcome: undefined, reopened: [] };
 
@@ -212,11 +217,13 @@ const make = Effect.gen(function* () {
         })),
       }),
     ).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(SteeringClassifierVerdict)),
-      Effect.map((verdict): Judged =>
-        verdict.classification !== "ambiguous" && verdict.confidence < MIN_CONFIDENCE
-          ? fallback("low_confidence")
-          : { verdict, cause: "model" },
+      Effect.flatMap((answer) =>
+        Effect.map(decodeVerdict(answer), (verdict): Judged => ({
+          ...(verdict.classification !== "ambiguous" && verdict.confidence < MIN_CONFIDENCE
+            ? fallback("low_confidence")
+            : { verdict, cause: "model" }),
+          runtimeVersion: answer.runtimeVersion ?? null,
+        })),
       ),
       // An error, a defect, an invalid verdict or a timeout holds; it never releases.
       Effect.catchCause(() => Effect.succeed(fallback("error"))),
@@ -232,8 +239,7 @@ const make = Effect.gen(function* () {
     intentRevision: number,
   ) {
     const versioned = judged.cause !== "scope_change";
-    const runtimeVersion =
-      versioned && model.runtimeVersion !== undefined ? yield* model.runtimeVersion : null;
+    const runtimeVersion = versioned ? (judged.runtimeVersion ?? null) : null;
     const now = DateTime.formatIso(yield* DateTime.now);
     yield* sql`
         INSERT INTO factory_steering_classifications (

@@ -1119,7 +1119,13 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   amendment.
   - One call to that instance's own one-shot text generation, never another model in its place, in a fresh temp
     directory. Each classification records the model, the prompt template (`steering-classifier@1`) and the
-    Claude Code version (`runtime_version`, migration 31).
+    Claude Code version that instance reported (`runtime_version`, migration 31).
+  - The seam does not say which model answered, so the call is refused wherever Claude Code could substitute
+    one (Sol R1 S2). That covers `fallbackModel`, `modelOverrides`, `availableModels`, `deniedModels` or
+    `availableModelsMatch` in the user's Claude settings (`CLAUDE_CONFIG_DIR` honoured) or the managed settings
+    file, and an `ANTHROPIC_*MODEL` remap in either one's `env` or in the server's environment. A settings file
+    that cannot be parsed is refused too. Not covered: policy delivered another way, such as by MDM profile, and
+    an instance whose environment points Claude at another config directory.
   - No tools (Fable 20:13 UTC, condition 1): only the `claudeAgent` driver is accepted. Its call passes
     `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands` and `--permission-mode dontAsk`, and it
     disables hooks. A machine with a managed MCP configuration is refused, because that file skips
@@ -1130,6 +1136,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - Fail closed (condition 3), as one rule: a missing, disabled or other-driver instance, a failed call, a
     timeout, an unparsable reply, a missing or out-of-range confidence, an unknown classification, or a
     confidence below 0.8 all leave the hold held.
+  - The whole reply must be the verdict object. One embedded in prose, for example as an example answer, is no
+    verdict (Sol R1 S1).
   - The model returns the classification, confidence and constraints. The server sets `affectedStepIds` to the
     target step for a material verdict.
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with
