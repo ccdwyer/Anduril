@@ -83,6 +83,18 @@ export const layerTurnHooksOnRouting = Layer.effect(
         },
         Effect.mapError((cause) => new FactoryTurnHookError({ hook: "turnEnded", cause })),
       ),
+      turnStarted: Effect.fn("SteeringRuntime.turnStarted")(
+        (input) => routing.turnStarted(input),
+        Effect.mapError((cause) => new FactoryTurnHookError({ hook: "turnStarted", cause })),
+      ),
+      attemptEnded: Effect.fn("SteeringRuntime.attemptEnded")(
+        (input) => routing.attemptEnded(input),
+        Effect.mapError((cause) => new FactoryTurnHookError({ hook: "attemptEnded", cause })),
+      ),
+      attemptRegistered: Effect.fn("SteeringRuntime.attemptRegistered")(
+        (input) => routing.attemptRegistered(input),
+        Effect.mapError((cause) => new FactoryTurnHookError({ hook: "attemptRegistered", cause })),
+      ),
     };
   }),
 );
@@ -202,6 +214,14 @@ export const layerWorkers = Layer.effectDiscard(
         .rerouteKeptChanging()
         .pipe(
           logFailure("rerouteKeptChanging"),
+          Effect.repeat(Schedule.spaced(KEPT_CHANGING_SWEEP)),
+        ),
+    );
+    yield* forkParked(
+      routing
+        .settleEndedContinuations()
+        .pipe(
+          logFailure("settleEndedContinuations"),
           Effect.repeat(Schedule.spaced(KEPT_CHANGING_SWEEP)),
         ),
     );

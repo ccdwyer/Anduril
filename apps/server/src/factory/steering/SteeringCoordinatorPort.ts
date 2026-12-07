@@ -61,6 +61,10 @@ export class SteeringCoordinatorPort extends Context.Service<
     readonly requestPm: (
       requestId: FactoryRequestId,
     ) => Effect.Effect<SteeringAuthorId | null, SteeringCoordinatorError>;
+    /** B1-14: the attempt registered for an upstream run, if the ingestor has seen it. */
+    readonly attemptOfRun: (
+      runId: string,
+    ) => Effect.Effect<FactoryAttemptId | null, SteeringCoordinatorError>;
     /** The attempt's latest turn epoch, open or ended; null before its first turn. */
     readonly latestTurnEpoch: (
       attemptId: FactoryAttemptId,

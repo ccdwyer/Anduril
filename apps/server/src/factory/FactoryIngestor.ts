@@ -303,6 +303,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           // Recovery can cancel the attempt before its turn.
           yield* endOpenTurn(attemptId);
           yield* coordinator.endAttempt(attemptId);
+          yield* turnHooks.attemptEnded({ attemptId });
           return;
         }
         if (op.phase === "queued") return;
@@ -315,9 +316,8 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         const registered = yield* sql`
           SELECT attempt_id FROM factory_attempts WHERE attempt_id = ${attemptId}
         `;
-        if (current !== undefined && registered.length === 0) {
-          yield* endOpenTurn(current.attemptId);
-        }
+        const supersedes = current !== undefined && registered.length === 0;
+        if (supersedes) yield* endOpenTurn(current.attemptId);
         yield* coordinator.registerAttempt({
           requestId: place.requestId,
           runId: op.runId as FactoryRunId,
@@ -326,6 +326,8 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           attemptId,
           label: place.label,
         });
+        if (supersedes) yield* turnHooks.attemptEnded({ attemptId: current.attemptId });
+        yield* turnHooks.attemptRegistered({ attemptId, runId: op.runId });
         if (place.emitterId !== null) yield* handshake(place, place.emitterId, attemptId);
         return;
       }
@@ -388,6 +390,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           }
           const turnEpoch = yield* coordinator.beginTurn(attemptId, op.nativeTurnRef);
           yield* marker(FACTORY_TURN_STARTED, op.label, turnEpoch);
+          yield* turnHooks.turnStarted({ attemptId, turnEpoch, observedAtMs: observedAt });
           return;
         }
         if (epoch === null || !target.turnOpen || target.turnEpoch !== epoch) return;

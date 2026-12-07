@@ -110,8 +110,11 @@ const insertTurnEnd = (continuation: string) =>
   Effect.flatMap(
     SqlClient.SqlClient,
     (sql) => sql`
-      INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at, continuation)
-      VALUES ('attempt:1', 1, '2026-12-07T00:00:00.000Z', ${continuation})
+      INSERT INTO factory_steering_turn_ends (
+        attempt_id, turn_epoch, ended_at, continuation, attempt_ended_at
+      ) VALUES (
+        'attempt:1', 1, '2026-12-07T00:00:00.000Z', ${continuation}, '2026-12-07T00:00:00.000Z'
+      )
     `,
   );
 

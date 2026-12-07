@@ -81,6 +81,13 @@ const layer = Layer.mergeAll(
 
 type TurnEnded = Parameters<FactoryTurnHooks.FactoryTurnHooksShape["turnEnded"]>[0];
 
+/** The hooks these tests do not watch. */
+const otherHooks = {
+  turnStarted: () => Effect.void,
+  attemptEnded: () => Effect.void,
+  attemptRegistered: () => Effect.void,
+};
+
 it.layer(layer)("FactoryIngestor", (it) => {
   it.effect("maps a chat turn from the upstream event path onto current factory events", () =>
     Effect.gen(function* () {
@@ -356,9 +363,11 @@ it.layer(layer)("FactoryIngestor", (it) => {
     Effect.gen(function* () {
       const ended: TurnEnded[] = [];
       const recording = {
+        ...otherHooks,
         turnEnded: (input: TurnEnded) => Effect.sync(() => void ended.push(input)),
       };
       const failing = {
+        ...otherHooks,
         turnEnded: () => Effect.fail(new FactoryTurnHooks.FactoryTurnHookError({ hook: "test" })),
       };
       const ingestWith =
@@ -397,10 +406,56 @@ it.layer(layer)("FactoryIngestor", (it) => {
     }),
   );
 
+  it.effect("tells steering when a turn starts and an attempt registers or ends (B1-14)", () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = [];
+      const recording: FactoryTurnHooks.FactoryTurnHooksShape = {
+        turnEnded: (input) =>
+          Effect.sync(() => void calls.push(`turnEnded ${input.attemptId} ${input.turnEpoch}`)),
+        turnStarted: (input) =>
+          Effect.sync(() => void calls.push(`turnStarted ${input.attemptId} ${input.turnEpoch}`)),
+        attemptEnded: (input) =>
+          Effect.sync(() => void calls.push(`attemptEnded ${input.attemptId}`)),
+        attemptRegistered: (input) =>
+          Effect.sync(() => void calls.push(`attemptRegistered ${input.attemptId} ${input.runId}`)),
+      };
+      for (const event of [
+        thread("hooks"),
+        attempt("hooks", "hooks-a1", "running", "run-1"),
+        session("hooks", "hooks-s1"),
+        turn("hooks", "hooks-p1", "hooks-a1", "running"),
+        turn("hooks", "hooks-p1", "hooks-a1", "completed"),
+        attempt("hooks", "hooks-a1", "completed", "run-1"),
+        // The continuation's run, then one that supersedes it while it still runs.
+        attempt("hooks", "hooks-a2", "running", "run-2"),
+        turn("hooks", "hooks-p2", "hooks-a2", "running"),
+        attempt("hooks", "hooks-a3", "running", "run-3"),
+        // A replayed registration changes nothing.
+        attempt("hooks", "hooks-a3", "running", "run-3"),
+      ]) {
+        yield* ingest(event).pipe(
+          Effect.provideService(FactoryTurnHooks.FactoryTurnHooks, recording),
+        );
+      }
+      assert.deepStrictEqual(calls, [
+        "attemptRegistered hooks-a1 run-1",
+        "turnStarted hooks-a1 1",
+        "turnEnded hooks-a1 1",
+        "attemptEnded hooks-a1",
+        "attemptRegistered hooks-a2 run-2",
+        "turnStarted hooks-a2 1",
+        "turnEnded hooks-a2 1",
+        "attemptEnded hooks-a2",
+        "attemptRegistered hooks-a3 run-3",
+      ]);
+    }),
+  );
+
   it.effect("ends an open turn, hook included, when its attempt is cancelled first", () =>
     Effect.gen(function* () {
       const ended: TurnEnded[] = [];
       const recording = {
+        ...otherHooks,
         turnEnded: (input: TurnEnded) => Effect.sync(() => void ended.push(input)),
       };
       // Startup recovery publishes the attempt's cancellation before its turn's.
@@ -427,6 +482,7 @@ it.layer(layer)("FactoryIngestor", (it) => {
     Effect.gen(function* () {
       const ended: TurnEnded[] = [];
       const recording = {
+        ...otherHooks,
         turnEnded: (input: TurnEnded) => Effect.sync(() => void ended.push(input)),
       };
       for (const event of [

@@ -172,6 +172,12 @@ credential files". Conditions for the uid step: reads are attempted from the bui
 files at the usual locations; the user is unprivileged; sudoers allows running only as that user; worktrees are
 not readable across projects; the commands to add and remove it are documented.
 
+**Update (D9, Chris 2026-12-07 15:19:53 UTC).** "I accept that in the B1 pilot a builder agent on my Mac runs as
+my own user and can read my credential files. The separate builder user is optional for B1." Part two is now an
+accepted limit of the pilot, not an open miss, and every report says: "Q6: a builder on this Mac can still read
+other projects' credential files. This is now an accepted limit of the pilot (D9, Chris 2026-12-07 15:19:53
+UTC)."
+
 ## Q7. Thread roles (2026-12-06 02:39 UTC)
 
 Q7 is about threads, not people (Q9 covers which person's session acts as PM or owner). Each thread gets an
@@ -763,7 +769,7 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     freeze's record alone. The change and its lift run in one fiber steering owns, so a closed connection
     cannot split them, and any mode but freeze finishes a lift still owed, so a retry completes it. Lifts run
     one at a time. A lift is marked done (`lift_completed_at`, migration 27) only after every step, with no
-    continuation left unstarted, and in the same statement only if the factory is not frozen again. No outbound
+    continuation left unstarted whose attempt has ended (one still waiting on its run is not the lift's to start), and in the same statement only if the factory is not frozen again. No outbound
     dispatcher is wired in the B1 runtime (publication stays disabled), so that step runs only where one is
     provided. The § 3.7 publication fixture (below) provides one when its switch is on.
   - Lift outcomes (Fable, 06:08 UTC): `liftPending` returns `NotOwed`, `Completed`, or `Incomplete` with what is
@@ -787,7 +793,10 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   - Freeze refuses an agent's `delegated_task.request` from a thread of a factory request (Q10, 16:05 UTC), as
     it refuses its sends; drain allows it, and a thread the drain kept stock is not affected. The refusal is not
     recorded in `factory_steering_agent_sends`, like a delegation refused under a Stop: a delegation is not a
-    send. `FactoryAgentSendGate.test.ts`, "refuses every agent send into a factory request under freeze, not
+    send. Limit for the B1 report (Fable, 2026-12-07 15:40 UTC): a refused delegation reaches the agent as a
+    rejected command with the reason (`frozen` or `step_stopped`), but steering keeps no row of it, so the report
+    cannot count refused delegations. Recording them would need a row of their own, since Q10's record holds
+    sends and its counts must not mix the two. `FactoryAgentSendGate.test.ts`, "refuses every agent send into a factory request under freeze, not
     under drain", shows it.
 - A Send Blocked with `target_kept_changing` is routed again by a sweep about every 10 s
   (`SteeringRouting.rerouteKeptChanging`), at most 3 times (`MAX_AUTO_REROUTES`), then left to its author. It
@@ -795,7 +804,61 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   state), checked in the same statement that reopens it, with the mode, so the correction is never delivered
   twice and a freeze committed during a sweep spends no retry. A Send it
   reopened whose routing failed before the claim is routed again by the next sweep, with no retry charged. It
-  waits while frozen; the first sweep after the lift takes it.
+  waits while frozen; the first sweep after the lift takes it. The cap of 3 is a default the builder chose,
+  not a value Fable signed. Each Send's row keeps its count (`auto_reroutes`), so the B1 report counts
+  automatic re-routes per harness (Fable, 2026-12-07 15:40 UTC).
+- B1-14 live continuation (Fable, 2026-12-07 15:39 UTC), in `SteeringRouting.ts`,
+  `SteeringUpstreamDelivery.ts`, `FactoryIngestor.ts` (wiring lines only) and migration 28:
+  - What it is: a correction that reached a step while its attempt ran, but missed the open turn, is carried
+    into the step's next run on the same thread. Steering sends it through upstream's own thread send
+    (`ThreadManagementService.sendToThread`, mode `queue`, created by the system, on the run's own model
+    selection), so the new run is an ordinary queued run on the same conversation. Its message id is
+    `factory-continuation:<attempt>/<turn epoch>`, never a steer's, and a replay of the same id starts nothing.
+  - Condition (i): the new run is the same step's next attempt, linked with cause `continuation`. It is never
+    counted as a retry, a reassignment or a failure, and the step's clocks and failure streak carry on. It is
+    sent only after the old attempt's run has ended (`attemptEnded`, from the ingestor); a turn the old attempt
+    opens by itself before that takes the waiting hand-offs as ordinary steers into that turn, a queued Send
+    included (`turnStarted`), and the continuation is recorded `rerouted`.
+  - Change A: a Send received while the step ran, after its turn ended, joins that turn's continuation (one per
+    turn end). A Send received after the step ended is undeliverable (`step_ended`). A Send before the attempt's
+    first turn is Blocked `no_open_turn`, a queued one `no_next_turn`. A Send arriving once the continuation has
+    started is Blocked `target_kept_changing`; the sweep routes it again to the step's next attempt. A steer
+    Codex refuses because upstream closed the turn before the factory saw it end stays routed, and the turn's
+    end carries it on like any hand-off the turn never read.
+  - Gates: a Stop hold refuses the continuation, and each hand-off is Blocked `step_stopped`. A hand-off the
+    server still holds for a continuation is not recorded as in flight by the Stop, since it never went
+    upstream; the gate blocks it. Freeze holds it
+    until the lift; drain lets it start (it continues an admitted request). A refusal by upstream (the thread
+    archived, the provider instance disabled, the command rejected) is Blocked `adapter_refused`, a failure
+    `adapter_error`. The step on another attempt by then routes each hand-off there.
+  - Change B: the runs waiting or running on the thread when the continuation was queued, and before it in the
+    thread's order, are recorded with it (`queuedAheadRunIds`, read just before it is queued), and the activity
+    row says the correction waits behind them. A continuation cancelled before upstream read it back is still
+    recorded with its run.
+  - What it carries: every hand-off's delivered text (header, the person's words, the citation line) and one
+    fixed line: "Your last turn ended before you read this correction. Carry on with the work in progress in this
+    conversation, with it applied." The work still to do is the thread's own history; nothing else is restated.
+  - Events: `steer.continuation_dispatched {fromAttemptId, fromTurnEpoch, commandIds, runId,
+    queuedAheadRunIds}` when it is sent, `steer.continuation_linked {attemptId, continuesAttemptId,
+    fromTurnEpoch, cause: "continuation"}` when its run registers. Each hand-off is delivered (`steer.delivered`,
+    level `turn_started`) at the time upstream began the new attempt's first turn, and from then on its target
+    is the new attempt, so its Applied window and its citations are that attempt's (Q4). A run that ends before
+    any turn reads them, registered or not (cancelled while queued, say), Blocks them `no_open_turn`, by the
+    attempt's end or by a sweep about every 10 s that asks upstream; a first turn the ingestor reaches later
+    still records them delivered.
+  - Crashes: joining a continuation commits with the Send's claim; a Stop or a moved step is settled in the same
+    transaction that would authorize the start, so `starting` always means an authorized dispatch; a Send sent
+    back to routing is marked (`reroute_owed`, with whether it was meant for a turn the attempt opened itself)
+    and the sweep routes it that way if the process stopped first.
+  - Harnesses: Codex only (`nextTurn` is on for `codex`). Claude stays off until the Claude ownership rule lands
+    (the next B1-14 slice).
+  - Limits for the B1 report: provider compaction can summarise the history the continuation relies on, so the
+    work in progress may reach the new run shortened. After a crash between queuing the run and recording it, the
+    replay reads the runs ahead again, so one that finished meanwhile is not named; a run queued in the moment
+    between that read and the queuing is not named either. If that crash lasts until the new run's first turn
+    has ended and been scanned, the hand-off is recorded delivered at that turn's start but that turn's actions
+    do not decide it (its citations were not yet tied to the new attempt); its later turns do. The known defect on effect requests (register amendment, 15:14 UTC) now applies: a late MCP call from the old
+    attempt can be claimed under the new attempt's fence.
 - Q3 condition 4: the coordinator adapter takes each tool wait's deadline from the activity projection (the
   `deadlineMs` its `wait_opened` event carried, from the shared thresholds), never from a value of steering's
   own, so a D5 adjustment to the thresholds carries over to every wait opened after it.
@@ -834,8 +897,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q5: showing `controlReason`, `controlSetAtMs`, `frozen` and `holdFrozen` to the PM is the composer's part
   (Composer). Steering sends them in the composer state.
 - Q5, not owned by steering: freezing new attempts, new steps and automatic retries sits in upstream's runtime.
-- Q6 part two is a miss: a builder on this Mac can still read other projects' credential files. The builder
-  user waits for Chris's admin step and a builder sign-in that is not his own. Until then a passphrase-less
+- Q6 part two: a builder on this Mac can still read other projects' credential files. This is an accepted limit of
+  the pilot (D9, Chris 2026-12-07 15:19:53 UTC): the separate builder user is optional for B1. A passphrase-less
   SSH key in the server user's home also stays readable to a builder.
 - Q6 wiring: apply `builderEnvironment` and `builderLaunch` where builder provider processes start, and
   `builderMcpCapabilities` where their MCP session is issued. This needs a way to tell a builder thread
@@ -891,7 +954,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     tool it waited for after a reload (Composer, 2026-12-06).
 - § 3.7 publication fixture, effect-gate side (Fable, 2026-12-07 05:40 UTC, option C; the drill is Live
   Progress's part). Off unless `T3CODE_FACTORY=1` and `T3CODE_FACTORY_PUBLISH_FIXTURE=1`. It reaches no real
-  service and holds no real credential (Q6 is still open):
+  service and holds no real credential. A builder on this Mac can still read other projects' credential files
+  (Q6, an accepted limit of the pilot: D9, Chris 2026-12-07 15:19:53 UTC):
   - Target: a loopback listener on `127.0.0.1` (`T3CODE_FACTORY_PUBLISH_FIXTURE_PORT`, any free port when unset),
     with a fabricated bearer token (`T3CODE_FACTORY_PUBLISH_FIXTURE_TOKEN`, a random one when unset). `PUT
     /publications/<effectKey>` stores a publication once; `GET /publications` and `GET /publications/<effectKey>`
@@ -914,11 +978,23 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     its base directory is a home the pilot helper made (`/tmp/t3-pilot.XXXXXXXX` by real path, with the helper's
     `pilot-marker`), per Fable 15:14 UTC. The claim delay is the "claim-time fence check", not the stale-turn
     drill (see the register amendment).
+  - Under the claim delay, the claim and its send run on a detached worker. A cancelled call does not stop
+    the worker. It still claims after the delay, and a turn that has ended by then refuses it as `stale_fence`.
+    The delay is capped at 60 s. Known limits (Fable, 2026-12-07 16:14 and 17:00 UTC):
+    - Cancelled before the claim: a request cancelled before its claim leaves no effect event. The factory's
+      record then does not show that the agent tried to publish.
+    - Shutdown: the delayed worker is not tied to the fixture's scope. If the server stops while a delayed claim
+      is sleeping or dispatching, the listener or database may close under it.
+    - Unlogged failure: if the caller cancels and the worker then fails for a reason other than interruption,
+      nothing logs it.
+  - Review ledger (manager's Confirm 2 of the fixture, nit; Fable 17:00 UTC: no more fixture code changes):
+    - The open-turn cancellation test does not assert `Exit.hasInterrupts`.
+    - The cancellation tests wait with 50 scheduler yields rather than a condition.
 - No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with
   `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. The sweep routes it again up to 3
-  times (see Q5 wiring under Done); after that, the author re-sends. The cap is the builder's choice, not a
-  ruling.
+  times (see Q5 wiring under Done); after that, the author re-sends. The cap is a default, not a signed value;
+  reports count the automatic re-routes per harness.
 - Abandoned holds (register D8) escalate on their own: the server sweeps `escalateDue` every 5 s while
   `T3CODE_FACTORY=1`. The deadlines come from `T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS` and
   `T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS`, 10 and 30 minutes when unset. The server does not start unless

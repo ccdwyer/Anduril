@@ -17,6 +17,10 @@ import * as SteeringCoordinatorPort from "../SteeringCoordinatorPort.ts";
 /** Mutable step views the test drives; revisions and events live in SQL so they roll back. */
 export interface FakeCoordinatorState {
   step: StepTargetView;
+  /** Views for particular steps; any other step sees `step`. */
+  steps?: Record<string, StepTargetView>;
+  /** The latest turn, open or ended; defaults to `turnEpoch` (open turn) or 1. */
+  latestTurnEpoch?: number | null;
   owner?: SteeringAuthorId | null;
   pm?: SteeringAuthorId | null;
   /** Defaults to an open turn with epoch 1; "fail" makes the lookup fail. */
@@ -31,6 +35,8 @@ export interface FakeCoordinatorState {
   fenceCurrent?: boolean;
   /** Requests with an active attempt; defaults to none. */
   active?: ReadonlyArray<{ requestId: FactoryRequestId; attemptId: FactoryAttemptId }>;
+  /** B1-14: the attempt registered for each upstream run; defaults to none. */
+  runAttempts?: Readonly<Record<string, FactoryAttemptId>>;
   /** Defaults to unknown (null). */
   attempt?: {
     requestId: FactoryRequestId;
@@ -75,14 +81,17 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
       return SteeringCoordinatorPort.SteeringCoordinatorPort.of({
         currentIntentRevision: (requestId) =>
           revisionOf(requestId).pipe(Effect.mapError(fail("currentIntentRevision"))),
-        stepTarget: () => Effect.sync(() => state.step),
+        stepTarget: ({ stepId }) => Effect.sync(() => state.steps?.[stepId] ?? state.step),
         projectOwner: () => Effect.sync(() => state.owner ?? null),
         requestPm: () => Effect.sync(() => state.pm ?? null),
+        attemptOfRun: (runId) => Effect.sync(() => state.runAttempts?.[runId] ?? null),
         latestTurnEpoch: () =>
           Effect.sync(() =>
-            state.turnEpoch === undefined || state.turnEpoch === "fail"
-              ? 1
-              : (state.turnEpoch as number | null),
+            state.latestTurnEpoch !== undefined
+              ? state.latestTurnEpoch
+              : state.turnEpoch === undefined || state.turnEpoch === "fail"
+                ? 1
+                : (state.turnEpoch as number | null),
           ),
         openTurnEpoch: () =>
           state.turnEpoch === "fail"

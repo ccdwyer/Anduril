@@ -79,7 +79,9 @@ export const liftLeft = Effect.fn("FactoryControlLift.liftLeft")(function* (
     `;
   const [continuations] = yield* sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM factory_steering_turn_ends t
-      WHERE t.continuation IN ('pending', 'starting')
+      -- One still waiting for its attempt's run to end is not the lift's to start (B1-14).
+      WHERE (t.continuation = 'starting'
+          OR (t.continuation = 'pending' AND t.attempt_ended_at IS NOT NULL))
         AND (${requestId} IS NULL OR EXISTS (
           SELECT 1 FROM factory_steering_commands c
           WHERE c.target_attempt_id = t.attempt_id AND c.request_id = ${requestId}

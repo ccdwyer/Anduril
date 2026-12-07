@@ -114,6 +114,14 @@ const labelOf = (payload: SteeringEventPayload): string => {
       return "Correction reached the agent";
     case "steer.continued":
       return "Correction carried into the next turn";
+    case "steer.continuation_dispatched":
+      // Change B: work already waiting on the thread runs first.
+      return payload.queuedAheadRunIds.length === 0
+        ? "Correction sent as the step's next run"
+        : "Correction sent as the step's next run, after work already waiting on this thread";
+    case "steer.continuation_linked":
+      // Fable 15:39 UTC: never a retry, reassignment or failure.
+      return "Step continues in a new run with the correction (not a retry)";
     case "steer.applied":
       // The agent named it: an acknowledgement, not proof the work was done (Fable Q4).
       return "Correction acknowledged by the agent (not proof the work was done)";
@@ -226,9 +234,21 @@ export const layer = Layer.effect(
                     _tag: "Active",
                     currentAttemptId: FactoryAttemptId.make(row.attempt_id),
                   } as const)
-                : ({ _tag: "Ended" } as const),
+                : ({
+                    _tag: "Ended",
+                    lastAttemptId: FactoryAttemptId.make(row.attempt_id),
+                  } as const),
           ),
           wrap("stepTarget"),
+        ),
+      ),
+      attemptOfRun: Effect.fn("SteeringCoordinatorAdapter.attemptOfRun")((runId) =>
+        sql<{ readonly attempt_id: string }>`
+          SELECT attempt_id FROM factory_attempts WHERE run_id = ${runId}
+          ORDER BY lease_fence DESC LIMIT 1
+        `.pipe(
+          Effect.map(([row]) => (row === undefined ? null : FactoryAttemptId.make(row.attempt_id))),
+          wrap("attemptOfRun"),
         ),
       ),
       projectOwner: Effect.fn("SteeringCoordinatorAdapter.projectOwner")((requestId) =>
