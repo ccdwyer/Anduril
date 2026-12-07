@@ -123,12 +123,24 @@ describe("B1-20 qualification report", () => {
     );
   });
 
-  it("adds a gate's own count, and lists unreadable record sets (Sol S5, S7)", () => {
+  it("adds a gate's own count, and lists unreadable record sets (Sol S5, S7, S12)", () => {
     const report = renderB1Report({
       ...full(),
-      gateDetail: { R6: { claudeAgent: "R6 counted 7 of 10", codex: "R6 counted 10 of 10" } },
+      gateDetail: {
+        R6: { claudeAgent: { text: "R6 counted 7 of 10" }, codex: { text: "R6 counted 10 of 10" } },
+        // Steer records, but none eligible for R8 on codex: no evidence for the gate.
+        R8: {
+          claudeAgent: { text: "3 eligible samples" },
+          codex: { text: "0 eligible samples", gap: "eligible sample" },
+        },
+      },
       unreadable: ["steer records (Error: ran a different steer workload)"],
     });
+    assert.include(missingLines(report), "- R8: no eligible sample on codex records");
+    assert.include(
+      report,
+      "| steer 1 trial; 3 eligible samples | steer 1 trial; 0 eligible samples | **missing: no eligible sample on codex records** |",
+    );
     assert.include(
       report,
       "| race 2 trials, 2 held; R6 counted 7 of 10 | race 2 trials, 2 held; R6 counted 10 of 10 |",

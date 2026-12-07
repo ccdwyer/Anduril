@@ -39,8 +39,10 @@ export interface B1ReportInput {
   readonly evidence: Partial<Record<EvidenceKind, ReadonlyArray<Evidence>>>;
   /** The per-kind reports, already rendered, in order. */
   readonly sections: ReadonlyArray<string>;
-  /** A gate's own count per harness, added to its row (R6: counted of 10). */
-  readonly gateDetail?: Partial<Record<string, Partial<Record<Harness, string>>>>;
+  /** A gate's own count per harness, added to its row; `gap` flags it although records exist. */
+  readonly gateDetail?: Partial<
+    Record<string, Partial<Record<Harness, { readonly text: string; readonly gap?: string }>>>
+  >;
   /** Record sets that could not be read, with why; their gates show as missing. */
   readonly unreadable?: ReadonlyArray<string>;
 }
@@ -177,7 +179,7 @@ export const BOUNDS: ReadonlyArray<{ readonly bound: string; readonly state: str
   {
     bound: "D3 Claude compaction",
     state:
-      "33 s, signed 20:17 UTC (2026-12-06): `claude-haiku-5-5` at the sampled context size only (another model is sampled first); a cold-start value; every compaction in a scored run is reported, and one over 33 s goes to Fable and the bound is revisited",
+      "33 s, signed 20:17 UTC (2026-12-06): a steer's clock re-anchors to the compaction's end only if it ends within 33 s; a longer one counts in full from the Send. `claude-haiku-5-5` at the sampled context size only (another model is sampled first); a cold-start value; every compaction in a scored run is reported; one over 33 s goes to Fable and the bound is revisited; the first with a steer pending is reported in detail; a manual `/compact` and a smaller context are not covered",
   },
   {
     bound: "D3 dispatcher effect timeout (outbound effect)",
@@ -233,17 +235,21 @@ export function renderB1Report(input: B1ReportInput): string {
   for (const each of unreadable) missing.push(`not evaluable, record set unreadable: ${each}`);
   const gateRows = GATES.map((gate) => {
     // Sol S1, S2 and S6: each source a gate reads is needed on each harness.
-    const gaps = HARNESSES.flatMap((harness) =>
-      gate.kinds
+    const gaps = HARNESSES.flatMap((harness) => [
+      ...gate.kinds
         .filter((kind) => ofHarness(input.evidence[kind] ?? [], harness).length === 0)
         .map((kind) => `${kind} on ${harness}`),
-    );
+      // Sol S12: records with no eligible sample are no evidence for a latency gate.
+      ...(input.gateDetail?.[gate.id]?.[harness]?.gap === undefined
+        ? []
+        : [`${input.gateDetail[gate.id]![harness]!.gap} on ${harness}`]),
+    ]);
     if (gaps.length > 0) missing.push(`${gate.id}: no ${gaps.join(", no ")} records`);
     const cells = HARNESSES.map((harness) => {
       const detail = input.gateDetail?.[gate.id]?.[harness];
       return `${gate.kinds
         .map((kind) => `${kind} ${cell(ofHarness(input.evidence[kind] ?? [], harness))}`)
-        .join("; ")}${detail === undefined ? "" : `; ${detail}`}`;
+        .join("; ")}${detail === undefined ? "" : `; ${detail.text}`}`;
     });
     const state =
       gaps.length > 0

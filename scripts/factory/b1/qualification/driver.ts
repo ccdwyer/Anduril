@@ -4199,10 +4199,6 @@ function runReportText(outDir: string) {
         return analyzeTrial(fixture, record);
       });
   });
-  NodeFS.writeFileSync(
-    NodePath.join(outDir, "report.json"),
-    `${JSON.stringify(analyses, null, 2)}\n`,
-  );
   return {
     text: [
       renderReport(analyses),
@@ -4210,6 +4206,7 @@ function runReportText(outDir: string) {
       renderRerouteReport(stopRecords),
     ].join("\n"),
     records: stopRecords,
+    analyses,
   };
 }
 
@@ -4232,10 +4229,6 @@ function steerReportText(outDir: string) {
   const summaries = ["claudeAgent", "codex"]
     .filter((harness) => records.some((record) => record.harness === harness))
     .map((harness) => summarizeSteering(harness, records));
-  NodeFS.writeFileSync(
-    NodePath.join(outDir, "steer-report.json"),
-    `${JSON.stringify(summaries, null, 2)}\n`,
-  );
   return {
     text: [
       renderSteeringReport(summaries),
@@ -4243,6 +4236,7 @@ function steerReportText(outDir: string) {
       renderRerouteReport(records),
     ].join("\n"),
     records: records,
+    summaries,
   };
 }
 
@@ -4595,7 +4589,26 @@ function b1ReportText(outDir: string) {
       R6: Object.fromEntries(
         (["claudeAgent", "codex"] as const).map((harness) => [
           harness,
-          `R6 counted ${midStepCorrections(race.records.filter((record) => record.harness === harness)).counted} of 10`,
+          {
+            text: `R6 counted ${midStepCorrections(race.records.filter((record) => record.harness === harness)).counted} of 10`,
+          },
+        ]),
+      ),
+      // Sol S12: the steering summary's eligible samples; none is no evidence for the gate.
+      ...Object.fromEntries(
+        (["r8", "r9", "r10"] as const).map((metric) => [
+          metric.toUpperCase(),
+          Object.fromEntries(
+            (["claudeAgent", "codex"] as const)
+              .filter((harness) => steer.records.some((record) => record.harness === harness))
+              .map((harness) => {
+                const { n } = summarizeSteering(harness, steer.records)[metric];
+                return [
+                  harness,
+                  { text: `${n} eligible samples`, ...(n === 0 ? { gap: "eligible sample" } : {}) },
+                ];
+              }),
+          ),
         ]),
       ),
     },
@@ -4615,11 +4628,22 @@ async function main(argv: ReadonlyArray<string>) {
     return;
   }
   if (command === "report") {
-    console.log(runReportText(rest[0]!).text);
+    // Sol S13: the derived file is written here, never while assembling b1-report.
+    const { text, analyses } = runReportText(rest[0]!);
+    NodeFS.writeFileSync(
+      NodePath.join(rest[0]!, "report.json"),
+      `${JSON.stringify(analyses, null, 2)}\n`,
+    );
+    console.log(text);
     return;
   }
   if (command === "steer-report") {
-    console.log(steerReportText(rest[0]!).text);
+    const { text, summaries } = steerReportText(rest[0]!);
+    NodeFS.writeFileSync(
+      NodePath.join(rest[0]!, "steer-report.json"),
+      `${JSON.stringify(summaries, null, 2)}\n`,
+    );
+    console.log(text);
     return;
   }
   if (command === "stop-report") {
