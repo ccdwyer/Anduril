@@ -37,6 +37,7 @@ export const FACTORY_STEERING_WS_METHODS = {
   stop: "factory.steering.stop",
   escalate: "factory.steering.escalate",
   releaseStop: "factory.steering.releaseStop",
+  setControl: "factory.steering.setControl",
 } as const;
 
 /**
@@ -229,6 +230,14 @@ export const SteeringComposerReceipt = Schema.Struct({
   resendOf: Schema.NullOr(CommandId),
   /** Set only while the Send needs confirmation. */
   confirmation: Schema.NullOr(SteeringConfirmation),
+  /**
+   * B1-18: freeze holds it. It needs a new turn (not yet routed, or carried to a continuation not
+   * yet started) and goes when the freeze lifts. A steer into an open turn is never frozen, and
+   * drain never holds a Send.
+   */
+  frozen: Schema.Boolean,
+  /** B1-18: a verdict would release its publication hold, but freeze keeps it held until lift. */
+  holdFrozen: Schema.Boolean,
 });
 export type SteeringComposerReceipt = typeof SteeringComposerReceipt.Type;
 
@@ -267,6 +276,17 @@ export const SteeringComposerState = Schema.Struct({
   author: Schema.NullOr(SteeringAuthorId),
   intentRevision: FactoryIntentRevision,
   controlMode: FactoryControlMode,
+  /** Fable Q5 (b): why the current mode was set; null when no mode was ever set. */
+  controlReason: Schema.NullOr(Schema.String),
+  /** When the current mode was set, on the server clock; null when no mode was ever set. */
+  controlSetAtMs: Schema.NullOr(NonNegativeInt),
+  /**
+   * Fable, 06:08 UTC: a lift from freeze that has not finished, with what this request still has
+   * held by it. Null when no lift is owed, and always null while frozen. Retried by the server.
+   */
+  liftIncomplete: Schema.NullOr(
+    Schema.Struct({ sends: NonNegativeInt, continuations: NonNegativeInt }),
+  ),
   targets: Schema.Array(SteeringComposerTargetView),
   receipts: Schema.Array(SteeringComposerReceipt),
   /** Person's stock Sends that went in while the request ran (Fable Q10, 15:52 UTC). Oldest first. */
@@ -400,5 +420,29 @@ export class FactorySteeringReleaseStopRefused extends Schema.TaggedError<Factor
   {
     stopCommandId: CommandId,
     reason: Schema.Literals(["not_permitted", "store"]),
+  },
+) {}
+
+/**
+ * B1-18: set the factory control (Fable Q5 (b)). Tightening: the project owner or the pilot lead;
+ * loosening: the owner only. Setting the current mode changes nothing. A lift from freeze then
+ * releases, with fresh checks, what the freeze held.
+ */
+export const SteeringSetControlInput = Schema.Struct({
+  mode: FactoryControlMode,
+  reason: TrimmedNonEmptyString,
+});
+export const SteeringSetControlResult = Schema.Struct({
+  changed: Schema.Boolean,
+  mode: FactoryControlMode,
+  previousMode: FactoryControlMode,
+});
+export type SteeringSetControlResult = typeof SteeringSetControlResult.Type;
+
+export class FactorySteeringSetControlRefused extends Schema.TaggedError<FactorySteeringSetControlRefused>()(
+  "FactorySteeringSetControlRefused",
+  {
+    mode: FactoryControlMode,
+    reason: Schema.Literals(["loosen_needs_owner", "not_permitted", "store"]),
   },
 ) {}

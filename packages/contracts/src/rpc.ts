@@ -20,6 +20,7 @@ import {
   FactorySteeringStopRefused,
   FactorySteeringEscalateRefused,
   FactorySteeringReleaseStopRefused,
+  FactorySteeringSetControlRefused,
   SteeringClarifyInput,
   SteeringComposerState,
   SteeringComposerStateInput,
@@ -28,6 +29,8 @@ import {
   SteeringEscalateResult,
   SteeringReleaseStopInput,
   SteeringReleaseStopResult,
+  SteeringSetControlInput,
+  SteeringSetControlResult,
   SteeringResolveResult,
   SteeringSendRequest,
   SteeringStopInput,
@@ -2745,6 +2748,11 @@ const WsFactorySteeringReleaseStopRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.rel
   success: SteeringReleaseStopResult,
   error: Schema.Union([FactorySteeringReleaseStopRefused, EnvironmentAuthorizationError]),
 });
+const WsFactorySteeringSetControlRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.setControl, {
+  payload: SteeringSetControlInput,
+  success: SteeringSetControlResult,
+  error: Schema.Union([FactorySteeringSetControlRefused, EnvironmentAuthorizationError]),
+});
 
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
@@ -3037,4 +3045,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactorySteeringStopRpc,
   WsFactorySteeringEscalateRpc,
   WsFactorySteeringReleaseStopRpc,
+  WsFactorySteeringSetControlRpc,
 ).middleware(RpcScopeAuthorization);

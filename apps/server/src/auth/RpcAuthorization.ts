@@ -278,6 +278,7 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_STEERING_WS_METHODS.stop]: AuthOrchestrationOperateScope,
   [FACTORY_STEERING_WS_METHODS.escalate]: AuthOrchestrationOperateScope,
   [FACTORY_STEERING_WS_METHODS.releaseStop]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.setControl]: AuthOrchestrationOperateScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

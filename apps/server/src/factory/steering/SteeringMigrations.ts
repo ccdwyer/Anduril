@@ -714,6 +714,17 @@ const migration0026 = Effect.gen(function* () {
   `;
 });
 
+const migration0027 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-18: set on a lift from freeze once everything it held is released, so a lift a restart
+  // cut short runs again at startup.
+  yield* sql`ALTER TABLE factory_steering_control_changes ADD COLUMN lift_completed_at TEXT`;
+  // How many times the sweep sent a `target_kept_changing` Send back to routing on its own.
+  yield* sql`
+    ALTER TABLE factory_steering_commands ADD COLUMN auto_reroutes INTEGER NOT NULL DEFAULT 0
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -741,9 +752,10 @@ const loader = Migrator.fromRecord({
   "24_SteeringStopHolds": migration0024,
   "25_SteeringStopSettlement": migration0025,
   "26_SteeringRevisionFollowUp": migration0026,
+  "27_SteeringLiftAndReroute": migration0027,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 26;
+const LATEST_STEERING_MIGRATION_ID = 27;
 
 const run = Migrator.make({});
 

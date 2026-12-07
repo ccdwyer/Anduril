@@ -243,12 +243,17 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
         "Correction not sent: the agent had no turn open to take it",
       );
       assert.equal(long.label.length, 160);
-      assert.isTrue(long.label.startsWith("Factory draining by owner:chris: rrr"));
+      assert.isTrue(long.label.startsWith("Factory draining: no new requests start (rrr"));
+      assert.notInclude(long.label, "owner:chris");
       assert.equal(JSON.stringify(long.payload).includes(reason), true);
       assert.deepEqual(
         events.map((event) => [event.kind, event.label, event.emitterId]),
         [
-          ["steer", "Factory frozen by owner:chris: release", "coordinator:steering:thread-pm"],
+          [
+            "steer",
+            "Factory frozen: no new work starts (release)",
+            "coordinator:steering:thread-pm",
+          ],
           [
             "steer",
             "Correction not sent: this agent can't take corrections during a run yet",

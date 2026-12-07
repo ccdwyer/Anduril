@@ -1,6 +1,7 @@
 import {
   CommandId,
   FactoryAttemptId,
+  type FactoryControlMode,
   FactoryIntentRevision,
   type FactoryRequestId,
   FactoryStepId,
@@ -11,6 +12,7 @@ import {
   FactorySteeringStopRefused,
   FactorySteeringEscalateRefused,
   FactorySteeringReleaseStopRefused,
+  FactorySteeringSetControlRefused,
   SteeringAuthorId,
   type SteeringClarifyInput,
   type SteeringComposerReceipt,
@@ -23,6 +25,8 @@ import {
   type SteeringEscalateInput,
   type SteeringReleaseStopInput,
   type SteeringReleaseStopResult,
+  type SteeringSetControlInput,
+  type SteeringSetControlResult,
   type SteeringReceipt,
   SteeringReceiptStatus,
   SteeringSend,
@@ -50,6 +54,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
+import * as FactoryControlLift from "./FactoryControlLift.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
 import { SteeringSessionSubject } from "./SteeringAttribution.ts";
@@ -107,6 +112,10 @@ export class SteeringRpc extends Context.Service<
       input: typeof SteeringReleaseStopInput.Type,
       session: SteeringRpcSession,
     ) => Effect.Effect<SteeringReleaseStopResult, FactorySteeringReleaseStopRefused>;
+    readonly setControl: (
+      input: typeof SteeringSetControlInput.Type,
+      session: SteeringRpcSession,
+    ) => Effect.Effect<SteeringSetControlResult, FactorySteeringSetControlRefused>;
   }
 >()("t3/factory/steering/SteeringRpc") {}
 
@@ -146,6 +155,10 @@ interface CommandRow {
   readonly resend_of: string | null;
   readonly duplicate_at: string | null;
   readonly stopped_by: string | null;
+  readonly target_attempt_id: string | null;
+  readonly delivered_at: string | null;
+  readonly continuation: string | null;
+  readonly hold_frozen: number;
 }
 
 const statusOf = (row: CommandRow): SteeringReceiptStatus =>
@@ -209,6 +222,7 @@ const make = Effect.gen(function* () {
   const stops = yield* SteeringStops.SteeringStops;
   const escalations = yield* SteeringEscalations.SteeringEscalations;
   const control = yield* FactoryDrainControl.FactoryDrainControl;
+  const lift = yield* FactoryControlLift.FactoryControlLift;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
   const port = yield* SteeringUpstreamDelivery.makePort;
   const unheld = yield* FactoryUnheldSends.FactoryUnheldSends;
@@ -306,7 +320,15 @@ const make = Effect.gen(function* () {
         SELECT c.command_id, c.payload_json, c.delivery_state, c.expected_intent_revision,
                c.blocked_reason, c.wait_class,
                c.wait_deadline_ms, c.wait_label, c.delivery_level, c.continued_from_epoch, c.resend_of,
-               c.duplicate_at,
+               c.duplicate_at, c.target_attempt_id, c.delivered_at,
+               (SELECT te.continuation FROM factory_steering_turn_ends te
+                WHERE te.attempt_id = c.target_attempt_id
+                  AND te.turn_epoch = c.continued_from_epoch) AS continuation,
+               EXISTS (
+                 SELECT 1 FROM factory_steering_holds h
+                 WHERE h.command_id = c.command_id AND h.state = 'held'
+                   AND h.frozen_at IS NOT NULL
+               ) AS hold_frozen,
                (SELECT a.cause FROM factory_steering_applications a
                 WHERE a.command_id = c.command_id AND a.delivery_id = c.delivery_id
                   AND a.verdict = 'not_applied') AS not_applied,
@@ -334,6 +356,38 @@ const make = Effect.gen(function* () {
         ORDER BY c.receipt_order
       `;
     const intentRevision = yield* coordinator.currentIntentRevision(requestId);
+    // Read in getComposerState's one snapshot: a lift finishing meanwhile never shows half done.
+    const [controlRow] = yield* sql<{
+      readonly mode: FactoryControlMode;
+      readonly reason: string;
+      readonly set_at: string;
+    }>`
+        SELECT mode, reason, set_at FROM factory_steering_control_changes
+        ORDER BY seq DESC LIMIT 1
+      `;
+    const [liftOwed] =
+      controlRow?.mode === "freeze"
+        ? []
+        : yield* sql<{ readonly owed: 1 }>`
+            SELECT 1 AS owed FROM factory_steering_control_changes
+            WHERE previous_mode = 'freeze' AND mode <> 'freeze' AND lift_completed_at IS NULL
+            LIMIT 1
+          `;
+    const liftIncomplete =
+      liftOwed === undefined ? null : yield* FactoryControlLift.liftLeft(sql, requestId);
+    const frozenMode = controlRow?.mode === "freeze";
+    // Under freeze a Send that needs a new turn stays held: not yet routed (routing would have
+    // put a steer into an open turn), or carried to a continuation not yet authorized to start.
+    const frozenSend = (row: CommandRow) =>
+      frozenMode &&
+      row.target_attempt_id !== null &&
+      (row.delivery_state === "received" ||
+        (row.delivery_state === "routed" &&
+          row.delivered_at === null &&
+          row.continued_from_epoch !== null &&
+          row.continuation === "pending" &&
+          // A Stop caught it in flight: the continuation will not carry it.
+          row.stopped_by === null));
     // Fable Q1: the author sees each change made since the Send was written before confirming.
     const confirmationOf = Effect.fn("SteeringRpc.confirmationOf")(function* (row: CommandRow) {
       if (row.delivery_state !== "needs_confirmation") return null;
@@ -379,6 +433,8 @@ const make = Effect.gen(function* () {
           send: decodeSend(row.payload_json),
           resendOf: row.resend_of === null ? null : CommandId.make(row.resend_of),
           confirmation,
+          frozen: frozenSend(row),
+          holdFrozen: frozenMode && row.hold_frozen === 1,
         });
       }),
     );
@@ -557,7 +613,10 @@ const make = Effect.gen(function* () {
       active: enabled && activeRow?.active === 1,
       author: actorOf(session),
       intentRevision,
-      controlMode: yield* control.mode,
+      controlMode: controlRow?.mode ?? "open",
+      controlReason: controlRow?.reason ?? null,
+      controlSetAtMs: controlRow === undefined ? null : epochMillis(controlRow.set_at),
+      liftIncomplete,
       targets,
       receipts: entries.flatMap((entry) => (Option.isSome(entry) ? [entry.value] : [])),
       unheldSends,
@@ -717,6 +776,47 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * B1-18 (Fable Q5 (b)): the role comes from the session's principal, never the client. The
+   * change and its lift run in one fiber steering owns, as a Send does, so a closed connection
+   * cannot split them. Any mode but freeze finishes a lift still owed, so a retry completes it; a
+   * lift's failure is logged, and the next startup runs it again.
+   */
+  const setControl: SteeringRpc["Service"]["setControl"] = Effect.fn("SteeringRpc.setControl")(
+    function* (input, session) {
+      const refuse = (reason: FactorySteeringSetControlRefused["reason"]) =>
+        new FactorySteeringSetControlRefused({ mode: input.mode, reason });
+      const actor = actorOf(session);
+      const role = actor === null ? null : identity.controlRoleOf(actor);
+      if (actor === null || role === null) return yield* refuse("not_permitted");
+      const setAndLift = Effect.gen(function* () {
+        const result = yield* control.set({
+          mode: input.mode,
+          setBy: actor,
+          role,
+          reason: input.reason,
+        });
+        if (input.mode !== "freeze") {
+          yield* lift.liftPending.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("factory.steering.lift-failed", { cause }),
+            ),
+          );
+        }
+        return result;
+      });
+      const { changed, previousMode } = yield* Fiber.join(
+        yield* FiberSet.run(sends, setAndLift),
+      ).pipe(
+        Effect.catchTags({
+          FactoryDrainControlRefused: () => Effect.fail(refuse("loosen_needs_owner")),
+          FactoryDrainControlError: () => Effect.fail(refuse("store")),
+        }),
+      );
+      return { changed, mode: input.mode, previousMode };
+    },
+  );
+
   return SteeringRpc.of({
     getComposerState,
     send,
@@ -726,6 +826,7 @@ const make = Effect.gen(function* () {
     stop,
     escalate,
     releaseStop,
+    setControl,
   });
 });
 

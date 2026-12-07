@@ -10,6 +10,7 @@ import { FactoryAdmission, FactoryAdmissionError } from "../FactoryAdmission.ts"
 import { FactoryTurnHookError, FactoryTurnHooks } from "../FactoryTurnHooks.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
+import * as FactoryControlLift from "./FactoryControlLift.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
 import * as SteeringActionScan from "./SteeringActionScan.ts";
@@ -114,6 +115,13 @@ const layerResolution = SteeringResolution.layer.pipe(
   Layer.provide(layerRouting),
 );
 
+/** B1-18: the lift on routing; no outbound dispatcher is wired, so no effect was ever kept. */
+const layerLift = FactoryControlLift.layer.pipe(
+  Layer.provide(SteeringClassification.layer),
+  Layer.provide(SteeringClassifierModel.layerUnconfigured),
+  Layer.provide(layerRouting),
+);
+
 const TOOL_WAIT_SWEEP = "10 seconds";
 /** Fable Q10 (15:52 UTC) needs no synchronous detection; the composer also scans on read. */
 const UNHELD_SCAN = "5 seconds";
@@ -121,6 +129,8 @@ const UNHELD_SCAN = "5 seconds";
 const ACTION_SCAN = "5 seconds";
 /** Stop-hold guard: a run that restarts on a stopped step is stopped within about a second. */
 const STOP_HOLD_SWEEP = "1 second";
+/** A step settles on an attempt within seconds; the author may Send again meanwhile. */
+const KEPT_CHANGING_SWEEP = "10 seconds";
 /** Q4 4b: a revision follow-up must land before the hand-off's turn ends. */
 const REVISION_FOLLOW_UP_SWEEP = "1 second";
 /** Abandoned holds (register D8): minutes-long deadlines, so a few seconds late is enough. */
@@ -136,6 +146,7 @@ export const layerWorkers = Layer.effectDiscard(
     const actions = yield* SteeringActionScan.SteeringActionScan;
     const stopHolds = yield* SteeringStopHolds.SteeringStopHolds;
     const resolution = yield* SteeringResolution.SteeringResolution;
+    const lift = yield* FactoryControlLift.FactoryControlLift;
     const startedAt = yield* DateTime.now;
     yield* SteeringSignals.startAcknowledger;
     const logFailure = (task: string) =>
@@ -146,12 +157,22 @@ export const layerWorkers = Layer.effectDiscard(
     yield* forkParked(
       stopHolds.settleUnfinished(startedAt).pipe(logFailure("settleUnfinishedStops")),
     );
-    // Continuations a crash left between claim and start.
-    yield* forkParked(routing.resumeContinuations().pipe(logFailure("resumeContinuations")));
+    // A lift from freeze the last process did not finish goes first, so held Sends keep their
+    // place before any continuation; then continuations a crash left between claim and start.
+    // A failed lift recovers none (Fable 06:08 UTC); a sweep retries it, after recovery is over.
+    yield* forkParked(lift.recoverThenSweep);
     yield* forkParked(
       routing
         .expireToolWaits()
         .pipe(logFailure("expireToolWaits"), Effect.repeat(Schedule.spaced(TOOL_WAIT_SWEEP))),
+    );
+    yield* forkParked(
+      routing
+        .rerouteKeptChanging()
+        .pipe(
+          logFailure("rerouteKeptChanging"),
+          Effect.repeat(Schedule.spaced(KEPT_CHANGING_SWEEP)),
+        ),
     );
     yield* forkParked(
       routing
@@ -189,6 +210,7 @@ export const layerWorkers = Layer.effectDiscard(
       layerActionScan,
       layerStopHolds,
       layerResolution,
+      layerLift,
     ),
   ),
 );
@@ -203,6 +225,7 @@ export const layerRpc = SteeringRpc.layer.pipe(
       layerResolution,
       FactoryUnheldSends.layer,
       FactoryAgentSendGate.layer,
+      FactoryControlLift.layer,
     ).pipe(
       Layer.provideMerge(SteeringClassification.layer),
       Layer.provideMerge(SteeringClassifierModel.layerUnconfigured),

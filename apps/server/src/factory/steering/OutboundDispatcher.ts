@@ -49,7 +49,7 @@ export class OutboundResolveRefused extends Schema.TaggedError<OutboundResolveRe
   }
 }
 
-type DispatchError =
+export type DispatchError =
   | OutboundDispatcherStoreError
   | SteeringCoordinatorPort.SteeringCoordinatorError
   | FactoryDrainControl.FactoryDrainControlError;

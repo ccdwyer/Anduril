@@ -7,6 +7,7 @@ import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 
 import { type AuthenticatedSession, MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
+import type { FactoryControlRole } from "./FactoryDrainControl.ts";
 
 /**
  * Fable's identity ruling (option A): in B1 every operating session acts as this one principal,
@@ -24,6 +25,8 @@ export class SteeringIdentity extends Context.Service<
     ) => SteeringAuthorId | null;
     readonly projectOwner: (requestId: FactoryRequestId) => SteeringAuthorId | null;
     readonly requestPm: (requestId: FactoryRequestId) => SteeringAuthorId | null;
+    /** Fable Q5 (b): who may set the factory-wide control; null may not. */
+    readonly controlRoleOf: (actor: SteeringAuthorId) => FactoryControlRole | null;
   }
 >()("t3/factory/steering/SteeringIdentity") {}
 
@@ -38,5 +41,6 @@ export const layer = Layer.succeed(
         : null,
     projectOwner: () => ENVIRONMENT_OWNER,
     requestPm: () => ENVIRONMENT_OWNER,
+    controlRoleOf: (actor) => (actor === ENVIRONMENT_OWNER ? "owner" : null),
   }),
 );

@@ -231,12 +231,31 @@ it.effect("refuses every agent send into a factory request under freeze, not und
         mode, previous_mode, set_by, role, set_at, reason
       ) VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-06', 'test')
     `;
+    // Fable Q10 (16:05 UTC): a delegation would start new work in the request, as a send would.
+    const delegate = (parentThreadId: string) =>
+      Effect.flatMap(FactoryAgentSendGate.FactoryAgentSendGate, (gate) => {
+        const delegation = {
+          type: "delegated_task.request",
+          commandId: CommandId.make(`command:delegate-${parentThreadId}`),
+          parentThreadId,
+        };
+        return gate.guard(delegation)(Effect.void);
+      }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope(parentThreadId)),
+        Effect.exit,
+      );
     yield* setMode("drain");
     assert.isTrue(yield* allowed("root", send("child")));
+    assert.isTrue(Exit.isSuccess(yield* delegate("child")));
     yield* setMode("freeze");
     const frozen = send("child");
     assert.isFalse(yield* allowed("root", frozen));
     assert.equal((yield* recordOf(frozen))?.refusal, "frozen");
+    const refused = yield* delegate("child");
+    assert.include(String(Exit.isFailure(refused) && refused.cause), "factory is frozen");
+    // A thread the drain kept stock is no factory request: freeze leaves its delegations alone.
+    yield* sql`INSERT INTO factory_stock_threads (thread_id, refused_at) VALUES ('other', 0)`;
+    assert.isTrue(Exit.isSuccess(yield* delegate("other")));
     yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
     assert.isFalse(yield* allowed("root", send("child")));
   }).pipe(Effect.provide(layerWith())),

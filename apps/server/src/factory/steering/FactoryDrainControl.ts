@@ -60,9 +60,19 @@ export class FactoryDrainControl extends Context.Service<
       readonly role: FactoryControlRole;
       readonly reason: string;
     }) => Effect.Effect<
-      { readonly changed: boolean },
+      { readonly changed: boolean; readonly previousMode: FactoryControlMode },
       FactoryDrainControlRefused | FactoryDrainControlError
     >;
+    /**
+     * The latest change out of freeze whose lift has not completed, when the mode now admits new
+     * work; else null. A lift marks it done with `markLifted`.
+     */
+    readonly pendingLift: Effect.Effect<number | null, FactoryDrainControlError>;
+    /**
+     * Every change out of freeze up to `throughSeq` has had its lift completed. False, marking
+     * nothing, when the factory is frozen again: the lift stays owed.
+     */
+    readonly markLifted: (throughSeq: number) => Effect.Effect<boolean, FactoryDrainControlError>;
     /** Only `open` lets a new factory request start. */
     readonly admitsNewRequest: Effect.Effect<boolean, FactoryDrainControlError>;
     /** `freeze` stops new turns and new effect claims inside active runs. */
@@ -92,7 +102,7 @@ const make = Effect.gen(function* () {
       return yield* sql.withTransaction(
         Effect.gen(function* () {
           const previous = yield* mode;
-          if (previous === input.mode) return { changed: false };
+          if (previous === input.mode) return { changed: false, previousMode: previous };
           if (strictness[input.mode] < strictness[previous] && input.role !== "owner") {
             return yield* new FactoryDrainControlRefused({
               mode: input.mode,
@@ -136,7 +146,7 @@ const make = Effect.gen(function* () {
           }
           // Open is what a request shows when told nothing, so a lift leaves nothing to correct.
           if (input.mode === "open") yield* sql`DELETE FROM factory_steering_control_seen`;
-          return { changed: true };
+          return { changed: true, previousMode: previous };
         }),
       );
     },
@@ -146,9 +156,40 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  const pendingLift: FactoryDrainControl["Service"]["pendingLift"] = sql<{
+    readonly seq: number | null;
+  }>`
+    SELECT MAX(seq) AS seq FROM factory_steering_control_changes
+    WHERE previous_mode = 'freeze' AND mode <> 'freeze' AND lift_completed_at IS NULL
+      AND COALESCE(
+        (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1), 'open'
+      ) <> 'freeze'
+  `.pipe(
+    Effect.map(([row]) => row?.seq ?? null),
+    Effect.mapError(storeError),
+    Effect.withSpan("FactoryDrainControl.pendingLift"),
+  );
+
+  const markLifted: FactoryDrainControl["Service"]["markLifted"] = Effect.fn(
+    "FactoryDrainControl.markLifted",
+  )(function* (throughSeq) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const marked = yield* sql`
+      UPDATE factory_steering_control_changes SET lift_completed_at = ${now}
+      WHERE seq <= ${throughSeq} AND previous_mode = 'freeze' AND lift_completed_at IS NULL
+        AND COALESCE(
+          (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1), 'open'
+        ) <> 'freeze'
+      RETURNING seq
+    `.pipe(Effect.mapError(storeError));
+    return marked.length > 0;
+  });
+
   return FactoryDrainControl.of({
     mode,
     set,
+    pendingLift,
+    markLifted,
     admitsNewRequest: Effect.map(mode, (current) => current === "open"),
     admitsNewWork: Effect.map(mode, (current) => current !== "freeze"),
   });
