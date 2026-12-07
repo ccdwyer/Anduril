@@ -114,8 +114,7 @@ Each closes by Fable's ruling. None is decided here.
   is held by the fixture's pre-bind delay, the turn ends and a continuation starts, and the call must be refused
   `unbound_turn` or `stale_fence` with nothing published; the control, with the same delay and no turn change,
   publishes once. The 15:14 UTC defect closes per harness when Fable accepts the drill there; the
-  outbound-effect hold also waits on Chris's credential. Unscored results:
-  [live-progress.md](qualifications/live-progress.md).]
+  outbound-effect hold also waits on Chris's credential. Unscored results on `b73e55e41f` (2026-12-07 20:20–20:23 UTC): stale turn 2 of 2 held and control 1 of 1 published once on each harness, every stale call refused `unbound_turn` (`item_not_running`) after the continuation, no `item_mismatch`; awaiting Fable ([live-progress.md](qualifications/live-progress.md)).]
 - [PENDING: § 3.7 escalation to two distinct principals, waiting on `hold.escalated`'s `recipient` field (Fable,
   2026-12-07 19:53 UTC): "the recipient is the principal the escalation was addressed to when it fired, written
   with the event. It must not be looked up afterwards." The explicit-null rule (settled item 14) applies.]

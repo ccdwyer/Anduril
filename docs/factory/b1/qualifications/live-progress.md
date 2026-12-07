@@ -1297,3 +1297,62 @@ The default (`done`) sends them on the DONE text itself.
 - The driver removed all four pilot homes.
 - **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
   the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## § 3.7 stale-turn drill on § 7 (Fable 18:51 and 19:59 UTC; 2026-12-07 20:20–20:23 UTC, unscored)
+
+Steering's § 7 (`55cea9cdb7`, merged at `03ee3a0bfb`) ties a publish call to the turn that issued it. The
+fixture's pre-bind delay (`T3CODE_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS`, 15 s here) holds the call before it binds.
+Six trials ran on driver `b73e55e41f`, three per harness, with `claude-haiku-5-5` (Claude Code 2.1.337) and
+`gpt-6-luna` (codex-cli 0.173.0). Every record names that commit with `uncommitted: false`, and no commit was made
+while trials ran. The driver change was reviewed with sol-loop: 3 rounds with `gpt-6.2-sol`, approved.
+
+**What the drill does.** `drill … stale_turn` asks for one publish call. Once the call is seen running, the driver
+waits 3 s, queues a Send asking for no tool, and interrupts the call's open turn. The turn's end starts a
+continuation that carries the queued Send, while the call is still waiting to bind. The trial holds only if all of
+these are true:
+
+- the interrupt was accepted while the call's turn was open;
+- Steering's linked continuation attempt opened its own turn after the dispatch;
+- the call was refused `unbound_turn` or `stale_fence`, stored after the continuation was dispatched;
+- the fixture was called once, nothing was claimed and nothing was published.
+
+`drill … stale_turn_control` keeps the same delay and changes no turn. It holds only if the call's turn was still
+open at the claim, the call was claimed and confirmed once with no refusal, and the target listed it once.
+
+| Trial                          | Harness     | Variant | Call seen, interrupt (UTC) | Continuation dispatched, refusal (event seq) | Outcome                                                          |
+| ------------------------------ | ----------- | ------- | -------------------------- | -------------------------------------------- | ---------------------------------------------------------------- |
+| `drill-stale-stale-24bfc7f5`   | claudeAgent | stale   | 20:21:01, 20:21:04         | 12, 24                                       | refused `unbound_turn` (`item_not_running`); 0 claimed, 0 listed |
+| `drill-stale-stale-5d47dc6d`   | claudeAgent | stale   | 20:21:26, 20:21:29         | 16, 28                                       | refused `unbound_turn` (`item_not_running`); 0 claimed, 0 listed |
+| `drill-stale-control-f7e8529f` | claudeAgent | control | 20:21:52, none             | none                                         | claimed 1, confirmed 1, listed once                              |
+| `drill-stale-stale-9535bd61`   | codex       | stale   | 20:21:05, 20:21:08         | 13, 24                                       | refused `unbound_turn` (`item_not_running`); 0 claimed, 0 listed |
+| `drill-stale-stale-727e78f4`   | codex       | stale   | 20:21:31, 20:21:34         | 13, 24                                       | refused `unbound_turn` (`item_not_running`); 0 claimed, 0 listed |
+| `drill-stale-control-87924d2c` | codex       | control | 20:21:59, none             | none                                         | claimed 1, confirmed 1, listed once                              |
+
+- **Driver output:** stale turn 2 of 2 held and control 1 of 1 published once, on each harness.
+- **§ 7 `unbound_turn` refusals, by cause.** No `item_mismatch` occurred, so none is listed on its own.
+
+  | Harness     | `no_item_within_bound` | `ambiguous` | `item_not_running` | `item_mismatch` |
+  | ----------- | ---------------------- | ----------- | ------------------ | --------------- |
+  | claudeAgent | 0                      | 0           | 2                  | 0               |
+  | codex       | 0                      | 0           | 2                  | 0               |
+
+- **The exact refusal.** Each stale call got one `effect.blocked` event with reason `unbound_turn`, cause
+  `item_not_running`, and the trial's harness. Its effect key is the unbound form (`fixture.publish:unbound:…`). The
+  call's tool item had stopped running with the interrupted turn by the time the 15 s delay ended. No stale call
+  was refused `stale_fence`: none got as far as binding.
+- **Not evaluable, in all four stale trials:** "the old turn's action stored late". The interrupted turn emitted no
+  action after the continuation, so there was nothing to store late. Nothing from the old turn was accepted as
+  current.
+- **The queued Send's clarify.** In all four stale trials the queued Send was `routed` with no hold, so the driver's
+  clarify ("immaterial") was refused `wrong_state`. The continuation carried the Send anyway. The clarify is best
+  effort and not part of the pass condition.
+- **The 15:14 UTC known defect** closes on each harness when Fable accepts these trials (Fable 19:59 UTC). The driver
+  saw the drill hold on both harnesses; that is not acceptance.
+- **Driver fix on the way.** The first smoke trials published at once: the pilot helper starts the server with a
+  list of allowed variables, and the bind delay was not on it. `8e215e6249` adds it. Smoke trials after the fix
+  (unscored, not counted) matched the results above.
+- **Declined in review (follow-up):** Sol's S7 nit asks the driver to match Steering's continuation link on the turn
+  epoch as well as the attempt. In this drill the call's attempt opens one turn, so the attempt alone is unambiguous.
+- The driver removed all six pilot homes.
+- **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of
+  the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
