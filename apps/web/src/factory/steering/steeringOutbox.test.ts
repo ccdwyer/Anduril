@@ -289,6 +289,36 @@ describe("steering outbox (B1-9)", () => {
     expect(view.headline).toMatchObject({ kind: "blocked", reason: "step_stopped" });
   });
 
+  // Fable 02:47 UTC: a Blocked step_stopped correction never sends on its own, also once the Stop
+  // is released. The retry takes only unsent entries; a server record settles one for good.
+  it("never sends a step_stopped correction again on its own after its Stop is released", () => {
+    const { outbox: inFlight } = claimSteeringResend(queued(), commandId);
+    const blocked = record({ deliveryState: "blocked" }, { blockedReason: "step_stopped" });
+    const fromState = mergeSteeringRecords(inFlight, [{ ...blocked, send: send() }], {
+      now: 5_000,
+      labelFor: () => "unused",
+    });
+    // The Send's own reply is lost, then the Stop is released: nothing holds the step any more,
+    // and the server still reports the correction Blocked.
+    // Each step is checked before the next snapshot could settle it again.
+    const lost = settleSteeringSend(fromState, commandId, { type: "unknown", attempt: 1 });
+    const released = parkSteeringSends(lost, new Map());
+    const refreshed = mergeSteeringRecords(released, [{ ...blocked, send: send() }], {
+      now: 6_000,
+      labelFor: () => "unused",
+    });
+    for (const outbox of [lost, released, refreshed]) {
+      expect(outbox[0]?.transport).toBe("received");
+      expect(unsentSteeringCommands(outbox)).toEqual([]);
+      expect(claimSteeringResend(outbox, commandId).send).toBeNull();
+      expect(sendParkedSteering(outbox, commandId, null)).toEqual(outbox);
+      expect(presentOnly(outbox).headline).toMatchObject({
+        kind: "blocked",
+        reason: "step_stopped",
+      });
+    }
+  });
+
   it("parks neither a Send in flight nor one with a receipt, and withdraws only a parked one", () => {
     const held = new Map([[stepId as string, CommandId.make("stop:1")]]);
     const { outbox: inFlight } = claimSteeringResend(queued(), commandId);

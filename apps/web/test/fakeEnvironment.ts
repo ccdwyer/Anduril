@@ -32,6 +32,7 @@ import {
   type OrchestrationV2TurnItem,
   type TerminalMetadataStreamEvent,
   type ResolvedKeybindingsConfig,
+  type SteeringComposerState,
   FACTORY_STEERING_WS_METHODS,
   FactoryIntentRevision,
 } from "@t3tools/contracts";
@@ -524,7 +525,8 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [WS_METHODS.subscribeServerConfig]: subscribeConfig,
-  // No factory run on any request: the stock composer sends, as without the factory.
+  // No factory run on any request: the stock composer sends, as without the factory. Checked
+  // against the contract, so a new required field fails typecheck here, not ChatView at runtime.
   [FACTORY_STEERING_WS_METHODS.getComposerState]: () =>
     Effect.succeed({
       active: false,
@@ -536,7 +538,8 @@ const handlers: Record<string, (input: never) => unknown> = {
       unheldSends: [],
       unrecordedAgentMessages: [],
       detectionGaps: [],
-    }),
+      stopHolds: [],
+    } satisfies SteeringComposerState),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
