@@ -3969,6 +3969,9 @@ async function runStaleTurnTrial(
             commandIds?: ReadonlyArray<string>;
             runId?: string;
             itemKind?: string;
+            fromAttemptId?: string;
+            attemptId?: string;
+            continuesAttemptId?: string;
           };
         const dispatched =
           queued === null
@@ -3976,12 +3979,23 @@ async function runStaleTurnTrial(
             : events.find(
                 (event) =>
                   payload(event).type === "steer.continuation_dispatched" &&
+                  payload(event).fromAttemptId === callTurn?.attemptId &&
                   (payload(event).commandIds ?? []).includes(queued!.commandId),
               );
+        // Sol R2 S1: the attempt the dispatched run became, by Steering's link to the call's attempt.
+        const linked = events.find(
+          (event) =>
+            payload(event).type === "steer.continuation_linked" &&
+            payload(event).continuesAttemptId === callTurn?.attemptId,
+        );
         continuation =
           dispatched === undefined
             ? null
-            : { dispatchedSeq: dispatched.seq, runId: payload(dispatched).runId ?? null };
+            : {
+                dispatchedSeq: dispatched.seq,
+                runId: payload(dispatched).runId ?? null,
+                attemptId: linked === undefined ? null : (payload(linked).attemptId ?? null),
+              };
         if (dispatched !== undefined && callTurn !== null) {
           // The old turn's own events after the continuation went, steer and effect events and
           // turn markers aside, as the race drill counts them.

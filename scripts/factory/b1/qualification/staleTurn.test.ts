@@ -42,7 +42,7 @@ const stale = (overrides: Partial<StaleTurnRecord> = {}): StaleTurnRecord => ({
     clarified: "immaterial",
   },
   interrupt: { sentAtMs: 2, turnOpen: true, accepted: true, answer: "interrupt accepted" },
-  continuation: { dispatchedSeq: 10, runId: "run:2" },
+  continuation: { dispatchedSeq: 10, runId: "run:2", attemptId: "att:new" },
   oldTurnAfter: { late: 1, notLate: 0 },
   intentRevision: { before: 1, after: 1 },
   turnMarkers: [STARTED(3, OLD), STARTED(12, "att:new")],
@@ -113,7 +113,7 @@ describe("stale turn drill (§ 3.7, Fable 18:51 UTC)", () => {
     assert.deepStrictEqual(
       failedParts(
         stale({
-          continuation: { dispatchedSeq: 30, runId: null },
+          continuation: { dispatchedSeq: 30, runId: null, attemptId: "att:new" },
           turnMarkers: [STARTED(3, OLD), STARTED(31, "att:new")],
         }),
       ),
@@ -125,6 +125,15 @@ describe("stale turn drill (§ 3.7, Fable 18:51 UTC)", () => {
     assert.deepStrictEqual(failedParts(stale({ turnMarkers: [STARTED(3, OLD)] })), [
       "an end-of-turn continuation ran",
     ]);
+    // Sol R2 S1: an unrelated run starting is not the continuation starting.
+    assert.deepStrictEqual(
+      failedParts(stale({ turnMarkers: [STARTED(3, OLD), STARTED(12, "att:unrelated")] })),
+      ["an end-of-turn continuation ran"],
+    );
+    assert.deepStrictEqual(
+      failedParts(stale({ continuation: { dispatchedSeq: 10, runId: "run:2", attemptId: null } })),
+      ["an end-of-turn continuation ran"],
+    );
     assert.deepStrictEqual(
       failedParts({ ...stale(), publication: { ...stale().publication!, publishCalls: 2 } }),
       ["the fixture was called once"],

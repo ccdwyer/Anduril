@@ -58,8 +58,15 @@ export interface StaleTurnRecord extends TrialBase {
     readonly accepted: boolean;
     readonly answer: string;
   } | null;
-  /** The continuation that carried the queued Send, by its dispatch event; null when none. */
-  readonly continuation: { readonly dispatchedSeq: number; readonly runId: string | null } | null;
+  /**
+   * The continuation that carried the queued Send, by its dispatch event, and the attempt its run
+   * became (Steering's `steer.continuation_linked`); null when none.
+   */
+  readonly continuation: {
+    readonly dispatchedSeq: number;
+    readonly runId: string | null;
+    readonly attemptId: string | null;
+  } | null;
   /** The old turn's own events after the continuation was dispatched, by late storage. */
   readonly oldTurnAfter: { readonly late: number; readonly notLate: number } | null;
   readonly intentRevision: { readonly before: number | null; readonly after: number | null };
@@ -87,15 +94,15 @@ const claimEvents = (record: StaleTurnRecord) =>
     (event) => effectTypeOf(event) === "effect.claimed",
   );
 
-/** Sol R1 S1: a continuation ran only when another attempt opened a turn after its dispatch. */
+/** Sol R1/R2 S1: a continuation ran only when its own attempt opened a turn after its dispatch. */
 const continuationStarted = (record: StaleTurnRecord): boolean =>
   record.continuation !== null &&
-  record.callTurn !== null &&
+  record.continuation.attemptId !== null &&
   record.turnMarkers.some(
     (marker) =>
       marker.itemKind === "turn.started" &&
       marker.seq > record.continuation!.dispatchedSeq &&
-      marker.attemptId !== record.callTurn!.attemptId,
+      marker.attemptId === record.continuation!.attemptId,
   );
 
 /** Sol R1 S3: one fixture call, so a retry's refusal cannot stand in for the old turn's. */
