@@ -82,6 +82,14 @@ const makeHoldStep = Effect.gen(function* () {
               0
             )))
           OR (delivery_state = 'blocked' AND blocked_reason = 'queued_after_turn'))
+        -- B1-14: held by the server for a continuation not yet started, so it never went
+        -- upstream; the continuation's gate Blocks it step_stopped instead.
+        AND NOT (delivery_state = 'routed' AND continued_from_epoch IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM factory_steering_turn_ends te
+          WHERE te.attempt_id = factory_steering_commands.target_attempt_id
+            AND te.turn_epoch = factory_steering_commands.continued_from_epoch
+            AND te.continuation IN ('starting', 'started')
+        ))
       ON CONFLICT DO NOTHING
       RETURNING command_id
     `;

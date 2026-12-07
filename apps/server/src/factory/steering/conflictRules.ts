@@ -8,7 +8,8 @@ import type {
 /** The coordinator's view of the targeted logical step, read in the receipt transaction. */
 export type StepTargetView =
   | { readonly _tag: "Active"; readonly currentAttemptId: FactoryAttemptId }
-  | { readonly _tag: "Ended" }
+  /** `lastAttemptId`: the step's latest attempt, which a continuation may still carry on (B1-14). */
+  | { readonly _tag: "Ended"; readonly lastAttemptId?: FactoryAttemptId }
   | { readonly _tag: "Unknown" };
 
 export type ReceiptRouting =

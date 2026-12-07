@@ -196,6 +196,10 @@ const withObserver = <A, E, R>(body: (calls: Array<unknown>) => Effect.Effect<A,
       resumeContinuations: unused,
       releaseFrozen: unused,
       routeToCurrent: unused,
+      turnStarted: unused,
+      attemptEnded: unused,
+      attemptRegistered: unused,
+      settleEndedContinuations: unused,
     }),
   );
   return seed.pipe(

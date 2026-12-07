@@ -3,6 +3,7 @@ import type {
   FactoryAttemptId,
   FactoryRequestId,
   FactoryStepId,
+  RunId,
   SteeringDeliveryLevel,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -37,6 +38,18 @@ export type SteeringDeliveryAck =
   | { readonly _tag: "Pending" }
   | { readonly _tag: "Refused" };
 
+/**
+ * B1-14: what starting a continuation did. `Dispatched` names the new upstream run, and any runs
+ * already waiting on the thread that go before it (Change B).
+ */
+export type SteeringContinuationAck =
+  | {
+      readonly _tag: "Dispatched";
+      readonly runId: RunId;
+      readonly queuedAheadRunIds: ReadonlyArray<RunId>;
+    }
+  | { readonly _tag: "Refused" };
+
 /** B1-13: the per-provider side of routing. A later acknowledgment calls SteeringRouting. */
 export class SteeringDeliveryAdapter extends Context.Service<
   SteeringDeliveryAdapter,
@@ -58,10 +71,10 @@ export class SteeringDeliveryAdapter extends Context.Service<
       readonly content: string;
     }) => Effect.Effect<SteeringDeliveryAck, SteeringDeliveryError>;
     /**
-     * B1-14, after turn `fromTurnEpoch` is confirmed ended: one checkpointed continuation in the
-     * same step and attempt, carrying the pending work and these hand-offs (never also the stock
-     * steer follow-up). At most one per `attemptId` and `fromTurnEpoch`: a repeat call starts
-     * nothing and returns that continuation's acknowledgment again. It covers every hand-off.
+     * B1-14, after the attempt that ran turn `fromTurnEpoch` has ended: one new run in the same
+     * step and conversation, carrying these hand-offs (never also the stock steer follow-up). The
+     * thread's history is the pending work. At most one per `attemptId` and `fromTurnEpoch`: a
+     * repeat call starts nothing and returns that run again. It covers every hand-off.
      */
     readonly continueTurn: (input: {
       readonly requestId: FactoryRequestId;
@@ -73,6 +86,11 @@ export class SteeringDeliveryAdapter extends Context.Service<
         readonly deliveryId: string;
         readonly content: string;
       }>;
-    }) => Effect.Effect<SteeringDeliveryAck, SteeringDeliveryError>;
+    }) => Effect.Effect<SteeringContinuationAck, SteeringDeliveryError>;
+    /** Whether the continuation's run, started for `attemptId`'s step, has ended upstream. */
+    readonly continuationEnded: (input: {
+      readonly attemptId: FactoryAttemptId;
+      readonly runId: RunId;
+    }) => Effect.Effect<boolean, SteeringDeliveryError>;
   }
 >()("t3/factory/steering/SteeringDeliveryAdapter") {}

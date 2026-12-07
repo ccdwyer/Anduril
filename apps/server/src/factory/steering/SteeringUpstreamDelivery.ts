@@ -1,4 +1,10 @@
-import { CommandId, RunId, ThreadId, type FactoryAttemptId } from "@t3tools/contracts";
+import {
+  CommandId,
+  RunId,
+  ThreadId,
+  type FactoryAttemptId,
+  type MessageId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -12,18 +18,21 @@ import {
   SteeringDeliveryError,
   type SteeringDeliveryCapabilities,
 } from "./SteeringDeliveryAdapter.ts";
-import { factorySteerMessageId } from "./SteeringMessageIds.ts";
+import { continuationText } from "./SteeringDeliveredText.ts";
+import { factoryContinuationMessageId, factorySteerMessageId } from "./SteeringMessageIds.ts";
 
 /**
- * A-2, per harness. Codex records a steer into the open turn it names or refuses it. Claude keeps
- * a queued prompt past the turn's end, so a Claude steer goes only to a session the observer has
- * seen echo its own prompts (Fable Q8, 17:48 UTC); the observer binds it to its native turn. No
- * next turn inside one attempt: a new turn is a new run. A steer that needs one is Blocked.
+ * A-2, per harness. Claude steers go only to a session that echoes its prompts (Fable Q8), and
+ * never past their turn until its one-owner rule lands (B1-14 section 3). A next turn is a new
+ * run in the same step, once the attempt has ended (B1-14, Fable 15:39 UTC).
  */
 const CAPABILITIES: Readonly<Record<string, SteeringDeliveryCapabilities>> = {
   claudeAgent: { sameTurn: false, nextTurn: false, waitsForTools: true },
-  codex: { sameTurn: true, nextTurn: false, waitsForTools: false },
+  codex: { sameTurn: true, nextTurn: true, waitsForTools: false },
 };
+
+/** Upstream runs that have not ended: a continuation queued behind one runs after it. */
+const UNENDED_RUN = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
 /** What routing believes a harness can take; null for a driver it never hands a steer. */
 export const capabilitiesOf = (
@@ -62,6 +71,24 @@ export interface UpstreamSteerPort {
     readonly deliveryId: string;
     readonly content: string;
   }) => Effect.Effect<"steered" | "refused", SteeringDeliveryError>;
+  /**
+   * One new run on the target's thread, queued behind any unended run, with the target run's
+   * model, naming the runs already waiting or running there when it was queued. `refused` when
+   * upstream would not take it. Repeating `messageId` replays the first.
+   */
+  readonly continueAfter: (input: {
+    readonly target: UpstreamSteerTarget;
+    readonly messageId: MessageId;
+    readonly text: string;
+  }) => Effect.Effect<
+    { readonly runId: RunId; readonly queuedAheadRunIds: ReadonlyArray<RunId> } | "refused",
+    SteeringDeliveryError
+  >;
+  /** Whether that run on the target's thread has ended (or is gone). */
+  readonly runEnded: (input: {
+    readonly target: UpstreamSteerTarget;
+    readonly runId: RunId;
+  }) => Effect.Effect<boolean, SteeringDeliveryError>;
 }
 
 export const make = (port: UpstreamSteerPort): SteeringDeliveryAdapter["Service"] => ({
@@ -90,8 +117,23 @@ export const make = (port: UpstreamSteerPort): SteeringDeliveryAdapter["Service"
     });
     return result === "steered" ? ({ _tag: "Pending" } as const) : ({ _tag: "Refused" } as const);
   }),
-  // B1-14 gap: upstream cannot continue inside the same attempt, so routing reports it Blocked.
-  continueTurn: () => Effect.succeed({ _tag: "Refused" } as const),
+  continueTurn: Effect.fn("SteeringUpstreamDelivery.continueTurn")(function* (input) {
+    const target = yield* port.target(input.attemptId);
+    if (target === null || input.deliveries.length === 0) return { _tag: "Refused" } as const;
+    if (capabilitiesOf(yield* port.driverOf(target))?.nextTurn !== true) {
+      return { _tag: "Refused" } as const;
+    }
+    const sent = yield* port.continueAfter({
+      target,
+      messageId: factoryContinuationMessageId(input),
+      text: continuationText(input.deliveries.map((delivery) => delivery.content)),
+    });
+    return sent === "refused" ? ({ _tag: "Refused" } as const) : { _tag: "Dispatched", ...sent };
+  }),
+  continuationEnded: Effect.fn("SteeringUpstreamDelivery.continuationEnded")(function* (input) {
+    const target = yield* port.target(input.attemptId);
+    return target === null ? true : yield* port.runEnded({ target, runId: input.runId });
+  }),
 });
 
 const STEP_PREFIX = "step:";
@@ -183,6 +225,77 @@ export const makePort = Effect.gen(function* () {
       },
       Effect.mapError(fail("steer")),
     ),
+    continueAfter: Effect.fn("SteeringUpstreamDelivery.continueAfter")(
+      function* ({ target, messageId, text }) {
+        const records = yield* threads.getThreadRecords(target.threadId, ["runs"]);
+        const run = records.runs.find((candidate) => candidate.id === target.runId);
+        if (run === undefined) return "refused" as const;
+        // Change B: what waits or runs on the thread as it is queued, read before it is.
+        const waiting = records.runs
+          .filter((other) => other.id !== target.runId && UNENDED_RUN.has(other.status))
+          .toSorted((left, right) => left.ordinal - right.ordinal);
+        // Ahead of it: those still waiting or running before it in the thread's order. A replay
+        // finds its own run, and any queued behind it since, already there.
+        const ahead = (runId: RunId, ordinal: number) =>
+          waiting
+            .filter((other) => other.id !== runId && other.ordinal < ordinal)
+            .map((other) => other.id);
+        return yield* threads
+          .sendToThread({
+            projectId: records.thread.projectId,
+            commandId: CommandId.make(messageId),
+            threadId: target.threadId,
+            messageId,
+            text,
+            attachments: [],
+            modelSelection: run.modelSelection,
+            mode: "queue",
+            createdBy: "system",
+            creationSource: "server",
+          })
+          .pipe(
+            Effect.map((result) => ({
+              runId: result.run.id,
+              queuedAheadRunIds: ahead(result.run.id, result.run.ordinal),
+            })),
+            Effect.catchTags({
+              OrchestratorDispatchError: () => Effect.succeed("refused" as const),
+              OrchestratorCommandRejectedError: () => Effect.succeed("refused" as const),
+              OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed("refused" as const),
+              ThreadManagementProviderInstanceDisabledError: () =>
+                Effect.succeed("refused" as const),
+              ThreadManagementThreadArchivedError: () => Effect.succeed("refused" as const),
+              // Queued, then cancelled before upstream read it back: the run still exists, so
+              // the continuation records it and its end settles the hand-offs.
+              ThreadManagementDurableRunProjectionError: () =>
+                threads
+                  .getThreadRecords(target.threadId, ["runs", "messages"], {
+                    messageIds: [messageId],
+                  })
+                  .pipe(
+                    Effect.map((after) => {
+                      const runId = after.messages.find(
+                        (message) => message.id === messageId,
+                      )?.runId;
+                      const queued = after.runs.find((candidate) => candidate.id === runId);
+                      return queued === undefined
+                        ? ("refused" as const)
+                        : { runId: queued.id, queuedAheadRunIds: ahead(queued.id, queued.ordinal) };
+                    }),
+                  ),
+            }),
+          );
+      },
+      Effect.mapError(fail("continueAfter")),
+    ),
+    runEnded: ({ target, runId }) =>
+      threads.getThreadRecords(target.threadId, ["runs"]).pipe(
+        Effect.map((records) => {
+          const run = records.runs.find((candidate) => candidate.id === runId);
+          return run === undefined || !UNENDED_RUN.has(run.status);
+        }),
+        Effect.mapError(fail("runEnded")),
+      ),
   } satisfies UpstreamSteerPort;
 });
 

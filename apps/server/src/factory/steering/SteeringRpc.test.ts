@@ -232,7 +232,7 @@ it.effect("lists the root and running children with the harness's own capabiliti
           { sameTurn: false, nextTurn: false },
           "harness_cannot_take_corrections",
         ],
-        ["child", child.thread, "codex", { sameTurn: true, nextTurn: false }, null],
+        ["child", child.thread, "codex", { sameTurn: true, nextTurn: true }, null],
       ],
     );
     // Once the root's Claude session has proven its echoes, the composer offers what routing does.
@@ -1056,12 +1056,13 @@ it.effect(
       `;
       assert.isFalse(yield* carriedFrozen());
       yield* sql`DELETE FROM factory_steering_stop_in_flight`;
-      yield* sql`UPDATE factory_steering_turn_ends SET continuation = 'starting'`;
+      yield* sql`UPDATE factory_steering_turn_ends SET continuation = 'starting' WHERE turn_epoch = 99`;
       assert.isFalse(yield* carriedFrozen());
-      yield* sql`UPDATE factory_steering_turn_ends SET continuation = 'started'`;
+      yield* sql`UPDATE factory_steering_turn_ends SET continuation = 'started' WHERE turn_epoch = 99`;
       assert.deepEqual(dispatched, []);
 
-      // The owner lifts it: the held Send is routed again with a fresh check, which finds no turn.
+      // The owner lifts it: the held Send is routed again with a fresh check. Its turn has ended,
+      // so it waits for that turn's continuation, which starts once the run ends (B1-14).
       assert.deepEqual(yield* rpc.setControl({ mode: "open", reason: reason("fixed") }, olga), {
         changed: true,
         mode: "open",
@@ -1071,11 +1072,11 @@ it.effect(
       assert.deepEqual(control(lifted).slice(0, 2), ["open", "fixed"]);
       assert.isNull(lifted.liftIncomplete);
       assert.deepInclude(receiptOf(lifted), {
-        deliveryState: "blocked",
+        deliveryState: "routed",
         frozen: false,
         holdFrozen: false,
       });
-      assert.equal(receiptOf(lifted)?.status.blockedReason, "no_open_turn");
+      assert.equal(receiptOf(lifted)?.status.blockedReason, null);
       // A lift still owed (a disconnect, or a crash, before it ran) is finished by a retry of the
       // same mode, which changes nothing else.
       yield* sql`
@@ -1111,10 +1112,18 @@ it.effect(
           mode, previous_mode, set_by, role, set_at, reason
         ) VALUES ('open', 'freeze', 'owner:olga', 'owner', '2026-12-07T00:00:00.000Z', 'cut')
       `;
-      yield* sql`UPDATE factory_steering_turn_ends SET continuation = 'pending' WHERE turn_epoch = 99`;
+      // A continuation whose run has ended is the lift's to start (B1-14).
       yield* sql`
-        INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at, continuation)
-        VALUES ('attempt:elsewhere', 1, '2026-12-07T00:00:00.000Z', 'pending')
+        UPDATE factory_steering_turn_ends
+        SET continuation = 'pending', attempt_ended_at = '2026-12-07T00:00:00.000Z'
+        WHERE turn_epoch = 99
+      `;
+      yield* sql`
+        INSERT INTO factory_steering_turn_ends (
+          attempt_id, turn_epoch, ended_at, continuation, attempt_ended_at
+        ) VALUES (
+          'attempt:elsewhere', 1, '2026-12-07T00:00:00.000Z', 'pending', '2026-12-07T00:00:00.000Z'
+        )
       `;
       yield* sql`CREATE TEMP TABLE elsewhere AS SELECT * FROM factory_steering_commands
                  WHERE command_id = ${held}`;
@@ -1166,8 +1175,11 @@ it.effect(
              ('open', 'freeze', 'owner:olga', 'owner', '2026-12-07T00:00:01.000Z', 'fixed')
     `;
       yield* sql`
-      INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at, continuation)
-      VALUES (${child.attempt}, 99, '2026-12-07T00:00:00.000Z', 'pending')
+      INSERT INTO factory_steering_turn_ends (
+        attempt_id, turn_epoch, ended_at, continuation, attempt_ended_at
+      ) VALUES (
+        ${child.attempt}, 99, '2026-12-07T00:00:00.000Z', 'pending', '2026-12-07T00:00:00.000Z'
+      )
     `;
       // The sweep's finish: the continuation started and the lift marked done, in one transaction.
       const finish = sql.withTransaction(
@@ -1207,11 +1219,14 @@ const endTurn = Effect.gen(function* () {
     WHERE step_id = ${childStep} AND active = 1 AND turn_open = 1
   `;
   if (open === undefined) return;
-  yield* coordinator.endTurn({
+  const ended = {
     attemptId: FactoryAttemptId.make(open.attempt_id),
     turnEpoch: open.turn_epoch as never,
     reason: "interrupted",
-  });
+  } as const;
+  // As the ingestor does: steering records every turn end with the coordinator's.
+  yield* coordinator.endTurn(ended);
+  yield* (yield* FactoryTurnHooks).turnEnded(ended);
 });
 
 /**
@@ -1346,6 +1361,8 @@ it.effect(
       assert.deepEqual(yield* stopEvents, [
         "stop.received",
         "stop.delivered",
+        // The turn the Stop asked to interrupt ended (steering's turn-end hook).
+        "stop.run_ended",
         "stop.reapplied",
         "stop.not_holding",
         "steer.escalated",

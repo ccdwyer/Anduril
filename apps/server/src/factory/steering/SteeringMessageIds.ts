@@ -44,3 +44,17 @@ export const factorySteerDelivery = (
   if (hash <= 0) return null;
   return { providerTurnId, commandId: CommandId.make(deliveryId.slice(0, hash)), deliveryId };
 };
+
+const CONTINUATION_PREFIX = "factory-continuation:";
+
+/**
+ * B1-14: the upstream message (and command) id of the one continuation for an ended turn of an
+ * attempt, so a repeated start replays its receipt instead of starting a second run.
+ */
+export const factoryContinuationMessageId = (input: {
+  readonly attemptId: string;
+  readonly fromTurnEpoch: number;
+}): MessageId =>
+  MessageId.make(
+    `${CONTINUATION_PREFIX}${encodeURIComponent(input.attemptId)}/${input.fromTurnEpoch}`,
+  );

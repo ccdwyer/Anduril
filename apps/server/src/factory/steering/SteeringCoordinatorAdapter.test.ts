@@ -101,7 +101,10 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
       yield* coordinator.endTurn({ attemptId: attempt1, turnEpoch: epoch, reason: "completed" });
       assert.isNull(yield* port.openTurnEpoch(attempt1));
       yield* coordinator.endAttempt(attempt1);
-      assert.deepEqual(yield* port.stepTarget({ requestId, stepId }), { _tag: "Ended" });
+      assert.deepEqual(yield* port.stepTarget({ requestId, stepId }), {
+        _tag: "Ended",
+        lastAttemptId: attempt1,
+      });
       assert.deepEqual(yield* port.activeRequests(), []);
     }),
   );

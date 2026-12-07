@@ -725,6 +725,43 @@ const migration0027 = Effect.gen(function* () {
   `;
 });
 
+const migration0028 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B1-14 live continuation: at most one per ended turn. `outcome` is what starting it did:
+  // dispatched upstream, refused or errored there, blocked by a Stop, or sent back to routing
+  // because the step had already moved to another attempt.
+  yield* sql`
+    CREATE TABLE factory_steering_continuations (
+      attempt_id TEXT NOT NULL,
+      turn_epoch INTEGER NOT NULL,
+      request_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      decided_at TEXT NOT NULL,
+      -- The hand-offs it carried, as [{commandId, deliveryId}].
+      deliveries_json TEXT NOT NULL,
+      run_id TEXT,
+      queued_ahead_json TEXT NOT NULL DEFAULT '[]',
+      linked_attempt_id TEXT,
+      linked_at TEXT,
+      PRIMARY KEY (attempt_id, turn_epoch)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`CREATE INDEX factory_steering_continuations_run ON factory_steering_continuations (run_id)`;
+  // When the attempt's run ended: a continuation waits for it, not for a lift (condition (i)4).
+  yield* sql`ALTER TABLE factory_steering_turn_ends ADD COLUMN attempt_ended_at TEXT`;
+  // Sent back to routing by a continuation ('route', or 'open_turn' for a turn the attempt opened
+  // itself); the sweep routes it that way if the process stopped first.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN reroute_owed TEXT`;
+  // When upstream began each attempt's first turn: a continuation's hand-offs reach the agent then.
+  yield* sql`
+    CREATE TABLE factory_steering_attempt_first_turns (
+      attempt_id TEXT PRIMARY KEY,
+      started_at_ms INTEGER NOT NULL
+    ) WITHOUT ROWID
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -753,9 +790,10 @@ const loader = Migrator.fromRecord({
   "25_SteeringStopSettlement": migration0025,
   "26_SteeringRevisionFollowUp": migration0026,
   "27_SteeringLiftAndReroute": migration0027,
+  "28_SteeringLiveContinuation": migration0028,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 27;
+const LATEST_STEERING_MIGRATION_ID = 28;
 
 const run = Migrator.make({});
 

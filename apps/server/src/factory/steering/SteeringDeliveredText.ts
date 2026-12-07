@@ -51,6 +51,17 @@ export const deliveredSteerText = (
   )}`;
 
 /**
+ * B1-14 (Fable 15:39 UTC, section 4): a continuation carries the hand-offs as delivered, then one
+ * fixed line. The conversation so far is the pending work, so nothing else is restated.
+ */
+export const continuationText = (deliveries: ReadonlyArray<string>): string =>
+  `${deliveries.join("\n\n")}\n\nYour last turn ended before you read ${
+    deliveries.length === 1 ? "this correction" : "these corrections"
+  }. Carry on with the work in progress in this conversation, with ${
+    deliveries.length === 1 ? "it" : "them"
+  } applied.`;
+
+/**
  * Q4 slice 4b (Fable 20:45 UTC): a revision bound after delivery reaches the agent by one
  * follow-up into the same turn: the header naming the revision, this fixed line, and the citation
  * line. Its hand-off id keeps the command's, so receipts map back (`<commandId>#r<revision>`).

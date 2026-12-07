@@ -9,6 +9,7 @@ import {
   FactoryTurnEpoch,
   MessageId,
   ProviderDriverKind,
+  ProjectId,
   ProviderInstanceId,
   RunId,
   SteeringAuthorId,
@@ -26,7 +27,12 @@ import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 
 import { FactoryTurnHooks } from "../FactoryTurnHooks.ts";
 import { SteeringDeliveryAdapter } from "./SteeringDeliveryAdapter.ts";
-import { factorySteerDelivery, factorySteerMessageId } from "./SteeringMessageIds.ts";
+import {
+  factoryContinuationMessageId,
+  factorySteerDelivery,
+  factorySteerMessageId,
+  isFactorySteerMessage,
+} from "./SteeringMessageIds.ts";
 import { SteeringRouting } from "./SteeringRouting.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
@@ -66,6 +72,10 @@ const fakeRouting = (calls: Array<unknown>, onAcknowledge: Effect.Effect<void> =
       resumeContinuations: unused,
       releaseFrozen: unused,
       routeToCurrent: unused,
+      turnStarted: () => Effect.void,
+      attemptEnded: () => Effect.void,
+      attemptRegistered: () => Effect.void,
+      settleEndedContinuations: () => Effect.succeed(0),
     }),
   );
 };
@@ -80,8 +90,10 @@ const adapter = (
     readonly deliveryId: string;
     readonly content: string;
   }> = [];
+  const continued: Array<{ readonly messageId: string; readonly text: string }> = [];
   return {
     steered,
+    continued,
     service: SteeringUpstreamDelivery.make({
       target: () => Effect.succeed(target),
       driverOf: () => Effect.succeed(driver),
@@ -97,6 +109,14 @@ const adapter = (
           });
           return steer;
         }),
+      continueAfter: (input) =>
+        Effect.sync(() => {
+          continued.push({ messageId: input.messageId, text: input.text });
+          return steer === "refused"
+            ? ("refused" as const)
+            : { runId: RunId.make("run:2"), queuedAheadRunIds: [RunId.make("run:queued")] };
+        }),
+      runEnded: () => Effect.succeed(false),
     }),
   };
 };
@@ -123,9 +143,10 @@ it.effect("gives each supported harness its A-2 capabilities, and no other a gue
       nextTurn: false,
       waitsForTools: true,
     });
+    // B1-14: a Codex next turn is a new run in the same step, after the attempt ends.
     assert.deepEqual(yield* adapter("codex").service.capabilities(base), {
       sameTurn: true,
-      nextTurn: false,
+      nextTurn: true,
       waitsForTools: false,
     });
     assert.isNull(yield* adapter("opencode").service.capabilities(base));
@@ -157,6 +178,45 @@ it.effect("hands a steer to the open turn as Pending, and refuses what upstream 
     assert.deepEqual(yield* nextTurn.service.deliver(deliver(8)), { _tag: "Refused" });
     assert.deepEqual(nextTurn.steered, []);
     assert.deepEqual(yield* adapter("codex", "refused").service.deliver(deliver(7)), {
+      _tag: "Refused",
+    });
+  }),
+);
+
+it.effect("continues a Codex step as one new run carrying every hand-off, and never Claude's", () =>
+  Effect.gen(function* () {
+    const continueInput = {
+      ...base,
+      fromTurnEpoch: 3,
+      deliveries: [
+        { commandId: CommandId.make("command:a"), deliveryId: "command:a#2", content: "First." },
+        { commandId: CommandId.make("command:b"), deliveryId: "command:b#1", content: "Second." },
+      ],
+    };
+    const codex = adapter("codex");
+    assert.deepEqual(yield* codex.service.continueTurn(continueInput), {
+      _tag: "Dispatched",
+      runId: RunId.make("run:2"),
+      queuedAheadRunIds: [RunId.make("run:queued")],
+    });
+    // One id per attempt and ended turn, so a repeat replays the first run upstream.
+    assert.deepEqual(codex.continued, [
+      {
+        messageId: "factory-continuation:attempt%3A1/3",
+        text:
+          "First.\n\nSecond.\n\nYour last turn ended before you read these corrections. " +
+          "Carry on with the work in progress in this conversation, with them applied.",
+      },
+    ]);
+    assert.isFalse(isFactorySteerMessage(codex.continued[0]?.messageId ?? ""));
+    assert.deepEqual(yield* adapter("codex", "refused").service.continueTurn(continueInput), {
+      _tag: "Refused",
+    });
+    // Section 3 (the one-owner rule) comes first for Claude.
+    const claude = adapter("claudeAgent", "steered", true);
+    assert.deepEqual(yield* claude.service.continueTurn(continueInput), { _tag: "Refused" });
+    assert.deepEqual(claude.continued, []);
+    assert.deepEqual(yield* codex.service.continueTurn({ ...continueInput, deliveries: [] }), {
       _tag: "Refused",
     });
   }),
@@ -280,6 +340,172 @@ it.effect("dispatches into the named turn on the run's own selection", () =>
   }),
 );
 
+it.effect("continues as a queued system run on the run's own selection, naming runs ahead", () =>
+  Effect.gen(function* () {
+    const sent: Array<unknown> = [];
+    const runSelection = { instanceId: ProviderInstanceId.make("codex"), model: "run-model" };
+    const projectId = ProjectId.make("project:1");
+    const runOf = (id: string, ordinal: number, status: string) => ({ id, ordinal, status });
+    const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadRecords: () =>
+        Effect.succeed({
+          thread: { projectId },
+          runs: [
+            {
+              ...runOf(target.runId, 1, "completed"),
+              providerInstanceId: "codex",
+              modelSelection: runSelection,
+            },
+            runOf("run:running", 3, "running"),
+            runOf("run:waiting", 2, "queued"),
+            runOf("run:done", 0, "failed"),
+          ],
+        } as never),
+      sendToThread: (input) =>
+        Effect.sync(() => {
+          sent.push(input);
+          return {
+            run: runOf("run:continuation", 4, "queued"),
+            projection: {
+              runs: [
+                runOf(target.runId, 1, "completed"),
+                runOf("run:waiting", 2, "queued"),
+                runOf("run:running", 3, "running"),
+                runOf("run:continuation", 4, "queued"),
+                runOf("run:after", 5, "queued"),
+              ],
+            },
+          } as never;
+        }),
+    });
+    const instances = Layer.mock(ProviderInstanceRegistry)({
+      getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
+    });
+    const result = yield* Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const delivery = yield* SteeringDeliveryAdapter;
+      yield* coordinator.registerAttempt({
+        requestId: base.requestId,
+        runId: FactoryRunId.make(target.runId),
+        stepId: base.stepId,
+        parentStepId: null,
+        attemptId: base.attemptId,
+        label: "Child",
+      });
+      return yield* delivery.continueTurn({
+        ...base,
+        fromTurnEpoch: 1,
+        deliveries: [
+          { commandId: CommandId.make("command:a"), deliveryId: "command:a#2", content: "Go." },
+        ],
+      });
+    }).pipe(
+      Effect.provide(
+        SteeringUpstreamDelivery.layer.pipe(
+          Layer.provideMerge(FactoryCoordinator.layer),
+          Layer.provideMerge(Sqlite.layerMemory),
+          Layer.provide(Layer.merge(threads, instances)),
+        ),
+      ),
+    );
+    // Change B: the unended runs on the thread as it was queued, in their order.
+    assert.deepEqual(result, {
+      _tag: "Dispatched",
+      runId: RunId.make("run:continuation"),
+      queuedAheadRunIds: [RunId.make("run:waiting"), RunId.make("run:running")],
+    });
+    const messageId = factoryContinuationMessageId({ attemptId: base.attemptId, fromTurnEpoch: 1 });
+    assert.deepInclude(sent[0] as object, {
+      projectId,
+      threadId: target.threadId,
+      commandId: messageId,
+      messageId,
+      modelSelection: runSelection,
+      mode: "queue",
+      createdBy: "system",
+      creationSource: "server",
+    });
+  }),
+);
+
+it.effect(
+  "records a continuation cancelled before upstream read it back, naming only runs before it",
+  () =>
+    Effect.gen(function* () {
+      const runSelection = { instanceId: ProviderInstanceId.make("codex"), model: "run-model" };
+      const runOf = (id: string, ordinal: number, status: string) => ({ id, ordinal, status });
+      const messageId = factoryContinuationMessageId({
+        attemptId: base.attemptId,
+        fromTurnEpoch: 1,
+      });
+      const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadRecords: (_threadId, fields) =>
+          Effect.succeed(
+            (fields as ReadonlyArray<string>).includes("messages")
+              ? {
+                  messages: [{ id: messageId, runId: "run:continuation" }],
+                  runs: [runOf("run:continuation", 4, "cancelled")],
+                }
+              : {
+                  thread: { projectId: ProjectId.make("project:1") },
+                  runs: [
+                    {
+                      ...runOf(target.runId, 1, "completed"),
+                      providerInstanceId: "codex",
+                      modelSelection: runSelection,
+                    },
+                    runOf("run:waiting", 2, "queued"),
+                    // A replay: queued behind the continuation since it was first sent.
+                    runOf("run:after", 5, "queued"),
+                  ],
+                },
+          ) as never,
+        sendToThread: () =>
+          Effect.fail(
+            new ThreadManagement.ThreadManagementDurableRunProjectionError({
+              threadId: target.threadId,
+              messageId,
+            }),
+          ),
+      });
+      const instances = Layer.mock(ProviderInstanceRegistry)({
+        getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
+      });
+      const result = yield* Effect.gen(function* () {
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+        const delivery = yield* SteeringDeliveryAdapter;
+        yield* coordinator.registerAttempt({
+          requestId: base.requestId,
+          runId: FactoryRunId.make(target.runId),
+          stepId: base.stepId,
+          parentStepId: null,
+          attemptId: base.attemptId,
+          label: "Child",
+        });
+        return yield* delivery.continueTurn({
+          ...base,
+          fromTurnEpoch: 1,
+          deliveries: [
+            { commandId: CommandId.make("command:a"), deliveryId: "command:a#2", content: "Go." },
+          ],
+        });
+      }).pipe(
+        Effect.provide(
+          SteeringUpstreamDelivery.layer.pipe(
+            Layer.provideMerge(FactoryCoordinator.layer),
+            Layer.provideMerge(Sqlite.layerMemory),
+            Layer.provide(Layer.merge(threads, instances)),
+          ),
+        ),
+      );
+      assert.deepEqual(result, {
+        _tag: "Dispatched",
+        runId: RunId.make("run:continuation"),
+        queuedAheadRunIds: [RunId.make("run:waiting")],
+      });
+    }),
+);
+
 // The turn-end hook on a real factory_turns row, with signals, receipts and a fake routing.
 const withTurnHook = <A, E>(
   routing: Layer.Layer<SteeringRouting>,
@@ -395,6 +621,10 @@ it.effect("leaves another turn's failing receipt to the worker, never this turn'
         resumeContinuations: unused,
         releaseFrozen: unused,
         routeToCurrent: unused,
+        turnStarted: () => Effect.void,
+        attemptEnded: () => Effect.void,
+        attemptRegistered: () => Effect.void,
+        settleEndedContinuations: () => Effect.succeed(0),
       }),
     );
     const epoch = yield* withTurnHook(routing, ({ receipt, endTurn }) =>
@@ -442,6 +672,10 @@ it.effect("keeps a receipt whose write failed, so its turn end applies it", () =
         resumeContinuations: unused,
         releaseFrozen: unused,
         routeToCurrent: unused,
+        turnStarted: () => Effect.void,
+        attemptEnded: () => Effect.void,
+        attemptRegistered: () => Effect.void,
+        settleEndedContinuations: () => Effect.succeed(0),
       }),
     );
     const epoch = yield* withTurnHook(
@@ -520,9 +754,10 @@ it.effect("never offers Claude a factory steer, and shows it as not sent; Codex 
     const between = yield* routeThroughAdapter("codex", null);
     assert.deepEqual(between.outcome, { _tag: "Blocked", reason: "no_open_turn" });
     assert.deepEqual(between.steered, []);
-    // A queued Send needs the next turn, even with a Codex turn open (Sol S13).
+    // A queued Send needs the next turn, even with a Codex turn open (Sol S13): it waits for that
+    // turn's continuation (B1-14), never steered into the open one.
     const queued = yield* routeThroughAdapter("codex", 7, "queue");
-    assert.deepEqual(queued.outcome, { _tag: "Blocked", reason: "no_next_turn" });
+    assert.deepEqual(queued.outcome, { _tag: "Offered", nextTurn: true });
     assert.deepEqual(queued.steered, []);
     const unknown = yield* routeThroughAdapter("opencode");
     assert.deepEqual(unknown.outcome, { _tag: "Blocked", reason: "adapter_cannot_deliver" });

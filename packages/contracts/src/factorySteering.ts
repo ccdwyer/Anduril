@@ -3,6 +3,7 @@ import {
   CommandId,
   NonNegativeInt,
   PositiveInt,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -388,6 +389,29 @@ export const SteeringEventPayload = Schema.Union([
     fromDeliveryId: TrimmedNonEmptyString,
     deliveryId: TrimmedNonEmptyString,
     fromTurnEpoch: NonNegativeInt,
+  }),
+  /**
+   * B1-14: the continuation for an ended attempt's turn went upstream as one new run in the same
+   * step. Runs already waiting on the thread go first; a scored trial with any is a miss (Change B).
+   */
+  Schema.Struct({
+    type: Schema.Literal("steer.continuation_dispatched"),
+    fromAttemptId: FactoryAttemptId,
+    fromTurnEpoch: NonNegativeInt,
+    commandIds: Schema.Array(CommandId),
+    runId: RunId,
+    queuedAheadRunIds: Schema.Array(RunId),
+  }),
+  /**
+   * B1-14 (Fable 15:39 UTC): the step's next attempt is that continuation. Never a retry,
+   * reassignment or failure, so step clocks and failure streaks carry on through it.
+   */
+  Schema.Struct({
+    type: Schema.Literal("steer.continuation_linked"),
+    attemptId: FactoryAttemptId,
+    continuesAttemptId: FactoryAttemptId,
+    fromTurnEpoch: NonNegativeInt,
+    cause: Schema.Literal("continuation"),
   }),
   Schema.Struct({
     type: Schema.Literal("steer.delivered"),
