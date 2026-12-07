@@ -142,7 +142,11 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as FactoryCoordinator from "./factory/FactoryCoordinator.ts";
 import * as FactoryStockSendGate from "./factory/steering/FactoryStockSendGate.ts";
-import { checkClientProvenance } from "./factory/builder/ClientProvenance.ts";
+import {
+  checkClientLaunchProvenance,
+  checkClientProvenance,
+  checkClientScheduledTaskProvenance,
+} from "./factory/builder/ClientProvenance.ts";
 import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
@@ -2385,6 +2389,7 @@ export const layerWsRpc = (
             "orchestration_v2.command_id": input.commandId,
             "orchestration_v2.project_id": input.projectId,
           }).pipe(
+            Effect.andThen(checkClientLaunchProvenance(input)),
             Effect.andThen(
               startup
                 .enqueueCommand(
@@ -2613,7 +2618,14 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
-        [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
+        [WS_METHODS.scheduledTasksUpsert]: (input) =>
+          checkClientScheduledTaskProvenance(input, (id) =>
+            scheduledTasks
+              .list()
+              .pipe(
+                Effect.map((result) => result.tasks.find((task) => task.id === id)?.creationSource),
+              ),
+          ).pipe(Effect.andThen(scheduledTasks.upsert(input))),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.setEnabled(input)),
