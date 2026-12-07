@@ -4,6 +4,7 @@
  * pass, and a gate or drill without records on a harness is flagged as missing.
  */
 import { ABANDONED_TRIALS, LATE_TRIALS } from "./abandoned.ts";
+import type { LiftShape } from "./drain.ts";
 import { PUBLICATION_HOLD_TRIALS } from "./publication.ts";
 import { type DriverVersion, driverLine } from "./races.ts";
 
@@ -11,28 +12,32 @@ export const HARNESSES = ["claudeAgent", "codex"] as const;
 export type Harness = (typeof HARNESSES)[number];
 
 /** The record sets the report reads; `end_of_turn` is the race class B1-14 uses. */
-export type EvidenceKind =
-  | "hang"
-  | "quiet"
-  | "steer"
-  | "race"
-  | "end_of_turn"
-  | "continuation"
-  | "stop"
-  | "competing_sends"
-  | "abandoned_on_time"
-  | "abandoned_late_sweep"
-  | "drain"
-  | "publication_held"
-  | "publication_control"
-  | "immaterial"
-  | "fence";
+export const EVIDENCE_KINDS = [
+  "hang",
+  "quiet",
+  "steer",
+  "race",
+  "end_of_turn",
+  "continuation",
+  "stop",
+  "competing_sends",
+  "abandoned_on_time",
+  "abandoned_late_sweep",
+  "drain",
+  "publication_held",
+  "publication_control",
+  "immaterial",
+  "fence",
+] as const;
+export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
 /** One trial: its harness, whether it held what the driver can see (when known), and its driver. */
 export interface Evidence {
   readonly harness: Harness;
   readonly held?: boolean;
   readonly driver?: DriverVersion | null;
+  /** Drain trials only: where both new-turn Sends stood at the lift; null when no lift was recorded. */
+  readonly liftShape?: LiftShape | null;
 }
 
 export interface B1ReportInput {
@@ -265,6 +270,34 @@ function mixedDriverLine(evidence: ReadonlyArray<Evidence>): string | null {
     : `- **Mixed drivers:** the trials ran on ${commits.size} driver commits. Each is listed above; a scored report names the one build it scores.`;
 }
 
+const SHAPE_NAMES: ReadonlyArray<readonly [LiftShape | null, string]> = [
+  ["received", "still received"],
+  ["joined", "joined a continuation"],
+  ["step_ended", "found the step ended"],
+  ["other", "mixed or not sent"],
+  [null, "no lift recorded"],
+];
+
+/**
+ * Fable 19:30 UTC: whether the drain trials left both new-turn Sends received at the lift, which
+ * the lift-gathering check needs, or reached only the joined or step-ended shapes. Said per harness.
+ */
+function drainShapeLines(evidence: ReadonlyArray<Evidence>): Array<string> {
+  return HARNESSES.flatMap((harness) => {
+    const trials = ofHarness(evidence, harness);
+    if (trials.length === 0) return [];
+    const counts = SHAPE_NAMES.map(
+      ([shape, name]) =>
+        [name, trials.filter((each) => (each.liftShape ?? null) === shape).length] as const,
+    );
+    const seen = counts.filter(([, count]) => count > 0).map(([name]) => name);
+    const received = counts[0]![1];
+    return [
+      `- Drain at the lift, ${harness} (Fable 19:30 UTC): ${counts.map(([name, count]) => `${name} ${count}`).join(", ")}.${received > 0 ? "" : ` No trial left both new-turn Sends received at the lift; live trials reached only: ${seen.join(", ")}.`}`,
+    ];
+  });
+}
+
 export function renderB1Report(input: B1ReportInput): string {
   const missing: Array<string> = [];
   const unreadable = input.unreadable ?? [];
@@ -340,6 +373,8 @@ export function renderB1Report(input: B1ReportInput): string {
     "| --- | --- | --- | --- | --- |",
     ...drillRows,
     "",
+    ...drainShapeLines(input.evidence.drain ?? []),
+    ...((input.evidence.drain ?? []).length === 0 ? [] : [""]),
     "## Claim-time fence check (Fable 17:00 UTC; a separate check, not the stale-turn drill)",
     "",
     `- claudeAgent: ${cell(ofHarness(fence, "claudeAgent"))}; codex: ${cell(ofHarness(fence, "codex"))}.`,

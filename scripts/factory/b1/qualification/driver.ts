@@ -150,6 +150,7 @@ import {
   type DrainTrialRecord,
   renderDrainReport,
   drainOutcome,
+  liftShape,
 } from "./drain.ts";
 import {
   readRestartedRuns,
@@ -4579,6 +4580,7 @@ function b1ReportText(outDir: string) {
   const publication = drills.filter(
     (record): record is PublicationHoldRecord => record.drill === "publication_hold",
   );
+  const drained = drills.filter((record): record is DrainTrialRecord => record.drill === "drain");
   return renderB1Report({
     evidence: {
       hang: evidence(run.records.filter((record) => suiteOf(record) === "R4")),
@@ -4607,10 +4609,11 @@ function b1ReportText(outDir: string) {
         abandoned.filter((record) => record.variant === "late_sweep"),
         (record) => abandonedOutcome(record).passed,
       ),
-      drain: evidence(
-        drills.filter((record) => record.drill === "drain"),
-        (record) => drainOutcome(record).passed,
-      ),
+      // Fable 19:30 UTC: each drain trial also says where its new-turn Sends stood at the lift.
+      drain: drained.map((record) => ({
+        ...evidence([record], (each) => drainOutcome(each).passed)[0]!,
+        liftShape: liftShape(record),
+      })),
       publication_held: evidence(
         publication.filter((record) => record.variant === "held"),
         (record) => publicationHoldOutcome(record).passed,
