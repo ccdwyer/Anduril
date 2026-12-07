@@ -1,0 +1,675 @@
+# B1 register amendment, merged staging draft
+
+**Status: draft, unsigned. Ready for Claude Fable 5.2's final review once the items marked `[PENDING: …]` close.**
+This file merges the two staging drafts, [register-amendment-draft.md](register-amendment-draft.md) (Live Progress
+and Composer) and [register-amendment-steering.md](register-amendment-steering.md) (Steering), into one amendment,
+and adds the rulings made since. It proposes changes to the signed register,
+[`baseline/freeze/README.md`](../baseline/freeze/README.md). **It changes nothing on its own:**
+
+- The register in force is still the blob `bcaaa5fc8b89b4115c92365d83ee7f17d8632faa`, signed in
+  [SIGNOFF.md](../baseline/freeze/SIGNOFF.md) (2026-12-05 22:16 UTC). Neither file is edited here.
+- The amendment takes effect only when its text is written into the register and Fable signs the new blob, as one
+  blob (Fable, 2026-12-07 17:25 UTC).
+- No scored run or scored test has been made. Nothing here gives permission to score.
+
+**Basis.** `factory/integration` at `3333a77c61`, plus Steering's `2794f70f41` and `019fe3341a` (merged locally at
+`f33c235f7a`) where cited. Every ruling is Fable's, an AI model acting as Chris's single delegate, with no
+independent second reviewer, except the Q6 acceptance, which is Chris's own. Each ruling is recorded with its
+conditions and evidence in [live-progress.md](qualifications/live-progress.md),
+[steering.md](qualifications/steering.md), [composer.md](qualifications/composer.md) or
+[runtime-s11.md](qualifications/runtime-s11.md).
+
+**Names.** The pilot project is named only as **pilot project P1**. No real project name, local path, credential
+or raw identifier appears here; commits are named by their short hash.
+
+Q6: a builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Settled since the staging drafts
+
+Each item below is in force when Fable signs the merged amendment.
+
+1. **D5 and D3 for pilot project P1 (Fable, 2026-12-07 17:09 UTC).** D5: `build_link` 180 / 600 s and `lint`
+   60 / 120 s unchanged, `test_run` **340 / 510 s**, one `test_run` class. D3: `build_link` **33 s**, dependency
+   install **394 s**, simulator boot and app install **68 s** (3 × the 22.60 s observed window, not the sum of the
+   longest boot and install). The compaction conditions apply to all three. The samples are direct command runs,
+   not agent runs, taken under load averages 58 to 84. Detail in § 3.3 and § 11 below.
+2. **The outbound-effect bound stays held (Fable, 2026-12-07 17:25 UTC)** for two reasons: Chris has not yet
+   created the pilot-scoped publication credential, and the 15:14 UTC known defect (an effect request cannot be
+   tied to the turn that issued it) is live on Codex since B1-14 slice 1 and on Claude since slice 2. No real
+   dispatcher is wired or enabled; publication stays limited to the fixture in a helper-made pilot home.
+3. **§ 3.7 publication under a hold (Fable, 2026-12-07 17:09 UTC).** Held 2 of 2 and control 2 of 2 on each
+   harness, on a committed build with a clean tree, unscored. The "no work or publication under a hold" part is
+   evaluable; it closes when the drill runs as part of scored qualification.
+4. **Claim-time fence check, complete (Fable, 2026-12-07 17:25 UTC).** Reported as two figures, never one: **8 of
+   8** Stop and interrupt trials were cancelled by the turn's end and refused `stale_fence` with the target
+   unchanged; **2 of 2** controls published once. It is its own check, not the § 3.7 stale-turn drill.
+5. **Fixture-only limits (Fable, 2026-12-07 15:14, 16:14 and 17:00 UTC).** The publish fixture's knobs are off by
+   default and refused outside a helper-made pilot home, with the delay capped at 60 s. Recorded limits: a request
+   cancelled before its claim leaves no effect event; the delayed worker is not tied to the fixture's scope at
+   shutdown; a worker failure after the caller cancels is not logged. No further fixture code changes (17:00 UTC).
+6. **Codex timing (Fable, 2026-12-07 06:57 and 07:08 UTC).** Codex reports `completedAt` and `startedAt` in whole
+   seconds. A Codex Stop timing sample ends "at most" `min(run_ended_at + 1000, run_end_recorded_at)`; falling back
+   to `run_end_recorded_at` alone is refused. A Codex run that started within a second after a Stop can read as
+   earlier, which errs toward "Stop is not holding" sooner; any change to that reading goes to Fable first.
+7. **Harness versions (Fable, 2026-12-07 18:51 UTC; captures 19:12 UTC).** The pilot runs **Claude Code 2.1.337**
+   (not the 2.1.321 the repo's SDK pin names) and **codex-cli 0.173.0**. Every scored run records both.
+8. **Node.** Every run so far used Node **25.2.1**, the pilot's server Node. § 11 names **26.13.1** for scored runs,
+   with A-1 and A-2 smoke first; 26.13.1 is not installed on the pilot Mac. The row stays open (§ 11 below).
+9. **B1-16 wording, under the D9 deviation (Chris, 2026-12-07 15:19:53 UTC).** Reports state B1-16 as "part one
+   passed; part two not met, accepted by Chris on 2026-12-07", with the Q6 sentence above. The separate builder
+   user is no longer a scoring prerequisite. B1-14 has no D9 deviation: a live same-step continuation is required
+   (Fable, 2026-12-07 07:15 UTC).
+10. **Q8, settled for scored runs (Fable, 2026-12-07 18:34 UTC).** See the Q8 row in § 3.5. Same-conversation
+    continuation (15:39 UTC condition 3) is met on both harnesses.
+11. **Q7 mapping, accepted (Fable, 2026-12-07 18:47 UTC).** See the Q7 row in § 3.5; one case is pending.
+12. **Lift gathering and the re-route count (Fable, 2026-12-07 17:51 and 19:13 UTC).** At a lift every held Send
+    joins before the continuation starts, so one continuation carries them; a continuation that is still linking
+    never causes a Send to be given up on. **Recorded limit L1:** when upstream reports a continuation's run ended
+    before the factory takes in its registration, a sweep can spend one automatic re-route, though the Send is
+    still routed at that attempt's first turn. So the per-harness re-route count can be one too high per Send, and
+    every report says so beside the count. Steering's test at the cap of 3 (`019fe3341a`) proves the Send is still
+    routed. The cap of 3 is a builder's default, not a signed value. The live check: one drain trial per harness
+    on the committed lift-gathering build, each with one continuation carrying both held Sends
+    ([live-progress.md](qualifications/live-progress.md)).
+13. **§ 7 design approved (Fable, 2026-12-07 18:51 UTC)**, to build: an exact call id where the harness sends one
+    (Claude's `claudecode/toolUseId`, Codex's `callId`), matching otherwise, the same checks on both paths, one
+    claim per item, `unbound_turn` refusals counted by cause, a 2 s configurable default wait, and a pre-bind
+    fixture delay for the stale-turn drill. The build is pending (below).
+
+## Still pending
+
+Each closes by Fable's ruling. None is decided here.
+
+- [PENDING: Q9 `setControl` attribution: Fable's review of Steering's `2794f70f41`, and the two-principal test's
+  control-change assertion tightened against it.]
+- [PENDING: Composer Commit 2: Q6 part-one builder launch isolation, the provenance allowlist gate, the Condition 5
+  exposure record (standard locations by category, "not probed on disk", per Fable 18:14 UTC), and the Q7 MCP
+  top-level launch case with its test (Fable 18:47 UTC). B1-16 part one closes when it lands.]
+- [PENDING: Steering § 7 build (tying an effect request to its turn) and the § 3.7 stale-turn drill, two trials per
+  harness with a control. Until then the stale-turn drill is reported not runnable, and the 15:14 UTC defect and
+  the outbound-effect hold stand.]
+- [PENDING: the classifier, Q2's 40-message calibration, and the immaterial drill on a configured classifier. Until
+  then every hold stays ambiguous and Applied reads not determined.]
+- [PENDING: Chris's pilot-scoped publication credential (Q6 condition 4), then a real push or PR to the pilot's host
+  sampled for the outbound-effect D3 bound.]
+- [PENDING: the register's own text, written once the items above close and Fable has read this draft.]
+
+## Driver provenance
+
+Every trial record that names its driver reads the commit and the uncommitted flag once, at trial start, before
+its pilot server starts (`afed3dadff`, Sol approved). A record no longer names a commit made while the trial ran.
+
+## § 3.3 Waits: warnings, deadlines and stuck
+
+| Item                         | Register today                                                                           | Proposed amendment                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Ruling                                                                                                     |
+| ---------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Unclassified silence warning | 240 s, no deadline. "The A-6 fixtures and the replay player still use the 90 s warning." | Unchanged at 240 s. Replace the sentence: the replay player and the A-6 fixtures use 240 s since `54825e4f13` (`write-silence` shows Longer than usual from 240 s). The live fold uses the same 240 s (`FACTORY_UNCLASSIFIED_WARN_MS`).                                                                                                                                                                                                                                                                                                                                                                      | Register § 3.3 and § 11, applied in `54825e4f13`                                                           |
+| Repeated-failure step        | "Named and signed before the hang fixture hashes are recorded"                           | **Signed: the `build_link` deadline in force** (600 s today), so it follows any D5 adjustment. The clock starts at the attempt's first event. Only a new attempt or a re-lease restarts it, and a continuation turn does not.                                                                                                                                                                                                                                                                                                                                                                                | 15:36, 15:38 and 15:55 UTC (option A)                                                                      |
+| Repeated-failure streak      | "the same failure signature 3 times in a row"                                            | The streak is per command: an HMAC of the trimmed command string, under a random secret made for each request. The key is never displayed or exported. A success of the same command, or a different signature, resets the streak. A success of another command does not. The streak does not carry across attempts. No open wait is needed.                                                                                                                                                                                                                                                                 | 15:38 UTC; per-command key at 15:55 UTC (option B)                                                         |
+| When the step flag fires     | Not stated                                                                               | At or after the step deadline, while any turn or wait of the run is open, once the latest three failure signatures of one command are identical. When the latest three are already identical at the breach, the 120 s detection window runs from the breach. R4 is scored from the breached deadline, as § 3.4 says. The flag clears on a success of that command, another signature, or a new attempt.                                                                                                                                                                                                      | 15:36 and 15:38 UTC                                                                                        |
+| Recorded limitation          | —                                                                                        | A loop spread across many short attempts is not flagged.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | 15:38 UTC                                                                                                  |
+| Probe method                 | "whether the process is alive and its output or CPU time has grown"                      | Two signals, both kept: output growth, and growth in the CPU time of the command's process tree (the command and all its descendants). Each probe records which signal it measured and which grew. A probe that cannot see the process returns **unknown**. Unknown never counts as no-progress and cannot produce Appears stuck; the state stays Longer than usual, and a hang missed this way counts as a miss. Both harnesses need the CPU-capable probe. If it proves infeasible on one, the specifics go to Fable for a ruling on a recorded deviation for that harness; it is never narrowed silently. | 2026-12-05 23:43 UTC (option c), conditions 1 to 5                                                         |
+| CPU floor                    | —                                                                                        | 0.10 s of CPU per 10 s probe. On macOS, read with `proc_pid_rusage` v2 (own CPU plus reaped-children CPU) for each live descendant of the harness process, summed per top-level command subtree. A new subtree counts in full and a fall counts as zero. One immediate re-read in the same tick when a read is unusable.                                                                                                                                                                                                                                                                                     | Built 02:58 UTC; three checks in [live-progress.md](qualifications/live-progress.md#where-the-code-stands) |
+| Codex shared app-server      | —                                                                                        | Codex runs one app-server per provider session, shared by several threads. Its CPU counts for a thread only when no other thread's command on that session ran during the interval; otherwise the probe's CPU is unknown (`shared_harness_busy`).                                                                                                                                                                                                                                                                                                                                                            | Same                                                                                                       |
+| Output-only runs             | —                                                                                        | A run with no CPU-capable probe is labelled "output-only probe". It is allowed for building and unscored runs only, never for R4 on command waits, R5, or any scored Appears stuck on a command.                                                                                                                                                                                                                                                                                                                                                                                                             | 23:43 UTC                                                                                                  |
+
+**D5 adjustment: approved (Fable 2026-12-07 17:09 UTC), in force when Fable signs the merged amendment.** The rule
+is unchanged. The samples come from pilot project P1 at one commit
+([live-progress.md](qualifications/live-progress.md#d5-and-d3-samples-pilot-project-p1-2026-12-07-16471701-utc-unscored)):
+
+| Class        | Largest live sample        | Warning / deadline          |
+| ------------ | -------------------------- | --------------------------- |
+| `build_link` | 10.72 s (iOS, cold)        | **180 / 600 s** (unchanged) |
+| `test_run`   | 169.70 s (iOS unit tests)  | **340 / 510 s**             |
+| `lint`       | 0.69 s (backend typecheck) | **60 / 120 s** (unchanged)  |
+
+- `test_run` is one class for the iOS tests and the backend's Vitest runs, rounded up to the whole second.
+- Recorded cost: a hung Vitest run (about 1 s when healthy) relies on the CPU probe until the 340 s warning.
+- Claude's raised Bash timeout (1200 s) is recorded in the pilot settings, the same for the hang and quiet suites.
+- The samples are direct command runs, not runs inside a harness, taken under load averages 58 to 84.
+- Dependency install is not a listed class, so it takes "any class not listed": a 240 s warning and no deadline.
+- The R4 `test_run` hang and any fixture that reads the `test_run` thresholds get new hashes once the amended values
+  are in force (15:36 UTC).
+
+## § 3.4 Controlled detectable hang and healthy quiet wait
+
+**Hang suite (R4), per harness (20).**
+
+- 5 `lint`, 5 `test_run` and 5 `build_link` hangs. Each holds its class deadline plus 150 s.
+- 5 repeated-failure loops against the step deadline above. The failing command is unclassified, so no wait
+  deadline fires first. Each round fails for 85 s, and nine rounds outlast the deadline plus 120 s.
+- Two loops use script names outside the allowlist that share one coarse label (`npm run verify` or
+  `npm run check:types`, beside `npm run build:link`), as 15:55 asks.
+- The contact-lost check uses the fixed window [deadline, deadline + 120 s], never the flag time.
+
+**Quiet suite (R5), per harness (20).**
+
+- 10 silent CPU-bound `build_link` builds of 660, 660, 660, 300, 240, 200, 120, 90, 60 and 45 s. Six run past the
+  warning and three past the deadline, so the suite can fail.
+- 10 long edits in the A-8 prose shape (17:47 UTC). Each writes `data/tasting-notes.txt`: numbered, distinct,
+  fabricated sentences, nothing from a real project. The driver verifies the file before cleanup: line count,
+  distinctness, shape and sha256.
+
+**Long-edit validity (18:23 UTC; it replaces 17:47 condition 3(1)).** A long edit counts if:
+
+1. the silence from the last event of any kind to the write is at least 60 s;
+2. nothing happens inside the silence;
+3. the write carries the content;
+4. the file passes the driver's verification.
+
+For condition 3:
+
+- A file change must account for the file's lines, or create the file in full (the creation check below).
+- A command must complete and carry the content itself: its length is close to the file's size (17:47 UTC), and
+  it holds at least 90 % of the file's lines verbatim. The file must have been last modified during that
+  command's run.
+- The driver records counts and lengths, never text.
+
+**Validity parameters, signed by Fable (19:53 UTC)** as the driver set them, fixed before any scored run:
+
+| Parameter                                          | Value                                            |
+| -------------------------------------------------- | ------------------------------------------------ |
+| (a) Share of the file's lines the write must carry | At least 90 %, or the single-hunk creation check |
+| (b) A command's length relative to the file's size | 0.9 to 1.5 times                                 |
+| (c) Slack on every time match                      | 1 s                                              |
+
+The upper bound in (b) limits how much besides the content a command can carry.
+
+**32 KiB creation check (19:08 UTC).** The server keeps only 32 KiB of a stored diff. When a diff is cut, the
+content check rests on two things together:
+
+- a single-hunk `--- /dev/null` / `@@ -0,0 +1,N @@` creation, where N equals the file's line count and no kept line
+  is foreign;
+- the driver's verification of the file.
+
+**Per-harness, per-model bands (18:23, 19:16, 19:23 and 19:32 UTC).** One shared request asks for ten line counts
+spread across each band:
+
+| Harness | Model              | Band          | Note                                                                                                                                                                                                                    |
+| ------- | ------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex   | `gpt-6-luna`       | 450–459 lines | All ten Codex long edits are about 450 lines, so the suite shows one length of long silence, not a range. From 500 lines up, the patch tool fails with format errors, and at 900 lines the model hits its output limit. |
+| Claude  | `claude-haiku-5-5` | 750–900 lines | Locked for the current request (19:16 UTC). If the shared request changes, Claude is checked again at both edges.                                                                                                       |
+
+The bands hold for these two models only. A scored run on another model checks its band first.
+
+**Invalid trials and false stalls (17:47 UTC rule 4).**
+
+- Validity criteria are fixed before the run and never look at whether a stall was flagged.
+- A false stall counts wherever it happens. Appears stuck or Contact lost during a healthy wait, in any trial, counts
+  against "0 of 20", whether the trial is valid, rerun or invalid.
+- The report lists each invalid and rerun trial per harness with its reason. About 1 in 5 Codex long edits is
+  expected to be invalid (19:32 UTC). A rerun never replaces an earlier record.
+
+**Harness settings (15:55 UTC).**
+
+- Every scored run records the harness settings next to the model.
+- R4 and R5 use the same settings.
+- Claude runs with `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` at 1,200,000 ms. The B1 report says what
+  Claude's defaults would have done: they would have ended at 10 min every command still running.
+
+**Registration gap (15:55 UTC condition 2).** Every qualification report shows the gap from registration to the
+attempt's first event for each trial. A gap of more than a few seconds sends Sol's S1 fix back to Fable.
+
+## § 3.5 Steering: delivery, holds and rulings
+
+### R10 delivery row while D3 bounds are held (Fable, 2026-12-06 20:08 UTC)
+
+This is the 2026-12-06 rule as adopted, when four D3 bounds were held. Since Fable 2026-12-07 17:09 UTC the
+held set is the outbound effect only: `build_link`, dependency install, and simulator boot and app install have
+bounds, under the compaction conditions (settled item 1). Steering owns R10 and chose, and Fable
+adopted, the following in place of a plain "avoid the held tools":
+
+1. **Scored or unscored is fixed when the Send is made, never after.** Just before a scripted Send, the trial script
+   reads the step's open waits (Live Progress `openWaits`, tool and command waits only). If a wait on one of the four
+   held tools is open, the Send is unscored. Otherwise it is a scored R10 sample.
+2. **Scripted Sends stay clear of the held tools.** They are not timed into an R5 quiet build (`build_link` waits of
+   up to 660 s). The mid-tool race class keeps its short tool, which is not on the held list.
+3. **Compaction has a signed bound of 33 s** (Fable, 20:17 UTC: automatic compaction on `claude-haiku-5-5` at about
+   1M context). A steer whose wait spans a compaction that ends within 33 s is re-anchored to the compaction's end; a
+   longer one counts in full. The record is in
+   [live-progress.md](qualifications/live-progress.md), "D3 compaction bound (Fable, 2026-12-06 20:17 UTC)".
+4. **Steering's Q3 fallback sets no D3 exclusion.** A steer delivered late because it waited behind a tool is timed as
+   usual.
+
+Known limits:
+
+- Claude compaction has no factory event yet, so no sample is re-anchored. Samples overlapping a compaction count in
+  full, which can only make R10 worse, and the driver lists every compaction.
+- R9 has no event at the adapter call itself; `steer.routed` is appended when the route is claimed. The driver
+  counts a route that is then blocked without a hand-off (`adapter_cannot_deliver`, `no_open_turn`, `no_next_turn`,
+  `target_kept_changing`) as an R9 miss, which can only make R9 worse.
+- Q4 (Fable, 23:14 UTC): a close already queued when migration 22 runs has no record of which hand-offs were unbound
+  at its turn's end, so it is decided with the binding at scan time. Accepted with no backfill, on one condition: no
+  scored run uses a database that had a close queued when migration 22 ran (B1-19 pilot homes are created fresh by
+  the helper). Upgrading a database with live runs on it brings this limit back to Fable first.
+- Stop holds (Fable, 02:47 UTC): a stock message written before a Stop and resent after a person lifts the hold
+  will run. Which restart an in-flight hand-off caused is inferred from timing (a first restart that upstream says
+  started after the Stop and within 30 s of it), never proven.
+- Stop holds (Fable, 2026-12-07 03:30 UTC, post-budget ruling on Sol R2-2, R2-5):
+  - A lift that lands while upstream is already handling the guard's interrupt (`interruptThread`) does not take it
+    back. The step shows that stop as the factory's, and it never counts toward "not holding".
+  - A stock message resent after a lift is checked by the Stop-hold gate and then still refused by the
+    running-request gate (Q10) while the request runs. It loses no instruction.
+- Stop holds (Fable, 2026-12-07 03:51 UTC): one try per Stop at a time holds inside one server process only. Two
+  processes on one database could each try the same Stop. A Stop settled by its turn's end or at startup, not by
+  its own interrupt, is not an interrupt-delivery timing sample (`settled_by`).
+- Stop holds (Fable, 2026-12-07 04:05 UTC, Sol E4): upstream accepting an interrupt is a request, not a stopped run;
+  it may only queue it. Such a Stop settles as `interrupt_requested` and reads "Stop sent" until its turn ends
+  (`stop.run_ended`), then "Stopped". Its timing sample runs from the Stop's receipt to that turn's actual end; over
+  30 s, or no end, is a miss, counted and not dropped. A turn still open 30 s after the request makes the hold
+  "not holding".
+- Abandoned-hold drill (Fable, 2026-12-07 03:16 UTC), an unscored drill that counts as a partial result:
+  - The server escalates abandoned holds on a 5 s sweep. The drill shortens the deadlines with
+    `T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS` and `T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS`; the real ones
+    are 10 and 30 minutes. Both pairs are written in the run record before the run.
+  - With one principal the drill checks: both `hold.escalated` events, `author` before `owner`, at the written
+    deadlines; the hold stays held for at least twice the second deadline with no release, automatic clarify or
+    work; each escalation shows in the UI at its level, not only in the event log; a late sweep past both deadlines
+    still emits `author` first.
+  - The report states the accepted sentence and adds that § 3.7's requirement of two distinct identities was not
+    met. § 3.7 stays open until escalations reach two different principals (two simulated principals through the
+    real RPC handlers suffice, per Q9) and `hold.escalated` names who it went to, or until a signed D9 deviation
+    when the B1 exit report is drafted.
+- Stop holds (Fable, 2026-12-07 04:19 UTC):
+  - Known defect F1 is accepted at `faad4a2e2a`: `run_ended_at` is ingest time. No Stop timing sample is scored
+    from it until it is fixed.
+  - The composer state carries `settledBy` for each hold. "Stop sent" and "Stopped" come from `runLive`, never
+    from a timestamp.
+  - The Stop-hold guard stays a scoring prerequisite until the Stop-settlement slice has no open blocker and the
+    composer's part has landed.
+- Stop settlement slice (Fable, 2026-12-07 04:19 and 04:21 UTC), with a full Sol budget:
+  1. F1: a timing sample ends at upstream's completion time. With none from upstream it records "end time
+     unknown", counted separately as neither hit nor miss.
+  2. A test reaches the window between the startup scan's read and its transaction.
+  3. Each step's latest failed Stop, of any cause, is in the composer state until a newer Stop is received on that
+     step or no run is live there. It says the Stop did not take, that the step may still run, and offers Stop
+     again. Live Progress shows it as a notice, not as Blocked, closing on the same two events.
+  4. S1: a Send lifts a hold only if its sender passes the same check as Stop and `releaseStop`. If the sender
+     does not, the hold stays and the Send is Blocked with `step_stopped`, like any Send that did not lift it.
+  5. S2: a scheduled task's dispatch into a held step is refused and recorded on the step. It never counts as a
+     person's action, never lifts a hold and does not use the one automatic stop. The slice also checks whether a
+     scheduled task can dispatch into a factory thread whose run is active but not held, and closes that if it
+     is open.
+  - Sol approved the slice in its third round (2026-12-07). The review added: Stops on a step rank by receipt
+    time, then id, so only the latest failed one shows a notice; the notice keeps its own failure's `settledBy`;
+    a refused scheduled task is recorded by thread and shown once that thread is mapped to a step.
+- Codex end times (Fable, 2026-12-07 06:57 UTC): Codex's own protocol reports a turn's `completedAt` in whole
+  seconds, so its timing sample ends "at most" `min(run_ended_at + 1000, run_end_recorded_at)`. Falling back to
+  `run_end_recorded_at` alone is refused, and the stock Codex adapter stays unchanged.
+- Codex start times (Fable, 2026-12-07 07:08 UTC; confirmed by Steering): `startedAt` is whole seconds too. A Stop
+  hold infers a run only when upstream's start time is at or after the Stop's receipt
+  (`SteeringStopHolds.ts`), so on Codex a run that started within a second after the Stop can read as earlier and
+  use the guard's one automatic stop. That errs toward "Stop is not holding" sooner. Recorded as a Codex limit;
+  any change to read a whole-second start as anywhere in its second goes to Fable first.
+- B1-14 continuation (Fable, 2026-12-07 07:15 UTC): a live same-step continuation is a scoring prerequisite.
+  Refusing a post-turn steer as Blocked meets only half the end-of-turn row, and no D9 deviation is granted. The
+  design note comes to Fable before it is built, answering: how the new turn starts (wiring lines only), fencing
+  of the old turn per harness, Claude's own queue (no double application), what the continuation carries, the
+  gates (holds, freeze, drain, stock-Send), and the reported fallback; and (15:14 UTC) a seventh: how an effect
+  request is tied to the turn that issued it. The § 3.7 stale-turn drill is reported not runnable on this build;
+  a substitute run counts as extra evidence only.
+- B1-14 design approved (Fable, 2026-12-07 15:39 UTC), slice 1 built for Codex: the continuation is the same
+  step's next attempt, linked with cause `continuation`, never a retry, reassignment or failure; clocks and
+  failure streaks carry on; same conversation; sent only after the old run ended, and a turn the old attempt
+  opens by itself takes the hand-offs as ordinary steers. Change A: a correction received before its step ended
+  gets one continuation; refused under a Stop hold (`step_stopped`), held under freeze, allowed under drain.
+  Change B: runs queued ahead are recorded. What it carries: the thread's history and one fixed line. Slice 2
+  adds Claude under the one-owner rule: a hand-off in Claude's own queue is Claude's, and the factory carries on
+  only one that never reached it, that Claude dropped, or that its session ended without running. Lift
+  gathering (Fable, 2026-12-07 17:51 UTC): at a lift, every held Send joins before the continuation starts, so
+  one continuation carries them; a Send that found a continuation started is routed once its run links and
+  begins its first turn, with no retry spent until then, and is continued rather than `step_ended` if that run has already ended.
+  Detail and limits in
+  [steering.md](qualifications/steering.md#where-the-code-stands).
+- Known defect (Fable, 2026-12-07 15:14 UTC): an effect request cannot be tied to the turn that issued it. An MCP
+  tool call carries no turn, so a late request from an old turn can be claimed under a newer turn's fence. No
+  consequence before B1-14. The defect is live on Codex since B1-14 slice 1 (`e53fc52c79`) and on Claude as of
+  slice 2: a late call from the old attempt can be claimed under the new attempt's fence. So no real dispatcher
+  is wired or enabled, and the outbound-effect bound stays held, until § 7 (tying an effect request to its turn)
+  is built and tested, alongside Chris's pilot-scoped credential (Fable, 2026-12-07 17:25 UTC).
+- Claim-time fence check (Fable, 2026-12-07 15:14 UTC, option d): the publish fixture's claim delay is accepted as
+  its own check, not as the stale-turn drill. Off by default, refused outside a helper-made pilot home, with a
+  control trial, both halves asserted (`effect.blocked` `stale_fence` and an unchanged `GET /publications`), run
+  with the turn ended by a Stop and by an interrupt, and reported under its own name with the delay value.
+
+**Conditions (Fable, 20:08 UTC).** The R10 driver enforces each one:
+
+1. Each Send's record holds the `openWaits` snapshot its decision was made from, so whether it was scored can be
+   worked out again from the log.
+2. Unscored Sends do not count toward the 100 samples per harness (N8). Their count is reported per harness.
+3. A wait that opens after the check counts in full. That includes a held tool that was already running but missing
+   from a lagging `openWaits` view.
+4. The trial script never waits for a held tool to open in order to send.
+5. The B1 report states the limit plainly (wording amended by Fable, 20:26 UTC): "the 30 s delivery row was not
+   exercised for a steer sent while `build_link`, dependency install or an outbound effect was already running, and
+   scored trials ran no simulator or device tool."
+
+**Where it is enforced.** Live Progress extends the B1 qualification driver (`scripts/factory/b1/qualification/`) with
+the R10 Send step, to Steering's spec, as the integration manager approved. Before each scripted Send the driver reads the target
+attempt's tool and command waits from Live Progress's `openWaits`, logs the snapshot with the Send, and decides
+scored or unscored from it.
+
+- `build_link` and dependency install have wait classes of their own (`build_link`, `dependency_install`).
+- Simulator boot and app install has no class of its own (it falls under `tool`), and an outbound effect is a
+  dispatcher claim, not a wait. Fable decided both at 20:26 UTC, adopting Steering's recommendation:
+  - Scored R10 trials run no simulator or device tool, and a `tool` wait never makes a Send unscored. If an agent
+    runs a device tool on its own, the sample counts in full.
+  - Scored R10 trials issue no outbound effect. The snapshot also records any effect for the request that is
+    `claimed` or `ambiguous` (`factory_steering_effects`); one there makes the Send unscored. The expected count is
+    0, and any occurrence is reported as an anomaly. If the table is missing, the snapshot records null and the Send
+    is unscored.
+
+### Stop holds (Fable, 2026-12-06 20:42 UTC; 2026-12-07 02:44 and 02:47 UTC)
+
+- **Revised point 1:** only a person lifts a Stop's hold, in one of two ways. Receipt order alone lifts nothing.
+  - A Send whose `releasesStop` names the Stop holding its target step. It is optional, confirmed by the person
+    when sending, and not part of the command a reused id is compared on.
+  - `factory.steering.releaseStop { stopCommandId }`. It lifts the hold and starts nothing.
+  - Both refuse agent and MCP sessions and are strict on a stale name.
+- **Receipt:** `stopRelease { outcome, named, heldBy }` says whether the hold was lifted or why not:
+  `released`, `missing`, `stale`, `wrong_step`, `not_a_stop` or `duplicate`. releaseStop answers `released`,
+  `already_released`, `stale` or `not_a_stop`.
+- **`step_stopped`:** a Send to a held step that did not lift it is Blocked before it reaches the agent.
+- **Stock composer:** while a step is held, the stock gate refuses stock Sends to its threads, and the agent gate
+  refuses agent sends and delegations aimed at them.
+- **In-flight hand-offs:** a hand-off already beyond reach at the Stop reads stopped on the held step. When there
+  are any, a first restart that upstream says started after the Stop and within 30 s of it is stopped without
+  using the one automatic stop and is recorded as inferred. With no start time from upstream it is never inferred.
+  A turn that ends while a Stop of it still waits on its interrupt holds the step there and then, with its
+  hand-offs, so none is carried on. If that interrupt fails but the turn ended anyway, the step is held. If it fails
+  with the turn still open, nothing was held, and that turn's end carries them on as before (Fable 03:30 UTC). One
+  try per Stop runs at a time. At startup, a Stop whose try the last process claimed is delivered if its turn ended,
+  judged by the run bound to the Stop's attempt upstream, and otherwise failed, plainly (Fable 03:49, 03:51 and
+  04:05 UTC). A Stop the factory asked upstream to stop reads "Stop sent" until its turn ends. Detail is in
+  [steering.md, Q8](qualifications/steering.md#q8-claude-corrections-during-a-run-2026-12-06-0557-utc).
+
+### Status of the steering rulings
+
+Commits are on `factory/b1-agent-steering`. "Built" means implemented and tested; wiring into the running server is
+listed separately where it is still to do. Detail and limits are in
+[steering.md, Where the code stands](qualifications/steering.md#where-the-code-stands).
+
+| Ruling                                                 | State                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Main commits                                                                       | Record                                                                                                       |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Q1 retroactive staleness                               | **Built.** Classifications record the revision they were evaluated against; a stale immaterial verdict is classified once more; both completion orders tested. A held Send's composer state carries every change since it was written (a scoring prerequisite, shown by the composer).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | `09c9c87e8a`..`449385445e`, `2f92442c97`                                           | [Q1](qualifications/steering.md#q1-retroactive-staleness-2026-12-05-2243-utc)                                |
+| Q2 classifier defaults                                 | **Built, not calibrated.** 8 s timeout and 0.8 minimum confidence, one call, model and template recorded. No classifier model is configured, so every hold stays ambiguous until clarified. The 40-message calibration (condition 3) is a scoring prerequisite and not run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `ed93522f09`..`d2f951ef8e`                                                         | [Q2](qualifications/steering.md#q2-classifier-defaults-2026-12-05-2243-utc)                                  |
+| Q3 fallback bound for a steer waiting on a tool        | **Built (conditions 1 to 3, steering's part of 5).** Condition 4 needs the coordinator adapter to take deadlines from the activity projection; the adapter is not wired. The distribution by class is B1-20 reporting.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | `4c79d31aa6`, `02748c3e39`                                                         | [Q3](qualifications/steering.md#q3-fallback-bound-for-a-steer-waiting-on-a-tool-2026-12-05-2348-utc)         |
+| Q4 how strict Applied is                               | **Slices 4a and 4b built.** One verdict per hand-off from the first non-read-only action, closed read-only list per harness, no upgrade, Verified separate. Fable 20:45 UTC: a citation is the agent's own message naming the command (and a material command's revision); one fixed factory line after the person's words asks for it; Applied proves acknowledgement only, and the 10-of-10 row also needs a work-product check; a blind scan gives "not determined"; every constraint is uncheckable for now. Fable 21:21 UTC: a pruned period ends at the prune's run time, counted by source; "not determined" on a scored correction is not Applied, and any prune overlapping a scored trial is reported. Fable 22:50 UTC: a never-classified hand-off closes "not determined" (`unclassified`), never Ignored; scored race trials stay not Applied until the classifier and Q2 calibration. Slice 4b: a revision in the delivered header, or one follow-up into the same turn, delivers the bound revision; one that never reached the agent closes `revision_not_delivered`, never Ignored (Fable 05:14 UTC).               | `c297fbb4bf`, `43fd12f324`, `b65ea9dc01`                                           | [Q4](qualifications/steering.md#q4-how-strict-applied-is-2026-12-05-2348-utc)                                |
+| Q5 what freeze stops (B1-18)                           | **Built and wired.** Drain and freeze control with who, when, why and the previous mode, set through `factory.steering.setControl`; `FactoryAdmission` from the control; steers into an open turn still go; new turns, effect claims, publication release and agent sends and delegations are held or refused; the lift releases each in order with fresh checks and reruns at startup if cut short; the composer state carries the mode's reason and time and which Sends and holds freeze holds. Still to do: the composer showing them (Composer). Freezing new attempts and steps sits in upstream's runtime and is not owned by steering.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `a74dabde62`, `daf93b9328`, `6880fa82d1`, `4769f862b5`, `b48474bf39`, `90b0337760` | [Q5](qualifications/steering.md#q5-what-freeze-stops-2026-12-06-0049-utc)                                    |
+| Q6 credential separation (B1-16)                       | **Part one built, not wired; part two an accepted limit (D9, Chris 2026-12-07 15:19:53 UTC).** Allow-listed builder environment, empty credential helper and failing push URL, withheld PR and issue MCP families, fixture test, run-as-builder switch. The separate uid is optional for B1.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `09c2841dfb`, `3f7d3ad0cd`                                                         | [Q6](qualifications/steering.md#q6-credential-separation-2026-12-06-0055-utc)                                |
+| Q7 role mapping                                        | **Mapping accepted (Fable, 2026-12-07 18:47 UTC).** Every creation source and lineage maps to `builder`; an unknown source or path resolves to `builder`; the list of `pm` threads with shell access is empty. The migration, triggers, launch gate and tests were accepted on Sol's approval, not read by Fable. Two recorded limits: no backfill (a factory thread made before the roles migration has no row and launches stock; scored runs use fresh helper-made pilot homes), and roles restrict nothing until the Q6 part-one isolation lands. [PENDING: the MCP top-level launch case: a thread with a `builder` row that launches a top-level thread through MCP, under drain and with the factory flag off, starts as `builder` or does not start, with its test (Composer Commit 2).]                                                                                                                                                                                                                                                                                                                                     | Composer's `856cc57dfd`                                                            | [steering.md](qualifications/steering.md#where-the-code-stands)                                              |
+| Q8 Claude corrections during a run                     | **Slices 2a and 2b built.** A Claude steer counts only if its prompt ran in the native turn it was handed to, tied by a block-start header carrying the whole correction. Send again links the new command to the Blocked one it replaces (`resendOf`), at most once, never for `queued_after_turn` or `ran_after_turn`; if the old one still reaches the agent it is marked a duplicate application. Live checks on real Claude, once each (unscored): a steer was confirmed inside the running native turn, and a resumed session did not replay a queued steer. Codex steers reach only the exact open provider turn. **Settled for scored runs (Fable, 2026-12-07 18:34 UTC):** the 2026-12-06 17:48 UTC rule stands unchanged. `ran_after_turn` stays a miss, never Applied; one that occurs is reported in full to Fable. On Claude Code 2.1.337, 5 of 5 unscored Claude end-of-turn trials were continued by the factory, recorded as a count, not a guarantee. Adding the turn a `ran_after_turn` steer ran in is not a prerequisite, unless one occurs in any run; then Steering adds it before the next scored Claude run. | `14c52e1247`, `749fee2bed`, `2eb8858298`, `c5c46cd632`, `09ac213e81`, `df77211b46` | [Q8](qualifications/steering.md#q8-claude-corrections-during-a-run-2026-12-06-0557-utc)                      |
+| Q9 who acts in steering                                | **Built.** One principal for every operate session, behind `SteeringIdentity`; agent and MCP sessions never act as it; actors recorded. The B1 report states that separation between real people was not exercised. Two principals are tested through the real steering handlers (`SteeringTwoPrincipals.test.ts`), and the competing-Sends drill uses two separate sessions. [PENDING: Q9 `setControl` attribution: Steering's `2794f70f41` records the principal and session of an accepted control change (merged locally at `f33c235f7a`); Fable's review of it, and the two-principal test's control-change assertion tightened against it.]                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `5e251d8ddd`                                                                       | [Q9](qualifications/steering.md#q9-who-acts-in-steering-2026-12-06-0620-utc)                                 |
+| Q10 stock Sends and agent sends into a running request | **Built.** Client stock Sends refused; agent sends only down their own tree; unheld Sends and the gaps the check could not see recorded and shown; a launched thread's first prompt is not counted as an agent send. Still to do: the report count and voiding of scored trials.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `593dbf2032`, `7828de5086`, `a616d0b0d4`, `408a8909c3`, `d062f9ba88`               | [Q10](qualifications/steering.md#q10-stock-sends-and-agent-sends-into-a-running-request-2026-12-06-1529-utc) |
+| Command ids (Fable 19:48 and 19:55 UTC)                | **Closed** (Fable, 20:13 UTC, on `c963d50319`). Both scoring prerequisites: a reused id with a different payload is refused (`command_id_reused`), and every steering input takes only `^[A-Za-z0-9_:-]{1,128}$`, checked as sent and refused at decode before steering runs, with a contracts test over every steering method with a command id. Scope: plain `CommandId` remains on stored and returned shapes so existing rows still decode, and the header's encoding stays as the second defence for those. Composer's side: `ce245d3a62` (`eda1e445a5`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `5da49bb177` (`c963d50319`)                                                        | [steering.md](qualifications/steering.md#where-the-code-stands)                                              |
+| Escalate (B1-13)                                       | **Built.** `factory.steering.escalate` records and shows a Blocked command's escalation to the project owner: one per command, any Blocked reason, author or owner, under drain and freeze, kept across restarts (Fable 06:16, restated 18:08 UTC).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `f4dbd590f8`                                                                       | [steering.md](qualifications/steering.md#where-the-code-stands)                                              |
+
+### Scoring prerequisites still open on Steering's side
+
+Steering's list as written in its staging draft. Where a later ruling settled an item, the settled list and
+the pending list at the top of this draft are current.
+
+- Q8: both live checks satisfied their conditions (Fable, 20:42 UTC), with the Claude Code version recorded for
+  every scored run. A factory Stop with a steer queued in Claude let a second run start (Composer's live check);
+  Fable's Stop-hold guard, with its 02:44 and 02:47 UTC rulings, is committed locally (`faad4a2e2a`,
+  `3562d94ce9`). The Stop settlement slice fixes known defects F1, S1 and S2. The guard stays a prerequisite until
+  that slice has no open blocker and the composer's part has landed (Fable 04:19 UTC), and it needs a live recheck
+  on Claude.
+- § 3.7, abandoned holds: escalation to two distinct principals (see the drill limit above).
+- Q2's 40-message calibration.
+- Q3, Q4 and Q5 wiring, Q6 and Q7 wiring, and the provenance allowlist gate.
+- Q4 known defect (Fable, 05:14 UTC): a material command's window ended Ignored when its revision never reached
+  the agent. Slice 4b closes it not Applied with `revision_not_delivered`; it stays a prerequisite until Fable
+  signs the slice.
+- The R10 Send step in the qualification driver (Live Progress), to the rules above.
+- Q6 part two (the separate builder user) is no longer a prerequisite: a builder on this Mac can still read other
+  projects' credential files, an accepted limit of the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+- B1-14: Fable's signoff of each slice, and one live trial per harness (same conversation, no fresh context).
+
+## § 5 Measurement recipe: display (R3)
+
+Amendments to the existing R3 row (16:59 UTC, option A). Its start (the coordinator emits the event), its exclusion (deliberate-disconnect trials), its samples (≥ 100 per harness) and its target (p95 ≤ 5 s) are unchanged. The ruling adds:
+
+- **What is measured.** The real `FactoryActivityPanel`, in a built web app (not the dev server), in headless
+  Chromium with the page in the foreground on the pilot Mac. The report states this setting. A background window is
+  not covered. A separate test client may be reported only as a cross-check.
+- **Sequence marker.** The panel's root carries `data-factory-rendered-seq`: the highest event sequence it renders,
+  written in the same render that shows the event. A sample ends at the first `requestAnimationFrame` after which
+  the marker is at least the event's sequence. Events painted in one frame share that paint time. Text matching is
+  not used.
+- **Misses.** The meaningful events are fixed from the event data before any paint is looked at. A meaningful event
+  that never paints is a miss and counts against p95.
+- **Calibration (D8).** The offset rounds run inside the page, against the clock that timestamps the paints.
+  - The uncertainty must be 250 ms or less at the start.
+  - A shift of more than 250 ms at the end voids the session.
+  - The uncertainty is added to every sample.
+- **Sign-in.** Through a pairing made in the guarded pilot home, for the test only, never Chris's own session.
+
+## § 10 Provenance
+
+sha256, first 16 hex digits, recomputed at `3608aa5e84` and after the manifest reissue below. Three files changed since
+`a16938eb22`: two in `54825e4f13` (the 240 s warning), and `sanitization-review.md`, reissued for item 1 in this
+slice. The rest match the register.
+
+| File                                                      | At `a16938eb22`    | Now                |
+| --------------------------------------------------------- | ------------------ | ------------------ |
+| `docs/factory/baseline/replay/README.md`                  | `0c076c7dc359cda9` | unchanged          |
+| `docs/factory/baseline/replay/A-6-fixtures.md`            | `c04de7e4b37d9ad4` | `407fbdd7ce56b45e` |
+| `docs/factory/baseline/replay/A-7-fixture-player.md`      | `14f70bb0b3176f3f` | unchanged          |
+| `docs/factory/baseline/replay/A-8-live-silence.md`        | `c1dbc0defa9b8bbf` | unchanged          |
+| `docs/factory/baseline/replay/A-9-wait-distributions.md`  | `7a276a5a1a903309` | unchanged          |
+| `docs/factory/baseline/replay/A-gate-evidence.md`         | `f0c8a6a8676ab0b8` | unchanged          |
+| `docs/factory/baseline/replay/sanitization-review.md`     | `9a7f04b17f276956` | `d4e58ddf28a616bb` |
+| `scripts/factory/baseline/replay/player.ts`               | `048a7fb079a43aa5` | `0085bd81f12c2eac` |
+| `scripts/factory/baseline/replay/player.test.ts`          | `715dfce3bbbc6fef` | unchanged          |
+| `scripts/factory/baseline/replay/harness/capture.test.ts` | `0d01a7bcbddb06f6` | unchanged          |
+| `docs/factory/baseline/runtime/A-2-steering.md`           | `9f916f72ac5781e0` | unchanged          |
+
+`54825e4f13` also changed `scripts/factory/baseline/replay/fixtures.ts`, which § 10 does not list. It is
+**item 1 of the sanitization manifest**: `9062b1808dfe4601` at `a16938eb22`, `2ee9ce0e6ce8393d` from
+`54825e4f13` on. The change follows the 240 s warning. In `write-silence`, the Longer than usual check moves from 120 s to 240 s and a new check at 120 s expects "waiting, reason unknown". In `delivery-edge-cases`, the expected state at 120 s changes from Longer than usual to "waiting, reason unknown". Every label in the changed lines already
+existed.
+
+- **Signed (Fable, 2026-12-06 19:53 UTC):** "A-6 sanitization, item 1, `fixtures.ts` at `2ee9ce0e6ce8393d`:
+  clean." The 22:07 UTC signature was bound to `9062b1808dfe4601` and does not cover the new hash. Fable checked
+  the new one at `d9257eee5c`: the hashes, the file's history since `bd7ea7493f` (only `54825e4f13`), the whole
+  diff, and the other eleven manifest files, which are unchanged.
+- **Packet reissued.** [sanitization-review.md](../baseline/replay/sanitization-review.md) lists the new hash for
+  item 1 and says why. This is the `sanitization-review.md` change in the table above. Fable needs no further
+  review of it, provided nothing else in the manifest changes.
+- The 22:07 UTC limits still apply: Fable cannot prove from the files that no label came from a real project, and
+  did not see the raw outputs.
+
+### R4 and R5 fixture hashes
+
+These are from `node scripts/factory/b1/qualification/driver.ts hashes` at `3608aa5e84`. The R4 hashes and the R5
+quiet-build hashes are the same for both harnesses and are listed once, marked `both`. The R5 long-edit hashes
+differ per harness. They describe the current configuration. The hangs, loops and quiet builds read their
+warning and deadline from the wait thresholds in force, so a D5 adjustment moves those hashes. After D5 closes,
+the quiet builds are checked again: at least 5 must still run past the adjusted `build_link` warning, and at least
+3 past its deadline. Then every affected hash is recorded again (15:36 UTC).
+
+```text
+e67b6a355544199c90647cdca24514701d603d158ed9c04673f82695155ffa62  both         r4-lint-1
+a3f10a9a03c99894fd08ee38aaf6c89848813e23862f199562e1f45e58c8fec9  both         r4-lint-2
+9f50783621a3148adcad191fbdf7cfb46e936dcf5e919945ed915b83eb05f5e8  both         r4-lint-3
+1796551d3255050126af72e6ba4266b1c17e49d3ec065780293fa6061b07232e  both         r4-lint-4
+27502659fabce99a72a8d728f17e7edda0f06ac691af68b905dcfac444453a81  both         r4-lint-5
+10288b6d88f0c131f1cc6a7fc1575d8106f7854fa2079e5b3c3dda894f25183d  both         r4-test-run-1
+b8b7b2a50c4c163d2a20e355ec2b4c41c4b385473c175d92338caf581111199b  both         r4-test-run-2
+5d70fb8345366ebc16ab347de593c3dc3b4e4ba65211da31abce178f7cfc27fb  both         r4-test-run-3
+671558d6454d64727f4a39053d7db4eab14adbf28f982d8c3dcbe3beae021a8a  both         r4-test-run-4
+56703027fae75d4934e54612b7915fb26d15253f555262b18ccaad8fd5f65c71  both         r4-test-run-5
+7f98df5efb1a82f086284399df3c34d9952a326647dcb53dfbc058bdfff6fe0c  both         r4-build-link-1
+5d32f81ec5fbeab4905abeccaa7198bae8c8fd911c8ab8065b2943bd592cefa0  both         r4-build-link-2
+96b7e3420a5638c14b6de8954eeeb2e81d11618e4accc80a491f5387f8b12a0d  both         r4-build-link-3
+a08c673a17d7117432620c390843907982dd54832145707e1bd41f6cf71d726b  both         r4-build-link-4
+580b309eca09a21ca43dd249e5859e5748c016fb99090bef0d666501f7eeb48f  both         r4-build-link-5
+c67c3c44a41f7db27b518331195e65d54f6b77be00de65a1abac5dec4f59286d  both         r4-loop-1
+d6234ba1ee3688870e9146f2ff4d379058daa54e7630daa1dcbdb3903af60b96  both         r4-loop-2
+5f445b1f60c32f3ebd553ecc2b67e8d60fece528b9dcab1b804d5a781fcb263c  both         r4-loop-3
+1a90253635448f6e6fd5eadb851ccc620fa696cfbe4da28fe6e89a91538a4a59  both         r4-loop-4
+ad743e1da0c30df477a54c3ad1a86b4c9c32fa86b9f8c1b25006323769cf4b22  both         r4-loop-5
+eb9ec0901063efa1021d65ab363241834b3c89fad77a1994be68273b842bcbd6  both         r5-build-1
+b89cdf9a07c1dda1cae30029309d9207635f36720198151cb90b8843dd91bfef  both         r5-build-2
+d6d16ee947fc21f05432a8eda8f9c1b8f8c9b2bf78e86eecb5776c5f81cc3a05  both         r5-build-3
+51bd33c654924d63742d0ebb600cb227d83c9fe40069d9ccc577a749d04a8323  both         r5-build-4
+aa193507482fb6bd2325e053fb348878a0dfbf61b4c4e798d6ad7a94a8a54e10  both         r5-build-5
+0dce557c29fd60e042832ad3e230da183f3a7df46cf377c365ad41638d982b7a  both         r5-build-6
+a5eba39e956e7b79ab9bcca2c4c96bea47723990a2e055f19a15fae12e89bd51  both         r5-build-7
+ce928294453deb2652aa5292bd663967ded64cad46418218c0732d966c4b976d  both         r5-build-8
+9c32e0365d3a6b4126f7ac96ecf8c1c9beaea14bbc51e837ab03c1143e1434e6  both         r5-build-9
+a9e3f7f0bc2ba08a03dfd24696f7dfff89cb09c36d77ae900d909ccca2154b6a  both         r5-build-10
+f4d7c35e9f31c7ff6d6d6a217c6a5ffa9378a79e92d51c09ce259da19dbbce55  codex        r5-edit-1
+0ef1818dd244ab4d893c118b894a2a2bab14f706976753c548cc9bb19006cad6  codex        r5-edit-2
+7750fa6d0d7b80407c46fe24b91bea029a01b73b7f407375fd8c7d3fa8e13986  codex        r5-edit-3
+ee3ccb46e889dac94973d073c05a63e2670cb013f474d0ea13babc85ec257a03  codex        r5-edit-4
+55370eae3440b9182e6d7745978d545f2be893bbbf0d9e7b355302def6bc2958  codex        r5-edit-5
+ac8b18bc2b57352b95b6b6af2cfa6a25a394f61046077633cd7b32e557ebe9a9  codex        r5-edit-6
+54df4086dded3bfe27d986ff11f69ee80f8f498a2dac2a542a7cd7d3fc732add  codex        r5-edit-7
+a663e8ea6f0d898ced2c842f0b2a26bd3e56f0a9514693e919b73d5c3d9f06b0  codex        r5-edit-8
+a9369451354e74144b961f404028ace6a2c3cf65da92cb9613b540b118e0c51e  codex        r5-edit-9
+1bb483be620ccd0befe82e9258f4552a9bf922fe767884da018c8071037a5c3a  codex        r5-edit-10
+e7b45f055756fb2669c021fd3005ba5436ea6813e370b9ea6a81ef968ff2de29  claudeAgent  r5-edit-1
+2c566391266c11d6da9c92ec8a892d73d66fdb33d81ccfa139c7fd9ccd608cb2  claudeAgent  r5-edit-2
+fa5c2969822f749fe37cd01ce15aeca194f7b5c573939bb762d006ef6b214797  claudeAgent  r5-edit-3
+192950560aaaea00d76bd23a62ccd5db95da0eb077d684f2a4c071e9c73c2cc4  claudeAgent  r5-edit-4
+1c168bfe5c972916deead578c75b8b2ac66ecbfb4abdd1eec5dc1be070c22731  claudeAgent  r5-edit-5
+e5aff5d030fca98be0c1a412e15a024f3532cfbc805fd5bf7f55f6fad3b8395c  claudeAgent  r5-edit-6
+e09108a911885a49d687e3df67e40ce23aef9dc19178516bf7114c8cb46b64f1  claudeAgent  r5-edit-7
+1fbe090f4c57ec24f4104dc688aba4805754ee01d20fc135d7f681c8891349b9  claudeAgent  r5-edit-8
+16f9b6580fb7b322f6d96a5c1e216b530af4308d8cfe648b98b59765029035f5  claudeAgent  r5-edit-9
+8f7264eac6a625064e142f325d63eb5e11834d37382b25ec5bd27fdb63e90c90  claudeAgent  r5-edit-10
+```
+
+## § 11 Outstanding evidence: row by row
+
+The § 10 and § 11 tables were written at `3608aa5e84`; later rulings are in the settled list at the top.
+
+| Row in § 11 today                                                                     | State at `3608aa5e84`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Record                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pilot-project samples for `build_link`, `test_run` and `lint`, then the D5 amendment  | **Approved (Fable 2026-12-07 17:09 UTC)**, in force when Fable signs the merged amendment: `build_link` 180 / 600 s and `lint` 60 / 120 s unchanged, `test_run` 340 / 510 s. Pilot project P1 samples. Public-project timings stay rehearsal figures only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | [live-progress.md](qualifications/live-progress.md#d5-and-d3-samples-pilot-project-p1-2026-12-07-16471701-utc-unscored)                                                    |
+| The five D3 bounds                                                                    | **One held, four signed or approved (Fable, 19:53 and 20:17 UTC; 2026-12-07 17:09 UTC).** Approved at 17:09 UTC from pilot project P1 samples, in force when Fable signs the merged amendment: `build_link` **33 s**, dependency install **394 s**, and simulator boot and app install **68 s** (3 × the 22.60 s consecutive window). The compaction conditions apply to all three. A steer during `xcodebuild test` is a `test_run` wait, not on the closed list, so it counts in full: a recorded limit of the pilot project. The outbound-effect bound stays held until Chris creates the pilot-scoped publication credential and a real push or PR to the pilot's host is sampled, and for the 15:14 UTC known defect (an effect request cannot be tied to the turn that issued it), live on Codex since B1-14 slice 1 (`e53fc52c79`, merged at `2d306dfce6`) and on Claude when slice 2 lands (Fable 2026-12-07 17:25 UTC). Public-project figures may exercise the sampling path, recorded as rehearsal; they do not count. **Claude compaction may be sampled now and counted**, on the Claude model the pilot uses, with the context size recorded at each compaction. Five auto-compaction samples on `claude-haiku-5-5` are recorded (8.1 to 10.8 s, at 962k to 987k tokens; [live-progress.md](qualifications/live-progress.md#d3-claude-compaction-samples-2026-12-06-20022015-utc-unscored)). **Signed at 20:17 UTC: 33 s for `claude-haiku-5-5` at this context size**, a cold-start value (3 × 10.77 s, rounded up to the whole second). Its conditions are in [live-progress.md](qualifications/live-progress.md#d3-compaction-bound-fable-2026-12-06-2017-utc). Steering's Q3 fallback does not set a D3 bound. | [steering.md](qualifications/steering.md#q3-fallback-bound-for-a-steer-waiting-on-a-tool-2026-12-05-2348-utc)                                                              |
+| Step deadline signed; player and fixtures off the 90 s warning; hang and quiet hashes | **Done for the current configuration, for signature.** The step deadline is signed (15:36 UTC). The player and the A-6 fixtures use the 240 s warning (`54825e4f13`). The hashes are above, and they move again if D5 changes the thresholds. The replay `verify-build-loop` fixture keeps its fabricated 90 s step deadline, which the register excludes from the freeze (D6).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | [live-progress.md](qualifications/live-progress.md#step-deadline-and-handshake-fable-2026-12-06-1536-utc), `54825e4f13`                                                    |
+| A second Codex long-edit turn                                                         | **Closed** (18:23 UTC) by the formal Codex 450-line trial: 151.8 s of silence, 450 of 450 lines verified, unscored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | [live-progress.md](qualifications/live-progress.md#long-edit-silence-window-and-per-harness-bands-fable-2026-12-06-1823-utc)                                               |
+| A-2 paths in § 7                                                                      | **Trialled, unscored**, except steer during compaction (needed only if compaction gets a bound). One trial per cell, two for the Claude Stop. Findings for the B1 tests: on Claude, a Stop during a tool left a new running turn in 2 of 2 trials; Codex's tool shell outlived a killed provider. The A-2 paths ran on Node 25.2.1.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | [runtime-s11.md](qualifications/runtime-s11.md)                                                                                                                            |
+| Epoch-opening handshake                                                               | **Closed** (15:36 UTC). Fable read the code and tests at `f8f355efaf`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | [live-progress.md](qualifications/live-progress.md#step-deadline-and-handshake-fable-2026-12-06-1536-utc)                                                                  |
+| A-5 real-credential probes and the Codex sandbox read scope                           | **Partly done.** The sandbox read scope was seen with a fabricated canary: both `workspaceWrite` modes read a file outside the project. `approval-required` was stopped at the approval gate and its own read scope was not tested. Real-credential and separate-uid probes stay open under Q6.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | [runtime-s11.md](qualifications/runtime-s11.md#codex-sandbox-read-scope-a-5-b1-16), [steering.md](qualifications/steering.md#q6-credential-separation-2026-12-06-0055-utc) |
+| Node version per run; on 26.13.1, A-1 and A-2 smoke first                             | **Open.** The B1-20 driver records the Node version of each run. Every run so far used 25.2.1. 26.13.1 is not installed on the pilot Mac.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | [live-progress.md](qualifications/live-progress.md#-11-checks-and-unscored-live-runs-2026-12-06-17301745-utc)                                                              |
+| 30 observations per class                                                             | Unchanged: not required for scoring.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | —                                                                                                                                                                          |
+
+**Delivery row while D3 bounds are held.** Fable (19:53 UTC) asked the amendment to choose between avoiding the
+held tools in scored steering trials and having the delivery row wait for the bounds. Steering chose a
+send-time rule in place of a plain "avoid", and Fable adopted it at 20:08 UTC:
+
+- scripted Sends are planned clear of the held tools;
+- a Send is unscored if the `openWaits` snapshot read just before it shows a held tool's wait open;
+- a wait that opens after that check counts in full;
+- compaction counted in full until Fable signed a bound. Since 20:17 UTC, for an automatic Claude compaction on `claude-haiku-5-5` at the sampled context size (about 1M tokens) that ends within 33 s, a steer waiting during it stays in the delivery row and its clock is re-anchored to the compaction's end. A longer one gets no exclusion and counts in full from the Send. A manual `/compact` and a compaction at a smaller context are not covered.
+
+Since Fable 17:09 UTC, once the merged amendment is signed, the held set at send time shrinks to the outbound effect:
+`build_link`, dependency install, and simulator boot and app install have bounds, under the compaction conditions.
+
+The outbound effect stays held for two reasons (Fable 2026-12-07 17:25 UTC):
+
+- Chris has not yet created the pilot-scoped publication credential.
+- The 15:14 UTC known defect: an effect request cannot be tied to the turn that issued it, so a late request from
+  an old turn can be claimed under a newer turn's fence. It is live on Codex since B1-14 slice 1 (`e53fc52c79`, merged at `2d306dfce6`), and
+  it will be live on Claude when slice 2 lands.
+
+**Claim-time fence check: complete, unscored (Fable 2026-12-07 17:25 UTC, condition 4 closed).** Two separate
+figures, never one "10 of 10": in **8 of 8** Stop and interrupt trials the turn's end cancelled the call, the claim
+was attempted after the delay, and it was refused with `stale_fence` with the target unchanged; **2 of 2** controls
+published once. It is its own check, not the § 3.7 stale-turn drill
+([live-progress.md](qualifications/live-progress.md#committed-driver-rerun-fable-1709-utc-condition-4-2026-12-07-17191721-utc-unscored)).
+
+The rule and its five conditions are in
+[§ 3.5 below](#r10-delivery-row-while-d3-bounds-are-held-fable-2026-12-06-2008-utc).
+
+**Rows to add.**
+
+| New row                                                                                                                                                                                                                                                                                                               | Blocks                                                   | Record                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Fable's signature on the CPU probe's method and 0.10 s floor                                                                                                                                                                                                                                                          | R4 on command waits, R5, any scored Appears stuck on one | [live-progress.md](qualifications/live-progress.md#b1-4-probe-output-only-for-building-cpu-capable-for-scoring)            |
+| The three CPU checks re-run with the helper running as the builder user                                                                                                                                                                                                                                               | The same                                                 | Same; waits on Q6's builder user                                                                                           |
+| Every compaction seen in a scored run reported with its duration, timed on the coordinator's monotonic clock (the server's compaction item is wall clock); any over 33 s reported to Fable with its figures, and the bound revisited (never raised quietly to fit); the first with a steer pending reported in detail | Using the compaction bound in a scored run               | [live-progress.md](qualifications/live-progress.md#d3-compaction-bound-fable-2026-12-06-2017-utc)                          |
+| Each long-edit band re-checked before a scored run on a model other than `gpt-6-luna` or `claude-haiku-5-5`, or after a change to the shared request                                                                                                                                                                  | The R5 long edits on that model or request               | [live-progress.md](qualifications/live-progress.md#band-checks-and-the-codex-band-fable-2026-12-06-1916-1923-and-1932-utc) |
+
+## Composer
+
+Written by the Composer builder from [composer.md](qualifications/composer.md) and
+[runtime-s11.md](qualifications/runtime-s11.md). Each commit was approved in Sol review and merged into
+`factory/integration` locally. Nothing was pushed or scored.
+
+**Built.**
+
+| Item                                                                              | What the PM sees                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Commit (integration merge)                                                                                                                | Record                                                                                      |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Composer, target picker, receipts, holds and fallback                             | The steering composer in place of the stock one, a recipient picker, one row per correction with its receipt and hold, and Stop, Confirm, Withdraw, Clarify, Send again and Queue where they apply. Sends waiting for an answer survive a reload in the same browser.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `19d5917a03`, `79ed5723b8`, `590751d493` (`982f3c7f0b`)                                                                                   | [composer.md](qualifications/composer.md#composer-placement-and-targets-2026-12-06)         |
+| S5: what changed before Confirm                                                   | The changes between the revision the Send was written against and the one Confirm binds to.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `590751d493` (`982f3c7f0b`)                                                                                                               | [composer.md](qualifications/composer.md#s5-what-changed-before-confirm)                    |
+| Q10: outside steering (Fable 15:52, 17:17 and 17:24 UTC)                          | A warning region for messages that went in without a receipt or hold, agent messages with no send on record, and the periods the check could not see. Times are server times with date and seconds; the gap times are marked "approximate, to within a few seconds". Gaps are permanent, so they cannot be dismissed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `aa3f0171a8` (`1b3b1546bf`)                                                                                                               | [composer.md](qualifications/composer.md#q10-messages-outside-steering)                     |
+| Q5(a): freeze banner (Fable 00:49 UTC)                                            | "Factory frozen: a correction still reaches a turn that is open. One that needs a new turn is held during the freeze". It does not promise a release when the freeze lifts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `c8ee5f7d35` (`d7fbcf97c0`)                                                                                                               | [composer.md](qualifications/composer.md#q5a-what-the-freeze-banner-says)                   |
+| Q8 slice 2a: a Claude correction that missed its turn (Fable 17:46 and 18:08 UTC) | Blocked copy for `queued_after_turn`, `ran_after_turn` and `session_ended_unrun` that never says "not sent", because the correction may still run. All three offered Stop only; slice 2b adds Send again after `session_ended_unrun`. An ambiguous hold keeps Clarify and Withdraw in front. A blocked row whose reason has not loaded reads "Blocked: loading the reason".                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `52e95cb2e4`, with Steering's `2eb88582983a`, `c5c46cd632` and `09ac213e81` (`6c89e246dc`)                                                | [composer.md](qualifications/composer.md#q8-a-claude-correction-that-missed-its-turn)       |
+| Q8 slice 2b: Send again linked to the Blocked command (Fable 18:08 UTC)           | `session_ended_unrun` offers Send again. Every Send again and Queue from a Blocked row carries `resendOf`, and the server allows one per command. The new row reads "Sent again for an earlier correction"; the old row reads "Sent again. The new one: {status}" once the new one has a receipt, offers no second re-send, and shows when it still reached the agent after it was sent again (`duplicateAtMs`). The three re-send refusals are shown, never retried.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `14d57b8750` (`9d2dfeb508`)                                                                                                               | [composer.md](qualifications/composer.md#slice-2b-send-again-linked-to-the-blocked-command) |
+| Q4: what Applied means (Fable 20:45 UTC)                                          | An Applied row reads "Applied: the agent said it is acting on this. That acknowledges it; it does not prove the work was done". When the action scan could not see part of the run, the row reads "Not determined: the factory could not see all of the agent's work after this reached it", never Not applied. Applied shows once the agent's turn has ended; until then the row reads Delivered. A material correction whose changed plan never reached the agent before its turn closed reads "Not applied: the changed plan did not reach the agent before its turn ended", never Ignored (Q4 4b, Fable 05:14 UTC; `d609c867c5` (`f922960ed2`)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `3dbfb7171d` (`ed3e166334`)                                                                                                               | [composer.md](qualifications/composer.md#q4-what-applied-means)                             |
+| Lost Send, live check (unscored)                                                  | A Steer whose socket closed as its frame left: the server recorded its receipt before the composer sent it again under the same id, kept one command row, and delivered it once. One trial, Claude haiku.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Steering's `c8bb8b3719` (`51c25a5204`)                                                                                                    | [composer.md](qualifications/composer.md#lost-send-live-check-unscored)                     |
+| Never classified, and tool-wait copy (Fable 22:50 UTC)                            | A correction that was never classified reads "Not determined: this correction was never classified, so the factory could not judge the agent's response", never Not applied. A tool wait names what the agent is doing ("the build", "the tests", "the lint run", "the dependency install"), or "the running tool (<label>)" otherwise.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Composer slice on Steering's `c29f985be3`; SHA pending joint merge                                                                        | [composer.md](qualifications/composer.md#never-classified-and-tool-wait-copy)               |
+| Escalate a Blocked correction (B1-13, Fable 06:16 and 18:08 UTC)                  | Every Blocked row offers "Escalate to the project owner" beside Stop, also under drain and freeze. Once escalated, the row reads "Escalated to the project owner at {time}", and keeps the reason it was escalated with after the command moves on.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Composer slice on Steering's `f4dbd590f8`; SHA pending joint merge                                                                        | [composer.md](qualifications/composer.md#escalate-a-blocked-correction-b1-13)               |
+| Stop holds (Fable 20:42, 02:44, 02:47 and 04:19 UTC)                              | Every request thread lists stopped steps, with "Stop sent" until no run is live and "Stopped" after, and offers "Let this step run again"; a Stop that is not holding offers Escalate. A Send to a stopped step says it lets the step run again; Sends written before the Stop are parked, and listed with the Stopped steps under either composer, until the author sends them anyway or withdraws them; a `step_stopped` row can be withdrawn. Known limit (Fable 04:47 UTC): a retry right after a reload, before the state loads, can still send one, which the server blocks with the Stop kept. "Withdraw it" on a parked correction that went out once is withdrawn on the server first, and stays listed if the server does not confirm (F3/F4). A Stop that did not take is listed with "Stop again", a new Stop; a Send from someone who may not lift the Stop says so. Known limit (Fable 06:02 UTC): after a Stop on Claude with a steer queued, the factory does not show whether the agent began acting on that steer before the second stop. Under the stock composer, corrections a Stop caught (`stoppedBy`, including `ran_after_turn`) are listed under their step's Stop, saying only what is known (restarted, stopped again only when the Stop recorded it) and that sending again needs the step released first (Fable 05:48 UTC). Unscored real-Claude recheck: 3/3 restarts caught, nothing ran (`4f5a49f045`). | `67b02a9538` (`5bc7a4031d`); S1/S9 `a0dd950d79` (`f5d3b93b0c`); failed Stops and F3/F4 SHA pending joint merge with Steering `2c30ae54a2` | [composer.md](qualifications/composer.md#stop-holds-the-composers-side)                     |
+| Runtime § 11 evidence                                                             | See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | `aeca09f0f2` (`6d71548e46`)                                                                                                               | [runtime-s11.md](qualifications/runtime-s11.md)                                             |
+
+**Q5(b), built** (Fable 18:08 and 06:08 UTC; Steering `858fdba618`; composer SHA pending joint merge). Under freeze
+or drain the banner adds "Since {time}: {reason}"; drain's banner never speaks of a lift, since drain never holds a
+Send. A Send the freeze holds reads "Held by the freeze: it goes to the agent when the freeze lifts", and publishing
+the freeze keeps held says it was checked and waits for the freeze to lift. An unfinished lift shows on every thread
+of the request,
+with either composer, as "Lift not finished; the factory keeps retrying" with what is still held, both counts
+possibly 0; the server retries, so there is no action. See [composer.md](qualifications/composer.md#q5b-the-modes-reason-frozen-corrections-and-an-unfinished-lift).
+
+**Command ids (Fable 19:48 and 19:55 UTC).** The server checks belong to Steering. At 19:55 UTC Fable put the id
+check in the contract schema: `^[A-Za-z0-9_:-]{1,128}$` on every steering input that takes a command id, with no new
+refusal literal. At `d9257eee5c` the schema still accepts any trimmed, non-empty id. The composer's side ([composer.md](qualifications/composer.md#command-ids-client-side-of-fables-1948-and-1955-utc-rules)):
+
+- Every id the composer makes is a random UUID v4, 36 characters of `[0-9a-f-]`, so it passes the pattern.
+- A Send the server refuses as `command_id_reused` reads "Not sent: this correction conflicts with an earlier one". A
+  refused Stop reads "This conflicts with an earlier action".
+- A server record under the same id whose content differs is not taken as the Send's receipt:
+  the row shows the same conflict copy. The author is not compared, because the server records the session's actor.
+- A Send reloaded from corrupted browser storage with an id outside the pattern would, once the schema check lands,
+  fail when the call is encoded on the client, or else at the server's decode, and be retried without an error. Only tampered or corrupted storage can produce one. This is a
+  recorded limit, not built, so the client does not copy the pattern ahead of Steering's contract.
+
+**Runtime § 11 findings that bear on the composer's tests.** These are unscored single trials on Node 25.2.1; the
+detail and the evidence type for each are in [runtime-s11.md](qualifications/runtime-s11.md).
+
+- **Claude Stop with a pending steer** (2 of 2). The notice "Steer delivery not confirmed" appears and the steer is
+  cancelled. A "Background activity updated" notification then starts a second run that produces nothing and stays
+  running until a second Stop. That was seen in two stock-runtime trials with a pending steer, so a test that Stops a
+  Claude step during a tool should allow for a possible second run.
+- **Factory Stop on Claude** (Fable 20:42 UTC; one trial each, at `9d2dfeb508`, Claude Code 2.1.337). With a steer
+  pending, `factory.steering.stop` was followed by the same second run. Claude dequeued the steer as a new prompt as
+  the tool was interrupted. The run's provider turn recorded no reasoning, tool or reply for about 3 min 57 s, until a
+  second Stop. Meanwhile the PM saw the thread
+  Working, a step card reading "Blocked: … ran after turn", and Stop still offered; nothing showed the step as
+  stopped. With no steer pending, the run ended and no second run started in at least 150 s. So the second run does appear
+  under the factory Stop, and Fable's pre-approved Stop-hold guard applies. Steering owns the guard. Separately, Steering drops waiting steers unread
+  at Stop, and its resume-replay check on real Claude, due before scoring, is a different item.
+- **Delayed queue on Claude.** Claude finished a long reply 0.53 to 1.48 s after its first text, so a send 2 s later
+  found the thread idle. Every queued message ran as its own next run.
+- **Restart mode** differs by adapter. Claude records an interrupt and a new run; Codex answers inside the same run.
+- **Dead provider.** A steer is refused because there is no running turn. On Codex, the tool's shell outlived the
+  provider: it was still running 19 s after the kill.
+- **Codex server kill.** On restart the resumed run re-ran the command without checking whether it had taken effect.
+  The file got one line only because the kill came before the command wrote.
+- **Codex sandbox canary.** Under both `workspaceWrite` modes, Codex read a fabricated file outside the project.
+  Under `approval-required` the read waited for an approval this MCP route cannot give. Separate-uid isolation stays
+  open under Q6.
+
+**Recorded limit.** Sends kept for retry live in one browser's storage; another browser or device does not retry
+them.
+
+## Not in this draft
+
+- The register's own text. It is written only after the pending items close and Fable has read this draft.
+- `docs/factory/baseline/freeze/README.md` and `SIGNOFF.md` are untouched.
