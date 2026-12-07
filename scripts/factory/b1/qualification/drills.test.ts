@@ -142,7 +142,12 @@ describe("two competing Sends (register § 3.7)", () => {
     assert.deepStrictEqual(part([first, second]), { part: "two separate sessions", ok: true });
     assert.deepInclude(part([first, { ...second, sessionSubject: first.sessionSubject! }]), {
       ok: false,
-      why: "both Sends from one session",
+      why: "recorded b1-drill-author-a and b1-drill-author-a, not the two issued sessions",
+    });
+    // Sol S3: steering's fallback when no session reached it is not a second session.
+    assert.deepInclude(part([first, { ...second, sessionSubject: "server" }]), {
+      ok: false,
+      why: "recorded b1-drill-author-a and server, not the two issued sessions",
     });
     assert.deepInclude(part([first, { ...second, sessionSubject: null }]), {
       ok: false,

@@ -81,7 +81,8 @@ describe("B1-20 qualification report", () => {
       Q9_SENTENCE,
       "separation of author, PM and owner between real people was not exercised, and everyone with an operate session held every power",
     );
-    assert.include(report, `- Q9: ${Q9_SENTENCE}.`);
+    // Sol S4: said once, by the gates.
+    assert.strictEqual(report.split(Q9_SENTENCE).length, 2);
     assert.include(
       report,
       `acted as one principal, \`environment-owner\`; ${Q9_SENTENCE}. Two principals were tested only at the identity lookup`,

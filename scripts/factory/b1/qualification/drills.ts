@@ -108,16 +108,17 @@ export function competingOutcome(record: CompetingTrialRecord): DrillOutcome {
   } else {
     const gap = second.sentAtMs - first.sentAtMs;
     part("second within 1 s", gap <= COMPETING_WITHIN_MS, `gap ${gap} ms`);
-    // Fable Q9: the row runs with two separate sessions, as steering recorded them.
+    // Fable Q9: the row runs with two separate sessions, the two the driver issued, as steering
+    // recorded them (Sol S3: steering's "server" fallback is no session at all).
     const subjects = [first.sessionSubject, second.sessionSubject];
     part(
       "two separate sessions",
-      subjects.every((each) => typeof each === "string") && subjects[0] !== subjects[1],
+      subjects[0] === competingSubject("A") && subjects[1] === competingSubject("B"),
       subjects.some((each) => each === undefined)
         ? "sessions not recorded (older driver)"
         : subjects.some((each) => each === null)
           ? "no session recorded for a Send"
-          : "both Sends from one session",
+          : `recorded ${subjects.join(" and ")}, not the two issued sessions`,
     );
     part(
       "second carried a stale revision",

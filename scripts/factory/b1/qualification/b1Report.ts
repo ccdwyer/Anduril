@@ -334,7 +334,6 @@ export function renderB1Report(input: B1ReportInput): string {
     ...input.sections,
     "",
     `- Q6: ${Q6_SENTENCE}`,
-    `- Q9: ${Q9_SENTENCE}.`,
     "- Nothing in this report is scored.",
     "",
   ].join("\n");

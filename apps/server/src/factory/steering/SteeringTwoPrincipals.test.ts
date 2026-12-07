@@ -209,8 +209,11 @@ it.effect("person B holds none of person A's powers, on every steering write", (
   return Effect.gen(function* () {
     const rpc = yield* SteeringRpc.SteeringRpc;
     const sql = yield* SqlClient.SqlClient;
+    const classification = yield* SteeringClassification.SteeringClassification;
     yield* seed;
     yield* rpc.send(sendTo(aCommand), sessionA);
+    // No classifier model is configured, so the hold stays ambiguous until its author clarifies it.
+    assert.equal((yield* classification.classify(aCommand)).classification, "ambiguous");
     // Blocked, so escalate reaches its permission check.
     yield* sql`
       UPDATE factory_steering_commands
@@ -242,6 +245,10 @@ it.effect("person B holds none of person A's powers, on every steering write", (
       alreadyDone: false,
     });
     // The author, or the project owner, acts on person A's command.
+    assert.deepEqual(
+      yield* rpc.clarify({ commandId: aCommand, classification: "immaterial" }, sessionA),
+      { alreadyDone: false },
+    );
     assert.deepInclude(yield* rpc.escalate({ commandId: aCommand }, sessionA), {
       by: personA,
       recipient: owner,
@@ -286,6 +293,7 @@ it.effect("person B holds none of person A's powers, on every steering write", (
       [aStop, "stop", personA, sessionA.subject],
       [bCommand, "send", personB, sessionB.subject],
       [bCommand, "withdraw", personB, sessionB.subject],
+      [aCommand, "clarify", personA, sessionA.subject],
       [aCommand, "escalate", personA, sessionA.subject],
       [aCommand, "withdraw", owner, sessionOwner.subject],
       [aStop, "release_stop", owner, sessionOwner.subject],
@@ -297,6 +305,8 @@ it.effect("person B holds none of person A's powers, on every steering write", (
         ([, , principal, subject]) => (subject === sessionB.subject) === (principal === personB),
       ),
     );
+    // Q9 gap (Sol R1 S1, flagged to Steering): a control change records its principal and role,
+    // but no session subject and no actor row. Only what is recorded is asserted here.
     const changes = yield* sql<{
       readonly mode: string;
       readonly set_by: string;
