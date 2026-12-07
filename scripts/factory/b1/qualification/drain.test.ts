@@ -276,60 +276,74 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       });
     // Sol S5: no hold released is nothing unattributed; part 2 still keeps the trial from passing.
     assert.deepInclude(drainOutcome({ ...attributed, holdRows: [] }).holds, { part, ok: true });
-    // Sol S3: a hold reopened under the same id needs a release after the reopening, and a verdict
-    // made between the two; the first release and its verdict explain nothing after it.
-    const reopen = event({ type: "hold.reopened", holdId: "h:t-hold", commandId: "t-hold" });
-    const again = released("t-hold", "immaterial");
-    const reopenedRecord = { ...attributed, events: [...attributed.events, reopen, again] };
-    assert.deepInclude(drainOutcome(reopenedRecord).holds, {
-      part,
-      ok: false,
-      why: "1 of 3 releases name no cause: t-hold released immaterial",
+    // Sol S3: Steering reopens a released hold under the same id at a new revision. Every release
+    // needs its own verdict, judged at or after that revision; an earlier verdict, even one made in
+    // the same millisecond as the reopening, explains nothing after it.
+    const reopen = event({
+      type: "hold.reopened",
+      holdId: "h:t-hold",
+      commandId: "t-hold",
+      intentRevision: 1,
     });
+    const again = released("t-hold", "immaterial");
+    const verdict = (evaluatedRevision: number) => ({
+      commandId: "t-hold",
+      attempt: 2,
+      classification: "immaterial",
+      cause: "model",
+      classifiedAt: isoAt(reopen.receivedAt),
+      evaluatedRevision,
+    });
+    const reopenedRecord = { ...attributed, events: [...attributed.events, reopen, again] };
+    const unattributed = (count: number) =>
+      `1 of ${count} releases name no cause: t-hold released immaterial`;
+    for (const [change, ok] of [
+      // The second release with no verdict of its own, or only one judged before the reopening.
+      [{}, false],
+      [{ classifications: [...attributed.classifications!, verdict(0)] }, false],
+      [{ classifications: [...attributed.classifications!, verdict(1)] }, true],
+      // Reopened and not released again, yet stored as released.
+      [
+        {
+          events: [...attributed.events, reopen],
+          classifications: [...attributed.classifications!, verdict(1)],
+        },
+        false,
+      ],
+    ] as const)
+      assert.deepInclude(
+        drainOutcome({ ...reopenedRecord, ...change }).holds,
+        ok ? { part, ok } : { part, ok, why: unattributed(4) },
+      );
+    // An unattributed release is still counted when the hold was reopened and is held at the end.
     assert.deepInclude(
       drainOutcome({
-        ...reopenedRecord,
+        ...attributed,
+        holdRows: rows.map((row) =>
+          row.commandId === "t-hold" ? { ...row, state: "held", classification: "pending" } : row,
+        ),
         events: [...attributed.events, reopen],
-        classifications: [
-          ...attributed.classifications!,
-          {
-            commandId: "t-hold",
-            attempt: 2,
-            classification: "immaterial",
-            cause: "model",
-            classifiedAt: isoAt(reopen.receivedAt),
-          },
-        ],
+        classifications: attributed.classifications!.filter((each) => each.commandId !== "t-hold"),
       }).holds,
-      { part, ok: false, why: "1 of 3 releases name no cause: t-hold released immaterial" },
-    );
-    assert.deepInclude(
-      drainOutcome({
-        ...reopenedRecord,
-        classifications: [
-          ...attributed.classifications!,
-          {
-            commandId: "t-hold",
-            attempt: 2,
-            classification: "immaterial",
-            cause: "model",
-            classifiedAt: isoAt(reopen.receivedAt),
-          },
-        ],
-      }).holds,
-      { part, ok: true },
+      { part, ok: false, why: unattributed(3) },
     );
     // A hold released as immaterial under freeze starts nothing before the lift.
     const lift = base.events.find((each) => (each.payload as { mode?: string }).mode === "open")!;
-    const underFreeze = (later: ReadonlyArray<Record<string, unknown>>) =>
+    const underFreeze = (
+      later: ReadonlyArray<{ readonly stepId?: string } & Record<string, unknown>>,
+    ) =>
       drainOutcome(
         record({
           events: [
             ...base.events.filter((each) => each.seq <= freeze),
-            { ...released("t-new_turn_2", "immaterial"), seq: freeze + 0.1 } as FactoryEvent,
+            {
+              ...released("t-new_turn_2", "immaterial"),
+              seq: freeze + 0.1,
+              stepId: "s:1",
+            } as FactoryEvent,
             ...later.map(
-              (payload, index) =>
-                ({ ...event(payload), seq: freeze + 0.2 + index / 10 }) as FactoryEvent,
+              ({ stepId, ...payload }, index) =>
+                ({ ...event(payload), seq: freeze + 0.2 + index / 10, stepId }) as FactoryEvent,
             ),
             ...base.events.filter((each) => each.seq > freeze),
           ],
@@ -339,9 +353,12 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       part: "a hold released as immaterial under freeze started nothing before the lift",
       ok: true,
     });
+    // Sol R2 N1: a claim on another step is not charged to the released Send.
+    assert.isTrue(underFreeze([{ type: "effect.claimed", stepId: "s:2" }])?.ok);
     for (const later of [
       [{ type: "steer.delivered", commandId: "t-new_turn_2" }],
       [{ type: "steer.continuation_dispatched", commandIds: ["t-new_turn_2"] }],
+      [{ type: "effect.claimed", stepId: "s:1" }],
     ])
       assert.strictEqual(
         underFreeze(later)?.why,

@@ -1138,7 +1138,7 @@ const msOf = (column: string) => `ROUND((julianday(${column}) - 2440587.5) * 864
 /**
  * Fable 22:26 UTC § 4 condition 3: each `step_ended` refusal, timed by its own event (Sol S2), and
  * whether it fell between an attempt's end owing a continuation and that continuation's run
- * registering, or its decision without a run; one still pending or starting is open (Sol S1).
+ * registering, its decision without a run, or the withdrawal of all it carried (Sol S1).
  */
 export const STEP_ENDED_REFUSALS_SQL = `WITH refusals AS (
   SELECT c.command_id, c.step_id, c.receipt_order, COALESCE(
@@ -1160,7 +1160,11 @@ SELECT r.command_id AS commandId,
         SELECT 1 FROM factory_steering_commands m
         WHERE m.target_attempt_id = e.attempt_id AND m.step_id = r.step_id))
       AND (
-        (k.attempt_id IS NULL AND e.continuation IN ('pending', 'starting'))
+        (k.attempt_id IS NULL AND (e.continuation IN ('pending', 'starting')
+          -- Sol R2 S1: every Send it carried withdrawn, so no decision row; closed then.
+          OR COALESCE((SELECT MAX(${msOf("w.withdrawn_at")}) FROM factory_steering_commands w
+            WHERE w.target_attempt_id = e.attempt_id AND w.continued_from_epoch = e.turn_epoch
+              AND w.withdrawn_at IS NOT NULL), r.refusedMs + 1) > r.refusedMs))
         OR (k.outcome = 'dispatched'
           AND (k.linked_at IS NULL OR ${msOf("k.linked_at")} > r.refusedMs))
         OR (k.outcome <> 'dispatched' AND ${msOf("k.decided_at")} > r.refusedMs))

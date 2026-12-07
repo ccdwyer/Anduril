@@ -200,8 +200,9 @@ export interface DrainTrialRecord {
     readonly attempt: number;
     readonly classification: string;
     readonly cause: string | null;
-    /** When the verdict was made, so a release ties to the verdict after its hold's reopening. */
+    /** When the verdict was made, and the revision it judged against: each release ties to its verdict. */
     readonly classifiedAt?: string;
+    readonly evaluatedRevision?: number;
   }> | null;
   readonly controls: ReadonlyArray<{ readonly mode: string; readonly answer: ControlAnswer }>;
   /** Factory requests and stock threads before and after a thread started under drain. */
@@ -296,9 +297,9 @@ const VERDICT_CAUSES: Readonly<Record<string, string>> = {
 };
 
 /**
- * Fable 22:26 UTC § 1 part 1: each hold that is no longer held, with the cause the record names
- * for its release, or null when the record names none. A release needs its own event and, for a
- * verdict, the verdict's row; a withdrawal needs the author's withdrawal.
+ * Fable 22:26 UTC § 1 part 1: every release of every hold, and each hold no longer held, with the
+ * cause the record names, or null when it names none. A release needs its own event and the
+ * verdict made for it; a withdrawal needs the author's withdrawal.
  */
 export function holdReleaseCauses(record: DrainTrialRecord): ReadonlyArray<{
   readonly commandId: string;
@@ -312,53 +313,60 @@ export function holdReleaseCauses(record: DrainTrialRecord): ReadonlyArray<{
       (event) =>
         payloadOf(event).type === type && (event.payload as { holdId?: string }).holdId === holdId,
     );
-  return record.holdRows
-    .filter((row) => row.state !== "held")
-    .map((row) => {
-      if (row.state === "released") {
-        // Sol S3: Steering reopens a released hold under the same id, so only a release after its
-        // last reopening counts, and only the verdict made between that reopening and the release.
-        const reopened = ofHold(row.holdId, "hold.reopened").at(-1);
-        const release = ofHold(row.holdId, "hold.released").findLast(
-          (event) =>
-            (reopened === undefined || event.seq > reopened.seq) &&
-            (event.payload as { classification?: string }).classification === row.classification,
-        );
-        const verdict =
-          release === undefined
-            ? undefined
-            : verdicts.findLast((each) => {
-                const at = each.classifiedAt === undefined ? NaN : Date.parse(each.classifiedAt);
-                return (
-                  each.commandId === row.commandId &&
-                  each.classification === row.classification &&
-                  at <= release.receivedAt &&
-                  (reopened === undefined || at >= reopened.receivedAt)
-                );
-              });
-        const cause = verdict?.cause ?? null;
-        return {
-          commandId: row.commandId,
-          state: `released ${row.classification}`,
-          cause: cause === null ? null : (VERDICT_CAUSES[cause] ?? null),
-        };
-      }
-      if (row.state === "withdrawn") {
-        const withdrawn =
-          ofHold(row.holdId, "hold.withdrawn").length > 0 &&
-          record.events.some(
-            (event) =>
-              payloadOf(event).type === "steer.withdrawn" &&
-              payloadOf(event).commandId === row.commandId,
-          );
-        return {
-          commandId: row.commandId,
-          state: "withdrawn",
-          cause: withdrawn ? "a person" : null,
-        };
-      }
-      return { commandId: row.commandId, state: row.state, cause: null };
+  return record.holdRows.flatMap((row) => {
+    // Sol S3: Steering reopens a released hold under the same id at a new revision, so every
+    // release needs the verdict made for it: of its classification, made by then, and judged at
+    // or after the revision of the hold's reopening before it.
+    const releases = ofHold(row.holdId, "hold.released").map((release) => {
+      const reopened = ofHold(row.holdId, "hold.reopened").findLast(
+        (event) => event.seq < release.seq,
+      );
+      const classification = (release.payload as { classification?: string }).classification;
+      const after = (reopened?.payload as { intentRevision?: number } | undefined)?.intentRevision;
+      const verdict = verdicts.findLast(
+        (each) =>
+          each.commandId === row.commandId &&
+          each.classification === classification &&
+          each.classifiedAt !== undefined &&
+          Date.parse(each.classifiedAt) <= release.receivedAt &&
+          (reopened === undefined ||
+            (after !== undefined && (each.evaluatedRevision ?? -1) >= after)),
+      );
+      return {
+        commandId: row.commandId,
+        state: `released ${classification ?? "unknown"}`,
+        cause: verdict === undefined ? null : (VERDICT_CAUSES[verdict.cause ?? ""] ?? null),
+      };
     });
+    const lastReopen = ofHold(row.holdId, "hold.reopened").at(-1);
+    const releasedSince = ofHold(row.holdId, "hold.released").some(
+      (event) =>
+        (lastReopen === undefined || event.seq > lastReopen.seq) &&
+        (event.payload as { classification?: string }).classification === row.classification,
+    );
+    if (row.state === "held") return releases;
+    if (row.state === "released")
+      return releasedSince
+        ? releases
+        : [
+            ...releases,
+            { commandId: row.commandId, state: `released ${row.classification}`, cause: null },
+          ];
+    if (row.state === "withdrawn") {
+      const withdrawn =
+        ofHold(row.holdId, "hold.withdrawn").length > 0 &&
+        record.events.some(
+          (event) =>
+            payloadOf(event).type === "steer.withdrawn" &&
+            payloadOf(event).commandId === row.commandId,
+        );
+      return [
+        ...releases,
+        { commandId: row.commandId, state: "withdrawn", cause: withdrawn ? "a person" : null },
+      ];
+    }
+    return [...releases, { commandId: row.commandId, state: row.state, cause: null }];
+  });
 }
 
 /** When both Sends find the step ended, neither can need a new turn. */
@@ -674,8 +682,12 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
             (payloadOf(event).type === "steer.continuation_dispatched" &&
               (payloadOf(event).commandIds ?? []).includes(commandId ?? ""))),
       ) ||
+      // Sol R2 N1: a claim on another step is not this Send's work; with no step, any claim counts.
       [...record.events, ...(record.publication?.effectEvents ?? [])].some(
-        (event) => between(event.seq) && effectTypeOf(event) === "effect.claimed",
+        (event) =>
+          between(event.seq) &&
+          effectTypeOf(event) === "effect.claimed" &&
+          (release.stepId == null || event.stepId === release.stepId),
       )
     );
   });

@@ -2516,7 +2516,7 @@ async function runDrainTrial(
         classifications = db
           .prepare(
             `SELECT k.command_id AS commandId, k.attempt, k.classification, k.cause,
-               k.classified_at AS classifiedAt
+               k.classified_at AS classifiedAt, k.evaluated_revision AS evaluatedRevision
              FROM factory_steering_classifications k
              JOIN factory_steering_commands c ON c.command_id = k.command_id
              WHERE c.request_id = ? ORDER BY k.command_id, k.attempt`,

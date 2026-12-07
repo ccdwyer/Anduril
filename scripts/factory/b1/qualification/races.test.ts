@@ -1115,7 +1115,7 @@ describe("continuation waits and `step_ended` refusals (Fable 22:16 UTC conditio
     const db = new NodeSqlite.DatabaseSync(":memory:");
     db.exec(`CREATE TABLE factory_steering_commands (command_id TEXT, step_id TEXT,
         target_attempt_id TEXT, received_at TEXT, delivery_state TEXT, undeliverable_reason TEXT,
-        receipt_order INTEGER);
+        receipt_order INTEGER, continued_from_epoch INTEGER, withdrawn_at TEXT);
       CREATE TABLE factory_steering_turn_ends (attempt_id TEXT, turn_epoch INTEGER,
         continuation TEXT, attempt_ended_at TEXT);
       CREATE TABLE factory_steering_continuations (attempt_id TEXT, turn_epoch INTEGER,
@@ -1126,12 +1126,21 @@ describe("continuation waits and `step_ended` refusals (Fable 22:16 UTC conditio
         ('a:1', 1, 'started', '2026-12-07T10:00:04.000Z'),
         ('a:2', 1, 'started', '2026-12-07T10:00:04.000Z'),
         ('a:3', 1, 'pending', '2026-12-07T10:00:04.000Z'),
+        ('a:4', 1, 'started', '2026-12-07T10:00:04.000Z'),
         ('a:5', 1, NULL, '2026-12-07T10:00:04.000Z');
       INSERT INTO factory_steering_continuations (attempt_id, turn_epoch, step_id, outcome,
         decided_at, linked_at) VALUES
         ('a:1', 1, 's:1', 'dispatched', '2026-12-07T10:00:07.000Z', '2026-12-07T10:00:08.000Z'),
         ('a:2', 1, 's:2', 'refused', '2026-12-07T10:00:06.000Z', NULL);
-      INSERT INTO factory_steering_commands VALUES
+      INSERT INTO factory_steering_commands (command_id, step_id, target_attempt_id, received_at,
+        delivery_state, undeliverable_reason, receipt_order, continued_from_epoch, withdrawn_at)
+        VALUES
+        ('carried', 's:4', 'a:4', '2026-12-07T10:00:02.000Z', 'withdrawn', NULL, 12, 1,
+          '2026-12-07T10:00:06.000Z'),
+        ('before-withdrawal', 's:4', 'a:4', '2026-12-07T10:00:05.000Z', 'undeliverable', 'step_ended', 13, NULL, NULL),
+        ('after-withdrawal', 's:4', 'a:4', '2026-12-07T10:00:07.000Z', 'undeliverable', 'step_ended', 14, NULL, NULL);
+      INSERT INTO factory_steering_commands (command_id, step_id, target_attempt_id, received_at,
+        delivery_state, undeliverable_reason, receipt_order) VALUES
         ('in-window', 's:1', 'a:1', '2026-12-07T10:00:05.000Z', 'undeliverable', 'step_ended', 1),
         ('after-link', 's:1', 'a:1', '2026-12-07T10:00:09.000Z', 'undeliverable', 'step_ended', 2),
         ('before-end', 's:1', 'a:1', '2026-12-07T10:00:03.000Z', 'undeliverable', 'step_ended', 3),
@@ -1170,13 +1179,16 @@ describe("continuation waits and `step_ended` refusals (Fable 22:16 UTC conditio
         { commandId: "after-refusal", inWaitWindow: false },
         { commandId: "pending", inWaitWindow: true },
         { commandId: "no-continuation", inWaitWindow: false },
+        // Sol R2 S1: every Send it carried withdrawn, so no decision row: open until then.
+        { commandId: "before-withdrawal", inWaitWindow: true },
+        { commandId: "after-withdrawal", inWaitWindow: false },
       ],
     });
     const trials = [{ trialId: "race-1", harness: "codex", continuations: read }];
     assert.deepStrictEqual(renderContinuationWaitLines(trials), [
-      "- race-1 (codex): wait not recorded by this server; `step_ended` refusals 8, **4 in the wait window** (in-window, refused-later, before-refusal, pending).",
+      "- race-1 (codex): wait not recorded by this server; `step_ended` refusals 10, **5 in the wait window** (in-window, refused-later, before-refusal, pending, before-withdrawal).",
     ]);
-    assert.deepStrictEqual(stepEndedInWindow(trials).length, 4);
+    assert.deepStrictEqual(stepEndedInWindow(trials).length, 5);
     assert.deepStrictEqual(
       stepEndedInWindow(trials)[0],
       "**`step_ended` refusal in the continuation wait window** in trial race-1 (codex): Send in-window. It goes to Fable (Fable 22:26 UTC § 4 condition 3).",
