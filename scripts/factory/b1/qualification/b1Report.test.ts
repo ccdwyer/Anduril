@@ -46,7 +46,7 @@ const both = (held: Array<boolean | undefined>) => [
 /** A complete, signable calibration run: every message as labelled, timed and versioned. */
 const passed: PrecheckSnapshot = {
   result: "pass",
-  sources: ["server_env", "user_settings", "managed_settings"],
+  checks: ["precheck_substitution", "precheck_managed_mcp"],
   runtimeVersion: "2.1.337",
   modelRequested: "claude-haiku-5-5",
   templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -58,7 +58,14 @@ const calibrated = (): CalibrationRun => ({
   corpusHash: CALIBRATION_CORPUS_SHA256,
   templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   modelsAnswered: ["claude-haiku-5-5"],
-  canary: { result: "pass" },
+  canary: {
+    model: "claude-haiku-5-5",
+    runtimeVersion: "2.1.337",
+    live: { runner: "absent", control: "present" },
+    listing: { runner: [], control: ["user", "project"] },
+    passed: true,
+  },
+  driver: { commit: "0123456789", uncommitted: false },
   precheck: { start: passed, end: passed },
   verdicts: CALIBRATION_CORPUS.map((each) => ({
     id: each.id,
@@ -503,26 +510,36 @@ describe("B1-20 qualification report", () => {
       clean,
       "- Models that answered, as reported by Claude Code: `claude-haiku-5-5`.",
     );
-    assert.include(clean, "- Canary check at the start (Fable 20:36 UTC): pass.");
     assert.include(
       clean,
-      "- Precheck at the end (Fable 20:33 UTC): pass; sources checked: server_env, user_settings, managed_settings; Claude Code `2.1.337`, model requested `claude-haiku-5-5`, template hash `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`.",
+      "- Canary check at the start (Fable 20:41 UTC): pass; model `claude-haiku-5-5`, Claude Code `2.1.337`. A, live with a parent-folder marker: runner absent, control present. B, the `/context` listing: runner none, control user and project.",
+    );
+    assert.include(
+      clean,
+      "- Refusals by cause (Fable 21:22 UTC), each holding the Send: unconfigured 0, timeout 0, attestation_timeout 0, unattested 0,",
+    );
+    assert.include(
+      clean,
+      "- Precheck at the end (Fable 20:33 UTC): pass; checks: precheck_substitution, precheck_managed_mcp; Claude Code `2.1.337`, model requested `claude-haiku-5-5`, template hash `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`.",
     );
     // Fable 20:33 UTC condition 3: a refusal is listed, with its cause.
     const refused = renderB1Report({
       ...full(),
       calibration: {
         ...calibrated(),
-        precheck: { start: passed, end: { ...passed, result: "refused", cause: "fallback_model" } },
+        precheck: {
+          start: passed,
+          end: { ...passed, result: "refused", cause: "precheck_substitution" },
+        },
       },
     });
     assert.include(
       refused,
-      "- Precheck at the end (Fable 20:33 UTC): **refused (fallback_model)**",
+      "- Precheck at the end (Fable 20:33 UTC): **refused (precheck_substitution)**",
     );
     assert.include(
       missingLines(refused),
-      "- Q2 calibration: not signable (the precheck refused at the end (fallback_model))",
+      "- Q2 calibration: not signable (the precheck refused at the end (precheck_substitution))",
     );
     assert.include(
       clean,
@@ -559,7 +576,7 @@ describe("B1-20 qualification report", () => {
     const missing = missingLines(renderB1Report({ ...full(), calibration: fooled }));
     assert.include(
       missing,
-      "- Q2 calibration: not signable (the Claude Code version is not recorded; the precheck at the start ran on another configuration (Claude Code `2.1.337`); the precheck at the end ran on another configuration (Claude Code `2.1.337`))",
+      "- Q2 calibration: not signable (the Claude Code version is not recorded; the canary ran on Claude Code `2.1.337`; the precheck at the start ran on another configuration (Claude Code `2.1.337`); the precheck at the end ran on another configuration (Claude Code `2.1.337`))",
     );
     assert.include(
       missing,

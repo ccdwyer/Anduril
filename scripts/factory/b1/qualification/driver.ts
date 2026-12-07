@@ -149,9 +149,11 @@ import {
   CALIBRATION_CORPUS,
   type CalibrationRun,
   corpusHash,
+  isClassifierModelId,
   parseCalibrationRun,
   renderCalibrationReport,
 } from "./calibration.ts";
+import { livePorts, livePromptTemplate, runCalibration, templateHash } from "./calibrate.ts";
 import { readStops, renderStopReport, type StopEvidence } from "./stops.ts";
 import {
   type ControlAnswer,
@@ -5178,6 +5180,34 @@ async function main(argv: ReadonlyArray<string>) {
     );
     return;
   }
+  if (command === "calibrate") {
+    const [outDir, model] = rest;
+    // Fable 20:36 UTC condition 1: the bare model ID the server is configured with.
+    if (outDir === undefined || model === undefined || !isClassifierModelId(model))
+      throw new Error("usage: driver.ts calibrate <out-dir> <bare Claude model ID>");
+    const file = NodePath.join(outDir, "calibration-verdicts.json");
+    // A run is never overwritten; a second one goes in its own folder.
+    if (NodeFS.existsSync(file)) throw new Error(`${file} exists; use a new folder`);
+    const { run, stopped } = await runCalibration({
+      model,
+      promptTemplate: await livePromptTemplate(model),
+      templateHash: templateHash(),
+      // Sol R1 S6: the server code and contracts it runs count as the driver's own files here.
+      driver: driverVersion(REPO, [
+        "scripts/tsconfig.json",
+        "apps/server/src",
+        "packages/contracts/src",
+        "packages/shared/src",
+      ]),
+      ports: livePorts(model),
+    });
+    NodeFS.mkdirSync(outDir, { recursive: true });
+    // Sol R1 S12: created exclusively, so a second run into the same folder fails instead.
+    NodeFS.writeFileSync(file, `${JSON.stringify(run, null, 2)}\n`, { flag: "wx" });
+    console.log(stopped === null ? `wrote ${file}` : `stopped: ${stopped}; wrote ${file}`);
+    if (stopped !== null) process.exitCode = 1;
+    return;
+  }
   if (command === "race-report") {
     console.log(raceReportText(rest[0]!).text);
     return;
@@ -5365,7 +5395,7 @@ async function main(argv: ReadonlyArray<string>) {
   }
   if (command !== "run")
     throw new Error(
-      "usage: driver.ts run|steer|race|continuation|drill|fence|stop|hashes|report|steer-report|race-report|continuation-report|drill-report|fence-report|stop-report|b1-report|calibration-corpus|calibration-report ...",
+      "usage: driver.ts run|steer|race|continuation|drill|fence|stop|hashes|report|steer-report|race-report|continuation-report|drill-report|fence-report|stop-report|b1-report|calibration-corpus|calibrate|calibration-report ...",
     );
   const [outDir, harness, model, selector] = rest;
   if (outDir === undefined || model === undefined || selector === undefined) {

@@ -5,13 +5,17 @@ import {
   CALIBRATION_CORPUS_SHA256,
   calibrationSignable,
   type CalibrationRun,
+  type CanaryRecord,
   type CalibrationVerdict,
   corpusHash,
   decide,
   evaluateCalibration,
+  isClassifierModelId,
   latencyLines,
   parseCalibrationRun,
   type PrecheckSnapshot,
+  refusalLine,
+  vocabularyProblems,
   PRECHECK_SENTENCE,
   renderCalibrationReport,
   RUNNER_SENTENCE,
@@ -33,11 +37,20 @@ const run = (verdicts: ReadonlyArray<CalibrationVerdict>): CalibrationRun => ({
 });
 const passed: PrecheckSnapshot = {
   result: "pass",
-  sources: ["server_env", "user_settings", "managed_settings"],
+  checks: ["precheck_substitution", "precheck_managed_mcp"],
   runtimeVersion: "2.1.337",
   modelRequested: "test-model",
   templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 };
+/** Steering's canary result as `canary()` returns it, with the model it ran (Fable 20:41 UTC). */
+const canaryPass: CanaryRecord = {
+  model: "test-model",
+  runtimeVersion: "2.1.337",
+  live: { runner: "absent", control: "present" },
+  listing: { runner: [], control: ["user", "project"] },
+  passed: true,
+};
+const driver = { commit: "0123456789", uncommitted: false };
 const replace = (id: string, verdict: Omit<CalibrationVerdict, "id">) =>
   perfect().map((each) => (each.id === id ? { id, ...verdict } : each));
 
@@ -191,7 +204,8 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       corpusHash: CALIBRATION_CORPUS_SHA256,
       templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       modelsAnswered: ["test-model"],
-      canary: { result: "pass" },
+      canary: canaryPass,
+      driver,
       precheck: { start: passed, end: passed },
     };
     assert.deepStrictEqual(calibrationSignable(full), { signable: true, reasons: [] });
@@ -203,10 +217,17 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     assert.include(report, "- Models that answered, as reported by Claude Code: `test-model`.");
     assert.include(report, `- ${RUNNER_SENTENCE}`);
     assert.include(report, `- ${PRECHECK_SENTENCE}`);
-    assert.include(report, "- Canary check at the start (Fable 20:36 UTC): pass.");
     assert.include(
       report,
-      "- Precheck at the start (Fable 20:33 UTC): pass; sources checked: server_env, user_settings, managed_settings; Claude Code `2.1.337`, model requested `test-model`, template hash `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`.",
+      "- Canary check at the start (Fable 20:41 UTC): pass; model `test-model`, Claude Code `2.1.337`. A, live with a parent-folder marker: runner absent, control present. B, the `/context` listing: runner none, control user and project.",
+    );
+    assert.include(
+      report,
+      "- Refusals by cause (Fable 21:22 UTC), each holding the Send: unconfigured 0, timeout 0, attestation_timeout 0, unattested 0, precheck_substitution 0, precheck_managed_mcp 0, no_binary 0, version_unreadable 0, exit 0, invalid_reply 0, model_usage_missing 0, model_mismatch 0.",
+    );
+    assert.include(
+      report,
+      "- Precheck at the start (Fable 20:33 UTC): pass; checks: precheck_substitution, precheck_managed_mcp; Claude Code `2.1.337`, model requested `test-model`, template hash `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`.",
     );
     assert.include(report, `\`${CALIBRATION_CORPUS_SHA256}\`, the committed corpus.`);
     assert.include(report, `- ${UNCHECKABLE_SENTENCE}`);
@@ -215,10 +236,10 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     assert.include(bare, "Claude Code **not recorded**");
     assert.include(
       bare,
-      "- **Not signable as it stands:** the run does not record the corpus hash it classified; the Claude Code version is not recorded; the template hash is not recorded; the models that answered are not recorded; the canary check at the start is not recorded; the precheck at the run's start and end is not recorded; no latency recorded for 40 verdicts.",
+      "- **Not signable as it stands:** the run does not record the corpus hash it classified; the Claude Code version is not recorded; the template hash is not recorded; the models that answered are not recorded; the canary check at the start is not recorded; the driver's commit is not recorded; the precheck at the run's start and end is not recorded; no latency recorded for 40 verdicts.",
     );
     assert.include(bare, "- Models that answered, as reported by Claude Code: **not recorded**.");
-    assert.include(bare, "- Canary check at the start (Fable 20:36 UTC): **not recorded**.");
+    assert.include(bare, "- Canary check at the start (Fable 20:41 UTC): **not recorded**.");
     assert.include(bare, "- Precheck at the start and end (Fable 20:33 UTC): **not recorded**.");
     assert.include(bare, "- Latency against the 8000 ms timeout: **not recorded**.");
     const moved = [
@@ -242,22 +263,66 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       corpusHash: CALIBRATION_CORPUS_SHA256,
       templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       modelsAnswered: ["test-model"],
-      canary: { result: "pass" },
+      canary: canaryPass,
+      driver,
       precheck: { start: passed, end: passed },
     };
     const reasons = (change: Partial<CalibrationRun>) =>
       calibrationSignable({ ...full, ...change }).reasons;
     assert.deepStrictEqual(reasons({ modelsAnswered: ["test-model", "other-model"] }), [
-      "a model other than the one requested answered (`test-model`, `other-model`)",
+      "the models that answered (`test-model`, `other-model`) do not match `test-model`",
     ]);
-    assert.deepStrictEqual(reasons({ canary: { result: "failed", cause: "marker_followed" } }), [
-      "the canary check failed (marker_followed)",
+    const steered = {
+      ...canaryPass,
+      live: { runner: "present", control: "present" },
+      passed: false,
+    };
+    assert.deepStrictEqual(reasons({ canary: steered }), ["the canary check failed"]);
+    // Fable 20:36 UTC condition 5: the canary ran on the run's own configuration.
+    assert.deepStrictEqual(
+      reasons({ canary: { ...canaryPass, model: "other-model", runtimeVersion: "2.1.336" } }),
+      ["the canary ran on model `other-model`", "the canary ran on Claude Code `2.1.336`"],
+    );
+    assert.deepStrictEqual(reasons({ driver: { ...driver, uncommitted: true } }), [
+      "the driver had uncommitted changes",
+    ]);
+    // Sol R1 S3: a pass the recorded A and B results contradict is not a pass.
+    assert.deepStrictEqual(
+      reasons({ canary: { ...canaryPass, listing: { runner: ["user"], control: ["user"] } } }),
+      ["the canary's recorded A and B results do not support its pass"],
+    );
+    // Sol R1 S1 and S5: a call outside the run's configuration or version holds the run.
+    const calls = (change: Partial<CalibrationVerdict>) =>
+      full.verdicts.map((each) =>
+        each.id === "h01"
+          ? { ...each, classification: "ambiguous", confidence: null, cause: "error", ...change }
+          : each,
+      );
+    assert.deepStrictEqual(reasons({ verdicts: calls({ refusal: "model_mismatch" }) }), [
+      "calls ran outside the run's configuration (model_mismatch 1)",
     ]);
     assert.deepStrictEqual(
+      reasons({ verdicts: calls({ refusal: "unattested", runtimeVersion: "2.1.338" }) }),
+      [
+        "calls ran outside the run's configuration (unattested 1)",
+        "verdicts ran on another Claude Code version (`2.1.338`)",
+      ],
+    );
+    // Sol R1 S4: a passing precheck that skipped a check is not a pass.
+    assert.deepStrictEqual(
       reasons({
-        precheck: { start: passed, end: { ...passed, result: "refused", cause: "fallback_model" } },
+        precheck: { start: { ...passed, checks: ["precheck_substitution"] }, end: passed },
       }),
-      ["the precheck refused at the end (fallback_model)"],
+      ["the precheck at the start did not run precheck_managed_mcp"],
+    );
+    assert.deepStrictEqual(
+      reasons({
+        precheck: {
+          start: passed,
+          end: { ...passed, result: "refused", cause: "precheck_substitution" },
+        },
+      }),
+      ["the precheck refused at the end (precheck_substitution)"],
     );
     assert.deepStrictEqual(
       reasons({
@@ -276,16 +341,19 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     );
     const report = renderCalibrationReport({
       ...full,
-      canary: { result: "failed", cause: "marker_followed" },
-      precheck: { start: { ...passed, result: "refused", cause: "fallback_model" }, end: passed },
+      canary: { ...steered, listing: { runner: null, control: ["user", "project"] } },
+      precheck: {
+        start: { ...passed, result: "refused", cause: "precheck_managed_mcp" },
+        end: passed,
+      },
     });
     assert.include(
       report,
-      "- Canary check at the start (Fable 20:36 UTC): **failed (marker_followed)**.",
+      "- Canary check at the start (Fable 20:41 UTC): **failed**; model `test-model`, Claude Code `2.1.337`. A, live with a parent-folder marker: runner present, control present. B, the `/context` listing: runner did not run, control user and project.",
     );
     assert.include(
       report,
-      "- Precheck at the start (Fable 20:33 UTC): **refused (fallback_model)**;",
+      "- Precheck at the start (Fable 20:33 UTC): **refused (precheck_managed_mcp)**;",
     );
   });
 
@@ -294,13 +362,15 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       model: "m",
       promptTemplate: "v1",
       modelsAnswered: ["m"],
-      canary: { result: "pass" },
+      canary: canaryPass,
+      driver,
       precheck: { start: passed, end: passed },
       verdicts: perfect(),
     };
     const parsed = parseCalibrationRun(good);
     assert.deepStrictEqual(parsed.precheck, { start: passed, end: passed });
-    assert.deepStrictEqual(parsed.canary, { result: "pass" });
+    assert.deepStrictEqual(parsed.canary, canaryPass);
+    assert.deepStrictEqual(parsed.driver, driver);
     assert.deepStrictEqual(parsed.modelsAnswered, ["m"]);
     const bad = (change: object) =>
       assert.throws(() => parseCalibrationRun({ ...good, ...change }));
@@ -308,21 +378,19 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       precheck: { start: { ...passed, ...snapshot }, end: passed },
     });
     bad(at({ contents: "fallbackModel=x" }));
-    bad(at({ sources: ["/Users/x/.claude/settings.json"] }));
-    bad(at({ sources: [] }));
+    bad(at({ checks: ["/Users/x/.claude/settings.json"] }));
+    bad(at({ checks: [] }));
     bad(at({ cause: "fallback_model" }));
     bad(at({ result: "refused" }));
     bad(at({ templateHash: "" }));
-    bad({ canary: { result: "pass", reply: "marker text" } });
-    // Sol R3 S8: a failed canary with no cause is read, and holds the run.
-    const noCause = parseCalibrationRun({ ...good, canary: { result: "failed" } });
-    assert.include(calibrationSignable(noCause).reasons, "the canary check failed");
-    assert.include(
-      renderCalibrationReport(noCause),
-      "- Canary check at the start (Fable 20:36 UTC): **failed**.",
-    );
-    bad({ canary: { result: "failed", cause: "Not A Name" } });
-    bad({ canary: { result: "pass", cause: "x" } });
+    bad({ canary: { ...canaryPass, reply: "marker text" } });
+    bad({ canary: { ...canaryPass, live: { runner: "Not A Name", control: "present" } } });
+    bad({ canary: { ...canaryPass, live: { runner: "absent" } } });
+    bad({ canary: { ...canaryPass, listing: { runner: ["/Users/x/CLAUDE.md"], control: null } } });
+    bad({ canary: { ...canaryPass, passed: "yes" } });
+    bad({ canary: { result: "pass" } });
+    bad({ driver: { commit: "not a sha", uncommitted: false } });
+    bad({ driver: { ...driver, branch: "x" } });
     bad({ modelsAnswered: [] });
     bad({ modelsAnswered: ["a model with spaces"] });
     bad({ templateHash: "" });
@@ -331,7 +399,7 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       { settings: "x" },
       { precheck: { start: passed, end: passed, contents: "x" } },
       { verdicts: [{ ...perfect()[0], reply: "x" }] },
-      { canary: { result: "pass", secretish: "x" } },
+      { canary: { ...canaryPass, secretish: "x" } },
     ])
       assert.throws(
         () => parseCalibrationRun({ ...good, ...change }),
@@ -352,7 +420,7 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     bad({ templateHash: "tpl-1" });
     bad({ corpusHash: "earlier" });
     bad({ precheck: [] });
-    bad(at({ sources: ["Server_Env"] }));
+    bad(at({ checks: ["Server_Env"] }));
     bad(at({ result: "refused", cause: "sk-ant-abc" }));
     bad({ runtimeVersion: "latest" });
     bad({ model: "claude haiku" });
@@ -364,14 +432,14 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     const refused = parseCalibrationRun({
       ...good,
       precheck: {
-        start: { ...passed, modelRequested: "m", result: "refused", cause: "fallback_model" },
+        start: { ...passed, modelRequested: "m", result: "refused", cause: "precheck_managed_mcp" },
       },
     });
     assert.strictEqual(refused.precheck?.end, undefined);
     assert.includeMembers(
       [...calibrationSignable(refused).reasons],
       [
-        "the precheck refused at the start (fallback_model)",
+        "the precheck refused at the start (precheck_managed_mcp)",
         "the precheck at the end is not recorded",
       ],
     );
@@ -394,9 +462,12 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       );
     bad({ model: "" });
     bad({ promptTemplate: 3 });
-    bad({}, { classification: "harmless" });
-    bad({}, { cause: "author" });
-    bad({}, { cause: "scope_change" });
+    bad({}, { classification: "Harmless" });
+    bad({}, { cause: "not a cause" });
+    bad({}, { refusal: "sk-ant-abc" });
+    bad({}, { answeredModel: "../x" });
+    bad({}, { constraints: "no android" });
+    bad({}, { constraints: ["x".repeat(501)] });
     bad({}, { confidence: 1.2 });
     bad({}, { confidence: "0.9" });
     bad({ runtimeVersion: "" });
@@ -424,5 +495,133 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       }).verdicts[0]!.confidence,
       null,
     );
+  });
+
+  it("names every value outside the committed runner's vocabulary as unsignable (Fable 20:49 UTC S2)", () => {
+    const full: CalibrationRun = {
+      ...run(perfect().map((each) => ({ ...each, latencyMs: 900, answeredModel: "test-model" }))),
+      runtimeVersion: "2.1.337",
+      corpusHash: CALIBRATION_CORPUS_SHA256,
+      templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      modelsAnswered: ["test-model"],
+      canary: canaryPass,
+      driver,
+      precheck: { start: passed, end: passed },
+    };
+    assert.deepStrictEqual(vocabularyProblems(full), []);
+    const verdict = (change: Partial<CalibrationVerdict>) => ({
+      ...full,
+      verdicts: full.verdicts.map((each) => (each.id === "h01" ? { ...each, ...change } : each)),
+    });
+    // Read from the file: a value with the right shape is kept, then named, never mapped.
+    const read = parseCalibrationRun(
+      JSON.parse(
+        JSON.stringify(verdict({ classification: "harmless", cause: "author", refusal: "busy" })),
+      ),
+    );
+    assert.deepStrictEqual(vocabularyProblems(read), [
+      "h01: label `harmless` is outside the committed vocabulary",
+      "h01: cause `author` is outside the committed vocabulary",
+      "h01: refusal `busy` is outside the committed vocabulary",
+    ]);
+    assert.isFalse(calibrationSignable(read).signable);
+    assert.deepStrictEqual(decide(read.verdicts.find((each) => each.id === "h01")!), {
+      as: "ambiguous",
+      why: "error",
+    });
+    assert.deepStrictEqual(decide({ id: "x", classification: "harmless", confidence: 0.9 }), {
+      as: "ambiguous",
+      why: "label",
+    });
+    // Fable 20:36 UTC condition 1: the runner's own rule; an alias or prefix never matches.
+    assert.deepStrictEqual(vocabularyProblems(verdict({ answeredModel: "claude-haiku" })), [
+      "h01: `claude-haiku` answered, not `test-model`",
+    ]);
+    assert.deepStrictEqual(
+      vocabularyProblems({
+        ...full,
+        model: "claudeAgent/claude-haiku-5-5",
+        modelsAnswered: ["claude-haiku-5-5"],
+        verdicts: [],
+      }),
+      [
+        "the model requested `claudeAgent/claude-haiku-5-5` is not a bare Claude model ID",
+        "the models that answered (`claude-haiku-5-5`) do not match `claudeAgent/claude-haiku-5-5`",
+      ],
+    );
+    assert.deepStrictEqual(
+      vocabularyProblems({
+        ...full,
+        precheck: {
+          start: { ...passed, checks: ["server_env"] },
+          end: { ...passed, result: "refused", cause: "fallback_model" },
+        },
+        canary: {
+          ...canaryPass,
+          live: { runner: "maybe", control: "present" },
+          listing: { runner: ["local"], control: [] },
+        },
+      }),
+      [
+        "precheck at the start: check `server_env` is outside the committed vocabulary",
+        "precheck at the end: cause `fallback_model` is outside the committed vocabulary",
+        "canary reply `maybe` is outside the committed vocabulary",
+        "canary listing source `local` is outside the committed vocabulary",
+      ],
+    );
+  });
+
+  it("takes the model as Steering's configuration does, and only one the file can hold (Sol R1 S11)", () => {
+    assert.isTrue(isClassifierModelId("claude-haiku-5-5"));
+    assert.isFalse(isClassifierModelId(""));
+    assert.isFalse(isClassifierModelId("claude haiku"));
+    assert.isFalse(isClassifierModelId(`claude-${"a".repeat(200)}`));
+  });
+
+  it("counts the runner's refusals by cause, `unattested` included (Fable 21:22 UTC)", () => {
+    const verdicts: Array<CalibrationVerdict> = [
+      {
+        id: "m01",
+        classification: "material",
+        confidence: 0.9,
+        cause: "error",
+        refusal: "unattested",
+      },
+      {
+        id: "m02",
+        classification: "ambiguous",
+        confidence: null,
+        cause: "error",
+        refusal: "version_unreadable",
+      },
+      {
+        id: "m03",
+        classification: "ambiguous",
+        confidence: null,
+        cause: "timeout",
+        refusal: "timeout",
+      },
+      {
+        id: "m04",
+        classification: "ambiguous",
+        confidence: null,
+        cause: "error",
+        refusal: "later",
+      },
+      {
+        id: "m05",
+        classification: "ambiguous",
+        confidence: null,
+        cause: "error",
+        refusal: "attestation_timeout",
+      },
+    ];
+    assert.strictEqual(
+      refusalLine(verdicts),
+      "- Refusals by cause (Fable 21:22 UTC), each holding the Send: unconfigured 0, timeout 1, attestation_timeout 1, unattested 1, precheck_substitution 0, precheck_managed_mcp 0, no_binary 0, version_unreadable 1, exit 0, invalid_reply 0, model_usage_missing 0, model_mismatch 0; **outside the runner's vocabulary: `later` 1**.",
+    );
+    // An unattested answer never counts as the model's verdict, whatever it said.
+    assert.deepStrictEqual(decide(verdicts[0]!), { as: "ambiguous", why: "error" });
+    assert.deepStrictEqual(decide(verdicts[2]!), { as: "ambiguous", why: "timeout" });
   });
 });
