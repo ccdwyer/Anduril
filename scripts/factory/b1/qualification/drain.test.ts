@@ -244,6 +244,20 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       evaluated: false,
       why: "the lift did not finish (lift false)",
     });
+    // Sol R2 S2: a lift refused before any `open` was recorded says the same.
+    const refused = drainOutcome(
+      record({
+        liftCompleted: null,
+        holdRows: [heldRow],
+        events: [...base.events, ambiguous]
+          .filter((each) => (each.payload as { mode?: string }).mode !== "open")
+          .toSorted((a, b) => a.seq - b.seq),
+      }),
+    );
+    assert.deepStrictEqual(refused.part2, {
+      evaluated: false,
+      why: "the lift did not finish (lift not read)",
+    });
   });
 
   it("fails a new factory request under drain, a held open-turn steer and a lost hold", () => {

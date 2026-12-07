@@ -316,7 +316,8 @@ export function ambiguousHolds(record: DrainTrialRecord): ReadonlyArray<{
     );
   const drain = control("drain");
   const freeze = control("freeze");
-  if (drain === undefined || freeze === undefined || control("open") === undefined) return [];
+  // Sol R2 S2: no `open` is required here; drainOutcome judges an unfinished lift on its own.
+  if (drain === undefined || freeze === undefined) return [];
   const holdEvent = (event: FactoryEvent, holdId: string, types: ReadonlyArray<string>) =>
     types.includes(payloadOf(event).type ?? "") &&
     (event.payload as { holdId?: string }).holdId === holdId;

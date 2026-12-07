@@ -20,6 +20,7 @@ import {
 } from "./calibration.ts";
 import {
   type DrainOutcome,
+  INDEPENDENT_HOLD_NOT_EVALUABLE,
   type LiftShape,
   PART2_UNIT_EVIDENCE,
   RECEIVED_AT_LIFT_COVERAGE,
@@ -403,8 +404,16 @@ function drainShapeLines(evidence: ReadonlyArray<Evidence>, missing: Array<strin
         missing.push(
           `Drain part 2 did not hold in trial ${each.trialId ?? "trial id not recorded"} (${harness}): a Send held after an ambiguous verdict was not kept through drain, freeze and lift (${each.drainPart2.why}) (Fable 22:52 UTC § 4)`,
         );
+    // Sol R2 N1: a trial not evaluable for a reason other than the usual one names it.
+    const otherwise = trials.flatMap((each) =>
+      each.drainPart2 !== undefined &&
+      !each.drainPart2.evaluated &&
+      each.drainPart2.why !== INDEPENDENT_HOLD_NOT_EVALUABLE
+        ? [`${each.trialId ?? "trial id not recorded"}: ${each.drainPart2.why}`]
+        : [],
+    );
     return [
-      `- Drain part 2, ${harness} (Fable 22:52 UTC; never counted as a pass): evaluated in ${evaluated.length} of ${trials.length} trials, held in ${evaluated.filter((each) => each.drainPart2?.evaluated === true && each.drainPart2.ok).length}; not evaluable in ${trials.length - evaluated.length}.`,
+      `- Drain part 2, ${harness} (Fable 22:52 UTC; never counted as a pass): evaluated in ${evaluated.length} of ${trials.length} trials, held in ${evaluated.filter((each) => each.drainPart2?.evaluated === true && each.drainPart2.ok).length}; not evaluable in ${trials.length - evaluated.length}${otherwise.length === 0 ? "" : ` (${otherwise.join("; ")})`}.`,
       `- Drain trigger, ${harness} (Fable 20:25 UTC: scored trials use \`${SCORED_DRAIN_TRIGGER}\`): done ${triggers[0]}, turn_end ${triggers[1]}, not recorded ${triggers[2]}.`,
       `- Drain at the lift, ${harness} (Fable 19:30 UTC): ${counts.map(([name, count]) => `${name} ${count}`).join(", ")}.${unlifted === 0 ? "" : ` No lift recorded: ${unlifted} trial${unlifted === 1 ? "" : "s"}.`}${received > 0 ? "" : ` No trial left both new-turn Sends received at the lift; at a lift, live trials reached only: ${seen.length === 0 ? "none" : seen.join(", ")}.`}`,
     ];

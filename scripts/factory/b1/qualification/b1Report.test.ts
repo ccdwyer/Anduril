@@ -368,7 +368,7 @@ describe("B1-20 qualification report", () => {
           {
             ...shaped("codex", ["joined"])[0]!,
             trialId: "drill-drain-a",
-            drainPart2: { evaluated: false, why: "none" },
+            drainPart2: { evaluated: false, why: "the lift did not finish (lift false)" },
           },
           {
             ...shaped("codex", ["joined"])[0]!,
@@ -380,7 +380,7 @@ describe("B1-20 qualification report", () => {
     });
     assert.include(
       part2,
-      "- Drain part 2, codex (Fable 22:52 UTC; never counted as a pass): evaluated in 1 of 2 trials, held in 0; not evaluable in 1.",
+      "- Drain part 2, codex (Fable 22:52 UTC; never counted as a pass): evaluated in 1 of 2 trials, held in 0; not evaluable in 1 (drill-drain-a: the lift did not finish (lift false)).",
     );
     assert.include(
       part2,
