@@ -2146,15 +2146,12 @@ async function runEndOfTurnTrial(
       await sleep(1_000);
     }
     // B1-14: let a continuation the Send started finish before its evidence is read.
-    const stillRunning =
-      commandId !== null && requestId !== null
-        ? await waitForThreadRuns(home, requestId, CONTINUATION_RUN_WAIT_MS)
-        : false;
+    if (commandId !== null && requestId !== null)
+      await waitForThreadRuns(home, requestId, CONTINUATION_RUN_WAIT_MS);
     if (commandId !== null) await waitForVerdicts(home, [commandId], VERDICT_WAIT_MS);
-    // Sol S4: checked again, since a continuation can start during the verdict wait.
+    // Sol S4: checked again after the verdict wait, which a continuation can start or end in.
     const runningAtRead =
-      stillRunning ||
-      (commandId !== null && requestId !== null && (await waitForThreadRuns(home, requestId, 0)));
+      commandId !== null && requestId !== null && (await waitForThreadRuns(home, requestId, 0));
     write(
       runningAtRead
         ? "a run or continuation on the thread was still unfinished when the evidence was read"
