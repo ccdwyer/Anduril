@@ -28,7 +28,7 @@ export function readAutoReroutes(db: NodeSqlite.DatabaseSync): ReadonlyArray<Aut
  * still routed at that attempt's first turn, so only the count is high.
  */
 export const REROUTE_OVERCOUNT_NOTE =
-  "- These counts can be one too high per Send: a sweep that falls between upstream ending a continuation's run and the factory taking in its registration spends one re-route, though the Send is still routed at that attempt's first turn (Fable 19:13 UTC).";
+  "- These counts can be one too high per Send: once upstream reports a continuation's run ended and before the factory takes in its registration, a sweep can spend one re-route, though the Send is still routed at that attempt's first turn (Fable 19:13 UTC).";
 
 /**
  * One line per harness with trials, then the over-count note; a record without the count is listed

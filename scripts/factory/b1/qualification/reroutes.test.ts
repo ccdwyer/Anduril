@@ -35,7 +35,7 @@ describe("automatic target_kept_changing re-routes (Fable 15:40 UTC)", () => {
   it("notes beside the counts that each can be one high per Send (Fable 19:13 UTC)", () => {
     assert.strictEqual(
       REROUTE_OVERCOUNT_NOTE,
-      "- These counts can be one too high per Send: a sweep that falls between upstream ending a continuation's run and the factory taking in its registration spends one re-route, though the Send is still routed at that attempt's first turn (Fable 19:13 UTC).",
+      "- These counts can be one too high per Send: once upstream reports a continuation's run ended and before the factory takes in its registration, a sweep can spend one re-route, though the Send is still routed at that attempt's first turn (Fable 19:13 UTC).",
     );
     const lines = rerouteLines([{ trialId: "t-1", harness: "codex", autoReroutes: [] }]);
     assert.strictEqual(lines.at(-1), REROUTE_OVERCOUNT_NOTE);
