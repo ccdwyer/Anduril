@@ -610,13 +610,13 @@ describe("mid-step corrections (R6 over R12's corrections, Fable Q4 condition 4)
     const report = renderRaceReport(trials);
     assert.include(
       report,
-      "- Mid-step corrections (R6): 4 of 10, each Applied in its own step with the workload check holding; per class mid-tool 2, duplicate 1, reconnect 0, end of turn 1, publication 0. Classes with fewer than 2 trials to count: reconnect 1, end of turn 1, publication 0 (not run by this driver yet).",
+      "- Mid-step corrections (R6): 4 of 10, each Applied in its own step with the workload check holding; per class mid-tool 2, duplicate 1, reconnect 0, end of turn 1, publication 0. Classes with fewer than 2 trials to count: reconnect 1, end of turn 1, publication 0.",
     );
     assert.include(
       report,
       "  - Send inside the end-of-turn window: eligible 1, rerun 0, inconclusive 1, unknown 0. Only eligible trials count (§ 3.6).",
     );
-    assert.include(report, "- No trial is scored. Publication is not run by this driver yet.");
+    assert.include(report, "- No trial is scored.");
   });
 });
 

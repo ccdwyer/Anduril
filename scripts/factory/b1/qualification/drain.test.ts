@@ -10,6 +10,7 @@ import {
   type DrainTrialRecord,
   renderDrainReport,
 } from "./drain.ts";
+import { effectKeyFor, PUBLICATION } from "./effects.ts";
 
 let seq = 0;
 const event = (payload: Record<string, unknown>): FactoryEvent =>
@@ -28,47 +29,87 @@ const changed = (mode: string, previousMode: string) => ({
   answer: { changed: true, mode, previousMode },
 });
 
-const record = (overrides: Partial<DrainTrialRecord> = {}): DrainTrialRecord => ({
-  trialId: "drill-drain-1",
-  drill: "drain",
-  driver: { commit: "36fe56a4f4", uncommitted: true },
-  workloadHash: "hash",
-  harness: "codex",
-  model: "gpt-6-luna",
-  status: "completed",
-  startedAtMs: 0,
-  holdCommandId: "t-hold",
-  holdReads: (["before", "drain", "freeze", "lift"] as const).map((phase) => ({
-    phase,
-    state: "held",
-  })),
-  controls: [changed("drain", "open"), changed("freeze", "drain"), changed("open", "freeze")],
-  stock: {
-    requests: { before: 1, after: 1 },
-    stockThreads: { before: 0, after: 1 },
-    status: "completed",
-  },
-  sends: [
-    sent("under_drain", "delivered", 2),
-    sent("open_turn_under_freeze", "waiting_on_tool", 3),
-    sent("new_turn_1", "received", 4),
-    sent("new_turn_2", "received", 5),
-  ],
-  liftCompleted: true,
-  newTurnTrigger: "done_seen",
-  turnStarts: [{ seq: 0, attemptId: "att:1", turnEpoch: 1 }],
-  events: [
-    event({ type: "control.changed", mode: "drain" }),
-    event({ type: "control.changed", mode: "freeze" }),
-    event({ type: "steer.routed", commandId: "t-open_turn_under_freeze", nextTurn: false }),
-    event({ type: "control.changed", mode: "open" }),
-    event({ type: "steer.routed", commandId: "t-new_turn_1" }),
-    event({ type: "steer.routed", commandId: "t-new_turn_2" }),
-  ],
-  applications: [],
-  blindPeriods: [],
-  ...overrides,
+const CLAIM_KEY = effectKeyFor("att:1", PUBLICATION);
+const effectEvent = (type: string, at?: number): FactoryEvent =>
+  ({
+    seq: at ?? ++seq,
+    receivedAt: at ?? seq,
+    kind: "effect",
+    payload: { type, effectKey: CLAIM_KEY },
+  }) as unknown as FactoryEvent;
+/** The claim in flight at the hold: claimed before everything (seq 0), then `later`. */
+const claimEvidence = (
+  later: ReadonlyArray<FactoryEvent>,
+  after: ReadonlyArray<string> = [CLAIM_KEY],
+): NonNullable<DrainTrialRecord["publication"]> => ({
+  knobs: { putHoldMs: 40_000, claimDelayMs: 0 },
+  effects: [],
+  effectEvents: [effectEvent("effect.claimed", 0), ...later],
+  published: { before: [], after },
+  publishCalls: 1,
+  claimAtHold: { effectKey: CLAIM_KEY, state: "claimed", sendStartedAt: "t" },
 });
+
+/** Between freeze and the next event: the claim confirms under freeze. */
+const freezeSeq = (events: ReadonlyArray<FactoryEvent>) =>
+  events.find((each) => (each.payload as { mode?: string }).mode === "freeze")!.seq;
+const confirmedAt = (at: number) => claimEvidence([effectEvent("effect.confirmed", at)]);
+
+const record = (overrides: Partial<DrainTrialRecord> = {}): DrainTrialRecord =>
+  withClaim(
+    {
+      trialId: "drill-drain-1",
+      drill: "drain",
+      driver: { commit: "36fe56a4f4", uncommitted: true },
+      workloadHash: "hash",
+      harness: "codex",
+      model: "gpt-6-luna",
+      status: "completed",
+      startedAtMs: 0,
+      holdCommandId: "t-hold",
+      holdReads: (["before", "drain", "freeze", "lift"] as const).map((phase) => ({
+        phase,
+        state: "held",
+      })),
+      controls: [changed("drain", "open"), changed("freeze", "drain"), changed("open", "freeze")],
+      stock: {
+        requests: { before: 1, after: 1 },
+        stockThreads: { before: 0, after: 1 },
+        status: "completed",
+      },
+      sends: [
+        sent("under_drain", "delivered", 2),
+        sent("open_turn_under_freeze", "waiting_on_tool", 3),
+        sent("new_turn_1", "received", 4),
+        sent("new_turn_2", "received", 5),
+      ],
+      liftCompleted: true,
+      newTurnTrigger: "done_seen",
+      turnStarts: [{ seq: 0, attemptId: "att:1", turnEpoch: 1 }],
+      events: [
+        event({ type: "steer.received", commandId: "t-hold", targetAttemptId: "att:1" }),
+        event({ type: "control.changed", mode: "drain" }),
+        event({ type: "control.changed", mode: "freeze" }),
+        event({ type: "steer.routed", commandId: "t-open_turn_under_freeze", nextTurn: false }),
+        event({ type: "control.changed", mode: "open" }),
+        event({ type: "steer.routed", commandId: "t-new_turn_1" }),
+        event({ type: "steer.routed", commandId: "t-new_turn_2" }),
+      ],
+      applications: [],
+      blindPeriods: [],
+      ...overrides,
+    },
+    overrides,
+  );
+
+/** The claim confirms under the record's own freeze, unless the test gives its publication. */
+function withClaim(
+  made: Omit<DrainTrialRecord, "publication">,
+  overrides: Partial<DrainTrialRecord>,
+): DrainTrialRecord {
+  if ("publication" in overrides) return made as DrainTrialRecord;
+  return { ...made, publication: confirmedAt(freezeSeq(made.events) + 0.5) };
+}
 
 describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
   it("holds when every visible part of the control set holds", () => {
@@ -134,6 +175,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
           { mode: "open", answer: { refused: "loosen_needs_owner" } },
         ],
         events: [
+          event({ type: "steer.received", commandId: "t-hold", targetAttemptId: "att:1" }),
           event({ type: "control.changed", mode: "drain" }),
           event({ type: "control.changed", mode: "freeze" }),
           event({ type: "control.changed", mode: "open" }),
@@ -183,6 +225,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
           sent("new_turn_2", "routed", 5),
         ],
         events: [
+          event({ type: "steer.received", commandId: "t-hold", targetAttemptId: "att:1" }),
           event({ type: "control.changed", mode: "drain" }),
           event({ type: "control.changed", mode: "freeze" }),
           event({ type: "steer.routed", commandId: "t-open_turn_under_freeze", nextTurn: false }),
@@ -202,6 +245,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     const early = drainOutcome(
       record({
         events: [
+          event({ type: "steer.received", commandId: "t-hold", targetAttemptId: "att:1" }),
           event({ type: "control.changed", mode: "drain" }),
           event({ type: "control.changed", mode: "freeze" }),
           event({ type: "steer.blocked", commandId: "t-new_turn_1", reason: "adapter_refused" }),
@@ -349,7 +393,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     );
     assert.include(
       report,
-      "- Not evaluable yet: claims under drain and freeze (needs Steering's publication fixture); recovery under drain (no recovery is exercised). No trial is scored.",
+      "- Not evaluable yet: a new claim made under freeze and sent after the lift (the run's hold refuses a new claim, so this drill cannot show it); recovery under drain (no recovery is exercised). No trial is scored.",
     );
   });
 });
@@ -382,5 +426,50 @@ describe("drain DONE trigger (Sol S11)", () => {
 
   it("does not count hold.mjs 20 30 as the third hold command", () => {
     assert.isFalse(fires("node scripts/hold.mjs 20 30", "DONE"));
+  });
+
+  it("fails a held claim confirmed outside freeze, never confirmed, claimed again or unlisted", () => {
+    const base = record();
+    const freeze = freezeSeq(base.events);
+    const why = (publication: DrainTrialRecord["publication"]) => {
+      const { publication: _, ...rest } = base;
+      const made = publication === undefined ? rest : { ...rest, publication };
+      return drainOutcome(made).holds.find(
+        (each) => each.part === "a claim in flight through drain and freeze completes once",
+      )?.why;
+    };
+    const order = (made: string | undefined) => made?.split(" (seqs")[0];
+    // Sol S1: confirmed before freeze, and after the lift, both fail.
+    assert.strictEqual(
+      order(why(confirmedAt(freeze - 0.5))),
+      "not claim < hold receipt < drain < freeze < confirmed < lift",
+    );
+    assert.strictEqual(
+      order(why(confirmedAt(base.events.at(-1)!.seq + 1))),
+      "not claim < hold receipt < drain < freeze < confirmed < lift",
+    );
+    assert.strictEqual(
+      why(claimEvidence([])),
+      "never confirmed: claimed 1, confirmed 0, ambiguous 0, reconciled 0, blocked 0",
+    );
+    assert.strictEqual(
+      why(
+        claimEvidence([
+          effectEvent("effect.confirmed", freeze + 0.5),
+          effectEvent("effect.claimed", freeze + 0.6),
+        ]),
+      ),
+      "2 claims of it",
+    );
+    assert.strictEqual(
+      why(claimEvidence([effectEvent("effect.confirmed", freeze + 0.5)], [])),
+      "not listed once by the target",
+    );
+    const none = "no claim of the held attempt's publication in flight when the hold was made";
+    assert.strictEqual(why(undefined), none);
+    // Sol S9: another attempt's claim does not stand for the held attempt's.
+    const other = confirmedAt(freeze + 0.5);
+    const elsewhere = { ...other.claimAtHold!, effectKey: effectKeyFor("att:0", PUBLICATION) };
+    assert.strictEqual(why({ ...other, claimAtHold: elsewhere }), none);
   });
 });

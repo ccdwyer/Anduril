@@ -8,6 +8,7 @@ import type * as NodeSqlite from "node:sqlite";
 
 import type { RaceAnswer } from "./races.ts";
 import { renderStopReport, type StopEvidence } from "./stops.ts";
+import type { AutoReroute } from "./reroutes.ts";
 
 export type StopVariant = "steer_pending" | "no_steer";
 export const STOP_VARIANTS: ReadonlyArray<StopVariant> = ["steer_pending", "no_steer"];
@@ -51,6 +52,8 @@ export interface WorkloadState {
 }
 
 export interface StopTrialRecord {
+  /** Automatic `target_kept_changing` re-routes (Fable 15:40 UTC); null when unread. */
+  readonly autoReroutes?: ReadonlyArray<AutoReroute> | null;
   readonly trialId: string;
   readonly trial: "stop";
   readonly variant: StopVariant;

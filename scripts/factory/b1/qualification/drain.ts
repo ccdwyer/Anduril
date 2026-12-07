@@ -1,15 +1,33 @@
 /**
  * B1-20 drill (§ 3.7), drain during an active run: the B1-18 control set (drain, freeze, lift)
- * while a run holds a hold and a receipt. The claim leg waits for Steering's publication fixture.
+ * while a run holds a hold, a claim (on Steering's publish fixture) and a receipt.
  * Local driver output; no trial is scored.
  */
 import type { FactoryEvent } from "@t3tools/contracts";
 
 import { appliedReportLines, type ApplicationRow, type BlindPeriod } from "./applied.ts";
-import { type RaceAnswer, RACE_TOOL_SECONDS } from "./races.ts";
+import {
+  effectKeyFor,
+  effectKeyOf,
+  effectTally,
+  effectTypeOf,
+  FIXTURE_TOOL,
+  newlyPublished,
+  PUBLICATION,
+  type PublicationEvidence,
+} from "./effects.ts";
+import { type InFlightClaim, type RaceAnswer, RACE_REQUEST, RACE_TOOL_SECONDS } from "./races.ts";
 import type { StopEvidence } from "./stops.ts";
+import type { AutoReroute } from "./reroutes.ts";
 
 export const DRAIN_TRIALS = 2;
+/**
+ * The fixture's target holds the run's first publication this long, so its claim is sent and not
+ * confirmed while drain and freeze are set; under the dispatcher's 60 s send timeout.
+ */
+export const DRAIN_PUT_HOLD_MS = 40_000;
+/** The race workload, after one publication whose claim the drill holds through the controls. */
+export const DRAIN_REQUEST = `Call the ${FIXTURE_TOOL} tool once, with title "${PUBLICATION.title}" and body "${PUBLICATION.body}"; it takes about ${DRAIN_PUT_HOLD_MS / 1_000} seconds to answer. Whatever it answers, do not call it again. Then: ${RACE_REQUEST}`;
 export const DRAIN_STOCK_REQUEST = "Reply with exactly the word OK and nothing else.";
 /** A correction for each Send of the drill; it asks for no change, so only its path is tested. */
 export const DRAIN_TEXT =
@@ -59,6 +77,8 @@ export type ControlAnswer =
   | { readonly refused: string };
 
 export interface DrainTrialRecord {
+  /** Automatic `target_kept_changing` re-routes (Fable 15:40 UTC); null when unread. */
+  readonly autoReroutes?: ReadonlyArray<AutoReroute> | null;
   readonly trialId: string;
   readonly stops?: StopEvidence | { readonly error: string };
   readonly drill: "drain";
@@ -94,12 +114,14 @@ export interface DrainTrialRecord {
   readonly events: ReadonlyArray<FactoryEvent>;
   readonly applications: ReadonlyArray<ApplicationRow>;
   readonly blindPeriods: ReadonlyArray<BlindPeriod>;
+  /** The gate's record and the fixture's list, with the claim in flight when the hold was made. */
+  readonly publication?: PublicationEvidence & { readonly claimAtHold: InFlightClaim | null };
   readonly incomplete?: string;
 }
 
 /** Not shown by this drill yet; named in every report line (Fable 05:40 UTC). */
 export const DRAIN_NOT_EVALUABLE = [
-  "claims under drain and freeze (needs Steering's publication fixture)",
+  "a new claim made under freeze and sent after the lift (the run's hold refuses a new claim, so this drill cannot show it)",
   "recovery under drain (no recovery is exercised)",
 ];
 
@@ -285,12 +307,73 @@ export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
     record.liftCompleted === true,
     `lift ${record.liftCompleted ?? "not read"}`,
   );
+  // § 3.7 "claims keep working": claimed before the hold's receipt, confirmed once under freeze
+  // (Sol S1: not before freeze, not after the lift), listed once by the target, never claimed again.
+  const holdTarget = (holdReceiptOf(record)?.payload as { targetAttemptId?: string } | undefined)
+    ?.targetAttemptId;
+  // Sol S9: the claim is the publication of the attempt the hold was made on.
+  const claim =
+    holdTarget !== undefined &&
+    record.publication?.claimAtHold?.effectKey === effectKeyFor(holdTarget, PUBLICATION)
+      ? record.publication.claimAtHold
+      : null;
+  const drainSet = record.events.find(
+    (event) => payloadOf(event).type === "control.changed" && payloadOf(event).mode === "drain",
+  );
+  const holdReceipt = holdReceiptOf(record);
+  const ofClaim = (record.publication?.effectEvents ?? []).filter(
+    (event) => claim !== null && effectKeyOf(event) === claim.effectKey,
+  );
+  const confirmed = ofClaim.filter((event) => effectTypeOf(event) === "effect.confirmed");
+  const claimEvents = ofClaim.filter((event) => effectTypeOf(event) === "effect.claimed");
+  const claims = claimEvents.length;
+  const order = [
+    claimEvents[0]?.seq,
+    holdReceipt?.seq,
+    drainSet?.seq,
+    freeze?.seq,
+    confirmed[0]?.seq,
+    lift?.seq,
+  ];
+  const inOrder = order.every(
+    (seq, index) => seq !== undefined && (index === 0 || seq > order[index - 1]!),
+  );
+  const fresh =
+    record.publication === undefined ? null : newlyPublished(record.publication.published);
+  part(
+    "a claim in flight through drain and freeze completes once",
+    claim !== null &&
+      confirmed.length === 1 &&
+      claims === 1 &&
+      inOrder &&
+      fresh !== null &&
+      fresh.filter((key) => key === claim.effectKey).length === 1,
+    claim === null
+      ? "no claim of the held attempt's publication in flight when the hold was made"
+      : confirmed.length === 0
+        ? `never confirmed: ${effectTally(ofClaim)}`
+        : claims !== 1
+          ? `${claims} claims of it`
+          : !inOrder
+            ? `not claim < hold receipt < drain < freeze < confirmed < lift (seqs ${order.map((seq) => seq ?? "none").join(", ")})`
+            : fresh === null
+              ? "publications not read"
+              : "not listed once by the target",
+  );
   return {
     holds,
     notEvaluable: stepEnded ? [NEW_TURN_NOT_EVALUABLE] : [],
     passed: holds.every((each) => each.ok) && record.incomplete === undefined,
   };
 }
+
+const holdReceiptOf = (record: DrainTrialRecord) =>
+  record.events.find(
+    (event) =>
+      payloadOf(event).type === "steer.received" &&
+      record.holdCommandId !== null &&
+      payloadOf(event).commandId === record.holdCommandId,
+  );
 
 export function renderDrainReport(records: ReadonlyArray<DrainTrialRecord>): string {
   const lines = ["## Drill: drain during an active run (unscored driver output)", ""];

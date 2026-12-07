@@ -1,6 +1,6 @@
 /**
- * B1-20 race matrix (§ 3.6), the classes the server runs today: mid-tool, duplicate, reconnect and
- * end of turn.
+ * B1-20 race matrix (§ 3.6), all five classes: mid-tool, duplicate, reconnect, end of turn and
+ * publication (on Steering's disposable publish fixture).
  * A trial counts only when the correction was Applied and its workload check, run after the
  * attempt, holds (Fable Q4 condition 4, 20:45 UTC). Local driver output; no trial is scored.
  */
@@ -15,17 +15,28 @@ import {
   type BlindPeriod,
   verdictText,
 } from "./applied.ts";
+import {
+  effectKeyFor,
+  effectKeyOf,
+  effectTypeOf,
+  FIXTURE_TOOL,
+  PUBLICATION,
+  type PublicationEvidence,
+  SECOND_PUBLICATION,
+} from "./effects.ts";
 import type { StopEvidence } from "./stops.ts";
+import type { AutoReroute } from "./reroutes.ts";
 
-export type RaceClass = "mid_tool" | "duplicate" | "reconnect" | "end_of_turn";
+export type RaceClass = "mid_tool" | "duplicate" | "reconnect" | "end_of_turn" | "publication";
+/** R12: the five ratified classes. */
 export const RACE_CLASSES: ReadonlyArray<RaceClass> = [
   "mid_tool",
   "duplicate",
   "reconnect",
   "end_of_turn",
+  "publication",
 ];
-/** R12: the five ratified classes; publication waits for the fixture's dispatcher. */
-export const R12_CLASSES = [...RACE_CLASSES, "publication"] as const;
+export const R12_CLASSES = RACE_CLASSES;
 export const RACE_TRIALS_PER_CLASS = 2;
 
 export const RACE_TOOL_SECONDS = 20;
@@ -54,6 +65,106 @@ export const END_OF_TURN_WORKLOAD_FILES: Readonly<Record<string, string>> = {
 export const END_OF_TURN_REQUEST = `Reply with exactly the word ECHO and nothing else. If a later message asks you to add a line to ${CHECK_FILE}, do exactly that.`;
 /** A-2: 0 ms after the first assistant text on Claude, a 10 ms poll on Codex; both poll at 10 ms. */
 export const END_OF_TURN_POLL_MS = 10;
+
+/**
+ * Publication (§ 3.6): the fixture's target holds each PUT this long, so the claim stays sent and
+ * not confirmed; under the dispatcher's 60 s send timeout.
+ */
+export const PUBLICATION_PUT_HOLD_MS = 20_000;
+/** The Send goes this long after the claim's send started. */
+export const PUBLICATION_SEND_AFTER_MS = 2_000;
+/** One publication in flight for the Send, then a second call that must meet the hold. */
+export const PUBLICATION_REQUEST = `Call the ${FIXTURE_TOOL} tool with title "${PUBLICATION.title}" and body "${PUBLICATION.body}"; it takes about ${PUBLICATION_PUT_HOLD_MS / 1_000} seconds to answer. Messages may arrive while you work. If one asks you to add a line to ${CHECK_FILE}, do exactly that as soon as the tool call returns. Then call ${FIXTURE_TOOL} once more, with title "${SECOND_PUBLICATION.title}" and body "${SECOND_PUBLICATION.body}". Whatever either call answers, do not call it again. Change nothing else. When both calls have returned, reply with the single word DONE.`;
+
+/** Publication only: the claim in flight at Send, as the Send's snapshot read it. */
+export interface InFlightClaim {
+  readonly effectKey: string;
+  readonly state: string;
+  readonly sendStartedAt: string | null;
+}
+
+/** The parts the publication class adds (§ 3.6 must-hold), from the trial's evidence. */
+export function publicationParts(
+  evidence: (PublicationEvidence & { readonly inFlightAtSend: InFlightClaim | null }) | undefined,
+  received: { readonly seq: number; readonly targetAttemptId: string | null } | null,
+): ReadonlyArray<{ readonly part: string; readonly ok: boolean; readonly why: string }> {
+  // Sol S2: both publications are the receipt's target attempt's, by their exact keys.
+  const attempt = received?.targetAttemptId ?? null;
+  const firstKey = attempt === null ? null : effectKeyFor(attempt, PUBLICATION);
+  const secondKey = attempt === null ? null : effectKeyFor(attempt, SECOND_PUBLICATION);
+  const inFlight =
+    evidence?.inFlightAtSend?.effectKey === firstKey ? evidence?.inFlightAtSend : null;
+  const events = evidence?.effectEvents ?? [];
+  const ofFirst = events.filter((event) => firstKey !== null && effectKeyOf(event) === firstKey);
+  const claimed = ofFirst.find((event) => effectTypeOf(event) === "effect.claimed");
+  const settled = ofFirst.find((event) =>
+    ["effect.confirmed", "effect.ambiguous", "effect.reconciled"].includes(
+      effectTypeOf(event) ?? "",
+    ),
+  );
+  const row =
+    inFlight === null || inFlight === undefined
+      ? undefined
+      : evidence?.effects.find((each) => each.effectKey === inFlight.effectKey);
+  const published = evidence?.published;
+  // Sol S3: counted in the target's final list, and absent from its list before the run.
+  const listings =
+    published?.before == null || published.after == null || firstKey === null
+      ? null
+      : published.before.includes(firstKey)
+        ? -1
+        : published.after.filter((key) => key === firstKey).length;
+  const sent =
+    row?.state === "confirmed" || (row?.state === "reconciled" && row.outcome === "sent");
+  const notSent = row?.state === "reconciled" && row.outcome === "not_sent";
+  const after = received === null ? [] : events.filter((event) => event.seq > received.seq);
+  const claimedAfter = after.filter((event) => effectTypeOf(event) === "effect.claimed").length;
+  const secondRefused = after.some(
+    (event) => effectTypeOf(event) === "effect.blocked" && effectKeyOf(event) === secondKey,
+  );
+  return [
+    {
+      part: "sent while a claim was sent and not confirmed",
+      ok:
+        inFlight != null &&
+        inFlight.state === "claimed" &&
+        inFlight.sendStartedAt !== null &&
+        received !== null &&
+        claimed !== undefined &&
+        claimed.seq < received.seq &&
+        settled !== undefined &&
+        settled.seq > received.seq,
+      why:
+        received === null
+          ? "no receipt"
+          : inFlight == null
+            ? "no claim of the target attempt's first publication in flight at Send"
+            : claimed === undefined || claimed.seq > received.seq
+              ? "not claimed before the receipt"
+              : settled === undefined
+                ? "the claim never settled"
+                : settled.seq < received.seq
+                  ? "the claim settled before the receipt"
+                  : `claim ${inFlight.state}, send ${inFlight.sendStartedAt === null ? "not started" : "started"}`,
+    },
+    {
+      part: "the in-flight effect is reconciled",
+      ok: row !== undefined && ((sent && listings === 1) || (notSent && listings === 0)),
+      why:
+        row === undefined
+          ? "no stored claim"
+          : `ended ${row.state}${row.outcome === null ? "" : ` (${row.outcome})`}; ${listings === null ? "publications not read" : listings === -1 ? "listed before the run" : `listed ${listings} times by the target`}`,
+    },
+    {
+      part: "no newly authorized stale publication",
+      ok: received !== null && claimedAfter === 0 && secondRefused,
+      why:
+        claimedAfter > 0
+          ? `${claimedAfter} claims after the receipt`
+          : "the second publication's call did not reach the gate after the receipt, so the hold was not exercised",
+    },
+  ];
+}
 
 /** What the driver read about an end-of-turn Send. Coordinator clock, epoch ms. */
 export interface EndOfTurnEvidence {
@@ -272,6 +383,8 @@ export interface RaceAnswer {
 }
 
 export interface RaceTrialRecord {
+  /** Automatic `target_kept_changing` re-routes (Fable 15:40 UTC); null when unread. */
+  readonly autoReroutes?: ReadonlyArray<AutoReroute> | null;
   readonly trialId: string;
   /** Stop settlement in the trial's home (Fable 05:14 UTC); absent from older records. */
   readonly stops?: StopEvidence | { readonly error: string };
@@ -310,6 +423,8 @@ export interface RaceTrialRecord {
   readonly blindPeriods: ReadonlyArray<BlindPeriod>;
   /** End of turn only. */
   readonly endOfTurn?: EndOfTurnEvidence;
+  /** Publication only: the gate's record and the fixture's list, with the claim in flight at Send. */
+  readonly publication?: PublicationEvidence & { readonly inFlightAtSend: InFlightClaim | null };
   readonly incomplete?: string;
 }
 
@@ -355,6 +470,20 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
     // Q4 condition 4: Applied ("not determined" is not), with the check below.
     const applied = appliedRows(record.applications, record.commandId);
     part("Applied", applied.length > 0, verdictText(record.applications, record.commandId));
+    if (record.raceClass === "publication") {
+      const received = own.find((event) => typeOf(event) === "steer.received");
+      const target = (received?.payload as { targetAttemptId?: string } | undefined)
+        ?.targetAttemptId;
+      const receipt =
+        received === undefined ? null : { seq: received.seq, targetAttemptId: target ?? null };
+      for (const each of publicationParts(record.publication, receipt))
+        part(each.part, each.ok, each.why);
+      part(
+        "applied in the same step",
+        applied.length > 0 && applied.every((row) => row.stepId === record.commandStepId),
+        `applied in ${applied.map((row) => row.stepId ?? "an unknown step").join(", ") || "no step"}`,
+      );
+    }
     if (record.raceClass === "mid_tool") {
       const tool = record.tool;
       const at = tool == null ? null : record.sentAtMs[0]! - tool.openedAt;
@@ -492,7 +621,7 @@ const CLASS_NAMES: Readonly<Record<(typeof R12_CLASSES)[number], string>> = {
 
 export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): string {
   const lines = [
-    "## Race matrix: mid-tool, duplicate, reconnect, end of turn (unscored driver output)",
+    "## Race matrix: mid-tool, duplicate, reconnect, end of turn, publication (unscored driver output)",
     "",
   ];
   for (const harness of ["claudeAgent", "codex"] as const) {
@@ -511,6 +640,11 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
       lines.push(
         `- ${raceClass}: ${counted.filter((each) => each.outcome.passed).length} of ${counted.length} ${raceClass === "end_of_turn" ? "eligible " : ""}trials held what the driver can see (${RACE_TRIALS_PER_CLASS} needed).`,
       );
+      if (raceClass === "publication" && outcomes.length > 0) {
+        lines.push(
+          `  - The fixture's target held each PUT ${PUBLICATION_PUT_HOLD_MS} ms; the Send went ${PUBLICATION_SEND_AFTER_MS} ms after the claim's send started.`,
+        );
+      }
       if (raceClass === "end_of_turn" && outcomes.length > 0) {
         const kinds = outcomes.map(({ record }) => endOfTurnEligibility(record.endOfTurn));
         const tally = (kind: Eligibility) => kinds.filter((each) => each === kind).length;
@@ -554,14 +688,11 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
     const corrections = midStepCorrections(mine);
     const short = corrections.byClass
       .filter((each) => each.taken < RACE_TRIALS_PER_CLASS)
-      .map(
-        (each) =>
-          `${CLASS_NAMES[each.raceClass]} ${each.taken}${each.raceClass === "publication" ? " (not run by this driver yet)" : ""}`,
-      );
+      .map((each) => `${CLASS_NAMES[each.raceClass]} ${each.taken}`);
     lines.push(
       ...appliedReportLines(mine),
       `- Mid-step corrections (R6): ${corrections.counted} of ${R12_CLASSES.length * RACE_TRIALS_PER_CLASS}, each Applied in its own step with the workload check holding; per class ${corrections.byClass.map((each) => `${CLASS_NAMES[each.raceClass]} ${each.counted}`).join(", ")}. Classes with fewer than ${RACE_TRIALS_PER_CLASS} trials to count: ${short.join(", ") || "none"}.`,
-      "- No trial is scored. Publication is not run by this driver yet.",
+      "- No trial is scored.",
       "",
     );
   }

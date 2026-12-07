@@ -10,6 +10,7 @@ import { factoryActivityViewAt, foldFactoryEvents } from "@t3tools/shared/factor
 import type { DrillOutcome } from "./drills.ts";
 import type { RaceAnswer } from "./races.ts";
 import type { StopEvidence } from "./stops.ts";
+import type { AutoReroute } from "./reroutes.ts";
 
 export interface Deadlines {
   readonly authorMs: number;
@@ -65,6 +66,8 @@ export interface OwnerShownView {
 type Level = "author" | "owner";
 
 export interface AbandonedTrialRecord {
+  /** Automatic `target_kept_changing` re-routes (Fable 15:40 UTC); null when unread. */
+  readonly autoReroutes?: ReadonlyArray<AutoReroute> | null;
   readonly trialId: string;
   /** Stop settlement in the trial's home (Fable 05:14 UTC); absent from older records. */
   readonly stops?: StopEvidence | { readonly error: string };

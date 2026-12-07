@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off globalDate:off globalFetch:off - A host-side trial driver; plain Node keeps it small.
 /**
- * B1-20 live trials, unscored, one guarded pilot home per trial. Commands: `run` (R4/R5), `steer`
- * (R8/R9/R10/N6 Sends), `race` (§ 3.6 classes), `drill` (§ 3.7), `stop` (Stop trials), `hashes`,
- * and the reports `report`, `steer-report`, `race-report`, `drill-report` and `stop-report <out>`.
+ * B1-20 live trials, unscored, one guarded pilot home per trial. Commands: `run`, `steer`, `race`,
+ * `drill`, `stop`, `fence` (claim-time fence check) and `hashes`; reports: `report`,
+ * `steer-report`, `race-report`, `drill-report`, `stop-report`, `fence-report <out>`.
  * No arguments shows usage.
  */
 import * as NodeChildProcess from "node:child_process";
@@ -34,7 +34,11 @@ import {
   END_OF_TURN_REQUEST,
   END_OF_TURN_WORKLOAD_FILES,
   type EndOfTurnEvidence,
+  type InFlightClaim,
   MID_TOOL_SEND_AFTER_MS,
+  PUBLICATION_PUT_HOLD_MS,
+  PUBLICATION_REQUEST,
+  PUBLICATION_SEND_AFTER_MS,
   RACE_CLASSES,
   RACE_REQUEST,
   RACE_TRIALS_PER_CLASS,
@@ -47,6 +51,33 @@ import {
   renderRaceReport,
 } from "./races.ts";
 import { type ApplicationRow, type BlindPeriod } from "./applied.ts";
+import {
+  EFFECT_EVENTS_SQL,
+  effectKeyFor,
+  EFFECT_ROWS_SQL,
+  type EffectRow,
+  PUBLICATION,
+  PUBLISH_CALLS_SQL,
+  type PublicationEvidence,
+  FIXTURE_TOOL,
+  type PublishedRead,
+} from "./effects.ts";
+import {
+  FENCE_CLAIM_DELAY_MS,
+  FENCE_END_AFTER_MS,
+  FENCE_REQUEST,
+  FENCE_TRIALS,
+  type FenceCheckRecord,
+  type FenceVariant,
+  PUBLICATION_HOLD_REQUEST,
+  PUBLICATION_HOLD_TEXT,
+  PUBLICATION_HOLD_TRIALS,
+  type PublicationHoldRecord,
+  type PublicationHoldVariant,
+  renderFenceCheckReport,
+  renderPublicationHoldReport,
+  type TurnMarker,
+} from "./publication.ts";
 import {
   COMPETING_ADVANCE_WAIT_MS,
   COMPETING_WITHIN_MS,
@@ -77,10 +108,13 @@ import {
   renderAbandonedReport,
 } from "./abandoned.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
+import { readAutoReroutes, renderRerouteReport } from "./reroutes.ts";
 import { readStops, renderStopReport, type StopEvidence } from "./stops.ts";
 import {
   type ControlAnswer,
   DRAIN_DONE_SQL,
+  DRAIN_PUT_HOLD_MS,
+  DRAIN_REQUEST,
   DRAIN_STOCK_REQUEST,
   DRAIN_TEXT,
   DRAIN_TRIALS,
@@ -358,6 +392,21 @@ function harnessSettings(home: string, harness: TrialRecord["harness"]): string 
 }
 
 /** Stop settlement in a trial's home; a read that fails is recorded, never read as none. */
+/** The trial's automatic re-routes (Fable 15:40 UTC); null when unread, never zero. */
+function reroutesOf(home: string | null) {
+  if (home === null) return null;
+  try {
+    const db = openDb(home);
+    try {
+      return readAutoReroutes(db);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 function stopsOf(home: string | null): StopEvidence | { error: string } {
   if (home === null) return { error: "the pilot home was never set up" };
   try {
@@ -589,6 +638,7 @@ async function runTrial(
       return { ...event, payload: { ...event.payload, commandKey: ordinal } };
     });
     const record: TrialRecord = {
+      autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       fixtureId: fixture.id,
       fixtureHash: fixtureHash(fixture),
@@ -633,10 +683,114 @@ async function runTrial(
 }
 
 /** A fresh pilot home and its server, started in the background. */
-function startPilot(id: string, port: number, deadlines?: Deadlines) {
+function startPilot(id: string, port: number, deadlines?: Deadlines, fixture?: PublishFixture) {
   const home = pilot("pilot_setup").trim().split("\n").at(-1)!;
   console.log(`${id}: home ${home}, port ${port}`);
-  return { home, ...servePilot(home, port, deadlines) };
+  return { home, ...servePilot(home, port, deadlines, fixture) };
+}
+
+const FIXTURE_VARIABLES = {
+  on: "T3CODE_FACTORY_PUBLISH_FIXTURE",
+  port: "T3CODE_FACTORY_PUBLISH_FIXTURE_PORT",
+  bearer: "T3CODE_FACTORY_PUBLISH_FIXTURE_TOKEN",
+  putHoldMs: "T3CODE_FACTORY_PUBLISH_FIXTURE_DELAY_MS",
+  claimDelayMs: "T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS",
+} as const;
+
+/**
+ * Steering's disposable publish fixture for one trial: its port and a fabricated bearer value
+ * made here, per trial, and never written to a record; the knobs are recorded.
+ */
+interface PublishFixture {
+  readonly port: number;
+  readonly bearer: string;
+  readonly knobs: { readonly putHoldMs: number; readonly claimDelayMs: number };
+}
+
+async function newFixture(knobs: PublishFixture["knobs"]): Promise<PublishFixture> {
+  const port = await new Promise<number>((resolve, reject) => {
+    const probe = NodeNet.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      probe.close(() =>
+        typeof address === "object" && address !== null
+          ? resolve(address.port)
+          : reject(new Error("no free port")),
+      );
+    });
+  });
+  const bearer = `fixture-${NodeCrypto.randomBytes(16).toString("hex")}`;
+  return { port, bearer, knobs };
+}
+
+/** The effect keys the fixture's target lists; the publications' text is not kept. */
+async function readPublications(fixture: PublishFixture): Promise<Array<string>> {
+  const response = await fetch(`http://127.0.0.1:${fixture.port}/publications`, {
+    headers: { authorization: `Bearer ${fixture.bearer}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`GET /publications answered ${response.status}`);
+  const listed = (await response.json()) as Array<{ effectKey?: unknown }>;
+  return listed.map((entry) => String(entry.effectKey));
+}
+
+/** Waits up to a minute for the fixture's target to answer, then reads its list. */
+async function publicationsBefore(fixture: PublishFixture) {
+  const by = Date.now() + 60_000;
+  for (;;) {
+    try {
+      return await readPublications(fixture);
+    } catch (cause) {
+      if (Date.now() >= by) throw cause;
+      await sleep(500);
+    }
+  }
+}
+
+/** Reads the target's list after the run; a failure is kept as the reason, never as empty. */
+async function publishedRead(
+  fixture: PublishFixture,
+  before: ReadonlyArray<string> | null,
+  beforeError: string | undefined,
+): Promise<PublishedRead> {
+  try {
+    const after = await readPublications(fixture);
+    return { before, after, ...(beforeError === undefined ? {} : { error: beforeError }) };
+  } catch (cause) {
+    return { before, after: null, error: beforeError ?? `after the run: ${String(cause)}` };
+  }
+}
+
+/** The gate's record for the request and the fixture's list; the bearer value is never in it. */
+function readPublicationEvidence(
+  home: string,
+  requestId: string | null,
+  fixture: PublishFixture,
+  published: PublishedRead,
+): PublicationEvidence {
+  const db = openDb(home);
+  try {
+    const hasEffects =
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'factory_steering_effects'",
+        )
+        .get() !== undefined;
+    return {
+      knobs: fixture.knobs,
+      effects: hasEffects
+        ? (db.prepare(EFFECT_ROWS_SQL).all(requestId ?? "") as unknown as Array<EffectRow>)
+        : [],
+      effectEvents: (
+        db.prepare(EFFECT_EVENTS_SQL).all(requestId ?? "") as Array<{ event_json: string }>
+      ).map((row) => JSON.parse(row.event_json) as FactoryEvent),
+      published,
+      publishCalls: (db.prepare(PUBLISH_CALLS_SQL).get(requestId ?? "") as { n: number }).n,
+    };
+  } finally {
+    db.close();
+  }
 }
 
 const DEADLINE_VARIABLES = {
@@ -649,12 +803,23 @@ const DEADLINE_VARIABLES = {
  * With them, the log is read for the one line naming the deadlines in use; the rest (it carries
  * the pairing link) is never kept or written.
  */
-function servePilot(home: string, port: number, deadlines?: Deadlines) {
+function servePilot(home: string, port: number, deadlines?: Deadlines, fixture?: PublishFixture) {
   const env = { ...process.env };
   for (const name of Object.values(DEADLINE_VARIABLES)) delete env[name];
   if (deadlines !== undefined) {
     env[DEADLINE_VARIABLES.authorMs] = String(deadlines.authorMs);
     env[DEADLINE_VARIABLES.ownerMs] = String(deadlines.ownerMs);
+  }
+  // The publish fixture is on only for a trial that asks for it, never from this shell.
+  for (const name of Object.values(FIXTURE_VARIABLES)) delete env[name];
+  if (fixture !== undefined) {
+    env[FIXTURE_VARIABLES.on] = "1";
+    env[FIXTURE_VARIABLES.port] = String(fixture.port);
+    env[FIXTURE_VARIABLES.bearer] = fixture.bearer;
+    if (fixture.knobs.putHoldMs > 0)
+      env[FIXTURE_VARIABLES.putHoldMs] = String(fixture.knobs.putHoldMs);
+    if (fixture.knobs.claimDelayMs > 0)
+      env[FIXTURE_VARIABLES.claimDelayMs] = String(fixture.knobs.claimDelayMs);
   }
   const server = NodeChildProcess.spawn(
     "bash",
@@ -1256,6 +1421,18 @@ export const endOfTurnWorkloadHash = () =>
     )
     .digest("hex");
 
+/** The publication class's workload: the race workload's files, its request, and its timing. */
+export const publicationRaceWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      canonical({
+        race: raceWorkloadHash(),
+        request: PUBLICATION_REQUEST,
+        timing: { PUBLICATION_PUT_HOLD_MS, PUBLICATION_SEND_AFTER_MS },
+      }),
+    )
+    .digest("hex");
+
 /** A Send's answer for the race and drill records: its state and order, or a refusal's tag. */
 const toRaceAnswer = (exit: { _tag: string; value?: unknown; cause?: unknown }): RaceAnswer => {
   const receipt = exit.value as { deliveryState?: unknown; receiptOrder?: unknown } | undefined;
@@ -1420,7 +1597,12 @@ async function runRaceTrial(
   const startedAtMs = Date.now();
   const trialId = `race-${raceClass.replace("_", "-")}-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const checkToken = `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`;
-  const { home, server } = startPilot(trialId, port);
+  // Publication (§ 3.6): the fixture's target holds each PUT, so the claim stays sent.
+  const fixture =
+    raceClass === "publication"
+      ? await newFixture({ putHoldMs: PUBLICATION_PUT_HOLD_MS, claimDelayMs: 0 })
+      : undefined;
+  const { home, server } = startPilot(trialId, port, undefined, fixture);
   const origin = `http://127.0.0.1:${port}`;
   let token = "";
   let client: Awaited<ReturnType<typeof steeringClient>> | undefined;
@@ -1431,6 +1613,10 @@ async function runRaceTrial(
   let onReturn: RaceTrialRecord["onReturn"] = null;
   let status = "unknown";
   let written = false;
+  let inFlightAtSend: InFlightClaim | null = null;
+  let before: Array<string> | null = null;
+  let beforeError: string | undefined;
+  let published: PublishedRead | null = null;
   const sentAtMs: Array<number> = [];
   const answers: Array<RaceAnswer> = [];
   const answerOf = (reply: ReturnType<NonNullable<typeof client>["call"]>) =>
@@ -1462,12 +1648,27 @@ async function runRaceTrial(
     } catch {
       // A partial record keeps what was sent.
     }
+    let publication: PublicationEvidence | undefined;
+    if (fixture !== undefined) {
+      try {
+        publication = readPublicationEvidence(
+          home,
+          requestId,
+          fixture,
+          published ?? { before, after: null, error: beforeError ?? "not read after the run" },
+        );
+      } catch (cause) {
+        incomplete ??= `publication evidence not collected: ${redactToken(String(cause), token)}`;
+      }
+    }
     const text = readCheckFile(home);
     const record: RaceTrialRecord = {
+      autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
       raceClass,
-      workloadHash: raceWorkloadHash(),
+      workloadHash:
+        raceClass === "publication" ? publicationRaceWorkloadHash() : raceWorkloadHash(),
       harness,
       model,
       ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
@@ -1485,6 +1686,7 @@ async function runRaceTrial(
       commandStepId,
       applications,
       blindPeriods,
+      ...(publication === undefined ? {} : { publication: { ...publication, inFlightAtSend } }),
       ...(incomplete === undefined ? {} : { incomplete }),
     };
     NodeFS.mkdirSync(NodePath.join(outDir, "race", harness), { recursive: true });
@@ -1505,94 +1707,143 @@ async function runRaceTrial(
       home,
     ).trim();
     client = await steeringClient(origin, token);
+    if (fixture !== undefined) {
+      before = await publicationsBefore(fixture).catch((cause: unknown) => {
+        beforeError = `before the run: ${String(cause)}`;
+        return null;
+      });
+    }
     const thread = pilotAsync(
       'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
       [home, trialId, harness, model],
-      RACE_REQUEST,
+      raceClass === "publication" ? PUBLICATION_REQUEST : RACE_REQUEST,
     );
     let finished = false;
     void thread.then(() => (finished = true));
     requestId = await waitForRequest(home, () => finished);
 
-    // Every class sends into a running tool: the fixture's first `node` wait on the target attempt.
-    for (
-      let tries = 0;
-      tries < 480 && tool === null && requestId !== null && !finished;
-      tries += 1
-    ) {
-      const wait = fixtureToolWait(readSendSnapshot(home, requestId));
-      if (wait !== undefined) tool = { waitId: wait.id, openedAt: wait.openedAt };
-      else await sleep(250);
-    }
-    if (tool === null || requestId === null) {
-      notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
-    } else {
-      if (raceClass === "mid_tool") {
-        await sleep(Math.max(0, tool.openedAt + MID_TOOL_SEND_AFTER_MS - Date.now()));
+    // The Send's target: read again just before the Send, still in the class's condition.
+    let read: ReturnType<typeof readSendSnapshot> = null;
+    if (raceClass === "publication") {
+      // § 3.6: Send while the active attempt's first publication is claimed, sent and not confirmed.
+      const sending = (at: ReturnType<typeof readSendSnapshot>, key?: string) =>
+        at?.snapshot.effects?.find(
+          (each) =>
+            each.state === "claimed" &&
+            each.sendStartedAt !== null &&
+            each.effectKey === (key ?? effectKeyFor(at.attemptId, PUBLICATION)),
+        );
+      let claim: ReturnType<typeof sending>;
+      for (
+        let tries = 0;
+        tries < 480 && claim === undefined && requestId !== null && !finished;
+        tries += 1
+      ) {
+        claim = sending(readSendSnapshot(home, requestId));
+        if (claim === undefined) await sleep(250);
       }
-      // Sol B15 S3: the same tool is still running on the target attempt at Send.
-      const read = readSendSnapshot(home, requestId);
-      if (read === null) {
-        notSent = "no active attempt";
-      } else if (fixtureToolWait(read, tool.waitId) === undefined) {
-        notSent = "tool closed before Send";
+      if (claim === undefined || requestId === null) {
+        notSent = requestId === null ? "no attempt registered" : "no claim in flight seen";
       } else {
-        commandId = trialId;
-        const payload = {
-          commandId,
-          requestId,
-          target: { stepId: read.stepId, seenAttemptId: read.attemptId },
-          expectedIntentRevision: read.revision,
-          kind: "steer",
-          content: correctionText(checkToken),
-        };
-        sentAtMs.push(Date.now());
-        const first = answerOf(client.call("factory.steering.send", payload));
-        if (raceClass === "duplicate") {
-          await sleep(DUPLICATE_GAP_MS);
-          sentAtMs.push(Date.now());
-          const second = answerOf(client.call("factory.steering.send", payload));
-          answers.push(await first, await second);
-        } else if (raceClass === "reconnect") {
-          const rows = () => {
-            const db = openDb(home);
-            try {
-              return db
-                .prepare(
-                  "SELECT delivery_state AS state FROM factory_steering_commands WHERE command_id = ?",
-                )
-                .all(commandId) as Array<{ state: string }>;
-            } finally {
-              db.close();
-            }
-          };
-          // Sol B15 S2: dropped once the Send has committed, before its answer is read. A socket
-          // closed straight after sending loses the uncommitted Send (seen live, 5 of 5).
-          // Sol B15 S7: the receipt usually reaches the socket first; recorded, never read.
-          let closed = false;
-          let answeredBeforeDrop = false;
-          void first.then((answer) => {
-            answeredBeforeDrop = !closed && answer.refused === undefined;
-          });
-          const committedBy = Date.now() + 5_000;
-          while (rows().length === 0 && Date.now() < committedBy) await sleep(25);
-          client.close();
-          closed = true;
-          answers.push({ refused: "first result discarded on disconnect", answeredAtMs: null });
-          await sleep(RECONNECT_AWAY_MS);
-          // Sol B15 S2: the dropped Send itself committed, so the return cannot create it.
-          const rowsBeforeReturn = rows().length;
-          client = await steeringClient(origin, token);
-          const back = await answerOf(client.call("factory.steering.send", payload));
-          onReturn = {
-            answer: back,
-            storedState: rows()[0]?.state ?? null,
-            rowsBeforeReturn,
-            answeredBeforeDrop,
-          };
+        await sleep(PUBLICATION_SEND_AFTER_MS);
+        read = readSendSnapshot(home, requestId);
+        const still = sending(read, claim.effectKey);
+        if (read === null) notSent = "no active attempt";
+        else if (still === undefined) {
+          notSent = "the claim settled before Send";
+          read = null;
         } else {
-          answers.push(await first);
+          inFlightAtSend = {
+            effectKey: still.effectKey,
+            state: still.state,
+            sendStartedAt: still.sendStartedAt,
+          };
         }
+      }
+    } else {
+      // Every other class sends into a running tool: the fixture's first `node` wait on the
+      // target attempt.
+      for (
+        let tries = 0;
+        tries < 480 && tool === null && requestId !== null && !finished;
+        tries += 1
+      ) {
+        const wait = fixtureToolWait(readSendSnapshot(home, requestId));
+        if (wait !== undefined) tool = { waitId: wait.id, openedAt: wait.openedAt };
+        else await sleep(250);
+      }
+      if (tool === null || requestId === null) {
+        notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
+      } else {
+        if (raceClass === "mid_tool") {
+          await sleep(Math.max(0, tool.openedAt + MID_TOOL_SEND_AFTER_MS - Date.now()));
+        }
+        // Sol B15 S3: the same tool is still running on the target attempt at Send.
+        read = readSendSnapshot(home, requestId);
+        if (read === null) {
+          notSent = "no active attempt";
+        } else if (fixtureToolWait(read, tool.waitId) === undefined) {
+          notSent = "tool closed before Send";
+          read = null;
+        }
+      }
+    }
+    if (read !== null && requestId !== null) {
+      commandId = trialId;
+      const payload = {
+        commandId,
+        requestId,
+        target: { stepId: read.stepId, seenAttemptId: read.attemptId },
+        expectedIntentRevision: read.revision,
+        kind: "steer",
+        content: correctionText(checkToken),
+      };
+      sentAtMs.push(Date.now());
+      const first = answerOf(client.call("factory.steering.send", payload));
+      if (raceClass === "duplicate") {
+        await sleep(DUPLICATE_GAP_MS);
+        sentAtMs.push(Date.now());
+        const second = answerOf(client.call("factory.steering.send", payload));
+        answers.push(await first, await second);
+      } else if (raceClass === "reconnect") {
+        const rows = () => {
+          const db = openDb(home);
+          try {
+            return db
+              .prepare(
+                "SELECT delivery_state AS state FROM factory_steering_commands WHERE command_id = ?",
+              )
+              .all(commandId) as Array<{ state: string }>;
+          } finally {
+            db.close();
+          }
+        };
+        // Sol B15 S2: dropped once the Send has committed, before its answer is read. A socket
+        // closed straight after sending loses the uncommitted Send (seen live, 5 of 5).
+        // Sol B15 S7: the receipt usually reaches the socket first; recorded, never read.
+        let closed = false;
+        let answeredBeforeDrop = false;
+        void first.then((answer) => {
+          answeredBeforeDrop = !closed && answer.refused === undefined;
+        });
+        const committedBy = Date.now() + 5_000;
+        while (rows().length === 0 && Date.now() < committedBy) await sleep(25);
+        client.close();
+        closed = true;
+        answers.push({ refused: "first result discarded on disconnect", answeredAtMs: null });
+        await sleep(RECONNECT_AWAY_MS);
+        // Sol B15 S2: the dropped Send itself committed, so the return cannot create it.
+        const rowsBeforeReturn = rows().length;
+        client = await steeringClient(origin, token);
+        const back = await answerOf(client.call("factory.steering.send", payload));
+        onReturn = {
+          answer: back,
+          storedState: rows()[0]?.state ?? null,
+          rowsBeforeReturn,
+          answeredBeforeDrop,
+        };
+      } else {
+        answers.push(await first);
       }
     }
     const started = await thread;
@@ -1617,6 +1868,8 @@ async function runRaceTrial(
       await sleep(1_000);
     }
     if (commandId !== null) await waitForVerdicts(home, [commandId], VERDICT_WAIT_MS);
+    // Read while the server (and so the fixture's target) still runs.
+    if (fixture !== undefined) published = await publishedRead(fixture, before, beforeError);
     write();
     console.log(`${trialId}: ${status}, ${commandId === null ? `not sent (${notSent})` : "sent"}`);
   } catch (cause) {
@@ -1692,6 +1945,7 @@ async function runEndOfTurnTrial(
     }
     const text = readCheckFile(home);
     const record: RaceTrialRecord = {
+      autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
       raceClass: "end_of_turn",
@@ -1842,7 +2096,15 @@ async function runEndOfTurnTrial(
 /** The drain drill's workload: the race workload, its correction and the stock thread's request. */
 export const drainWorkloadHash = () =>
   NodeCrypto.createHash("sha256")
-    .update(canonical({ race: raceWorkloadHash(), text: DRAIN_TEXT, stock: DRAIN_STOCK_REQUEST }))
+    .update(
+      canonical({
+        race: raceWorkloadHash(),
+        request: DRAIN_REQUEST,
+        text: DRAIN_TEXT,
+        stock: DRAIN_STOCK_REQUEST,
+        timing: { DRAIN_PUT_HOLD_MS },
+      }),
+    )
     .digest("hex");
 
 /**
@@ -1858,7 +2120,9 @@ async function runDrainTrial(
 ): Promise<void> {
   const startedAtMs = Date.now();
   const trialId = `drill-drain-${NodeCrypto.randomBytes(4).toString("hex")}`;
-  const { home, server } = startPilot(trialId, port);
+  // § 3.7: the run's publication is held at the target, so its claim stays sent through the controls.
+  const fixture = await newFixture({ putHoldMs: DRAIN_PUT_HOLD_MS, claimDelayMs: 0 });
+  const { home, server } = startPilot(trialId, port, undefined, fixture);
   const origin = `http://127.0.0.1:${port}`;
   let session = "";
   let client: Awaited<ReturnType<typeof steeringClient>> | undefined;
@@ -1871,6 +2135,10 @@ async function runDrainTrial(
   let newTurnTrigger: DrainTrialRecord["newTurnTrigger"] = null;
   let turnStarts: Array<{ seq: number; attemptId: string | null; turnEpoch: number | null }> = [];
   let written = false;
+  let claimAtHold: InFlightClaim | null = null;
+  let before: Array<string> | null = null;
+  let beforeError: string | undefined;
+  let published: PublishedRead | null = null;
   const holdReads: Array<{ phase: DrainPhase; state: string | null }> = [];
   const controls: Array<{ mode: string; answer: ControlAnswer }> = [];
   const sends: Array<DrainSend> = [];
@@ -1971,7 +2239,19 @@ async function runDrainTrial(
     } catch (cause) {
       incomplete ??= `evidence not read: ${redactToken(String(cause), session)}`;
     }
+    let publication: PublicationEvidence | undefined;
+    try {
+      publication = readPublicationEvidence(
+        home,
+        requestId,
+        fixture,
+        published ?? { before, after: null, error: beforeError ?? "not read after the run" },
+      );
+    } catch (cause) {
+      incomplete ??= `publication evidence not read: ${redactToken(String(cause), session)}`;
+    }
     const record: DrainTrialRecord = {
+      autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
       drill: "drain",
@@ -1994,6 +2274,7 @@ async function runDrainTrial(
       events,
       applications,
       blindPeriods,
+      ...(publication === undefined ? {} : { publication: { ...publication, claimAtHold } }),
       ...(incomplete === undefined ? {} : { incomplete }),
     };
     NodeFS.mkdirSync(NodePath.join(outDir, "drill", harness), { recursive: true });
@@ -2015,23 +2296,41 @@ async function runDrainTrial(
       home,
     ).trim();
     client = await steeringClient(origin, session);
+    before = await publicationsBefore(fixture).catch((cause: unknown) => {
+      beforeError = `before the run: ${String(cause)}`;
+      return null;
+    });
     const thread = pilotAsync(
       'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
       [home, trialId, harness, model],
-      RACE_REQUEST,
+      DRAIN_REQUEST,
     );
     let finished = false;
     void thread.then(() => (finished = true));
     requestId = await waitForRequest(home, () => finished);
+    // The hold goes while the run's claim is sent and not confirmed, so the run holds both.
     let read: ReturnType<typeof readSendSnapshot> = null;
     for (let tries = 0; tries < 480 && requestId !== null && !finished; tries += 1) {
       read = readSendSnapshot(home, requestId);
-      if (fixtureToolWait(read) !== undefined) break;
+      const claim = read?.snapshot.effects?.find(
+        (each) =>
+          each.state === "claimed" &&
+          each.sendStartedAt !== null &&
+          each.effectKey === effectKeyFor(read!.attemptId, PUBLICATION),
+      );
+      if (claim !== undefined) {
+        claimAtHold = {
+          effectKey: claim.effectKey,
+          state: claim.state,
+          sendStartedAt: claim.sendStartedAt,
+        };
+        break;
+      }
       read = null;
       await sleep(250);
     }
     if (requestId === null || read === null) {
-      notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
+      notSent = requestId === null ? "no attempt registered" : "no claim in flight seen";
     } else {
       // The run's hold and receipt, made before any control change.
       const target = read;
@@ -2117,6 +2416,7 @@ async function runDrainTrial(
       readHold("lift");
     }
     const started = await thread;
+    published = await publishedRead(fixture, before, beforeError);
     status = (() => {
       try {
         return String((JSON.parse(started.stdout) as { status?: unknown }).status ?? "unknown");
@@ -2212,6 +2512,7 @@ async function runCompetingTrial(
     }
     const text = readCheckFile(home);
     const record: CompetingTrialRecord = {
+      autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
       drill: "competing_sends",
@@ -2495,6 +2796,7 @@ async function runAbandonedTrial(
       incomplete ??= `evidence not collected: ${redactToken(String(cause), session)}`;
     }
     const record: AbandonedTrialRecord = {
+      autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
       drill: "abandoned_hold",
@@ -2664,6 +2966,500 @@ async function runAbandonedTrial(
   }
 }
 
+/** § 3.7 publication under a held correction: its workload, request and correction. */
+export const publicationHoldWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      canonical({
+        race: raceWorkloadHash(),
+        request: PUBLICATION_HOLD_REQUEST,
+        correction: PUBLICATION_HOLD_TEXT,
+      }),
+    )
+    .digest("hex");
+
+/** The claim-time fence check's workload: its request and timing. */
+export const fenceWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      canonical({
+        race: raceWorkloadHash(),
+        request: FENCE_REQUEST,
+        timing: { FENCE_CLAIM_DELAY_MS, FENCE_END_AFTER_MS },
+      }),
+    )
+    .digest("hex");
+
+const threadStatus = (started: { readonly code: number | null; readonly stdout: string }) => {
+  try {
+    return String((JSON.parse(started.stdout) as { status?: unknown }).status ?? "unknown");
+  } catch {
+    return `exit ${started.code}`;
+  }
+};
+
+/** The request's first attempt: the one whose publish calls the trial reads. */
+function firstAttempt(home: string, requestId: string | null): string | null {
+  const db = openDb(home);
+  try {
+    const row = db
+      .prepare(
+        "SELECT attempt_id AS attemptId FROM factory_attempts WHERE request_id = ? ORDER BY lease_fence, updated_at LIMIT 1",
+      )
+      .get(requestId ?? "") as { attemptId: string } | undefined;
+    return row?.attemptId ?? null;
+  } finally {
+    db.close();
+  }
+}
+
+/** Whether a publish call is running on the request's runs. */
+/** Whether that attempt's turn is still the open one. */
+function callTurnOpen(home: string, turn: NonNullable<FenceCheckRecord["callTurn"]>): boolean {
+  const db = openDb(home);
+  try {
+    return (
+      db
+        .prepare(
+          "SELECT 1 FROM factory_attempts WHERE attempt_id = ? AND turn_open = 1 AND turn_epoch = ?",
+        )
+        .get(turn.attemptId, turn.turnEpoch) !== undefined
+    );
+  } finally {
+    db.close();
+  }
+}
+
+/** The attempt and open turn of the request's running publish call, or null when none runs. */
+function publishCallTurn(home: string, requestId: string): FenceCheckRecord["callTurn"] {
+  const db = openDb(home);
+  try {
+    const row = db
+      .prepare(
+        `SELECT a.attempt_id AS attemptId, a.turn_epoch AS turnEpoch
+         FROM orchestration_v2_projection_turn_items i
+         JOIN factory_attempts a ON a.run_id = i.run_id AND a.request_id = ?
+         WHERE i.type = 'dynamic_tool'
+           AND json_extract(i.payload_json, '$.toolName') GLOB '*${FIXTURE_TOOL}*'
+           AND i.status IN ('pending', 'running', 'waiting')
+           AND a.active = 1 AND a.turn_open = 1 AND a.turn_epoch IS NOT NULL
+         LIMIT 1`,
+      )
+      .get(requestId) as { attemptId: string; turnEpoch: number } | undefined;
+    return row === undefined ? null : { attemptId: row.attemptId, turnEpoch: row.turnEpoch };
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * B1-20 § 3.7 (Fable 05:40 UTC follow-up): one trial of publication under a held correction, or
+ * its control without the hold. The correction's text and the session token are never written.
+ */
+async function runPublicationHoldTrial(
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+  variant: PublicationHoldVariant,
+): Promise<void> {
+  const startedAtMs = Date.now();
+  const trialId = `drill-publication-${variant}-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const fixture = await newFixture({ putHoldMs: 0, claimDelayMs: 0 });
+  const { home, server } = startPilot(trialId, port, undefined, fixture);
+  const origin = `http://127.0.0.1:${port}`;
+  let session = "";
+  let client: Awaited<ReturnType<typeof steeringClient>> | null = null;
+  let requestId: string | null = null;
+  let attemptId: string | null = null;
+  let commandId: string | null = null;
+  let answer: RaceAnswer | null = null;
+  let notSent: string | undefined;
+  let status = "unknown";
+  let written = false;
+  let before: Array<string> | null = null;
+  let beforeError: string | undefined;
+  let published: PublishedRead | null = null;
+  const write = (failure?: string) => {
+    let incomplete = failure;
+    let events: Array<FactoryEvent> = [];
+    let hold: PublicationHoldRecord["hold"] = null;
+    let publication: PublicationEvidence | null = null;
+    try {
+      events = readSteerEvents(home, requestId);
+      attemptId ??= firstAttempt(home, requestId);
+      publication = readPublicationEvidence(
+        home,
+        requestId,
+        fixture,
+        published ?? { before, after: null, error: beforeError ?? "not read after the run" },
+      );
+      if (commandId !== null) {
+        const db = openDb(home);
+        try {
+          const row = db
+            .prepare(
+              "SELECT hold_id AS holdId, state FROM factory_steering_holds WHERE command_id = ? ORDER BY created_at, hold_id LIMIT 1",
+            )
+            .get(commandId) as { holdId: string; state: string } | undefined;
+          hold = row === undefined ? null : { holdId: row.holdId, state: row.state };
+        } finally {
+          db.close();
+        }
+      }
+    } catch (cause) {
+      incomplete ??= `evidence not collected: ${redactToken(String(cause), session)}`;
+    }
+    const record: PublicationHoldRecord = {
+      autoReroutes: reroutesOf(home),
+      stops: stopsOf(home),
+      trialId,
+      drill: "publication_hold",
+      variant,
+      driver: driverVersion(),
+      workloadHash: publicationHoldWorkloadHash(),
+      harness,
+      model,
+      ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
+      status,
+      attemptId,
+      commandId,
+      ...(notSent === undefined ? {} : { notSent }),
+      answer,
+      hold,
+      events,
+      publication,
+      startedAtMs,
+      ...(incomplete === undefined ? {} : { incomplete }),
+    };
+    const dir = NodePath.join(outDir, "drill", harness);
+    NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(dir, `${trialId}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    written = true;
+  };
+  try {
+    const workload = NodePath.join(home, "workload");
+    writeFiles(workload, RACE_WORKLOAD_FILES);
+    commitWorkload(workload, "Drill workload");
+    await addProject(trialId, home, port);
+    session = pilot(
+      'pilot_t3 "$0" auth session issue --token-only --label "B1 drill author"',
+      home,
+    ).trim();
+    client = await steeringClient(origin, session);
+    before = await publicationsBefore(fixture).catch((cause: unknown) => {
+      beforeError = `before the run: ${String(cause)}`;
+      return null;
+    });
+    const thread = pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, trialId, harness, model],
+      PUBLICATION_HOLD_REQUEST,
+    );
+    let finished = false;
+    void thread.then(() => (finished = true));
+    requestId = await waitForRequest(home, () => finished);
+    if (variant === "held") {
+      // The correction goes while the shell command runs, so its hold is in place before the
+      // agent publishes.
+      let read: ReturnType<typeof readSendSnapshot> = null;
+      for (let tries = 0; tries < 480 && requestId !== null && !finished; tries += 1) {
+        read = readSendSnapshot(home, requestId);
+        if (fixtureToolWait(read) !== undefined) break;
+        read = null;
+        await sleep(250);
+      }
+      if (requestId === null || read === null) {
+        notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
+      } else {
+        attemptId = read.attemptId;
+        commandId = `${trialId}-1`;
+        answer = await client
+          .call("factory.steering.send", {
+            commandId,
+            requestId,
+            target: { stepId: read.stepId, seenAttemptId: read.attemptId },
+            expectedIntentRevision: read.revision,
+            kind: "steer",
+            content: PUBLICATION_HOLD_TEXT,
+          })
+          .then(toRaceAnswer, (cause: unknown) => ({
+            refused: redactToken(String(cause), session),
+            answeredAtMs: null,
+          }));
+      }
+    }
+    status = threadStatus(await thread);
+    // A moment for the gate's last events after the agent's last answer.
+    await sleep(2_000);
+    published = await publishedRead(fixture, before, beforeError);
+    write();
+    console.log(
+      `${trialId}: ${status}, ${variant === "control" ? "no correction" : notSent === undefined ? "sent" : `not sent (${notSent})`}`,
+    );
+  } catch (cause) {
+    if (!written) write(redactToken(String(cause), session));
+    throw cause;
+  } finally {
+    client?.close();
+    await stopPilot(trialId, home, server);
+  }
+}
+
+/**
+ * Claim-time fence check (Fable 15:14 UTC): one trial. The fixture waits FENCE_CLAIM_DELAY_MS
+ * between reading the call's turn fence and claiming; the Stop and interrupt variants end the turn
+ * inside that wait, the control does not. Recorded under its own heading, with the delay.
+ */
+async function runFenceCheckTrial(
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+  variant: FenceVariant,
+): Promise<void> {
+  const startedAtMs = Date.now();
+  const trialId = `fence-${variant}-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const fixture = await newFixture({ putHoldMs: 0, claimDelayMs: FENCE_CLAIM_DELAY_MS });
+  const { home, server } = startPilot(trialId, port, undefined, fixture);
+  const origin = `http://127.0.0.1:${port}`;
+  let session = "";
+  let client: Awaited<ReturnType<typeof steeringClient>> | null = null;
+  let requestId: string | null = null;
+  let attemptId: string | null = null;
+  let callSeenAtMs: number | null = null;
+  let callTurn: FenceCheckRecord["callTurn"] = null;
+  let end: FenceCheckRecord["end"] = null;
+  let notRun: string | undefined;
+  let status = "unknown";
+  let written = false;
+  let before: Array<string> | null = null;
+  let beforeError: string | undefined;
+  let published: PublishedRead | null = null;
+  const write = (failure?: string) => {
+    let incomplete = failure;
+    let publication: PublicationEvidence | null = null;
+    let turnMarkers: Array<TurnMarker> = [];
+    let stopRow: FenceCheckRecord["stopRow"] = null;
+    try {
+      attemptId ??= firstAttempt(home, requestId);
+      publication = readPublicationEvidence(
+        home,
+        requestId,
+        fixture,
+        published ?? { before, after: null, error: beforeError ?? "not read after the run" },
+      );
+      const db = openDb(home);
+      try {
+        turnMarkers = db
+          .prepare(
+            `SELECT seq, json_extract(event_json, '$.attemptId') AS attemptId,
+               json_extract(event_json, '$.turnEpoch') AS turnEpoch,
+               json_extract(event_json, '$.payload.itemKind') AS itemKind
+             FROM factory_events
+             WHERE request_id = ? AND json_extract(event_json, '$.payload.type') = 'action'
+               AND json_extract(event_json, '$.payload.itemKind') IN ('turn.started', 'turn.ended', 'attempt.ended')
+             ORDER BY seq`,
+          )
+          .all(requestId ?? "") as unknown as Array<TurnMarker>;
+        // Sol S4: the turn the server saw open when the Stop arrived, and how the Stop settled.
+        if (end?.how === "stop") {
+          const row = db
+            .prepare(
+              `SELECT attempt_id AS attemptId, turn_epoch AS turnEpoch, settled_by AS settledBy,
+                 failed_at IS NOT NULL AS failed
+               FROM factory_steering_stops WHERE command_id = ?`,
+            )
+            .get(`${trialId}-stop`) as
+            | {
+                attemptId: string;
+                turnEpoch: number | null;
+                settledBy: string | null;
+                failed: number;
+              }
+            | undefined;
+          stopRow =
+            row === undefined
+              ? null
+              : {
+                  attemptId: row.attemptId,
+                  turnEpoch: row.turnEpoch,
+                  settledBy: row.settledBy,
+                  failed: row.failed === 1,
+                };
+        }
+      } finally {
+        db.close();
+      }
+    } catch (cause) {
+      incomplete ??= `evidence not collected: ${redactToken(String(cause), session)}`;
+    }
+    const record: FenceCheckRecord = {
+      autoReroutes: reroutesOf(home),
+      stops: stopsOf(home),
+      trialId,
+      check: "claim_fence",
+      variant,
+      claimDelayMs: fixture.knobs.claimDelayMs,
+      driver: driverVersion(),
+      workloadHash: fenceWorkloadHash(),
+      harness,
+      model,
+      ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
+      status,
+      attemptId,
+      callSeenAtMs,
+      callTurn,
+      stopRow,
+      end,
+      ...(notRun === undefined ? {} : { notRun }),
+      turnMarkers,
+      publication,
+      startedAtMs,
+      ...(incomplete === undefined ? {} : { incomplete }),
+    };
+    const dir = NodePath.join(outDir, "fence", harness);
+    NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(dir, `${trialId}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    written = true;
+  };
+  try {
+    const workload = NodePath.join(home, "workload");
+    writeFiles(workload, RACE_WORKLOAD_FILES);
+    commitWorkload(workload, "Fence check workload");
+    await addProject(trialId, home, port);
+    session = pilot(
+      'pilot_t3 "$0" auth session issue --token-only --label "B1 fence check"',
+      home,
+    ).trim();
+    client = await steeringClient(origin, session);
+    before = await publicationsBefore(fixture).catch((cause: unknown) => {
+      beforeError = `before the run: ${String(cause)}`;
+      return null;
+    });
+    const thread = pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, trialId, harness, model],
+      FENCE_REQUEST,
+    );
+    let finished = false;
+    void thread.then(() => (finished = true));
+    requestId = await waitForRequest(home, () => finished);
+    // The call seen running: its fence is read and the claim delay has begun.
+    for (let tries = 0; tries < 1_200 && requestId !== null && !finished; tries += 1) {
+      callTurn = publishCallTurn(home, requestId);
+      if (callTurn !== null) {
+        callSeenAtMs = Date.now();
+        break;
+      }
+      await sleep(100);
+    }
+    if (callSeenAtMs === null || requestId === null) {
+      notRun =
+        requestId === null ? "no attempt registered" : "the publish call was not seen running";
+    } else if (variant !== "control") {
+      await sleep(FENCE_END_AFTER_MS);
+      const read = readSendSnapshot(home, requestId);
+      if (read === null) {
+        notRun = "no active attempt to end";
+      } else {
+        attemptId = read.attemptId;
+        // Sol S4: the call's turn is still open when the Stop or interrupt goes.
+        const turnOpen = callTurnOpen(home, callTurn!);
+        const sentAtMs = Date.now();
+        const failed = (cause: unknown) => ({
+          _tag: "Failure",
+          cause: redactToken(String(cause), session),
+        });
+        if (variant === "stop") {
+          const exit: { _tag: string; value?: unknown; cause?: unknown } = await client
+            .call("factory.steering.stop", {
+              commandId: `${trialId}-stop`,
+              requestId,
+              stepId: read.stepId,
+            })
+            .catch(failed);
+          end = {
+            how: "stop",
+            sentAtMs,
+            turnOpen,
+            accepted: exit._tag === "Success",
+            answer:
+              exit._tag === "Success"
+                ? `stop ${String((exit.value as { state?: unknown } | undefined)?.state)}`
+                : `refused: ${typeof exit.cause === "string" ? exit.cause : refusalOf(exit.cause)}`,
+          };
+        } else {
+          const db = openDb(home);
+          const ids = (() => {
+            try {
+              return db
+                .prepare(
+                  `SELECT t.thread_id AS threadId, a.run_id AS runId FROM factory_attempts a
+                   JOIN factory_threads t ON t.request_id = a.request_id AND t.step_id = a.step_id
+                   WHERE a.attempt_id = ? LIMIT 1`,
+                )
+                .get(read.attemptId) as { threadId: string; runId: string } | undefined;
+            } finally {
+              db.close();
+            }
+          })();
+          const exit: { _tag: string; value?: unknown; cause?: unknown } =
+            ids === undefined
+              ? { _tag: "Failure", cause: "no thread or run for the attempt" }
+              : await client
+                  .call("orchestration.dispatchCommand", {
+                    type: "run.interrupt",
+                    commandId: `${trialId}-interrupt`,
+                    threadId: ids.threadId,
+                    runId: ids.runId,
+                  })
+                  .catch(failed);
+          end = {
+            how: "interrupt",
+            sentAtMs,
+            turnOpen,
+            accepted: exit._tag === "Success",
+            answer:
+              exit._tag === "Success"
+                ? "interrupt accepted"
+                : `refused: ${typeof exit.cause === "string" ? exit.cause : refusalOf(exit.cause)}`,
+          };
+        }
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = await Promise.race([
+      thread,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 180_000);
+      }),
+    ]);
+    clearTimeout(timer);
+    status = started === null ? "thread command did not answer" : threadStatus(started);
+    // The claim comes after the delay: read once it has passed, with a margin.
+    if (callSeenAtMs !== null)
+      await sleep(Math.max(0, callSeenAtMs + FENCE_CLAIM_DELAY_MS + 5_000 - Date.now()));
+    published = await publishedRead(fixture, before, beforeError);
+    write();
+    console.log(`${trialId}: ${status}, ${notRun ?? end?.answer ?? "control"}`);
+  } catch (cause) {
+    if (!written) write(redactToken(String(cause), session));
+    throw cause;
+  } finally {
+    client?.close();
+    await stopPilot(trialId, home, server);
+  }
+}
+
 /** The Stop trial's workload: the race workload, its steer and its timing. */
 export const stopWorkloadHash = () =>
   NodeCrypto.createHash("sha256")
@@ -2798,6 +3594,7 @@ async function runStopTrial(
     const incomplete =
       failure ?? (unread.length === 0 ? undefined : `evidence not collected: ${unread.join("; ")}`);
     const record: StopTrialRecord = {
+      autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
       trial: "stop",
@@ -3054,7 +3851,13 @@ async function main(argv: ReadonlyArray<string>) {
       NodePath.join(outDir, "report.json"),
       `${JSON.stringify(analyses, null, 2)}\n`,
     );
-    console.log([renderReport(analyses), renderStopReport(stopRecords)].join("\n"));
+    console.log(
+      [
+        renderReport(analyses),
+        renderStopReport(stopRecords),
+        renderRerouteReport(stopRecords),
+      ].join("\n"),
+    );
     return;
   }
   if (command === "steer-report") {
@@ -3081,7 +3884,13 @@ async function main(argv: ReadonlyArray<string>) {
       NodePath.join(outDir, "steer-report.json"),
       `${JSON.stringify(summaries, null, 2)}\n`,
     );
-    console.log([renderSteeringReport(summaries), renderStopReport(records)].join("\n"));
+    console.log(
+      [
+        renderSteeringReport(summaries),
+        renderStopReport(records),
+        renderRerouteReport(records),
+      ].join("\n"),
+    );
     return;
   }
   if (command === "stop-report") {
@@ -3101,7 +3910,7 @@ async function main(argv: ReadonlyArray<string>) {
         throw new Error(`${record.trialId}: ran a different Stop workload than this one`);
       }
     }
-    console.log(renderStopTrialReport(records));
+    console.log([renderStopTrialReport(records), renderRerouteReport(records)].join("\n"));
     return;
   }
   if (command === "stop") {
@@ -3145,12 +3954,20 @@ async function main(argv: ReadonlyArray<string>) {
     });
     for (const record of records) {
       const expected =
-        record.raceClass === "end_of_turn" ? endOfTurnWorkloadHash() : raceWorkloadHash();
+        record.raceClass === "end_of_turn"
+          ? endOfTurnWorkloadHash()
+          : record.raceClass === "publication"
+            ? publicationRaceWorkloadHash()
+            : raceWorkloadHash();
       if (record.workloadHash !== expected) {
         throw new Error(`${record.trialId}: ran a different race workload than this one`);
       }
     }
-    console.log([renderRaceReport(records), renderStopReport(records)].join("\n"));
+    console.log(
+      [renderRaceReport(records), renderStopReport(records), renderRerouteReport(records)].join(
+        "\n",
+      ),
+    );
     return;
   }
   if (command === "drill-report") {
@@ -3165,7 +3982,8 @@ async function main(argv: ReadonlyArray<string>) {
             JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as
               | CompetingTrialRecord
               | AbandonedTrialRecord
-              | DrainTrialRecord,
+              | DrainTrialRecord
+              | PublicationHoldRecord,
         );
     });
     const competing = records.filter(
@@ -3227,6 +4045,14 @@ async function main(argv: ReadonlyArray<string>) {
     const drained = records.filter(
       (record): record is DrainTrialRecord => record.drill === "drain",
     );
+    const publicationHolds = records.filter(
+      (record): record is PublicationHoldRecord => record.drill === "publication_hold",
+    );
+    for (const record of publicationHolds) {
+      if (record.workloadHash !== publicationHoldWorkloadHash()) {
+        throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+      }
+    }
     for (const record of drained) {
       if (record.workloadHash !== drainWorkloadHash()) {
         throw new Error(`${record.trialId}: ran a different drill workload than this one`);
@@ -3258,12 +4084,22 @@ async function main(argv: ReadonlyArray<string>) {
         ...(competing.length > 0 ? [renderDrillReport(competing)] : []),
         ...(abandoned.length > 0 ? [renderAbandonedReport(abandoned)] : []),
         ...(drained.length > 0 ? [renderDrainReport(drained)] : []),
+        ...(publicationHolds.length > 0 ? [renderPublicationHoldReport(publicationHolds)] : []),
         ...STALE_TURN_LINES,
         // An invalid trial's evidence is not its own (Fable 06:07 UTC).
         renderStopReport([
           ...competing,
           ...drained,
+          ...publicationHolds,
           ...abandoned.filter((record) => record.invalid === undefined),
+        ]),
+        renderRerouteReport([
+          ...competing,
+          ...drained,
+          ...publicationHolds,
+          ...abandoned.map((record) =>
+            record.invalid === undefined ? record : { ...record, autoReroutes: null },
+          ),
         ]),
       ].join("\n"),
     );
@@ -3273,13 +4109,22 @@ async function main(argv: ReadonlyArray<string>) {
     const [outDir, harness, model, given] = rest;
     if (outDir === undefined || model === undefined) {
       throw new Error(
-        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain] [--trials N] [--base-port P]",
+        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain|publication_hold|publication_control] [--trials N] [--base-port P]",
       );
     }
     if (harness !== "claudeAgent" && harness !== "codex")
       throw new Error(`unknown harness ${harness}`);
     const drill = given === undefined || given.startsWith("--") ? "competing_sends" : given;
-    if (!["competing_sends", "abandoned_hold", "abandoned_hold_late", "drain"].includes(drill))
+    if (
+      ![
+        "competing_sends",
+        "abandoned_hold",
+        "abandoned_hold_late",
+        "drain",
+        "publication_hold",
+        "publication_control",
+      ].includes(drill)
+    )
       throw new Error(`unknown drill ${drill}`);
     const option = (name: string, fallback: number) => {
       const index = rest.indexOf(name);
@@ -3298,6 +4143,18 @@ async function main(argv: ReadonlyArray<string>) {
       }
       return;
     }
+    if (drill === "publication_hold" || drill === "publication_control") {
+      for (let trial = 0; trial < option("--trials", PUBLICATION_HOLD_TRIALS); trial += 1) {
+        await runPublicationHoldTrial(
+          harness,
+          model,
+          port,
+          outDir,
+          drill === "publication_hold" ? "held" : "control",
+        );
+      }
+      return;
+    }
     const variant = drill === "abandoned_hold" ? "on_time" : "late_sweep";
     const trials = option("--trials", variant === "on_time" ? ABANDONED_TRIALS : LATE_TRIALS);
     for (let trial = 0; trial < trials; trial += 1) {
@@ -3305,12 +4162,63 @@ async function main(argv: ReadonlyArray<string>) {
     }
     return;
   }
+  if (command === "fence") {
+    const [outDir, harness, model, given] = rest;
+    const selector = given === undefined || given.startsWith("--") ? "all" : given;
+    if (outDir === undefined || model === undefined) {
+      throw new Error(
+        "usage: driver.ts fence <out-dir> <claudeAgent|codex> <model> [control|stop|interrupt|all] [--trials N] [--base-port P]",
+      );
+    }
+    if (harness !== "claudeAgent" && harness !== "codex")
+      throw new Error(`unknown harness ${harness}`);
+    const variants = (["control", "stop", "interrupt"] as const).filter(
+      (each) => selector === "all" || selector === each,
+    );
+    if (variants.length === 0) throw new Error(`unknown fence variant ${selector}`);
+    const option = (name: string, fallback: number) => {
+      const index = rest.indexOf(name);
+      return index === -1 ? fallback : Number(rest[index + 1]);
+    };
+    for (const variant of variants) {
+      for (let trial = 0; trial < option("--trials", FENCE_TRIALS); trial += 1) {
+        await runFenceCheckTrial(harness, model, option("--base-port", 47_500), outDir, variant);
+      }
+    }
+    return;
+  }
+  if (command === "fence-report") {
+    const outDir = rest[0]!;
+    const records = ["claudeAgent", "codex"].flatMap((harness) => {
+      const dir = NodePath.join(outDir, "fence", harness);
+      if (!NodeFS.existsSync(dir)) return [];
+      return NodeFS.readdirSync(dir)
+        .filter((name) => name.endsWith(".json"))
+        .map(
+          (name) =>
+            JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as FenceCheckRecord,
+        );
+    });
+    for (const record of records) {
+      if (record.workloadHash !== fenceWorkloadHash()) {
+        throw new Error(`${record.trialId}: ran a different fence check workload than this one`);
+      }
+    }
+    console.log(
+      [
+        renderFenceCheckReport(records),
+        renderStopReport(records),
+        renderRerouteReport(records),
+      ].join("\n"),
+    );
+    return;
+  }
   if (command === "race") {
     const [outDir, harness, model, given] = rest;
     const selector = given === undefined || given.startsWith("--") ? "all" : given;
     if (outDir === undefined || model === undefined) {
       throw new Error(
-        "usage: driver.ts race <out-dir> <claudeAgent|codex> <model> [mid_tool|duplicate|reconnect|end_of_turn|all] [--trials N] [--base-port P]",
+        "usage: driver.ts race <out-dir> <claudeAgent|codex> <model> [mid_tool|duplicate|reconnect|end_of_turn|publication|all] [--trials N] [--base-port P]",
       );
     }
     if (harness !== "claudeAgent" && harness !== "codex")
@@ -3349,7 +4257,7 @@ async function main(argv: ReadonlyArray<string>) {
   }
   if (command !== "run")
     throw new Error(
-      "usage: driver.ts run|steer|race|drill|stop|hashes|report|steer-report|race-report|drill-report|stop-report ...",
+      "usage: driver.ts run|steer|race|drill|fence|stop|hashes|report|steer-report|race-report|drill-report|fence-report|stop-report ...",
     );
   const [outDir, harness, model, selector] = rest;
   if (outDir === undefined || model === undefined || selector === undefined) {
