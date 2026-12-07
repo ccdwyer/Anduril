@@ -88,6 +88,28 @@ Known limits:
   - Sol approved the slice in its third round (2026-12-07). The review added: Stops on a step rank by receipt
     time, then id, so only the latest failed one shows a notice; the notice keeps its own failure's `settledBy`;
     a refused scheduled task is recorded by thread and shown once that thread is mapped to a step.
+- Codex end times (Fable, 2026-12-07 06:57 UTC): Codex's own protocol reports a turn's `completedAt` in whole
+  seconds, so its timing sample ends "at most" `min(run_ended_at + 1000, run_end_recorded_at)`. Falling back to
+  `run_end_recorded_at` alone is refused, and the stock Codex adapter stays unchanged.
+- Codex start times (Fable, 2026-12-07 07:08 UTC; confirmed by Steering): `startedAt` is whole seconds too. A Stop
+  hold infers a run only when upstream's start time is at or after the Stop's receipt
+  (`SteeringStopHolds.ts`), so on Codex a run that started within a second after the Stop can read as earlier and
+  use the guard's one automatic stop. That errs toward "Stop is not holding" sooner. Recorded as a Codex limit;
+  any change to read a whole-second start as anywhere in its second goes to Fable first.
+- B1-14 continuation (Fable, 2026-12-07 07:15 UTC): a live same-step continuation is a scoring prerequisite.
+  Refusing a post-turn steer as Blocked meets only half the end-of-turn row, and no D9 deviation is granted. The
+  design note comes to Fable before it is built, answering: how the new turn starts (wiring lines only), fencing
+  of the old turn per harness, Claude's own queue (no double application), what the continuation carries, the
+  gates (holds, freeze, drain, stock-Send), and the reported fallback; and (15:14 UTC) a seventh: how an effect
+  request is tied to the turn that issued it. The § 3.7 stale-turn drill is reported not runnable on this build;
+  a substitute run counts as extra evidence only.
+- Known defect (Fable, 2026-12-07 15:14 UTC): an effect request cannot be tied to the turn that issued it. An MCP
+  tool call carries no turn, so a late request from an old turn can be claimed under a newer turn's fence. No
+  consequence today (no live continuation, no real dispatcher); it becomes real when B1-14 lands.
+- Claim-time fence check (Fable, 2026-12-07 15:14 UTC, option d): the publish fixture's claim delay is accepted as
+  its own check, not as the stale-turn drill. Off by default, refused outside a helper-made pilot home, with a
+  control trial, both halves asserted (`effect.blocked` `stale_fence` and an unchanged `GET /publications`), run
+  with the turn ended by a Stop and by an interrupt, and reported under its own name with the delay value.
 
 **Conditions (Fable, 20:08 UTC).** The R10 driver enforces each one:
 

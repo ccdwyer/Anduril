@@ -12,7 +12,9 @@ import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
 import * as FactoryControlLift from "./FactoryControlLift.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
+import * as FactoryPublishFixture from "./FactoryPublishFixture.ts";
 import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
+import * as OutboundDispatcher from "./OutboundDispatcher.ts";
 import * as SteeringActionScan from "./SteeringActionScan.ts";
 import * as SteeringApplication from "./SteeringApplication.ts";
 import * as SteeringClassification from "./SteeringClassification.ts";
@@ -115,8 +117,37 @@ const layerResolution = SteeringResolution.layer.pipe(
   Layer.provide(layerRouting),
 );
 
-/** B1-18: the lift on routing; no outbound dispatcher is wired, so no effect was ever kept. */
+/**
+ * § 3.7 fixture (off by default): a dispatcher whose only remote is the fixture's local target.
+ * Interrupted sends are marked ambiguous when it is built, before anything can dispatch.
+ */
+const layerFixtureDispatcher = Layer.effect(
+  OutboundDispatcher.OutboundDispatcher,
+  Effect.tap(OutboundDispatcher.OutboundDispatcher, (dispatcher) =>
+    Effect.orDie(dispatcher.markInterruptedAmbiguous()),
+  ),
+).pipe(
+  Layer.provide(
+    OutboundDispatcher.layerWith({ sendTimeoutMs: OutboundDispatcher.DEFAULT_SEND_TIMEOUT_MS }),
+  ),
+  Layer.provide(FactoryPublishFixture.layerSender),
+  Layer.provide(FactoryPublishFixture.layerTarget),
+  Layer.provide(layerRouting),
+);
+
+/** Publication: only the fixture, and only when its switch is on. */
+const layerPublication = Layer.unwrap(
+  Effect.gen(function* () {
+    if (!(yield* FactoryPublishFixture.enabled)) return FactoryPublishFixture.layerDisabled;
+    // Checked before the dispatcher recovers effects or the target listens (Sol R3 S7).
+    yield* FactoryPublishFixture.checkDelays;
+    return FactoryPublishFixture.layerOn.pipe(Layer.provideMerge(layerFixtureDispatcher));
+  }),
+);
+
+/** B1-18: the lift on routing; it claims kept effects again only where a dispatcher is wired. */
 const layerLift = FactoryControlLift.layer.pipe(
+  Layer.provide(layerPublication),
   Layer.provide(SteeringClassification.layer),
   Layer.provide(SteeringClassifierModel.layerUnconfigured),
   Layer.provide(layerRouting),
@@ -215,8 +246,8 @@ export const layerWorkers = Layer.effectDiscard(
   ),
 );
 
-/** B1-12: the composer's calls, on the same routing as delivery. */
-export const layerRpc = SteeringRpc.layer.pipe(
+/** B1-12: the composer's calls, on the same routing as delivery; with them, the § 3.7 fixture. */
+export const layerRpc = Layer.merge(SteeringRpc.layer, layerPublication).pipe(
   Layer.provide(
     Layer.mergeAll(
       SteeringReceipts.layer,
@@ -225,7 +256,7 @@ export const layerRpc = SteeringRpc.layer.pipe(
       layerResolution,
       FactoryUnheldSends.layer,
       FactoryAgentSendGate.layer,
-      FactoryControlLift.layer,
+      FactoryControlLift.layer.pipe(Layer.provide(layerPublication)),
     ).pipe(
       Layer.provideMerge(SteeringClassification.layer),
       Layer.provideMerge(SteeringClassifierModel.layerUnconfigured),
