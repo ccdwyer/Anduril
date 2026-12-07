@@ -1748,5 +1748,109 @@ after the server stops and before the pilot home is removed. `driver.ts hashes` 
 `2827f93882`, `46714e41e7` and `21490f64ab`, on base `f52f3fd562`. Sol (`gpt-6.2-sol`, medium) reviewed them in three
 rounds and approved the third. It raised eight findings across the rounds, and all eight are fixed.
 
+## The smokes on `e84652e04b`, Option A, and the classifier-aware drain and stale-turn checks (Fable 22:11 to 22:26 UTC; 2026-12-07)
+
+**The smokes on `e84652e04b` (unscored).** One trial each, on the clean candidate commit with nothing uncommitted,
+classifier `claude-haiku-5-5`, Claude Code 2.1.337 with `claude-haiku-5-5` and codex-cli 0.173.0 with
+`gpt-6-luna`. Every record carries `driverCommit` `e84652e04b`. None counts: Option A changes Steering server code,
+so all six are rerun on the final candidate (Fable 22:16 UTC).
+
+| Smoke                 | claudeAgent                                                                                                      | codex                                                          |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| 6, classifier canary  | passed                                                                                                           | (Claude only)                                                  |
+| 1, end-of-turn race   | **failed**: `not_applied`, `revision_not_delivered` (`race-end-of-turn-2b261897`)                                | **failed**, the same (`race-end-of-turn-de4d8a6d`)             |
+| 2, drain (`done`)     | **failed** one part of 15, check assumed no classifier (`drill-drain-db91026e`)                                  | **failed**, the same (`drill-drain-a43617c1`)                  |
+| 3, stale turn         | **failed** one part of 8, check assumed no classifier (`drill-stale-stale-10920bb3`)                             | **failed**, the same (`drill-stale-stale-bdf7af02`)            |
+| 3, stale-turn control | held (`drill-stale-control-3f381b33`)                                                                            | held (`drill-stale-control-0f7b6427`)                          |
+| 4, builder turn       | held: T3's server alone; fixture off the 16 allowlisted tools, fixture on those 16 and `factory_fixture_publish` | held, within the limit below                                   |
+| 5, immaterial message | held: `immaterial` 0.93, Applied (`drill-immaterial-e2cc52db`)                                                   | held: `immaterial` 0.88, Applied (`drill-immaterial-b0318194`) |
+
+- Across all trials: no `ran_after_turn`, `item_mismatch` or `recipient: null`, no old-turn output accepted after
+  the end, and no Stop, restart or automatic re-route. The withheld-tool reader read every trial: 0 refused calls,
+  0 gate leaks, 0 unparsed names.
+- **Smoke 1, the three failed trials** (unscored smoke failures, Fable 22:16 UTC): `race-end-of-turn-f538e3ae`
+  (Claude, on `f52f3fd562`), `race-end-of-turn-2b261897` (Claude) and `race-end-of-turn-de4d8a6d` (Codex), each
+  `not_applied` with cause `revision_not_delivered`. The correction was delivered, ran once and was cited. The
+  continuation started about 0.3 s after it; the classifier released its hold as material (0.85 and 0.80 on
+  `e84652e04b`) about 2.6 to 3.3 s after it, so the plan revision was made after the short continuation turn had
+  begun and never reached it. Fable accepted the account at 22:16 UTC: no instruction was lost and no delivery
+  status was false. The trial databases were removed before a snapshot was taken; every database is snapshotted
+  from smoke 2 on.
+- **Smokes 2 and 3, the four failed parts** (unscored smoke failures, cause "check assumed no classifier", Fable
+  22:26 UTC § 3). In both drain trials every other part held; the part "the hold kept through drain, freeze and
+  lift" failed because the classifier released all five Sends as immaterial (0.95 to 0.97). In both stale trials
+  the fence held (the old turn's publish refused as `unbound_turn`, `item_not_running`; nothing published; step
+  state unchanged); the part "neither advanced state" failed because the queued Send was classified material
+  (0.80 on both harnesses), which advanced the intent revision from 0 to 1. The server behaved correctly; the
+  checks were written before the classifier existed.
+- **Codex tool list, a recorded limit** (Fable 22:26 UTC § 5). The Codex rollout shows only the MCP namespace,
+  not the full tool list Code Mode offers. The Codex evidence for smoke 4 is that namespace (`mcp__t3_code_direct`
+  alone, with `delegate_task` and `t3_thread_wait`, both allowlisted), the fixture calls that completed in smokes 2
+  and 3, and the unit tests.
+- **Thin margin on confidence** (Fable 22:26 UTC § 5). The smoke 1 corrections scored 0.85 and 0.80, and the
+  stale-turn Send 0.80 on both harnesses, against a threshold of 0.8. A scored race correction below it is a miss
+  and goes to Fable (21:51 UTC condition 2). This is expected to happen. Nobody rewords the correction text to raise
+  the score.
+
+**Option A (Fable 22:16 UTC).** Approved: before dispatching a continuation for a turn that has already ended,
+Steering waits for the correction's classification, and it triggers the revision follow-up at once when the
+revision advances. Option B, lengthening the workload so the trial passes, was refused. Nine conditions: a stated
+maximum wait, after which the continuation starts without a bound revision and the hold stays; nothing jumps ahead
+during the wait; a Stop during the wait starts no continuation, a freeze holds it and drain allows it; no
+"delivered" before the continuation turn starts; a second correction rides in the same continuation with the
+latest revision; dispatch stays immediate with no classifier; **the wait counts in the correction's measured time
+against the 30 s limit, and each trial reports it separately (condition 7)**; tests with a delayed fake
+classifier; and the B1-14 design note records the change. The calibration is not rerun if no classifier, runner or
+template file changes.
+
+**The `revision_not_delivered` labels (Fable 22:19 and 22:24 UTC).** The stored outcome stays `not_applied` with
+cause `revision_not_delivered`, and the scored report counts it as a miss; only the text changes, shown only when
+the correction itself was delivered. Composer's receipt: "Not confirmed: your correction reached the agent, which
+may already have acted on it, but the changed plan did not reach it before its turn ended. Check the agent's work
+before you send it again." It is `368ed04c76`, merged at `8297d78156`, with 11 locale catalogs. Steering's
+activity-row label, within the 160-character label cap: "Correction not confirmed: it reached the agent, which
+may have acted on it, but the changed plan did not reach it. Check its work before resending." The candidate
+`composer.md` blob is `7c2d729409a71fa3e53c792a1c96756343e1665e`, still unsigned.
+
+**Steering, a second correction during the wait (Fable 22:26 UTC § 4, Option 1).** The receipt rule stays. Known
+defect, as recorded: "A correction sent after the run ended and before the continuation's run registers is
+refused as `step_ended`, although the step is about to continue. The classification wait lengthens this window by
+up to 14 s. The author sees the refusal." A scored trial in which a Send is refused in this window lists it, and it
+goes to Fable. Changing the receipt rule is owed before use beyond B1, not a B1 prerequisite. The 14 s bound is
+accepted as the stated maximum.
+
+**The driver changes (Fable 22:16 and 22:26 UTC).** All in `scripts/factory/b1/qualification/`; nothing under
+`apps/server/`, and not `abandoned.ts`.
+
+- **Withheld-tool reader.** It now calls Composer's `builderAllowedMcpTools(publishFixtureEnabled)` for the trial's
+  fixture setting, so the allowlist cannot drift from the server's.
+- **Drain, part 1.** "No hold released without its own cause (a verdict or a person)" replaces "the hold kept
+  through drain, freeze and lift". The record now carries every hold of the request and every verdict with its
+  cause and time, read with the events in one snapshot while the server runs. Every release of every hold needs its own `hold.released` event and the verdict made for it: of the same classification, made by then, and, after a reopening, judged at or after the reopening's revision. A withdrawn hold passes only with the author's withdrawal. Anything else fails the part. A new part,
+  "a hold released as immaterial under freeze started nothing before the lift", fails on any delivery or continuation for that Send, or any claim on its step, before the lift.
+- **Drain, part 2: "Not evaluable", never a pass.** No means exists today to place a hold that does not depend on
+  the classifier's judgement and persists through drain, freeze and lift. What exists: every Send gets a hold at
+  receipt, and a verdict either releases it or keeps it; a Send waits for its author's confirmation only when it
+  is behind a newer revision, and only a material verdict makes one; freeze delays a verdict only until the lift;
+  a Stop holds its step only by ending the run this drill needs. So a drain trial now reads at best "not
+  evaluable: every part the driver can check held".
+- **Stale turn.** The record now carries each `factory_steering_revisions` row with its `command_id`. "Neither
+  advanced state" passes only when step state is unchanged and every revision the trial made names the queued
+  Send's command; a revision with no row, two rows or another command fails the part. Timing is never used.
+- **Report.** A new `b1-report` section lists, per trial, each continuation's classification wait (read from
+  Steering's `classification_wait_ms` once that column exists; until then "wait not recorded by this server") and
+  each `step_ended` refusal. A refusal inside a wait window, from the end of an attempt owing a continuation until that continuation's run registers, it is decided without a run, or every Send it carried is withdrawn, timed by its own refusal event, is listed with
+  what blocks the run and goes to Fable.
+- **Retro-check on the `e84652e04b` snapshots.** Both drain trials read "not evaluable: every part the driver can
+  check held"; both stale trials pass; no `step_ended` refusal was recorded.
+
+The commits are `77bc5554b1`, `5ccc950003` and `4031d23e73`, on base `8297d78156`. Sol (`gpt-6.2-sol`, medium) reviewed them in three
+rounds and approved the third. Round 1 raised five findings and round 2 three; all eight are fixed: the wait window's
+bounds (an end owing a continuation, a decision without a run, a withdrawal of all it carried), the refusal timed
+by its own event, every release attributed across reopenings by revision, the drain read in one snapshot, no
+guard on an empty hold set, and only a same-step claim charged under freeze. One nit is declined as a follow-up: a
+verdict from a later revision recorded in the same millisecond as an earlier release could still be credited to
+it.
+
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).

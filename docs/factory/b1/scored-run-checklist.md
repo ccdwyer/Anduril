@@ -40,15 +40,20 @@ with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; th
 - [ ] D9 condition 3, builder MCP isolation, has closed on both harnesses. Fable closed it at `40c7a84f83` (21:45
       UTC), then reopened it at 21:56 UTC: the builder allowlist withheld Steering's publish fixture tool
       `factory_fixture_publish`, so smokes 2 and 3 could not run. Composer's fix allows that tool only while
-      `FactoryPublishFixture.enabled` holds, the one predicate that also registers it (Fable 21:58 UTC). It closes
-      again once that fix merges and smoke 4 passes.
+      `FactoryPublishFixture.enabled` holds, the one predicate that also registers it (Fable 21:58 UTC). That fix
+      merged, and smoke 4 passed on `e84652e04b`; it closes when smoke 4 passes on the final candidate commit
+      (Fable 22:26 UTC). On Codex the evidence is the MCP namespace in the rollout, the completed fixture calls
+      and the unit tests: the rollout does not show the full tool list.
 - [ ] D9 condition 4: Chris's pilot-scoped publication credential exists, and a real push or PR to the pilot's host
       is sampled for the outbound-effect D3 bound. Until then the bound is held; record it as held.
 - [ ] The six smoke reruns (Fable 21:11 UTC), all unscored, each once per harness unless stated, on one clean
       candidate commit with the flag on, the scored builder configuration and
       `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`, after Steering's runner, Composer's D9 condition 3
-      slice, its fixture-tool fix and Live Progress's withheld-tool reader have merged. Every record carries
-      `driverCommit`. All six rerun on that one commit (Fable 21:56 UTC); the runs on `f52f3fd562` do not count.
+      slice, its fixture-tool fix and Live Progress's withheld-tool reader have merged, and then Steering's
+      Option A (Fable 22:16 UTC) and Live Progress's classifier-aware drain and stale-turn checks (Fable 22:26
+      UTC). Every record carries `driverCommit`. All six rerun on that one final commit; the runs on
+      `f52f3fd562` and `e84652e04b` do not count, and their failures stay in the record as unscored smoke
+      failures (live-progress.md).
 
       1. **End-of-turn race:** same-step continuation, with no old-turn output accepted as current.
       2. **Drain during an active run,** with the default `done` trigger.
@@ -188,11 +193,18 @@ In the commands below, run each line once per harness:
   had joined a continuation, or found the step ended. The `received` shape cannot be produced on demand (Fable
   19:30 UTC, clause (c)); the report states that it is covered by Steering's unit test and the accepted unscored
   trials `drill-drain-766c3f0f` and `drill-drain-badb9ae8`, not by the scored trials (Fable 20:25 UTC condition 3).
+  With the classifier on (Fable 22:26 UTC § 1), each release of a hold must name its own cause in the record, a
+  verdict or a person's withdrawal, and a hold released as immaterial under freeze must start nothing before the
+  lift. The half that needs a hold placed without the classifier is "Not evaluable": no such means exists. So a
+  drain trial reads at best "not evaluable: every part the driver can check held"; that is not a pass, and the
+  scored report goes to Fable with it.
 - **Stale turn.** Evaluable on both harnesses (Fable 20:25 UTC). The fixture holds the publish call 15 s before it
   binds to its turn. In the stale trials the driver queues a Send and interrupts the call's turn, so a
   continuation starts in that window. The drill passes on the fence half: one refusal per stale call, zero claims,
   zero publications, and the control publishes exactly once. Zero effect events in a control is a fixture failure.
-  The "stored as late" half is "Not evaluable", never a pass. Each `item_mismatch` is listed on its own. A trial
+  The "stored as late" half is "Not evaluable", never a pass. "Neither advanced state" passes only when step
+  state is unchanged and every intent revision names the queued Send's command in `factory_steering_revisions`;
+  a revision the record cannot attribute fails it (Fable 22:26 UTC § 2). Each `item_mismatch` is listed on its own. A trial
   that uses the matching path (no call id) names it and goes to Fable: that path was not exercised live. A
   `wrong_state` clarify is an observation only.
 - **Lift gathering** is closed (Fable 19:53 UTC). The drain report still carries the re-route over-count note.
@@ -312,6 +324,16 @@ Check `b1-report.md` before anyone reads it as a result:
       confidence. A refused call does not fail a trial. Codex's count is a lower bound. Every unparsed name is
       listed. A **GATE LEAK** (a withheld call that did not fail) stops the run when it happens. That trial does
       not count, `b1-report` holds the whole run, it goes to Fable, and D9 condition 3 reopens (Fable 21:50 UTC).
+- [ ] **Continuation waits.** The section on continuation waits and `step_ended` refusals gives each trial's
+      classification wait separately, which counts in the correction's measured time against 30 s (Fable 22:16
+      UTC condition 7). A `step_ended` refusal inside a wait window is listed in the missing list and goes to
+      Fable: the known defect of Fable 22:26 UTC § 4 ("A correction sent after the run ended and before the
+      continuation's run registers is refused as `step_ended`, although the step is about to continue. The
+      classification wait lengthens this window by up to 14 s. The author sees the refusal.").
+- [ ] **Corrections below threshold.** A scored race correction classified below 0.8, immaterial or ambiguous is
+      a miss for that trial and goes to Fable (21:51 UTC condition 2). The smokes scored 0.80 to 0.85, so expect
+      it; nobody rewords the correction text (Fable 22:26 UTC § 5). A `not_applied / revision_not_delivered`
+      stays a miss whatever its label says (Fable 22:19 UTC condition 2).
 - [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
       evidence; the driver never states that B1 passed.
 - [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'
