@@ -495,6 +495,8 @@ let builderToolsOut: {
   readonly outDir: string;
   readonly harness: BuilderToolsRecord["harness"];
 } | null = null;
+/** Set the moment a gate leak is found, so no lane starts another trial (Sol R2 S5). */
+let gateLeakFound = false;
 /** Pilot homes whose server runs the publish fixture: its tool is on the trial's allowlist (21:56). */
 const fixtureHomes = new Set<string>();
 
@@ -592,6 +594,8 @@ async function runTrial(
   const { home, server } = startPilot(fixture.id, port);
   // R3: the panel, opened in a browser once the request registers, closed when the thread ends.
   let session: Promise<DisplaySession> | null = null;
+  // Sol R2 S1: the run record's own name, so its builder-tools record names the same attempt.
+  let trialId = fixture.id;
   try {
     prepareWorkload(NodePath.join(home, "workload"), fixture);
     await addProject(fixture.id, home, port);
@@ -799,6 +803,7 @@ async function runTrial(
           `${JSON.stringify(record, null, 2)}\n`,
           { flag: "wx" },
         );
+        trialId = name.slice(0, -".json".length);
         break;
       } catch (cause) {
         if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
@@ -812,7 +817,7 @@ async function runTrial(
         () => undefined,
       );
     }
-    await stopPilot(fixture.id, home, server);
+    await stopPilot(trialId, home, server);
   }
 }
 
@@ -1061,6 +1066,7 @@ async function stopPilot(id: string, home: string, server: NodeChildProcess.Chil
   const tools =
     builderToolsOut === null ? null : readBuilderTools(id, home, builderToolsOut.harness);
   let leaks = tools === null ? [] : builderGateLeaks([tools]);
+  if (leaks.length > 0) gateLeakFound = true;
   // Sol S7: a failed write never skips the cleanup, and never hides a leak.
   let writeFailure: unknown = null;
   try {
@@ -5555,6 +5561,7 @@ async function main(argv: ReadonlyArray<string>) {
   const lanes = await Promise.allSettled(
     Array.from({ length: concurrency }, async (_unused, lane) => {
       for (let fixture = queue.shift(); fixture !== undefined; fixture = queue.shift()) {
+        if (gateLeakFound) break;
         try {
           await runTrial(fixture, harness, model, basePort + lane, outDir, display);
         } catch (cause) {
@@ -5564,8 +5571,13 @@ async function main(argv: ReadonlyArray<string>) {
       }
     }),
   );
-  const failed = lanes.find((each) => each.status === "rejected");
-  if (failed !== undefined) throw failed.reason;
+  // Sol R2 S8: every lane's failure reaches the caller, so no gate leak hides behind another.
+  const failures = lanes.flatMap((each) => (each.status === "rejected" ? [each.reason] : []));
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1)
+    throw new Error(
+      failures.map((each) => (each instanceof Error ? each.message : String(each))).join("\n"),
+    );
 }
 
 if (import.meta.main) await main(process.argv.slice(2));
