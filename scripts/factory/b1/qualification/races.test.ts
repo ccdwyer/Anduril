@@ -954,6 +954,7 @@ describe("mid-step corrections (R6 over R12's corrections, Fable Q4 condition 4)
         raceClass: "duplicate",
         startedAtMs: 2,
         check: checkWorkload("", "CHECK-1"),
+        status: "failed",
       }),
       race({
         trialId: "r1",
@@ -993,6 +994,13 @@ describe("mid-step corrections (R6 over R12's corrections, Fable Q4 condition 4)
       report,
       "- Mid-step corrections (R6): 4 of 10, each Applied in its own step with the workload check holding; per class mid-tool 2, duplicate 1, reconnect 0, end of turn 1, publication 0. Classes with fewer than 2 trials to count: reconnect 1, publication 0.",
     );
+    // Fable 21:11 UTC: the check's limit, and each counted-over trial's run status.
+    assert.include(
+      report,
+      "- Mid-step corrections (R6): 4 of 10, each Applied in its own step with the workload check holding; per class mid-tool 2, duplicate 1, reconnect 0, end of turn 1, publication 0. Classes with fewer than 2 trials to count: reconnect 1, publication 0.\n  - The check shows the correction was incorporated once. It does not show that the pending work was then finished, which B1-14 also names (Fable 21:11 UTC). The driver does not record the step's final outcome; the run's status when the driver's wait for it returned, per trial counted over: m1 completed, m2 completed, d1 completed, d2 failed, r1 completed, e1 completed, e2 completed.",
+    );
+    assert.notInclude(report, "m3 completed");
+    assert.notInclude(report, "e0 completed");
     assert.include(
       report,
       "  - Send inside the end-of-turn window: eligible 2, rerun 0, inconclusive 1, unknown 0. Only eligible trials count (§ 3.6).",
