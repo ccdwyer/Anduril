@@ -120,6 +120,7 @@ import {
 } from "./abandoned.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 import { readAutoReroutes, renderRerouteReport } from "./reroutes.ts";
+import { driverVersion } from "./provenance.ts";
 import { type Evidence, renderB1Report } from "./b1Report.ts";
 import {
   CLASSIFICATION_WAIT_MS,
@@ -442,21 +443,6 @@ function stopsOf(home: string | null): StopEvidence | { error: string } {
     }
   } catch (cause) {
     return { error: String(cause) };
-  }
-}
-
-/** Fable 06:23 UTC: the driver's commit, and whether the drill's files differ from it. */
-function driverVersion(): { commit: string; uncommitted: boolean } | null {
-  try {
-    const git = (...args: Array<string>) =>
-      NodeChildProcess.execFileSync("git", ["-C", REPO, ...args], { encoding: "utf8" }).trim();
-    return {
-      commit: git("rev-parse", "HEAD"),
-      uncommitted:
-        git("status", "--porcelain", "--", "scripts/factory", "docs/factory/b1/pilot") !== "",
-    };
-  } catch {
-    return null;
   }
 }
 
@@ -1636,6 +1622,8 @@ async function runRaceTrial(
   outDir: string,
 ): Promise<void> {
   const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `race-${raceClass.replace("_", "-")}-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const checkToken = `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`;
   // Publication (§ 3.6): the fixture's target holds each PUT, so the claim stays sent.
@@ -1707,7 +1695,7 @@ async function runRaceTrial(
       autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
-      driver: driverVersion(),
+      driver,
       raceClass,
       workloadHash:
         raceClass === "publication" ? publicationRaceWorkloadHash() : raceWorkloadHash(),
@@ -1977,6 +1965,8 @@ async function runEndOfTurnTrial(
   variant: "race" | "same_conversation" = "race",
 ): Promise<void> {
   const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const sameConversation = variant === "same_conversation";
   const trialId = `${sameConversation ? "continuation-same-conversation" : "race-end-of-turn"}-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const checkToken = `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`;
@@ -2033,7 +2023,7 @@ async function runEndOfTurnTrial(
       autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
-      driver: driverVersion(),
+      driver,
       raceClass: "end_of_turn",
       workloadHash: sameConversation ? sameConversationWorkloadHash() : endOfTurnWorkloadHash(),
       ...(sameConversation ? { variant: "same_conversation" as const } : {}),
@@ -2217,6 +2207,8 @@ async function runDrainTrial(
   outDir: string,
 ): Promise<void> {
   const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `drill-drain-${NodeCrypto.randomBytes(4).toString("hex")}`;
   // § 3.7: the run's publication is held at the target, so its claim stays sent through the controls.
   const fixture = await newFixture({ putHoldMs: DRAIN_PUT_HOLD_MS, claimDelayMs: 0 });
@@ -2361,7 +2353,7 @@ async function runDrainTrial(
       stops: stopsOf(home),
       trialId,
       drill: "drain",
-      driver: driverVersion(),
+      driver,
       workloadHash: drainWorkloadHash(),
       harness,
       model,
@@ -2802,6 +2794,8 @@ async function runImmaterialTrial(
   outDir: string,
 ): Promise<void> {
   const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `drill-immaterial-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const { home, server } = startPilot(trialId, port);
   const origin = `http://127.0.0.1:${port}`;
@@ -2852,7 +2846,7 @@ async function runImmaterialTrial(
       stops: stopsOf(home),
       trialId,
       drill: "immaterial",
-      driver: driverVersion(),
+      driver,
       workloadHash: immaterialWorkloadHash(),
       harness,
       model,
@@ -2995,6 +2989,8 @@ async function runAbandonedTrial(
   variant: AbandonedVariant,
 ): Promise<void> {
   const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `drill-abandoned-${variant === "late_sweep" ? "late-" : ""}${NodeCrypto.randomBytes(4).toString("hex")}`;
   const dir = NodePath.join(outDir, "drill", harness);
   NodeFS.mkdirSync(NodePath.join(dir, "plans"), { recursive: true });
@@ -3130,7 +3126,7 @@ async function runAbandonedTrial(
       stops: stopsOf(home),
       trialId,
       drill: "abandoned_hold",
-      driver: driverVersion(),
+      driver,
       variant,
       workloadHash: abandonedWorkloadHash(),
       harness,
@@ -3415,6 +3411,8 @@ async function runPublicationHoldTrial(
   variant: PublicationHoldVariant,
 ): Promise<void> {
   const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `drill-publication-${variant}-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const fixture = await newFixture({ putHoldMs: 0, claimDelayMs: 0 });
   const { home, server } = startPilot(trialId, port, undefined, fixture);
@@ -3467,7 +3465,7 @@ async function runPublicationHoldTrial(
       trialId,
       drill: "publication_hold",
       variant,
-      driver: driverVersion(),
+      driver,
       workloadHash: publicationHoldWorkloadHash(),
       harness,
       model,
@@ -3574,6 +3572,8 @@ async function runFenceCheckTrial(
   variant: FenceVariant,
 ): Promise<void> {
   const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `fence-${variant}-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const fixture = await newFixture({ putHoldMs: 0, claimDelayMs: FENCE_CLAIM_DELAY_MS });
   const { home, server } = startPilot(trialId, port, undefined, fixture);
@@ -3666,7 +3666,7 @@ async function runFenceCheckTrial(
       check: "claim_fence",
       variant,
       claimDelayMs: fixture.knobs.claimDelayMs,
-      driver: driverVersion(),
+      driver,
       workloadHash: fenceWorkloadHash(),
       harness,
       model,
@@ -3886,6 +3886,8 @@ async function runStopTrial(
   variant: StopVariant,
 ): Promise<void> {
   const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `stop-${variant.replace("_", "-")}-${NodeCrypto.randomBytes(4).toString("hex")}`;
   let home: string | null = null;
   let server: NodeChildProcess.ChildProcess | null = null;
@@ -3976,7 +3978,7 @@ async function runStopTrial(
       trialId,
       trial: "stop",
       variant,
-      driver: driverVersion(),
+      driver,
       workloadHash: stopWorkloadHash(),
       harness,
       model,
