@@ -1,0 +1,380 @@
+/**
+ * Fable Q9 (2026-12-06 06:20 UTC), the scoring prerequisite: two principals injected at the
+ * `SteeringIdentity` lookup, run through the real steering RPC handlers. Person A is the
+ * request's PM and the pilot lead, person B holds no role, and a third principal owns the project.
+ */
+import { assert, it } from "@effect/vitest";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  CommandId,
+  type FACTORY_STEERING_WS_METHODS,
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  ProjectId,
+  ProviderInstanceId,
+  SteeringAuthorId,
+  type SteeringSendRequest,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
+import * as FactoryDrainControl from "./FactoryDrainControl.ts";
+import * as SteeringClassification from "./SteeringClassification.ts";
+import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
+import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
+import * as SteeringIdentity from "./SteeringIdentity.ts";
+import * as SteeringRpc from "./SteeringRpc.ts";
+import * as SteeringRuntime from "./SteeringRuntime.ts";
+
+const requestId = FactoryRequestId.make("request:two-principals");
+const rootThread = "thread-root";
+const childThread = "thread-child";
+const childAttempt = FactoryAttemptId.make("attempt:child");
+const stepOf = (thread: string) => FactoryStepId.make(`step:${thread}`);
+const childStep = stepOf(childThread);
+
+const operate = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+type Session = SteeringRpc.SteeringRpcSession;
+const sessionA: Session = { subject: "person-a-device", scopes: operate };
+const sessionB: Session = { subject: "person-b-device", scopes: operate };
+const sessionOwner: Session = { subject: "owner-device", scopes: operate };
+
+const personA = SteeringAuthorId.make("person:a");
+const personB = SteeringAuthorId.make("person:b");
+const owner = SteeringAuthorId.make("person:owner");
+
+const twoPrincipals = Layer.succeed(
+  SteeringIdentity.SteeringIdentity,
+  SteeringIdentity.SteeringIdentity.of({
+    actorOf: (session) =>
+      ({ "person-a-device": personA, "person-b-device": personB, "owner-device": owner })[
+        session.subject
+      ] ?? null,
+    projectOwner: () => owner,
+    requestPm: () => personA,
+    controlRoleOf: (actor) => (actor === owner ? "owner" : actor === personA ? "lead" : null),
+  }),
+);
+
+const makeLayer = () => {
+  const dispatched: Array<unknown> = [];
+  const interrupted: Array<unknown> = [];
+  const upstream = Layer.merge(
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadRecords: (threadId) =>
+        Effect.succeed({
+          runs: [
+            threadId === rootThread
+              ? { id: "run-root", providerInstanceId: "codex", modelSelection: {} }
+              : { id: "run-child", providerInstanceId: "codex", modelSelection: {} },
+          ],
+        } as never),
+      getThreadShell: () => Effect.succeed({ projectId: ProjectId.make("project") } as never),
+      dispatch: (command) =>
+        Effect.sync(() => void dispatched.push(command)).pipe(Effect.as({} as never)),
+      interruptThread: (input) =>
+        Effect.sync(() => void interrupted.push(input)).pipe(Effect.as({} as never)),
+    }),
+    Layer.mock(ProviderInstanceRegistry)({
+      getInstance: (id) =>
+        Effect.succeed({
+          driverKind: id === ProviderInstanceId.make("claude") ? "claudeAgent" : "codex",
+        } as never),
+    }),
+  );
+  const layer = SteeringRuntime.layerRpc.pipe(
+    Layer.merge(ClaudeSteerObserver.layerSessions),
+    Layer.merge(SteeringRuntime.layerStopHolds),
+    Layer.merge(SteeringRuntime.layerTurnHooks),
+    // Classification, to await a verdict: it is idempotent, so the test's call settles the one
+    // the Send started in the background, on the same layer values the runtime uses inside.
+    Layer.merge(SteeringClassification.layer),
+    Layer.provide(SteeringClassifierModel.layerUnconfigured),
+    Layer.provide(FactoryDrainControl.layer),
+    Layer.provideMerge(SteeringCoordinatorAdapter.layer),
+    Layer.provideMerge(FactoryCoordinator.layer),
+    Layer.provideMerge(Sqlite.layerMemory),
+    Layer.provide(Layer.mergeAll(twoPrincipals, upstream)),
+    Layer.provide(
+      Layer.succeed(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+      ),
+    ),
+  );
+  return { dispatched, interrupted, layer };
+};
+
+/** A root and a running Codex child with its turn open. */
+const seed = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+  for (const [thread, parent, label] of [
+    [rootThread, null, "Root"],
+    [childThread, stepOf(rootThread), "Icons"],
+  ] as const) {
+    yield* sql`
+      INSERT INTO factory_threads (thread_id, request_id, step_id, parent_step_id, label)
+      VALUES (${thread}, ${requestId}, ${stepOf(thread)}, ${parent}, ${label})
+    `;
+  }
+  yield* coordinator.registerAttempt({
+    requestId,
+    runId: FactoryRunId.make("run-root"),
+    stepId: stepOf(rootThread),
+    parentStepId: null,
+    attemptId: FactoryAttemptId.make("attempt:root"),
+    label: rootThread,
+  });
+  yield* coordinator.registerAttempt({
+    requestId,
+    runId: FactoryRunId.make("run-child"),
+    stepId: childStep,
+    parentStepId: stepOf(rootThread),
+    attemptId: childAttempt,
+    label: childThread,
+  });
+  yield* coordinator.beginTurn(childAttempt, "provider-turn:child");
+});
+
+const sendTo = (
+  commandId: string,
+  kind: "steer" | "scope_change" = "steer",
+  expectedIntentRevision = 0,
+): SteeringSendRequest => ({
+  commandId: CommandId.make(commandId),
+  requestId,
+  target: { stepId: childStep, seenAttemptId: childAttempt },
+  expectedIntentRevision: FactoryIntentRevision.make(expectedIntentRevision),
+  kind,
+  content: "Use the new icon.",
+});
+
+const actors = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) =>
+    sql<{
+      readonly command_id: string;
+      readonly action: string;
+      readonly principal: string;
+      readonly session_subject: string;
+    }>`SELECT command_id, action, principal, session_subject FROM factory_steering_actors ORDER BY seq`,
+);
+
+type Write = (
+  rpc: SteeringRpc.SteeringRpc["Service"],
+  session: Session,
+) => Effect.Effect<object, { readonly reason: string }>;
+
+const aCommand = CommandId.make("command:a");
+const aStop = CommandId.make("stop:a");
+
+/**
+ * Every steering write, each aimed at person A's command or Stop. Keyed by the method list, so a
+ * new method cannot skip the check.
+ */
+const writesOnA = {
+  getComposerState: null,
+  send: null,
+  confirm: (rpc, session) =>
+    rpc.confirm(
+      { commandId: aCommand, seenIntentRevision: FactoryIntentRevision.make(0) },
+      session,
+    ),
+  withdraw: (rpc, session) => rpc.withdraw({ commandId: aCommand }, session),
+  clarify: (rpc, session) =>
+    rpc.clarify({ commandId: aCommand, classification: "immaterial" }, session),
+  escalate: (rpc, session) => rpc.escalate({ commandId: aCommand }, session),
+  stop: (rpc, session) =>
+    rpc.stop({ commandId: CommandId.make("stop:b"), requestId, stepId: childStep }, session),
+  releaseStop: (rpc, session) => rpc.releaseStop({ stopCommandId: aStop }, session),
+  setControl: (rpc, session) =>
+    rpc.setControl({ mode: "drain", reason: TrimmedNonEmptyString.make("drill") }, session),
+} satisfies Record<keyof typeof FACTORY_STEERING_WS_METHODS, Write | null>;
+
+it.effect("person B holds none of person A's powers, on every steering write", () => {
+  const { layer, dispatched, interrupted } = makeLayer();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    yield* rpc.send(sendTo(aCommand), sessionA);
+    // Blocked, so escalate reaches its permission check.
+    yield* sql`
+      UPDATE factory_steering_commands
+      SET delivery_state = 'blocked', blocked_reason = 'tool_wait_deadline'
+      WHERE command_id = ${aCommand}
+    `;
+    yield* rpc.stop({ commandId: aStop, requestId, stepId: childStep }, sessionA);
+    const before = { actors: (yield* actors).length, sent: dispatched.length };
+    const stops = interrupted.length;
+
+    for (const [method, call] of Object.entries(writesOnA)) {
+      if (call === null) continue;
+      const error = yield* Effect.flip((call as Write)(rpc, sessionB));
+      assert.equal(error.reason, "not_permitted", method);
+    }
+    // A refusal writes nothing and reaches no agent.
+    assert.equal((yield* actors).length, before.actors);
+    assert.deepEqual([dispatched.length, interrupted.length], [before.sent, stops]);
+    assert.equal((yield* rpc.getComposerState({ requestId }, sessionB)).controlMode, "open");
+
+    // Person B may still Send, and resolve only what B wrote.
+    const bCommand = CommandId.make("command:b");
+    yield* rpc.send(sendTo(bCommand), sessionB);
+    const bEntry = (yield* rpc.getComposerState({ requestId }, sessionB)).receipts.find(
+      (receipt) => receipt.commandId === bCommand,
+    );
+    assert.equal(bEntry?.send.author, personB);
+    assert.deepEqual(yield* rpc.withdraw({ commandId: bCommand }, sessionB), {
+      alreadyDone: false,
+    });
+    // The author, or the project owner, acts on person A's command.
+    assert.deepInclude(yield* rpc.escalate({ commandId: aCommand }, sessionA), {
+      by: personA,
+      recipient: owner,
+    });
+    assert.deepEqual(yield* rpc.withdraw({ commandId: aCommand }, sessionOwner), {
+      alreadyDone: false,
+    });
+    // The PM's Stop is lifted by the owner.
+    assert.deepEqual(yield* rpc.releaseStop({ stopCommandId: aStop }, sessionOwner), {
+      outcome: "released",
+      heldBy: null,
+    });
+    // Fable Q5 (b): the lead tightens the control but never loosens it; only the owner does.
+    assert.equal(
+      (yield* rpc.setControl(
+        { mode: "drain", reason: TrimmedNonEmptyString.make("drill") },
+        sessionA,
+      )).mode,
+      "drain",
+    );
+    const loosen = yield* Effect.flip(
+      rpc.setControl({ mode: "open", reason: TrimmedNonEmptyString.make("drill over") }, sessionA),
+    );
+    assert.equal(loosen.reason, "loosen_needs_owner");
+    assert.deepInclude(
+      yield* rpc.setControl(
+        { mode: "open", reason: TrimmedNonEmptyString.make("drill over") },
+        sessionOwner,
+      ),
+      { changed: true, mode: "open", previousMode: "drain" },
+    );
+
+    // Each accepted write names its own principal and the session it came from.
+    const recorded = (yield* actors).map((row) => [
+      row.command_id,
+      row.action,
+      row.principal,
+      row.session_subject,
+    ]);
+    for (const expected of [
+      [aCommand, "send", personA, sessionA.subject],
+      [aStop, "stop", personA, sessionA.subject],
+      [bCommand, "send", personB, sessionB.subject],
+      [bCommand, "withdraw", personB, sessionB.subject],
+      [aCommand, "escalate", personA, sessionA.subject],
+      [aCommand, "withdraw", owner, sessionOwner.subject],
+      [aStop, "release_stop", owner, sessionOwner.subject],
+    ])
+      assert.deepInclude(recorded, expected);
+    // Person B's session never wrote under another principal.
+    assert.isTrue(
+      recorded.every(
+        ([, , principal, subject]) => (subject === sessionB.subject) === (principal === personB),
+      ),
+    );
+    const changes = yield* sql<{
+      readonly mode: string;
+      readonly set_by: string;
+      readonly role: string;
+    }>`
+      SELECT mode, set_by, role FROM factory_steering_control_changes ORDER BY seq
+    `;
+    assert.deepEqual(changes, [
+      { mode: "drain", set_by: personA, role: "lead" },
+      { mode: "open", set_by: owner, role: "owner" },
+    ]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect(
+  "two material commands from two principals: the second waits for its own author to confirm",
+  () => {
+    const { layer, dispatched } = makeLayer();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      yield* seed;
+      const first = CommandId.make("command:first");
+      const second = CommandId.make("command:second");
+      assert.equal(
+        (yield* rpc.send(sendTo(first, "scope_change"), sessionA)).deliveryState,
+        "routed",
+      );
+      // A scope change is material: its classification advances the revision.
+      const classified = yield* classification.classify(first);
+      assert.equal(classified.classification, "material");
+      assert.equal(yield* coordinator.currentIntentRevision(requestId), 1);
+      const sent = dispatched.length;
+
+      // Person B's scope change still expects revision 0: held for B, never delivered.
+      const held = yield* rpc.send(sendTo(second, "scope_change"), sessionB);
+      assert.equal(held.deliveryState, "needs_confirmation");
+      assert.equal(dispatched.length, sent);
+      const entry = (yield* rpc.getComposerState({ requestId }, sessionB)).receipts.find(
+        (receipt) => receipt.commandId === second,
+      );
+      assert.equal(entry?.send.author, personB);
+      assert.deepEqual(
+        entry?.confirmation?.changes.map((change) => [change.revision, change.author]),
+        [[1, personA]],
+      );
+
+      // Person A, though the PM, cannot confirm, withdraw or clarify person B's Send.
+      for (const refused of [
+        rpc.confirm(
+          { commandId: second, seenIntentRevision: FactoryIntentRevision.make(1) },
+          sessionA,
+        ),
+        rpc.withdraw({ commandId: second }, sessionA),
+        rpc.clarify({ commandId: second, classification: "material" }, sessionA),
+      ]) {
+        assert.equal((yield* Effect.flip(refused)).reason, "not_permitted");
+      }
+      assert.equal(dispatched.length, sent);
+
+      // Person B confirms having seen person A's change; only then is the Send delivered.
+      assert.deepEqual(
+        yield* rpc.confirm(
+          { commandId: second, seenIntentRevision: FactoryIntentRevision.make(1) },
+          sessionB,
+        ),
+        { alreadyDone: false },
+      );
+      assert.equal(dispatched.length, sent + 1);
+      const recorded = (yield* actors).filter((row) => row.command_id === second);
+      assert.deepEqual(
+        recorded.map((row) => [row.action, row.principal, row.session_subject]),
+        [
+          ["send", personB, sessionB.subject],
+          ["confirm", personB, sessionB.subject],
+        ],
+      );
+    }).pipe(Effect.provide(layer));
+  },
+);

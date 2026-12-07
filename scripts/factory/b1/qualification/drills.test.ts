@@ -2,8 +2,10 @@ import type { FactoryEvent } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  type CompetingSend,
   type CompetingTrialRecord,
   competingOutcome,
+  competingSubject,
   mentionsOf,
   renderDrillReport,
   STALE_TURN_LINES,
@@ -44,12 +46,14 @@ const trial = (overrides: Partial<CompetingTrialRecord> = {}): CompetingTrialRec
       commandId: "c1",
       expectedRevision: 0,
       sentAtMs: 1_000,
+      sessionSubject: competingSubject("A"),
       answer: { deliveryState: "received", answeredAtMs: 1_010 },
     },
     {
       commandId: "c2",
       expectedRevision: 0,
       sentAtMs: 1_200,
+      sessionSubject: competingSubject("B"),
       answer: { deliveryState: "needs_confirmation", answeredAtMs: 1_210 },
     },
   ],
@@ -127,6 +131,31 @@ describe("two competing Sends (register § 3.7)", () => {
     );
     assert.isFalse(reversed.holds.find((each) => each.part === "visible order by seq")?.ok);
     assert.isFalse(reversed.passed);
+  });
+
+  it("needs the two Sends from two separate sessions (Fable Q9)", () => {
+    const [first, second] = trial().sends as [CompetingSend, CompetingSend];
+    const part = (sends: ReadonlyArray<CompetingSend>) =>
+      competingOutcome(trial({ sends })).holds.find(
+        (each) => each.part === "two separate sessions",
+      );
+    assert.deepStrictEqual(part([first, second]), { part: "two separate sessions", ok: true });
+    assert.deepInclude(part([first, { ...second, sessionSubject: first.sessionSubject! }]), {
+      ok: false,
+      why: "both Sends from one session",
+    });
+    assert.deepInclude(part([first, { ...second, sessionSubject: null }]), {
+      ok: false,
+      why: "no session recorded for a Send",
+    });
+    // An older record never read the sessions, so it cannot show two.
+    const { sessionSubject: _first, ...olderFirst } = first;
+    const { sessionSubject: _second, ...olderSecond } = second;
+    assert.deepInclude(part([olderFirst, olderSecond]), {
+      ok: false,
+      why: "sessions not recorded (older driver)",
+    });
+    assert.isFalse(competingOutcome(trial({ sends: [olderFirst, olderSecond] })).passed);
   });
 
   it("reports a trial that never sent", () => {

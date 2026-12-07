@@ -89,6 +89,7 @@ import {
 import {
   COMPETING_ADVANCE_WAIT_MS,
   COMPETING_WITHIN_MS,
+  competingSubject,
   type CompetingSend,
   type CompetingTrialRecord,
   DRILL_TRIALS,
@@ -2600,7 +2601,18 @@ async function runCompetingTrial(
       blindPeriods = readBlindPeriods(home);
       const db = openDb(home);
       try {
-        for (const send of sends) {
+        for (const [index, send] of sends.entries()) {
+          sends[index] = {
+            ...send,
+            sessionSubject:
+              (
+                db
+                  .prepare(
+                    "SELECT session_subject AS subject FROM factory_steering_actors WHERE command_id = ? AND action = 'send' ORDER BY seq LIMIT 1",
+                  )
+                  .get(send.commandId) as { subject: string } | undefined
+              )?.subject ?? null,
+          };
           finalStates[send.commandId] =
             (
               db
@@ -2658,7 +2670,8 @@ async function runCompetingTrial(
     for (const author of ["A", "B"]) {
       sessions.push(
         pilot(
-          `pilot_t3 "$0" auth session issue --token-only --label "B1 drill author ${author}"`,
+          // Fable Q9: two separate sessions, each with its own subject, so the actor rows tell them apart.
+          `pilot_t3 "$0" auth session issue --token-only --label "B1 drill author ${author}" --subject "${competingSubject(author)}"`,
           home,
         ).trim(),
       );
@@ -2716,7 +2729,9 @@ async function runCompetingTrial(
           pending.push(send(1, at));
         }
       }
-      for (const each of pending) sends.push({ ...each, answer: await each.answer });
+      // Null until the actor rows are read, so absent marks only an older record.
+      for (const each of pending)
+        sends.push({ ...each, sessionSubject: null, answer: await each.answer });
     }
     const started = await thread;
     status = (() => {
