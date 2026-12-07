@@ -149,6 +149,14 @@ export function competingOutcome(record: CompetingTrialRecord): DrillOutcome {
   };
 }
 
+/** § 3.7 stale turn, as Fable ruled at 07:15 UTC: reported, not run, on this build. */
+export const STALE_TURN_LINES: ReadonlyArray<string> = [
+  "## Drill: stale turn (§ 3.7)",
+  "",
+  "- Not runnable on this build: there is no live continuation (B1-14) and no publication dispatcher, so no old turn can act after a newer one starts. Late-storage evidence from other trials is reported apart and labelled as such; it does not count toward this drill's 2 trials per harness (Fable 07:15 UTC).",
+  "",
+];
+
 export function renderDrillReport(records: ReadonlyArray<CompetingTrialRecord>): string {
   const lines = ["## Drills: two competing Sends (unscored driver output)", ""];
   for (const harness of ["claudeAgent", "codex"] as const) {

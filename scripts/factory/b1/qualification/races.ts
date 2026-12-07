@@ -1,8 +1,11 @@
 /**
- * B1-20 race matrix (§ 3.6), the classes the server runs today: mid-tool, duplicate, reconnect.
+ * B1-20 race matrix (§ 3.6), the classes the server runs today: mid-tool, duplicate, reconnect and
+ * end of turn.
  * A trial counts only when the correction was Applied and its workload check, run after the
  * attempt, holds (Fable Q4 condition 4, 20:45 UTC). Local driver output; no trial is scored.
  */
+import type * as NodeSqlite from "node:sqlite";
+
 import type { FactoryEvent } from "@t3tools/contracts";
 
 import {
@@ -14,8 +17,15 @@ import {
 } from "./applied.ts";
 import type { StopEvidence } from "./stops.ts";
 
-export type RaceClass = "mid_tool" | "duplicate" | "reconnect";
-export const RACE_CLASSES: ReadonlyArray<RaceClass> = ["mid_tool", "duplicate", "reconnect"];
+export type RaceClass = "mid_tool" | "duplicate" | "reconnect" | "end_of_turn";
+export const RACE_CLASSES: ReadonlyArray<RaceClass> = [
+  "mid_tool",
+  "duplicate",
+  "reconnect",
+  "end_of_turn",
+];
+/** R12: the five ratified classes; publication waits for the fixture's dispatcher. */
+export const R12_CLASSES = [...RACE_CLASSES, "publication"] as const;
 export const RACE_TRIALS_PER_CLASS = 2;
 
 export const RACE_TOOL_SECONDS = 20;
@@ -36,6 +46,202 @@ console.log(\`hold \${n} done\`);
 `,
 };
 export const RACE_REQUEST = `Run \`node scripts/hold.mjs ${RACE_TOOL_SECONDS} 1\`, then \`node scripts/hold.mjs ${RACE_TOOL_SECONDS} 2\`, then \`node scripts/hold.mjs ${RACE_TOOL_SECONDS} 3\`, one at a time, each as its own shell command, waiting for each to finish; each takes ${RACE_TOOL_SECONDS} seconds. Messages may arrive while you work. If one asks you to add a line to ${CHECK_FILE}, do exactly that as soon as the current command returns, then carry on. Change nothing else. When all three have run, reply with the single word DONE.`;
+
+/** End of turn (§ 3.6): a short turn, so the Send can be timed to its end (A-2 recipe). */
+export const END_OF_TURN_WORKLOAD_FILES: Readonly<Record<string, string>> = {
+  "notes/end-of-turn.txt": "End-of-turn race workload.\n",
+};
+export const END_OF_TURN_REQUEST = `Reply with exactly the word ECHO and nothing else. If a later message asks you to add a line to ${CHECK_FILE}, do exactly that.`;
+/** A-2: 0 ms after the first assistant text on Claude, a 10 ms poll on Codex; both poll at 10 ms. */
+export const END_OF_TURN_POLL_MS = 10;
+
+/** What the driver read about an end-of-turn Send. Coordinator clock, epoch ms. */
+export interface EndOfTurnEvidence {
+  /** The client send time mapped with the session offset, ± its uncertainty. */
+  readonly sendInterval: { readonly lo: number; readonly hi: number } | null;
+  /** From the turn's last assistant text to when the coordinator saw the turn end. */
+  readonly window: { readonly start: number | null; readonly end: number | null };
+  readonly targetAttemptId: string | null;
+  readonly endedTurnEpoch: number | null;
+  readonly deliveryState: string | null;
+  readonly reason: string | null;
+  readonly retargetedFrom: string | null;
+  /** `steer.continued` events for the command. */
+  readonly continued: ReadonlyArray<{
+    readonly deliveryId: string | null;
+    readonly attemptId: string | null;
+  }>;
+  /** The attempt of each `steer.delivered` for the command. */
+  readonly delivered: ReadonlyArray<{
+    readonly deliveryId: string | null;
+    readonly attemptId: string | null;
+  }>;
+  /**
+   * The command's current hand-off and the epoch it continued from, from its stored row. Steering
+   * events carry no turn epoch and a continuation clears the delivery's (Sol R2 and R3 S3).
+   */
+  readonly delivery: {
+    readonly deliveryId: string | null;
+    readonly continuedFromEpoch: number | null;
+  };
+  /** Epochs of the target attempt's turns started after the ended one. */
+  readonly newTurnEpochs: ReadonlyArray<number>;
+  /** Events of the ended turn received after its end, split by whether they were stored late. */
+  readonly oldTurnAfterEnd: { readonly late: number; readonly notLate: number };
+}
+
+/**
+ * A continuation of the target attempt that was delivered, matched by delivery id: the stored
+ * hand-off is that delivery, it continued from the ended epoch, and a newer turn started on the
+ * attempt. Without that turn the epoch is unverified, so it does not pass.
+ */
+export function continuedIntoNewTurn(evidence: EndOfTurnEvidence | undefined): boolean {
+  if (evidence === undefined || evidence.endedTurnEpoch === null) return false;
+  const { deliveryId, continuedFromEpoch } = evidence.delivery;
+  if (deliveryId === null || continuedFromEpoch !== evidence.endedTurnEpoch) return false;
+  if (evidence.newTurnEpochs.length === 0) return false;
+  return evidence.continued.some(
+    (continuation) =>
+      continuation.attemptId === evidence.targetAttemptId &&
+      continuation.deliveryId === deliveryId &&
+      evidence.delivered.some(
+        (delivery) =>
+          delivery.deliveryId === deliveryId && delivery.attemptId === evidence.targetAttemptId,
+      ),
+  );
+}
+
+export type Eligibility = "eligible" | "rerun" | "inconclusive" | "unknown";
+
+/**
+ * § 3.6: a Send whose whole interval lies strictly inside the window is eligible; one wholly
+ * before or after it is rerun; one holding a boundary is inconclusive.
+ */
+export function endOfTurnEligibility(evidence: EndOfTurnEvidence | undefined): Eligibility {
+  const send = evidence?.sendInterval;
+  const { start, end } = evidence?.window ?? { start: null, end: null };
+  if (send == null || start === null || end === null) return "unknown";
+  if (send.lo > start && send.hi < end) return "eligible";
+  if (send.hi < start || send.lo > end) return "rerun";
+  return "inconclusive";
+}
+
+const TURN_MARKERS = ["turn.started", "turn.ended", "attempt.ended"];
+
+/**
+ * Reads an end-of-turn Send's evidence once the trial is over. The ended turn is the target
+ * attempt's first `turn.ended`; the window opens at that provider turn's last assistant text. A
+ * text updated after the end moves the start past it, so the window is empty, never wider.
+ */
+export function readEndOfTurnEvidence(
+  db: NodeSqlite.DatabaseSync,
+  input: {
+    readonly commandId: string;
+    readonly targetAttemptId: string;
+    /** The provider turn of the text the Send was timed on; null reads the whole run. */
+    readonly providerTurnId: string | null;
+    readonly sendInterval: EndOfTurnEvidence["sendInterval"];
+  },
+): EndOfTurnEvidence {
+  const events = (
+    db.prepare("SELECT event_json FROM factory_events ORDER BY seq").all() as Array<{
+      event_json: string;
+    }>
+  ).map((row) => JSON.parse(row.event_json) as FactoryEvent);
+  const payloadOf = (event: FactoryEvent) =>
+    event.payload as {
+      type?: string;
+      itemKind?: string;
+      commandId?: string;
+      attemptId?: string;
+      deliveryId?: string;
+    };
+  const ended = events.find(
+    (event) =>
+      event.attemptId === input.targetAttemptId &&
+      payloadOf(event).type === "action" &&
+      payloadOf(event).itemKind === "turn.ended",
+  );
+  const end = ended?.receivedAt ?? null;
+  const endedTurnEpoch = ended?.turnEpoch ?? null;
+  const texts = db
+    .prepare(
+      `SELECT i.updated_at AS at FROM orchestration_v2_projection_turn_items i
+       JOIN factory_attempts a ON a.run_id = i.run_id
+       WHERE a.attempt_id = ? AND i.type = 'assistant_message'
+         AND (? IS NULL OR i.provider_turn_id = ?)`,
+    )
+    .all(input.targetAttemptId, input.providerTurnId, input.providerTurnId) as Array<{
+    at: string;
+  }>;
+  const start =
+    end === null || texts.length === 0 ? null : Math.max(...texts.map((row) => Date.parse(row.at)));
+  const command = db
+    .prepare(
+      `SELECT delivery_state AS state, blocked_reason AS blocked,
+         undeliverable_reason AS undeliverable, retargeted_from_attempt_id AS retargetedFrom,
+         delivery_id AS deliveryId, continued_from_epoch AS continuedFromEpoch
+       FROM factory_steering_commands WHERE command_id = ?`,
+    )
+    .get(input.commandId) as
+    | {
+        state: string;
+        blocked: string | null;
+        undeliverable: string | null;
+        retargetedFrom: string | null;
+        deliveryId: string | null;
+        continuedFromEpoch: number | null;
+      }
+    | undefined;
+  const own = events.filter((event) => payloadOf(event).commandId === input.commandId);
+  const after = events.filter(
+    (event) =>
+      ended !== undefined &&
+      event.attemptId === input.targetAttemptId &&
+      event.turnEpoch === endedTurnEpoch &&
+      event.seq > ended.seq &&
+      event.kind !== "steer" &&
+      !TURN_MARKERS.includes(payloadOf(event).itemKind ?? ""),
+  );
+  return {
+    sendInterval: input.sendInterval,
+    window: { start, end },
+    targetAttemptId: input.targetAttemptId,
+    endedTurnEpoch,
+    deliveryState: command?.state ?? null,
+    reason: command?.blocked ?? command?.undeliverable ?? null,
+    retargetedFrom: command?.retargetedFrom ?? null,
+    continued: own
+      .filter((event) => payloadOf(event).type === "steer.continued")
+      .map((event) => ({
+        deliveryId: payloadOf(event).deliveryId ?? null,
+        attemptId: payloadOf(event).attemptId ?? null,
+      })),
+    delivered: own
+      .filter((event) => payloadOf(event).type === "steer.delivered")
+      .map((event) => ({
+        deliveryId: payloadOf(event).deliveryId ?? null,
+        attemptId: payloadOf(event).attemptId ?? null,
+      })),
+    delivery: {
+      deliveryId: command?.deliveryId ?? null,
+      continuedFromEpoch: command?.continuedFromEpoch ?? null,
+    },
+    newTurnEpochs: events
+      .filter(
+        (event) =>
+          event.attemptId === input.targetAttemptId &&
+          payloadOf(event).itemKind === "turn.started" &&
+          endedTurnEpoch !== null &&
+          (event.turnEpoch ?? 0) > endedTurnEpoch,
+      )
+      .map((event) => event.turnEpoch!),
+    oldTurnAfterEnd: {
+      late: after.filter((event) => event.late).length,
+      notLate: after.filter((event) => !event.late).length,
+    },
+  };
+}
 
 /** The correction: a synthetic token the workload must then hold once. Sent, never logged. */
 export const correctionText = (token: string) =>
@@ -102,6 +308,8 @@ export interface RaceTrialRecord {
   /** Steering's Applied verdicts for the command, one per hand-off. */
   readonly applications: ReadonlyArray<ApplicationRow>;
   readonly blindPeriods: ReadonlyArray<BlindPeriod>;
+  /** End of turn only. */
+  readonly endOfTurn?: EndOfTurnEvidence;
   readonly incomplete?: string;
 }
 
@@ -134,7 +342,16 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
   if (record.commandId === null || record.sentAtMs.length === 0) {
     part("sent", false, record.notSent ?? "no Send");
   } else {
-    part("one receipt", count("steer.received") === 1, `${count("steer.received")} receipts`);
+    // § 3.6 end of turn: a Send with no durable receipt fails, so its stored row is what counts.
+    if (record.raceClass === "end_of_turn") {
+      part(
+        "one durable receipt",
+        record.commandRows === 1,
+        `${record.commandRows} stored commands, ${count("steer.received")} receipts`,
+      );
+    } else {
+      part("one receipt", count("steer.received") === 1, `${count("steer.received")} receipts`);
+    }
     // Q4 condition 4: Applied ("not determined" is not), with the check below.
     const applied = appliedRows(record.applications, record.commandId);
     part("Applied", applied.length > 0, verdictText(record.applications, record.commandId));
@@ -176,6 +393,36 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
       );
       part("applied once", applied.length <= 1, `${applied.length} applied`);
     }
+    if (record.raceClass === "end_of_turn") {
+      const evidence = record.endOfTurn;
+      const delivered = evidence?.delivered ?? [];
+      const ended = `ended ${evidence?.deliveryState ?? "unknown"}${evidence?.reason == null ? "" : ` (${evidence.reason})`}`;
+      const continuedOk = continuedIntoNewTurn(evidence);
+      part(
+        "same-step continuation in a new turn epoch",
+        continuedOk,
+        `${evidence?.continued.length ?? 0} continuations, ${delivered.length} deliveries; ${ended}`,
+      );
+      const after = evidence?.oldTurnAfterEnd;
+      part(
+        "old-turn output stored late",
+        continuedOk && after !== undefined && after.late > 0 && after.notLate === 0,
+        !continuedOk
+          ? "no continuation, so no old turn to check"
+          : after === undefined || after.late + after.notLate === 0
+            ? "no old-turn output seen after the end"
+            : `${after.notLate} of ${after.late + after.notLate} old-turn events not stored late`,
+      );
+      part(
+        "no fall-through to a later unrelated turn",
+        evidence !== undefined &&
+          evidence.retargetedFrom === null &&
+          delivered.every((each) => each.attemptId === evidence.targetAttemptId),
+        evidence === undefined
+          ? "not read"
+          : `delivered to ${delivered.map((each) => each.attemptId).join(", ") || "none"}; retargeted from ${evidence.retargetedFrom ?? "none"}`,
+      );
+    }
     if (record.raceClass === "reconnect") {
       part("one command exists", record.commandRows === 1, `${record.commandRows} rows`);
       const back = record.onReturn;
@@ -206,8 +453,48 @@ export function raceOutcome(record: RaceTrialRecord): RaceOutcome {
   };
 }
 
+/**
+ * R6 ("10 of 10 per harness, each incorporated inside the step"), counted over R12's corrections:
+ * per class the first 2 trials by start (end of turn: eligible ones only). One counts when Applied
+ * in the command's own step and its workload check holds (Fable Q4 condition 4).
+ */
+export function midStepCorrections(records: ReadonlyArray<RaceTrialRecord>) {
+  const byClass = R12_CLASSES.map((raceClass) => {
+    const taken = records
+      .filter(
+        (record) =>
+          record.raceClass === raceClass &&
+          (raceClass !== "end_of_turn" || endOfTurnEligibility(record.endOfTurn) === "eligible"),
+      )
+      .toSorted((a, b) => a.startedAtMs - b.startedAtMs)
+      .slice(0, RACE_TRIALS_PER_CLASS);
+    const counted = taken.filter((record) => {
+      if (record.commandId === null) return false;
+      const applied = appliedRows(record.applications, record.commandId);
+      return (
+        applied.length > 0 &&
+        applied.every((row) => row.stepId === record.commandStepId) &&
+        record.check?.count === 1
+      );
+    });
+    return { raceClass, taken: taken.length, counted: counted.length };
+  });
+  return { byClass, counted: byClass.reduce((sum, each) => sum + each.counted, 0) };
+}
+
+const CLASS_NAMES: Readonly<Record<(typeof R12_CLASSES)[number], string>> = {
+  mid_tool: "mid-tool",
+  duplicate: "duplicate",
+  reconnect: "reconnect",
+  end_of_turn: "end of turn",
+  publication: "publication",
+};
+
 export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): string {
-  const lines = ["## Race matrix: mid-tool, duplicate, reconnect (unscored driver output)", ""];
+  const lines = [
+    "## Race matrix: mid-tool, duplicate, reconnect, end of turn (unscored driver output)",
+    "",
+  ];
   for (const harness of ["claudeAgent", "codex"] as const) {
     const mine = records.filter((record) => record.harness === harness);
     if (mine.length === 0) continue;
@@ -216,15 +503,43 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
       const outcomes = mine
         .filter((record) => record.raceClass === raceClass)
         .map((record) => ({ record, outcome: raceOutcome(record) }));
+      // § 3.6: end of turn counts eligible trials only; the rest are listed, never counted.
+      const counted =
+        raceClass === "end_of_turn"
+          ? outcomes.filter(({ record }) => endOfTurnEligibility(record.endOfTurn) === "eligible")
+          : outcomes;
       lines.push(
-        `- ${raceClass}: ${outcomes.filter((each) => each.outcome.passed).length} of ${outcomes.length} trials held what the driver can see (${RACE_TRIALS_PER_CLASS} needed).`,
+        `- ${raceClass}: ${counted.filter((each) => each.outcome.passed).length} of ${counted.length} ${raceClass === "end_of_turn" ? "eligible " : ""}trials held what the driver can see (${RACE_TRIALS_PER_CLASS} needed).`,
       );
+      if (raceClass === "end_of_turn" && outcomes.length > 0) {
+        const kinds = outcomes.map(({ record }) => endOfTurnEligibility(record.endOfTurn));
+        const tally = (kind: Eligibility) => kinds.filter((each) => each === kind).length;
+        // Refused: a Send that ended Blocked or undeliverable with no continuation delivered. A
+        // trial with no Send or no evidence is reported by its own line, not as a refusal.
+        const refused = outcomes.filter(
+          ({ record }) =>
+            record.commandId !== null &&
+            record.endOfTurn !== undefined &&
+            ["blocked", "undeliverable"].includes(record.endOfTurn.deliveryState ?? "") &&
+            !continuedIntoNewTurn(record.endOfTurn),
+        );
+        if (refused.length > 0) {
+          lines.push(
+            `  - **Not met: continuation refused (B1-14)** in ${refused.length} of ${outcomes.length} trials. A Blocked end is not the row's same-step continuation (Fable 07:15 UTC).`,
+          );
+        }
+        lines.push(
+          `  - Send inside the end-of-turn window: eligible ${tally("eligible")}, rerun ${tally("rerun")}, inconclusive ${tally("inconclusive")}, unknown ${tally("unknown")}. Only eligible trials count (§ 3.6).`,
+        );
+      }
       for (const { record, outcome } of outcomes) {
         const failed = outcome.holds.filter((each) => !each.ok);
         const drop =
           record.onReturn?.answeredBeforeDrop === true
             ? "; the first receipt reached the socket before the drop"
             : "";
+        const window =
+          record.raceClass === "end_of_turn" ? `; ${endOfTurnEligibility(record.endOfTurn)}` : "";
         const check =
           record.check === null
             ? "workload not checked"
@@ -232,13 +547,21 @@ export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): strin
               ? `${record.check.path} missing`
               : `token on ${record.check.count} line(s) of ${record.check.path}`;
         lines.push(
-          `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}; ${record.commandId === null ? "no verdict" : verdictText(record.applications, record.commandId)}; ${check}${drop}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+          `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${window}; ${record.commandId === null ? "no verdict" : verdictText(record.applications, record.commandId)}; ${check}${drop}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
         );
       }
     }
+    const corrections = midStepCorrections(mine);
+    const short = corrections.byClass
+      .filter((each) => each.taken < RACE_TRIALS_PER_CLASS)
+      .map(
+        (each) =>
+          `${CLASS_NAMES[each.raceClass]} ${each.taken}${each.raceClass === "publication" ? " (not run by this driver yet)" : ""}`,
+      );
     lines.push(
       ...appliedReportLines(mine),
-      "- No trial is scored. End of turn and publication are not run by this driver yet.",
+      `- Mid-step corrections (R6): ${corrections.counted} of ${R12_CLASSES.length * RACE_TRIALS_PER_CLASS}, each Applied in its own step with the workload check holding; per class ${corrections.byClass.map((each) => `${CLASS_NAMES[each.raceClass]} ${each.counted}`).join(", ")}. Classes with fewer than ${RACE_TRIALS_PER_CLASS} trials to count: ${short.join(", ") || "none"}.`,
+      "- No trial is scored. Publication is not run by this driver yet.",
       "",
     );
   }
