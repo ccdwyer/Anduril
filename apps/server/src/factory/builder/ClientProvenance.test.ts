@@ -6,6 +6,7 @@ import {
   OrchestrationV2CreationSource,
   type OrchestrationV2ThreadLaunchInput,
   ProjectId,
+  type ScheduledTask,
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
   ThreadId,
@@ -21,7 +22,12 @@ import {
   checkClientScheduledTaskProvenance,
   CLIENT_CREATION_SOURCES,
   clientProvenanceRefusal,
+  clientScheduledTasks,
 } from "./ClientProvenance.ts";
+import {
+  type ScheduledTaskService,
+  scheduledTaskIdForCommand,
+} from "../../scheduledTasks/ScheduledTaskService.ts";
 
 const message = (fields: Partial<Record<string, unknown>> = {}): OrchestrationV2Command =>
   ({
@@ -131,33 +137,88 @@ describe("factory client provenance (Fable 2026-12-06 17:41 UTC)", () => {
     }).pipe(withConfig({ T3CODE_FACTORY: true })),
   );
 
-  // Sol S1: the mobile app saves an edit with the task's stored source, which may be `mcp`.
-  it.effect("lets an edit repeat its task's stored source, and nothing else", () =>
+  // Fable 2026-12-07 20:54 UTC: the S1 echo exception is withdrawn. A client cannot edit a task an
+  // agent made, but can still pause or delete it.
+  const agentTask = ScheduledTaskId.make("scheduled-task:agent");
+  const mcpTask = ScheduledTaskId.make("scheduled-task:mcp");
+  const ownTask = ScheduledTaskId.make("scheduled-task:own");
+  // An agent's task saved with a command id, which a client's save can name instead of the task id.
+  const agentCommand = CommandId.make("command:agent-schedule");
+  const storedTasks = [
+    { id: scheduledTaskIdForCommand(agentCommand), createdBy: "agent", creationSource: "mcp" },
+    { id: agentTask, createdBy: "agent", creationSource: "web" },
+    { id: mcpTask, createdBy: "user", creationSource: "mcp" },
+    { id: ownTask, createdBy: "user", creationSource: "mobile" },
+  ] as unknown as ReadonlyArray<ScheduledTask>;
+  const calls: Array<string> = [];
+  const service = clientScheduledTasks({
+    list: () => Effect.succeed({ tasks: storedTasks }),
+    upsert: (input: ScheduledTaskUpsertInput) => {
+      calls.push(`upsert ${input.id}`);
+      return Effect.succeed({});
+    },
+    setEnabled: (input: { id: ScheduledTaskId }) => {
+      calls.push(`setEnabled ${input.id}`);
+      return Effect.succeed({});
+    },
+    delete: (input: { id: ScheduledTaskId }) => {
+      calls.push(`delete ${input.id}`);
+      return Effect.succeed({});
+    },
+  } as unknown as ScheduledTaskService["Service"]);
+  const edit = (id: ScheduledTaskId) =>
+    ({ id, requireExisting: true, title: "Nightly" }) as unknown as ScheduledTaskUpsertInput;
+
+  it.effect("refuses a client's edit of a task an agent made, but lets a person stop it", () =>
     Effect.gen(function* () {
-      const id = ScheduledTaskId.make("scheduled-task:mcp");
-      const stored = (taskId: ScheduledTaskId) =>
-        Effect.succeed(taskId === id ? ("mcp" as const) : undefined);
-      const edit = (fields: Partial<Record<string, unknown>>) =>
-        ({ title: "Nightly", ...fields }) as unknown as ScheduledTaskUpsertInput;
-      yield* checkClientScheduledTaskProvenance(
-        edit({ id, requireExisting: true, creationSource: "mcp" }),
-        stored,
-      );
-      for (const forged of [
-        edit({ id, requireExisting: true, creationSource: "server" }),
-        // Sol S5: without requireExisting the save could recreate a task deleted meanwhile.
-        edit({ id, creationSource: "mcp" }),
-        edit({
-          id: ScheduledTaskId.make("scheduled-task:web"),
-          requireExisting: true,
-          creationSource: "mcp",
-        }),
-        edit({ creationSource: "mcp" }),
-      ]) {
-        const refused = yield* Effect.result(checkClientScheduledTaskProvenance(forged, stored));
-        assert.isTrue(Result.isFailure(refused) && refused.failure._tag === "ScheduledTaskError");
+      calls.length = 0;
+      for (const id of [agentTask, mcpTask]) {
+        const refused = yield* Effect.result(service.upsert(edit(id)));
+        assert.isTrue(Result.isFailure(refused), id);
+        if (Result.isFailure(refused)) {
+          assert.equal(refused.failure._tag, "ScheduledTaskError");
+          assert.include(refused.failure.message, "created by an agent");
+          assert.include(refused.failure.message, "delete it and create a new one");
+        }
+        // Echoing the stored labels does not help either.
+        const echoed = yield* Effect.result(
+          service.upsert({
+            ...edit(id),
+            createdBy: "user",
+            creationSource: "mcp",
+          } as unknown as ScheduledTaskUpsertInput),
+        );
+        assert.isTrue(Result.isFailure(echoed), `echo ${id}`);
+        yield* service.setEnabled({ id, enabled: false } as never);
+        yield* service.delete({ id } as never);
       }
+      const byCommand = yield* Effect.result(
+        service.upsert({
+          commandId: agentCommand,
+          title: "Nightly",
+        } as unknown as ScheduledTaskUpsertInput),
+      );
+      assert.isTrue(Result.isFailure(byCommand), "commandId");
+      yield* service.upsert(edit(ownTask));
+      yield* service.upsert({ title: "New" } as unknown as ScheduledTaskUpsertInput);
+      assert.deepStrictEqual(calls, [
+        `setEnabled ${agentTask}`,
+        `delete ${agentTask}`,
+        `setEnabled ${mcpTask}`,
+        `delete ${mcpTask}`,
+        `upsert ${ownTask}`,
+        "upsert undefined",
+      ]);
     }).pipe(withConfig({ T3CODE_FACTORY: true })),
+  );
+
+  it.effect("lets stock servers edit a task an agent made, as before", () =>
+    Effect.gen(function* () {
+      calls.length = 0;
+      yield* service.upsert(edit(agentTask));
+      yield* service.upsert(edit(mcpTask));
+      assert.deepStrictEqual(calls, [`upsert ${agentTask}`, `upsert ${mcpTask}`]);
+    }).pipe(withConfig({})),
   );
 
   it.effect("leaves stock servers alone", () =>

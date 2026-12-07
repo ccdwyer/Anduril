@@ -572,16 +572,27 @@ client could still launch a thread, or save a scheduled task, labelled `server`,
   allowlist, and it may not name a `scheduledTaskId`, on its own or in `thread.create`'s `initialMessage`.
 - `orchestration.launchThread` (WS): `checkClientLaunchProvenance`. A `creationSource` outside the allowlist is
   refused. The launch input has no actor and no scheduled task.
-- `scheduledTasksUpsert` (WS): `checkClientScheduledTaskProvenance`. A task's runs dispatch with its stored source and
-  actor, so a `creationSource` outside the allowlist is refused, and so is a `createdBy` other than `user`. An edit may
-  repeat the source its task already has (the mobile app saves an edit with the stored source, which is `mcp` for a
-  task an agent made), since that names nothing new. That holds only on an edit sent with `requireExisting`, as web
-  and mobile send it, so a task deleted after the check is not recreated with that source. On an edit the server keeps the task's stored actor.
+- `scheduledTasksUpsert` (WS): `checkClientScheduledTaskProvenance`, through `clientScheduledTasks`. A task's runs
+  dispatch with its stored source and actor, so a `creationSource` outside the allowlist is refused, and so is a
+  `createdBy` other than `user`.
 
-On launch and upsert a missing source stays allowed, and the server stores it as `web` (`?? "web"`), as on stock
-servers. On dispatch the command variants that carry a provenance require `creationSource` in the wire schema. With
+**A client cannot edit a task an agent made (Fable 2026-12-07 20:54 UTC).** With the flag on, a client's save of an
+existing task (named by `id`, or by the `commandId` the service turns into one) is refused when the stored task's `createdBy` is not `user`, or its stored `creationSource` is outside
+{`web`, `mobile`}. The message says the task was created by an agent and that the person can delete it and create a new
+one. This withdraws the exception the provenance commit made for Sol S1, which let an edit repeat its task's stored
+source. That exception was safe for the source, but not for the actor: on an edit `ScheduledTaskService.ts` keeps
+both stored labels (`existingTask?.createdBy ?? input.createdBy ?? "user"`, and its SQL update leaves both columns),
+so a person's edited prompt would run labelled as the agent's. That behaviour is stock, and with the flag off it is unchanged. A person can still stop such a
+task: `scheduledTasksSetEnabled` and `scheduledTasksDelete` are not checked. The mobile app's edit of an agent's task,
+which S1 was about, is refused too, with the same message.
+
+On launch and on a new task a missing source stays allowed, and the server stores it as `web` (`?? "web"`), as on
+stock servers. On dispatch the command variants that carry a provenance require `creationSource` in the wire schema. With
 the flag off nothing changes. Tests: `ClientProvenance.test.ts`, each source on each path, each actor on the scheduled
-task, an edit repeating its stored source, and the flag off.
+task; an edit of a task with a stored agent actor, or a stored `mcp` source, refused even when it repeats those labels
+or names the task by `commandId`;
+pausing and deleting both tasks allowed; a person's own task and a new task saved; and the flag off, where both edits
+go through.
 
 Checked and found clean, because none takes a client creation source, actor or scheduled task as provenance:
 
@@ -594,7 +605,7 @@ Checked and found clean, because none takes a client creation source, actor or s
   `scheduledTasksRotateWebhookToken`, `scheduledTasksListWebhookDeliveries`, `scheduledTasksGetWebhookDelivery` and
   `scheduledTasksSubscribe`. They name an existing task to act on, and its runs use the provenance stored with it.
   That includes tasks an agent made through MCP and tasks saved before this gate; the gate checks only what a WS upsert
-  supplies.
+  supplies and the stored labels of the task it edits.
 - WS, every other method group, by payload schema (`packages/contracts/src/rpc.ts`) and handler: the factory steering
   RPCs (`FACTORY_STEERING_WS_METHODS`, including `send`, `confirm` and `withdraw`), the workflow RPCs and the remaining
   `WS_METHODS`. None takes these fields.
