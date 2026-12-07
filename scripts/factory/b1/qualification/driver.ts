@@ -466,6 +466,8 @@ async function runTrial(
   outDir: string,
   display: boolean,
 ): Promise<void> {
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const { home, server } = startPilot(fixture.id, port);
   // R3: the panel, opened in a browser once the request registers, closed when the thread ends.
   let session: Promise<DisplaySession> | null = null;
@@ -650,6 +652,7 @@ async function runTrial(
     const record: TrialRecord = {
       autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
+      driver,
       fixtureId: fixture.id,
       fixtureHash: fixtureHash(fixture),
       harness,
@@ -1131,6 +1134,8 @@ async function runSteerTrial(
   port: number,
   outDir: string,
 ): Promise<void> {
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `r10-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const { home, server } = startPilot(trialId, port);
   let token = "";
@@ -1200,6 +1205,7 @@ async function runSteerTrial(
     incomplete?: string,
   ): SteerTrialRecord => ({
     trialId,
+    driver,
     workloadHash: steerWorkloadHash(),
     harness,
     model,
@@ -2546,6 +2552,8 @@ async function runCompetingTrial(
   outDir: string,
 ): Promise<void> {
   const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
   const trialId = `drill-competing-${NodeCrypto.randomBytes(4).toString("hex")}`;
   const tokens = ["first", "second"].map(
     () => `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`,
@@ -2625,6 +2633,7 @@ async function runCompetingTrial(
       autoReroutes: reroutesOf(home),
       stops: stopsOf(home),
       trialId,
+      driver,
       drill: "competing_sends",
       workloadHash: raceWorkloadHash(),
       harness,

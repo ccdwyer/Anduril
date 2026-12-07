@@ -28,6 +28,8 @@ import type { AutoReroute } from "./reroutes.ts";
 export interface TrialRecord {
   /** Automatic `target_kept_changing` re-routes (Fable 15:40 UTC); null when unread. */
   readonly autoReroutes?: ReadonlyArray<AutoReroute> | null;
+  /** The driver's commit and whether its files had changes, read at trial start; absent from older records. */
+  readonly driver?: { readonly commit: string; readonly uncommitted: boolean } | null;
   readonly fixtureId: string;
   /** Stop settlement in the trial's home (Fable 05:14 UTC); absent from older records. */
   readonly stops?: StopEvidence | { readonly error: string };
