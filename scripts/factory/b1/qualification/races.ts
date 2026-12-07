@@ -907,13 +907,13 @@ export function lateStorageLine(records: ReadonlyArray<RaceTrialRecord>): string
 
 /**
  * Fable 21:11 UTC: what R6's workload check does not show. The driver records no step state; the
- * run's status when `thread start --wait` returned is the nearest recorded outcome.
+ * driver's recorded `thread start --wait` result (a status, `exit N` or `unknown`) is the nearest one.
  */
-export function workProductLine(
+function workProductLine(
   trials: ReadonlyArray<{ readonly trialId: string; readonly status: string }>,
 ): string {
   const outcomes = trials.map((each) => `${each.trialId} ${each.status}`).join(", ");
-  return `  - The check shows the correction was incorporated once. It does not show that the pending work was then finished, which B1-14 also names (Fable 21:11 UTC). The driver does not record the step's final outcome; the run's status when the driver's wait for it returned, per trial counted over: ${outcomes || "no trials"}.`;
+  return `  - The check shows the correction was incorporated once. It does not show that the pending work was then finished, which B1-14 also names (Fable 21:11 UTC). The driver does not record the step's final outcome; its recorded \`thread start --wait\` result, per trial counted over: ${outcomes || "no trials"}.`;
 }
 
 export function renderRaceReport(records: ReadonlyArray<RaceTrialRecord>): string {
