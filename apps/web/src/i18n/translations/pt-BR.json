@@ -22726,8 +22726,15 @@
   ],
   "2f67ab5c12ce202b": "A factory já verificou isto; a publicação continua retida até o congelamento ser liberado",
   "2c0df42e0b40009b": "A publicação fica retida enquanto a factory verifica se isso muda o plano",
-  "7ddbaccad28a71a4": "Publicação retida: não está claro se isso muda o plano. O proprietário do projeto foi consultado",
+  "b41ba55f45c5f24f": "Publicação retida: não está claro se isso muda o plano; escalado sem um proprietário do projeto para recebê-lo",
+  "8d0a86ab919656fb": "Publicação retida: não está claro se isso muda o plano; escalado sem um autor para recebê-lo",
   "12c40e7487dc6330": "Publicação retida: não está claro se isso muda o plano. Diga à factory qual é o caso",
+  "7ddbaccad28a71a4": "Publicação retida: não está claro se isso muda o plano. O proprietário do projeto foi consultado",
+  "e8c4796f4540634d": [
+    "Publicação retida: não está claro se isso muda o plano. O proprietário do projeto, ",
+    ["recipient"],
+    ", foi consultado"
+  ],
   "db329d07845b1cf6": "Isso muda o plano; as provas anteriores das etapas afetadas não valem mais",
   "b9a5374b487fa821": "Isso não muda o plano; a publicação continua",
   "423bf0fb5c489b8d": "Confirmar",

@@ -148,6 +148,8 @@ interface CommandRow {
   readonly checks: number;
   readonly failed_checks: number;
   readonly escalation: number | null;
+  readonly escalation_recipient: string | null;
+  readonly escalation_recipient_missing: string | null;
   readonly escalated_reason: string | null;
   readonly escalated_by: string | null;
   readonly escalated_to: string | null;
@@ -182,6 +184,8 @@ const statusOf = (row: CommandRow): SteeringReceiptStatus =>
     ...(row.not_applied_source === null ? {} : { notAppliedBlindSource: row.not_applied_source }),
     verified: row.checks === 0 ? null : { passed: row.failed_checks === 0 },
     escalation: row.escalation === 2 ? "owner" : row.escalation === 1 ? "author" : null,
+    escalationRecipient: row.escalation_recipient,
+    escalationRecipientMissingReason: row.escalation_recipient_missing,
     blockedEscalation:
       row.escalated_by === null ||
       row.escalated_to === null ||
@@ -344,6 +348,16 @@ const make = Effect.gen(function* () {
                            ELSE 0 END)
                 FROM factory_steering_holds h
                 WHERE h.command_id = c.command_id AND h.state = 'held') AS escalation,
+               (SELECT h.escalation_recipient FROM factory_steering_holds h
+                WHERE h.command_id = c.command_id AND h.state = 'held'
+                ORDER BY CASE h.escalation_level WHEN 'owner' THEN 2 WHEN 'author' THEN 1
+                         ELSE 0 END DESC, h.created_at DESC, h.hold_id DESC
+                LIMIT 1) AS escalation_recipient,
+               (SELECT h.escalation_recipient_missing FROM factory_steering_holds h
+                WHERE h.command_id = c.command_id AND h.state = 'held'
+                ORDER BY CASE h.escalation_level WHEN 'owner' THEN 2 WHEN 'author' THEN 1
+                         ELSE 0 END DESC, h.created_at DESC, h.hold_id DESC
+                LIMIT 1) AS escalation_recipient_missing,
                e.blocked_reason AS escalated_reason, e.escalated_by, e.recipient AS escalated_to,
                e.escalated_at,
                (SELECT f.stop_command_id FROM factory_steering_stop_in_flight f

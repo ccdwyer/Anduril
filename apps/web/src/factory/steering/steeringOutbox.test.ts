@@ -52,6 +52,8 @@ const noStatus: SteeringCommandStatus = {
   notApplied: null,
   verified: null,
   escalation: null,
+  escalationRecipient: null,
+  escalationRecipientMissingReason: null,
   blockedEscalation: null,
   duplicateAtMs: null,
   stoppedBy: null,
@@ -413,7 +415,12 @@ describe("presentSteeringCommand", () => {
       { deliveryLevel: "accepted", escalation: "author" },
     );
     expect(view.headline).toEqual({ kind: "delivered", level: "accepted" });
-    expect(view.hold).toEqual({ kind: "ambiguous", escalation: "author" });
+    expect(view.hold).toEqual({
+      kind: "ambiguous",
+      escalation: "author",
+      recipient: null,
+      recipientMissing: null,
+    });
     expect(view.actions).toEqual(["clarify", "withdraw"]);
   });
 

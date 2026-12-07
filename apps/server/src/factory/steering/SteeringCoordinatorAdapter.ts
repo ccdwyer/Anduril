@@ -165,6 +165,13 @@ const labelOf = (payload: SteeringEventPayload): string => {
       return "Publication held: the classifier is unsure";
     case "hold.escalated":
       // Fable 03:16 UTC: each escalation shows at its level, also where only the label shows.
+      // Fable 19:59 UTC: one nobody could receive says so, never that it reached someone.
+      if (payload.recipientMissingReason === "no_project_owner") {
+        return "Publication held: needs your decision (escalated with no project owner to receive it)";
+      }
+      if (payload.recipientMissingReason === "no_author") {
+        return "Publication held: needs your decision (escalated with no author to receive it)";
+      }
       return payload.level === "owner"
         ? "Publication held: needs your decision (escalated to the project owner)"
         : "Publication held: needs your decision";

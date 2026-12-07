@@ -24350,8 +24350,14 @@
   ],
   "2f67ab5c12ce202b": "Factory to sprawdziła; publikacja pozostaje wstrzymana do zniesienia zamrożenia",
   "2c0df42e0b40009b": "Publikacja jest wstrzymana, dopóki factory sprawdza, czy to zmienia plan",
-  "7ddbaccad28a71a4": "Publikacja wstrzymana: nie wiadomo, czy to zmienia plan. Zapytano właściciela projektu",
+  "b41ba55f45c5f24f": "Publikacja wstrzymana: nie wiadomo, czy to zmienia plan; eskalowano bez właściciela projektu, który mógłby to odebrać",
+  "8d0a86ab919656fb": "Publikacja wstrzymana: nie wiadomo, czy to zmienia plan; eskalowano bez autora, który mógłby to odebrać",
   "12c40e7487dc6330": "Publikacja wstrzymana: nie wiadomo, czy to zmienia plan. Powiedz factory, jak jest",
+  "7ddbaccad28a71a4": "Publikacja wstrzymana: nie wiadomo, czy to zmienia plan. Zapytano właściciela projektu",
+  "e8c4796f4540634d": [
+    "Publikacja wstrzymana: nie wiadomo, czy to zmienia plan. Zapytano właściciela projektu, ",
+    ["recipient"]
+  ],
   "db329d07845b1cf6": "To zmienia plan; wcześniejsze dowody dla objętych kroków już się nie liczą",
   "b9a5374b487fa821": "To nie zmienia planu; publikacja trwa dalej",
   "423bf0fb5c489b8d": "Potwierdź",

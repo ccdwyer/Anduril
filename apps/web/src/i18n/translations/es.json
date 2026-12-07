@@ -22704,8 +22704,14 @@
   ],
   "2f67ab5c12ce202b": "La factory ya lo comprobó; la publicación sigue retenida hasta que se levante la congelación",
   "2c0df42e0b40009b": "La publicación está en espera mientras la factory comprueba si esto cambia el plan",
-  "7ddbaccad28a71a4": "Publicación en espera: no está claro si esto cambia el plan. Se preguntó al propietario del proyecto",
+  "b41ba55f45c5f24f": "Publicación en espera: no está claro si esto cambia el plan; se escaló sin un propietario del proyecto que la reciba",
+  "8d0a86ab919656fb": "Publicación en espera: no está claro si esto cambia el plan; se escaló sin un autor que la reciba",
   "12c40e7487dc6330": "Publicación en espera: no está claro si esto cambia el plan. Indica a la factory cuál es el caso",
+  "7ddbaccad28a71a4": "Publicación en espera: no está claro si esto cambia el plan. Se preguntó al propietario del proyecto",
+  "e8c4796f4540634d": [
+    "Publicación en espera: no está claro si esto cambia el plan. Se preguntó al propietario del proyecto, ",
+    ["recipient"]
+  ],
   "db329d07845b1cf6": "Esto cambia el plan; las pruebas anteriores de los pasos afectados ya no cuentan",
   "b9a5374b487fa821": "Esto no cambia el plan; la publicación continúa",
   "423bf0fb5c489b8d": "Confirmar",

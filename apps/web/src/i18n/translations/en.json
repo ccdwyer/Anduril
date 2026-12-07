@@ -22402,8 +22402,15 @@
   ],
   "2f67ab5c12ce202b": "The factory has checked this; publishing stays held until the freeze lifts",
   "2c0df42e0b40009b": "Publishing is held while the factory checks whether this changes the plan",
-  "7ddbaccad28a71a4": "Publishing held: unclear whether this changes the plan. The project owner was asked",
+  "b41ba55f45c5f24f": "Publishing held: unclear whether this changes the plan, escalated with no project owner to receive it",
+  "8d0a86ab919656fb": "Publishing held: unclear whether this changes the plan, escalated with no author to receive it",
   "12c40e7487dc6330": "Publishing held: unclear whether this changes the plan. Tell the factory which it is",
+  "7ddbaccad28a71a4": "Publishing held: unclear whether this changes the plan. The project owner was asked",
+  "e8c4796f4540634d": [
+    "Publishing held: unclear whether this changes the plan. The project owner, ",
+    ["recipient"],
+    ", was asked"
+  ],
   "db329d07845b1cf6": "This changes the plan; earlier proof for the affected steps no longer counts",
   "b9a5374b487fa821": "This does not change the plan; publishing continues",
   "423bf0fb5c489b8d": "Confirm",

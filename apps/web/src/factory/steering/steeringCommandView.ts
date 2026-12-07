@@ -7,6 +7,7 @@ import type {
   SteeringBlockedReason,
   SteeringConfirmation,
   SteeringDeliveryLevel,
+  SteeringEscalationRecipientMissing,
   SteeringNotAppliedCause,
   SteeringAuthorId,
   SteeringReceipt,
@@ -38,6 +39,9 @@ export interface SteeringCommandStatus {
   readonly notAppliedBlindSource?: SteeringBlindSource;
   readonly verified: { readonly passed: boolean } | null;
   readonly escalation: "author" | "owner" | null;
+  /** Who that escalation went to when it fired, or why nobody could (Fable 19:53/19:59 UTC). */
+  readonly escalationRecipient: SteeringAuthorId | null;
+  readonly escalationRecipientMissingReason: SteeringEscalationRecipientMissing | null;
   /** B1-13: a person escalated this Blocked command to the project owner; null until then. */
   readonly blockedEscalation: SteeringBlockedEscalation | null;
   /** Q8: when this command still reached the agent after it was sent again (server clock). */
@@ -148,7 +152,12 @@ export type SteeringCommandHeadline =
 export type SteeringHoldLine =
   | { readonly kind: "none" }
   | { readonly kind: "classifying" }
-  | { readonly kind: "ambiguous"; readonly escalation: "author" | "owner" | null }
+  | {
+      readonly kind: "ambiguous";
+      readonly escalation: "author" | "owner" | null;
+      readonly recipient: SteeringAuthorId | null;
+      readonly recipientMissing: SteeringEscalationRecipientMissing | null;
+    }
   | { readonly kind: "material" }
   | { readonly kind: "immaterial" }
   | { readonly kind: "withdrawn" };
@@ -204,7 +213,12 @@ const holdLine = (record: SteeringCommandRecord): SteeringHoldLine => {
   const held = holds.filter((hold) => hold.state === "held");
   // Ambiguous wins: one ambiguous hold is enough to need the author, whatever the others say.
   if (held.some((hold) => hold.classification === "ambiguous")) {
-    return { kind: "ambiguous", escalation: record.status.escalation };
+    return {
+      kind: "ambiguous",
+      escalation: record.status.escalation,
+      recipient: record.status.escalationRecipient,
+      recipientMissing: record.status.escalationRecipientMissingReason,
+    };
   }
   if (held.length > 0) return { kind: "classifying" };
   return holds.some((hold) => hold.classification === "material")

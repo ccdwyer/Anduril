@@ -744,10 +744,19 @@ function HoldText({
         : gt`Publishing is held while the factory checks whether this changes the plan`;
       break;
     case "ambiguous":
-      text =
-        hold.escalation === "owner"
-          ? gt`Publishing held: unclear whether this changes the plan. The project owner was asked`
-          : gt`Publishing held: unclear whether this changes the plan. Tell the factory which it is`;
+      // Fable 19:59 UTC: an escalation nobody could receive still fired; never say who was asked.
+      if (hold.recipientMissing === "no_project_owner") {
+        text = gt`Publishing held: unclear whether this changes the plan, escalated with no project owner to receive it`;
+      } else if (hold.recipientMissing === "no_author") {
+        text = gt`Publishing held: unclear whether this changes the plan, escalated with no author to receive it`;
+      } else if (hold.escalation !== "owner") {
+        text = gt`Publishing held: unclear whether this changes the plan. Tell the factory which it is`;
+      } else if (hold.recipient === null || hold.recipient === ENVIRONMENT_OWNER) {
+        text = gt`Publishing held: unclear whether this changes the plan. The project owner was asked`;
+      } else {
+        const recipient = hold.recipient;
+        text = gt`Publishing held: unclear whether this changes the plan. The project owner, ${{ recipient }}, was asked`;
+      }
       break;
     case "material":
       text = gt`This changes the plan; earlier proof for the affected steps no longer counts`;
