@@ -770,6 +770,22 @@ describe("factoryActivity steering states", () => {
     assert.strictEqual(projection.recentActions.at(-1)?.label, "Re-checking against revision 3");
     assert.strictEqual(factoryActivityViewAt(projection, T0 + 2).state, "working");
   });
+
+  it("lists an escalation as a row and leaves the command blocked (B1-13)", () => {
+    const steer = (at: number, type: string, label: string) =>
+      ev({ kind: "steer", receivedAt: at, label, payload: { type, commandId: "c1" } });
+    const escalated = "Blocked correction escalated to the project owner: tool_wait_deadline";
+    const projection = foldFactoryEvents([
+      handshake(T0),
+      turnStarted(T0),
+      steer(T0 + 1, "steer.blocked", "Waited too long"),
+      steer(T0 + 2, "steer.escalated", escalated),
+    ]);
+    assert.strictEqual(projection.recentActions.at(-1)?.label, escalated);
+    const view = factoryActivityViewAt(projection, T0 + 3);
+    assert.strictEqual(view.state, "blocked");
+    assert.strictEqual(view.detail, "Waited too long");
+  });
 });
 
 describe("factoryActivity publication effects (B1-15)", () => {
