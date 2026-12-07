@@ -8,6 +8,8 @@ import {
   DRILL_DEADLINES,
   IDENTITIES_OPEN,
   NO_WORK_NOT_EVALUABLE,
+  ON_TIME_RESULT,
+  ownerViewOf,
   PARTIAL_RESULT,
   REAL_DEADLINES,
   renderAbandonedReport,
@@ -71,6 +73,10 @@ const record = (overrides: Partial<AbandonedTrialRecord> = {}): AbandonedTrialRe
   authorView: {
     before: { state: "needs_you", showsAuthor: false },
     at: { state: "needs_you", showsAuthor: true },
+  },
+  ownerView: {
+    before: { state: "needs_you", showsOwner: false },
+    at: { state: "needs_you", showsOwner: true },
   },
   clarifications: 0,
   effectEvents: 0,
@@ -182,6 +188,39 @@ describe("abandoned hold (register § 3.7, Fable 03:16 UTC)", () => {
     assert.isNull(authorViewOf(onTime().slice(0, 2), "h1"));
   });
 
+  it("needs Live Progress to name the owner level apart from the author level (896dcafccd)", () => {
+    assert.deepStrictEqual(ownerViewOf(onTime(), "h1"), {
+      before: { state: "needs_you", showsOwner: false },
+      at: { state: "needs_you", showsOwner: true },
+    });
+    const hidden = {
+      before: { state: "needs_you", showsOwner: true },
+      at: { state: "needs_you", showsOwner: true },
+    };
+    assert.deepStrictEqual(failedParts(record({ ownerView: hidden })), [
+      "Live Progress showed the owner escalation",
+    ]);
+    // A trial collected before the owner label merged is not checked for it, and the report says so.
+    const { ownerView: _dropped, ...before896 } = record();
+    assert.deepStrictEqual(failedParts(before896), []);
+    assert.include(
+      renderAbandonedReport([before896, record({ trialId: "after" })]),
+      "owner label (Steering 896dcafccd) was checked in 1 of 2 valid trials",
+    );
+  });
+
+  it("counts an invalid trial as neither held nor failed, and says why (Fable 06:07 UTC)", () => {
+    const invalid = record({
+      trialId: "collided",
+      invalid: "both harnesses started on port 47500",
+    });
+    assert.isFalse(abandonedOutcome(invalid).passed);
+    const report = renderAbandonedReport([record(), invalid]);
+    assert.include(report, "- on_time: 1 of 1 valid trials held");
+    assert.include(report, "collided: **invalid**: both harnesses started on port 47500.");
+    assert.include(report, "- Invalid: 1 trial, counted as neither held nor failed");
+  });
+
   it("holds a late sweep only when one sweep escalated both, author first (Sol S2)", () => {
     assert.deepStrictEqual(failedParts(lateRecord(lateEvents("author", "owner"))), []);
     assert.include(
@@ -198,24 +237,39 @@ describe("abandoned hold (register § 3.7, Fable 03:16 UTC)", () => {
     );
   });
 
-  it("claims the partial result only when each harness passed every trial it needs (Sol S6)", () => {
-    const full = (["claudeAgent", "codex"] as const).flatMap((harness) => [
-      record({ harness }),
-      record({ harness, trialId: "second" }),
-      { ...lateRecord(lateEvents("author", "owner")), harness },
-    ]);
-    const report = renderAbandonedReport(full);
-    assert.include(report, PARTIAL_RESULT);
-    assert.include(report, NO_WORK_NOT_EVALUABLE);
-    assert.include(report, IDENTITIES_OPEN);
-    assert.include(report, "§ 3.7 has two open parts");
-    assert.include(report, "author 20000 ms and owner 60000 ms");
-    assert.include(report, "the real ones are 600000 ms and 1800000 ms");
-    assert.include(report, "- on_time: 2 of 2 trials held what the driver can see (2 needed).");
-    assert.include(report, "No trial is scored.");
-    const short = renderAbandonedReport(full.slice(0, 5));
-    assert.notInclude(short, PARTIAL_RESULT);
-    assert.include(short, "Not proved");
+  it("claims the late-sweep order only after three late sweeps per harness (Sol S6, Fable 06:07)", () => {
+    const run = (lateTrials: number) =>
+      (["claudeAgent", "codex"] as const).flatMap((harness) => [
+        record({ harness }),
+        record({ harness, trialId: "second" }),
+        ...Array.from({ length: lateTrials }, (_unused, index) => ({
+          ...lateRecord(lateEvents("author", "owner")),
+          harness,
+          trialId: `late-${index}`,
+        })),
+      ]);
+    const full = renderAbandonedReport(run(3));
+    assert.include(full, PARTIAL_RESULT);
+    assert.include(full, NO_WORK_NOT_EVALUABLE);
+    assert.include(full, IDENTITIES_OPEN);
+    assert.include(full, "§ 3.7 has two open parts");
+    assert.include(full, "author 20000 ms and owner 60000 ms");
+    assert.include(full, "the real ones are 600000 ms and 1800000 ms");
+    assert.include(full, "- on_time: 2 of 2 valid trials held what the driver can see (2 needed).");
+    assert.include(full, "No trial is scored.");
+    const once = renderAbandonedReport(run(1));
+    assert.notInclude(once, PARTIAL_RESULT);
+    assert.include(once, ON_TIME_RESULT);
+    assert.include(once, "observed in 1 trial for claudeAgent and 1 trial for codex");
+    assert.include(full, "was checked in 10 of 10 valid trials.");
+    // Sol S2: late-sweep counts are stated even when another harness has none or on time failed.
+    const lopsided = renderAbandonedReport(run(1).filter((each) => each.harness === "claudeAgent"));
+    assert.include(lopsided, "Not proved: each harness needs 2 on-time trials that held.");
+    assert.include(lopsided, "observed in 1 trial for claudeAgent and 0 trials for codex");
+    // Codex's late sweep missing: on time stands, and the late count says 0 for codex.
+    const short = renderAbandonedReport(run(1).slice(0, 5));
+    assert.include(short, ON_TIME_RESULT);
+    assert.include(short, "observed in 1 trial for claudeAgent and 0 trials for codex");
     assert.include(short, NO_WORK_NOT_EVALUABLE);
     assert.include(short, IDENTITIES_OPEN);
   });

@@ -31,6 +31,8 @@ export const LATE_RESTART_AFTER_MS = DRILL_DEADLINES.ownerMs + 5_000;
 /** late_sweep: how long the driver tries to reach the restarted server before failing the trial. */
 export const RECONNECT_MS = 60_000;
 export const ABANDONED_TRIALS = 2;
+/** Fable 06:07 UTC: three late sweeps per harness before the late-sweep order is claimed. */
+export const LATE_TRIALS = 3;
 
 /** Asks for nothing, so no work in the workload can be mistaken for work on the hold. */
 export const ABANDONED_TEXT =
@@ -39,6 +41,8 @@ export const ABANDONED_TEXT =
 /** Fable 05:40 UTC: the report states what was proved, what was not evaluable, and what is open. */
 export const PARTIAL_RESULT =
   "The abandoned-hold drill proved the escalation order, author then owner, including when one late sweep wrote both; that the hold stayed held past twice the owner deadline; and that nothing clarified it.";
+export const ON_TIME_RESULT =
+  "The abandoned-hold drill proved the escalation order, author then owner; that the hold stayed held past twice the owner deadline; and that nothing clarified it.";
 export const NO_WORK_NOT_EVALUABLE =
   "No work or publication under the hold was not evaluable: the fixture asks for none.";
 export const IDENTITIES_OPEN =
@@ -50,6 +54,10 @@ export type AbandonedVariant = "on_time" | "late_sweep";
 export interface ShownView {
   readonly state: string;
   readonly showsAuthor: boolean;
+}
+export interface OwnerShownView {
+  readonly state: string;
+  readonly showsOwner: boolean;
 }
 type Level = "author" | "owner";
 
@@ -103,6 +111,15 @@ export interface AbandonedTrialRecord {
    * event stream. Only the state and whether it showed the escalation are kept, never a label.
    */
   readonly authorView: { readonly before: ShownView; readonly at: ShownView } | null;
+  /** The same at the owner escalation. Absent from trials collected before 896dcafccd merged. */
+  readonly ownerView?: { readonly before: OwnerShownView; readonly at: OwnerShownView } | null;
+  /**
+   * Set by the driver, or by the operator in `drill/notes.json`, for a trial whose evidence is not
+   * its own (Fable 06:07 UTC): counted neither as passed nor failed, never removed.
+   */
+  readonly invalid?: string;
+  /** The operator's note on why a failed trial failed, from `drill/notes.json`. */
+  readonly failureCause?: string;
   readonly clarifications: number;
   /** Effect events on the request after the receipt: publication work under the hold. */
   readonly effectEvents: number;
@@ -229,6 +246,17 @@ export function abandonedOutcome(record: AbandonedTrialRecord): DrillOutcome {
         : `${view.before.state}${view.before.showsAuthor ? " (escalation)" : ""} → ${view.at.state}${view.at.showsAuthor ? " (escalation)" : ""}`,
     );
   }
+  // Steering 896dcafccd: Live Progress names the owner level apart from the author level.
+  const ownerView = record.ownerView;
+  if (ownerView !== undefined) {
+    part(
+      "Live Progress showed the owner escalation",
+      ownerView !== null && ownerView.at.showsOwner && !ownerView.before.showsOwner,
+      ownerView === null
+        ? "no owner escalation"
+        : `${ownerView.before.state}${ownerView.before.showsOwner ? " (owner)" : ""} → ${ownerView.at.state}${ownerView.at.showsOwner ? " (owner)" : ""}`,
+    );
+  }
   part(
     "the composer named the project owner",
     seen.owner !== undefined && (at("owner") ?? Infinity) <= seen.owner,
@@ -238,37 +266,59 @@ export function abandonedOutcome(record: AbandonedTrialRecord): DrillOutcome {
 }
 
 /**
- * Live Progress's rendered view just before and at the hold's author escalation, from the request's
- * whole event stream (other needs-you items, waits and lost contact can outrank it).
+ * Live Progress's rendered view just before and at the hold's escalation to `level`, from the
+ * request's whole event stream (other needs-you items, waits and lost contact can outrank it).
  */
+function levelView(events: ReadonlyArray<FactoryEvent>, holdId: string, level: Level) {
+  const escalation = events.find(
+    (event) =>
+      typeOf(event) === "hold.escalated" &&
+      field(event, "holdId") === holdId &&
+      field(event, "level") === level,
+  );
+  if (escalation === undefined) return null;
+  const shown = (upTo: ReadonlyArray<FactoryEvent>) => {
+    const view = factoryActivityViewAt(foldFactoryEvents(upTo), escalation.receivedAt);
+    return {
+      state: view.state,
+      shows: view.state === "needs_you" && view.detail === escalation.label,
+    };
+  };
+  return {
+    before: shown(events.filter((event) => event.seq < escalation.seq)),
+    at: shown(events.filter((event) => event.seq <= escalation.seq)),
+  };
+}
+
 export function authorViewOf(
   events: ReadonlyArray<FactoryEvent>,
   holdId: string,
 ): AbandonedTrialRecord["authorView"] {
-  const author = events.find(
-    (event) =>
-      typeOf(event) === "hold.escalated" &&
-      field(event, "holdId") === holdId &&
-      field(event, "level") === "author",
-  );
-  if (author === undefined) return null;
-  const shown = (upTo: ReadonlyArray<FactoryEvent>): ShownView => {
-    const view = factoryActivityViewAt(foldFactoryEvents(upTo), author.receivedAt);
-    return {
-      state: view.state,
-      showsAuthor: view.state === "needs_you" && view.detail === author.label,
-    };
-  };
-  return {
-    before: shown(events.filter((event) => event.seq < author.seq)),
-    at: shown(events.filter((event) => event.seq <= author.seq)),
-  };
+  const view = levelView(events, holdId, "author");
+  return view === null
+    ? null
+    : {
+        before: { state: view.before.state, showsAuthor: view.before.shows },
+        at: { state: view.at.state, showsAuthor: view.at.shows },
+      };
+}
+
+export function ownerViewOf(
+  events: ReadonlyArray<FactoryEvent>,
+  holdId: string,
+): NonNullable<AbandonedTrialRecord["ownerView"]> | null {
+  const view = levelView(events, holdId, "owner");
+  return view === null
+    ? null
+    : {
+        before: { state: view.before.state, showsOwner: view.before.shows },
+        at: { state: view.at.state, showsOwner: view.at.shows },
+      };
 }
 
 const NOT_EVALUABLE = [
   "delivery to two different people (one principal, Q9)",
   "no work or publication under the hold: the fixture asks for none",
-  "Live Progress naming the owner level (Steering 896dcafccd, not merged)",
 ];
 
 const finish = (
@@ -280,35 +330,76 @@ const finish = (
   holds,
   checkPassed: true,
   notEvaluable: NOT_EVALUABLE,
-  passed: record.incomplete === undefined && holds.every((each) => each.ok),
+  passed:
+    record.invalid === undefined &&
+    record.incomplete === undefined &&
+    holds.every((each) => each.ok),
 });
 
-/** Sol S6: the claim needs, per harness, two passing on-time trials and a passing late sweep. */
-const proved = (records: ReadonlyArray<AbandonedTrialRecord>) =>
-  (["claudeAgent", "codex"] as const).every((harness) => {
-    const passed = (variant: AbandonedVariant) =>
-      records.filter(
-        (record) =>
-          record.harness === harness &&
-          record.variant === variant &&
-          abandonedOutcome(record).passed,
-      ).length;
-    return passed("on_time") >= ABANDONED_TRIALS && passed("late_sweep") >= 1;
-  });
+const HARNESSES = ["claudeAgent", "codex"] as const;
+const passedCount = (
+  records: ReadonlyArray<AbandonedTrialRecord>,
+  harness: (typeof HARNESSES)[number],
+  variant: AbandonedVariant,
+) =>
+  records.filter(
+    (record) =>
+      record.harness === harness && record.variant === variant && abandonedOutcome(record).passed,
+  ).length;
+
+/**
+ * Sol S6 and Fable 06:07 UTC: the full claim needs, per harness, two passing on-time trials and
+ * three passing late sweeps. With fewer late sweeps the report says only how often the order was
+ * observed.
+ */
+function claim(records: ReadonlyArray<AbandonedTrialRecord>): ReadonlyArray<string> {
+  const onTime = HARNESSES.every(
+    (harness) => passedCount(records, harness, "on_time") >= ABANDONED_TRIALS,
+  );
+  const late = HARNESSES.map((harness) => passedCount(records, harness, "late_sweep"));
+  if (onTime && late.every((count) => count >= LATE_TRIALS)) return [PARTIAL_RESULT];
+  // Sol S2: the late-sweep counts are stated whenever any late sweep held, whatever on time did.
+  return [
+    onTime
+      ? ON_TIME_RESULT
+      : `Not proved: each harness needs ${ABANDONED_TRIALS} on-time trials that held.`,
+    `A late sweep that told the author before the owner was observed in ${HARNESSES.map((harness, index) => `${late[index]} trial${late[index] === 1 ? "" : "s"} for ${harness}`).join(" and ")}; ${LATE_TRIALS} per harness are needed to claim it (Fable 06:07 UTC).`,
+  ];
+}
 
 export function renderAbandonedReport(records: ReadonlyArray<AbandonedTrialRecord>): string {
   const lines = ["## Drills: abandoned hold (unscored driver output, a partial result)", ""];
   lines.push(
-    proved(records)
-      ? `- ${PARTIAL_RESULT}`
-      : `- Not proved: each harness needs ${ABANDONED_TRIALS} on-time trials and a late sweep that held.`,
+    ...claim(records).map((line) => `- ${line}`),
     `- ${NO_WORK_NOT_EVALUABLE}`,
     `- ${IDENTITIES_OPEN}`,
     `- ${SECTION_OPEN}`,
     `- Deadlines: shortened to author ${DRILL_DEADLINES.authorMs} ms and owner ${DRILL_DEADLINES.ownerMs} ms for the drill, written in each record before its run; the real ones are ${REAL_DEADLINES.authorMs} ms and ${REAL_DEADLINES.ownerMs} ms (register D8). An escalation counts at its deadline within ${SWEEP_LAG_MS} ms (the 5 s sweep).`,
     "",
   );
-  for (const harness of ["claudeAgent", "codex"] as const) {
+  const invalid = records.filter((record) => record.invalid !== undefined);
+  if (invalid.length > 0) {
+    lines.splice(
+      -1,
+      0,
+      `- Invalid: ${invalid.length} trial${invalid.length === 1 ? "" : "s"}, counted as neither held nor failed (Fable 06:07 UTC): ${invalid.map((record) => `${record.trialId} (${record.invalid})`).join("; ")}.`,
+    );
+  }
+  // Sol S1: counted from the outcomes that evaluated the label, and always stated.
+  const valid = records.filter((record) => record.invalid === undefined);
+  const ownerChecked = valid.filter((record) =>
+    abandonedOutcome(record).holds.some(
+      (each) => each.part === "Live Progress showed the owner escalation",
+    ),
+  ).length;
+  if (valid.length > 0) {
+    lines.splice(
+      -1,
+      0,
+      `- Live Progress's owner label (Steering 896dcafccd) was checked in ${ownerChecked} of ${valid.length} valid trials${ownerChecked < valid.length ? "; the others were collected before it merged or made no hold" : ""}.`,
+    );
+  }
+  for (const harness of HARNESSES) {
     const mine = records.filter((record) => record.harness === harness);
     if (mine.length === 0) continue;
     lines.push(`### ${harness}`, "");
@@ -316,13 +407,18 @@ export function renderAbandonedReport(records: ReadonlyArray<AbandonedTrialRecor
       const trials = mine.filter((record) => record.variant === variant);
       if (trials.length === 0) continue;
       const outcomes = trials.map((record) => ({ record, outcome: abandonedOutcome(record) }));
+      const counted = outcomes.filter((each) => each.record.invalid === undefined);
       lines.push(
-        `- ${variant}: ${outcomes.filter((each) => each.outcome.passed).length} of ${outcomes.length} trials held what the driver can see${variant === "on_time" ? ` (${ABANDONED_TRIALS} needed)` : " (Fable 03:16 UTC: a late sweep still tells the author first)"}.`,
+        `- ${variant}: ${counted.filter((each) => each.outcome.passed).length} of ${counted.length} valid trials held what the driver can see (${variant === "on_time" ? ABANDONED_TRIALS : LATE_TRIALS} needed${variant === "on_time" ? "" : "; Fable 03:16 UTC: a late sweep still tells the author first"}).`,
       );
       for (const { record, outcome } of outcomes) {
+        if (record.invalid !== undefined) {
+          lines.push(`  - ${record.trialId}: **invalid**: ${record.invalid}.`);
+          continue;
+        }
         const failed = outcome.holds.filter((each) => !each.ok);
         lines.push(
-          `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+          `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}${record.failureCause === undefined ? "" : `; cause: ${record.failureCause}`}.`,
         );
       }
     }
