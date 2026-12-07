@@ -78,6 +78,12 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
         stepTarget: () => Effect.sync(() => state.step),
         projectOwner: () => Effect.sync(() => state.owner ?? null),
         requestPm: () => Effect.sync(() => state.pm ?? null),
+        latestTurnEpoch: () =>
+          Effect.sync(() =>
+            state.turnEpoch === undefined || state.turnEpoch === "fail"
+              ? 1
+              : (state.turnEpoch as number | null),
+          ),
         openTurnEpoch: () =>
           state.turnEpoch === "fail"
             ? Effect.fail(fail("openTurnEpoch")(undefined))

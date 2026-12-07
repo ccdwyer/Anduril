@@ -11,6 +11,7 @@ import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import { makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
+import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
 
 /**
  * Client commands that hand an agent new text: a message (a guest's pending message reaches the
@@ -29,6 +30,10 @@ const STOCK_SENDS = new Set([
 /** Shown to the client as is; it points the PM to the factory composer. */
 export const STOCK_SEND_REFUSED =
   "This thread belongs to a running factory request. Send corrections from the factory composer.";
+
+/** Shown to the client as is while a person's Stop holds the thread's step (Fable 02:47 UTC). */
+export const STOCK_SEND_STOPPED =
+  "This step was stopped. Let it run again from the factory composer.";
 
 interface ClientCommand {
   readonly type: string;
@@ -69,6 +74,7 @@ export const layer = Layer.effect(
     const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
 
     const requestOf = yield* makeRequestOf;
+    const heldThreadOf = yield* makeHeldThreadOf;
 
     const requestFor = Effect.fn("FactoryStockSendGate.requestFor")(function* (
       command: ClientCommand,
@@ -155,6 +161,20 @@ export const layer = Layer.effect(
         );
       }
       if (!STOCK_SENDS.has(command.type)) return;
+      // Fable 02:47 UTC (Q1): while a Stop holds the thread's step, no stock Send reaches it,
+      // running or not; only the factory composer lifts it. A replay of an accepted command
+      // starts no work, so upstream answers it as before.
+      const stopped = enabled ? threadIdOf(command) : null;
+      if (stopped !== null) {
+        const held = yield* Effect.gen(function* () {
+          if ((yield* heldThreadOf(stopped)) === null) return false;
+          const replay = yield* sql`
+            SELECT 1 FROM orchestration_v2_command_receipts WHERE command_id = ${command.commandId}
+          `;
+          return replay.length === 0;
+        }).pipe(Effect.catchTags({ SqlError: () => Effect.succeed(true) }));
+        if (held) return yield* refuse(STOCK_SEND_STOPPED);
+      }
       const running = yield* requestFor(command).pipe(
         // Unreadable: refuse, since the factory composer still offers every action.
         Effect.catchTags({ SqlError: () => Effect.succeed({ threadId: "", requestId: "" }) }),

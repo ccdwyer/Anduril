@@ -4,7 +4,8 @@ import {
   FactoryRequestId,
   FactoryStepId,
   SteeringAuthorId,
-  SteeringBlockedReason,
+  SteeringEscalationReason,
+  SteeringStop,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -42,7 +43,7 @@ export class SteeringEscalateStoreError extends Schema.TaggedError<SteeringEscal
 export interface EscalateResult {
   readonly by: SteeringAuthorId;
   readonly recipient: SteeringAuthorId;
-  readonly reason: SteeringBlockedReason;
+  readonly reason: SteeringEscalationReason;
   readonly atMs: number;
   /** It was already escalated: the first record, unchanged. */
   readonly existing: boolean;
@@ -76,7 +77,8 @@ interface EscalationRow {
   readonly escalated_at: string;
 }
 
-const decodeReason = Schema.decodeUnknownSync(SteeringBlockedReason);
+const decodeReason = Schema.decodeUnknownSync(SteeringEscalationReason);
+const decodeStop = Schema.decodeUnknownSync(Schema.fromJsonString(SteeringStop));
 
 const resultOf = (row: EscalationRow, existing: boolean): EscalateResult => ({
   by: SteeringAuthorId.make(row.escalated_by),
@@ -97,6 +99,79 @@ const make = Effect.gen(function* () {
     yield* Effect.annotateCurrentSpan({ commandId });
     const refuse = (reason: SteeringEscalateRefused["reason"]) =>
       new SteeringEscalateRefused({ commandId, reason });
+    // Stop-hold guard point 3 (Fable 20:42 UTC): a Stop that does not hold is escalated the same
+    // way, by its author or the project owner, once, with the reason `stop_not_holding`.
+    const escalateStop = Effect.fn("SteeringEscalations.escalateStop")(function* () {
+      const [hold] = yield* sql<{
+        readonly payload_json: string;
+        readonly state: string;
+        readonly not_holding_attempt_id: string | null;
+        readonly escalated_by: string | null;
+        readonly escalation_recipient: string | null;
+        readonly escalated_at: string | null;
+      }>`
+        SELECT s.payload_json, h.state, h.not_holding_attempt_id, h.escalated_by,
+               h.escalation_recipient, h.escalated_at
+        FROM factory_steering_stops s
+        LEFT JOIN factory_steering_stop_holds h ON h.command_id = s.command_id
+        WHERE s.command_id = ${commandId}
+      `;
+      if (hold === undefined) return yield* refuse("unknown_command");
+      const stop = decodeStop(hold.payload_json);
+      const owner = yield* coordinator.projectOwner(stop.requestId);
+      // Fable 20:42 UTC: the PM may escalate it, whoever stopped the step (Sol R2-7).
+      const pm = yield* coordinator.requestPm(stop.requestId);
+      if (stop.actor !== actor && owner !== actor && pm !== actor) {
+        return yield* refuse("not_permitted");
+      }
+      if (
+        hold.escalated_by !== null &&
+        hold.escalation_recipient !== null &&
+        hold.escalated_at !== null
+      ) {
+        return resultOf(
+          {
+            blocked_reason: "stop_not_holding",
+            escalated_by: hold.escalated_by,
+            recipient: hold.escalation_recipient,
+            escalated_at: hold.escalated_at,
+          },
+          true,
+        );
+      }
+      if (hold.state !== "not_holding") return yield* refuse("not_blocked");
+      if (owner === null) return yield* refuse("not_permitted");
+      const row: EscalationRow = {
+        blocked_reason: "stop_not_holding",
+        escalated_by: actor,
+        recipient: owner,
+        escalated_at: DateTime.formatIso(yield* DateTime.now),
+      };
+      yield* sql`
+        UPDATE factory_steering_stop_holds
+        SET escalated_by = ${row.escalated_by}, escalation_recipient = ${row.recipient},
+            escalated_at = ${row.escalated_at}
+        WHERE command_id = ${commandId}
+      `;
+      yield* recordTransition(sql, commandId, "escalate", actor);
+      const result = resultOf(row, false);
+      yield* appendEvent({
+        requestId: stop.requestId,
+        stepId: stop.stepId,
+        attemptId:
+          hold.not_holding_attempt_id === null
+            ? null
+            : FactoryAttemptId.make(hold.not_holding_attempt_id),
+        payload: {
+          type: "steer.escalated",
+          commandId,
+          reason: result.reason,
+          by: result.by,
+          recipient: result.recipient,
+        },
+      });
+      return result;
+    });
     const storeError = (cause: SqlError.SqlError) =>
       new SteeringEscalateStoreError({ commandId, cause });
     return yield* sql
@@ -113,7 +188,7 @@ const make = Effect.gen(function* () {
             SELECT request_id, author, step_id, target_attempt_id, delivery_state, blocked_reason
             FROM factory_steering_commands WHERE command_id = ${commandId}
           `;
-          if (command === undefined) return yield* refuse("unknown_command");
+          if (command === undefined) return yield* escalateStop();
           const requestId = FactoryRequestId.make(command.request_id);
           const owner = yield* coordinator.projectOwner(requestId);
           if (command.author !== actor && owner !== actor) {

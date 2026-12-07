@@ -203,7 +203,52 @@ it.effect("Stop with no open turn is delivered without an interrupt", () =>
   }).pipe(Effect.provide(testLayer(() => Effect.die("no turn to interrupt"), undefined, null))),
 );
 
-it.effect("a resend that delivers first wins over a slower failing dispatch", () =>
+it.effect("retries and a reused id arriving together reach upstream once (Sol E1)", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let calls = 0;
+    yield* Effect.gen(function* () {
+      const stops = yield* SteeringStops.SteeringStops;
+      // The first try fails; the person sends the same Stop twice more, and another payload
+      // reuses its id, all at once.
+      assert.deepStrictEqual(yield* stops.stop(stopCommand()), {
+        state: "failed",
+        duplicate: false,
+      });
+      const first = yield* Effect.forkChild(stops.stop(stopCommand()));
+      yield* Deferred.await(entered);
+      const reused = yield* Effect.forkChild(
+        Effect.flip(stops.stop(stopCommand({ actor: owner }))),
+      );
+      const second = yield* Effect.forkChild(stops.stop(stopCommand()));
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(release, undefined);
+      const delivered = { state: "delivered", duplicate: false };
+      assert.deepStrictEqual(yield* Fiber.join(first), delivered);
+      assert.deepStrictEqual(yield* Fiber.join(second), delivered);
+      assert.equal(reasonOf(yield* Fiber.join(reused)), "command_id_reused");
+      // One failed try, then one that reached upstream for all three.
+      assert.equal(calls, 2);
+    }).pipe(
+      Effect.provide(
+        testLayer(() =>
+          Effect.suspend(() => {
+            calls += 1;
+            if (calls === 1)
+              return Effect.fail(new SteeringTurnControl.SteeringTurnControlError({}));
+            return Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.asVoid,
+            );
+          }),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("a resend while the Stop's try is in progress shares its outcome (Sol D2)", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
@@ -212,13 +257,15 @@ it.effect("a resend that delivers first wins over a slower failing dispatch", ()
       const stops = yield* SteeringStops.SteeringStops;
       const slow = yield* Effect.forkChild(stops.stop(stopCommand()));
       yield* Deferred.await(entered);
-      assert.deepStrictEqual(yield* stops.stop(stopCommand()), {
-        state: "delivered",
-        duplicate: false,
-      });
+      const resend = yield* Effect.forkChild(stops.stop(stopCommand()));
+      yield* Effect.yieldNow;
       yield* Deferred.succeed(release, undefined);
-      assert.deepStrictEqual(yield* Fiber.join(slow), { state: "delivered", duplicate: true });
-      assert.deepStrictEqual(yield* eventTypes, ["stop.received", "stop.delivered"]);
+      const failed = { state: "failed", duplicate: false };
+      assert.deepStrictEqual(yield* Fiber.join(slow), failed);
+      assert.deepStrictEqual(yield* Fiber.join(resend), failed);
+      // One try: the resend sent no interrupt of its own.
+      assert.equal(calls, 1);
+      assert.deepStrictEqual(yield* eventTypes, ["stop.received", "stop.failed"]);
     }).pipe(
       Effect.provide(
         testLayer(() =>

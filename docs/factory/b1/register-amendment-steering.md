@@ -37,6 +37,22 @@ Known limits:
   at its turn's end, so it is decided with the binding at scan time. Accepted with no backfill, on one condition: no
   scored run uses a database that had a close queued when migration 22 ran (B1-19 pilot homes are created fresh by
   the helper). Upgrading a database with live runs on it brings this limit back to Fable first.
+- Stop holds (Fable, 02:47 UTC): a stock message written before a Stop and resent after a person lifts the hold
+  will run. Which restart an in-flight hand-off caused is inferred from timing (a first restart that upstream says
+  started after the Stop and within 30 s of it), never proven.
+- Stop holds (Fable, 2026-12-07 03:30 UTC, post-budget ruling on Sol R2-2, R2-5):
+  - A lift that lands while upstream is already handling the guard's interrupt (`interruptThread`) does not take it
+    back. The step shows that stop as the factory's, and it never counts toward "not holding".
+  - A stock message resent after a lift is checked by the Stop-hold gate and then still refused by the
+    running-request gate (Q10) while the request runs. It loses no instruction.
+- Stop holds (Fable, 2026-12-07 03:51 UTC): one try per Stop at a time holds inside one server process only. Two
+  processes on one database could each try the same Stop. A Stop settled by its turn's end or at startup, not by
+  its own interrupt, is not an interrupt-delivery timing sample (`settled_by`).
+- Stop holds (Fable, 2026-12-07 04:05 UTC, Sol E4): upstream accepting an interrupt is a request, not a stopped run;
+  it may only queue it. Such a Stop settles as `interrupt_requested` and reads "Stop sent" until its turn ends
+  (`stop.run_ended`), then "Stopped". Its timing sample runs from the Stop's receipt to that turn's actual end; over
+  30 s, or no end, is a miss, counted and not dropped. A turn still open 30 s after the request makes the hold
+  "not holding".
 
 **Conditions (Fable, 20:08 UTC).** The R10 driver enforces each one:
 
@@ -65,6 +81,30 @@ scored or unscored from it.
     0, and any occurrence is reported as an anomaly. If the table is missing, the snapshot records null and the Send
     is unscored.
 
+## Stop holds (Fable, 2026-12-06 20:42 UTC; 2026-12-07 02:44 and 02:47 UTC)
+
+- **Revised point 1:** only a person lifts a Stop's hold, in one of two ways. Receipt order alone lifts nothing.
+  - A Send whose `releasesStop` names the Stop holding its target step. It is optional, confirmed by the person
+    when sending, and not part of the command a reused id is compared on.
+  - `factory.steering.releaseStop { stopCommandId }`. It lifts the hold and starts nothing.
+  - Both refuse agent and MCP sessions and are strict on a stale name.
+- **Receipt:** `stopRelease { outcome, named, heldBy }` says whether the hold was lifted or why not:
+  `released`, `missing`, `stale`, `wrong_step`, `not_a_stop` or `duplicate`. releaseStop answers `released`,
+  `already_released`, `stale` or `not_a_stop`.
+- **`step_stopped`:** a Send to a held step that did not lift it is Blocked before it reaches the agent.
+- **Stock composer:** while a step is held, the stock gate refuses stock Sends to its threads, and the agent gate
+  refuses agent sends and delegations aimed at them.
+- **In-flight hand-offs:** a hand-off already beyond reach at the Stop reads stopped on the held step. When there
+  are any, a first restart that upstream says started after the Stop and within 30 s of it is stopped without
+  using the one automatic stop and is recorded as inferred. With no start time from upstream it is never inferred.
+  A turn that ends while a Stop of it still waits on its interrupt holds the step there and then, with its
+  hand-offs, so none is carried on. If that interrupt fails but the turn ended anyway, the step is held. If it fails
+  with the turn still open, nothing was held, and that turn's end carries them on as before (Fable 03:30 UTC). One
+  try per Stop runs at a time. At startup, a Stop whose try the last process claimed is delivered if its turn ended,
+  judged by the run bound to the Stop's attempt upstream, and otherwise failed, plainly (Fable 03:49, 03:51 and
+  04:05 UTC). A Stop the factory asked upstream to stop reads "Stop sent" until its turn ends. Detail is in
+  [steering.md, Q8](qualifications/steering.md#q8-claude-corrections-during-a-run-2026-12-06-0557-utc).
+
 ## Status of the steering rulings
 
 Commits are on `factory/b1-agent-steering`. "Built" means implemented and tested; wiring into the running server is
@@ -84,13 +124,14 @@ listed separately where it is still to do. Detail and limits are in
 | Q9 who acts in steering                                | **Built.** One principal for every operate session, behind `SteeringIdentity`; agent and MCP sessions never act as it; actors recorded. The B1 report states that separation between real people was not exercised.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `5e251d8ddd`                                                                       | [Q9](qualifications/steering.md#q9-who-acts-in-steering-2026-12-06-0620-utc)                                 |
 | Q10 stock Sends and agent sends into a running request | **Built.** Client stock Sends refused; agent sends only down their own tree; unheld Sends and the gaps the check could not see recorded and shown; a launched thread's first prompt is not counted as an agent send. Still to do: the report count and voiding of scored trials.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `593dbf2032`, `7828de5086`, `a616d0b0d4`, `408a8909c3`, `d062f9ba88`               | [Q10](qualifications/steering.md#q10-stock-sends-and-agent-sends-into-a-running-request-2026-12-06-1529-utc) |
 | Command ids (Fable 19:48 and 19:55 UTC)                | **Closed** (Fable, 20:13 UTC, on `c963d50319`). Both scoring prerequisites: a reused id with a different payload is refused (`command_id_reused`), and every steering input takes only `^[A-Za-z0-9_:-]{1,128}$`, checked as sent and refused at decode before steering runs, with a contracts test over every steering method with a command id. Scope: plain `CommandId` remains on stored and returned shapes so existing rows still decode, and the header's encoding stays as the second defence for those. Composer's side: `ce245d3a62` (`eda1e445a5`).                                                                                                                                                                                                                                                                                                                                                                                                          | `5da49bb177` (`c963d50319`)                                                        | [steering.md](qualifications/steering.md#where-the-code-stands)                                              |
-| Escalate (B1-13)                                       | **Built (uncommitted until reviewed).** `factory.steering.escalate` records and shows a Blocked command's escalation to the project owner: one per command, any Blocked reason, author or owner, under drain and freeze, kept across restarts (Fable 06:16, restated 18:08 UTC).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | —                                                                                  | [steering.md](qualifications/steering.md#where-the-code-stands)                                              |
+| Escalate (B1-13)                                       | **Built.** `factory.steering.escalate` records and shows a Blocked command's escalation to the project owner: one per command, any Blocked reason, author or owner, under drain and freeze, kept across restarts (Fable 06:16, restated 18:08 UTC).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `f4dbd590f8`                                                                       | [steering.md](qualifications/steering.md#where-the-code-stands)                                              |
 
 ## Scoring prerequisites still open on Steering's side
 
 - Q8: both live checks satisfied their conditions (Fable, 20:42 UTC), with the Claude Code version recorded for
-  every scored run. A factory Stop with a steer queued in Claude let a second run start (Composer's live check), so
-  Fable's pre-approved Stop-hold guard is to build.
+  every scored run. A factory Stop with a steer queued in Claude let a second run start (Composer's live check);
+  Fable's Stop-hold guard, with its 02:44 and 02:47 UTC rulings, is built (uncommitted until reviewed) and
+  needs a live recheck on Claude.
 - Q2's 40-message calibration.
 - Q3, Q4 and Q5 wiring, Q6 and Q7 wiring, and the provenance allowlist gate.
 - The R10 Send step in the qualification driver (Live Progress), to the rules above.

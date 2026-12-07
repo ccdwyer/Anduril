@@ -15,6 +15,7 @@ import { OrchestratorCommandRejectedError } from "../../orchestration-v2/Orchest
 import { readControlMode } from "./FactoryDrainControl.ts";
 import { makeIsDescendant, makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
+import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
 
 /** Commands that hand an agent new text, as for a client's stock Send, plus an answer to it. */
 const AGENT_SENDS = new Set([
@@ -34,7 +35,13 @@ const QUEUE_CHANGES: Record<string, "runId" | "queuedRunId"> = {
   "queued-message.promote-to-steer": "queuedRunId",
 };
 
-type Refusal = "frozen" | "outside_request" | "not_descendant" | "not_author" | "forged_header";
+type Refusal =
+  | "frozen"
+  | "outside_request"
+  | "not_descendant"
+  | "not_author"
+  | "forged_header"
+  | "step_stopped";
 
 const REFUSALS: Record<Refusal | "unrecorded", string> = {
   frozen:
@@ -46,6 +53,8 @@ const REFUSALS: Record<Refusal | "unrecorded", string> = {
   not_author:
     "An agent may change only queued messages it sent itself, never one a person or the server queued.",
   forged_header: HEADER_REFUSED,
+  step_stopped:
+    "A person stopped this step. Only a person can let it run again, from the factory composer.",
   unrecorded: "The send could not be recorded, so it was not sent. Try again.",
 };
 
@@ -121,6 +130,7 @@ export const layer = Layer.effect(
     const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
     const requestOf = yield* makeRequestOf;
     const isDescendant = yield* makeIsDescendant;
+    const heldThreadOf = yield* makeHeldThreadOf;
 
     const wroteQueuedItem = Effect.fn("FactoryAgentSendGate.wroteQueuedItem")(function* (
       target: string,
@@ -149,6 +159,11 @@ export const layer = Layer.effect(
       // A cancel starts no work, so freeze leaves it to the author check alone.
       if (command.type !== "queued-run.cancel" && (yield* readControlMode(sql)) === "freeze") {
         return "frozen" as const;
+      }
+      // Fable 02:47 UTC (Q1): a person's Stop holds its step against agents too; a cancel starts
+      // no work.
+      if (command.type !== "queued-run.cancel" && (yield* heldThreadOf(target)) !== null) {
+        return "step_stopped" as const;
       }
       // A cancel in one of the agent's own subagents' queues is control from above, like Stop.
       const cancelsBelow =
@@ -316,6 +331,23 @@ export const layer = Layer.effect(
             (field(command, "createdBy") !== "agent" || field(command, "scheduledTaskId") !== null)
           );
         if (!agentSend) {
+          // A delegation starts a run under its parent: refused while a Stop holds that step.
+          const parent =
+            command.type === "delegated_task.request" ? field(command, "parentThreadId") : null;
+          const parentHeld =
+            parent === null
+              ? false
+              : yield* heldThreadOf(parent).pipe(
+                  Effect.map((held) => held !== null),
+                  Effect.catchTags({ SqlError: () => Effect.succeed(true) }),
+                );
+          if (parentHeld) {
+            return yield* new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: REFUSALS.step_stopped,
+            });
+          }
           if (!(yield* forgesHeader(command))) return yield* dispatch;
           return yield* new OrchestratorCommandRejectedError({
             commandId: command.commandId,
