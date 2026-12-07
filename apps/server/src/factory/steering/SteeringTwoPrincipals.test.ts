@@ -503,8 +503,9 @@ const abandonedHold = (input: {
     assert.equal(yield* sweep("1 minute"), 1);
     const atAuthor = { written: written(yield* stream), shown: yield* shown };
 
-    input.ownerOf.current = input.ownerAtDeadline;
     assert.equal(yield* sweep("19 minutes"), 0);
+    // Sol R2 S1: changed after the last sweep before the deadline, so no earlier lookup could hold it.
+    input.ownerOf.current = input.ownerAtDeadline;
     assert.equal(yield* sweep("1 minute"), 1);
     const atOwner = { written: written(yield* stream), shown: yield* shown };
     // A later owner rewrites neither the event nor what the composer shows.
