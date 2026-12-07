@@ -578,6 +578,11 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
+  /**
+   * Factory B1-16: start the session as a builder, from the allow-listed builder environment and,
+   * with `runAsUser`, as that user. An adapter that cannot do this must refuse the session.
+   */
+  readonly builder?: { readonly runAsUser: string | null };
 }
 
 export interface ProviderAdapterV2EnsureThreadInput {

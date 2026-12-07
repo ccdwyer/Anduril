@@ -3571,6 +3571,14 @@ const make = Effect.gen(function* () {
                       text: request.prompt,
                       attachments: [],
                     };
+              // Factory Q7: a builder's top-level thread is its child, never stock.
+              yield* threadLaunch
+                .recordSpawner(threadId, scope.thread.threadId)
+                .pipe(
+                  Effect.mapError(() =>
+                    failure("orchestration_error", "The thread's origin could not be recorded."),
+                  ),
+                );
               const created = yield* threadManagement
                 .dispatch({
                   type: "thread.create",

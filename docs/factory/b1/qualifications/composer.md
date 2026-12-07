@@ -510,8 +510,144 @@ Points for Fable:
   the gate refuses to start it (`role_missing`), so a builder never has a child that runs as stock.
 - The gate finds the parent and root ids in upstream's thread record (`orchestration_v2_projection_threads`
   lineage). Only those ids come from there; the role itself comes only from the role table.
-- This commit records and checks the role. Isolating a builder session (Q6 part one) comes in the next commit, and
-  so does the per-session launch record of rule 8.
+- Q6 part-one isolation is now applied (Commit 2, the next section), with the per-session launch record of rule 8.
+
+**A builder's top-level threads (Fable 2026-12-07 18:47 UTC).** When a thread with a `builder` row creates a
+top-level thread through MCP (`t3_thread_launch` or `create_threads`), the server records the calling thread in
+`factory_thread_spawners` (factory migration 8) before the thread is created, and the role write and the gate treat
+it as the parent. The new thread therefore starts as `builder` or does not start; it never starts stock. Admitted, it
+gets a `builder` row. Under drain, or with the flag off, it gets none and the gate refuses it (`role_missing`). The
+record is written only when the caller has a role row, and it keeps its first value. Tests:
+`ThreadLaunchService.test.ts` and `OrchestratorMcpService.test.ts`, "never starts stock", each admitted, under drain
+and with the flag off; without the record the last two fail.
+
+**Outcome.** Under drain and with the flag off, a builder's top-level MCP launch starts as `builder` or does not start.
+`OrchestratorMcpService.test.ts` proves it for `create_threads` with "a builder's created thread never starts stock:
+under drain" and "a builder's created thread never starts stock: with the factory off";
+`ThreadLaunchService.test.ts` "a builder's launched thread never starts stock" does the same for `t3_thread_launch`.
+
+**No backfill.** Threads created before migration 7 have no row and launch stock, and so do their MCP spawns. Scored
+runs use fresh pilot homes made by the helper, so every thread there has a role from creation.
+
+## Q6 part one: builder launches (B1-16, Commit 2)
+
+Fable's Q6 conditions 1, 2 and 5 (2026-12-07 15:18 UTC), on the single-user deviation Chris accepted (D9).
+
+**What a builder session gets.** `ProviderSessionManager.open` asks the role gate for the thread's launch
+(`apps/server/src/factory/builder/BuilderSessions.ts`). For a `builder`:
+
+- **Environment.** The Claude and Codex adapters start the agent from `builderEnvironment`, the allow-listed host
+  variables with git's credential helper emptied and push URLs rewritten to a transport that does not exist. The
+  server's own environment, provider profiles and token variables are not passed. Codex applies it to the
+  app-server it spawns. Claude applies it to the CLI it spawns for each turn.
+- **Launch.** `builderLaunch` wraps the command in `sudo -n -u <user>` when `T3CODE_FACTORY_BUILDER_USER` is set.
+  It is unset in the pilot, so the builder runs as the server's user (D9).
+- **Other harnesses.** A builder on any other harness does not start: the session manager refuses it before the
+  adapter runs, and records nothing.
+- **MCP tools.** The credential withholds the `pull-requests` and `issues` families. A credential issued before the
+  thread was a builder is replaced, not reused.
+- **Its own session.** A builder thread gets a provider session of its own, Codex included, which otherwise shares one
+  per instance. With the flag on every thread does, because a prompted thread's session is chosen before its role
+  row is written. With it off, a thread with a `builder` row does. A stock thread never opens or joins a builder's
+  session, and a builder never opens a stock one.
+- **Record.** Each factory session that opens writes `factory_session_launches`: thread, role, isolation, run-as
+  user and harness (rule 8). It is written with the session's attachment; if it cannot be written, the session is
+  released.
+
+**Provenance gate (Fable 2026-12-06 17:41 UTC).** With `T3CODE_FACTORY=1`, a command on the client dispatch path is
+accepted only with `creationSource` `web`, `mobile` or none, and with no `scheduledTaskId`. It applies whether or not
+a request is active. It is an allowlist, `CLIENT_CREATION_SOURCES`, and a test fails when upstream adds a source.
+For the report: a client cannot label its command as coming from the server, an agent or a scheduled task on a
+factory thread; the gate refuses it. The agent case on this Mac remains only through Q6, because an agent that holds
+a person's session token can still send as that person by the ordinary path. Code:
+`apps/server/src/factory/builder/ClientProvenance.ts`. For Fable: it applies to every thread while the flag is on,
+not only to threads of factory requests. With the flag on, every new root is a factory request unless the drain
+refuses it, and Steering's 17:41 check found that no stock client sends these values.
+
+**Lines outside `apps/server/src/factory/`.** All are launch wiring, apart from the one ws.ts line.
+
+- `ws.ts` L145 (import) and L2200: one `Effect.andThen(checkClientProvenance(command))` before the stock-Send gate.
+- `mcp/McpSessionRegistry.ts` L23–24 and L141–149: an optional `withheld` set the credential never carries.
+- `mcp/OrchestratorMcpService.ts` L3574–3579: `create_threads` records the caller as spawner.
+- `mcp/toolkits/project/handlers.ts` L513: `t3_thread_launch` passes the caller.
+- `orchestration-v2/ThreadLaunchService.ts`: `spawnerThreadId` input, `recordSpawner`, and the record before
+  `thread.create`.
+- `orchestration-v2/Orchestrator.ts` L1800–1815, L1932–1934 and L1947–1964, L3288, L9158: a builder thread gets its own
+  provider session id, and a builder bound to the shared session before it had a role row leaves it on its next turn.
+- `orchestration-v2/ProviderSessionManager.ts`: the launch gate, the harness check, the launch record, the builder
+  flag to the adapter, the attach refusal and MCP withholding.
+- `orchestration-v2/Adapters/{Claude,Codex}AdapterV2.ts`: the builder environment and launch.
+- `packages/provider-core/src/server/ProviderAdapter.ts` L581–585: the `builder` field on the open input.
+- `McpHttpServer.ts` is unchanged.
+
+**Tests.**
+
+- `ProviderSessionManager.test.ts`, "B1-16": the builder field reaches the adapter, PR and issue tools are withheld,
+  the launch is recorded, and a stock thread and a second builder are each refused the builder's session. Another
+  harness is refused before it opens.
+- `ClaudeAdapterV2.test.ts` and `CodexAdapterV2.test.ts`, "B1-16": a builder's process gets the builder environment
+  and the launch-as switch, a stock one keeps the server's; a Codex adapter without a builder environment refuses.
+- `ClientProvenance.test.ts`: the exhaustive source list, each source, a scheduled task, flag on and off.
+- `OrchestratorMcpService.test.ts`, "a builder's created thread never starts stock": a builder's prompted
+  `create_threads` child is a builder, or is refused under drain and with the factory off. With the factory on, the
+  child's provider session is not the instance's shared one, although its run is bound before its role row is
+  written. With it off, a thread bound to the shared session before it got a builder row keeps its provider thread
+  and takes a session of its own on its next turn.
+- `BuilderIsolation.test.ts`: the git fixture and the Condition 5 test below.
+
+**Limits for Fable.**
+
+- Only `t3_thread_launch` and `create_threads` record a spawner. A builder can still reach a thread that does not
+  start as a builder another way: an MCP fork of another, non-builder thread (`t3_thread_transfer`), a
+  `schedule_task` that creates a new thread later, or `t3_thread_import`. The gate reads only lineage and the spawner
+  record.
+- Builder terminals (rule 7, Q6 item 1) are not wired. A terminal the PM opens in a builder's worktree runs with the
+  server's environment.
+- A builder switching provider instance can resume a provider thread it had on the other instance before it had a
+  role row; that thread keeps its shared session. The session manager then refuses it (tested), so the turn fails
+  rather than sharing.
+- **Known defect (Sol S2, Fable 2026-12-07 20:37 UTC).** Under `T3CODE_FACTORY_BUILDER_USER`, a Codex builder is
+  given the server user's Codex home, ambient or configured. Run-as does not separate Codex credentials. No scored B1
+  run sets `T3CODE_FACTORY_BUILDER_USER`; S2 is carried forward to C1-5. Without run-as, a builder keeps its
+  instance's provider profile: an instance that names no home takes the server's `CODEX_HOME` as its own (upstream's
+  `CodexDriver.ts`), and under D9 the builder can read it anyway.
+- A Codex instance with a managed runtime gives a builder `builderEnvironment` of that runtime's environment, so the
+  instance's own variables are dropped for builders.
+- The builder's Claude CLI still loads the user's Claude settings, hooks and MCP servers from its home (A-5 item 6).
+  The allow-list does not change files the CLI reads.
+
+### Condition 5: exposure record (Fable 2026-12-07 15:18 and 18:14 UTC)
+
+A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the pilot
+(D9, Chris 2026-12-07 15:19:53 UTC).
+
+**Fabricated read test.** `BuilderIsolation.test.ts`, "Condition 5 fabricated read test", makes a disposable home
+under the temporary directory and writes a fabricated value at each conventional path below. A shell started with
+the builder environment read every one of them: `.ssh/id_ed25519`, `.ssh/config`, `.git-credentials`,
+`.config/gh/hosts.yml`, `.npmrc`, `.aws/credentials`, `.claude/.credentials.json`, `.codex/auth.json`, another
+project's `.env` and `.zsh_history`. Its `git push` to the fixture's remote failed, and no branch arrived. The
+environment allow-list does not stop file reads; only a separate builder user would.
+
+**Locations a builder running as the server's user can read.** By category and conventional path. Each item is
+**not probed on disk**.
+
+| Category                          | Conventional paths                                                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| SSH keys and config               | `~/.ssh/` (private keys, `config`, `known_hosts`); the SSH agent socket, by path, though its variable is not passed |
+| Git credential stores and helpers | `~/.git-credentials`, `~/.config/git/credentials`, helper settings in `~/.gitconfig` and `~/.config/git/config`     |
+| GitHub CLI and other CLI tokens   | `~/.config/gh/hosts.yml`, `~/.netrc`, `~/.docker/config.json`, `~/.kube/config`                                     |
+| Cloud provider credentials        | `~/.aws/credentials` and `~/.aws/config`, `~/.config/gcloud/`, `~/.azure/`                                          |
+| Package registry tokens           | `~/.npmrc`, `~/.yarnrc.yml`, `~/.pypirc`, `~/.gem/credentials`, `~/.cargo/credentials.toml`                         |
+| Claude and Codex profiles         | `~/.claude/`, `~/.claude.json`, `~/.codex/auth.json`, `~/.codex/config.toml`                                        |
+| Other projects' `.env` files      | `.env` and `.env.*` in any project folder the user can read                                                         |
+| Shell history                     | `~/.zsh_history`, `~/.bash_history`, `~/.local/share/fish/fish_history`                                             |
+| T3 Code's own data                | `~/.t3/`, which holds the server's database and sign-in state                                                       |
+
+**The login keychain.** Its items are reachable by the same user through system tools, subject to each item's
+access settings. That is not a file read, so the fabricated test does not cover it.
+
+The list is what such a builder can reach in general on a Mac set up like this; nothing on Chris's machine was
+inspected to produce it. Full audit: [A-5 capability audit](../../baseline/runtime/A-5-capability-audit.md).
 
 ## Not done
 

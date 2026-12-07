@@ -142,6 +142,7 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as FactoryCoordinator from "./factory/FactoryCoordinator.ts";
 import * as FactoryStockSendGate from "./factory/steering/FactoryStockSendGate.ts";
+import { checkClientProvenance } from "./factory/builder/ClientProvenance.ts";
 import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
@@ -2196,6 +2197,7 @@ export const layerWsRpc = (
               ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
               : {}),
           }).pipe(
+            Effect.andThen(checkClientProvenance(command)),
             Effect.andThen(
               factoryStockSends
                 .guard(

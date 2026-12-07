@@ -54,7 +54,8 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
-import * as FactoryThreadRoles from "../factory/builder/ThreadRoles.ts";
+import * as FactoryBuilderSessions from "../factory/builder/BuilderSessions.ts";
+import { builderMcpCapabilities } from "../factory/builder/BuilderIsolation.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -363,6 +364,8 @@ interface LiveSessionEntry {
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
+  /** B1-16: the builder thread the session was opened for; no other thread attaches to it. */
+  readonly builderThreadId: ThreadId | null;
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly eventSubscribers: Ref.Ref<
@@ -779,6 +782,10 @@ export const layerWithOptions = (
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
+                const builder = yield* FactoryBuilderSessions.isBuilderThread(threadId).pipe(
+                  Effect.provideService(SqlClient.SqlClient, sql),
+                );
+                const granted = builder ? builderMcpCapabilities(capabilities) : capabilities;
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
@@ -804,6 +811,7 @@ export const layerWithOptions = (
                     resolved.thread.providerInstanceId === providerInstanceId &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
+                    resolved.capabilities.has("pull-requests") === granted.has("pull-requests") &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
@@ -852,7 +860,10 @@ export const layerWithOptions = (
                   threadId,
                   providerInstanceId,
                   browserToolsAvailable,
-                  capabilities,
+                  capabilities: granted,
+                  ...(builder
+                    ? { withheld: new Set([...capabilities].filter((name) => !granted.has(name))) }
+                    : {}),
                   subagent,
                 });
                 yield* mcpSessions.set({
@@ -2035,18 +2046,35 @@ export const layerWithOptions = (
       }) =>
         withActivityError(
           input.providerSessionId,
-          Ref.modify(sessions, (current) => {
-            const entry = current.get(sessionKey(input.providerSessionId));
-            if (entry === undefined || entry.attachedThreadIds.has(input.threadId)) {
-              return [undefined, current] as const;
-            }
-            const updated = new Map(current);
-            updated.set(sessionKey(input.providerSessionId), {
-              ...entry,
-              attachedThreadIds: new Set([...entry.attachedThreadIds, input.threadId]),
-            });
-            return [entry.runtime, updated] as const;
-          }),
+          Ref.modify(
+            sessions,
+            (
+              current,
+            ): readonly [
+              ProviderAdapter.ProviderAdapterV2SessionRuntime | "builder_session" | undefined,
+              Map<string, LiveSessionEntry>,
+            ] => {
+              const entry = current.get(sessionKey(input.providerSessionId));
+              if (entry === undefined || entry.attachedThreadIds.has(input.threadId)) {
+                return [undefined, current] as const;
+              }
+              if (entry.builderThreadId !== null && entry.builderThreadId !== input.threadId) {
+                return ["builder_session" as const, current] as const;
+              }
+              const updated = new Map(current);
+              updated.set(sessionKey(input.providerSessionId), {
+                ...entry,
+                attachedThreadIds: new Set([...entry.attachedThreadIds, input.threadId]),
+              });
+              return [entry.runtime, updated] as const;
+            },
+          ).pipe(
+            Effect.filterOrFail(
+              (attached): attached is ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined =>
+                attached !== "builder_session",
+              () => "A builder thread's session takes no other thread (B1-16).",
+            ),
+          ),
         );
 
       const removeThreadAttachment = (input: {
@@ -3680,7 +3708,7 @@ export const layerWithOptions = (
                 }
               }
               // Q7: a factory thread whose role is missing or contradicted never starts.
-              yield* FactoryThreadRoles.launchRole(input.threadId).pipe(
+              const launch = yield* FactoryBuilderSessions.threadLaunch(input.threadId).pipe(
                 Effect.provideService(SqlClient.SqlClient, sql),
                 Effect.mapError(
                   (cause) =>
@@ -3702,6 +3730,13 @@ export const layerWithOptions = (
               };
               if (existing !== undefined) {
                 yield* checkDriver(target, existing.runtime.driver);
+                if ((launch.builder !== undefined) !== (existing.builderThreadId !== null)) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause: "A builder thread and a stock thread never share a session (B1-16).",
+                  });
+                }
                 const attached = existing.attachedThreadIds.has(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
                   return yield* new ProviderSessionOpenError({
@@ -3722,6 +3757,16 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
+              if (
+                launch.builder !== undefined &&
+                !FactoryBuilderSessions.BUILDER_DRIVERS.has(adapter.driver)
+              ) {
+                return yield* new ProviderSessionOpenError({
+                  instanceId: input.modelSelection.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  cause: `Harness ${adapter.driver} cannot start a builder session, so it does not start (B1-16).`,
+                });
+              }
               const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               const prepared = yield* prepareMcpSession(
                 input.threadId,
@@ -3749,6 +3794,7 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
+                    ...(launch.builder === undefined ? {} : { builder: launch.builder }),
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),
@@ -3810,6 +3856,7 @@ export const layerWithOptions = (
                 supportsMultipleProviderThreads:
                   runtime.providerSession.capabilities.sessions
                     .supportsMultipleProviderThreadsPerSession,
+                builderThreadId: launch.builder === undefined ? null : input.threadId,
                 runtime,
                 exposedRuntime,
                 eventSubscribers,
@@ -3852,6 +3899,13 @@ export const layerWithOptions = (
                       type: "provider-session.attached",
                       payload: runtime.providerSession,
                     });
+                    // Q7 rule 8: only a session that opened is recorded; a failed record releases it.
+                    yield* FactoryBuilderSessions.recordSessionLaunch({
+                      providerSessionId: input.providerSessionId,
+                      threadId: input.threadId,
+                      driver: adapter.driver,
+                      launch,
+                    }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
                   }),
                 ),
               ).pipe(

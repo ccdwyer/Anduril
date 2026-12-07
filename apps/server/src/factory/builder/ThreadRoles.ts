@@ -80,6 +80,30 @@ interface RoleRow {
 /** Which code path wrote a row (rule 1). One today: the thread-creation insert. */
 const WRITTEN_BY = "OrchestrationEventStore.appendAgentEvents";
 
+/** The thread whose agent launched this top-level thread through MCP, if recorded. */
+const spawnerOf = (sql: SqlClient.SqlClient, threadId: string) =>
+  sql<{ readonly spawner_thread_id: string }>`
+    SELECT spawner_thread_id FROM factory_thread_spawners WHERE thread_id = ${threadId}
+  `.pipe(Effect.map(([row]) => row?.spawner_thread_id ?? null));
+
+/**
+ * Called by an MCP tool before it creates a top-level thread for a calling thread (Fable
+ * 2026-12-07 18:47 UTC). A builder's spawn then counts as its child: it is a builder, or, with
+ * the flag off or the drain refusing it, it has no row and the gate refuses it. Never stock.
+ */
+export const recordThreadSpawner = Effect.fn("FactoryThreadRoles.recordThreadSpawner")(function* (
+  threadId: string,
+  spawnerThreadId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO factory_thread_spawners (thread_id, spawner_thread_id)
+    SELECT ${threadId}, ${spawnerThreadId}
+    WHERE EXISTS (SELECT 1 FROM factory_thread_roles WHERE thread_id = ${spawnerThreadId})
+    ON CONFLICT (thread_id) DO NOTHING
+  `;
+});
+
 const roleRow = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<RoleRow>`
     SELECT role, request_key FROM factory_thread_roles WHERE thread_id = ${threadId}
@@ -98,7 +122,7 @@ export const recordCreatedThread = Effect.fn("FactoryThreadRoles.recordCreatedTh
   if (!enabled) return;
   const sql = yield* SqlClient.SqlClient;
   const now = yield* Clock.currentTimeMillis;
-  const parentId = thread.lineage.parentThreadId;
+  const parentId = thread.lineage.parentThreadId ?? (yield* spawnerOf(sql, thread.id));
   const parentRow = parentId === null ? undefined : yield* roleRow(sql, parentId);
   const write = (role: FactoryThreadRole, requestKey: string) =>
     sql`
@@ -165,7 +189,7 @@ export const launchRole = Effect.fn("FactoryThreadRoles.launchRole")(function* (
       json_extract(payload_json, '$.lineage.rootThreadId') AS root_thread_id
     FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
   `;
-  const parentId = lineage?.parent_thread_id ?? null;
+  const parentId = lineage?.parent_thread_id ?? (yield* spawnerOf(sql, threadId));
   const rootId = lineage?.root_thread_id ?? null;
   const parentRow = parentId === null ? undefined : yield* roleRow(sql, parentId);
   const rootRow = rootId === null || rootId === threadId ? undefined : yield* roleRow(sql, rootId);

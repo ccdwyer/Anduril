@@ -571,6 +571,7 @@ export function layerWithRegistry<Error>(
         layerServerSettings,
         TaskFolderStore.layer.pipe(Layer.provide(layerDatabase)),
         ThreadForkService.layer,
+        layerDatabase,
       ),
     ),
   );

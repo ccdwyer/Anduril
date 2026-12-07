@@ -20,6 +20,8 @@ export interface McpCredentialRequest {
   /** False omits the preview capability wherever the token is honored. Defaults to full access. */
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
+  /** Families the credential never carries, the defaults included (a factory builder's). */
+  readonly withheld?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly subagent?: boolean;
 }
 
@@ -136,13 +138,15 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           subagent: request.subagent === true,
         },
         client: undefined,
-        capabilities: new Set<McpInvocationContext.McpCapability>([
-          "orchestration",
-          "worktree",
-          "pull-requests",
-          "issues",
-          ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
-        ]),
+        capabilities: new Set<McpInvocationContext.McpCapability>(
+          [
+            "orchestration" as const,
+            "worktree" as const,
+            "pull-requests" as const,
+            "issues" as const,
+            ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
+          ].filter((capability) => request.withheld?.has(capability) !== true),
+        ),
         issuedAt: issuedAlive.wallMs,
       };
       yield* SynchronizedRef.update(state, ({ records }) => {

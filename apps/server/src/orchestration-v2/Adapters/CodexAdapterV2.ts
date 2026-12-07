@@ -146,6 +146,11 @@ import {
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  builderEnvironment,
+  builderLaunch,
+  type FactoryBuilderConfig,
+} from "../../factory/builder/BuilderIsolation.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
@@ -1717,6 +1722,8 @@ export interface CodexAppServerClientFactoryShape {
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly settings: CodexSettings;
     readonly environment: NodeJS.ProcessEnv;
+    /** A factory builder's launch: the app-server runs through `builderLaunch`. */
+    readonly launchAs?: FactoryBuilderConfig;
   }) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"],
     ProviderAdapter.ProviderAdapterOpenSessionError,
@@ -2125,10 +2132,14 @@ export const layerAppServerClientFactory: Layer.Layer<
           cwd: yield* HostProcess.WorkingDirectory,
           environment,
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const launch =
+          input.launchAs === undefined
+            ? { command: binaryPath, args, env: environment }
+            : builderLaunch(input.launchAs, { command: binaryPath, args, env: environment });
         const { command, unit } = yield* makeCodexAppServerSpawnCommand({
-          command: binaryPath,
-          args,
-          env: environment,
+          command: launch.command,
+          args: launch.args,
+          env: launch.env,
           threadId: input.threadId,
         }).pipe(Effect.provideService(AgentScope, agentScope));
         // Finalizers run in reverse order: reap detached work after terminating the app-server.
@@ -2222,6 +2233,10 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     instanceId,
     settings,
     environment: yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+    builderEnvironment: yield* mergeProviderInstanceEnvironment(
+      environment,
+      builderEnvironment(hostEnvironment),
+    ),
     clientFactory,
     digest,
     fileSystem,
@@ -2238,6 +2253,8 @@ export interface CodexAdapterV2Options {
   readonly settings: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
+  /** A factory builder session's environment; without it a builder session is refused. */
+  readonly builderEnvironment?: NodeJS.ProcessEnv;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
@@ -2309,13 +2326,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
+        // B1-16: a builder starts from the allow-listed environment, never the server's.
+        const sessionEnvironment =
+          input.builder === undefined
+            ? (resolvedRuntime?.environment ?? adapterOptions.environment)
+            : resolvedRuntime === undefined
+              ? adapterOptions.builderEnvironment
+              : builderEnvironment(resolvedRuntime.environment);
+        if (sessionEnvironment === undefined) {
+          return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver: CODEX_PROVIDER,
+            providerSessionId: input.providerSessionId,
+            cause:
+              "This Codex adapter has no builder environment, so a builder session cannot start.",
+          });
+        }
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
-          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+          environment: sessionEnvironment,
+          ...(input.builder === undefined
+            ? {}
+            : { launchAs: { runAsUser: input.builder.runAsUser } }),
         });
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(

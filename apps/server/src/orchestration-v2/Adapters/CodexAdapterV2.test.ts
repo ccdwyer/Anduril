@@ -12823,3 +12823,76 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     );
   });
 });
+
+describe("CodexAdapterV2 factory builder sessions (B1-16)", () => {
+  const builderOpen = (builderEnvironment: NodeJS.ProcessEnv | undefined) =>
+    Effect.gen(function* () {
+      const opened = yield* Ref.make<
+        ReadonlyArray<Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]>
+      >([]);
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: { PATH: "/usr/bin", GITHUB_TOKEN: "fabricated-server-token" },
+        ...(builderEnvironment === undefined ? {} : { builderEnvironment }),
+        clientFactory: {
+          open: (openInput) =>
+            Ref.update(opened, (all) => [...all, openInput]).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new ProviderAdapter.ProviderAdapterOpenSessionError({
+                    driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+                    providerSessionId: openInput.providerSessionId,
+                    cause: "captured",
+                  }),
+                ),
+              ),
+            ),
+        },
+        digest: yield* Digest.Digest,
+        fileSystem: yield* FileSystem.FileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig("codex-builder").pipe(
+          Effect.orDie,
+        ),
+      });
+      const failure = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("thread-codex-builder"),
+          providerSessionId: ProviderSessionId.make("session-codex-builder"),
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          builder: { runAsUser: "t3builder" },
+        })
+        .pipe(Effect.flip);
+      return { opened: yield* Ref.get(opened), failure };
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    );
+
+  it.effect("starts the app-server from the builder environment, as the builder user", () =>
+    Effect.gen(function* () {
+      const builderEnvironment = { PATH: "/usr/bin", GIT_TERMINAL_PROMPT: "0" };
+      const { opened } = yield* builderOpen(builderEnvironment);
+      assert.lengthOf(opened, 1);
+      assert.deepStrictEqual(opened[0]?.environment, builderEnvironment);
+      assert.deepStrictEqual(opened[0]?.launchAs, { runAsUser: "t3builder" });
+    }),
+  );
+
+  it.effect("refuses a builder session it has no builder environment for", () =>
+    Effect.gen(function* () {
+      const { opened, failure } = yield* builderOpen(undefined);
+      assert.lengthOf(opened, 0);
+      assert.equal(failure._tag, "ProviderAdapterOpenSessionError");
+    }),
+  );
+});

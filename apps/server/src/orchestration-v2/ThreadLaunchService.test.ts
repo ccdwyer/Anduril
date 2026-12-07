@@ -35,6 +35,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -48,6 +49,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import { launchRole } from "../factory/builder/ThreadRoles.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -288,6 +291,7 @@ function makeHarness(options: HarnessOptions = {}) {
         layerReceipts,
         layerOrchestrator,
         ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
+        layerDatabase,
         NodeServices.layer,
         IdAllocator.layer,
         options.getLaunchSettings === undefined
@@ -2207,6 +2211,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
         resolveClientWorkspaceStrategy: launches.resolveClientWorkspaceStrategy,
         retryPreparation: launches.retryPreparation,
         prepareRun: launches.prepareRun,
+        recordSpawner: launches.recordSpawner,
       }),
       Effect.flip,
     );
@@ -3276,3 +3281,46 @@ it.effect.each([{ requested: "werkstatt/baseline", blocking: "werkstatt" }])(
       }).pipe(Effect.provide(harness.layer));
     }),
 );
+
+// Factory Q7 (Fable 2026-12-07 18:47 UTC): a builder's t3_thread_launch starts a builder or nothing.
+it.effect.each([
+  { name: "admitted", factory: true, mode: "open", role: "builder" },
+  { name: "under drain", factory: true, mode: "drain", role: undefined },
+  { name: "with the factory off", factory: false, mode: "open", role: undefined },
+] as const)("a builder's launched thread never starts stock: $name", ({ factory, mode, role }) => {
+  const harness = makeHarness();
+  const config = Layer.succeed(
+    ConfigProvider.ConfigProvider,
+    ConfigProvider.fromUnknown(factory ? { T3CODE_FACTORY: true } : {}),
+  );
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    yield* sql`
+      INSERT INTO factory_thread_roles (
+        thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at
+      ) VALUES ('thread:spawner', 'builder', 'thread:spawner', 'thread:spawner', 'web/root', 'test', 0)
+    `;
+    yield* sql`
+      INSERT INTO factory_steering_control_changes (
+        mode, previous_mode, set_by, role, set_at, reason
+      ) VALUES (${mode}, 'open', 'environment-owner', 'owner', '2026-12-07T18:00:00.000Z', 'test')
+    `;
+    const launched = yield* launches.launch({
+      ...launchInput({ command: "command:spawned", thread: "thread:spawned" }),
+      createdBy: "agent",
+      creationSource: "mcp",
+      spawnerThreadId: ThreadId.make("thread:spawner"),
+    });
+    const [row] = yield* sql<{ readonly role: string }>`
+      SELECT role FROM factory_thread_roles WHERE thread_id = ${launched.threadId}
+    `;
+    assert.equal(row?.role, role);
+    const launch = yield* Effect.result(launchRole(launched.threadId));
+    if (role === "builder") {
+      assert.deepStrictEqual(launch, Result.succeed("builder"));
+    } else {
+      assert.isTrue(Result.isFailure(launch) && launch.failure.reason === "role_missing");
+    }
+  }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(config))));
+});

@@ -115,6 +115,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
@@ -123,6 +124,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -181,6 +183,7 @@ import {
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { isBuilderThread } from "../factory/builder/BuilderSessions.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1794,6 +1797,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const eventSink = yield* EventSinkV2;
   const commandReceipts = yield* CommandReceiptStoreV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  // B1-16: a builder thread gets a session of its own, so builder and stock threads never share one.
+  // With the factory on, a new thread's role is written later in the same command, so every thread
+  // gets one; with it off, only an existing builder row does.
+  const factoryDatabase = yield* SqlClient.SqlClient;
+  const factoryOn = Effect.gen(function* () {
+    const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
+    return enabled;
+  }).pipe(Effect.orElseSucceed(() => true));
+  const ownsSession = (threadId: ThreadId) =>
+    Effect.flatMap(factoryOn, (enabled) =>
+      enabled
+        ? Effect.succeed(true)
+        : isBuilderThread(threadId).pipe(
+            Effect.provideService(SqlClient.SqlClient, factoryDatabase),
+          ),
+    );
   const projects = yield* ProjectStore.ProjectStoreV2;
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -1910,9 +1929,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly providerInstanceId: ProviderInstanceId;
     readonly threadId: ThreadId;
   }) =>
-    input.adapter.getCapabilities().pipe(
-      Effect.flatMap((capabilities) =>
-        capabilities.sessions.supportsMultipleProviderThreadsPerSession
+    Effect.all([input.adapter.getCapabilities(), ownsSession(input.threadId)]).pipe(
+      Effect.flatMap(([capabilities, ownSession]) =>
+        capabilities.sessions.supportsMultipleProviderThreadsPerSession && !ownSession
           ? Effect.succeed(
               idAllocator.derive.providerSession({
                 providerInstanceId: input.providerInstanceId,
@@ -1924,6 +1943,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
       ),
     );
+
+  // B1-16: a builder bound to its instance's shared session before it had its own takes a new one.
+  const unsharedSessionId = (providerThread: OrchestrationV2ProviderThread | undefined) => {
+    if (
+      providerThread?.appThreadId == null ||
+      providerThread.providerSessionId !==
+        idAllocator.derive.providerSession({
+          providerInstanceId: providerThread.providerInstanceId,
+        })
+    ) {
+      return Effect.succeed(providerThread?.providerSessionId ?? undefined);
+    }
+    return isBuilderThread(providerThread.appThreadId).pipe(
+      Effect.provideService(SqlClient.SqlClient, factoryDatabase),
+      Effect.map((builder) =>
+        builder ? undefined : (providerThread.providerSessionId ?? undefined),
+      ),
+    );
+  };
 
   const makeEvent =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -3247,11 +3285,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             createdAt: now,
           })
           .pipe(mapQueuedStartError));
+      const queuedSessionId = yield* unsharedSessionId(queuedProviderThread);
       const providerSessionId =
         (!canResumeAcrossInstances &&
-        queuedProviderThread.providerSessionId !== null &&
-        !switchPlan?.releaseProviderSessionIds.includes(queuedProviderThread.providerSessionId)
-          ? queuedProviderThread.providerSessionId
+        queuedSessionId !== undefined &&
+        !switchPlan?.releaseProviderSessionIds.includes(queuedSessionId)
+          ? queuedSessionId
           : null) ??
         (yield* providerAdapters.get(queuedRun.providerInstanceId).pipe(
           Effect.flatMap((adapter) =>
@@ -9116,7 +9155,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       const providerSessionId =
-        reusableProviderThread?.providerSessionId ??
+        (yield* unsharedSessionId(reusableProviderThread)) ??
         (yield* mapDispatchError(command)(
           providerSessionIdFor({
             adapter,
@@ -18941,6 +18980,7 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | TaskFolderStore.TaskFolderStore
   | ThreadForkServiceV2
+  | SqlClient.SqlClient
 > = Layer.effect(OrchestratorV2, makeOrchestrator()).pipe(
   // Layers memoize by reference, so this is the tracker ThreadLaunchService holds workspaces in.
   Layer.provide(Layer.merge(ThreadCommandExecutor.layer, WorktreeSetupTracker.layer)),

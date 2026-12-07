@@ -1692,6 +1692,105 @@ describe("ClaudeAdapterV2 executable path", () => {
   );
 });
 
+describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
+  it.effect("runs a builder's CLI from the builder environment, as the builder user", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const opens: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
+        const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
+          {
+            instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+            displayName: undefined,
+            environment: [],
+            enabled: true,
+            config: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: "claude" },
+          },
+          {},
+        ).pipe(
+          Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-claude-builder-" })),
+          Effect.provideService(HostProcess.Environment, {
+            PATH: "/usr/bin:/bin",
+            HOME: "/Users/fabricated",
+            GITHUB_TOKEN: "fabricated-host-token",
+          }),
+          Effect.provideService(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, {
+            allocateSessionId: Effect.succeed("native-thread-claude-builder"),
+            open: (input) =>
+              Effect.sync(() => {
+                opens.push(input);
+                return {
+                  messages: Stream.never,
+                  offer: () => Effect.void,
+                  setModel: () => Effect.void,
+                  applyFlagSettings: () => Effect.void,
+                  setPermissionMode: () => Effect.void,
+                  renameSession: () => Effect.void,
+                  backgroundTasks: () => Effect.succeed(false),
+                  mcpServerStatus: Effect.succeed([]),
+                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
+                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
+                  mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+                  reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  stopTask: () => Effect.void,
+                  interrupt: Effect.void,
+                  close: Effect.void,
+                };
+              }),
+            forkSession: () => Effect.die("unused"),
+            subagentLaunchToolUseId: () => Effect.succeed(null),
+            subagentModel: () => Effect.succeed(null),
+            assertComplete: Effect.void,
+          }),
+        );
+        for (const [index, builder] of [undefined, { runAsUser: "t3builder" }].entries()) {
+          const threadId = ThreadId.make(`thread-claude-builder-${index}`);
+          const runtime = yield* adapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(`provider-session-claude-builder-${index}`),
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+            ...(builder === undefined ? {} : { builder }),
+          });
+          const providerThread = yield* runtime.ensureThread({
+            threadId,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          });
+          yield* runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId,
+              providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-claude-builder-${index}`),
+              text: "hello",
+              attachments: [],
+            }),
+          );
+        }
+        const [stock, builder] = opens;
+        assert.equal(stock?.options.env?.GITHUB_TOKEN, "fabricated-host-token");
+        assert.isUndefined(stock?.launchAs);
+        assert.isUndefined(builder?.options.env?.GITHUB_TOKEN);
+        assert.equal(builder?.options.env?.GIT_TERMINAL_PROMPT, "0");
+        assert.equal(builder?.options.env?.HOME, "/Users/fabricated");
+        assert.deepStrictEqual(builder?.launchAs, { runAsUser: "t3builder" });
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          ProviderInstallationGate.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+});
+
 describe("ClaudeAdapterV2 resumeThread", () => {
   it.effect("fails for a transcript without messages so a fresh session replaces it", () =>
     Effect.scoped(
