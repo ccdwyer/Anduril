@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -124,9 +125,10 @@ export const layerStopHolds = SteeringStopHolds.layer.pipe(
 
 /**
  * The classifier T3CODE_FACTORY_STEERING_CLASSIFIER names, or none. One value, so every user shares
- * one instance (layers memoize by reference).
+ * one instance (layers memoize by reference). It runs the server's own `claude`, so it brings the
+ * Node file system and process spawner with it rather than asking each runtime for them.
  */
-const layerClassifierModel = SteeringClassifierModel.layer;
+const layerClassifierModel = SteeringClassifierModel.layer.pipe(Layer.provide(NodeServices.layer));
 
 /** The abandoned-hold escalation's sweep, on routing's coordinator. */
 const layerResolution = SteeringResolution.layer.pipe(

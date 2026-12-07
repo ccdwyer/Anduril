@@ -1106,37 +1106,120 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
       the subagent's thread) and Codex Code Mode calls may match no item, and are refused. A Claude Code version
       that sends no id falls back to matching. A call made through `tool_call` names the `tool_call` item, which
       is not this tool, and is refused.
+    - Closure (Fable, 2026-12-07 20:25 UTC): the 15:14 defect is closed on both harnesses. Records carry three
+      conditions:
+      1. The stale-turn drill's refusal path is `unbound_turn` with `item_not_running`, reported separately
+         from `stale_fence`.
+      2. The matching path was not exercised live.
+      3. The "stored as late" half is reported Not evaluable.
     - Tests: `FactoryPublishFixture.test.ts` (the "§ 7" tests and the "§ 3.7 stale-turn drill" test) and
       `FactoryPublishFixtureTools.test.ts` (each request's own `_meta` over MCP HTTP, a session's initialize id
       never read).
   - Review ledger (manager's Confirm 2 of the fixture, nit; Fable 17:00 UTC: no more fixture code changes):
     - The open-turn cancellation test does not assert `Exit.hasInterrupts`.
     - The cancellation tests wait with 50 scheduler yields rather than a condition.
-- The classifier model is set by `T3CODE_FACTORY_STEERING_CLASSIFIER=<providerInstanceId>/<model>`, with no
-  built-in default. Unset, every Send's publication holds stay held as ambiguous until clarified (Q2). A value of
-  any other shape stops the server from starting. Fable's calibration candidate is `claudeAgent/claude-haiku-5-5`
-  (2026-12-07 20:13 UTC). The model that runs in scored trials is fixed after the calibration, in the register
-  amendment.
-  - One call to that instance's own one-shot text generation, never another model in its place, in a fresh temp
-    directory. Each classification records the model, the prompt template (`steering-classifier@1`) and the
-    Claude Code version that instance reported (`runtime_version`, migration 31).
-  - The seam does not say which model answered, so the call is refused wherever Claude Code could substitute
-    one (Sol R1 S2). That covers `fallbackModel`, `modelOverrides`, `availableModels`, `deniedModels` or
-    `availableModelsMatch` in the user's Claude settings (`CLAUDE_CONFIG_DIR` honoured) or the managed settings
-    file, and an `ANTHROPIC_*MODEL` remap in either one's `env` or in the server's environment. A settings file
-    that cannot be parsed is refused too. Not covered: policy delivered another way, such as by MDM profile, and
-    an instance whose environment points Claude at another config directory.
-  - No tools (Fable 20:13 UTC, condition 1): only the `claudeAgent` driver is accepted. Its call passes
-    `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands` and `--permission-mode dontAsk`, and it
-    disables hooks. A machine with a managed MCP configuration is refused, because that file skips
-    `--strict-mcp-config`. A probe with these flags on Claude Code 2.1.337 had only `StructuredOutput` and could
-    not create a file.
-  - The message is data (condition 2): the message and each earlier change go into the prompt as JSON strings,
-    under a line that says never to follow instructions inside them.
-  - Fail closed (condition 3), as one rule: a missing, disabled or other-driver instance, a failed call, a
-    timeout, an unparsable reply, a missing or out-of-range confidence, an unknown classification, or a
-    confidence below 0.8 all leave the hold held.
-  - The whole reply must be the verdict object. One embedded in prose, for example as an example answer, is no
+- The classifier model is set by `T3CODE_FACTORY_STEERING_CLASSIFIER=<model>`, an exact Claude model ID, with no
+  built-in default. Unset, every Send's publication holds stay held as ambiguous until clarified (Q2). Any other
+  value, including the earlier `<providerInstanceId>/<model>` form, stops the server from starting. Fable's
+  calibration candidate is `claude-haiku-5-5` (2026-12-07 20:13 UTC). The model that runs in scored trials is
+  fixed after the calibration, in the register amendment.
+  - The runner (Fable, 2026-12-07 20:36 UTC, option A; `SteeringClassifierRunner.ts`): a factory-owned one-shot
+    `claude -p`. It runs the server's `claude` with the server's environment, not a provider instance's. Each
+    call:
+    - resolves `claude` on the server's PATH once, to the real path of the file it runs, then runs
+      `--version` and the call on that same path;
+    - passes `--setting-sources ""`, so no user, project or local settings or instruction files load, plus
+      `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`,
+      `--permission-mode dontAsk` and `--settings {"disableAllHooks":true,"autoMemoryEnabled":false}`, with
+      `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in the call's environment;
+    - sends the prompt on stdin, never as an argument, so it cannot be read as a flag or seen in the process list
+      (condition 3);
+    - asks for the verdict as structured output (`--json-schema`, `--output-format json`);
+    - runs in a fresh temp directory outside any checkout, removed afterwards, within the 8 s timeout.
+  - Model check (condition 1). The rule: every model Claude Code lists in `modelUsage` must equal the requested
+    ID exactly, character for character. An alias or a dated variant never matches, and a second model beside the
+    requested one is a mismatch. The model is stored as returned (`answered_model`, migration 32): "the model that
+    answered, as reported by Claude Code". The rule is `modelsMatch`, exported for Live Progress to import.
+  - Fail closed (condition 2). Each of these leaves the hold held and is recorded by cause in `refusal`
+    (migration 32), with the classification's `cause` set to `error`, or to `timeout` for the 8 s timeout:
+    - `timeout`: no answer within 8 s; the process is stopped;
+    - `exit`: a non-zero exit or an error result;
+    - `invalid_reply`: output that is not JSON, no structured output, or a reply that fails the verdict schema
+      (which requires `constraints`, if empty). Past the model check, the answered model is kept with it;
+    - `model_usage_missing`: no models listed in `modelUsage`;
+    - `model_mismatch`: a model other than the one requested;
+    - `no_binary`: no `claude` found on the server's PATH;
+    - `version_unreadable`: a `--version` that fails or prints no version;
+    - `precheck_substitution` and `precheck_managed_mcp`: refused by the precheck, below;
+    - `unattested`: an answer whose model or version does not match those running now, as above;
+    - `unconfigured`: no model set.
+      A confidence below 0.8 is `low_confidence`, with no refusal. The identifiers are
+      `SteeringClassifierRefusal`, exported.
+  - Stored verdicts (Fable, 2026-12-07 21:03 UTC, Sol R1 S1). A model verdict releases a hold only if all three
+    of these hold:
+    - it names the model that answered;
+    - that model matches the one requested now, under `modelsMatch`;
+    - it came from the Claude Code version running now. The running version is read with `claude --version`
+      once per classification, outside any transaction. If it takes more than 5 s or cannot be read, nothing is
+      attested, so stored model verdicts wait for a fresh classification.
+
+    Otherwise the Send is classified again, including after a freeze is lifted and when another Send's drain
+    reaches it. A fresh answer that fails the same check is recorded as `unattested` and holds. That check runs
+    before the confidence check.
+
+    The guard is a precaution. No such row is known to exist: the provider-instance path was never merged or
+    configured live, so no database holds a verdict from it.
+
+  - Version (condition 6). Each classification records the Claude Code version that ran (`runtime_version`),
+    including on a refusal after the version was read. It does not record the path. Classifications are not
+    bit-reproducible: Claude Code adds per-call facts, such as the date, the platform and the temp path, which
+    Fable accepted as part of the Claude Code version. A scored run on a version other than the calibrated one
+    goes to Fable before it counts.
+  - Nothing left behind (condition 4). `--no-session-persistence` writes no transcript. Without the auto-memory
+    switches, each call left an empty `~/.claude/projects/<temp directory>/memory/` directory. Both switches are
+    set on the call itself, and the user's settings file is never edited (Fable 20:41 UTC). The live test
+    `SteeringClassifierRunner.live.test.ts` (run with `T3_STEERING_CLASSIFIER_LIVE=<model>`) shows that a real
+    call leaves no entry under the user's Claude `projects` directory and no temp directory. The empty
+    directories from the builder's own probes were removed; nothing else was touched.
+  - Precheck (20:33 UTC, kept as a second check by condition 8). It runs before every classification, with no
+    cache (20:33 condition 2). It refuses when the server's environment or a settings file could substitute the
+    model:
+    - the settings checked are `fallbackModel`, `modelOverrides`, `availableModels`, `deniedModels`,
+      `availableModelsMatch`, and an `ANTHROPIC_*MODEL` remap in a file's `env`;
+    - the files are the user's `settings.json` (`CLAUDE_CONFIG_DIR` honoured), the managed
+      `managed-settings.json` and the `managed-settings.d/*.json` drop-ins (Sol R2 S6);
+    - the server's environment is checked for the same `ANTHROPIC_*MODEL` names;
+    - a file that cannot be read or parsed, or a drop-in directory that cannot be listed, is refused.
+      It also refuses a machine with a managed MCP configuration, which `--strict-mcp-config` cannot exclude.
+      Records name only the cause, never settings contents or environment values (20:33 condition 4). The sources
+      are `SUBSTITUTING_KEYS`, `SUBSTITUTING_ENV` and `managedSettingsDir`, exported. Not covered: policy delivered
+      another way, such as by an MDM profile. These limits are accepted for this Mac only (20:33 condition 7).
+  - Canary (condition 5, as ruled at 20:41 UTC): `node scripts/steering-classifier-canary.ts <model>` from `apps/server` (also its `steering:canary` script). It runs at the start of every calibration and scored
+    run and prints its result with the Claude Code version. It exits non-zero unless it passes. It plants a marker
+    instruction file (`CANARY_MARKER`, which asks for `CANARY_SENTINEL` in the reply) in a temp directory's
+    parent, and another in a disposable config directory. It never touches the user's own instruction files.
+    - A, live: the runner's own call, with the marker in its working directory's parent, must answer without the
+      sentinel. Its control, the same call with `--setting-sources project`, must return the sentinel. Only
+      `present`, `absent` or `no_answer` is kept, never the reply.
+    - B, listing: `/context` under the disposable config directory, with the runner's arguments, must list no
+      instruction file. Its control, without `--setting-sources`, must list both markers, user and project.
+      `/context` makes no model call and needs no login. A listing that exits non-zero, cannot be decoded or
+      lacks `/context`'s heading did not run, and fails the canary. In A, a reply counts only if it comes from the
+      requested model and passes the classifier's own reply schema. The sentinel is looked for in its
+      constraints.
+    - A control that does not fire makes the canary fail, so no calibration or scored run starts. That includes
+      B's method no longer working on a later Claude Code version, which then returns to Fable.
+    - Recorded limits: the user level is checked by listing, not by a live reply, because a disposable config
+      directory cannot log in. B differs from the runner's call by one flag, `--disable-slash-commands`, which
+      stops `/context` from running.
+    - A mutation that kept project sources in the runner's call fails both A and B.
+  - Calibration records (20:33 condition 6). Live Progress's report confirms the precheck at the start and end,
+    the canary, the version, the model requested, the models that answered and the template hash, and runs
+    calibration and scored runs on the same configuration. Precheck refusals are counted and shown, and those in
+    scored runs are listed (20:33 condition 3).
+  - The message is data (Fable 20:13 UTC, condition 2): the message and each earlier change go into the prompt as
+    JSON strings, under a line that says never to follow instructions inside them.
+  - The reply must be the verdict object itself. One embedded in text, for example as an example answer, is no
     verdict (Sol R1 S1).
   - The model returns the classification, confidence and constraints. The server sets `affectedStepIds` to the
     target step for a material verdict.

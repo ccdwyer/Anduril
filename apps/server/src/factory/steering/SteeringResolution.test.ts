@@ -25,6 +25,7 @@ import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
 import * as SteeringResolution from "./SteeringResolution.ts";
+import * as FakeSteeringClassifierModel from "./testing/FakeSteeringClassifierModel.ts";
 import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
 
 const requestId = FactoryRequestId.make("request:1");
@@ -88,10 +89,7 @@ const testLayerOn = (
     Layer.provideMerge(
       Layer.succeed(
         SteeringClassifierModel.SteeringClassifierModel,
-        SteeringClassifierModel.SteeringClassifierModel.of({
-          classify: () => Effect.succeed(verdict(classification)),
-          version: { model: "test-model", promptTemplate: "classifier@1" },
-        }),
+        FakeSteeringClassifierModel.make(() => Effect.succeed(verdict(classification))),
       ),
     ),
     Layer.provideMerge(FactoryDrainControl.layer),
@@ -456,10 +454,7 @@ it.effect("withdrawing an earlier pending Send lets a queued material Send apply
           Layer.provideMerge(
             Layer.succeed(
               SteeringClassifierModel.SteeringClassifierModel,
-              SteeringClassifierModel.SteeringClassifierModel.of({
-                classify: () => Deferred.await(gate),
-                version: { model: "test-model", promptTemplate: "classifier@1" },
-              }),
+              FakeSteeringClassifierModel.make(() => Deferred.await(gate)),
             ),
           ),
           Layer.provideMerge(FactoryDrainControl.layer),

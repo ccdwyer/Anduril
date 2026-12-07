@@ -843,16 +843,15 @@ it.effect("the runtime classifies with the model its setting names, and refuses 
         Effect.map((error) => error._tag),
         Effect.option,
       );
+    // The old <instance>/<model> form names no model ID, so it no longer starts.
     assert.deepStrictEqual(
-      yield* failure({ T3CODE_FACTORY_STEERING_CLASSIFIER: "claude-haiku-5-5" }),
+      yield* failure({ T3CODE_FACTORY_STEERING_CLASSIFIER: "claudeAgent/claude-haiku-5-5" }),
       Option.some("SteeringClassifierConfigInvalid"),
     );
     // Unset or well-formed, it starts; the model is reached only when a Send is classified.
     assert.isTrue(Option.isNone(yield* failure({})));
     assert.isTrue(
-      Option.isNone(
-        yield* failure({ T3CODE_FACTORY_STEERING_CLASSIFIER: "claudeAgent/claude-haiku-5-5" }),
-      ),
+      Option.isNone(yield* failure({ T3CODE_FACTORY_STEERING_CLASSIFIER: "claude-haiku-5-5" })),
     );
   }),
 );
