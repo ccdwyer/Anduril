@@ -53,12 +53,13 @@ const verdict = (
 
 const testLayer = (
   classify: SteeringClassifierModel.SteeringClassifierModel["Service"]["classify"],
+  attestation?: SteeringClassifierModel.SteeringClassifierUnattested,
 ) =>
   Layer.mergeAll(SteeringClassification.layer, SteeringReceipts.layer).pipe(
     Layer.provideMerge(
       Layer.succeed(
         SteeringClassifierModel.SteeringClassifierModel,
-        FakeSteeringClassifierModel.make(classify),
+        FakeSteeringClassifierModel.make(classify, attestation),
       ),
     ),
     Layer.provideMerge(FactoryDrainControl.layer),
@@ -770,6 +771,56 @@ it.effect("a fresh answer that names no model, or another, is recorded as a refu
       ),
     ),
   ),
+);
+
+// Fable 21:22 UTC: with no version attested, a stored verdict waits and the Send is judged again;
+// the fresh answer is refused with why nothing is attested, so reports count the waits by cause.
+it.effect.each(["attestation_timeout", "no_binary", "version_unreadable"] as const)(
+  "with the version check refused as %s, a stored verdict waits and the refusal says why",
+  (refusal) => {
+    let calls = 0;
+    return Effect.gen(function* () {
+      const receipts = yield* SteeringReceipts.SteeringReceipts;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      const sql = yield* SqlClient.SqlClient;
+      yield* receipts.receive(makeSend());
+      // Stored from the model and version that ran before the check failed.
+      yield* sql`
+        INSERT INTO factory_steering_classifications (
+          command_id, attempt, evaluated_revision, classification, cause, confidence,
+          affected_step_ids_json, constraints_json, model, prompt_template, runtime_version,
+          answered_model, classified_at
+        ) VALUES (
+          'command:a', 1, 0, 'immaterial', 'model', 0.99, '[]', '[]', 'test-model',
+          'classifier@1', '0.0.0-test', 'test-model', '2026-12-07T20:00:00.000Z'
+        )
+      `;
+      const outcome = yield* classification.classify(CommandId.make("command:a"));
+      assert.strictEqual(outcome.classification, "ambiguous");
+      assert.strictEqual(calls, 1);
+      assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+      assert.deepStrictEqual(
+        (yield* sql<{ readonly cause: string; readonly refusal: string | null }>`
+          SELECT cause, refusal FROM factory_steering_classifications ORDER BY attempt
+        `).map((row) => [row.cause, row.refusal]),
+        [
+          ["model", null],
+          ["error", refusal],
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        testLayer(
+          () =>
+            Effect.sync(() => {
+              calls += 1;
+              return verdict("immaterial");
+            }),
+          { refusal },
+        ),
+      ),
+    );
+  },
 );
 
 it.effect("another Send's unattested verdict is not applied by this Send's drain", () =>

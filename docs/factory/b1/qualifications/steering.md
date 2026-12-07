@@ -1151,7 +1151,9 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     - `no_binary`: no `claude` found on the server's PATH;
     - `version_unreadable`: a `--version` that fails or prints no version;
     - `precheck_substitution` and `precheck_managed_mcp`: refused by the precheck, below;
-    - `unattested`: an answer whose model or version does not match those running now, as above;
+    - `attestation_timeout`: the version check, below, took more than 5 s;
+    - `unattested`: an answer whose model or version does not match those running now, as above. It is used
+      only for a real mismatch;
     - `unconfigured`: no model set.
       A confidence below 0.8 is `low_confidence`, with no refusal. The identifiers are
       `SteeringClassifierRefusal`, exported.
@@ -1164,8 +1166,20 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
       attested, so stored model verdicts wait for a fresh classification.
 
     Otherwise the Send is classified again, including after a freeze is lifted and when another Send's drain
-    reaches it. A fresh answer that fails the same check is recorded as `unattested` and holds. That check runs
-    before the confidence check.
+    reaches it. A fresh answer that fails the same check holds, and that check runs before the confidence check.
+
+  - Waits counted by cause (Fable, 2026-12-07 21:22 UTC). Each classification row records why nothing was
+    attested, so a report shows a slow or missing binary as its own cause, not as holds that never clear:
+    - the version check found no `claude`: `no_binary`;
+    - it failed or printed no version: `version_unreadable`;
+    - it took more than 5 s: `attestation_timeout`;
+    - it read a version, but the answer's model or version differs from the one running now: `unattested`.
+
+    These are recorded when the call itself returns a verdict. When the call fails, its own refusal is recorded
+    instead: a version read that stalls in the call too ends as `timeout` at 8 s, not `attestation_timeout`.
+
+    Limit: the rows count classifications, not each time a hold waited. When another Send's drain reaches a held
+    Send and nothing is attested, that Send waits without a new row until its own classification runs.
 
     The guard is a precaution. No such row is known to exist: the provider-instance path was never merged or
     configured live, so no database holds a verdict from it.

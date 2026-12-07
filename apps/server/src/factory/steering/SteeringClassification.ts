@@ -162,7 +162,9 @@ interface ClassificationRow {
 const isStale = (row: ClassificationRow, current: number) =>
   row.classification === "immaterial" && row.evaluated_revision < current;
 
-type Attestation = SteeringClassifierModel.SteeringClassifierAttestation | null;
+type Attestation =
+  | SteeringClassifierModel.SteeringClassifierAttestation
+  | SteeringClassifierModel.SteeringClassifierUnattested;
 
 /**
  * Fable 21:03 UTC: a model verdict releases a hold only when it names the model that answered,
@@ -174,7 +176,7 @@ const isAttested = (
   now: Attestation,
 ) =>
   row.cause !== "model" ||
-  (now !== null &&
+  (!("refusal" in now) &&
     row.answered_model !== null &&
     SteeringClassifierRunner.modelsMatch(now.model, [row.answered_model]) &&
     row.runtime_version === now.runtimeVersion);
@@ -248,7 +250,8 @@ const make = Effect.gen(function* () {
       Effect.flatMap((answer) =>
         Effect.map(decodeVerdict(answer), (verdict): Judged => ({
           // An answer from another model or version is refused first, whatever it says, so a
-          // fresh model verdict is never stale at once (Sol R2 S1).
+          // fresh model verdict is never stale at once (Sol R2 S1). With nothing attested now,
+          // the refusal is why (Fable 21:22 UTC); `unattested` is a real mismatch only.
           ...(!isAttested(
             {
               cause: "model",
@@ -257,7 +260,7 @@ const make = Effect.gen(function* () {
             },
             now,
           )
-            ? { ...fallback("error"), refusal: "unattested" }
+            ? { ...fallback("error"), refusal: "refusal" in now ? now.refusal : "unattested" }
             : verdict.classification !== "ambiguous" && verdict.confidence < MIN_CONFIDENCE
               ? fallback("low_confidence")
               : { verdict, cause: "model" }),

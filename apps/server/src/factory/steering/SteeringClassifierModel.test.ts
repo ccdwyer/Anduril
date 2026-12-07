@@ -550,14 +550,49 @@ it.effect.each(failsClosed)("fails closed on $name: the hold stays", (failure) =
   }).pipe(Effect.provide(liveLayer(failure.fake, failure.machine))),
 );
 
-it.effect("a version check that never answers attests nothing (Sol R2 S7)", () =>
+it.effect("a version check that never answers attests nothing (Sol R2 S7), and says so", () =>
   Effect.gen(function* () {
     const model = yield* SteeringClassifierModel.SteeringClassifierModel;
     const fiber = yield* Effect.forkChild(model.attestation);
     yield* Effect.yieldNow;
     yield* TestClock.adjust("5 seconds");
-    assert.isNull(yield* Fiber.join(fiber));
+    assert.deepStrictEqual(yield* Fiber.join(fiber), { refusal: "attestation_timeout" });
   }).pipe(Effect.provide(liveLayer({ versionHangs: true }))),
+);
+
+// Fable 21:22 UTC: a version check that fails attests nothing, and keeps why.
+const versionChecks: ReadonlyArray<{
+  readonly name: string;
+  readonly fake: Fake;
+  readonly attestation: unknown;
+}> = [
+  {
+    name: "no claude on the server's PATH",
+    fake: { absent: true },
+    attestation: { refusal: "no_binary" },
+  },
+  {
+    name: "a version that cannot be read",
+    fake: { version: "unknown\n" },
+    attestation: { refusal: "version_unreadable" },
+  },
+  {
+    name: "a failing version check",
+    fake: { versionExitCode: 1 },
+    attestation: { refusal: "version_unreadable" },
+  },
+  {
+    name: "a readable version",
+    fake: {},
+    attestation: { model: MODEL, runtimeVersion: "2.1.337" },
+  },
+];
+
+it.effect.each(versionChecks)("the version check, given $name", (check) =>
+  Effect.gen(function* () {
+    const model = yield* SteeringClassifierModel.SteeringClassifierModel;
+    assert.deepStrictEqual(yield* model.attestation, check.attestation);
+  }).pipe(Effect.provide(liveLayer(check.fake))),
 );
 
 it.effect("unconfigured, every Send holds and no stored model verdict is attested", () =>
@@ -571,7 +606,7 @@ it.effect("unconfigured, every Send holds and no stored model verdict is atteste
       [["error", "unconfigured"]],
     );
     const model = yield* SteeringClassifierModel.SteeringClassifierModel;
-    assert.isNull(yield* model.attestation);
+    assert.deepStrictEqual(yield* model.attestation, { refusal: "unconfigured" });
   }).pipe(
     Effect.provide(
       Layer.mergeAll(SteeringClassification.layer, SteeringReceipts.layer).pipe(
