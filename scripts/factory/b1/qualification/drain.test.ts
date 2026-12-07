@@ -784,6 +784,17 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     // Sol S2: routed without its own continuation before the lift is not joined.
     assert.strictEqual(heldShape(routed("none")), "");
     assert.strictEqual(heldShape(routed("after")), "");
+    // Sol R2 S5: two received Sends and no recorded lift stood at no lift.
+    const unlifted = record();
+    assert.strictEqual(
+      heldShape({
+        ...unlifted,
+        events: unlifted.events.filter(
+          (each) => (each.payload as { mode?: string }).mode !== "open",
+        ),
+      }),
+      "",
+    );
     const mixed = record({
       sends: [
         sent("under_drain", "delivered", 2),

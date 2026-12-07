@@ -47,14 +47,15 @@ export function heldShape(record: DrainTrialRecord): string {
   const sends = (["new_turn_1", "new_turn_2"] as const).map((label) =>
     record.sends.find((each) => each.label === label),
   );
-  if (sends.every((each) => each?.stateBeforeLift === "received"))
-    return "; both new-turn Sends were still received at the lift";
-  // Sol S2: routed alone does not say joined; each needs its own continuation before the lift.
+  // Sol R2 S5: with no recorded lift, neither shape stood "at the lift".
   const lift = record.events.find(
     (event) => payloadOf(event).type === "control.changed" && payloadOf(event).mode === "open",
   );
+  if (lift === undefined) return "";
+  if (sends.every((each) => each?.stateBeforeLift === "received"))
+    return "; both new-turn Sends were still received at the lift";
+  // Sol S2: routed alone does not say joined; each needs its own continuation before the lift.
   const joined = (commandId: string | undefined) =>
-    lift !== undefined &&
     record.events.some(
       (event) =>
         event.seq < lift.seq &&
