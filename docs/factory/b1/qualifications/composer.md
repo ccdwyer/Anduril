@@ -208,6 +208,31 @@ hand-off still unbound when its window closes is `not_determined` with blind sou
 - Tests: one browser test covers the class names, the label fallback, the deadline row and the rows with no wait; the Q4 test adds the
   `unclassified` and `prune` sources; the presentation test checks the blind source is carried.
 
+## Escalate a Blocked correction (B1-13)
+
+Fable ruled at 06:16 UTC, restated 18:08 UTC: escalate only records and shows; any Blocked reason; the author or the
+project owner; one per command; never automatic; works under drain and freeze. Steering's `f4dbd590f8` adds
+`factory.steering.escalate` and the receipt's `blockedEscalation { by, recipient, reason, atMs }`. The composer's side:
+
+- Every Blocked row offers "Escalate to the project owner" beside Stop, once the server has given the Blocked reason.
+  The Send's own reply has none, so the row waits for the status. The control mode is not read, so it is offered under
+  drain and freeze.
+- Once `blockedEscalation` is set the button goes, and the row reads "Escalated to the project owner at {time}". A
+  recipient other than the environment's own session is named: "Escalated to the project owner, {recipient}, at
+  {time}".
+- The escalation keeps the reason it was made with. When the row no longer reads that reason, for example after a
+  late delivery, it adds a past-tense line with no instruction, such as "It was escalated because the agent's turn
+  ended before it took this". The Stop advice stays on the live Blocked headline.
+- The composer does not read the RPC result: the refetched state shows the escalation, so a repeat (`existing`) reads
+  the same. A refusal is a toast: `not_blocked` "That correction is no longer blocked.", `unknown_command` the
+  existing "no record" text, `not_permitted` and `store` as for the other actions.
+- Under Q9 one principal holds every role, so the author and the owner are the same person and the button is shown
+  to them. A session the server names no author for cannot act, so it is not offered the button; a recorded
+  escalation still shows.
+- Tests: the presentation test covers the button's place, the missing reason, the session with no author and the
+  escalated record after the command moves on; a browser test covers the press under freeze, the escalated line and
+  the moved-on reason; the connection test maps both escalate refusals.
+
 ## Command ids: client side of Fable's 19:48 and 19:55 UTC rules
 
 Fable made two checks scoring prerequisites (19:48 UTC): a malformed `commandId` is refused at receipt, and a repeat
@@ -236,9 +261,6 @@ non-empty id. The composer's side:
 
 Open, not scoring prerequisites unless a later ruling says so:
 
-- Escalate on a Blocked delivery (`factory.steering.escalate`, B1-13) is a scoring prerequisite (Fable, 06:16 UTC,
-  restated 18:08 UTC). Steering builds the command; the composer adds the button and the escalated line with it.
-  Until then a Blocked row offers Stop.
 - Sends kept for retry live in one browser's storage. Another browser or device does not retry them.
 - S17 (declined nit): a queued-run edit draft would share the viewed thread's recipient entry. The steering composer
   has no queued-run edit path today.

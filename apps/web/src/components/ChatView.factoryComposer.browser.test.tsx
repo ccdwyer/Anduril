@@ -121,6 +121,7 @@ const factoryConnection = (
     withdraw: async () => {},
     clarify: async () => {},
     stop: async () => "delivered",
+    escalate: async () => {},
   },
   formatServerTime: (ms) => String(ms),
   formatServerDateTime: (ms) => String(ms),

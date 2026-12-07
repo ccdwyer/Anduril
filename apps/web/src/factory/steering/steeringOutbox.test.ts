@@ -49,6 +49,7 @@ const noStatus: SteeringCommandStatus = {
   notApplied: null,
   verified: null,
   escalation: null,
+  blockedEscalation: null,
   duplicateAtMs: null,
 };
 
@@ -334,7 +335,7 @@ describe("presentSteeringCommand", () => {
       waitClass: null,
       label: null,
     });
-    expect(view.actions).toEqual(["stop"]);
+    expect(view.actions).toEqual(["stop", "escalate"]);
   });
 
   it("offers Send again only where the agent definitely never got the correction", () => {
@@ -345,6 +346,7 @@ describe("presentSteeringCommand", () => {
     ] as const) {
       expect(presentRecord({ deliveryState: "blocked" }, { blockedReason }).actions).toEqual([
         "stop",
+        "escalate",
         "resend",
       ]);
     }
@@ -352,6 +354,7 @@ describe("presentSteeringCommand", () => {
     for (const blockedReason of ["adapter_error", "no_next_turn", "tool_wait_deadline"] as const) {
       expect(presentRecord({ deliveryState: "blocked" }, { blockedReason }).actions).toEqual([
         "stop",
+        "escalate",
       ]);
     }
   });
@@ -363,6 +366,7 @@ describe("presentSteeringCommand", () => {
     })[0]!;
     expect(presentSteeringCommand(entry, { canQueue: true }).actions).toEqual([
       "stop",
+      "escalate",
       "resend",
       "queue_next_turn",
     ]);
@@ -373,7 +377,7 @@ describe("presentSteeringCommand", () => {
       type: "received",
       record: record({ deliveryState: "blocked" }, { blockedReason: "adapter_error" }),
     })[0]!;
-    expect(presentSteeringCommand(entry, { canQueue: true }).actions).toEqual(["stop"]);
+    expect(presentSteeringCommand(entry, { canQueue: true }).actions).toEqual(["stop", "escalate"]);
   });
 
   // Q8: a Claude correction that missed its turn may still run; anything but Stop could apply it
@@ -384,7 +388,10 @@ describe("presentSteeringCommand", () => {
         type: "received",
         record: record({ deliveryState: "blocked" }, { blockedReason }),
       })[0]!;
-      expect(presentSteeringCommand(entry, { canQueue: true }).actions).toEqual(["stop"]);
+      expect(presentSteeringCommand(entry, { canQueue: true }).actions).toEqual([
+        "stop",
+        "escalate",
+      ]);
       const held = presentRecord(
         {
           deliveryState: "blocked",
@@ -400,7 +407,7 @@ describe("presentSteeringCommand", () => {
         },
         { blockedReason },
       );
-      expect(held.actions).toEqual(["clarify", "withdraw", "stop"]);
+      expect(held.actions).toEqual(["clarify", "withdraw", "stop", "escalate"]);
     }
   });
 
@@ -411,7 +418,11 @@ describe("presentSteeringCommand", () => {
       type: "received",
       record: record({ deliveryState: "blocked" }, { blockedReason: "session_ended_unrun" }),
     })[0]!;
-    expect(presentSteeringCommand(entry, { canQueue: true }).actions).toEqual(["stop", "resend"]);
+    expect(presentSteeringCommand(entry, { canQueue: true }).actions).toEqual([
+      "stop",
+      "escalate",
+      "resend",
+    ]);
   });
 
   it("offers neither Send again nor Queue once a command was sent again", () => {
@@ -428,7 +439,7 @@ describe("presentSteeringCommand", () => {
       now: 2_000,
     })[0]!;
     const view = presentSteeringCommand(entry, { canQueue: true }, newer);
-    expect(view.actions).toEqual(["stop"]);
+    expect(view.actions).toEqual(["stop", "escalate"]);
     expect(view.resentAs).toEqual({ kind: "unsent" });
     expect(view.duplicateAtMs).toBe(9_000);
     expect(presentSteeringCommand(newer).resendOfEarlier).toBe(true);
@@ -440,15 +451,44 @@ describe("presentSteeringCommand", () => {
       record: record({ deliveryState: "blocked" }, { blockedReason: "no_open_turn" }),
     })[0]!;
     const other = { canQueue: true, author: SteeringAuthorId.make("pm:bob") };
-    expect(presentSteeringCommand(entry, other).actions).toEqual(["stop"]);
+    expect(presentSteeringCommand(entry, other).actions).toEqual(["stop", "escalate"]);
     const own = { canQueue: true, author: entry.send.author };
     expect(presentSteeringCommand(entry, own).actions).toEqual([
       "stop",
+      "escalate",
       "resend",
       "queue_next_turn",
     ]);
   });
 
+  it("offers Escalate beside Stop once the server gives the reason, and only until it is escalated", () => {
+    // The Send's own reply has no reason yet.
+    expect(presentRecord({ deliveryState: "blocked" }).actions).toEqual(["stop"]);
+    const escalation = {
+      by: SteeringAuthorId.make("environment-owner"),
+      recipient: SteeringAuthorId.make("environment-owner"),
+      reason: "adapter_error" as const,
+      atMs: 5,
+    };
+    const escalated = presentRecord(
+      { deliveryState: "blocked" },
+      { blockedReason: "adapter_error", blockedEscalation: escalation },
+    );
+    expect(escalated.actions).toEqual(["stop"]);
+    expect(escalated.escalated).toEqual(escalation);
+    // The record stays once the command moves on.
+    expect(
+      presentRecord({ deliveryState: "delivered" }, { blockedEscalation: escalation }).escalated,
+    ).toEqual(escalation);
+    // A session the server names no author for is not offered Escalate.
+    const entry = settleSteeringSend(queued(), commandId, {
+      type: "received",
+      record: record({ deliveryState: "blocked" }, { blockedReason: "adapter_error" }),
+    })[0]!;
+    expect(presentSteeringCommand(entry, { canQueue: false, author: null }).actions).toEqual([
+      "stop",
+    ]);
+  });
   it("does not count a refused Send again as the replacement", () => {
     const resend = (id: string) => ({ ...send(CommandId.make(id)), resendOf: commandId });
     const refused = (

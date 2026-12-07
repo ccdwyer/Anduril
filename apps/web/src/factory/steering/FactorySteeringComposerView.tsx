@@ -5,6 +5,8 @@ import type {
   FactoryStepId,
   SteeringAuthorId,
   SteeringBlindSource,
+  SteeringBlockedEscalation,
+  SteeringBlockedReason,
   SteeringConfirmation,
   SteeringNotAppliedCause,
 } from "@t3tools/contracts";
@@ -58,6 +60,7 @@ export interface FactorySteeringComposerViewProps {
   readonly onStop: (stepId: FactoryStepId) => void;
   readonly onConfirm: (commandId: CommandId, seen: FactoryIntentRevision) => void;
   readonly onWithdraw: (commandId: CommandId) => void;
+  readonly onEscalate: (commandId: CommandId) => void;
   readonly onClarify: (commandId: CommandId, classification: "immaterial" | "material") => void;
   readonly onQueueNextTurn: (commandId: CommandId) => void;
   readonly onResend: (commandId: CommandId) => void;
@@ -292,6 +295,13 @@ function CommandList(
                 {duplicateText(props.formatServerTime(view.duplicateAtMs), gt)}
               </p>
             )}
+            {view.escalated === null ? null : (
+              <EscalatedText
+                escalated={view.escalated}
+                headline={view.headline}
+                formatServerTime={props.formatServerTime}
+              />
+            )}
             <Actions view={view} {...props} entry={entry} />
           </li>
         );
@@ -485,6 +495,58 @@ function notAppliedText(
 /** The server's author id for the environment's own session; any other id is shown as it is. */
 const ENVIRONMENT_OWNER = "environment-owner";
 
+// Past tense and with no instruction: the command may have moved on since (Sol S4).
+function escalatedReasonText(reason: SteeringBlockedReason, gt: Translate): string {
+  switch (reason) {
+    case "adapter_cannot_deliver":
+      return gt`It was escalated because this agent could not take a correction during a run`;
+    case "no_open_turn":
+      return gt`It was escalated because the agent had no turn open to take it`;
+    case "no_next_turn":
+      return gt`It was escalated because it could not be carried into the agent's next turn`;
+    case "adapter_refused":
+      return gt`It was escalated because the agent's turn would not take it`;
+    case "target_kept_changing":
+      return gt`It was escalated because the step kept restarting`;
+    case "tool_wait_deadline":
+      return gt`It was escalated because it waited past the deadline for a running tool`;
+    case "adapter_error":
+      return gt`It was escalated because the hand-off to the agent did not go through`;
+    case "queued_after_turn":
+      return gt`It was escalated because the agent's turn ended before it took this`;
+    case "ran_after_turn":
+      return gt`It was escalated because it reached the agent after its turn ended`;
+    case "session_ended_unrun":
+      return gt`It was escalated because the agent's session ended with this still queued`;
+  }
+}
+
+/**
+ * B1-13: an escalation only records and shows (Fable 06:16 UTC). It keeps the Blocked reason it
+ * was made with, shown once the row no longer reads that reason.
+ */
+function EscalatedText(props: {
+  readonly escalated: SteeringBlockedEscalation;
+  readonly headline: SteeringCommandHeadline;
+  readonly formatServerTime: (serverMs: number) => string;
+}) {
+  const gt = useGT();
+  const { escalated, headline } = props;
+  const time = props.formatServerTime(escalated.atMs);
+  const recipient = escalated.recipient;
+  const sameReason = headline.kind === "blocked" && headline.reason === escalated.reason;
+  return (
+    <div className="text-muted-foreground" data-testid="factory-command-escalated">
+      <p>
+        {recipient === ENVIRONMENT_OWNER
+          ? gt`Escalated to the project owner at ${{ time }}`
+          : gt`Escalated to the project owner, ${{ recipient }}, at ${{ time }}`}
+      </p>
+      {sameReason ? null : <p>{escalatedReasonText(escalated.reason, gt)}</p>}
+    </div>
+  );
+}
+
 /**
  * S5 (Fable Q1): the changes between the revision the Send was written against and the one
  * Confirm binds to, so the author decides with them in view.
@@ -647,6 +709,17 @@ function Actions(
                 onClick={() => props.onResend(view.commandId)}
               >
                 {gt`Send again`}
+              </Button>
+            );
+          case "escalate":
+            return (
+              <Button
+                key={action}
+                size="xs"
+                variant="outline"
+                onClick={() => props.onEscalate(view.commandId)}
+              >
+                {gt`Escalate to the project owner`}
               </Button>
             );
           case "choose_target":

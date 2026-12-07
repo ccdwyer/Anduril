@@ -61,6 +61,7 @@ const NO_STATUS: SteeringCommandStatus = {
   notApplied: null,
   verified: null,
   escalation: null,
+  blockedEscalation: null,
   duplicateAtMs: null,
 };
 
@@ -109,9 +110,13 @@ export const sendOutcome = (
   }
 };
 
-/** Why the factory refused a Stop, Confirm, Withdraw or Clarify; `no_answer` when it never said. */
+/**
+ * Why the factory refused a Stop, Confirm, Withdraw, Clarify or Escalate; `no_answer` when it
+ * never said.
+ */
 const SteeringRefusalReason = Schema.Literals([
   "not_found",
+  "not_blocked",
   "not_permitted",
   "wrong_state",
   "revision_moved",
@@ -139,7 +144,11 @@ const refusalReason = (error: unknown): SteeringRefusalReason => {
     case "step_not_active":
     case "command_id_reused":
     case "store":
+    // Escalate (B1-13): the command is not Blocked now.
+    case "not_blocked":
       return reason;
+    case "unknown_command":
+      return "not_found";
     default:
       return "no_answer";
   }
@@ -162,7 +171,7 @@ export const stopOutcome = (
   throw new SteeringRefusal({ reason });
 };
 
-/** Confirm, Withdraw and Clarify: any failure is reported to the author. */
+/** Confirm, Withdraw, Clarify and Escalate: any failure is reported to the author. */
 export const resolutionOutcome = (result: AtomCommandResult<unknown, unknown>): void => {
   if (result._tag === "Success") return;
   throw new SteeringRefusal({ reason: refusalReason(typedFailure(result)) });
