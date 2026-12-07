@@ -1,0 +1,292 @@
+/**
+ * B1-20 drill (§ 3.7), drain during an active run: the B1-18 control set (drain, freeze, lift)
+ * while a run holds a hold and a receipt. The claim leg waits for Steering's publication fixture.
+ * Local driver output; no trial is scored.
+ */
+import type { FactoryEvent } from "@t3tools/contracts";
+
+import { appliedReportLines, type ApplicationRow, type BlindPeriod } from "./applied.ts";
+import type { RaceAnswer } from "./races.ts";
+import type { StopEvidence } from "./stops.ts";
+
+export const DRAIN_TRIALS = 2;
+export const DRAIN_STOCK_REQUEST = "Reply with exactly the word OK and nothing else.";
+/** A correction for each Send of the drill; it asks for no change, so only its path is tested. */
+export const DRAIN_TEXT =
+  "Correction: this note needs no change from you; carry on with the same task.";
+
+export type DrainPhase = "before" | "drain" | "freeze" | "lift";
+export type DrainSendLabel = "under_drain" | "open_turn_under_freeze" | "new_turn_1" | "new_turn_2";
+
+export interface DrainSend {
+  readonly label: DrainSendLabel;
+  readonly commandId: string;
+  readonly answer: RaceAnswer;
+  /** The stored delivery state just before the lift (the freeze legs) or after the Send. */
+  readonly stateBeforeLift: string | null;
+  readonly receiptOrder: number | null;
+}
+
+export type ControlAnswer =
+  | { readonly changed: boolean; readonly mode: string; readonly previousMode: string }
+  | { readonly refused: string };
+
+export interface DrainTrialRecord {
+  readonly trialId: string;
+  readonly stops?: StopEvidence | { readonly error: string };
+  readonly drill: "drain";
+  readonly driver: { readonly commit: string; readonly uncommitted: boolean } | null;
+  readonly workloadHash: string;
+  readonly harness: "claudeAgent" | "codex";
+  readonly model: string;
+  readonly claudeCodeVersion?: string | null;
+  readonly status: string;
+  readonly notSent?: string;
+  readonly startedAtMs: number;
+  /** The Send that made the hold the run keeps through the drill. */
+  readonly holdCommandId: string | null;
+  readonly holdReads: ReadonlyArray<{ readonly phase: DrainPhase; readonly state: string | null }>;
+  readonly controls: ReadonlyArray<{ readonly mode: string; readonly answer: ControlAnswer }>;
+  /** Factory requests and stock threads before and after a thread started under drain. */
+  readonly stock: {
+    readonly requests: { readonly before: number; readonly after: number };
+    readonly stockThreads: { readonly before: number; readonly after: number };
+    readonly status: string;
+  } | null;
+  readonly sends: ReadonlyArray<DrainSend>;
+  /** Whether the run's final DONE text was seen, so the new-turn Sends went on it. */
+  readonly newTurnTrigger: "done_seen" | "missed" | null;
+  /** The lift's control change has `lift_completed_at` set; null when not read. */
+  readonly liftCompleted: boolean | null;
+  /** Every `turn.started` marker of the request, in `seq` order (Sol R2 S8). */
+  readonly turnStarts: ReadonlyArray<{
+    readonly seq: number;
+    readonly attemptId: string | null;
+    readonly turnEpoch: number | null;
+  }>;
+  readonly events: ReadonlyArray<FactoryEvent>;
+  readonly applications: ReadonlyArray<ApplicationRow>;
+  readonly blindPeriods: ReadonlyArray<BlindPeriod>;
+  readonly incomplete?: string;
+}
+
+/** Not shown by this drill yet; named in every report line (Fable 05:40 UTC). */
+export const DRAIN_NOT_EVALUABLE = [
+  "claims under drain and freeze (needs Steering's publication fixture)",
+  "recovery under drain (no recovery is exercised)",
+];
+
+/** A Send's end: none may come for a held Send before the lift. */
+const ENDS = ["steer.delivered", "steer.blocked", "steer.undeliverable"];
+/** What resuming a held Send records first after the lift. */
+const OUTCOMES = [...ENDS, "steer.routed", "steer.continued", "steer.waiting_on_tool"];
+
+const payloadOf = (event: FactoryEvent) =>
+  event.payload as {
+    type?: string;
+    commandId?: string;
+    mode?: string;
+    reason?: string;
+    nextTurn?: boolean;
+  };
+
+export interface DrainOutcome {
+  readonly holds: ReadonlyArray<{
+    readonly part: string;
+    readonly ok: boolean;
+    readonly why?: string;
+  }>;
+  /** Legs this build cannot set up, named in the report and never counted as held. */
+  readonly notEvaluable: ReadonlyArray<string>;
+  readonly passed: boolean;
+}
+
+/** Without live continuation (B1-14) the step ends with its turn, so no Send can need a new one. */
+export const NEW_TURN_NOT_EVALUABLE =
+  "Sends needing a new turn held under freeze and routed by the lift (both found the step ended: no live continuation on this build, B1-14)";
+
+export function drainOutcome(record: DrainTrialRecord): DrainOutcome {
+  const holds: Array<{ part: string; ok: boolean; why?: string }> = [];
+  const part = (name: string, ok: boolean, why: string) =>
+    holds.push(ok ? { part: name, ok } : { part: name, ok, why });
+  const send = (label: DrainSendLabel) => record.sends.find((each) => each.label === label);
+  const control = (mode: string) => {
+    const found = record.controls.find((each) => each.mode === mode);
+    return found === undefined
+      ? "not set"
+      : "refused" in found.answer
+        ? `refused (${found.answer.refused})`
+        : found.answer.changed
+          ? "set"
+          : "unchanged";
+  };
+  part(
+    "drain, freeze and lift each set",
+    ["drain", "freeze", "open"].every((mode) => control(mode) === "set"),
+    ["drain", "freeze", "open"].map((mode) => `${mode} ${control(mode)}`).join(", "),
+  );
+  const first = record.holdReads[0]?.state ?? null;
+  part(
+    "the hold kept through drain, freeze and lift",
+    first === "held" &&
+      record.holdReads.length === 4 &&
+      record.holdReads.every((read) => read.state === first),
+    record.holdReads.map((read) => `${read.phase} ${read.state ?? "none"}`).join(", ") ||
+      "no hold read",
+  );
+  const stock = record.stock;
+  part(
+    "no new factory request under drain; the thread kept stock",
+    stock !== null &&
+      stock.requests.after === stock.requests.before &&
+      stock.stockThreads.after === stock.stockThreads.before + 1,
+    stock === null
+      ? "no thread started under drain"
+      : `factory requests ${stock.requests.before} to ${stock.requests.after}, stock threads ${stock.stockThreads.before} to ${stock.stockThreads.after}`,
+  );
+  const drained = send("under_drain");
+  part(
+    "a receipt under drain",
+    drained?.answer.deliveryState !== undefined,
+    drained === undefined ? "not sent" : `answered ${drained.answer.refused ?? "nothing"}`,
+  );
+  const ownEvents = (commandId: string | undefined) =>
+    record.events.filter((event) => payloadOf(event).commandId === commandId);
+  const continued = (commandId: string | undefined) =>
+    ownEvents(commandId).some((event) => payloadOf(event).type === "steer.continued");
+  // Fable Q5 (a): delivered into the open turn, or waiting on its tool; never a continuation.
+  const open = send("open_turn_under_freeze");
+  part(
+    "a steer into the open turn still goes under freeze",
+    open !== undefined &&
+      ["delivered", "waiting_on_tool", "routed"].includes(open.stateBeforeLift ?? "") &&
+      !continued(open.commandId) &&
+      // Sol R3 S6: routed into the open turn, not straight to a new one.
+      ownEvents(open.commandId).some(
+        (event) => payloadOf(event).type === "steer.routed" && payloadOf(event).nextTurn === false,
+      ),
+    open === undefined ? "not sent" : `stored ${open.stateBeforeLift ?? "unknown"}`,
+  );
+  const held = [send("new_turn_1"), send("new_turn_2")];
+  // The build limit applies only when each Send's own event says the step had ended.
+  const stepEnded = held.every((each) =>
+    ownEvents(each?.commandId).some(
+      (event) =>
+        payloadOf(event).type === "steer.undeliverable" && payloadOf(event).reason === "step_ended",
+    ),
+  );
+  const modes = record.events
+    .filter((event) => payloadOf(event).type === "control.changed")
+    .map((event) => payloadOf(event).mode ?? "?");
+  part(
+    "control.changed reached the request for each change",
+    modes.join(",") === "drain,freeze,open",
+    `seen ${modes.join(", ") || "none"}`,
+  );
+  // Fable Q5: under freeze no new turn starts, so a Send that needs one (still received, or
+  // routed to a continuation) reaches no end before the lift; the lift releases them in order.
+  const lift = record.events.find(
+    (event) => payloadOf(event).type === "control.changed" && payloadOf(event).mode === "open",
+  );
+  const endedEarly = held.filter((each) =>
+    ownEvents(each?.commandId).some(
+      (event) =>
+        ENDS.includes(payloadOf(event).type ?? "") && (lift === undefined || event.seq < lift.seq),
+    ),
+  );
+  if (!stepEnded) {
+    // Each needed a new turn: still received, or routed to a recorded continuation.
+    part(
+      "Sends needing a new turn start none under freeze",
+      record.newTurnTrigger !== "missed" &&
+        held.every(
+          (each) =>
+            each?.stateBeforeLift === "received" ||
+            (each?.stateBeforeLift === "routed" && continued(each.commandId)),
+        ) &&
+        endedEarly.length === 0,
+      record.newTurnTrigger === "missed"
+        ? "the run's DONE was not seen before it ended, so none was sent"
+        : `${held.map((each) => (each === undefined ? "not sent" : `${each.stateBeforeLift ?? "unknown"}${continued(each.commandId) ? " (continuation)" : ""}`)).join(", ")} before the lift; ${endedEarly.length} ended under freeze`,
+    );
+    const released = held
+      .filter((each) => each !== undefined)
+      .map((each) => ({
+        commandId: each.commandId,
+        // Sol R2 S10: a routing or delivery outcome, a refusal included; never a hold event.
+        seq: ownEvents(each.commandId).find(
+          (event) =>
+            lift !== undefined &&
+            event.seq > lift.seq &&
+            OUTCOMES.includes(payloadOf(event).type ?? ""),
+        )?.seq,
+      }))
+      .filter((each) => each.seq !== undefined)
+      .toSorted((a, b) => a.seq! - b.seq!)
+      .map((each) => each.commandId);
+    const expected = held
+      .filter((each) => each !== undefined)
+      .toSorted((a, b) => (a.receiptOrder ?? 0) - (b.receiptOrder ?? 0))
+      .map((each) => each.commandId);
+    part(
+      "the lift releases held Sends in receipt order",
+      held.every((each) => each !== undefined) && released.join(",") === expected.join(","),
+      held.some((each) => each === undefined)
+        ? "not sent"
+        : `released ${released.length} of ${expected.length}${released.length === expected.length ? ", out of order" : ""}`,
+    );
+  }
+  // Fable Q5: under freeze no new turn starts, whoever would start it.
+  const freeze = record.events.find(
+    (event) => payloadOf(event).type === "control.changed" && payloadOf(event).mode === "freeze",
+  );
+  const startedUnderFreeze = record.turnStarts.filter(
+    (start) =>
+      freeze !== undefined &&
+      start.seq > freeze.seq &&
+      (lift === undefined || start.seq < lift.seq),
+  );
+  part(
+    "no turn starts under freeze",
+    freeze !== undefined && startedUnderFreeze.length === 0,
+    freeze === undefined
+      ? "freeze not seen"
+      : `${startedUnderFreeze.length} turns started under freeze`,
+  );
+  part(
+    "the lift completed",
+    record.liftCompleted === true,
+    `lift ${record.liftCompleted ?? "not read"}`,
+  );
+  return {
+    holds,
+    notEvaluable: stepEnded ? [NEW_TURN_NOT_EVALUABLE] : [],
+    passed: holds.every((each) => each.ok) && record.incomplete === undefined,
+  };
+}
+
+export function renderDrainReport(records: ReadonlyArray<DrainTrialRecord>): string {
+  const lines = ["## Drill: drain during an active run (unscored driver output)", ""];
+  for (const harness of ["claudeAgent", "codex"] as const) {
+    const mine = records.filter((record) => record.harness === harness);
+    if (mine.length === 0) continue;
+    const outcomes = mine.map((record) => ({ record, outcome: drainOutcome(record) }));
+    lines.push(
+      `### ${harness}`,
+      "",
+      `- drain: ${outcomes.filter((each) => each.outcome.passed).length} of ${outcomes.length} trials held what the driver can see (${DRAIN_TRIALS} needed).`,
+    );
+    for (const { record, outcome } of outcomes) {
+      const failed = outcome.holds.filter((each) => !each.ok);
+      lines.push(
+        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+      );
+    }
+    lines.push(
+      ...appliedReportLines(mine),
+      `- Not evaluable yet: ${DRAIN_NOT_EVALUABLE.join("; ")}. No trial is scored.`,
+      "",
+    );
+  }
+  return lines.join("\n");
+}

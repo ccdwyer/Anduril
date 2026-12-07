@@ -726,3 +726,32 @@ needs Fable's signature on its exact blob. It gives no permission to score.
 - **Clock.** The server window is wall clock. Fable accepted it for these samples because it agrees with Claude's own
   `duration_ms` within 20 ms (2 to 18 ms in the raw figures above). In scored runs, a compaction's duration is taken from the coordinator's monotonic
   clock, as for every other sample.
+
+## Q5 end of turn and drain drill (2026-12-07, unscored)
+
+The driver now runs the end-of-turn race class (`race end_of_turn`) and the drain-during-an-active-run drill
+(`drill drain`). It also prints the stale-turn drill as not runnable (Fable 07:15 UTC) and adds the R6 mid-step
+correction line. Nothing here is scored. The live checks ran one trial per harness. That is a smoke check of the
+driver, not evidence for any gate row.
+
+- **End of turn.** Both harnesses gave eligible trials, with Send windows of 25 to 51 ms. Both reported
+  "Not met: continuation refused (B1-14)": the steer was blocked (`adapter_refused`, or `step_ended` on Codex).
+- **Drain on Claude.** The two Sends that needed a new turn became continuation rows under freeze. They stayed
+  unstarted until the lift and were then **refused** by the adapter (`adapter_refused`), in receipt order. Neither
+  Claude nor `resumeContinuations` started a new turn. No factory continuation runs while B1-14 is unbuilt.
+- **Drain on Codex.** The run had ended (`step_ended`) before the new-turn Sends arrived, so that part was not
+  evaluable. An earlier unscored run showed the same continuation path as Claude.
+
+### Known defect
+
+Sol (gpt-6.2-sol) round 4, a confirm scoped to S3, S6 and S11 by Fable (15:42 UTC), found S3 and S6 resolved and
+**S11 still open**. Under Fable's terms it was not fixed and not re-confirmed.
+
+- **S11, the drain drill's DONE trigger (`driver.ts`, `runDrainTrial`).** The trigger is meant to fire on a `DONE`
+  on its own last line, after the third hold command has completed. It is too loose in two ways:
+  - SQLite `LIKE` ignores case, so a lowercase `done` on the last line also fires it;
+  - the command check is a substring, so `hold.mjs 20 30` would also count as the third hold command.
+    Sol reproduced both false matches against the driver's SQL. If it fires early, the "new turn" Sends go into a
+    turn that is still open. My reading is that this makes the new-turn part fail, or leaves it not evaluable,
+    rather than pass. Whether that holds is Fable's call. The trigger fired on both harnesses in the last smoke
+    check.

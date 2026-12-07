@@ -30,14 +30,20 @@ import {
   checkWorkload,
   correctionText,
   DUPLICATE_GAP_MS,
+  END_OF_TURN_POLL_MS,
+  END_OF_TURN_REQUEST,
+  END_OF_TURN_WORKLOAD_FILES,
+  type EndOfTurnEvidence,
   MID_TOOL_SEND_AFTER_MS,
   RACE_CLASSES,
   RACE_REQUEST,
+  RACE_TOOL_SECONDS,
   RACE_TRIALS_PER_CLASS,
   RACE_WORKLOAD_FILES,
   type RaceAnswer,
   type RaceClass,
   type RaceTrialRecord,
+  readEndOfTurnEvidence,
   RECONNECT_AWAY_MS,
   renderRaceReport,
 } from "./races.ts";
@@ -50,6 +56,7 @@ import {
   DRILL_TRIALS,
   mentionsOf,
   renderDrillReport,
+  STALE_TURN_LINES,
 } from "./drills.ts";
 import {
   ABANDONED_TEXT,
@@ -72,6 +79,17 @@ import {
 } from "./abandoned.ts";
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 import { readStops, renderStopReport, type StopEvidence } from "./stops.ts";
+import {
+  type ControlAnswer,
+  DRAIN_STOCK_REQUEST,
+  DRAIN_TEXT,
+  DRAIN_TRIALS,
+  type DrainPhase,
+  type DrainSend,
+  type DrainSendLabel,
+  type DrainTrialRecord,
+  renderDrainReport,
+} from "./drain.ts";
 import {
   readRestartedRuns,
   renderStopTrialReport,
@@ -1221,6 +1239,23 @@ export const raceWorkloadHash = () =>
     )
     .digest("hex");
 
+/** The end-of-turn workload's hash, recorded with each end-of-turn trial. */
+export const endOfTurnWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      canonical({
+        files: END_OF_TURN_WORKLOAD_FILES,
+        request: END_OF_TURN_REQUEST,
+        correction: correctionText("<token>"),
+        timing: { END_OF_TURN_POLL_MS },
+        baseWorkload: NodeFS.readFileSync(
+          NodePath.join(REPO, "docs/factory/b1/pilot/make-workload.sh"),
+          "utf8",
+        ),
+      }),
+    )
+    .digest("hex");
+
 /** A Send's answer for the race and drill records: its state and order, or a refusal's tag. */
 const toRaceAnswer = (exit: { _tag: string; value?: unknown; cause?: unknown }): RaceAnswer => {
   const receipt = exit.value as { deliveryState?: unknown; receiptOrder?: unknown } | undefined;
@@ -1353,8 +1388,8 @@ async function waitForVerdicts(home: string, commandIds: ReadonlyArray<string>, 
 }
 
 /** The first request registered in the home, or null once the thread has finished. */
-async function waitForRequest(home: string, finished: () => boolean) {
-  for (let tries = 0; tries < 240 && !finished(); tries += 1) {
+async function waitForRequest(home: string, finished: () => boolean, intervalMs = 250) {
+  for (let tries = 0; tries < 60_000 / intervalMs && !finished(); tries += 1) {
     try {
       const db = openDb(home);
       const row = db
@@ -1365,7 +1400,7 @@ async function waitForRequest(home: string, finished: () => boolean) {
     } catch {
       // Not created yet.
     }
-    await sleep(250);
+    await sleep(intervalMs);
   }
   return null;
 }
@@ -1586,6 +1621,532 @@ async function runRaceTrial(
     console.log(`${trialId}: ${status}, ${commandId === null ? `not sent (${notSent})` : "sent"}`);
   } catch (cause) {
     if (!written) write(redactToken(String(cause), token));
+    throw cause;
+  } finally {
+    client?.close();
+    await stopPilot(trialId, home, server);
+  }
+}
+
+/**
+ * B1-20 race matrix (§ 3.6), end of turn: one trial. The Send goes on the first assistant text of
+ * a one-word turn (A-2 recipe), timed on the coordinator clock with the session offset so the
+ * report can say whether it fell inside the end-of-turn window. Texts and tokens are never logged.
+ */
+async function runEndOfTurnTrial(
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+): Promise<void> {
+  const startedAtMs = Date.now();
+  const trialId = `race-end-of-turn-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const checkToken = `CHECK-${NodeCrypto.randomBytes(4).toString("hex").toUpperCase()}`;
+  const { home, server } = startPilot(trialId, port);
+  const origin = `http://127.0.0.1:${port}`;
+  let token = "";
+  let client: Awaited<ReturnType<typeof steeringClient>> | undefined;
+  let requestId: string | null = null;
+  let commandId: string | null = null;
+  let targetAttemptId: string | null = null;
+  let providerTurnId: string | null = null;
+  let sendInterval: EndOfTurnEvidence["sendInterval"] = null;
+  let notSent: string | undefined;
+  let status = "unknown";
+  let written = false;
+  const sentAtMs: Array<number> = [];
+  const answers: Array<RaceAnswer> = [];
+  const write = (failure?: string) => {
+    let incomplete = failure;
+    let events: Array<FactoryEvent> = [];
+    let commandRows = 0;
+    let commandStepId: string | null = null;
+    let applications: Array<ApplicationRow> = [];
+    let blindPeriods: Array<BlindPeriod> = [];
+    let endOfTurn: EndOfTurnEvidence | undefined;
+    try {
+      events = readSteerEvents(home, requestId);
+      applications = commandId === null ? [] : readApplications(home, [commandId]);
+      blindPeriods = readBlindPeriods(home);
+      const db = openDb(home);
+      try {
+        const rows = db
+          .prepare("SELECT step_id AS stepId FROM factory_steering_commands WHERE command_id = ?")
+          .all(commandId ?? "") as Array<{ stepId: string }>;
+        commandRows = rows.length;
+        commandStepId = rows[0]?.stepId ?? null;
+        if (commandId !== null && targetAttemptId !== null) {
+          endOfTurn = readEndOfTurnEvidence(db, {
+            commandId,
+            targetAttemptId,
+            providerTurnId,
+            sendInterval,
+          });
+        }
+      } finally {
+        db.close();
+      }
+    } catch (cause) {
+      // A partial record keeps what was sent, and says what could not be read.
+      incomplete ??= `evidence not read: ${redactToken(String(cause), token)}`;
+    }
+    const text = readCheckFile(home);
+    const record: RaceTrialRecord = {
+      stops: stopsOf(home),
+      trialId,
+      raceClass: "end_of_turn",
+      workloadHash: endOfTurnWorkloadHash(),
+      harness,
+      model,
+      ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
+      status,
+      commandId,
+      ...(notSent === undefined ? {} : { notSent }),
+      sentAtMs,
+      tool: null,
+      answers,
+      onReturn: null,
+      commandRows,
+      events,
+      check: commandId === null ? null : checkWorkload(text, checkToken),
+      startedAtMs,
+      commandStepId,
+      applications,
+      blindPeriods,
+      ...(endOfTurn === undefined ? {} : { endOfTurn }),
+      ...(incomplete === undefined ? {} : { incomplete }),
+    };
+    NodeFS.mkdirSync(NodePath.join(outDir, "race", harness), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(outDir, "race", harness, `${trialId}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    written = true;
+  };
+  try {
+    const workload = NodePath.join(home, "workload");
+    writeFiles(workload, END_OF_TURN_WORKLOAD_FILES);
+    commitWorkload(workload, "End-of-turn race workload");
+    await addProject(trialId, home, port);
+    token = pilot(
+      'pilot_t3 "$0" auth session issue --token-only --label "B1 race test client"',
+      home,
+    ).trim();
+    client = await steeringClient(origin, token);
+    // R8: the offset is taken before the turn starts, so the Send is not delayed by it.
+    const calibration = await client.calibrate().catch(() => null);
+    const thread = pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, trialId, harness, model],
+      END_OF_TURN_REQUEST,
+    );
+    let finished = false;
+    void thread.then(() => (finished = true));
+    // Sol R2 S9: watched at the A-2 poll from launch, so a short turn is not missed.
+    requestId = await waitForRequest(home, () => finished, END_OF_TURN_POLL_MS);
+    if (calibration === null || calibration.uncertaintyMs > MAX_OFFSET_UNCERTAINTY_MS) {
+      notSent =
+        calibration === null
+          ? "no calibration"
+          : `offset uncertainty ${Math.round(calibration.uncertaintyMs)} ms`;
+    } else if (requestId === null) {
+      notSent = "no attempt registered";
+    } else {
+      // A-2: poll at 10 ms on one connection for the target attempt's first assistant text.
+      let read: ReturnType<typeof readSendSnapshot> = null;
+      const db = openDb(home);
+      let seen = false;
+      try {
+        const firstText = db.prepare(
+          `SELECT i.provider_turn_id AS turn FROM orchestration_v2_projection_turn_items i
+           JOIN factory_attempts a ON a.run_id = i.run_id
+           WHERE a.attempt_id = ? AND i.type = 'assistant_message' LIMIT 1`,
+        );
+        const until = Date.now() + 120_000;
+        while (!seen && !finished && Date.now() < until) {
+          read ??= readSendSnapshot(home, requestId);
+          const text =
+            read === null
+              ? undefined
+              : (firstText.get(read.attemptId) as { turn: string | null } | undefined);
+          seen = text !== undefined;
+          if (text !== undefined) providerTurnId = text.turn;
+          if (!seen) await sleep(END_OF_TURN_POLL_MS);
+        }
+      } finally {
+        db.close();
+      }
+      if (read === null) notSent = "no active attempt";
+      else if (!seen)
+        notSent = finished ? "turn ended before its first text was seen" : "no assistant text seen";
+      else {
+        commandId = trialId;
+        targetAttemptId = read.attemptId;
+        sentAtMs.push(Date.now());
+        const sentAtClientMs = clientNow();
+        const reply = client.call("factory.steering.send", {
+          commandId,
+          requestId,
+          target: { stepId: read.stepId, seenAttemptId: read.attemptId },
+          expectedIntentRevision: read.revision,
+          kind: "steer",
+          content: correctionText(checkToken),
+        });
+        const mapped = sentAtClientMs + calibration.offsetMs;
+        sendInterval = {
+          lo: mapped - calibration.uncertaintyMs,
+          hi: mapped + calibration.uncertaintyMs,
+        };
+        answers.push(
+          await reply.then(toRaceAnswer, (cause: unknown) => ({
+            refused: redactToken(String(cause), token),
+            answeredAtMs: null,
+          })),
+        );
+      }
+    }
+    const started = await thread;
+    status = (() => {
+      try {
+        return String((JSON.parse(started.stdout) as { status?: unknown }).status ?? "unknown");
+      } catch {
+        return `exit ${started.code}`;
+      }
+    })();
+    // The correction's end (delivered, blocked or undeliverable) lands within its R10 target or never.
+    const deadline = Math.max(Date.now() + 5_000, (sentAtMs[0] ?? 0) + 35_000);
+    while (commandId !== null && Date.now() < deadline) {
+      const db = openDb(home);
+      const ended = db
+        .prepare(
+          "SELECT 1 FROM factory_events WHERE request_id = ? AND json_extract(event_json, '$.payload.commandId') = ? AND json_extract(event_json, '$.payload.type') IN ('steer.delivered', 'steer.blocked', 'steer.undeliverable')",
+        )
+        .get(requestId ?? "", commandId);
+      db.close();
+      if (ended !== undefined) break;
+      await sleep(1_000);
+    }
+    if (commandId !== null) await waitForVerdicts(home, [commandId], VERDICT_WAIT_MS);
+    write();
+    console.log(`${trialId}: ${status}, ${commandId === null ? `not sent (${notSent})` : "sent"}`);
+  } catch (cause) {
+    if (!written) write(redactToken(String(cause), token));
+    throw cause;
+  } finally {
+    client?.close();
+    await stopPilot(trialId, home, server);
+  }
+}
+
+/** The drain drill's workload: the race workload, its correction and the stock thread's request. */
+export const drainWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(canonical({ race: raceWorkloadHash(), text: DRAIN_TEXT, stock: DRAIN_STOCK_REQUEST }))
+    .digest("hex");
+
+/**
+ * B1-20 drill (§ 3.7), drain during an active run: one trial. A hold and a receipt first; then
+ * drain (a thread started then stays stock; a Send still gets its receipt), freeze (a steer into
+ * the open turn goes, Sends needing a new turn stay received) and the lift, which routes them.
+ */
+async function runDrainTrial(
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+): Promise<void> {
+  const startedAtMs = Date.now();
+  const trialId = `drill-drain-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const { home, server } = startPilot(trialId, port);
+  const origin = `http://127.0.0.1:${port}`;
+  let session = "";
+  let client: Awaited<ReturnType<typeof steeringClient>> | undefined;
+  let requestId: string | null = null;
+  let holdCommandId: string | null = null;
+  let notSent: string | undefined;
+  let status = "unknown";
+  let stock: DrainTrialRecord["stock"] = null;
+  let liftCompleted: boolean | null = null;
+  let newTurnTrigger: DrainTrialRecord["newTurnTrigger"] = null;
+  let turnStarts: Array<{ seq: number; attemptId: string | null; turnEpoch: number | null }> = [];
+  let written = false;
+  const holdReads: Array<{ phase: DrainPhase; state: string | null }> = [];
+  const controls: Array<{ mode: string; answer: ControlAnswer }> = [];
+  const sends: Array<DrainSend> = [];
+  const pending: Array<{ label: DrainSendLabel; commandId: string; answer: RaceAnswer }> = [];
+  const query = <T>(sqlText: string, ...params: Array<string>) => {
+    const db = openDb(home);
+    try {
+      return db.prepare(sqlText).get(...params) as T | undefined;
+    } finally {
+      db.close();
+    }
+  };
+  const readHold = (phase: DrainPhase) =>
+    holdReads.push({
+      phase,
+      state:
+        query<{ state: string }>(
+          "SELECT state FROM factory_steering_holds WHERE command_id = ? ORDER BY created_at LIMIT 1",
+          holdCommandId ?? "",
+        )?.state ?? null,
+    });
+  const stateOf = (commandId: string) =>
+    query<{ state: string; receiptOrder: number }>(
+      "SELECT delivery_state AS state, receipt_order AS receiptOrder FROM factory_steering_commands WHERE command_id = ?",
+      commandId,
+    );
+  const settle = (label: DrainSendLabel) => {
+    for (const each of pending.filter((one) => one.label === label)) {
+      const row = stateOf(each.commandId);
+      sends.push({
+        ...each,
+        stateBeforeLift: row?.state ?? null,
+        receiptOrder: row?.receiptOrder ?? null,
+      });
+    }
+  };
+  const setControl = async (mode: "drain" | "freeze" | "open") => {
+    const exit = await client!
+      .call("factory.steering.setControl", { mode, reason: `B1 drain drill ${trialId}` })
+      .catch((cause: unknown) => ({ _tag: "Failure", cause: redactToken(String(cause), session) }));
+    const value = (exit as { value?: unknown }).value as
+      | { changed: boolean; mode: string; previousMode: string }
+      | undefined;
+    controls.push({
+      mode,
+      answer:
+        exit._tag === "Success" && value !== undefined
+          ? { changed: value.changed, mode: value.mode, previousMode: value.previousMode }
+          : { refused: typeof exit.cause === "string" ? exit.cause : refusalOf(exit.cause) },
+    });
+  };
+  const send = async (
+    label: DrainSendLabel,
+    target: { stepId: string; attemptId: string; revision: number },
+  ) => {
+    const commandId = `${trialId}-${label.replaceAll("_", "-")}`;
+    const answer = await client!
+      .call("factory.steering.send", {
+        commandId,
+        requestId,
+        target: { stepId: target.stepId, seenAttemptId: target.attemptId },
+        expectedIntentRevision: target.revision,
+        kind: "steer",
+        content: DRAIN_TEXT,
+      })
+      .then(toRaceAnswer, (cause: unknown) => ({
+        refused: redactToken(String(cause), session),
+        answeredAtMs: null,
+      }));
+    pending.push({ label, commandId, answer });
+    return commandId;
+  };
+  const write = (failure?: string) => {
+    let incomplete = failure;
+    let events: Array<FactoryEvent> = [];
+    let applications: Array<ApplicationRow> = [];
+    let blindPeriods: Array<BlindPeriod> = [];
+    try {
+      events = readSteerEvents(home, requestId);
+      applications = readApplications(home, [
+        ...(holdCommandId === null ? [] : [holdCommandId]),
+        ...sends.map((each) => each.commandId),
+      ]);
+      blindPeriods = readBlindPeriods(home);
+      const db = openDb(home);
+      try {
+        turnStarts = db
+          .prepare(
+            `SELECT seq, json_extract(event_json, '$.attemptId') AS attemptId,
+               json_extract(event_json, '$.turnEpoch') AS turnEpoch
+             FROM factory_events WHERE request_id = ?
+               AND json_extract(event_json, '$.payload.itemKind') = 'turn.started' ORDER BY seq`,
+          )
+          .all(requestId ?? "") as typeof turnStarts;
+      } finally {
+        db.close();
+      }
+    } catch (cause) {
+      incomplete ??= `evidence not read: ${redactToken(String(cause), session)}`;
+    }
+    const record: DrainTrialRecord = {
+      stops: stopsOf(home),
+      trialId,
+      drill: "drain",
+      driver: driverVersion(),
+      workloadHash: drainWorkloadHash(),
+      harness,
+      model,
+      ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
+      status,
+      ...(notSent === undefined ? {} : { notSent }),
+      startedAtMs,
+      holdCommandId,
+      holdReads,
+      controls,
+      stock,
+      sends,
+      newTurnTrigger,
+      liftCompleted,
+      turnStarts,
+      events,
+      applications,
+      blindPeriods,
+      ...(incomplete === undefined ? {} : { incomplete }),
+    };
+    NodeFS.mkdirSync(NodePath.join(outDir, "drill", harness), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(outDir, "drill", harness, `${trialId}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    written = true;
+  };
+  try {
+    const workload = NodePath.join(home, "workload");
+    writeFiles(workload, RACE_WORKLOAD_FILES);
+    commitWorkload(workload, "Drill workload");
+    await addProject(trialId, home, port);
+    // The owner's session: only the owner may loosen (Fable Q5 (b)).
+    session = pilot(
+      'pilot_t3 "$0" auth session issue --token-only --label "B1 drill owner"',
+      home,
+    ).trim();
+    client = await steeringClient(origin, session);
+    const thread = pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, trialId, harness, model],
+      RACE_REQUEST,
+    );
+    let finished = false;
+    void thread.then(() => (finished = true));
+    requestId = await waitForRequest(home, () => finished);
+    let read: ReturnType<typeof readSendSnapshot> = null;
+    for (let tries = 0; tries < 480 && requestId !== null && !finished; tries += 1) {
+      read = readSendSnapshot(home, requestId);
+      if (fixtureToolWait(read) !== undefined) break;
+      read = null;
+      await sleep(250);
+    }
+    if (requestId === null || read === null) {
+      notSent = requestId === null ? "no attempt registered" : "no tool wait seen";
+    } else {
+      // The run's hold and receipt, made before any control change.
+      const target = read;
+      holdCommandId = `${trialId}-hold`;
+      await client.call("factory.steering.send", {
+        commandId: holdCommandId,
+        requestId,
+        target: { stepId: target.stepId, seenAttemptId: target.attemptId },
+        expectedIntentRevision: target.revision,
+        kind: "steer",
+        content: DRAIN_TEXT,
+      });
+      await sleep(2_000);
+      readHold("before");
+      await setControl("drain");
+      // B1-18: a thread started under drain stays stock and starts no factory request.
+      const count = (table: string) =>
+        query<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)?.n ?? 0;
+      const before = { requests: count("factory_requests"), stock: count("factory_stock_threads") };
+      const stockRun = await pilotAsync(
+        'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+        [home, `${trialId}-stock`, harness, model],
+        DRAIN_STOCK_REQUEST,
+      );
+      stock = {
+        requests: { before: before.requests, after: count("factory_requests") },
+        stockThreads: { before: before.stock, after: count("factory_stock_threads") },
+        status: (() => {
+          try {
+            return String(
+              (JSON.parse(stockRun.stdout) as { status?: unknown }).status ?? "unknown",
+            );
+          } catch {
+            return `exit ${stockRun.code}`;
+          }
+        })(),
+      };
+      await send("under_drain", readSendSnapshot(home, requestId) ?? target);
+      await sleep(2_000);
+      settle("under_drain");
+      readHold("drain");
+      await setControl("freeze");
+      const live = readSendSnapshot(home, requestId);
+      if (live !== null && !finished) {
+        await send("open_turn_under_freeze", live);
+        await sleep(2_000);
+        settle("open_turn_under_freeze");
+      }
+      // Sends at the run's last text (DONE) need a new turn, so freeze keeps them received. As for
+      // end of turn (A-2), both go on that text, polled at 10 ms; a later Send finds the step ended.
+      const last = live ?? target;
+      const db = openDb(home);
+      try {
+        // The text read is matched here and never kept.
+        // Sol R3 S11: a DONE on its own last line, after the third hold command completed.
+        const done = db.prepare(
+          `WITH run AS (SELECT run_id FROM factory_attempts WHERE attempt_id = ?),
+             last_hold AS (
+               SELECT MAX(ordinal) AS ordinal FROM orchestration_v2_projection_turn_items
+               WHERE run_id = (SELECT run_id FROM run) AND type <> 'assistant_message'
+                 AND status = 'completed'
+                 AND instr(payload_json, 'hold.mjs ${RACE_TOOL_SECONDS} 3') > 0
+             ),
+             texts AS (
+               SELECT ordinal, rtrim(json_extract(payload_json, '$.text'), ' .' || char(10)) AS text
+               FROM orchestration_v2_projection_turn_items
+               WHERE run_id = (SELECT run_id FROM run) AND type = 'assistant_message'
+             )
+           SELECT 1 FROM texts, last_hold
+           WHERE texts.ordinal > last_hold.ordinal
+             AND (texts.text = 'DONE' OR texts.text LIKE '%' || char(10) || 'DONE')
+           LIMIT 1`,
+        );
+        let seen = false;
+        while (!finished && !seen) {
+          seen = done.get(last.attemptId) !== undefined;
+          if (!seen) await sleep(END_OF_TURN_POLL_MS);
+        }
+        newTurnTrigger = seen ? "done_seen" : "missed";
+      } finally {
+        db.close();
+      }
+      if (newTurnTrigger === "done_seen") {
+        await Promise.all([send("new_turn_1", last), send("new_turn_2", last)]);
+      }
+      await thread;
+      await sleep(3_000);
+      settle("new_turn_1");
+      settle("new_turn_2");
+      readHold("freeze");
+      await setControl("open");
+      const liftBy = Date.now() + 15_000;
+      while (Date.now() < liftBy) {
+        liftCompleted =
+          query<{ at: string | null }>(
+            "SELECT lift_completed_at AS at FROM factory_steering_control_changes WHERE previous_mode = 'freeze' ORDER BY seq DESC LIMIT 1",
+          )?.at != null;
+        if (liftCompleted) break;
+        await sleep(500);
+      }
+      await sleep(2_000);
+      readHold("lift");
+    }
+    const started = await thread;
+    status = (() => {
+      try {
+        return String((JSON.parse(started.stdout) as { status?: unknown }).status ?? "unknown");
+      } catch {
+        return `exit ${started.code}`;
+      }
+    })();
+    write();
+    console.log(`${trialId}: ${status}${notSent === undefined ? "" : `, not sent (${notSent})`}`);
+  } catch (cause) {
+    if (!written) write(redactToken(String(cause), session));
     throw cause;
   } finally {
     client?.close();
@@ -2602,7 +3163,9 @@ async function main(argv: ReadonlyArray<string>) {
         );
     });
     for (const record of records) {
-      if (record.workloadHash !== raceWorkloadHash()) {
+      const expected =
+        record.raceClass === "end_of_turn" ? endOfTurnWorkloadHash() : raceWorkloadHash();
+      if (record.workloadHash !== expected) {
         throw new Error(`${record.trialId}: ran a different race workload than this one`);
       }
     }
@@ -2620,7 +3183,8 @@ async function main(argv: ReadonlyArray<string>) {
           (name) =>
             JSON.parse(NodeFS.readFileSync(NodePath.join(dir, name), "utf8")) as
               | CompetingTrialRecord
-              | AbandonedTrialRecord,
+              | AbandonedTrialRecord
+              | DrainTrialRecord,
         );
     });
     const competing = records.filter(
@@ -2679,6 +3243,14 @@ async function main(argv: ReadonlyArray<string>) {
               : { failureCause: cause }),
         };
       });
+    const drained = records.filter(
+      (record): record is DrainTrialRecord => record.drill === "drain",
+    );
+    for (const record of drained) {
+      if (record.workloadHash !== drainWorkloadHash()) {
+        throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+      }
+    }
     for (const record of competing) {
       if (record.workloadHash !== raceWorkloadHash()) {
         throw new Error(`${record.trialId}: ran a different drill workload than this one`);
@@ -2704,9 +3276,12 @@ async function main(argv: ReadonlyArray<string>) {
       [
         ...(competing.length > 0 ? [renderDrillReport(competing)] : []),
         ...(abandoned.length > 0 ? [renderAbandonedReport(abandoned)] : []),
+        ...(drained.length > 0 ? [renderDrainReport(drained)] : []),
+        ...STALE_TURN_LINES,
         // An invalid trial's evidence is not its own (Fable 06:07 UTC).
         renderStopReport([
           ...competing,
+          ...drained,
           ...abandoned.filter((record) => record.invalid === undefined),
         ]),
       ].join("\n"),
@@ -2717,13 +3292,13 @@ async function main(argv: ReadonlyArray<string>) {
     const [outDir, harness, model, given] = rest;
     if (outDir === undefined || model === undefined) {
       throw new Error(
-        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late] [--trials N]",
+        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain] [--trials N] [--base-port P]",
       );
     }
     if (harness !== "claudeAgent" && harness !== "codex")
       throw new Error(`unknown harness ${harness}`);
     const drill = given === undefined || given.startsWith("--") ? "competing_sends" : given;
-    if (!["competing_sends", "abandoned_hold", "abandoned_hold_late"].includes(drill))
+    if (!["competing_sends", "abandoned_hold", "abandoned_hold_late", "drain"].includes(drill))
       throw new Error(`unknown drill ${drill}`);
     const option = (name: string, fallback: number) => {
       const index = rest.indexOf(name);
@@ -2733,6 +3308,12 @@ async function main(argv: ReadonlyArray<string>) {
     if (drill === "competing_sends") {
       for (let trial = 0; trial < option("--trials", DRILL_TRIALS); trial += 1) {
         await runCompetingTrial(harness, model, port, outDir);
+      }
+      return;
+    }
+    if (drill === "drain") {
+      for (let trial = 0; trial < option("--trials", DRAIN_TRIALS); trial += 1) {
+        await runDrainTrial(harness, model, port, outDir);
       }
       return;
     }
@@ -2748,7 +3329,7 @@ async function main(argv: ReadonlyArray<string>) {
     const selector = given === undefined || given.startsWith("--") ? "all" : given;
     if (outDir === undefined || model === undefined) {
       throw new Error(
-        "usage: driver.ts race <out-dir> <claudeAgent|codex> <model> [mid_tool|duplicate|reconnect|all] [--trials N]",
+        "usage: driver.ts race <out-dir> <claudeAgent|codex> <model> [mid_tool|duplicate|reconnect|end_of_turn|all] [--trials N] [--base-port P]",
       );
     }
     if (harness !== "claudeAgent" && harness !== "codex")
@@ -2761,7 +3342,9 @@ async function main(argv: ReadonlyArray<string>) {
     };
     for (const raceClass of classes) {
       for (let trial = 0; trial < option("--trials", RACE_TRIALS_PER_CLASS); trial += 1) {
-        await runRaceTrial(raceClass, harness, model, option("--base-port", 47_500), outDir);
+        const port = option("--base-port", 47_500);
+        if (raceClass === "end_of_turn") await runEndOfTurnTrial(harness, model, port, outDir);
+        else await runRaceTrial(raceClass, harness, model, port, outDir);
       }
     }
     return;
