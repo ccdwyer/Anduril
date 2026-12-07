@@ -256,12 +256,16 @@ The composer's side:
   drain still applies, and the buttons read "Steer {label}
   and let it run again" and "Queue and let it run again". The Send names the Stop holding the step at that moment.
   Enter does not send while the step is held: only the labelled button lets it run again.
-- **Parked Sends (condition 7).** A Send still unsent when its step is held, and not naming the Stop holding it now,
+- **Parked Sends (condition 7; Fable 04:47 UTC, S9).** A Send still unsent when its step is held, and not naming the Stop holding it now,
   stops going on its own: "Not sent: you stopped this step after writing it", with "Send it anyway" (same command id, naming the Stop
   holding the step then) and "Withdraw it" (dropped here; the server never had it from this tab). Parked Sends stay
-  parked across a reload. A parked Send again still counts as the original's one resend until it is withdrawn.
+  parked across a reload. They are listed in the request's Stopped steps list, under "Corrections not sent", with
+  both actions, so they keep them while the stock composer is shown; the factory composer no longer lists them. While the
+  stock composer is shown, the list reads the server's records itself, so a parked Send the server already has
+  shows as received, and it also lists corrections blocked as `step_stopped`, with Withdraw. A parked Send again still counts as the original's one resend until it is withdrawn.
 - **Blocked, `step_stopped`.** "Blocked, not sent: the step is stopped", with Stop, Escalate, and "Send it again and
-  let the step run again" while the step is held, or a plain Send again once it is not. Queue is not offered. On any
+  let the step run again" while the step is held, or a plain Send again once it is not. Queue is not offered. Withdraw is
+  offered too (Fable 04:47 UTC, S1), since a retry may have sent it before it could park. On any
   row whose step is held, Send again becomes the release resend and Queue is not offered.
 - **Caught by a Stop (condition 4).** A hand-off with `stoppedBy` reads "Stopped: your Stop caught this on its way to
   the agent. It is not sent again" once no run of the step is live, and "Stop sent: …" until then, also after a newer
@@ -273,15 +277,23 @@ The composer's side:
   cancel an interrupt already under way, so a released Stop may list "The factory had already asked it to stop at
   {time}". Parking runs beside the Stopped steps list, with either composer, on any thread of the request. While no
   thread of the request is open, or before its state loads, the app-wide retry still sends the Send; the server then
-  blocks it as `step_stopped`, and the Stop stands. "Send it anyway" for a Send whose earlier try reached the server
+  blocks it as `step_stopped`, the Stop stands, and its row offers Withdraw (Fable 04:47 UTC: a recorded limit; a
+  Stop cache in the app-wide retry was refused). "Send it anyway" for a Send whose earlier try reached the server
   unanswered returns `duplicate`, which only that reply carries: the row keeps the first receipt and adds "The factory
   already had this correction, so sending it again changed nothing" until the page reloads, and the row stays open
-  for that time even when its first receipt passed its check. Parked rows, like every outbox row, show
-  only in the factory composer; while the stock composer is shown they stay stored and parked, and are not retried.
+  for that time even when its first receipt passed its check.
+- Known defect, open (Sol confirm 2 F3 and F4, Fable 04:56 UTC: recorded, not fixed in this follow-up): "Withdraw it"
+  on a parked correction removes only the local entry. If an earlier try of that Send reached the server but its reply
+  was lost, and the state shown with the stock composer does not carry its record yet, nothing is withdrawn on the
+  server. When the state next carries the record, the correction comes back in the list as Blocked `step_stopped`,
+  with Withdraw. It does not run meanwhile: the server blocked it and kept the Stop. Suggested fix: discard locally
+  only a Send never tried (`attempt` 0); otherwise reconcile its id with the server first and withdraw it there.
 - Failed Stops (Decision A, option (ii)) come with Steering's Stop-settlement slice.
-- Tests: the view test covers the release notice and labels under freeze, Enter on a held step, the parked row, the caught row by
+- Tests: the view test covers the release notice and labels under freeze, Enter on a held step, Withdraw on a `step_stopped` row, the caught row by
   `runLive` after a newer Stop, the `step_stopped` actions and the receipt lines. The strip test covers the `runLive` copy, release,
-  Escalate on a Stop that is not holding, a release followed by a factory stop, and a session with no author. The
+  Escalate on a Stop that is not holding, a release followed by a factory stop, a session with no author, and parked
+  corrections listed with no active run, sent anyway under their own id with the Stop named, or withdrawn with nothing
+  sent. The
   slot test covers parking and the Stop named by a new Send and by "Send it anyway". The outbox and logic tests cover
   parking (including a replaced Stop), sending anyway, withdrawal, a parked resend, the held resend actions, a caught
   row with a verdict and the resend's Stop.

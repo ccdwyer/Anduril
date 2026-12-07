@@ -6,6 +6,7 @@ import {
   FactoryRequestId,
   FactoryStepId,
   SteeringAuthorId,
+  type SteeringSend,
   type SteeringStopHoldView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -14,6 +15,12 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import type { FactoryComposerConnection } from "./FactoryComposerSlot";
 import { FactoryStopHolds } from "./FactoryStopHolds";
+import { enqueueSteeringSend, parkSteeringSends } from "./steeringOutbox";
+import {
+  selectSteeringOutbox,
+  steeringOutboxKey,
+  useSteeringOutboxStore,
+} from "./steeringOutboxStore";
 
 const stopId = CommandId.make("stop:1");
 const ids = {
@@ -183,4 +190,145 @@ it("offers no action to a session that cannot steer", async () => {
   await expect
     .element(screen.getByRole("button", { name: "Let this step run again" }))
     .not.toBeInTheDocument();
+});
+
+// Fable 04:47 UTC (S9): a parked correction is listed here with both actions, also while the stock
+// composer is shown (the request has no active run).
+it("lists a parked correction with Send it anyway and Withdraw it under the stock composer", async () => {
+  const requestId = FactoryRequestId.make("request-strip-parked");
+  const key = steeringOutboxKey(ids.environmentId, requestId);
+  const parkedSend = (id: string): SteeringSend => ({
+    commandId: CommandId.make(id),
+    author: pm,
+    requestId,
+    target: { stepId: hold().stepId, seenAttemptId: FactoryAttemptId.make("attempt:1") },
+    expectedIntentRevision: FactoryIntentRevision.make(0),
+    kind: "steer",
+    content: `Use the red icon (${id})`,
+  });
+  useSteeringOutboxStore.getState().update(key, () =>
+    parkSteeringSends(
+      [parkedSend("command:a"), parkedSend("command:b")].reduce(
+        (outbox, send) => enqueueSteeringSend(outbox, { send, targetLabel: "iOS build", now: 1 }),
+        [] as ReturnType<typeof enqueueSteeringSend>,
+      ),
+      new Map([[hold().stepId as string, stopId]]),
+    ),
+  );
+  const sends: Array<SteeringSend> = [];
+  const send = vi.fn(async (sent: SteeringSend) => {
+    sends.push(sent);
+    return { type: "unknown" as const };
+  });
+  await using screen = await render(
+    <FactoryStopHolds {...ids} requestId={requestId} connection={connection([hold()], { send })} />,
+  );
+  const rows = screen.getByTestId("factory-parked-send");
+  await expect
+    .element(rows.first())
+    .toHaveTextContent(
+      "To iOS build: Use the red icon (command:a)Not sent: you stopped this step after writing itSend it anyway and let the step run againWithdraw it",
+    );
+
+  await userEvent.click(
+    rows.first().getByRole("button", { name: "Send it anyway and let the step run again" }),
+  );
+  await vi.waitFor(() => expect(sends).toHaveLength(1));
+  expect(sends[0]).toEqual({ ...parkedSend("command:a"), releasesStop: stopId });
+
+  await userEvent.click(screen.getByRole("button", { name: "Withdraw it" }));
+  await vi.waitFor(() =>
+    expect(
+      selectSteeringOutbox(key)(useSteeringOutboxStore.getState()).map(
+        (entry) => entry.send.commandId,
+      ),
+    ).toEqual([CommandId.make("command:a")]),
+  );
+  // Withdrawing sends nothing.
+  expect(sends).toHaveLength(1);
+});
+
+// Sol confirm S1/S9: under the stock composer the list reads the server's records itself, so a
+// parked Send the server already has shows its receipt, and a step_stopped one can be withdrawn.
+it("settles a parked Send from the server's record and offers Withdraw on its step_stopped row", async () => {
+  const requestId = FactoryRequestId.make("request-strip-settled");
+  const key = steeringOutboxKey(ids.environmentId, requestId);
+  const commandId = CommandId.make("command:settled");
+  const sent: SteeringSend = {
+    commandId,
+    author: pm,
+    requestId,
+    target: { stepId: hold().stepId, seenAttemptId: FactoryAttemptId.make("attempt:1") },
+    expectedIntentRevision: FactoryIntentRevision.make(0),
+    kind: "steer",
+    content: "Use the red icon",
+  };
+  useSteeringOutboxStore
+    .getState()
+    .update(key, () =>
+      parkSteeringSends(
+        enqueueSteeringSend([], { send: sent, targetLabel: "iOS build", now: 1 }),
+        new Map([[hold().stepId as string, stopId]]),
+      ),
+    );
+  const withdraw = vi.fn(async () => {});
+  const send = vi.fn(async () => ({ type: "unknown" as const }));
+  const base = connection([hold()], { withdraw, send });
+  const settled: FactoryComposerConnection = {
+    ...base,
+    snapshot: {
+      ...base.snapshot,
+      records: [
+        {
+          send: sent,
+          receipt: {
+            commandId,
+            requestId,
+            kind: "steer",
+            receiptOrder: 0,
+            deliveryState: "blocked",
+            targetAttemptId: FactoryAttemptId.make("attempt:1"),
+            retargetedFromAttemptId: null,
+            currentIntentRevision: null,
+            undeliverableReason: null,
+            holds: [],
+            stopRelease: { outcome: "missing", named: null, heldBy: stopId },
+          },
+          status: {
+            blockedReason: "step_stopped",
+            toolWait: null,
+            deliveryLevel: null,
+            continued: false,
+            notApplied: null,
+            verified: null,
+            escalation: null,
+            blockedEscalation: null,
+            duplicateAtMs: null,
+            stoppedBy: null,
+          },
+          confirmation: null,
+        },
+      ],
+    },
+  };
+  await using screen = await render(
+    <FactoryStopHolds {...ids} requestId={requestId} connection={settled} />,
+  );
+  await expect
+    .element(screen.getByTestId("factory-blocked-send"))
+    .toHaveTextContent(
+      "To iOS build: Use the red iconBlocked, not sent: the step is stoppedWithdraw",
+    );
+  await expect.element(screen.getByTestId("factory-parked-send")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Withdraw", exact: true }));
+  // Fable 04:56 UTC: a correction the server holds is withdrawn on the server, never only here.
+  expect(withdraw).toHaveBeenCalledWith(commandId);
+  expect(
+    selectSteeringOutbox(key)(useSteeringOutboxStore.getState()).map((entry) => [
+      entry.send.commandId,
+      entry.transport,
+    ]),
+  ).toEqual([[commandId, "received"]]);
+  await expect.element(screen.getByRole("button", { name: "Withdraw it" })).not.toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
 });

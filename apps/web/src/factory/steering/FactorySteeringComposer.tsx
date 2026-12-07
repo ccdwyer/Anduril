@@ -41,11 +41,9 @@ import {
 import * as Schema from "effect/Schema";
 import { dispatchSteeringSend } from "./steeringDispatch";
 import {
-  discardSteeringSend,
   enqueueSteeringSend,
   findSteeringResend,
   mergeSteeringRecords,
-  sendParkedSteering,
   type SteeringSendOutcome,
   unsentSteeringCommands,
 } from "./steeringOutbox";
@@ -251,7 +249,10 @@ export function FactorySteeringComposer(props: {
       heldAttachmentCount={heldAttachmentCount}
       offline={props.offline}
       canSend={props.author !== null}
-      entries={outbox.filter(isSteeringCommandOpen)}
+      // A parked Send is listed with the request's Stopped steps, under either composer (S9).
+      entries={outbox.filter(
+        (entry) => entry.transport !== "parked" && isSteeringCommandOpen(entry),
+      )}
       stopHolds={snapshot.stopHolds}
       author={props.author}
       resentAsFor={(commandId) => findSteeringResend(outbox, commandId)}
@@ -329,21 +330,6 @@ export function FactorySteeringComposer(props: {
       onQueueNextTurn={(commandId) => resendAs(commandId, "queue")}
       onResend={(commandId) => resendAs(commandId, "steer")}
       onResendRelease={(commandId) => resendAs(commandId, "steer", true)}
-      onSendAnyway={(commandId) => {
-        const entry = entryFor(commandId);
-        if (entry === undefined) return;
-        updateOutbox(key, (current) =>
-          sendParkedSteering(
-            current,
-            commandId,
-            holdFor(entry.send.target.stepId)?.commandId ?? null,
-          ),
-        );
-        if (!props.offline) dispatch(commandId);
-      }}
-      onDiscard={(commandId) =>
-        updateOutbox(key, (current) => discardSteeringSend(current, commandId))
-      }
       onChooseTarget={(commandId) => {
         const entry = entryFor(commandId);
         if (entry === undefined) return;

@@ -71,9 +71,6 @@ export interface FactorySteeringComposerViewProps {
   readonly onResend: (commandId: CommandId) => void;
   /** Send again naming the Stop holding the step, so it runs again (Fable 02:44 UTC). */
   readonly onResendRelease: (commandId: CommandId) => void;
-  /** A parked Send (condition 7): send it under its own id, or drop it. */
-  readonly onSendAnyway: (commandId: CommandId) => void;
-  readonly onDiscard: (commandId: CommandId) => void;
   readonly onChooseTarget: (commandId: CommandId) => void;
 }
 
@@ -819,30 +816,6 @@ function Actions(
                 onClick={() => props.onResendRelease(view.commandId)}
               >
                 {gt`Send it again and let the step run again`}
-              </Button>
-            );
-          case "send_anyway":
-            return (
-              <Button
-                key={action}
-                size="xs"
-                variant="outline"
-                onClick={() => props.onSendAnyway(view.commandId)}
-              >
-                {currentStopHold(props.stopHolds, entry.send.target.stepId) === null
-                  ? gt`Send it anyway`
-                  : gt`Send it anyway and let the step run again`}
-              </Button>
-            );
-          case "discard":
-            return (
-              <Button
-                key={action}
-                size="xs"
-                variant="outline"
-                onClick={() => props.onDiscard(view.commandId)}
-              >
-                {gt`Withdraw it`}
               </Button>
             );
           case "escalate":

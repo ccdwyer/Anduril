@@ -237,7 +237,8 @@ describe("steering outbox (B1-9)", () => {
     const held = new Map([[stepId as string, stopId]]);
     const parked = parkSteeringSends(queued(), held);
     expect(presentOnly(parked).headline).toEqual({ kind: "parked" });
-    expect(presentOnly(parked).actions).toEqual(["send_anyway", "discard"]);
+    // Its actions are in the request's Stopped steps list (Fable 04:47 UTC).
+    expect(presentOnly(parked).actions).toEqual([]);
     expect(unsentSteeringCommands(parked)).toEqual([]);
     // Nothing to park: the same outbox comes back, so the effect settles.
     expect(parkSteeringSends(parked, held)).toBe(parked);
@@ -584,10 +585,37 @@ describe("presentSteeringCommand", () => {
       "resend_release",
     ]);
     const stepStopped = entry({ blockedReason: "step_stopped" });
+    // Sol confirm S1: an ambiguous hold keeps one Withdraw, in front.
+    const ambiguous = settleSteeringSend(queued(), commandId, {
+      type: "received",
+      record: record(
+        {
+          deliveryState: "blocked",
+          holds: [
+            {
+              holdId: SteeringHoldId.make("hold:1"),
+              commandId,
+              stepId,
+              state: "held",
+              classification: "ambiguous",
+            },
+          ],
+        },
+        { blockedReason: "step_stopped", escalation: "author" },
+      ),
+    })[0]!;
+    expect(presentSteeringCommand(ambiguous).actions).toEqual([
+      "clarify",
+      "withdraw",
+      "stop",
+      "escalate",
+      "resend",
+    ]);
     expect(presentSteeringCommand(stepStopped, { canQueue: true }).actions).toEqual([
       "stop",
       "escalate",
       "resend",
+      "withdraw",
     ]);
     const caught = presentSteeringCommand(
       entry({ stoppedBy: CommandId.make("stop:1"), verified: { passed: true } }),

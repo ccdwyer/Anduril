@@ -77,8 +77,6 @@ const props = (
     onQueueNextTurn: vi.fn(),
     onResend: vi.fn(),
     onResendRelease: vi.fn(),
-    onSendAnyway: vi.fn(),
-    onDiscard: vi.fn(),
     onChooseTarget: vi.fn(),
     ...overrides,
   };
@@ -798,30 +796,6 @@ describe("FactorySteeringComposerView", () => {
       );
   });
 
-  it("parks a Send written before its step was stopped until the author decides", async () => {
-    const onSendAnyway = vi.fn();
-    const onDiscard = vi.fn();
-    await using screen = await render(
-      <FactorySteeringComposerView
-        {...props({
-          onSendAnyway,
-          onDiscard,
-          stopHolds: [stopHold()],
-          entries: [entry(null, {}, "parked")],
-        })}
-      />,
-    );
-    await expect
-      .element(screen.getByTestId("factory-command-status"))
-      .toHaveTextContent("Not sent: you stopped this step after writing it");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Send it anyway and let the step run again" }),
-    );
-    expect(onSendAnyway).toHaveBeenCalledWith(commandId);
-    await userEvent.click(screen.getByRole("button", { name: "Withdraw it" }));
-    expect(onDiscard).toHaveBeenCalledWith(commandId);
-  });
-
   it("reads a hand-off the Stop caught as Stopped only once no run is live", async () => {
     const onResendRelease = vi.fn();
     const caught = entry({ deliveryState: "delivered" }, { stoppedBy: stopId });
@@ -858,6 +832,7 @@ describe("FactorySteeringComposerView", () => {
   });
 
   it("blocks a Send to a stopped step and offers it again with the release, never Queue", async () => {
+    const onWithdraw = vi.fn();
     const blocked = entry(
       {
         deliveryState: "blocked",
@@ -866,11 +841,16 @@ describe("FactorySteeringComposerView", () => {
       { blockedReason: "step_stopped" },
     );
     await using held = await render(
-      <FactorySteeringComposerView {...props({ stopHolds: [stopHold()], entries: [blocked] })} />,
+      <FactorySteeringComposerView
+        {...props({ onWithdraw, stopHolds: [stopHold()], entries: [blocked] })}
+      />,
     );
     await expect
       .element(held.getByTestId("factory-command-status"))
       .toHaveTextContent("Blocked, not sent: the step is stopped");
+    // Fable 04:47 UTC (S1): a retry may have sent it before it could park, so it can be withdrawn.
+    await userEvent.click(held.getByRole("button", { name: "Withdraw" }));
+    expect(onWithdraw).toHaveBeenCalledWith(commandId);
     // The Blocked headline already says it; the release line is not repeated.
     await expect.element(held.getByTestId("factory-command-stop-release")).not.toBeInTheDocument();
     await expect

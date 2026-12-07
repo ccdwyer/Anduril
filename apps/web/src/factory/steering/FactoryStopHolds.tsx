@@ -6,15 +6,22 @@ import type {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { useEffect } from "react";
+import { useEffect, useEffectEvent } from "react";
 
 import { Button } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
-import { holdingStops } from "./factoryComposerModel";
+import { currentStopHold, holdingStops } from "./factoryComposerModel";
 import type { FactoryComposerConnection } from "./FactoryComposerSlot";
 import { refusalText } from "./FactorySteeringComposer";
 import { SteeringRefusal } from "./steeringConnection";
-import { parkSteeringSends } from "./steeringOutbox";
+import { dispatchSteeringSend } from "./steeringDispatch";
+import { presentSteeringCommand } from "./steeringCommandView";
+import {
+  discardSteeringSend,
+  mergeSteeringRecords,
+  parkSteeringSends,
+  sendParkedSteering,
+} from "./steeringOutbox";
 import {
   selectSteeringOutbox,
   steeringOutboxKey,
@@ -54,7 +61,34 @@ export function FactoryStopHolds(props: {
       updateOutbox(key, (current) => parkSteeringSends(current, holding));
     }
   }, [key, outbox, stopHolds, updateOutbox]);
-  if (stopHolds.length === 0) return null;
+  // While the stock composer is shown nothing else folds the server's records in, so a parked
+  // Send the server already has settles here before it offers Withdraw it (Sol confirm S9).
+  const { active, records, targets } = connection.snapshot;
+  const mergeRecords = useEffectEvent(
+    (outboxKey: string, current: FactoryComposerConnection["snapshot"]["records"]) =>
+      updateOutbox(outboxKey, (outboxNow) =>
+        mergeSteeringRecords(outboxNow, current, {
+          now: Date.now(),
+          labelFor: (send) =>
+            targets.find((target) => target.stepId === send.target.stepId)?.label ??
+            send.target.stepId,
+        }),
+      ),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- folds the server's command records into the outbox store under the stock composer
+  useEffect(() => {
+    if (!active) mergeRecords(key, records);
+  }, [active, key, records]);
+  // Fable 04:47 UTC: parked corrections (S9), and under the stock composer corrections blocked on
+  // the stopped step (S1), are listed here so they keep their actions with either composer.
+  const parked = outbox.filter((entry) => entry.transport === "parked");
+  const blocked = active
+    ? []
+    : outbox.filter((entry) => {
+        const headline = presentSteeringCommand(entry).headline;
+        return headline.kind === "blocked" && headline.reason === "step_stopped";
+      });
+  if (stopHolds.length === 0 && parked.length === 0 && blocked.length === 0) return null;
 
   const failed = (error: unknown) =>
     toastManager.add({
@@ -115,6 +149,71 @@ export function FactoryStopHolds(props: {
           </li>
         ))}
       </ul>
+      {parked.length + blocked.length === 0 ? null : (
+        <ul aria-label={gt`Corrections not sent`} className="space-y-2">
+          {blocked.map((entry) => {
+            const { commandId } = entry.send;
+            const label = entry.targetLabel;
+            const content = entry.send.content;
+            return (
+              <li key={commandId} data-command-id={commandId} data-testid="factory-blocked-send">
+                <p className="truncate">{gt`To ${{ label }}: ${{ content }}`}</p>
+                <p className="font-medium">{gt`Blocked, not sent: the step is stopped`}</p>
+                {connection.author === null ? null : (
+                  <Button
+                    className="mt-1"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => void connection.transport.withdraw(commandId).catch(failed)}
+                  >
+                    {gt`Withdraw`}
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+          {parked.map((entry) => {
+            const { commandId } = entry.send;
+            const hold = currentStopHold(stopHolds, entry.send.target.stepId);
+            const label = entry.targetLabel;
+            const content = entry.send.content;
+            return (
+              <li key={commandId} data-command-id={commandId} data-testid="factory-parked-send">
+                <p className="truncate">{gt`To ${{ label }}: ${{ content }}`}</p>
+                <p className="font-medium">{gt`Not sent: you stopped this step after writing it`}</p>
+                {connection.author === null ? null : (
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        // The same command id, naming the Stop holding the step now, if any.
+                        updateOutbox(key, (current) =>
+                          sendParkedSteering(current, commandId, hold?.commandId ?? null),
+                        );
+                        dispatchSteeringSend(key, commandId, connection.transport.send);
+                      }}
+                    >
+                      {hold === null
+                        ? gt`Send it anyway`
+                        : gt`Send it anyway and let the step run again`}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() =>
+                        updateOutbox(key, (current) => discardSteeringSend(current, commandId))
+                      }
+                    >
+                      {gt`Withdraw it`}
+                    </Button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
