@@ -11,7 +11,18 @@ import {
   renderB1Report,
   UNSCORED_HEADLINE,
 } from "./b1Report.ts";
-import { driverLine } from "./races.ts";
+import type { AbandonedTrialRecord } from "./abandoned.ts";
+import type { DrainTrialRecord } from "./drain.ts";
+import type { CompetingTrialRecord } from "./drills.ts";
+import type { ImmaterialTrialRecord } from "./immaterial.ts";
+import type { FenceCheckRecord, PublicationHoldRecord } from "./publication.ts";
+import { driverLine, type RaceTrialRecord } from "./races.ts";
+import type { TrialRecord } from "./report.ts";
+import type { SteerTrialRecord } from "./steering.ts";
+import type { StopTrialRecord } from "./stopTrials.ts";
+
+/** Compiles only when the record type declares `driver` (Sol R1 S1). */
+const declaresDriver = <T>(_: "driver" extends keyof T ? true : false): void => undefined;
 
 const trials = (harness: Evidence["harness"], held: Array<boolean | undefined>): Array<Evidence> =>
   held.map((each) => ({
@@ -222,6 +233,23 @@ describe("B1-20 qualification report", () => {
     );
   });
 
+  it("reads its driver from every record type b1-report loads (a type check)", () => {
+    // driver.ts names every record set in b1-report (`satisfies Record<EvidenceKind, …>`), and
+    // maps each record's own `driver`; a record type without the field would read as unrecorded.
+    declaresDriver<TrialRecord>(true);
+    declaresDriver<SteerTrialRecord>(true);
+    declaresDriver<StopTrialRecord>(true);
+    declaresDriver<RaceTrialRecord>(true);
+    declaresDriver<CompetingTrialRecord>(true);
+    declaresDriver<AbandonedTrialRecord>(true);
+    declaresDriver<DrainTrialRecord>(true);
+    declaresDriver<PublicationHoldRecord>(true);
+    declaresDriver<ImmaterialTrialRecord>(true);
+    declaresDriver<FenceCheckRecord>(true);
+    // @ts-expect-error a type without `driver` is refused.
+    declaresDriver<{ readonly harness: string }>(true);
+  });
+
   it("reads the driver of every record set: a clean run on one commit flags nothing", () => {
     const clean = Object.fromEntries(
       EVIDENCE_KINDS.map((kind) => [kind, both([true, true, true])]),
@@ -272,11 +300,11 @@ describe("B1-20 qualification report", () => {
     });
     assert.include(
       report,
-      "- Drain at the lift, claudeAgent (Fable 19:30 UTC): still received 1, joined a continuation 1, found the step ended 0, mixed or not sent 0, no lift recorded 0.\n",
+      "- Drain at the lift, claudeAgent (Fable 19:30 UTC): still received 1, joined a continuation 1, found the step ended 0, other recorded state 0.\n",
     );
     assert.include(
       report,
-      "- Drain at the lift, codex (Fable 19:30 UTC): still received 0, joined a continuation 1, found the step ended 1, mixed or not sent 0, no lift recorded 1. No trial left both new-turn Sends received at the lift; live trials reached only: joined a continuation, found the step ended, no lift recorded.",
+      "- Drain at the lift, codex (Fable 19:30 UTC): still received 0, joined a continuation 1, found the step ended 1, other recorded state 0. No lift recorded: 1 trial. No trial left both new-turn Sends received at the lift; at a lift, live trials reached only: joined a continuation, found the step ended.",
     );
     // No drain records: no line, the drill row already says so.
     const none = renderB1Report({ ...full(), evidence: { ...full().evidence, drain: [] } });

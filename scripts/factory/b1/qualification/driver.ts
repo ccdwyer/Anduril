@@ -121,7 +121,7 @@ import {
 import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } from "./report.ts";
 import { readAutoReroutes, renderRerouteReport } from "./reroutes.ts";
 import { driverVersion } from "./provenance.ts";
-import { type Evidence, renderB1Report } from "./b1Report.ts";
+import { type Evidence, type EvidenceKind, renderB1Report } from "./b1Report.ts";
 import {
   CLASSIFICATION_WAIT_MS,
   IMMATERIAL_TEXT,
@@ -4582,6 +4582,7 @@ function b1ReportText(outDir: string) {
   );
   const drained = drills.filter((record): record is DrainTrialRecord => record.drill === "drain");
   return renderB1Report({
+    // Sol R1 S1: every record set is named, so none can be dropped without a type error.
     evidence: {
       hang: evidence(run.records.filter((record) => suiteOf(record) === "R4")),
       quiet: evidence(run.records.filter((record) => suiteOf(record) === "R5")),
@@ -4627,7 +4628,7 @@ function b1ReportText(outDir: string) {
         (record) => immaterialOutcome(record).passed,
       ),
       fence: evidence(fence.records, (record) => fenceCheckOutcome(record).passed),
-    },
+    } satisfies Record<EvidenceKind, ReadonlyArray<Evidence>>,
     // Sol S5: R6 is the race report's own count, two eligible trials per class.
     gateDetail: {
       R6: Object.fromEntries(

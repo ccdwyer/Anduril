@@ -44,7 +44,7 @@ export const TURN_END_WAIT_MS = 30_000;
 
 /**
  * Where both new-turn Sends stood at the lift (Fable 19:30 UTC): all still `received`, all joined a
- * continuation under freeze, all found the step ended, or `other` (mixed or not sent). Null when no
+ * continuation under freeze, all found the step ended, or `other` (any other recorded state). Null when no
  * lift was recorded, so neither stood "at the lift" (Sol R2 S5).
  */
 export type LiftShape = "received" | "joined" | "step_ended" | "other";

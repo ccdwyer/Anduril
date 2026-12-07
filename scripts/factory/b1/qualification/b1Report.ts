@@ -270,12 +270,11 @@ function mixedDriverLine(evidence: ReadonlyArray<Evidence>): string | null {
     : `- **Mixed drivers:** the trials ran on ${commits.size} driver commits. Each is listed above; a scored report names the one build it scores.`;
 }
 
-const SHAPE_NAMES: ReadonlyArray<readonly [LiftShape | null, string]> = [
+const SHAPE_NAMES: ReadonlyArray<readonly [LiftShape, string]> = [
   ["received", "still received"],
   ["joined", "joined a continuation"],
   ["step_ended", "found the step ended"],
-  ["other", "mixed or not sent"],
-  [null, "no lift recorded"],
+  ["other", "other recorded state"],
 ];
 
 /**
@@ -287,13 +286,14 @@ function drainShapeLines(evidence: ReadonlyArray<Evidence>): Array<string> {
     const trials = ofHarness(evidence, harness);
     if (trials.length === 0) return [];
     const counts = SHAPE_NAMES.map(
-      ([shape, name]) =>
-        [name, trials.filter((each) => (each.liftShape ?? null) === shape).length] as const,
+      ([shape, name]) => [name, trials.filter((each) => each.liftShape === shape).length] as const,
     );
     const seen = counts.filter(([, count]) => count > 0).map(([name]) => name);
     const received = counts[0]![1];
+    // Sol R1 S2: a trial with no recorded lift shows no shape at a lift; it is counted apart.
+    const unlifted = trials.filter((each) => each.liftShape == null).length;
     return [
-      `- Drain at the lift, ${harness} (Fable 19:30 UTC): ${counts.map(([name, count]) => `${name} ${count}`).join(", ")}.${received > 0 ? "" : ` No trial left both new-turn Sends received at the lift; live trials reached only: ${seen.join(", ")}.`}`,
+      `- Drain at the lift, ${harness} (Fable 19:30 UTC): ${counts.map(([name, count]) => `${name} ${count}`).join(", ")}.${unlifted === 0 ? "" : ` No lift recorded: ${unlifted} trial${unlifted === 1 ? "" : "s"}.`}${received > 0 ? "" : ` No trial left both new-turn Sends received at the lift; at a lift, live trials reached only: ${seen.length === 0 ? "none" : seen.join(", ")}.`}`,
     ];
   });
 }
