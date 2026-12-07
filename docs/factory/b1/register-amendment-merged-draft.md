@@ -213,14 +213,24 @@ Each item below is in force when Fable signs the merged amendment.
     and user settings dropped for builders, with a live smoke; project and local hooks in the worktree remain a
     recorded limit. Codex: a disposable-home probe with synthetic servers is allowed; if Codex does not honour
     per-thread disable overrides, the choice returns to Fable and then Chris. It closes when no publishing tool is
-    handed to a builder on either harness. Composer is building it.
+    handed to a builder on either harness. Composer is building it. At 21:05 UTC Fable approved leaving
+    `preview_*` and `device_*` out of the builder allowlist (both act through sessions signed in as Chris), on
+    four conditions: `composer.md` records what a builder can still do from its shell for the pilot's `ios`
+    component and what it cannot; a pilot task that needs either tool comes to Fable before one is added back; the
+    17:09 bound for simulator boot and app install (68 s) states whether its path is still open to a builder; and
+    the bad-arguments schema leak and the `tool_search` listing are closed in this slice, each with a test that a
+    builder sees neither the name nor the schema of a withheld tool. The Codex disposable-home probe is evidence for
+    this slice, not a smoke (Fable 21:11 UTC).
 21. **Client provenance on every entry point (Fable, 2026-12-07 20:43 and 20:54 UTC).** The allowlist check runs on
     every client-reachable entry point that accepts a creation source, WebSocket and HTTP, with the ones found
     clean listed in `composer.md`. Composer's sweep `193672fa20` (merged at `457c7e03e7`) met the five 20:43 UTC
     conditions as reported. At 20:54 UTC Fable chose option (a) for scheduled tasks: with the flag on, a client
     edit of a task not made by a person through `web` or `mobile` is refused, while deleting or pausing it stays
     allowed. Composer's `adfa9ad2a2` (Sol approved) is merged at `04cd515d1f`; pausing, disabling and deleting
-    stay allowed and tested, and with the flag off behaviour is unchanged.
+    stay allowed and tested, and with the flag off behaviour is unchanged. At 21:05 UTC Fable accepted both
+    confirmations, so the 20:54 UTC ruling is fully met: pause and delete are separate WebSocket methods the gate
+    does not wrap, so neither can carry an edit, and the refusal text does what condition 2 asked. Composer adds
+    the explicit line to `composer.md`.
 22. **§ 3.7 abandoned hold closed for scoring at `d5468851c8` (Fable, 2026-12-07 21:04 UTC)**, on test evidence:
     escalation to the author, then to a different principal as project owner, with the recipient stored at fire
     time and the hold never releasing itself; the missing-recipient cases match the 19:59 UTC ruling. Scoring
@@ -245,7 +255,35 @@ Each item below is in force when Fable signs the merged amendment.
     evidence for principal identity at the RPC boundary is the Q9 closure at `e26647e46a` (Fable 20:12 UTC),
     and Fable accepts that combination. For conditions 2 and 3, the B1
     report states the one-principal sentence, and lists each null-recipient escalation in its missing list with
-    its reason and the trial's hold as last read, which must be held (Live Progress `693c9f0f82`).
+    its reason and the trial's hold as last read, which must be held (Live Progress `693c9f0f82`). Fable 21:11 UTC:
+    conditions 1 to 3 are met as reported (`092e083d93`, merged at `83e9b54454`).
+
+23. **The work-product check is satisfied by the merged `races.ts` (Fable, 2026-12-07 21:11 UTC).** Nothing further
+    needs building. Fable read the relevant lines of `races.ts` at `83e9b54454`: the token reaches the agent only
+    in the correction text, and a trial counts toward R6 only with the token on exactly one line and Applied in the
+    command's own step, so a run that ignored the correction cannot pass and one that applied it twice cannot
+    pass. One report line was owed, as a wording condition and not a new prerequisite: "The check shows the
+    correction was incorporated once. It does not show that the pending work was then finished, which B1-14 also
+    names. The scored report states this, and gives the step's final outcome per trial if the driver already
+    records it." The race report now carries that sentence under the R6 line. The driver records no step state,
+    so the line says so and gives, for each trial R6 counts over, the driver's recorded `thread start --wait`
+    result: the run's status, or `exit N` or `unknown` when none was read (Live Progress `c005618297`,
+    `e75fc8adb9`).
+24. **The smoke reruns (Fable, 2026-12-07 21:11 UTC).** Six, all unscored, each once per harness unless stated, on
+    one clean candidate commit with the flag on and the scored builder configuration, after Steering's runner and
+    Composer's D9 condition 3 slice have merged. Every record carries `driverCommit`.
+    1. **End-of-turn race:** same-step continuation, with no old-turn output accepted as current.
+    2. **Drain during an active run,** with the default `done` trigger.
+    3. **Stale turn:** one stale trial and one control.
+    4. **Builder turn after the MCP slice:** one builder turn completes, and the effective server set is T3's server
+       alone. For Claude this is the 20:42 live smoke.
+    5. **Immaterial message,** with the real classifier, after Fable accepts the calibration. It has not yet run live
+       with a classifier.
+    6. **Classifier canary:** a pass on the candidate commit.
+
+    Rules: a failure, or a `ran_after_turn`, `item_mismatch` or `recipient: null`, goes to Fable before any request
+    to score. If a later commit changes factory server code or the driver, the affected smokes are rerun;
+    doc-only commits do not require it. Smoke trials never count toward scored totals.
 
 ## Still pending
 
@@ -261,7 +299,8 @@ Each closes by Fable's ruling. None is decided here.
   is answered. A classification must depend only on the model, the template, the Claude Code version and the
   input. Until then every hold stays ambiguous and Applied reads not determined. The Q2 calibration report goes
   to Fable only after this.]
-- [PENDING: the work-product check and the smoke reruns, as Fable's 21:04 UTC standing list names them.]
+- [PENDING: the six smoke reruns on one clean candidate commit, with their rules (settled item 24). The
+  work-product check is closed (settled item 23).]
 - [PENDING: Chris's pilot-scoped publication credential (Q6 condition 4), then a real push or PR to the pilot's host
   sampled for the outbound-effect D3 bound.]
 - [PENDING: the register's own text, written once the items above close and Fable has read this draft.]
