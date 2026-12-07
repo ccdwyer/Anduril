@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -57,8 +58,13 @@ const verdict = (
 const testLayer = (
   classification: SteeringClassifierVerdict["classification"],
   deadlines = SteeringResolution.DEFAULT_ESCALATION_DEADLINES,
+) => testLayerOn(SteeringResolution.layerWith(deadlines), classification);
+
+const testLayerOn = (
+  resolutionLayer: typeof SteeringResolution.layer,
+  classification: SteeringClassifierVerdict["classification"],
 ) =>
-  SteeringResolution.layerWith(deadlines).pipe(
+  resolutionLayer.pipe(
     Layer.provideMerge(Layer.mergeAll(SteeringClassification.layer, SteeringReceipts.layer)),
     Layer.provideMerge(
       Layer.succeed(
@@ -250,18 +256,58 @@ it.effect("an abandoned hold escalates to the author, then the owner, and is nev
   }).pipe(Effect.provide(testLayer("ambiguous"))),
 );
 
-it.effect("drill deadlines come from the layer", () =>
+const withEnv = (env: Record<string, string>) =>
+  Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })));
+
+it.effect("the server's deadlines are register D8's unless the environment shortens them", () =>
+  Effect.gen(function* () {
+    const unset = yield* SteeringResolution.escalationDeadlinesConfig.pipe(withEnv({}));
+    assert.deepStrictEqual(
+      [Duration.toMillis(unset.author), Duration.toMillis(unset.owner)],
+      [10 * 60_000, 30 * 60_000],
+    );
+    // An unordered or empty pair stops the server from starting.
+    for (const [author, owner] of [
+      ["2000", "2000"],
+      ["4000", "2000"],
+      ["0", "2000"],
+    ] as const) {
+      const failed = yield* Effect.flip(
+        SteeringResolution.escalationDeadlinesConfig.pipe(
+          withEnv({
+            T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS: author,
+            T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS: owner,
+          }),
+        ),
+      );
+      assert.strictEqual(failed._tag, "SteeringEscalationDeadlinesInvalid");
+    }
+  }),
+);
+
+it.effect("the drill's shortened deadlines reach the server's escalation", () =>
   Effect.gen(function* () {
     yield* receiveAndClassify(makeSend());
     const resolution = yield* SteeringResolution.SteeringResolution;
-    yield* TestClock.adjust("2 seconds");
+    yield* TestClock.adjust("1999 millis");
+    assert.strictEqual(yield* resolution.escalateDue, 0);
+    yield* TestClock.adjust("1 millis");
     assert.strictEqual(yield* resolution.escalateDue, 1);
     yield* TestClock.adjust("2 seconds");
     assert.strictEqual(yield* resolution.escalateDue, 1);
+    yield* TestClock.adjust("8 seconds");
+    assert.strictEqual(yield* resolution.escalateDue, 0);
+    const levels = Effect.map(FakeSteeringCoordinator.events, (events) =>
+      events.flatMap((event) => (event.type === "hold.escalated" ? [event.level] : [])),
+    );
+    assert.deepStrictEqual(yield* levels, ["author", "owner"]);
+    assert.deepStrictEqual(yield* holdStates(), [["held", "ambiguous"]]);
   }).pipe(
-    Effect.provide(
-      testLayer("ambiguous", { author: Duration.seconds(2), owner: Duration.seconds(4) }),
-    ),
+    Effect.provide(testLayerOn(SteeringResolution.layer, "ambiguous")),
+    withEnv({
+      T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS: "2000",
+      T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS: "4000",
+    }),
   ),
 );
 

@@ -7,6 +7,7 @@ import {
   SteeringHoldId,
   type SteeringAuthorId,
 } from "@t3tools/contracts";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -31,6 +32,34 @@ export const DEFAULT_ESCALATION_DEADLINES: EscalationDeadlines = {
   author: Duration.minutes(10),
   owner: Duration.minutes(30),
 };
+
+export class SteeringEscalationDeadlinesInvalid extends Schema.TaggedError<SteeringEscalationDeadlinesInvalid>()(
+  "SteeringEscalationDeadlinesInvalid",
+  { authorMs: Schema.Number, ownerMs: Schema.Number },
+) {
+  override get message(): string {
+    return `Escalation deadlines must be positive with the owner's later than the author's (author ${this.authorMs} ms, owner ${this.ownerMs} ms).`;
+  }
+}
+
+/**
+ * The deadlines from the environment, for the abandoned-hold drill (Fable 03:16 UTC): shortened
+ * values are written in the run record before the run. Unset, they are register D8's.
+ */
+export const escalationDeadlinesConfig = Effect.gen(function* () {
+  const authorMs = yield* Config.Int("T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS").pipe(
+    Config.withDefault(Duration.toMillis(DEFAULT_ESCALATION_DEADLINES.author)),
+  );
+  const ownerMs = yield* Config.Int("T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS").pipe(
+    Config.withDefault(Duration.toMillis(DEFAULT_ESCALATION_DEADLINES.owner)),
+  );
+  if (authorMs <= 0 || ownerMs <= authorMs) {
+    return yield* new SteeringEscalationDeadlinesInvalid({ authorMs, ownerMs });
+  }
+  // An empty variable reads as unset, as for every server setting: the drill checks these.
+  yield* Effect.logInfo("factory.steering.escalation-deadlines", { authorMs, ownerMs });
+  return { author: Duration.millis(authorMs), owner: Duration.millis(ownerMs) };
+});
 
 export class SteeringResolutionRefused extends Schema.TaggedError<SteeringResolutionRefused>()(
   "SteeringResolutionRefused",
@@ -405,3 +434,9 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
 
 export const layerWith = (deadlines: EscalationDeadlines) =>
   Layer.effect(SteeringResolution, makeWith(deadlines));
+
+/** Deadlines from the environment; the server does not start with an invalid pair. */
+export const layer = Layer.effect(
+  SteeringResolution,
+  Effect.flatMap(escalationDeadlinesConfig, makeWith),
+);

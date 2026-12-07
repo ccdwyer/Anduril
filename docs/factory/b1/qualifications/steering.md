@@ -804,7 +804,13 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - No classifier model is configured. Every Send's publication holds stay held as ambiguous until clarified (Q2).
 - A confirmed Send whose step changed attempt before each of its three claims is Blocked with
   `target_kept_changing` (Fable, 2026-12-06 06:57 UTC), handed to no attempt. Re-routing it automatically
-  belongs in the sweep slice with the escalation sweep and resume after lift. Until then the author re-sends. That sweep must skip a command already sent again, or it delivers the correction twice.
+  belongs in a later sweep slice with resume after lift. Until then the author re-sends. That sweep must skip a
+  command already sent again, or it delivers the correction twice.
+- Abandoned holds (register D8) escalate on their own: the server sweeps `escalateDue` every 5 s while
+  `T3CODE_FACTORY=1`. The deadlines come from `T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS` and
+  `T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS`, 10 and 30 minutes when unset. The server does not start unless
+  both are positive and the owner's is later than the author's. Shortened values are for the § 3.7 drill only
+  (Fable, 2026-12-07 03:16 UTC).
 - Q1: the composer state now carries each held Send's `confirmation`: the changes since the revision it was
   written against, oldest first, with their author and time. Showing it before Confirm is the composer's part
   (Fable, 2026-12-06 07:36 UTC, composer S5). It is a scoring prerequisite.
