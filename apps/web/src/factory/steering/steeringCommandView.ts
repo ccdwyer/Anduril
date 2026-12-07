@@ -3,6 +3,7 @@ import type {
   FactoryAttemptId,
   FactoryIntentRevision,
   SteeringBlindSource,
+  SteeringBlockedEscalation,
   SteeringBlockedReason,
   SteeringConfirmation,
   SteeringDeliveryLevel,
@@ -36,6 +37,8 @@ export interface SteeringCommandStatus {
   readonly notAppliedBlindSource?: SteeringBlindSource;
   readonly verified: { readonly passed: boolean } | null;
   readonly escalation: "author" | "owner" | null;
+  /** B1-13: a person escalated this Blocked command to the project owner; null until then. */
+  readonly blockedEscalation: SteeringBlockedEscalation | null;
   /** Q8: when this command still reached the agent after it was sent again (server clock). */
   readonly duplicateAtMs: number | null;
 }
@@ -125,7 +128,8 @@ export type SteeringCommandAction =
   | "stop"
   | "queue_next_turn"
   | "resend"
-  | "choose_target";
+  | "choose_target"
+  | "escalate";
 
 export interface SteeringCommandPresentation {
   readonly commandId: CommandId;
@@ -146,6 +150,8 @@ export interface SteeringCommandPresentation {
   readonly resentAs: SteeringCommandHeadline | null;
   /** Q8: this command still reached the agent after it was sent again (server clock). */
   readonly duplicateAtMs: number | null;
+  /** B1-13: its escalation to the project owner, kept after the command moves on. */
+  readonly escalated: SteeringBlockedEscalation | null;
   readonly actions: ReadonlyArray<SteeringCommandAction>;
 }
 
@@ -236,11 +242,16 @@ const MISSED_TURN: ReadonlySet<SteeringCommandBlockedReason> = new Set([
 const blockedActions = (
   reason: SteeringCommandBlockedReason | null,
   canQueue: boolean,
+  escalated: boolean,
 ): ReadonlyArray<SteeringCommandAction> => {
-  if (reason !== null && MISSED_TURN.has(reason)) return ["stop"];
-  if (reason === "session_ended_unrun") return ["stop", "resend"];
+  // B1-13 (Fable 06:16 UTC): any Blocked reason may be escalated, once, beside Stop. It waits for
+  // the server's reason, since the Send's own reply has none.
+  const stop: ReadonlyArray<SteeringCommandAction> =
+    reason !== null && !escalated ? ["stop", "escalate"] : ["stop"];
+  if (reason !== null && MISSED_TURN.has(reason)) return stop;
+  if (reason === "session_ended_unrun") return [...stop, "resend"];
   return [
-    "stop",
+    ...stop,
     ...(reason === "adapter_refused" ||
     reason === "no_open_turn" ||
     reason === "target_kept_changing"
@@ -257,12 +268,13 @@ const actionsFor = (
   headline: SteeringCommandHeadline,
   hold: SteeringHoldLine,
   canQueue: boolean,
+  escalated: boolean,
 ): ReadonlyArray<SteeringCommandAction> => {
   switch (headline.kind) {
     case "needs_confirmation":
       return ["confirm", "withdraw"];
     case "blocked": {
-      const fallback = blockedActions(headline.reason, canQueue);
+      const fallback = blockedActions(headline.reason, canQueue, escalated);
       return hold.kind === "ambiguous" ? ["clarify", "withdraw", ...fallback] : fallback;
     }
     case "undeliverable":
@@ -295,9 +307,13 @@ export const presentSteeringCommand = (
   const headline = headlineFor(entry);
   const hold = entry.record === null ? ({ kind: "none" } as const) : holdLine(entry.record);
   const receipt = entry.record?.receipt ?? null;
-  const actions = actionsFor(headline, hold, target.canQueue);
+  const escalated = entry.record?.status.blockedEscalation ?? null;
+  const actions = actionsFor(headline, hold, target.canQueue, escalated !== null);
   const resendable =
     resentAs === null && (target.author === undefined || target.author === entry.send.author);
+  // A session the server names no author for can't act; a recorded escalation still shows.
+  const visible =
+    target.author === null ? actions.filter((action) => action !== "escalate") : actions;
   return {
     commandId: entry.send.commandId,
     kind: entry.send.kind,
@@ -313,7 +329,8 @@ export const presentSteeringCommand = (
     resendOfEarlier: entry.send.resendOf !== undefined,
     resentAs: resentAs === null ? null : headlineFor(resentAs),
     duplicateAtMs: entry.record?.status.duplicateAtMs ?? null,
-    actions: resendable ? actions : actions.filter((action) => !RESENDS.has(action)),
+    escalated,
+    actions: resendable ? visible : visible.filter((action) => !RESENDS.has(action)),
   };
 };
 

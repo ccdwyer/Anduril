@@ -70,6 +70,7 @@ const props = (
     onStop: vi.fn(),
     onConfirm: vi.fn(),
     onWithdraw: vi.fn(),
+    onEscalate: vi.fn(),
     onClarify: vi.fn(),
     onQueueNextTurn: vi.fn(),
     onResend: vi.fn(),
@@ -133,6 +134,7 @@ const entry = (
             notApplied: null,
             verified: null,
             escalation: null,
+            blockedEscalation: null,
             duplicateAtMs: null,
             ...status,
           },
@@ -663,6 +665,69 @@ describe("FactorySteeringComposerView", () => {
     expect(
       await text(entry({ deliveryState: "blocked" }, { blockedReason: "tool_wait_deadline" })),
     ).toBe("Blocked, not sent: waited past the deadline for the running tool");
+  });
+
+  it("escalates a Blocked correction beside Stop, also under freeze, and then shows it (B1-13)", async () => {
+    const onEscalate = vi.fn();
+    await using blocked = await render(
+      <FactorySteeringComposerView
+        {...props({
+          controlMode: "freeze",
+          onEscalate,
+          entries: [entry({ deliveryState: "blocked" }, { blockedReason: "adapter_error" })],
+        })}
+      />,
+    );
+    await userEvent.click(blocked.getByRole("button", { name: "Escalate to the project owner" }));
+    expect(onEscalate).toHaveBeenCalledWith(commandId);
+    await blocked.unmount();
+
+    const owner = SteeringAuthorId.make("environment-owner");
+    const escalation = { by: owner, recipient: owner, reason: "adapter_error" as const, atMs: 7 };
+    await using escalated = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [
+            entry(
+              { deliveryState: "blocked" },
+              { blockedReason: "adapter_error", blockedEscalation: escalation },
+            ),
+          ],
+        })}
+      />,
+    );
+    const line = escalated.getByTestId("factory-command-escalated");
+    await expect.element(line).toBeVisible();
+    // The row already reads this reason, so it is not repeated.
+    expect(line.element().textContent).toBe("Escalated to the project owner at t+7");
+    await expect
+      .element(escalated.getByRole("button", { name: "Escalate to the project owner" }))
+      .not.toBeInTheDocument();
+    await escalated.unmount();
+
+    // Once the command moves on, the row still says why it was escalated.
+    await using movedOn = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [
+            entry(
+              { deliveryState: "delivered" },
+              {
+                blockedEscalation: {
+                  ...escalation,
+                  recipient: SteeringAuthorId.make("pm:owner"),
+                },
+              },
+            ),
+          ],
+        })}
+      />,
+    );
+    await expect
+      .element(movedOn.getByTestId("factory-command-escalated"))
+      .toHaveTextContent(
+        "Escalated to the project owner, pm:owner, at t+7It was escalated because the hand-off to the agent did not go through",
+      );
   });
 
   it("offers Send again when the agent had no turn open", async () => {

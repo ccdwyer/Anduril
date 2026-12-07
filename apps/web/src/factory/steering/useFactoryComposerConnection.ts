@@ -89,6 +89,11 @@ export function useFactoryComposerConnection(
         run(factorySteeringEnvironment.stop, { environmentId, input: call }, signal).then(
           stopOutcome,
         ),
+      // B1-13: the escalation shows from the refetched state, so the result itself is not read.
+      escalate: (commandId) =>
+        run(factorySteeringEnvironment.escalate, { environmentId, input: { commandId } }).then(
+          resolutionOutcome,
+        ),
     },
     formatServerTime: (serverMs) =>
       formatShortTimestamp(new Date(serverMs - serverOffsetMs).toISOString(), timestampFormat),

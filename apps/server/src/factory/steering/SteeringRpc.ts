@@ -9,6 +9,7 @@ import {
   FactorySteeringSendRefused,
   FactorySteeringStateError,
   FactorySteeringStopRefused,
+  FactorySteeringEscalateRefused,
   type SteeringAuthorId,
   type SteeringClarifyInput,
   type SteeringComposerReceipt,
@@ -18,6 +19,7 @@ import {
   type SteeringConfirmation,
   type SteeringConfirmationChange,
   type SteeringConfirmInput,
+  type SteeringEscalateInput,
   type SteeringReceipt,
   SteeringReceiptStatus,
   SteeringSend,
@@ -46,6 +48,7 @@ import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
 import { SteeringSessionSubject } from "./SteeringAttribution.ts";
 import * as SteeringClassification from "./SteeringClassification.ts";
+import * as SteeringEscalations from "./SteeringEscalations.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
@@ -89,6 +92,10 @@ export class SteeringRpc extends Context.Service<
       input: typeof SteeringStopInput.Type,
       session: SteeringRpcSession,
     ) => Effect.Effect<SteeringStops.StopResult, FactorySteeringStopRefused>;
+    readonly escalate: (
+      input: typeof SteeringEscalateInput.Type,
+      session: SteeringRpcSession,
+    ) => Effect.Effect<SteeringEscalations.EscalateResult, FactorySteeringEscalateRefused>;
   }
 >()("t3/factory/steering/SteeringRpc") {}
 
@@ -120,6 +127,10 @@ interface CommandRow {
   readonly checks: number;
   readonly failed_checks: number;
   readonly escalation: number | null;
+  readonly escalated_reason: string | null;
+  readonly escalated_by: string | null;
+  readonly escalated_to: string | null;
+  readonly escalated_at: string | null;
   readonly resend_of: string | null;
   readonly duplicate_at: string | null;
 }
@@ -128,7 +139,10 @@ const statusOf = (row: CommandRow): SteeringReceiptStatus =>
   decodeStatus({
     blockedReason: row.delivery_state === "blocked" ? row.blocked_reason : null,
     toolWait:
-      row.delivery_state === "waiting_on_tool" && row.wait_deadline_ms !== null
+      // Blocked past its deadline still names the tool it waited for (Composer, 2026-12-06).
+      (row.delivery_state === "waiting_on_tool" ||
+        (row.delivery_state === "blocked" && row.blocked_reason === "tool_wait_deadline")) &&
+      row.wait_deadline_ms !== null
         ? {
             // The tool's own label; the composer writes the sentence around it.
             label: row.wait_label ?? row.wait_class ?? "tool",
@@ -142,6 +156,18 @@ const statusOf = (row: CommandRow): SteeringReceiptStatus =>
     ...(row.not_applied_source === null ? {} : { notAppliedBlindSource: row.not_applied_source }),
     verified: row.checks === 0 ? null : { passed: row.failed_checks === 0 },
     escalation: row.escalation === 2 ? "owner" : row.escalation === 1 ? "author" : null,
+    blockedEscalation:
+      row.escalated_by === null ||
+      row.escalated_to === null ||
+      row.escalated_reason === null ||
+      row.escalated_at === null
+        ? null
+        : {
+            by: row.escalated_by,
+            recipient: row.escalated_to,
+            reason: row.escalated_reason,
+            atMs: epochMillis(row.escalated_at),
+          },
     duplicateAtMs: row.duplicate_at === null ? null : epochMillis(row.duplicate_at),
   });
 
@@ -167,6 +193,7 @@ const make = Effect.gen(function* () {
   const classification = yield* SteeringClassification.SteeringClassification;
   const resolution = yield* SteeringResolution.SteeringResolution;
   const stops = yield* SteeringStops.SteeringStops;
+  const escalations = yield* SteeringEscalations.SteeringEscalations;
   const control = yield* FactoryDrainControl.FactoryDrainControl;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
   const port = yield* SteeringUpstreamDelivery.makePort;
@@ -280,8 +307,11 @@ const make = Effect.gen(function* () {
                (SELECT MAX(CASE h.escalation_level WHEN 'owner' THEN 2 WHEN 'author' THEN 1
                            ELSE 0 END)
                 FROM factory_steering_holds h
-                WHERE h.command_id = c.command_id AND h.state = 'held') AS escalation
+                WHERE h.command_id = c.command_id AND h.state = 'held') AS escalation,
+               e.blocked_reason AS escalated_reason, e.escalated_by, e.recipient AS escalated_to,
+               e.escalated_at
         FROM factory_steering_commands c
+        LEFT JOIN factory_steering_blocked_escalations e ON e.command_id = c.command_id
         WHERE c.request_id = ${requestId}
         ORDER BY c.receipt_order
       `;
@@ -499,7 +529,25 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return SteeringRpc.of({ getComposerState, send, confirm, withdraw, clarify, stop });
+  // B1-13: records and shows only; it ignores drain and freeze (Fable, 06:16 UTC).
+  const escalate: SteeringRpc["Service"]["escalate"] = Effect.fn("SteeringRpc.escalate")(
+    function* (input, session) {
+      const refuse = (reason: FactorySteeringEscalateRefused["reason"]) =>
+        new FactorySteeringEscalateRefused({ commandId: input.commandId, reason });
+      const actor = actorOf(session);
+      if (actor === null) return yield* refuse("not_permitted");
+      return yield* escalations.escalate({ commandId: input.commandId, actor }).pipe(
+        asSession(session),
+        Effect.catchTags({
+          SteeringEscalateRefused: (error) => Effect.fail(refuse(error.reason)),
+          SteeringEscalateStoreError: () => Effect.fail(refuse("store")),
+          SteeringCoordinatorError: () => Effect.fail(refuse("store")),
+        }),
+      );
+    },
+  );
+
+  return SteeringRpc.of({ getComposerState, send, confirm, withdraw, clarify, stop, escalate });
 });
 
 export const layer = Layer.effect(SteeringRpc, make);

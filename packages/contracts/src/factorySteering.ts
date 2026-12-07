@@ -436,6 +436,17 @@ export const SteeringEventPayload = Schema.Union([
     type: Schema.Literal("steer.withdrawn"),
     commandId: CommandId,
   }),
+  /**
+   * A person escalated a Blocked command to the project owner (B1-13, Fable 06:16 UTC). It only
+   * records and shows; nothing is resent or released.
+   */
+  Schema.Struct({
+    type: Schema.Literal("steer.escalated"),
+    commandId: CommandId,
+    reason: SteeringBlockedReason,
+    by: SteeringAuthorId,
+    recipient: SteeringAuthorId,
+  }),
   Schema.Struct({
     type: Schema.Literal("hold.withdrawn"),
     holdId: SteeringHoldId,

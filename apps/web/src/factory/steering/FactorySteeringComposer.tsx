@@ -75,6 +75,8 @@ export interface FactorySteeringTransport {
     /** Aborts a Stop with no reply in time, which then ends as `unanswered`. */
     signal?: AbortSignal,
   ) => Promise<SteeringStopOutcome>;
+  /** B1-13: records and shows the escalation of a Blocked command; nothing is resent. */
+  readonly escalate: (commandId: CommandId) => Promise<void>;
 }
 
 const newCommandId = () => CommandId.make(randomUUID());
@@ -302,6 +304,7 @@ export function FactorySteeringComposer(props: {
         report(transport.confirm({ commandId, seenIntentRevision }))
       }
       onWithdraw={(commandId) => report(transport.withdraw(commandId))}
+      onEscalate={(commandId) => report(transport.escalate(commandId))}
       onClarify={(commandId, classification) =>
         report(transport.clarify(commandId, classification))
       }
@@ -329,6 +332,8 @@ function refusalText(reason: SteeringRefusalReason, gt: ReturnType<typeof useGT>
   switch (reason) {
     case "not_found":
       return gt`The factory has no record of that correction.`;
+    case "not_blocked":
+      return gt`That correction is no longer blocked.`;
     case "not_permitted":
       return gt`You can't do that on this request.`;
     case "wrong_state":

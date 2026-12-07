@@ -4,6 +4,7 @@ import {
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
+  FactorySteeringEscalateRefused,
   FactorySteeringResolutionRefused,
   FactorySteeringSendRefused,
   FactorySteeringStopRefused,
@@ -214,6 +215,19 @@ describe("Stop and resolution outcomes", () => {
       ),
     ).toThrow(expect.objectContaining({ reason: "revision_moved" }));
     expect(resolutionOutcome(AsyncResult.success({ alreadyDone: false }))).toBeUndefined();
+  });
+
+  it("reports why an escalation was refused (B1-13)", () => {
+    expect(() =>
+      resolutionOutcome(
+        failure(new FactorySteeringEscalateRefused({ commandId, reason: "not_blocked" })),
+      ),
+    ).toThrow(expect.objectContaining({ reason: "not_blocked" }));
+    expect(() =>
+      resolutionOutcome(
+        failure(new FactorySteeringEscalateRefused({ commandId, reason: "unknown_command" })),
+      ),
+    ).toThrow(expect.objectContaining({ reason: "not_found" }));
   });
 });
 

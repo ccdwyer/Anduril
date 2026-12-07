@@ -71,6 +71,7 @@ const connection = (
     withdraw: async () => {},
     clarify: async () => {},
     stop,
+    escalate: async () => {},
   },
   formatServerTime: (ms) => String(ms),
   formatServerDateTime: (ms) => String(ms),

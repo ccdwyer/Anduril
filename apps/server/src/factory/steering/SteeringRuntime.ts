@@ -18,6 +18,7 @@ import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
 import * as SteeringConstraintChecker from "./SteeringConstraintChecker.ts";
 import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
+import * as SteeringEscalations from "./SteeringEscalations.ts";
 import * as SteeringResolution from "./SteeringResolution.ts";
 import * as SteeringRouting from "./SteeringRouting.ts";
 import * as SteeringRpc from "./SteeringRpc.ts";
@@ -148,6 +149,7 @@ export const layerRpc = SteeringRpc.layer.pipe(
     Layer.mergeAll(
       SteeringReceipts.layer,
       SteeringStops.layer,
+      SteeringEscalations.layer,
       SteeringResolution.layerWith(SteeringResolution.DEFAULT_ESCALATION_DEADLINES),
       FactoryUnheldSends.layer,
       FactoryAgentSendGate.layer,
