@@ -589,3 +589,44 @@ it.effect(
       );
     }).pipe(Effect.provide(layerWith())),
 );
+
+it.effect("refuses an agent's send or delegation into a step a person stopped", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* tree;
+    yield* step("child", "root", null);
+    yield* sql`
+      INSERT INTO factory_steering_stops (
+        command_id, payload_json, request_id, attempt_id, state, received_at
+      ) VALUES ('stop:child', '{}', 'root', 'attempt:child', 'delivered', '0')
+    `;
+    yield* sql`
+      INSERT INTO factory_steering_stop_holds (
+        command_id, request_id, step_id, stopped_at, cursor_attempt_id, cursor_epoch, state
+      ) VALUES ('stop:child', 'root', 'step:child', '0', 'attempt:child', 1, 'holding')
+    `;
+    // Its parent may otherwise send to it; held, it may not, nor may the child itself.
+    const toChild = send("child");
+    assert.isFalse(yield* allowed("root", toChild));
+    assert.equal((yield* recordOf(toChild))?.refusal, "step_stopped");
+    assert.isFalse(yield* allowed("child", send("child")));
+    // A delegation would start a run under the held step.
+    const delegation = {
+      type: "delegated_task.request",
+      commandId: CommandId.make("command:delegate"),
+      parentThreadId: "child",
+    };
+    const refused = yield* Effect.flatMap(FactoryAgentSendGate.FactoryAgentSendGate, (gate) =>
+      gate.guard(delegation)(Effect.void),
+    ).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope("child")),
+      Effect.flip,
+    );
+    assert.include(String(refused.cause), "stopped this step");
+    // Its other steps are not held.
+    assert.isTrue(yield* allowed("child", send("grandchild")));
+    // Lifted by a person: the parent may send to it again.
+    yield* sql`UPDATE factory_steering_stop_holds SET state = 'released'`;
+    assert.isTrue(yield* allowed("root", send("child")));
+  }).pipe(Effect.provide(layerWith())),
+);

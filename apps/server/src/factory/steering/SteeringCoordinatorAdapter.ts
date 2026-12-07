@@ -85,7 +85,9 @@ const labelOf = (payload: SteeringEventPayload): string => {
       return "Correction withdrawn";
     case "steer.escalated":
       // It only records and shows; nothing is resent (B1-13).
-      return `Blocked correction escalated to the project owner: ${payload.reason.replaceAll("_", " ")}`;
+      return payload.reason === "stop_not_holding"
+        ? "Stop that is not holding escalated to the project owner"
+        : `Blocked correction escalated to the project owner: ${payload.reason.replaceAll("_", " ")}`;
     case "steer.retargeted":
       return "Correction moved to the step's current attempt";
     case "steer.undeliverable":
@@ -103,7 +105,9 @@ const labelOf = (payload: SteeringEventPayload): string => {
           ? "Correction not sent: the agent had no turn open to take it"
           : payload.reason === "no_next_turn"
             ? "Correction not sent: agents can't carry a correction into their next turn yet"
-            : `Correction blocked: ${payload.reason.replaceAll("_", " ")}`;
+            : payload.reason === "step_stopped"
+              ? "Correction not sent: the step is stopped and this message did not let it run again"
+              : `Correction blocked: ${payload.reason.replaceAll("_", " ")}`;
     case "steer.delivered":
       return "Correction reached the agent";
     case "steer.continued":
@@ -118,9 +122,27 @@ const labelOf = (payload: SteeringEventPayload): string => {
     case "stop.received":
       return "Stop requested";
     case "stop.delivered":
+      // Fable 04:05 UTC: an accepted interrupt request is not a stopped run.
+      return payload.settledBy === "interrupt_requested"
+        ? "Stop sent: the factory asked the run to stop"
+        : "Stopped";
+    case "stop.run_ended":
       return "Stopped";
     case "stop.failed":
-      return "Stop failed";
+      // Fable 03:51 UTC: plain to the person, with Stop available again.
+      return payload.settledBy === "startup"
+        ? "Stop did not take: the server restarted before it reached the run. The step may continue; stop it again if needed"
+        : "Stop failed";
+    case "stop.reapplied":
+      // Stop-hold guard (Fable 20:42 UTC): nobody let the step run again.
+      return payload.inferredInFlight
+        ? "Stop sent again: a message already sent before the Stop likely restarted the step"
+        : "Stop sent again: a run restarted on the stopped step";
+    case "stop.not_holding":
+      return "Stop is not holding: the run restarted, or kept running, after the factory asked it to stop";
+    case "stop.released":
+      // Sol R1 S6: a newer Stop releases the older hold too.
+      return "Stop hold released";
     case "hold.ambiguous":
       return "Publication held: the classifier is unsure";
     case "hold.escalated":
@@ -197,6 +219,14 @@ export const layer = Layer.effect(
       ),
       requestPm: Effect.fn("SteeringCoordinatorAdapter.requestPm")((requestId) =>
         Effect.succeed(identity.requestPm(requestId)),
+      ),
+      latestTurnEpoch: Effect.fn("SteeringCoordinatorAdapter.latestTurnEpoch")((attemptId) =>
+        sql<{ readonly turn_epoch: number | null }>`
+          SELECT turn_epoch FROM factory_attempts WHERE attempt_id = ${attemptId}
+        `.pipe(
+          Effect.map(([row]) => row?.turn_epoch ?? null),
+          wrap("latestTurnEpoch"),
+        ),
       ),
       openTurnEpoch: Effect.fn("SteeringCoordinatorAdapter.openTurnEpoch")((attemptId) =>
         sql<{ readonly turn_epoch: number | null; readonly turn_open: number }>`

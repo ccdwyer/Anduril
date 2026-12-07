@@ -18,13 +18,14 @@ export const layer = Layer.effect(
     const threads = yield* ThreadManagement.ThreadManagementService;
     return SteeringTurnControl.of({
       interrupt: Effect.fn("SteeringUpstreamTurnControl.interrupt")(
-        function* ({ attemptId, turnEpoch }) {
+        function* ({ attemptId, turnEpoch, stillWanted }) {
           const target = yield* port.target(attemptId);
-          if (target === null) return;
+          if (target === null) return "already_ended" as const;
           const shell = yield* threads.getThreadShell(target.threadId);
-          if (shell === null) return;
+          if (shell === null) return "already_ended" as const;
+          if (stillWanted !== undefined && !(yield* stillWanted)) return "not_wanted" as const;
           // A fresh id per try, so a refused interrupt never blocks a resend of the Stop.
-          yield* threads.interruptThread({
+          const result = yield* threads.interruptThread({
             projectId: shell.projectId,
             commandId: CommandId.make(
               `factory-stop:${attemptId}:${turnEpoch}:${yield* Random.nextInt}`,
@@ -33,6 +34,10 @@ export const layer = Layer.effect(
             runId: target.runId,
             reason: "Stopped from the factory composer",
           });
+          // The attempt's own run had already ended: nothing was interrupted.
+          return result.type === "already_terminal" || result.type === "no_active_run"
+            ? ("already_ended" as const)
+            : undefined;
         },
         Effect.mapError((cause) => new SteeringTurnControlError({ cause })),
       ),

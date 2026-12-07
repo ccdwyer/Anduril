@@ -594,6 +594,67 @@ const migration0023 = Effect.gen(function* () {
   `;
 });
 
+// Fable 20:42 UTC, the Stop-hold guard: a delivered Stop holds its step until a new human Send.
+const migration0024 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The attempt's latest turn epoch at receipt: a later turn is a restart.
+  yield* sql`ALTER TABLE factory_steering_stops ADD COLUMN after_turn_epoch INTEGER`;
+  // Each try to deliver a Stop; only the newest records a failure (Sol C3).
+  yield* sql`ALTER TABLE factory_steering_stops ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1`;
+  // How it settled (Fable 03:51 UTC); only 'interrupt' is an interrupt-delivery timing sample.
+  yield* sql`ALTER TABLE factory_steering_stops ADD COLUMN settled_by TEXT`;
+  // When its newest try was claimed: startup settles only tries the last process made (Sol E3).
+  yield* sql`ALTER TABLE factory_steering_stops ADD COLUMN claimed_at TEXT`;
+  // When its turn actually ended (Fable 04:05 UTC): the end of its timing sample.
+  yield* sql`ALTER TABLE factory_steering_stops ADD COLUMN run_ended_at TEXT`;
+  // What the Send did to the Stop holding its step (Fable, 02:44 UTC), decided at first receipt.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN stop_release_json TEXT`;
+  yield* sql`
+    CREATE TABLE factory_steering_stop_holds (
+      command_id TEXT PRIMARY KEY NOT NULL REFERENCES factory_steering_stops(command_id),
+      request_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      stopped_at TEXT NOT NULL,
+      -- The last turn the guard accounted for; a turn after it is a restart.
+      cursor_attempt_id TEXT NOT NULL,
+      cursor_epoch INTEGER NOT NULL,
+      -- holding, not_holding or released.
+      state TEXT NOT NULL,
+      -- Hand-offs beyond reach at the Stop: a first restart before this is inferred to be theirs.
+      in_flight_until TEXT,
+      inferred_attempt_id TEXT,
+      inferred_at TEXT,
+      reapplied_attempt_id TEXT,
+      reapplied_at TEXT,
+      not_holding_attempt_id TEXT,
+      not_holding_at TEXT,
+      -- A Send naming this Stop, or a newer Stop; null for releaseStop.
+      released_by_command TEXT,
+      -- The person who lifted it (a Send's author or releaseStop's caller); null for a newer Stop.
+      released_by_actor TEXT,
+      released_at TEXT,
+      escalated_by TEXT,
+      escalation_recipient TEXT,
+      escalated_at TEXT
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE INDEX factory_steering_stop_holds_step
+    ON factory_steering_stop_holds (request_id, step_id, state)
+  `;
+  yield* sql`
+    CREATE TABLE factory_steering_stop_in_flight (
+      stop_command_id TEXT NOT NULL REFERENCES factory_steering_stops(command_id),
+      command_id TEXT NOT NULL REFERENCES factory_steering_commands(command_id),
+      PRIMARY KEY (stop_command_id, command_id)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE INDEX factory_steering_stop_in_flight_command
+    ON factory_steering_stop_in_flight (command_id)
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -618,9 +679,10 @@ const loader = Migrator.fromRecord({
   "21_SteeringToolWaitLabel": migration0021,
   "22_SteeringCitationSeen": migration0022,
   "23_SteeringBlockedEscalations": migration0023,
+  "24_SteeringStopHolds": migration0024,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 23;
+const LATEST_STEERING_MIGRATION_ID = 24;
 
 const run = Migrator.make({});
 

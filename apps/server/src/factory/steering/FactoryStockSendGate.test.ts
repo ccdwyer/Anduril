@@ -364,3 +364,61 @@ it.effect(
       assert.isTrue(yield* admits(command("message.dispatch", "elsewhere", { text: forged })));
     }).pipe(Effect.provide(layerWith())),
 );
+
+/** A person's delivered Stop holding the step `threadId` runs (Fable 02:47 UTC, Q1). */
+const holdStep = (threadId: string, requestId: string) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.all([
+      sql`
+        INSERT INTO factory_threads (thread_id, request_id, step_id, label)
+        VALUES (${threadId}, ${requestId}, ${`step:${threadId}`}, ${threadId})
+      `,
+      sql`
+        INSERT INTO factory_steering_stops (
+          command_id, payload_json, request_id, attempt_id, state, received_at
+        ) VALUES (
+          ${`stop:${threadId}`}, '{}', ${requestId}, ${`attempt:${threadId}`}, 'delivered', '0'
+        )
+      `,
+      sql`
+        INSERT INTO factory_steering_stop_holds (
+          command_id, request_id, step_id, stopped_at, cursor_attempt_id, cursor_epoch, state
+        ) VALUES (
+          ${`stop:${threadId}`}, ${requestId}, ${`step:${threadId}`}, '0',
+          ${`attempt:${threadId}`}, 1, 'holding'
+        )
+      `,
+    ]),
+  );
+
+it.effect("refuses a stock Send to a held step until a person lifts the Stop, running or not", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* thread("quiet");
+    yield* thread("quiet-child", { root: "quiet" });
+    yield* run("quiet-child", "completed");
+    yield* holdStep("quiet", "quiet");
+    // Nothing runs, yet the stopped step takes no stock Send.
+    const refusal = yield* Effect.flatMap(FactoryStockSendGate.FactoryStockSendGate, (gate) =>
+      gate.guard(command("message.dispatch", "quiet"), session)(Effect.void),
+    ).pipe(Effect.flip);
+    assert.equal(refusal.detail, FactoryStockSendGate.STOCK_SEND_STOPPED);
+    // A message written before the Stop and retried now, never received: refused.
+    const retried = command("message.dispatch", "quiet");
+    assert.isFalse(yield* admits(retried));
+    // One upstream accepted before the Stop is a replay: it starts no work.
+    const accepted = command("message.dispatch", "quiet");
+    yield* sql`
+      INSERT INTO orchestration_v2_command_receipts (
+        command_id, thread_id, command_type, accepted_at, result_sequence, status
+      ) VALUES (${accepted.commandId}, 'quiet', 'message.dispatch', '2026-12-06', 1, 'accepted')
+    `;
+    assert.isTrue(yield* admits(accepted));
+    // Another step of the request is not held, and Stop stays open on the held one.
+    assert.isTrue(yield* admits(command("message.dispatch", "quiet-child")));
+    assert.isTrue(yield* admits(command("run.interrupt", "quiet")));
+    // Lifted by a person: the stock composer works as before, the retry included.
+    yield* sql`UPDATE factory_steering_stop_holds SET state = 'released'`;
+    assert.isTrue(yield* admits(retried));
+  }).pipe(Effect.provide(layerWith())),
+);

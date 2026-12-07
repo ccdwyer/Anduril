@@ -348,7 +348,102 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
     unscored). With a factory steer queued in Claude, `factory.steering.stop` interrupted run 1, Claude dequeued
     the steer, and a second run started and sat idle about 4 minutes until a second Stop; nothing showed the step
     as stopped. With no steer queued, no second run followed. Fable's pre-approved Stop-hold guard therefore
-    applies; it is not built yet.
+    applies.
+  - **Stop-hold guard (Fable 20:42 UTC, pre-approved; release Fable 02:44 UTC; stock composer and in-flight
+    hand-offs Fable 02:47 UTC; built, uncommitted until reviewed):**
+    - A delivered Stop holds its step (`factory_steering_stop_holds`, migration 24). A newer Stop on the step
+      replaces the hold (`stop.released` naming the newer Stop).
+    - **Revised point 1 (02:44 UTC, Option A, strict):** only a person lifts a hold, in one of two ways:
+      - A Send whose `releasesStop` names the Stop holding its target step, lifted at first receipt. The composer
+        asks the person to confirm at the moment of sending. Receipt order alone lifts nothing.
+      - `factory.steering.releaseStop { stopCommandId }` (02:47 UTC, Q1). It only lifts the hold and starts
+        nothing. A repeat returns `already_released`, and a Stop a newer one replaced returns `stale`. The lift is
+        recorded with its time, its caller and the Stop it names, and shows on the step.
+      - Both are for the request's PM or the project owner. Agent and MCP sessions have no actor, so they never
+        send or release.
+    - **Condition 2:** a Send's receipt carries `stopRelease { outcome, named, heldBy }`. The outcome is one of
+      `released`, `missing` (no field while held), `stale` (a replaced or already lifted Stop), `wrong_step`,
+      `not_a_stop` or `duplicate` (a command id the server already had). It is decided once, at first receipt.
+      `releasesStop` is not part of the command a reused id is compared on, so "Send it anyway" on a row the
+      server already had is a duplicate and lifts nothing.
+    - **Preferred variant, built:** a Send to a held step that did not lift the Stop is Blocked as `step_stopped`
+      before it reaches the agent. This includes a Send received before the Stop and routed after it. Send again
+      and escalate are open from it.
+    - **Q1, option (i):** while a step is held, the stock gate refuses stock Sends to its threads, running or not.
+      A replay of a command upstream had already accepted starts no work and passes. The agent gate refuses agent
+      sends and `delegated_task.request` aimed at a held step's threads.
+    - **Q2, in-flight hand-offs:** a Send not yet handed off is never sent (`step_stopped` above). Hand-offs
+      already beyond reach on the stopped attempt are recorded with the Stop: routed, waiting on a tool, delivered
+      into the stopped turn or later and not seen starting, or queued in Claude after its turn.
+      - Their cards read stopped on the held step (`status.stoppedBy`). The server never resends them. Send again
+        is open and goes through the release rule.
+      - When there are any, a first restart that upstream says started after the Stop and within 30 s of it is
+        inferred to be theirs (Sol R3-1). With no start time from upstream it is never inferred (Fable 03:30 UTC).
+        The factory stops it without using the one stop, never shows "not holding" for it, and records
+        `inferredInFlight: true`. If that stop does not end the turn, nothing further is charged to it.
+      - A turn that ends while a Stop of it is still waiting on its interrupt holds the step in the turn end's
+        own transaction, recording these hand-offs before it looks for any to carry on, so none is (Sol R2-3). This
+        also covers a Stop whose process stopped mid-wait (Sol C1). Nothing is recorded before then, so a Stop
+        still pending shows no `stoppedBy` and leaves nothing for a continuation to skip (Sol C2).
+      - If the interrupt fails but the turn ended anyway, the Stop is delivered and holds the step. If it fails
+        with the turn still open, nothing was held, and that turn's end carries them on as without a Stop (Fable
+        03:30 UTC).
+      - Whoever settles a Stop as delivered (its own call, the turn's end, or startup) commits its state, the hold,
+        the attribution and `stop.delivered` in one transaction (Sol D1).
+      - One try per Stop runs at a time; a second call for it while one runs sends nothing and returns that try's
+        outcome (Sol D2). A call reusing the id with another payload waits for that try to finish, then is checked
+        against the stored payload and refused (Sol E1). Each try takes the next `attempt` and stamps `claimed_at`;
+        only the newest records a failure.
+      - **Recorded limit (Fable 03:51 UTC):** one try at a time holds inside one server process only. Two
+        processes on one database could each try the same Stop.
+      - At startup, a Stop still pending from a try claimed before boot lost that try with the process. A try
+        claimed since boot is left to finish, and the scan checks the `attempt` again inside its transaction (Sol
+        E3). The Stop is delivered and holds the step if its turn ended. The turn counts as open only while the
+        factory has it open and upstream still has the run bound to the Stop's own attempt active, since the
+        factory's own record may lag at boot (Sol E2); another run on the same thread does not count. With the turn
+        open, it is failed, with `stop.failed` saying the Stop did not take and the step may continue (Fable 03:49
+        and 03:51 UTC).
+      - Each Stop records how it settled (`settled_by`, and `settledBy` on `stop.delivered` and `stop.failed`):
+        `interrupt_requested`, `turn_end`, `startup` or `no_open_turn` (Fable 04:05 UTC, Sol E4).
+        - `interrupt_requested` means upstream accepted the interrupt request, not that the run stopped; upstream
+          may only queue it. Nothing calls this state stopped. Its card reads "Stop sent: the factory asked the run
+          to stop", and the hold, with Sends blocked, is in force from that moment.
+        - When the Stop's turn then ends, the factory records `run_ended_at` and `stop.run_ended`, and the card
+          reads "Stopped". Stops settled any other way read "Stopped" when delivered.
+        - If that turn is still open 30 s after the request, the hold turns `not_holding` ("Stop is not holding")
+          and may be escalated as any other.
+        - Only `interrupt_requested` Stops are interrupt-delivery timing samples, measured from the Stop's receipt
+          to its turn's actual end (`run_ended_at`). Over 30 s, or never, is a miss: counted, not dropped. Stops
+          settled by `turn_end`, `startup` or `no_open_turn` are not samples (Fable 03:51 UTC).
+      - The factory's own later stops on the held step read "Stop sent again", since they too are requests.
+      - **Known defect (Sol confirm E4/F1, open; Fable 04:05 UTC rule: recorded, not fixed in this slice):**
+        `run_ended_at` is the server's clock when the turn's end is ingested, not upstream's completion time. A
+        turn that ends 25 s after the Stop and is ingested at 35 s is recorded as a miss. The event mapper already
+        keeps the provider's completion time (`observedAt` in `FactoryEventMapping.ts`); the turn-end hook does not
+        pass it on. Until this is fixed, `run_ended_at` overstates Stop timing by the ingest lag, so no Stop timing
+        sample may be scored from it. Stop settlement gets its own full Sol review slice.
+      - The server never carries them into a new turn, before or after a lift.
+      - A first restart after 30 s is unprompted.
+    - **Points 1 to 3:** a sweep, about once a second, finds a turn on the held step after the last one it
+      accounted for: a later turn of the stopped attempt, or a turn of a newer attempt.
+      - It stops that turn once and records `stop.reapplied` with the attempt and time.
+      - A turn that already ended by then, or whose run upstream reports already ended, uses nothing (Sol R1 S3).
+      - A failed interrupt is retried on the next sweep.
+      - A turn after the one stop, or that stop's turn still open 30 s later (Sol R1 S1), makes the hold
+        `not_holding` (`stop.not_holding`). The Stop's author, the request's PM or the project owner may then
+        escalate it once.
+      - The sweep checks again that the hold still holds before it stops a run, and the adapter asks once more
+        after resolving the thread, just before `interruptThread` (Sol R2-5). A lift that lands while upstream
+        handles the interrupt does not take it back: the step shows that stop as the factory's, and a lifted hold
+        never turns "not holding" (Fable 03:30 UTC).
+    - **Point 4:** the composer state lists each step's latest Stop: holding, not holding, or lifted by a person.
+      It carries the step's label and `runLive`, which is true when upstream's projection has an active run on the
+      step's threads or the factory's ingest has a turn open (Sol R1 S4). The composer shows a step as stopped only
+      while it holds and no run is live.
+    - **Freeze and drain** still govern: a lift starts nothing, and the Send that runs the step next is subject
+      to them as any other.
+    - **Recorded limit (02:47 UTC):** a stock message written before the Stop and resent after a person lifts the
+      hold will run.
 
 ## Q9. Who acts in steering (2026-12-06 06:20 UTC)
 

@@ -1,4 +1,5 @@
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -23,6 +24,7 @@ import * as SteeringResolution from "./SteeringResolution.ts";
 import * as SteeringRouting from "./SteeringRouting.ts";
 import * as SteeringRpc from "./SteeringRpc.ts";
 import * as SteeringSignals from "./SteeringSignals.ts";
+import * as SteeringStopHolds from "./SteeringStopHolds.ts";
 import * as SteeringStops from "./SteeringStops.ts";
 import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
 import * as SteeringUpstreamTurnControl from "./SteeringUpstreamTurnControl.ts";
@@ -99,11 +101,19 @@ export const layerAdmission = Layer.effect(
   }),
 ).pipe(Layer.provide(layerRouting));
 
+/** The Stop-hold guard's sweep, on routing's coordinator and the upstream interrupt. */
+export const layerStopHolds = SteeringStopHolds.layer.pipe(
+  Layer.provide(SteeringUpstreamTurnControl.layer),
+  Layer.provide(layerRouting),
+);
+
 const TOOL_WAIT_SWEEP = "10 seconds";
 /** Fable Q10 (15:52 UTC) needs no synchronous detection; the composer also scans on read. */
 const UNHELD_SCAN = "5 seconds";
 /** Applied is not time-critical: the receipt shows "delivered, not yet acted on" until then. */
 const ACTION_SCAN = "5 seconds";
+/** Stop-hold guard: a run that restarts on a stopped step is stopped within about a second. */
+const STOP_HOLD_SWEEP = "1 second";
 
 /** Off unless T3CODE_FACTORY=1, like the ingestor. */
 export const layerWorkers = Layer.effectDiscard(
@@ -113,11 +123,17 @@ export const layerWorkers = Layer.effectDiscard(
     const routing = yield* SteeringRouting.SteeringRouting;
     const unheld = yield* FactoryUnheldSends.FactoryUnheldSends;
     const actions = yield* SteeringActionScan.SteeringActionScan;
+    const stopHolds = yield* SteeringStopHolds.SteeringStopHolds;
+    const startedAt = yield* DateTime.now;
     yield* SteeringSignals.startAcknowledger;
     const logFailure = (task: string) =>
       Effect.catchCause((cause: unknown) =>
         Effect.logWarning("factory.steering.worker-failed", { task, cause }),
       );
+    // Stops whose try ended with the last process (Fable 03:49 UTC).
+    yield* forkParked(
+      stopHolds.settleUnfinished(startedAt).pipe(logFailure("settleUnfinishedStops")),
+    );
     // Continuations a crash left between claim and start.
     yield* forkParked(routing.resumeContinuations().pipe(logFailure("resumeContinuations")));
     yield* forkParked(
@@ -131,6 +147,12 @@ export const layerWorkers = Layer.effectDiscard(
     yield* forkParked(
       actions.scan.pipe(logFailure("scanActions"), Effect.repeat(Schedule.spaced(ACTION_SCAN))),
     );
+    yield* forkParked(
+      stopHolds.sweep.pipe(
+        logFailure("sweepStopHolds"),
+        Effect.repeat(Schedule.spaced(STOP_HOLD_SWEEP)),
+      ),
+    );
   }),
 ).pipe(
   Layer.provide(
@@ -139,6 +161,7 @@ export const layerWorkers = Layer.effectDiscard(
       SteeringSignals.layerReceipts,
       FactoryUnheldSends.layer,
       layerActionScan,
+      layerStopHolds,
     ),
   ),
 );

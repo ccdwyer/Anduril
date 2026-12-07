@@ -4,6 +4,7 @@ import {
   FactoryRequestId,
   FactoryStepId,
   SteeringSend,
+  SteeringStop,
   type SteeringBlockedReason,
   type SteeringDeliveryLevel,
   type SteeringDeliveryState,
@@ -21,6 +22,7 @@ import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import * as SteeringDeliveryAdapter from "./SteeringDeliveryAdapter.ts";
 import { deliveredSteerText, makeHeaderBindingOf } from "./SteeringDeliveredText.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
+import { heldByOf, makeDeliverStop } from "./SteeringStopHolds.ts";
 
 /**
  * Bound for a tool wait with no frozen deadline, counted from when the steer starts waiting.
@@ -157,6 +159,8 @@ const decodeSendJson = Schema.decodeSync(Schema.fromJsonString(SteeringSend));
 /** routeToCurrent: how many times to re-resolve when the attempt moves before the claim. */
 const CURRENT_ATTEMPT_TRIES = 3;
 
+const decodeStopJson = Schema.decodeUnknownSync(Schema.fromJsonString(SteeringStop));
+
 const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   readonly toolWaitBoundMs: number;
 }) {
@@ -165,6 +169,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const adapter = yield* SteeringDeliveryAdapter.SteeringDeliveryAdapter;
   const control = yield* FactoryDrainControl.FactoryDrainControl;
   const appendEvent = yield* makeAppendSteeringEvent;
+  const deliverStop = yield* makeDeliverStop;
   const headerBindingOf = yield* makeHeaderBindingOf;
 
   const store = <A, E, R>(
@@ -393,6 +398,17 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     const stale = Effect.gen(function* () {
       return guardCurrent && !(yield* isCurrent);
     });
+    // Fable 02:44 UTC (preferred variant): a Send to a step a person stopped never reaches the
+    // agent unless it lifted the Stop; the claim below checks the same, so a Stop that lands
+    // between here and the claim still blocks it.
+    const blockIfStopped = Effect.gen(function* () {
+      if ((yield* store(heldByOf(sql, row.request_id, row.step_id))) === null) return null;
+      return (yield* block(row, "received", null, "step_stopped"))
+        ? blocked("step_stopped")
+        : yield* notRoutable;
+    });
+    const stopped = yield* blockIfStopped;
+    if (stopped !== null) return stopped;
 
     const capabilities = yield* adapter
       .capabilities(target)
@@ -449,6 +465,11 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                   delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
                   wait_deadline_ms = NULL, blocked_reason = NULL
               WHERE command_id = ${commandId} AND delivery_state = 'received'
+                AND NOT EXISTS (
+                  SELECT 1 FROM factory_steering_stop_holds h
+                  WHERE h.request_id = ${row.request_id} AND h.step_id = ${row.step_id}
+                    AND h.state <> 'released'
+                )
                 -- Fable Q5: under freeze a steer still goes into the open turn; a new turn does not.
                 AND NOT (COALESCE(
                   (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1),
@@ -479,6 +500,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     );
     if (claim === "stale") return { _tag: "Stale" } as const;
     if (claim === null) {
+      const stoppedNow = yield* blockIfStopped;
+      if (stoppedNow !== null) return stoppedNow;
       const now = yield* store(readCommand(commandId));
       if (now?.delivery_state === "received" && !(yield* control.admitsNewWork)) {
         return { _tag: "Frozen" } as const;
@@ -676,6 +699,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         FROM factory_steering_commands
         WHERE target_attempt_id = ${attemptId} AND continued_from_epoch = ${turnEpoch}
           AND delivery_state = 'routed' AND delivered_at IS NULL
+          -- Caught in flight by a Stop: never carried on by the server (Fable 02:47 UTC).
+          AND command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
         ORDER BY receipt_order
       `);
       const first = moved[0];
@@ -740,12 +765,44 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       return yield* store(
         sql.withTransaction(
           Effect.gen(function* () {
-            const now = DateTime.formatIso(yield* DateTime.now);
+            const nowUtc = yield* DateTime.now;
+            const now = DateTime.formatIso(nowUtc);
             yield* sql`
               INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at)
               VALUES (${attemptId}, ${turnEpoch}, ${now})
               ON CONFLICT DO NOTHING
             `;
+            // A Stop still awaiting its interrupt of this turn got what it asked for: it is
+            // delivered now, holding the step with its hand-offs, so none is carried on below
+            // (Sol R2-3 and D1, Fable 03:30 UTC).
+            const stopping = yield* sql<{ readonly payload_json: string }>`
+              SELECT payload_json FROM factory_steering_stops
+              WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch} AND state = 'received'
+              ORDER BY received_at, command_id
+            `;
+            for (const row of stopping) {
+              yield* deliverStop(decodeStopJson(row.payload_json), attemptId, nowUtc, "turn_end");
+            }
+            // Fable 04:05 UTC: a Stop that only asked the run to stop has it stopped only now.
+            const ended = yield* sql<{
+              readonly payload_json: string;
+              readonly settled_by: string;
+            }>`
+              UPDATE factory_steering_stops SET run_ended_at = ${now}
+              WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+                AND state = 'delivered' AND run_ended_at IS NULL
+              RETURNING payload_json, settled_by
+            `;
+            for (const row of ended) {
+              if (row.settled_by !== "interrupt_requested") continue;
+              const stopped = decodeStopJson(row.payload_json);
+              yield* appendEvent({
+                requestId: stopped.requestId,
+                stepId: stopped.stepId,
+                attemptId,
+                payload: { type: "stop.run_ended", commandId: stopped.commandId, attemptId },
+              });
+            }
             // Unread: no proof of receipt arrived while the turn was open. A Blocked or
             // needs_confirmation hand-off is already in front of the author and stays there.
             const missed = yield* sql<CommandRow>`
@@ -755,6 +812,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               FROM factory_steering_commands
               WHERE target_attempt_id = ${attemptId} AND delivery_turn_epoch = ${turnEpoch}
                 AND delivered_at IS NULL AND delivery_state IN ('routed', 'waiting_on_tool')
+                AND command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
               ORDER BY receipt_order
             `;
             let continued = 0;

@@ -46,6 +46,12 @@ export const SteeringSend = Schema.Struct({
   content: Schema.String,
   /** Send again (Fable Q8, 18:08 UTC): the Blocked command, in the same request, this replaces. */
   resendOf: Schema.optional(CommandId),
+  /**
+   * The Stop this Send lifts, which the person confirmed when sending (Fable, 02:44 UTC). Only
+   * the Stop holding the target step is lifted, at first receipt; it is not part of the command
+   * a reused id is compared on.
+   */
+  releasesStop: Schema.optionalKey(CommandId),
 });
 export type SteeringSend = typeof SteeringSend.Type;
 
@@ -97,6 +103,48 @@ export type SteeringHold = typeof SteeringHold.Type;
 export const SteeringUndeliverableReason = Schema.Literals(["step_ended", "unknown_step"]);
 export type SteeringUndeliverableReason = typeof SteeringUndeliverableReason.Type;
 
+/**
+ * What a Send did to the Stop holding its step (Fable, 02:44 UTC, condition 2). Decided once, at
+ * first receipt; a resend of the same command id changes nothing (`duplicate`).
+ */
+/**
+ * How a Stop settled (Fable 03:51 and 04:05 UTC): upstream accepted its interrupt request (the
+ * run may still be ending, never "stopped" until `stop.run_ended`), the turn's end while it
+ * waited (or reported by the interrupt), startup after its try was lost, or no turn was open.
+ */
+export const SteeringStopSettledBy = Schema.Literals([
+  "interrupt_requested",
+  "turn_end",
+  "startup",
+  "no_open_turn",
+]);
+export type SteeringStopSettledBy = typeof SteeringStopSettledBy.Type;
+
+export const SteeringStopReleaseOutcome = Schema.Literals([
+  // It named the Stop holding the step: the hold is lifted.
+  "released",
+  // The step is held and it named no Stop.
+  "missing",
+  // It named a Stop of this step that a newer Stop replaced, or that was already lifted.
+  "stale",
+  // It named a Stop of another step.
+  "wrong_step",
+  // It named no delivered Stop.
+  "not_a_stop",
+  // The command id was already received: nothing changed.
+  "duplicate",
+]);
+export type SteeringStopReleaseOutcome = typeof SteeringStopReleaseOutcome.Type;
+
+export const SteeringStopRelease = Schema.Struct({
+  outcome: SteeringStopReleaseOutcome,
+  /** The Stop the Send named; null when it named none. */
+  named: Schema.NullOr(CommandId),
+  /** The Stop holding the target step after this Send; null when the step is not held. */
+  heldBy: Schema.NullOr(CommandId),
+});
+export type SteeringStopRelease = typeof SteeringStopRelease.Type;
+
 /** What the author sees once the receipt is durable, and again on reconnect. */
 export const SteeringReceipt = Schema.Struct({
   commandId: CommandId,
@@ -113,6 +161,8 @@ export const SteeringReceipt = Schema.Struct({
   currentIntentRevision: Schema.NullOr(FactoryIntentRevision),
   undeliverableReason: Schema.NullOr(SteeringUndeliverableReason),
   holds: Schema.Array(SteeringHold),
+  /** Null when the Send named no Stop and its step was not held. */
+  stopRelease: Schema.NullOr(SteeringStopRelease),
 });
 export type SteeringReceipt = typeof SteeringReceipt.Type;
 
@@ -218,8 +268,18 @@ export const SteeringBlockedReason = Schema.Literals([
   "ran_after_turn",
   // Claude: the session ended with it still queued; nothing ran it there.
   "session_ended_unrun",
+  // A person stopped the step and this Send did not lift the Stop (Fable, 02:44 UTC): it never
+  // reached the agent. Send it again naming the Stop to let the step run again.
+  "step_stopped",
 ]);
 export type SteeringBlockedReason = typeof SteeringBlockedReason.Type;
+
+/** What an escalation names: a Blocked reason, or a Stop that does not hold (Fable 20:42 UTC). */
+export const SteeringEscalationReason = Schema.Union([
+  SteeringBlockedReason,
+  Schema.Literal("stop_not_holding"),
+]);
+export type SteeringEscalationReason = typeof SteeringEscalationReason.Type;
 
 /**
  * Why a delivery was not applied (plan 3.4, Fable Q4): its deciding action did not cite it, cited
@@ -443,7 +503,7 @@ export const SteeringEventPayload = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("steer.escalated"),
     commandId: CommandId,
-    reason: SteeringBlockedReason,
+    reason: SteeringEscalationReason,
     by: SteeringAuthorId,
     recipient: SteeringAuthorId,
   }),
@@ -477,8 +537,56 @@ export const SteeringEventPayload = Schema.Union([
     commandId: CommandId,
     attemptId: FactoryAttemptId,
   }),
-  Schema.Struct({ type: Schema.Literal("stop.delivered"), commandId: CommandId }),
-  Schema.Struct({ type: Schema.Literal("stop.failed"), commandId: CommandId }),
+  // Fable 03:51 UTC: how it settled. Only `interrupt` is an interrupt-delivery timing sample.
+  Schema.Struct({
+    type: Schema.Literal("stop.delivered"),
+    commandId: CommandId,
+    settledBy: Schema.optionalKey(SteeringStopSettledBy),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("stop.failed"),
+    commandId: CommandId,
+    settledBy: Schema.optionalKey(SteeringStopSettledBy),
+  }),
+  /**
+   * Stop-hold guard (Fable 20:42 UTC): a run restarted on the held step and the factory stopped
+   * it once more. `commandId` is the person's Stop. `inferredInFlight` (Fable 02:47 UTC): a first
+   * restart soon after the Stop, inferred from timing to be a hand-off already beyond reach; it
+   * does not use the one stop.
+   */
+  Schema.Struct({
+    type: Schema.Literal("stop.reapplied"),
+    commandId: CommandId,
+    attemptId: FactoryAttemptId,
+    inferredInFlight: Schema.Boolean,
+  }),
+  /**
+   * The run restarted after the one stop, or that stop did not end its turn: the factory stops
+   * no further; the PM may escalate.
+   */
+  /**
+   * Fable 04:05 UTC: the turn a Stop asked to stop (`interrupt_requested`) has ended. Only now
+   * is it stopped; a Stop's timing sample runs from its receipt to this.
+   */
+  Schema.Struct({
+    type: Schema.Literal("stop.run_ended"),
+    commandId: CommandId,
+    attemptId: FactoryAttemptId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("stop.not_holding"),
+    commandId: CommandId,
+    attemptId: FactoryAttemptId,
+  }),
+  /**
+   * The hold ended: a Send naming this Stop, or a newer Stop on the step (`byCommandId`), or a
+   * person's releaseStop (`byCommandId` null) (Fable, 02:44 and 02:47 UTC).
+   */
+  Schema.Struct({
+    type: Schema.Literal("stop.released"),
+    commandId: CommandId,
+    byCommandId: Schema.NullOr(CommandId),
+  }),
   /** An immaterial verdict went stale: an earlier command changed the intent before Applied. */
   Schema.Struct({
     type: Schema.Literal("hold.reopened"),
