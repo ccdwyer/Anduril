@@ -53,6 +53,7 @@ import {
 import {
   ABANDONED_TEXT,
   ABANDONED_TRIALS,
+  abandonedOutcome,
   type AbandonedTrialRecord,
   type AbandonedVariant,
   authorViewOf,
@@ -60,7 +61,9 @@ import {
   DRILL_DEADLINES,
   HELD_FOR_FACTOR,
   LATE_RESTART_AFTER_MS,
+  LATE_TRIALS,
   LATE_STOP_AFTER_MS,
+  ownerViewOf,
   REAL_DEADLINES,
   RECONNECT_MS,
   renderAbandonedReport,
@@ -611,6 +614,47 @@ function servePilot(home: string, port: number, deadlines?: Deadlines) {
   return { server, startedAtMs: Date.now(), logged: () => logged };
 }
 
+/** Every PID listening on the port on any address, from lsof. */
+function portHolders(port: number): ReadonlyArray<number> {
+  const found = NodeChildProcess.spawnSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"], {
+    encoding: "utf8",
+  });
+  return (found.stdout ?? "")
+    .split("\n")
+    .map((line) => Number.parseInt(line.trim(), 10))
+    .filter(Number.isInteger);
+}
+
+/** A trial whose port answered from another process (Fable 06:07 UTC): its evidence is not its own. */
+const PORT_TAKEN = "PortTaken";
+
+/**
+ * Fable 06:07 UTC: two trials once shared a port, and one talked to the other's server. A trial
+ * goes on only when the process listening on its port is the server its home started.
+ */
+async function assertOwnPort(id: string, home: string, port: number, waitMs = 30_000) {
+  const pidFile = NodePath.join(home, "server.pid");
+  // Sol S6: the trial's server must be among the listeners; a listener on another address of the
+  // same port can sit beside it, and can answer before the server binds, so this waits for it.
+  const by = performance.now() + waitMs;
+  let holders: ReadonlyArray<number> = [];
+  for (;;) {
+    const own = NodeFS.existsSync(pidFile)
+      ? Number(NodeFS.readFileSync(pidFile, "utf8").trim())
+      : null;
+    holders = portHolders(port);
+    if (own !== null && holders.includes(own)) return;
+    if (performance.now() >= by) break;
+    await sleep(250);
+  }
+  throw Object.assign(
+    new Error(
+      `${id}: port ${port} answered from another process (pid ${holders.join(", ") || "unknown"}), not this trial's server`,
+    ),
+    { name: PORT_TAKEN },
+  );
+}
+
 /** Waits for the server and adds the prepared workload as a project. */
 async function addProject(id: string, home: string, port: number) {
   // `project add` works without a server, so readiness is the server's port accepting.
@@ -620,6 +664,7 @@ async function addProject(id: string, home: string, port: number) {
     if (!ready) await sleep(500);
   }
   if (!ready) throw new Error(`${id}: the server never listened on ${port}`);
+  await assertOwnPort(id, home, port);
   // The guard can race the server's own files here too, so `project add` gets three tries.
   let added = { code: null as number | null };
   for (let tries = 1; tries <= 3 && added.code !== 0; tries += 1) {
@@ -1739,10 +1784,10 @@ async function runAbandonedTrial(
     `${JSON.stringify({ trialId, variant, deadlines }, null, 2)}\n`,
     { flag: "wx" },
   );
-  const first = startPilot(trialId, port, DRILL_DEADLINES);
-  const { home } = first;
-  let server = first.server;
-  const starts: Array<ReturnType<typeof servePilot>> = [first];
+  // Sol S3: set up inside the trial, so a setup failure after the plan still leaves a record.
+  let home: string | null = null;
+  let server: NodeChildProcess.ChildProcess | null = null;
+  const starts: Array<ReturnType<typeof servePilot>> = [];
   const origin = `http://127.0.0.1:${port}`;
   let session = "";
   let client: Awaited<ReturnType<typeof steeringClient>> | null = null;
@@ -1806,14 +1851,16 @@ async function runAbandonedTrial(
       await sleep(Math.min(1_000, Math.max(0, atMs - Date.now())));
     }
   };
-  const write = (incomplete?: string) => {
+  const write = (incomplete?: string, invalid?: string) => {
     let events: Array<FactoryEvent> = [];
     let hold: AbandonedTrialRecord["hold"] = null;
     let observedAtMs: number | null = null;
     let authorView: AbandonedTrialRecord["authorView"] = null;
+    let ownerView: AbandonedTrialRecord["ownerView"] = null;
     let clarifications = 0;
     let effectEvents = 0;
     try {
+      if (home === null) throw new Error("the pilot home was never set up");
       events = readSteerEvents(home, requestId);
       const db = openDb(home);
       try {
@@ -1842,14 +1889,13 @@ async function runAbandonedTrial(
               .get(requestId ?? "", hold.createdAtMs) as { n: number }
           ).n;
           // Sol S1: the whole stream, for what Live Progress rendered; only that view is kept.
-          authorView = authorViewOf(
-            (
-              db
-                .prepare("SELECT event_json FROM factory_events WHERE request_id = ? ORDER BY seq")
-                .all(requestId ?? "") as Array<{ event_json: string }>
-            ).map((each) => JSON.parse(each.event_json) as FactoryEvent),
-            hold.holdId,
-          );
+          const stream = (
+            db
+              .prepare("SELECT event_json FROM factory_events WHERE request_id = ? ORDER BY seq")
+              .all(requestId ?? "") as Array<{ event_json: string }>
+          ).map((each) => JSON.parse(each.event_json) as FactoryEvent);
+          authorView = authorViewOf(stream, hold.holdId);
+          ownerView = ownerViewOf(stream, hold.holdId);
         }
       } finally {
         db.close();
@@ -1881,11 +1927,13 @@ async function runAbandonedTrial(
       composerSeen,
       heldSeenAtMs,
       authorView,
+      ownerView,
       clarifications,
       effectEvents,
       events,
       startedAtMs,
       ...(incomplete === undefined ? {} : { incomplete }),
+      ...(invalid === undefined ? {} : { invalid }),
     };
     NodeFS.writeFileSync(
       NodePath.join(dir, `${trialId}.json`),
@@ -1895,6 +1943,10 @@ async function runAbandonedTrial(
     written = true;
   };
   try {
+    const first = startPilot(trialId, port, DRILL_DEADLINES);
+    home = first.home;
+    server = first.server;
+    starts.push(first);
     const workload = NodePath.join(home, "workload");
     writeFiles(workload, RACE_WORKLOAD_FILES);
     commitWorkload(workload, "Drill workload");
@@ -1963,6 +2015,12 @@ async function runAbandonedTrial(
           // A server that listens can still answer 503 while it starts; it gets one minute in all,
           // and the trial records the last refusal, not the deadline.
           const reconnectBy = performance.now() + RECONNECT_MS;
+          let up = await listening(port);
+          while (!up && performance.now() < reconnectBy) {
+            await sleep(250);
+            up = await listening(port);
+          }
+          if (up) await assertOwnPort(trialId, home, port);
           let refused: unknown = null;
           while (client === null) {
             client = await steeringClient(origin, session, reconnectBy).catch((cause: unknown) => {
@@ -2003,11 +2061,14 @@ async function runAbandonedTrial(
       `${trialId}: ${status}, ${notSent === undefined ? "sent" : `not sent (${notSent})`}`,
     );
   } catch (cause) {
-    if (!written) write(redactToken(String(cause), session));
+    if (!written) {
+      const message = redactToken(String(cause), session);
+      write(message, (cause as { name?: unknown })?.name === PORT_TAKEN ? message : undefined);
+    }
     throw cause;
   } finally {
     client?.close();
-    await stopPilot(trialId, home, server);
+    if (home !== null && server !== null) await stopPilot(trialId, home, server);
   }
 }
 
@@ -2166,9 +2227,44 @@ async function main(argv: ReadonlyArray<string>) {
     const competing = records.filter(
       (record): record is CompetingTrialRecord => record.drill === "competing_sends",
     );
-    const abandoned = records.filter(
-      (record): record is AbandonedTrialRecord => record.drill === "abandoned_hold",
-    );
+    // Fable 06:07 UTC: a started trial is never removed. The operator's notes on disk declare a
+    // trial invalid (its evidence is not its own) or give a failed trial's cause; each must name a
+    // trial with a record.
+    const notesFile = NodePath.join(outDir, "drill", "notes.json");
+    const notes = NodeFS.existsSync(notesFile)
+      ? (JSON.parse(NodeFS.readFileSync(notesFile, "utf8")) as Array<{
+          trialId: unknown;
+          invalid: unknown;
+          cause: unknown;
+        }>)
+      : [];
+    // Sol S7: every note is checked before any applies.
+    for (const [index, note] of notes.entries()) {
+      if (
+        typeof note.trialId !== "string" ||
+        typeof note.invalid !== "boolean" ||
+        typeof note.cause !== "string" ||
+        note.cause.trim() === "" ||
+        notes.findIndex((each) => each.trialId === note.trialId) !== index
+      ) {
+        throw new Error(`notes.json entry ${index} needs a unique trialId, invalid and a cause`);
+      }
+    }
+    for (const { trialId } of notes) {
+      if (
+        !records.some((record) => record.trialId === trialId && record.drill === "abandoned_hold")
+      ) {
+        throw new Error(`notes.json names ${trialId}, which has no abandoned-hold record`);
+      }
+    }
+    const abandoned = records
+      .filter((record): record is AbandonedTrialRecord => record.drill === "abandoned_hold")
+      .map((record) => {
+        const note = notes.find((each) => each.trialId === record.trialId);
+        if (note === undefined) return record;
+        const cause = String(note.cause);
+        return note.invalid ? { ...record, invalid: cause } : { ...record, failureCause: cause };
+      });
     for (const record of competing) {
       if (record.workloadHash !== raceWorkloadHash()) {
         throw new Error(`${record.trialId}: ran a different drill workload than this one`);
@@ -2177,6 +2273,17 @@ async function main(argv: ReadonlyArray<string>) {
     for (const record of abandoned) {
       if (record.workloadHash !== abandonedWorkloadHash()) {
         throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+      }
+    }
+    // Sol S8: a failure cause only explains a valid trial that failed.
+    for (const record of abandoned) {
+      if (
+        record.failureCause !== undefined &&
+        (record.invalid !== undefined || abandonedOutcome(record).passed)
+      ) {
+        throw new Error(
+          `notes.json gives a failure cause for ${record.trialId}, which did not fail`,
+        );
       }
     }
     console.log(
@@ -2211,7 +2318,7 @@ async function main(argv: ReadonlyArray<string>) {
       return;
     }
     const variant = drill === "abandoned_hold" ? "on_time" : "late_sweep";
-    const trials = option("--trials", variant === "on_time" ? ABANDONED_TRIALS : 1);
+    const trials = option("--trials", variant === "on_time" ? ABANDONED_TRIALS : LATE_TRIALS);
     for (let trial = 0; trial < trials; trial += 1) {
       await runAbandonedTrial(harness, model, port, outDir, variant);
     }
