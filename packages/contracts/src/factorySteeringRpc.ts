@@ -23,6 +23,7 @@ import {
   SteeringReceipt,
   SteeringSend,
   SteeringSendKind,
+  SteeringStopSettledBy,
   SteeringTarget,
 } from "./factorySteering.ts";
 
@@ -110,6 +111,11 @@ export const SteeringStopHoldView = Schema.Struct({
   /** The step's thread label, or its step id when it has none. */
   label: TrimmedNonEmptyString,
   stoppedAtMs: NonNegativeInt,
+  /**
+   * How the Stop was delivered (Fable 04:19 UTC). `interrupt_requested` is a request upstream
+   * accepted, not a stopped run: whether it still runs is `runLive`.
+   */
+  settledBy: SteeringStopSettledBy,
   /**
    * `not_holding`: a run restarted after the factory's one stop, or that stop did not end its
    * turn; Blocked, may escalate. `released`: a person lifted it (see `released`).

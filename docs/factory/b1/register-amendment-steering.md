@@ -53,6 +53,26 @@ Known limits:
   (`stop.run_ended`), then "Stopped". Its timing sample runs from the Stop's receipt to that turn's actual end; over
   30 s, or no end, is a miss, counted and not dropped. A turn still open 30 s after the request makes the hold
   "not holding".
+- Stop holds (Fable, 2026-12-07 04:19 UTC):
+  - Known defect F1 is accepted at `faad4a2e2a`: `run_ended_at` is ingest time. No Stop timing sample is scored
+    from it until it is fixed.
+  - The composer state carries `settledBy` for each hold. "Stop sent" and "Stopped" come from `runLive`, never
+    from a timestamp.
+  - The Stop-hold guard stays a scoring prerequisite until the Stop-settlement slice has no open blocker and the
+    composer's part has landed.
+- Stop settlement slice (Fable, 2026-12-07 04:19 and 04:21 UTC), with a full Sol budget:
+  1. F1: a timing sample ends at upstream's completion time. With none from upstream it records "end time
+     unknown", counted separately as neither hit nor miss.
+  2. A test reaches the window between the startup scan's read and its transaction.
+  3. Each step's latest failed Stop, of any cause, is in the composer state until a newer Stop is received on that
+     step or no run is live there. It says the Stop did not take, that the step may still run, and offers Stop
+     again. Live Progress shows it as a notice, not as Blocked, closing on the same two events.
+  4. S1: a Send lifts a hold only if its sender passes the same check as Stop and `releaseStop`. If the sender
+     does not, the hold stays and the Send is Blocked with `step_stopped`, like any Send that did not lift it.
+  5. S2: a scheduled task's dispatch into a held step is refused and recorded on the step. It never counts as a
+     person's action, never lifts a hold and does not use the one automatic stop. The slice also checks whether a
+     scheduled task can dispatch into a factory thread whose run is active but not held, and closes that if it
+     is open.
 
 **Conditions (Fable, 20:08 UTC).** The R10 driver enforces each one:
 
