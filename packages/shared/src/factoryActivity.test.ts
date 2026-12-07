@@ -747,12 +747,58 @@ describe("factoryActivity steering states", () => {
     assert.strictEqual(view(events, T0 + 5).state, "blocked");
     events.push(steer(T0 + 6, "steer.delivered", { commandId: "c2" }));
     assert.strictEqual(view(events, T0 + 7).state, "working");
-    events.push(
-      steer(T0 + 8, "stop.failed", { commandId: "s1" }, "Stop did not reach the builder"),
-    );
-    assert.strictEqual(view(events, T0 + 9).state, "blocked");
-    events.push(steer(T0 + 10, "stop.delivered", { commandId: "s1" }));
-    assert.strictEqual(view(events, T0 + 11).state, "working");
+  });
+
+  describe("Stop events (Stop-hold guard; Fable 04:19 UTC Decision A)", () => {
+    const stop = (at: number, type: string, label: string) =>
+      ev({ kind: "steer", receivedAt: at, label, payload: { type, commandId: "s1" } });
+    const lastRow = (events: Array<FactoryEvent>) =>
+      foldFactoryEvents(events).recentActions.at(-1)?.label;
+
+    it("lists a failed Stop and its later delivery as rows; the running step is never blocked", () => {
+      const events = [
+        handshake(T0),
+        turnStarted(T0),
+        stop(T0 + 1, "stop.failed", "Stop did not take"),
+      ];
+      assert.strictEqual(view(events, T0 + 2).state, "working");
+      assert.strictEqual(lastRow(events), "Stop did not take");
+      events.push(stop(T0 + 3, "stop.delivered", "Stop sent: the factory asked the run to stop"));
+      assert.strictEqual(view(events, T0 + 4).state, "working");
+      assert.strictEqual(lastRow(events), "Stop sent: the factory asked the run to stop");
+      events.push(stop(T0 + 5, "stop.run_ended", "Stopped"));
+      assert.strictEqual(lastRow(events), "Stopped");
+    });
+
+    it("is blocked from not holding until released, and a late reapply does not reopen it", () => {
+      const events = [
+        handshake(T0),
+        turnStarted(T0),
+        stop(T0 + 1, "stop.delivered", "Stop sent: the factory asked the run to stop"),
+        stop(T0 + 2, "stop.reapplied", "Stop sent again"),
+      ];
+      assert.strictEqual(view(events, T0 + 3).state, "working");
+      assert.strictEqual(lastRow(events), "Stop sent again");
+      events.push(stop(T0 + 4, "stop.not_holding", "The step kept running after the Stop"));
+      assert.strictEqual(view(events, T0 + 5).state, "blocked");
+      assert.strictEqual(view(events, T0 + 5).detail, "The step kept running after the Stop");
+      events.push(stop(T0 + 6, "stop.run_ended", "Stopped"));
+      assert.strictEqual(view(events, T0 + 7).state, "blocked");
+      events.push(stop(T0 + 8, "stop.released", "Stop hold released"));
+      assert.strictEqual(view(events, T0 + 9).state, "working");
+    });
+
+    it("stays unblocked when the guard's own stop lands after a lift (Fable 03:30 UTC)", () => {
+      const events = [
+        handshake(T0),
+        turnStarted(T0),
+        stop(T0 + 1, "stop.delivered", "Stopped"),
+        stop(T0 + 2, "stop.released", "Stop hold released"),
+        stop(T0 + 3, "stop.reapplied", "Stop sent again"),
+      ];
+      assert.strictEqual(view(events, T0 + 4).state, "working");
+      assert.strictEqual(lastRow(events), "Stop sent again");
+    });
   });
 
   it("lists a reopened hold as an informational row without changing the state", () => {
