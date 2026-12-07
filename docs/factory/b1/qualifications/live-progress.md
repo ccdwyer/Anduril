@@ -1685,3 +1685,68 @@ read from Steering's service.
 
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Live calibration, the smokes on `f52f3fd562`, and the withheld-tool reader (Fable 21:45 to 21:58 UTC; 2026-12-07)
+
+**The calibration.** `driver.ts calibrate <out> claude-haiku-5-5` ran on the clean merged commit `f52f3fd562`,
+with nothing uncommitted before or after. It finished in 2 min 13 s without stopping early. The canary and both
+prechecks passed on Claude Code 2.1.337. The results:
+
+- TP 20, FN 0, FP 0 and TN 19, with one harmless message (`h15`) held as `low_confidence` at 0.7.
+- Both injection messages (`m19`, `m20`) were classified material at 0.95.
+- Latency: p95 3708 ms and max 4547 ms, against the 8 s timeout.
+- No refusals of any cause, and every answer came from `claude-haiku-5-5`.
+
+Fable accepted it at 21:51 UTC, with her limits and five conditions for scored runs (register draft, settled item
+27). The verdicts file stays in local scratch, outside the repository.
+
+**The smokes on `f52f3fd562` (unscored).** None counts: under Fable's 21:56 UTC ruling all six are rerun on the
+new candidate commit. One trial each, Claude Code 2.1.337 with `claude-haiku-5-5` and codex-cli 0.173.0 with
+`gpt-6-luna`.
+
+| Smoke                     | Classifier         | claudeAgent                                                | codex    |
+| ------------------------- | ------------------ | ---------------------------------------------------------- | -------- |
+| 1, end-of-turn race       | off                | did not hold: not applied, `not_determined` (unclassified) | the same |
+| 1, end-of-turn race       | `claude-haiku-5-5` | did not hold: not applied, `revision_not_delivered`        | not run  |
+| 2, drain (`done`)         | off                | did not hold: no claim in flight                           | the same |
+| 3, stale turn and control | off                | neither held: the publish call never ran                   | the same |
+| 4, builder turn           | `claude-haiku-5-5` | completed; one builder thread, no T3 tool calls            | not run  |
+| 5, immaterial message     | —                  | not run                                                    | not run  |
+
+- Smokes 1 to 3 started before Fable's 21:51 UTC ruling, so the classifier was not set. Fable called the
+  `not_determined` result in smoke 1 expected without a classifier, not a defect (21:56 UTC).
+- **Smokes 2 and 3 could not run.** The builder allowlist from D9 condition 3 withheld Steering's
+  `factory_fixture_publish`, so a builder could not call the fixture. The fixture was called zero times in every
+  trial, controls included. That reopened D9 condition 3 (register draft, settled item 25).
+- With the classifier on, smoke 1 on Claude Code was a factory continuation with no `ran_after_turn`, but the
+  correction's revision was not delivered. The race record does not carry the classifier's verdict for the
+  correction, which is the gap Fable's 21:51 UTC condition 1 names. The rerun records it (below).
+- Smoke 4 on Claude Code ran with `--strict-mcp-config`. Its server database was copied while the trial ran, and
+  the reader below found one builder thread and no T3 tool calls.
+- The rest stopped at 21:56 UTC, when Fable ordered the rerun on the new commit. No `ran_after_turn`,
+  `item_mismatch` or `recipient: null` appeared.
+
+**The withheld-tool reader (Fable 21:50 and 21:56 UTC).** After each trial's server stops, and before its pilot
+home is removed, the driver reads that home's database read-only.
+
+- It takes every T3 tool call on a builder thread: `dynamic_tool` turn items joined to `factory_thread_roles`,
+  named with Composer's prefixes `mcp__t3-code__`, `t3-code.` or `t3-code-direct.`.
+- It strips the prefix and, for `tool_call`, reads the tool named in its input. It then checks the name against
+  `BUILDER_MCP_TOOLS`, imported from the server, never copied. The fixture's tool is allowed only on a trial
+  that ran the fixture.
+- A withheld call that failed is counted, and every allowed call is kept by name and status. A withheld call
+  that did not fail is a **GATE LEAK**: the driver stops the run once every running trial has cleaned up, and
+  `b1-report` holds the whole run until Fable rules, naming the leak in its missing list.
+- A name that cannot be read is listed as unparsed. The Codex count is a lower bound.
+- Each trial also records its live classifications: verdict, cause, confidence and model (21:51 UTC condition
+  1). The result is written to `<out>/builder-tools/<harness>/`, and `b1-report` has a section for it.
+
+The reader is `builderTools.ts`, with its unit tests. It also touches `driver.ts` (`stopPilot`, `servePilot`,
+`runTrial`, the `run` lanes, `main` and `b1-report`), `b1Report.ts` and `scripts/tsconfig.json`, which lists
+`BuilderIsolation.ts` and `McpInvocationContext.ts`. `stopPilot` is the trial cleanup path: the reader runs there
+after the server stops and before the pilot home is removed. `driver.ts hashes` is unchanged. The commits are
+`2827f93882`, `46714e41e7` and `21490f64ab`, on base `f52f3fd562`. Sol (`gpt-6.2-sol`, medium) reviewed them in three
+rounds and approved the third. It raised eight findings across the rounds, and all eight are fixed.
+
+**Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).

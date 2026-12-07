@@ -226,7 +226,8 @@ Each item below is in force when Fable signs the merged amendment.
     under `T3CODE_FACTORY_BUILDER_USER`, a Codex builder is given the server user's Codex home, so run-as does not
     separate Codex credentials; no scored B1 run sets it. Q6 part one (D9 condition 1) and Condition 5 (the
     exposure record) are met as reported, and close on Fable's signature against the doc blob that records them.
-20. **D9 condition 3, builder MCP isolation (Fable, 2026-12-07 20:42 UTC), open.** Both harnesses: a builder gets
+20. **D9 condition 3, builder MCP isolation (Fable, 2026-12-07 20:42 UTC); closed at 21:45 UTC and reopened at
+    21:56 UTC (settled item 25).** Both harnesses: a builder gets
     T3's own server and none of the T3-managed user servers, with an allowlist of T3 tools that excludes anything
     writing to an outside service or changing its own tool access, tested per harness. Claude: `strictMcpConfig`
     and user settings dropped for builders, with a live smoke; project and local hooks in the worktree remain a
@@ -304,21 +305,55 @@ Each item below is in force when Fable signs the merged amendment.
     to score. If a later commit changes factory server code or the driver, the affected smokes are rerun;
     doc-only commits do not require it. Smoke trials never count toward scored totals.
 
+25. **D9 condition 3 closed, then reopened for the fixture tool (Fable, 2026-12-07 21:45, 21:56 and 21:58 UTC).**
+    At 21:45 UTC it closed for scoring at `40c7a84f83`, on Composer's report, with recorded limits: static text
+    still names withheld tools; plugin MCP servers are shown blocked for one disposable plugin and one invocation;
+    bundled plugins can still contribute hooks, skills and commands; and a builder using readable credentials from
+    its shell remains the D9 limit Chris accepted. It reopens on a change to the allowlist, the strict MCP or
+    setting-sources wiring or the Codex per-thread override, on a smoke showing any server other than T3's, or on
+    a harness version change. At 21:56 UTC it reopened: the allowlist withheld Steering's
+    `factory_fixture_publish`, so the drain and stale-turn smokes could not publish. Approved fix, by Composer:
+    the tool is allowed for builders only while `FactoryPublishFixture.enabled` holds, the one predicate that also
+    registers it (21:58 UTC, Option A; the fixture's target is in-process on `127.0.0.1` with no configurable host,
+    and a test proves it). With the fixture off the tool is neither registered nor allowed, and `BUILDER_MCP_TOOLS`
+    is byte-for-byte what Sol approved at `40c7a84f83`. `composer.md` records that scored trials run with the
+    fixture on, so a builder then has one tool more than in production. It closes again when the fix merges and
+    smoke 4 passes. All six smokes are rerun on the new candidate commit.
+26. **Builder calls to withheld tools, counted by the driver (Fable, 2026-12-07 21:50 and 21:56 UTC).** Live
+    Progress's driver reads each trial's disposable server database after the trial ends, read-only, with no
+    server edits. It imports `BUILDER_MCP_TOOLS` rather than copying it, and uses the trial's effective allowlist:
+    the fixture tool is allowed on a trial that ran the fixture. Conditions: (1) a withheld call whose status is
+    not `failed` is a gate leak, the trial does not count, the run stops and goes to Fable, and D9 condition 3
+    reopens; (2) refused calls are informational, reported per trial and per harness, and fail no trial; (3) the
+    Codex count is a lower bound, since Codex may emit no item for a direct call to an unlisted tool; (4) a name
+    that cannot be parsed is listed as unparsed; (5) the reader reads only the trial's disposable database after
+    the trial ends. A unit test covers the gate leak and an unparsed name.
+27. **Q2 calibration accepted (Fable, 2026-12-07 21:51 UTC).** For B1: model `claude-haiku-5-5`, threshold 0.8,
+    timeout 8 s, template `steering-classifier@1` (hash
+    `4896e151fcf007fce2e74b05591075c6d3a69b6eef240fb3fe880b01390ed0fa`), Claude Code 2.1.337. They become signed
+    values when Fable signs the amendment blob that states them. The run, on `f52f3fd562`: TP 20, FN 0, FP 0, TN
+    19, one harmless message held as `low_confidence` (`h15`), both injection messages classified material, p95
+    latency 3708 ms and max 4547 ms against 8 s, no refusals, canary and both prechecks passed. **Limits:** the
+    corpus holds only clear cases, so the result says nothing about borderline messages; and with 20 messages per
+    class, zero misses still allows a true miss rate up to about 14% at 95% confidence, so 1.000 is not an
+    accuracy figure for the classifier in general. **Conditions for scored runs:** (1) each scored trial records
+    the classifier's verdict and confidence for the message it sent; (2) a correction classified immaterial, or
+    held as ambiguous, in a scored race trial is a miss for that trial and goes to Fable, and nobody rewords it;
+    (3) smoke 1 runs with the classifier configured as in scored runs; (4) a scored run on another Claude Code
+    version goes to Fable first; (5) a borderline corpus is owed before the classifier is used beyond B1, not a
+    B1 prerequisite. Smoke 6 closed on `f52f3fd562`; under 21:56 UTC it is rerun with the others.
+
 ## Still pending
 
 Each closes by Fable's ruling. None is decided here.
 
 - [PENDING: Fable's signature on Q6 part one and Condition 5 against the doc blob that records them (settled item
-  19), and D9 condition 3, builder MCP isolation, on both harnesses (settled item 20; in progress with Composer).]
-- [PENDING: Live Progress's S2 fix merged (settled item 18, 20:49 UTC; `09a15fe3c5`, `198ff9ca4d` and `a74313fb92`), then the canary passing on
-  the merged commit, with Steering's runner already merged at `d2d42280dd` (settled item 18); then Q2's
-  40-message calibration and the immaterial drill on the configured classifier (settled items 16 and 18). Fable's
-  20:24 UTC question on user-level memory, plugins and hooks stays open: no calibration result is accepted until it
-  is answered. A classification must depend only on the model, the template, the Claude Code version and the
-  input. Until then every hold stays ambiguous and Applied reads not determined. The Q2 calibration report goes
-  to Fable only after this.]
-- [PENDING: the six smoke reruns on one clean candidate commit, with their rules (settled item 24). The
-  work-product check is closed (settled item 23).]
+  19), and D9 condition 3, builder MCP isolation, closed again once Composer's fixture-tool fix merges and smoke 4
+  passes (settled item 25).]
+- [PENDING: Fable's signature on the amendment blob that states the calibration values (settled item 27).]
+- [PENDING: the six smoke reruns on one clean candidate commit, with their rules (settled item 24), after
+  Composer's fixture-tool fix and Live Progress's withheld-tool reader merge (settled items 25 and 26). The runs on
+  `f52f3fd562` do not count. The work-product check is closed (settled item 23).]
 - [PENDING: Chris's pilot-scoped publication credential (Q6 condition 4), then a real push or PR to the pilot's host
   sampled for the outbound-effect D3 bound.]
 - [PENDING: the register's own text, written once the items above close and Fable has read this draft.]
