@@ -790,12 +790,9 @@ const make = Effect.gen(function* () {
       const role = actor === null ? null : identity.controlRoleOf(actor);
       if (actor === null || role === null) return yield* refuse("not_permitted");
       const setAndLift = Effect.gen(function* () {
-        const result = yield* control.set({
-          mode: input.mode,
-          setBy: actor,
-          role,
-          reason: input.reason,
-        });
+        const result = yield* control
+          .set({ mode: input.mode, setBy: actor, role, reason: input.reason })
+          .pipe(asSession(session));
         if (input.mode !== "freeze") {
           yield* lift.liftPending.pipe(
             Effect.catchCause((cause) =>

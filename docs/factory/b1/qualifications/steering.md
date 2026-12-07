@@ -498,6 +498,8 @@ and owner rules stay in code behind one replaceable lookup, `SteeringIdentity`.
   condition 1).
 - Read-only sessions cannot Send, Stop, confirm, withdraw or clarify.
 - Each accepted write records the principal and the session subject in `factory_steering_actors`.
+  A control change (`setControl`) does too, as action `set_control` keyed `control:<seq>` of its
+  `factory_steering_control_changes` row, in the change's own transaction (found by LP's two-principal test).
 - The project owner's powers from earlier rulings fall to this principal: lifting drain or freeze, and receiving
   escalations.
 - For scoring, a test with two principals injected at the lookup and run through the real RPC handlers is enough.

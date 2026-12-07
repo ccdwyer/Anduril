@@ -27,7 +27,9 @@ export const recordTransition = Effect.fn("SteeringAttribution.recordTransition"
     | "stop_failed"
     | "escalate"
     // A person lifted a Stop's hold without a Send (Fable 02:47 UTC).
-    | "release_stop",
+    | "release_stop"
+    // Q9: a change of the factory's control mode, keyed `control:<seq>` of its change row.
+    | "set_control",
   principal: SteeringAuthorId,
 ) {
   const subject = yield* SteeringSessionSubject;
