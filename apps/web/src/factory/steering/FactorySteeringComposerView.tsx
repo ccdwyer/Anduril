@@ -4,6 +4,7 @@ import type {
   FactoryIntentRevision,
   FactoryStepId,
   SteeringAuthorId,
+  SteeringBlindSource,
   SteeringConfirmation,
   SteeringNotAppliedCause,
 } from "@t3tools/contracts";
@@ -319,12 +320,8 @@ function headlineText(
       return gt`Needs you: the plan changed after you wrote this. Confirm it still applies or withdraw it`;
     case "delivered":
       return gt`Delivered to the agent`;
-    case "waiting_on_tool": {
-      const label = headline.label;
-      if (headline.deadlineAtMs === null) return gt`Delivers after ${{ label }}`;
-      const deadline = formatServerTime(headline.deadlineAtMs);
-      return gt`Delivers after ${{ label }}, or is blocked at ${{ deadline }}`;
-    }
+    case "waiting_on_tool":
+      return toolWaitText(headline, formatServerTime, gt);
     case "blocked":
       return blockedText(headline, gt);
     case "undeliverable":
@@ -333,7 +330,7 @@ function headlineText(
     case "applied":
       return gt`Applied: the agent said it is acting on this. That acknowledges it; it does not prove the work was done`;
     case "not_applied":
-      return notAppliedText(headline.cause, gt);
+      return notAppliedText(headline.cause, headline.blindSource, gt);
     case "verified":
       return headline.passed ? gt`Applied and verified` : gt`Applied, but its check failed`;
     case "withdrawn":
@@ -397,10 +394,8 @@ function blockedText(
     case "target_kept_changing":
       // Sol B4: Send again, when offered, reaches the current run; the copy never asks for it.
       return gt`Blocked, not sent: the step kept restarting`;
-    case "tool_wait_deadline": {
-      const waitClass = headline.waitClass ?? "";
-      return gt`Blocked, not sent: waited past the deadline for ${{ waitClass }}`;
-    }
+    case "tool_wait_deadline":
+      return toolDeadlineText(headline.waitClass, headline.label, gt);
     case "adapter_error":
       return gt`Blocked, not sent: the hand-off to the agent did not go through`;
     // The Send's own reply has no status, and a late Claude receipt may still run (Q8).
@@ -417,7 +412,54 @@ function blockedText(
   }
 }
 
-function notAppliedText(cause: SteeringNotAppliedCause, gt: Translate): string {
+// The wait's class names what the agent is doing; its label is the harness's own word for the
+// tool ("command", "node"), so it is shown only for a class the copy cannot name. Each sentence is
+// whole so a translation can inflect the noun.
+function toolWaitText(
+  headline: Extract<SteeringCommandHeadline, { kind: "waiting_on_tool" }>,
+  formatServerTime: (serverMs: number) => string,
+  gt: Translate,
+): string {
+  const label = headline.label;
+  // The server sends the wait with its deadline; a Send's own reply has neither yet.
+  if (headline.deadlineAtMs === null) return gt`Delivers after the running tool`;
+  const deadline = formatServerTime(headline.deadlineAtMs);
+  switch (headline.waitClass) {
+    case "build_link":
+      return gt`Delivers after the build, or is blocked at ${{ deadline }}`;
+    case "test_run":
+      return gt`Delivers after the tests, or is blocked at ${{ deadline }}`;
+    case "lint":
+      return gt`Delivers after the lint run, or is blocked at ${{ deadline }}`;
+    case "dependency_install":
+      return gt`Delivers after the dependency install, or is blocked at ${{ deadline }}`;
+    default:
+      return gt`Delivers after the running tool (${{ label }}), or is blocked at ${{ deadline }}`;
+  }
+}
+
+function toolDeadlineText(waitClass: string | null, label: string | null, gt: Translate): string {
+  switch (waitClass) {
+    case "build_link":
+      return gt`Blocked, not sent: waited past the deadline for the build`;
+    case "test_run":
+      return gt`Blocked, not sent: waited past the deadline for the tests`;
+    case "lint":
+      return gt`Blocked, not sent: waited past the deadline for the lint run`;
+    case "dependency_install":
+      return gt`Blocked, not sent: waited past the deadline for the dependency install`;
+    default:
+      return label === null
+        ? gt`Blocked, not sent: waited past the deadline for the running tool`
+        : gt`Blocked, not sent: waited past the deadline for the running tool (${{ label }})`;
+  }
+}
+
+function notAppliedText(
+  cause: SteeringNotAppliedCause,
+  blindSource: SteeringBlindSource | null,
+  gt: Translate,
+): string {
   switch (cause) {
     case "ignored":
       return gt`Not applied: the agent's next action did not follow it`;
@@ -427,7 +469,16 @@ function notAppliedText(cause: SteeringNotAppliedCause, gt: Translate): string {
       return gt`Not applied: the agent's next action contradicts it`;
     // Fable Q4: the action scan was blind for part of the window, so this is never "ignored".
     case "not_determined":
-      return gt`Not determined: the factory could not see all of the agent's work after this reached it`;
+      switch (blindSource) {
+        // Fable 22:50 UTC: never classified, so no action could be judged against it.
+        case "unclassified":
+          return gt`Not determined: this correction was never classified, so the factory could not judge the agent's response`;
+        case "start":
+        case "prune":
+        case "deletion":
+        case null:
+          return gt`Not determined: the factory could not see all of the agent's work after this reached it`;
+      }
   }
 }
 

@@ -22678,13 +22678,6 @@
   "1142af7d7aa21d37": "Recibido, enviándolo al agente",
   "93efd294d06e3d5a": "Requiere tu atención: el plan cambió después de que escribieras esto. Confirma que sigue siendo válido o retíralo",
   "6b8c65c8d88493a3": "Entregado al agente",
-  "659218e01fcfc7af": ["Se entrega después de ", ["label"]],
-  "17c824ac9b7d6216": [
-    "Se entrega después de ",
-    ["label"],
-    " o se bloquea a partir de ",
-    ["deadline"]
-  ],
   "dfc111f44d1370f5": "No entregado: ese paso ha terminado. Elige quién lo recibe",
   "9e54d8011f14b762": "Aplicada: el agente dijo que está actuando en consecuencia. Es un acuse de recibo, no una prueba de que el trabajo se haya hecho",
   "25b9420509b903c8": "Aplicado y verificado",
@@ -22704,12 +22697,31 @@
   "f8a2265cb897a6e3": "No enviado: la corrección anterior ya no está bloqueada",
   "337ab65df063c892": "No enviado: la corrección anterior aún podría ejecutarse, así que no se puede enviar de nuevo",
   "feaf2aaecfd47fe5": "No enviado: la corrección anterior ya se envió de nuevo",
+  "c20e0887721e2a32": "Se entrega después de la herramienta en ejecución",
+  "f9da395f968190b7": [
+    "Se entrega después de la compilación o se bloquea a partir de ",
+    ["deadline"]
+  ],
+  "3fefa94b2f0d4afe": ["Se entrega después de las pruebas o se bloquea a partir de ", ["deadline"]],
+  "7ebb149b0f0f8807": [
+    "Se entrega después de la ejecución del lint o se bloquea a partir de ",
+    ["deadline"]
+  ],
+  "29d9f710c776227b": [
+    "Se entrega después de la instalación de dependencias o se bloquea a partir de ",
+    ["deadline"]
+  ],
+  "821e562738423a96": [
+    "Se entrega después de la herramienta en ejecución (",
+    ["label"],
+    ") o se bloquea a partir de ",
+    ["deadline"]
+  ],
   "1e462f921114c70a": "Bloqueado, no enviado: este agente todavía no puede recibir correcciones durante una ejecución",
   "c2252d7e3414dcb2": "Bloqueado, no enviado: el agente no tenía ningún turno abierto para recibirla",
   "6768847eacebd5e9": "Bloqueado, no enviado: todavía no se puede trasladar al siguiente turno del agente",
   "9d69dd1155783103": "Bloqueado, no enviado: el turno del agente no la aceptó",
   "ec2c839adfe87cad": "Bloqueado, no enviado: el paso se reiniciaba una y otra vez",
-  "78aa0d5c7c670aee": ["Bloqueado, no enviado: se superó el plazo de espera de ", ["waitClass"]],
   "31b29bb90d8463c9": "Bloqueado, no enviado: la entrega al agente no se completó",
   "71a83306c3cf6ab8": "Bloqueado: cargando el motivo",
   "eb0c614acbf2f18e": "Bloqueado: el turno del agente terminó antes de que lo tomara. Sigue en la cola del agente y probablemente se ejecutará como trabajo nuevo. Detén al agente si ese trabajo no debe continuar",
@@ -22718,7 +22730,18 @@
   "620e2e679f4328ee": "No aplicado: la siguiente acción del agente no la siguió",
   "0d1f404dfd494941": "Aún no aplicado: el agente actuó antes de que se aplicara el cambio de plan",
   "67c39b02fa34655c": "No aplicado: la siguiente acción del agente la contradice",
+  "bcdb3763ca07457e": "No determinado: esta corrección nunca se clasificó, así que la factory no pudo juzgar la respuesta del agente",
   "3c5b77e00ace034d": "No determinado: la factory no pudo ver todo el trabajo del agente después de que esto le llegara",
+  "57bc88832ab6cf63": "Bloqueado, no enviado: se superó el plazo de espera de la compilación",
+  "03c41cfa5e6fef50": "Bloqueado, no enviado: se superó el plazo de espera de las pruebas",
+  "849b4cf13d12fccf": "Bloqueado, no enviado: se superó el plazo de espera de la ejecución del lint",
+  "b90ad92aca8abde8": "Bloqueado, no enviado: se superó el plazo de espera de la instalación de dependencias",
+  "7c5292624ed001e5": "Bloqueado, no enviado: se superó el plazo de espera de la herramienta en ejecución",
+  "9ed6ef1270b97fd7": [
+    "Bloqueado, no enviado: se superó el plazo de espera de la herramienta en ejecución (",
+    ["label"],
+    ")"
+  ],
   "d60be65ab114ff4e": "El agente propio de la solicitud no se está ejecutando, así que no puede recibir correcciones.",
   "d9ac644b97b92738": "Solo texto durante una ejecución de la factory: los adjuntos y la voz están desactivados.",
   "b75cbdc89155dd73": "Estás sin conexión. Las correcciones sin enviar se volverán a enviar cuando te reconectes.",

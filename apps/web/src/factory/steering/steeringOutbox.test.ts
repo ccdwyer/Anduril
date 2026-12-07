@@ -318,6 +318,7 @@ describe("presentSteeringCommand", () => {
     expect(view.headline).toEqual({
       kind: "waiting_on_tool",
       label: "build submission",
+      waitClass: "build_link",
       deadlineAtMs: 90_000,
     });
   });
@@ -331,6 +332,7 @@ describe("presentSteeringCommand", () => {
       kind: "blocked",
       reason: "adapter_cannot_deliver",
       waitClass: null,
+      label: null,
     });
     expect(view.actions).toEqual(["stop"]);
   });
@@ -525,7 +527,13 @@ describe("presentSteeringCommand", () => {
     ).toEqual({ kind: "verified", passed: false });
     expect(
       presentRecord({ deliveryState: "delivered" }, { notApplied: "ignored" }).headline,
-    ).toEqual({ kind: "not_applied", cause: "ignored" });
+    ).toEqual({ kind: "not_applied", cause: "ignored", blindSource: null });
+    expect(
+      presentRecord(
+        { deliveryState: "delivered" },
+        { notApplied: "not_determined", notAppliedBlindSource: "unclassified" },
+      ).headline,
+    ).toEqual({ kind: "not_applied", cause: "not_determined", blindSource: "unclassified" });
   });
 
   it("summarizes released holds by classification", () => {

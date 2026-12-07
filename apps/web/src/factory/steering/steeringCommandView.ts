@@ -2,6 +2,7 @@ import type {
   CommandId,
   FactoryAttemptId,
   FactoryIntentRevision,
+  SteeringBlindSource,
   SteeringBlockedReason,
   SteeringConfirmation,
   SteeringDeliveryLevel,
@@ -31,6 +32,8 @@ export interface SteeringCommandStatus {
   /** B1-14: the open turn ended unread, so the instruction moved to a continuation turn. */
   readonly continued: boolean;
   readonly notApplied: SteeringNotAppliedCause | null;
+  /** Present only when `notApplied` is "not_determined" (Fable, 22:50 UTC). */
+  readonly notAppliedBlindSource?: SteeringBlindSource;
   readonly verified: { readonly passed: boolean } | null;
   readonly escalation: "author" | "owner" | null;
   /** Q8: when this command still reached the agent after it was sent again (server clock). */
@@ -87,16 +90,22 @@ export type SteeringCommandHeadline =
   | {
       readonly kind: "waiting_on_tool";
       readonly label: string;
+      readonly waitClass: string | null;
       readonly deadlineAtMs: number | null;
     }
   | {
       readonly kind: "blocked";
       readonly reason: SteeringCommandBlockedReason | null;
       readonly waitClass: string | null;
+      readonly label: string | null;
     }
   | { readonly kind: "undeliverable"; readonly reason: SteeringUndeliverableReason | null }
   | { readonly kind: "applied" }
-  | { readonly kind: "not_applied"; readonly cause: SteeringNotAppliedCause }
+  | {
+      readonly kind: "not_applied";
+      readonly cause: SteeringNotAppliedCause;
+      readonly blindSource: SteeringBlindSource | null;
+    }
   | { readonly kind: "verified"; readonly passed: boolean }
   | { readonly kind: "withdrawn" };
 
@@ -163,7 +172,13 @@ const headlineFor = (entry: SteeringOutboxEntry): SteeringCommandHeadline => {
   if (record === null) return { kind: entry.transport === "sending" ? "sending" : "unsent" };
   const { receipt, status } = record;
   if (status.verified !== null) return { kind: "verified", passed: status.verified.passed };
-  if (status.notApplied !== null) return { kind: "not_applied", cause: status.notApplied };
+  if (status.notApplied !== null) {
+    return {
+      kind: "not_applied",
+      cause: status.notApplied,
+      blindSource: status.notAppliedBlindSource ?? null,
+    };
+  }
   switch (receipt.deliveryState) {
     case "received":
       return { kind: "received" };
@@ -183,6 +198,7 @@ const headlineFor = (entry: SteeringOutboxEntry): SteeringCommandHeadline => {
       return {
         kind: "waiting_on_tool",
         label: status.toolWait?.label ?? "",
+        waitClass: status.toolWait?.waitClass ?? null,
         deadlineAtMs: status.toolWait?.deadlineAtMs ?? null,
       };
     case "blocked":
@@ -190,6 +206,7 @@ const headlineFor = (entry: SteeringOutboxEntry): SteeringCommandHeadline => {
         kind: "blocked",
         reason: status.blockedReason,
         waitClass: status.toolWait?.waitClass ?? null,
+        label: status.toolWait?.label ?? null,
       };
     case "undeliverable":
       return { kind: "undeliverable", reason: receipt.undeliverableReason };

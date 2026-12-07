@@ -409,7 +409,7 @@ describe("FactorySteeringComposerView", () => {
     );
     await expect
       .element(waiting.getByTestId("factory-command-status"))
-      .toHaveTextContent("Delivers after build submission, or is blocked at t+9");
+      .toHaveTextContent("Delivers after the build, or is blocked at t+9");
     await waiting.unmount();
 
     await using continued = await render(
@@ -591,6 +591,78 @@ describe("FactorySteeringComposerView", () => {
     ).toBe(
       "Not determined: the factory could not see all of the agent's work after this reached it",
     );
+    // Fable 22:50 UTC: a never-classified hand-off is not determined, never Ignored.
+    expect(
+      await text(
+        entry(
+          { deliveryState: "delivered" },
+          { notApplied: "not_determined", notAppliedBlindSource: "unclassified" },
+        ),
+      ),
+    ).toBe(
+      "Not determined: this correction was never classified, so the factory could not judge the agent's response",
+    );
+    expect(
+      await text(
+        entry(
+          { deliveryState: "delivered" },
+          { notApplied: "not_determined", notAppliedBlindSource: "prune" },
+        ),
+      ),
+    ).toBe(
+      "Not determined: the factory could not see all of the agent's work after this reached it",
+    );
+  });
+
+  it("names a tool wait by what the agent is doing, and the harness's label only otherwise", async () => {
+    const text = async (entryArg: SteeringOutboxEntry) => {
+      await using screen = await render(
+        <FactorySteeringComposerView {...props({ entries: [entryArg] })} />,
+      );
+      const status = screen.getByTestId("factory-command-status");
+      await expect.element(status).toBeVisible();
+      return status.element().textContent;
+    };
+    const waiting = (waitClass: string, label: string) =>
+      entry(
+        { deliveryState: "waiting_on_tool" },
+        { toolWait: { label, waitClass, deadlineAtMs: 9 } },
+      );
+    expect(await text(waiting("test_run", "command"))).toBe(
+      "Delivers after the tests, or is blocked at t+9",
+    );
+    expect(await text(waiting("tool", "command"))).toBe(
+      "Delivers after the running tool (command), or is blocked at t+9",
+    );
+    expect(
+      await text(
+        entry(
+          { deliveryState: "blocked" },
+          {
+            blockedReason: "tool_wait_deadline",
+            toolWait: { label: "command", waitClass: "lint", deadlineAtMs: 9 },
+          },
+        ),
+      ),
+    ).toBe("Blocked, not sent: waited past the deadline for the lint run");
+    expect(
+      await text(
+        entry(
+          { deliveryState: "blocked" },
+          {
+            blockedReason: "tool_wait_deadline",
+            toolWait: { label: "node", waitClass: "unclassified", deadlineAtMs: 9 },
+          },
+        ),
+      ),
+    ).toBe("Blocked, not sent: waited past the deadline for the running tool (node)");
+    // Before the server's status arrives, or when it carries no wait, the row names no tool.
+    expect(await text(entry({ deliveryState: "waiting_on_tool" }))).toBe(
+      "Delivers after the running tool",
+    );
+    expect(
+      await text(entry({ deliveryState: "blocked" }, { blockedReason: "tool_wait_deadline" })),
+    ).toBe("Blocked, not sent: waited past the deadline for the running tool");
   });
 
   it("offers Send again when the agent had no turn open", async () => {

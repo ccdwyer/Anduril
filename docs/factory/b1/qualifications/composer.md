@@ -181,8 +181,32 @@ The check covers both together. It was one trial, unscored, on 2026-12-06 betwee
 
 - The action scan recorded the command as `not_applied`, cause `ignored`, although the agent cited it. The hold was
   `ambiguous`, so the command was never classified. Fable's 22:50 UTC ruling makes this case `not_determined` with
-  blind source `unclassified`. Steering is building it, and the composer's label follows in its own slice.
-- The tool-wait label was "command" for a Bash `npm run build`. It was raised with Steering.
+  blind source `unclassified`. Steering built it (`c29f985be3`); the composer's label is in
+  [the next section](#never-classified-and-tool-wait-copy).
+- The tool-wait label was "command" for a Bash `npm run build`, whose wait class was `build_link` (extract). The
+  label is the harness's word for the tool, so the composer now names the wait by its class
+  ([next section](#never-classified-and-tool-wait-copy)).
+
+## Never classified, and tool-wait copy
+
+Built on Steering's `c29f985be3`, which adds `notAppliedBlindSource` to the receipt status (Fable, 22:50 UTC: a
+hand-off still unbound when its window closes is `not_determined` with blind source `unclassified`, never Ignored).
+
+- `not_determined` with blind source `unclassified` reads "Not determined: this correction was never classified, so
+  the factory could not judge the agent's response". Every other blind source, and a status without one, keeps "Not
+  determined: the factory could not see all of the agent's work after this reached it".
+- A tool wait is named by its class, not by the harness's label: `build_link` "the build", `test_run` "the tests",
+  `lint` "the lint run", `dependency_install` "the dependency install". Any other class reads "the running tool
+  (<label>)", for example "the running tool (node)" for an unclassified Codex wait. The lost-Send row, class
+  `build_link`, would now read "Delivers after the build, or is blocked at …". Each sentence is written out whole, so
+  translations can inflect the noun.
+- The same naming applies to a Blocked `tool_wait_deadline` row, which used to show the raw class. The server sends
+  the wait only while the command is `waiting_on_tool`, so a deadline-Blocked row has no class yet and reads "Blocked,
+  not sent: waited past the deadline for the running tool". Steering was asked to send the stored wait for that
+  row too; the class names appear without a composer change once it does.
+- A row with no wait yet (a Send's own reply, before the status arrives) reads "Delivers after the running tool".
+- Tests: one browser test covers the class names, the label fallback, the deadline row and the rows with no wait; the Q4 test adds the
+  `unclassified` and `prune` sources; the presentation test checks the blind source is carried.
 
 ## Command ids: client side of Fable's 19:48 and 19:55 UTC rules
 
