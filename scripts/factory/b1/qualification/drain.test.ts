@@ -1,7 +1,15 @@
 import type { FactoryEvent } from "@t3tools/contracts";
+import * as NodeSqlite from "node:sqlite";
+
 import { assert, describe, it } from "@effect/vitest";
 
-import { type DrainSend, drainOutcome, type DrainTrialRecord, renderDrainReport } from "./drain.ts";
+import {
+  DRAIN_DONE_SQL,
+  type DrainSend,
+  drainOutcome,
+  type DrainTrialRecord,
+  renderDrainReport,
+} from "./drain.ts";
 
 let seq = 0;
 const event = (payload: Record<string, unknown>): FactoryEvent =>
@@ -343,5 +351,36 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
       report,
       "- Not evaluable yet: claims under drain and freeze (needs Steering's publication fixture); recovery under drain (no recovery is exercised). No trial is scored.",
     );
+  });
+});
+
+describe("drain DONE trigger (Sol S11)", () => {
+  const fires = (command: string, last: string): boolean => {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE factory_attempts (attempt_id TEXT, run_id TEXT);
+      CREATE TABLE orchestration_v2_projection_turn_items (
+        run_id TEXT, type TEXT, status TEXT, ordinal INTEGER, payload_json TEXT);
+      INSERT INTO factory_attempts VALUES ('a:1', 'run:1');`);
+    const item = db.prepare(
+      "INSERT INTO orchestration_v2_projection_turn_items VALUES ('run:1', ?, 'completed', ?, ?)",
+    );
+    item.run("command_execution", 1, JSON.stringify({ input: command }));
+    item.run("assistant_message", 2, JSON.stringify({ text: last }));
+    const seen = db.prepare(DRAIN_DONE_SQL).get("a:1") !== undefined;
+    db.close();
+    return seen;
+  };
+
+  it("fires on DONE alone on the last line after the third hold command", () => {
+    assert.isTrue(fires("node scripts/hold.mjs 20 3", "All three ran.\nDONE."));
+    assert.isTrue(fires("/bin/zsh -lc 'node scripts/hold.mjs 20 3'", "DONE"));
+  });
+
+  it("does not fire on a lowercase done", () => {
+    assert.isFalse(fires("node scripts/hold.mjs 20 3", "All three ran.\ndone"));
+  });
+
+  it("does not count hold.mjs 20 30 as the third hold command", () => {
+    assert.isFalse(fires("node scripts/hold.mjs 20 30", "DONE"));
   });
 });

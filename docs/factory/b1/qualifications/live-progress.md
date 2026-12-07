@@ -742,16 +742,15 @@ driver, not evidence for any gate row.
 - **Drain on Codex.** The run had ended (`step_ended`) before the new-turn Sends arrived, so that part was not
   evaluable. An earlier unscored run showed the same continuation path as Claude.
 
-### Known defect
+### Sol S11, fixed (Fable, 2026-12-07 15:46 UTC)
 
-Sol (gpt-6.2-sol) round 4, a confirm scoped to S3, S6 and S11 by Fable (15:42 UTC), found S3 and S6 resolved and
-**S11 still open**. Under Fable's terms it was not fixed and not re-confirmed.
+Sol round 4, a confirm scoped to S3, S6 and S11 (Fable 15:42 UTC), found S3 and S6 resolved and S11 open. Fable
+agreed S11 could not produce an unearned pass, and required the fix before any scored drain trial, without another
+Sol round, if it stays limited to these two changes.
 
-- **S11, the drain drill's DONE trigger (`driver.ts`, `runDrainTrial`).** The trigger is meant to fire on a `DONE`
-  on its own last line, after the third hold command has completed. It is too loose in two ways:
-  - SQLite `LIKE` ignores case, so a lowercase `done` on the last line also fires it;
-  - the command check is a substring, so `hold.mjs 20 30` would also count as the third hold command.
-    Sol reproduced both false matches against the driver's SQL. If it fires early, the "new turn" Sends go into a
-    turn that is still open. My reading is that this makes the new-turn part fail, or leaves it not evaluable,
-    rather than pass. Whether that holds is Fable's call. The trigger fired on both harnesses in the last smoke
-    check.
+- **`DONE` is compared case-sensitively**, on its own last line (`GLOB`, not `LIKE`).
+- **The third hold command is matched whole.** Only a completed `command_execution` item counts, and in its input
+  `hold.mjs 20 3` must end the input or be followed by a character that cannot continue the argument. Codex stores
+  the command wrapped in a shell, so the whole input cannot be compared for equality.
+- Tests cover both of Sol's false matches, and each fails without its fix.
+- When B1-14 lands, the drain and end-of-turn smoke checks are run again before anything is scored.

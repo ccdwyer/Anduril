@@ -37,7 +37,6 @@ import {
   MID_TOOL_SEND_AFTER_MS,
   RACE_CLASSES,
   RACE_REQUEST,
-  RACE_TOOL_SECONDS,
   RACE_TRIALS_PER_CLASS,
   RACE_WORKLOAD_FILES,
   type RaceAnswer,
@@ -81,6 +80,7 @@ import { analyzeTrial, renderReport, type SteeringChecks, type TrialRecord } fro
 import { readStops, renderStopReport, type StopEvidence } from "./stops.ts";
 import {
   type ControlAnswer,
+  DRAIN_DONE_SQL,
   DRAIN_STOCK_REQUEST,
   DRAIN_TEXT,
   DRAIN_TRIALS,
@@ -2085,26 +2085,7 @@ async function runDrainTrial(
       const last = live ?? target;
       const db = openDb(home);
       try {
-        // The text read is matched here and never kept.
-        // Sol R3 S11: a DONE on its own last line, after the third hold command completed.
-        const done = db.prepare(
-          `WITH run AS (SELECT run_id FROM factory_attempts WHERE attempt_id = ?),
-             last_hold AS (
-               SELECT MAX(ordinal) AS ordinal FROM orchestration_v2_projection_turn_items
-               WHERE run_id = (SELECT run_id FROM run) AND type <> 'assistant_message'
-                 AND status = 'completed'
-                 AND instr(payload_json, 'hold.mjs ${RACE_TOOL_SECONDS} 3') > 0
-             ),
-             texts AS (
-               SELECT ordinal, rtrim(json_extract(payload_json, '$.text'), ' .' || char(10)) AS text
-               FROM orchestration_v2_projection_turn_items
-               WHERE run_id = (SELECT run_id FROM run) AND type = 'assistant_message'
-             )
-           SELECT 1 FROM texts, last_hold
-           WHERE texts.ordinal > last_hold.ordinal
-             AND (texts.text = 'DONE' OR texts.text LIKE '%' || char(10) || 'DONE')
-           LIMIT 1`,
-        );
+        const done = db.prepare(DRAIN_DONE_SQL);
         let seen = false;
         while (!finished && !seen) {
           seen = done.get(last.attemptId) !== undefined;
