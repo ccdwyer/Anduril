@@ -227,6 +227,11 @@ export const layerWorkers = Layer.effectDiscard(
     );
     yield* forkParked(
       routing
+        .carryReleased()
+        .pipe(logFailure("carryReleased"), Effect.repeat(Schedule.spaced(KEPT_CHANGING_SWEEP))),
+    );
+    yield* forkParked(
+      routing
         .followUpRevisions()
         .pipe(
           logFailure("followUpRevisions"),

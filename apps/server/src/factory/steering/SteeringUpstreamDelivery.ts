@@ -22,12 +22,12 @@ import { continuationText } from "./SteeringDeliveredText.ts";
 import { factoryContinuationMessageId, factorySteerMessageId } from "./SteeringMessageIds.ts";
 
 /**
- * A-2, per harness. Claude steers go only to a session that echoes its prompts (Fable Q8), and
- * never past their turn until its one-owner rule lands (B1-14 section 3). A next turn is a new
- * run in the same step, once the attempt has ended (B1-14, Fable 15:39 UTC).
+ * A-2, per harness. Claude steers go only to a session that echoes its prompts (Fable Q8). A next
+ * turn is a new run in the same step, once the attempt has ended (B1-14, Fable 15:39 UTC); for
+ * Claude, only with hand-offs its own queue does not hold (section 3).
  */
 const CAPABILITIES: Readonly<Record<string, SteeringDeliveryCapabilities>> = {
-  claudeAgent: { sameTurn: false, nextTurn: false, waitsForTools: true },
+  claudeAgent: { sameTurn: false, nextTurn: true, waitsForTools: true },
   codex: { sameTurn: true, nextTurn: true, waitsForTools: false },
 };
 

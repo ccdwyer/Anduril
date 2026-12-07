@@ -88,8 +88,9 @@ const AFTER_TURN: ReadonlyArray<SteeringLateReason> = [
  * wait's deadline gives way to what Claude did with the steer it was already offered (Sol S4).
  */
 const LATE_FROM: Record<SteeringLateReason, ReadonlyArray<SteeringBlockedReason>> = {
-  // An offer that failed after its turn's result was never queued (Sol S2).
-  adapter_refused: ["queued_after_turn"],
+  // An offer that failed after its turn's result was never queued (Sol S2). A drop is what
+  // happened to a steer whose tool wait ran out, too.
+  adapter_refused: ["tool_wait_deadline", "queued_after_turn"],
   queued_after_turn: ["tool_wait_deadline"],
   // A resumed session might still run it (Fable, 18:08 UTC, condition 1).
   ran_after_turn: ["tool_wait_deadline", "queued_after_turn", "session_ended_unrun"],
@@ -157,6 +158,11 @@ export class SteeringRouting extends Context.Service<
      * (cancelled while queued, say) Blocks them `no_open_turn`. Returns the count.
      */
     readonly settleEndedContinuations: () => Effect.Effect<number, RoutingError>;
+    /**
+     * B1-14 section 3 sweep: a hand-off whose Claude tie was dropped or ended unrun, but whose
+     * report never reached routing (a restart), is handled as that report. Returns the count.
+     */
+    readonly carryReleased: () => Effect.Effect<number, RoutingError>;
     /** B1-14, in the ingest transaction: links the attempt to the continuation that started it. */
     readonly attemptRegistered: (input: {
       readonly attemptId: FactoryAttemptId;
@@ -350,8 +356,17 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const markDuplicate = (commandId: string, at: DateTime.Utc) => sql`
     UPDATE factory_steering_commands SET duplicate_at = ${DateTime.formatIso(at)}
     WHERE command_id = ${commandId} AND duplicate_at IS NULL
-      AND EXISTS (
-        SELECT 1 FROM factory_steering_commands resent WHERE resent.resend_of = ${commandId}
+      AND (
+        EXISTS (
+          SELECT 1 FROM factory_steering_commands resent WHERE resent.resend_of = ${commandId}
+        )
+        -- B1-14 (Sol S5): an older Claude hand-off ran after the factory carried the command on,
+        -- and the carried one reached the agent too, in either order.
+        OR (delivered_at IS NOT NULL AND EXISTS (
+          SELECT 1 FROM factory_steering_claude_ties k
+          WHERE k.command_id = ${commandId} AND k.state = 'ran'
+            AND k.delivery_id <> factory_steering_commands.delivery_id
+        ))
       )
   `;
 
@@ -862,6 +877,106 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     return sent;
   });
 
+  const nextTurnFor = Effect.fn("SteeringRouting.nextTurnFor")(function* (commandId: CommandId) {
+    const row = yield* store(readCommand(commandId));
+    if (row?.target_attempt_id == null) return false;
+    const capabilities = yield* adapter
+      .capabilities({
+        requestId: FactoryRequestId.make(row.request_id),
+        stepId: FactoryStepId.make(row.step_id),
+        attemptId: FactoryAttemptId.make(row.target_attempt_id),
+      })
+      .pipe(Effect.orElseSucceed(() => "error" as const));
+    return capabilities === "error" ? capabilities : capabilities?.nextTurn === true;
+  });
+
+  // A new hand-off that joins the continuation of the attempt's latest turn (Change A), or null.
+  // Never one a Stop caught in flight (Fable 02:47 UTC) or one its author has sent again.
+  const carryOne = Effect.fn("SteeringRouting.carryOne")(function* (
+    commandId: string,
+    deliveryId: string,
+    from: ReadonlyArray<SteeringBlockedReason>,
+    now: DateTime.Utc,
+  ) {
+    const row = yield* readCommand(commandId);
+    const [bound] = yield* sql<{ readonly delivery_turn_epoch: number | null }>`
+      SELECT delivery_turn_epoch FROM factory_steering_commands
+      WHERE command_id = ${commandId} AND delivery_id = ${deliveryId}
+    `;
+    if (row?.target_attempt_id == null || bound?.delivery_turn_epoch == null) return null;
+    const [claimed] = yield* sql<{ readonly delivery_id: string }>`
+      UPDATE factory_steering_commands
+      SET delivery_state = 'routed', routed_at = ${DateTime.formatIso(now)},
+          delivery_seq = delivery_seq + 1,
+          delivery_id = command_id || '#' || (delivery_seq + 1),
+          delivery_turn_epoch = NULL, continued_from_epoch = NULL,
+          delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
+          wait_deadline_ms = NULL, wait_class = NULL, wait_label = NULL, wait_started_ms = NULL,
+          blocked_reason = NULL, reroute_owed = NULL
+      WHERE command_id = ${commandId} AND delivery_id = ${deliveryId}
+        AND delivered_at IS NULL
+        AND (delivery_state IN ('routed', 'waiting_on_tool') OR (
+          delivery_state = 'blocked' AND blocked_reason IN ${sql.in(from)}
+        ))
+        AND command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
+        AND NOT EXISTS (
+          SELECT 1 FROM factory_steering_commands r WHERE r.resend_of = ${commandId}
+        )
+        -- Its tie as it stands now: a report read late never carries on one Claude has since
+        -- run or still holds (Sol R2-1). A hand-off with no tie never reached Claude's queue.
+        AND NOT EXISTS (
+          SELECT 1 FROM factory_steering_claude_ties k
+          WHERE k.command_id = ${commandId} AND k.delivery_id = ${deliveryId}
+            AND k.state NOT IN ('dropped', 'ended')
+        )
+      RETURNING delivery_id
+    `;
+    if (claimed === undefined) return null;
+    const attemptId = FactoryAttemptId.make(row.target_attempt_id);
+    yield* appendEvent({
+      ...eventFor(row),
+      payload: {
+        type: "steer.continued",
+        commandId: CommandId.make(commandId),
+        deliveryState: "routed",
+        attemptId,
+        fromDeliveryId: deliveryId,
+        deliveryId: claimed.delivery_id,
+        fromTurnEpoch: bound.delivery_turn_epoch,
+      },
+    });
+    return yield* joinContinuation(row, attemptId, claimed.delivery_id);
+  });
+
+  // In observeLate's transaction. With it go the attempt's other hand-offs Claude has given up
+  // (a session's end reports each in turn), so one continuation carries them all (Sol S4).
+  // Null leaves the reported hand-off to be blocked as before.
+  const carryOn = Effect.fn("SteeringRouting.carryOn")(function* (
+    row: CommandRow,
+    deliveryId: string,
+    from: ReadonlyArray<SteeringBlockedReason>,
+    now: DateTime.Utc,
+  ) {
+    const attemptId = FactoryAttemptId.make(row.target_attempt_id ?? "");
+    const reported = yield* carryOne(row.command_id, deliveryId, from, now);
+    if (reported === null) return null;
+    const givenUp = yield* sql<{ readonly command_id: string; readonly delivery_id: string }>`
+      SELECT c.command_id, c.delivery_id FROM factory_steering_commands c
+      JOIN factory_steering_claude_ties k
+        ON k.command_id = c.command_id AND k.delivery_id = c.delivery_id
+      WHERE c.target_attempt_id = ${attemptId} AND k.state IN ('dropped', 'ended')
+      ORDER BY c.receipt_order
+    `;
+    const joined: Array<unknown> = [reported];
+    for (const other of givenUp) {
+      joined.push(yield* carryOne(other.command_id, other.delivery_id, from, now));
+    }
+    for (const epoch of new Set(joined)) {
+      if (typeof epoch === "number") yield* sql.afterCommit(startContinuation(attemptId, epoch));
+    }
+    return true;
+  });
+
   const observeLate: SteeringRouting["Service"]["observeLate"] = Effect.fn(
     "SteeringRouting.observeLate",
   )(function* ({ commandId, deliveryId, reason }) {
@@ -869,12 +984,31 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       return { recorded: yield* settleFollowUp(commandId, deliveryId, { failure: reason }) };
     }
     const from = LATE_FROM[reason];
+    // B1-14 section 3: a hand-off Claude dropped, or never ran before its session ended, is back
+    // with the factory, which carries it on as a turn end would.
+    const carries =
+      reason === "adapter_refused" || reason === "session_ended_unrun"
+        ? yield* nextTurnFor(commandId)
+        : false;
+    // Unknown for now: a tied hand-off is left as it is, so the carryReleased sweep asks again
+    // (Sol R3-1). One with no tie has nothing to recover it by: Blocked, for its author (R4-1).
+    if (carries === "error") {
+      const tied = yield* store(sql`
+        SELECT 1 FROM factory_steering_claude_ties
+        WHERE command_id = ${commandId} AND delivery_id = ${deliveryId}
+      `);
+      if (tied.length > 0) return { recorded: false };
+    }
     const recorded = yield* store(
       sql.withTransaction(
         Effect.gen(function* () {
           const row = yield* readCommand(commandId);
           if (row === undefined) return false;
           const now = yield* DateTime.now;
+          if (carries === true && row.target_attempt_id !== null) {
+            const carried = yield* carryOn(row, deliveryId, from, now);
+            if (carried !== null) return carried;
+          }
           // The old steer ran, whatever state a later verdict has put it in since (Sol S1).
           if (reason === "ran_after_turn") yield* markDuplicate(commandId, now);
           const changed = yield* sql`
@@ -1308,6 +1442,14 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               WHERE target_attempt_id = ${attemptId} AND delivery_turn_epoch = ${turnEpoch}
                 AND delivered_at IS NULL AND delivery_state IN ('routed', 'waiting_on_tool')
                 AND command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
+                -- B1-14 section 3: one owner. A hand-off in Claude's own queue is Claude's; the
+                -- factory carries it on only once Claude reports it dropped or never run.
+                AND NOT EXISTS (
+                  SELECT 1 FROM factory_steering_claude_ties k
+                  WHERE k.command_id = factory_steering_commands.command_id
+                    AND k.delivery_id = factory_steering_commands.delivery_id
+                    AND k.state IN ('offered', 'queued')
+                )
               ORDER BY receipt_order
             `;
             let continued = 0;
@@ -1467,6 +1609,36 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         }),
       ),
     );
+  });
+
+  // The observer's reports go through memory: what a restart lost is read back from the ties.
+  const carryReleased: SteeringRouting["Service"]["carryReleased"] = Effect.fn(
+    "SteeringRouting.carryReleased",
+  )(function* () {
+    const released = yield* store(sql<{
+      readonly command_id: string;
+      readonly delivery_id: string;
+      readonly state: string;
+    }>`
+      SELECT c.command_id, c.delivery_id, k.state FROM factory_steering_commands c
+      JOIN factory_steering_claude_ties k
+        ON k.command_id = c.command_id AND k.delivery_id = c.delivery_id
+      WHERE k.state IN ('dropped', 'ended') AND c.delivered_at IS NULL
+        AND (c.delivery_state IN ('routed', 'waiting_on_tool') OR (
+          c.delivery_state = 'blocked' AND c.blocked_reason IN ('tool_wait_deadline', 'queued_after_turn')
+        ))
+      ORDER BY c.receipt_order
+    `);
+    let count = 0;
+    for (const row of released) {
+      const { recorded } = yield* observeLate({
+        commandId: CommandId.make(row.command_id),
+        deliveryId: row.delivery_id,
+        reason: row.state === "dropped" ? "adapter_refused" : "session_ended_unrun",
+      });
+      if (recorded) count += 1;
+    }
+    return count;
   });
 
   const settleEndedContinuations: SteeringRouting["Service"]["settleEndedContinuations"] =
@@ -1686,6 +1858,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     attemptEnded,
     attemptRegistered,
     settleEndedContinuations,
+    carryReleased,
     releaseFrozen,
     followUpRevisions,
   });

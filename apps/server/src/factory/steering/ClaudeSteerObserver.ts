@@ -418,7 +418,8 @@ export const makeObserver = Effect.gen(function* () {
           ) {
             waiting.delete(lifecycle.uuid);
             heldFor.delete(lifecycle.uuid);
-            const dropped = yield* advance(lifecycle.uuid, ["offered"], "dropped");
+            // Queued after its turn too: Claude has let it go, so the factory may carry it on.
+            const dropped = yield* advance(lifecycle.uuid, ["offered", "queued"], "dropped");
             if (dropped !== undefined) yield* report(dropped, { reason: "adapter_refused" });
             // The adapter ends a held turn once the last steer it waits for is dropped, even
             // after a root frame of it was seen (Sol S10).
