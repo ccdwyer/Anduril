@@ -835,9 +835,11 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     thread's order, are recorded with it (`queuedAheadRunIds`, read just before it is queued), and the activity
     row says the correction waits behind them. A continuation cancelled before upstream read it back is still
     recorded with its run.
-  - What it carries: every hand-off's delivered text (header, the person's words, the citation line) and one
-    fixed line: "Your last turn ended before you read this correction. Carry on with the work in progress in this
-    conversation, with it applied." The work still to do is the thread's own history; nothing else is restated.
+  - What it carries: one fixed line, "Your last turn ended before you read this correction. Carry on with the
+    work in progress in this conversation, with it applied.", then every hand-off's delivered text (header, the
+    person's words, the citation line). The work still to do is the thread's own history; nothing else is
+    restated. The line comes first (slice 2), so the prompt never opens with a steer header, which the Claude
+    observer would refuse outside an open turn.
   - Events: `steer.continuation_dispatched {fromAttemptId, fromTurnEpoch, commandIds, runId,
     queuedAheadRunIds}` when it is sent, `steer.continuation_linked {attemptId, continuesAttemptId,
     fromTurnEpoch, cause: "continuation"}` when its run registers. Each hand-off is delivered (`steer.delivered`,
@@ -850,15 +852,47 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     transaction that would authorize the start, so `starting` always means an authorized dispatch; a Send sent
     back to routing is marked (`reroute_owed`, with whether it was meant for a turn the attempt opened itself)
     and the sweep routes it that way if the process stopped first.
-  - Harnesses: Codex only (`nextTurn` is on for `codex`). Claude stays off until the Claude ownership rule lands
-    (the next B1-14 slice).
+  - Harnesses: Codex and Claude (`nextTurn` is on for both). On Claude, a correction to a session that has not
+    proven its echoes, which cannot take a steer in its turn, now waits for the continuation instead of being
+    Blocked, and the composer offers it.
+  - Claude's own queue (section 3, slice 2): each hand-off has one owner. A turn's end leaves a hand-off the
+    Claude observer has offered or seen queued (`factory_steering_claude_ties` `offered` or `queued`) to Claude:
+    Claude may still run it after the turn (`queued_after_turn`, then `ran_after_turn`, a late delivery), so the
+    factory never continues it. The factory takes a hand-off back only when it never reached Claude's queue (no
+    live tie), when Claude reports it dropped (`adapter_refused`: cancelled, discarded, refused, or an offer the
+    observer refused), or when Claude's session ended with it unrun (`session_ended_unrun`). Then it is a new
+    hand-off (`steer.continued`) that joins the continuation of the attempt's latest turn, as a Send with no
+    open turn does (Change A), and is never Blocked for those reasons. A drop after a queued steer's turn, or
+    after its tool wait ran out, counts too. The attempt's other hand-offs Claude has given up go with it, so
+    a session's end carries all its unrun corrections in one continuation. A hand-off a Stop caught in flight,
+    or one its author has already sent again, is Blocked as before. The carry re-reads the tie as it stands,
+    so a report read late never carries on what Claude has since run. The observer's reports pass through
+    memory, so a sweep about every 10 s (`carryReleased`) handles a dropped or unrun tie whose report a restart
+    lost. A capability lookup that fails leaves a tied hand-off as it is for the next sweep; one with no tie,
+    which no sweep could find again, is Blocked `adapter_refused` for its author. Tests: `SteeringRouting.test.ts` "never carries on a hand-off Claude's queue holds
+    (offered|queued)" (test 4), "carries a hand-off Claude dropped in its turn", "carries on a hand-off Claude
+    queued, then never ran before its session ended", "blocks, never carries on, a dropped Claude hand-off a
+    Stop caught in flight", "carries on a Claude hand-off dropped after its tool wait ran out", "never
+    carries on a Claude hand-off its author has sent again", "carries every hand-off a Claude session left
+    unrun in one continuation", "records a duplicate when the old Claude prompt and its continuation both
+    run"; `ClaudeSteerObserver.test.ts` "lets a continuation's prompt through", "marks a queued steer Claude
+    then drops as dropped"; `SteeringRouting.test.ts` "never carries on a session-end report Claude has since
+    run", "carries on a Claude hand-off refused before it was tied", "carries on what a Claude session left
+    unrun when its report was lost".
+  - Claude limits: between `queued_after_turn` and Claude's next prompt there is no server-side dequeue, so the
+    person sees "queued for the agent's next prompt", not a continuation. After `session_ended_unrun` a resumed
+    session could still run the old prompt as well as the continuation; once both have run, in either order,
+    the command is recorded as a duplicate application (`duplicate_at`, Fable Q8 18:08 UTC). Question 8's data (how often Claude ends as a
+    factory continuation or as `ran_after_turn`) comes from unscored trials once this lands.
   - Limits for the B1 report: provider compaction can summarise the history the continuation relies on, so the
     work in progress may reach the new run shortened. After a crash between queuing the run and recording it, the
     replay reads the runs ahead again, so one that finished meanwhile is not named; a run queued in the moment
     between that read and the queuing is not named either. If that crash lasts until the new run's first turn
     has ended and been scanned, the hand-off is recorded delivered at that turn's start but that turn's actions
-    do not decide it (its citations were not yet tied to the new attempt); its later turns do. The known defect on effect requests (register amendment, 15:14 UTC) now applies: a late MCP call from the old
-    attempt can be claimed under the new attempt's fence.
+    do not decide it (its citations were not yet tied to the new attempt); its later turns do. The known defect on effect requests (register amendment, 15:14 UTC) is live on
+    Codex since slice 1 (`e53fc52c79`) and on Claude as of slice 2: a late MCP call from the old attempt can be
+    claimed under the new attempt's fence. No real dispatcher is wired or enabled, and the outbound-effect bound
+    stays held, until § 7 is built and tested, alongside Chris's pilot-scoped credential (Fable 17:25 UTC).
 - Q3 condition 4: the coordinator adapter takes each tool wait's deadline from the activity projection (the
   `deadlineMs` its `wait_opened` event carried, from the shared thresholds), never from a value of steering's
   own, so a D5 adjustment to the thresholds carries over to every wait opened after it.

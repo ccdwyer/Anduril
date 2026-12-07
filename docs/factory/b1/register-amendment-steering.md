@@ -108,14 +108,17 @@ Known limits:
   failure streaks carry on; same conversation; sent only after the old run ended, and a turn the old attempt
   opens by itself takes the hand-offs as ordinary steers. Change A: a correction received before its step ended
   gets one continuation; refused under a Stop hold (`step_stopped`), held under freeze, allowed under drain.
-  Change B: runs queued ahead are recorded. What it carries: the thread's history and one fixed line. Claude waits
-  for the ownership rule. Detail and limits in
+  Change B: runs queued ahead are recorded. What it carries: the thread's history and one fixed line. Slice 2
+  adds Claude under the one-owner rule: a hand-off in Claude's own queue is Claude's, and the factory carries on
+  only one that never reached it, that Claude dropped, or that its session ended without running. Detail and
+  limits in
   [steering.md](qualifications/steering.md#where-the-code-stands).
 - Known defect (Fable, 2026-12-07 15:14 UTC): an effect request cannot be tied to the turn that issued it. An MCP
   tool call carries no turn, so a late request from an old turn can be claimed under a newer turn's fence. No
-  consequence today (no live continuation, no real dispatcher); it becomes real when B1-14 lands. With B1-14
-  slice 1 a Codex continuation is live, so a late call from the old attempt can be claimed under the new
-  attempt's fence; no real dispatcher is wired, so it still reaches nothing real.
+  consequence before B1-14. The defect is live on Codex since B1-14 slice 1 (`e53fc52c79`) and on Claude as of
+  slice 2: a late call from the old attempt can be claimed under the new attempt's fence. So no real dispatcher
+  is wired or enabled, and the outbound-effect bound stays held, until § 7 (tying an effect request to its turn)
+  is built and tested, alongside Chris's pilot-scoped credential (Fable, 2026-12-07 17:25 UTC).
 - Claim-time fence check (Fable, 2026-12-07 15:14 UTC, option d): the publish fixture's claim delay is accepted as
   its own check, not as the stale-turn drill. Off by default, refused outside a helper-made pilot home, with a
   control trial, both halves asserted (`effect.blocked` `stale_fence` and an unchanged `GET /publications`), run
@@ -210,4 +213,4 @@ listed separately where it is still to do. Detail and limits are in
 - The R10 Send step in the qualification driver (Live Progress), to the rules above.
 - Q6 part two (the separate builder user) is no longer a prerequisite: a builder on this Mac can still read other
   projects' credential files, an accepted limit of the pilot (D9, Chris 2026-12-07 15:19:53 UTC).
-- B1-14: a live continuation on Claude (after the ownership rule), and Fable's signoff of each slice.
+- B1-14: Fable's signoff of each slice, and one live trial per harness (same conversation, no fresh context).

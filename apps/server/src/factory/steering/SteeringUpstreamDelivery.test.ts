@@ -76,6 +76,7 @@ const fakeRouting = (calls: Array<unknown>, onAcknowledge: Effect.Effect<void> =
       attemptEnded: () => Effect.void,
       attemptRegistered: () => Effect.void,
       settleEndedContinuations: () => Effect.succeed(0),
+      carryReleased: () => Effect.succeed(0),
     }),
   );
 };
@@ -132,15 +133,16 @@ const deliver = (turnEpoch: number | null) => ({
 it.effect("gives each supported harness its A-2 capabilities, and no other a guess", () =>
   Effect.gen(function* () {
     // Claude can run a queued prompt after the turn ends: offered one only once its session has
-    // echoed its own prompts, so the observer can bind it (Fable Q8, 17:48 UTC).
+    // echoed its own prompts, so the observer can bind it (Fable Q8, 17:48 UTC). Its next turn
+    // takes only what its own queue does not hold (B1-14 section 3).
     assert.deepEqual(yield* adapter("claudeAgent").service.capabilities(base), {
       sameTurn: false,
-      nextTurn: false,
+      nextTurn: true,
       waitsForTools: true,
     });
     assert.deepEqual(yield* adapter("claudeAgent", "steered", true).service.capabilities(base), {
       sameTurn: true,
-      nextTurn: false,
+      nextTurn: true,
       waitsForTools: true,
     });
     // B1-14: a Codex next turn is a new run in the same step, after the attempt ends.
@@ -183,7 +185,7 @@ it.effect("hands a steer to the open turn as Pending, and refuses what upstream 
   }),
 );
 
-it.effect("continues a Codex step as one new run carrying every hand-off, and never Claude's", () =>
+it.effect("continues a step as one new run carrying every hand-off, on Codex and Claude", () =>
   Effect.gen(function* () {
     const continueInput = {
       ...base,
@@ -203,19 +205,21 @@ it.effect("continues a Codex step as one new run carrying every hand-off, and ne
     assert.deepEqual(codex.continued, [
       {
         messageId: "factory-continuation:attempt%3A1/3",
+        // The fixed line first: the prompt never opens as a steer the Claude observer would hold.
         text:
-          "First.\n\nSecond.\n\nYour last turn ended before you read these corrections. " +
-          "Carry on with the work in progress in this conversation, with them applied.",
+          "Your last turn ended before you read these corrections. " +
+          "Carry on with the work in progress in this conversation, with them applied.\n\n" +
+          "First.\n\nSecond.",
       },
     ]);
     assert.isFalse(isFactorySteerMessage(codex.continued[0]?.messageId ?? ""));
     assert.deepEqual(yield* adapter("codex", "refused").service.continueTurn(continueInput), {
       _tag: "Refused",
     });
-    // Section 3 (the one-owner rule) comes first for Claude.
-    const claude = adapter("claudeAgent", "steered", true);
-    assert.deepEqual(yield* claude.service.continueTurn(continueInput), { _tag: "Refused" });
-    assert.deepEqual(claude.continued, []);
+    // Section 3: routing gives Claude's continuation only what its own queue does not hold.
+    const claude = adapter("claudeAgent");
+    assert.equal((yield* claude.service.continueTurn(continueInput))._tag, "Dispatched");
+    assert.deepEqual(claude.continued, codex.continued);
     assert.deepEqual(yield* codex.service.continueTurn({ ...continueInput, deliveries: [] }), {
       _tag: "Refused",
     });
@@ -625,6 +629,7 @@ it.effect("leaves another turn's failing receipt to the worker, never this turn'
         attemptEnded: () => Effect.void,
         attemptRegistered: () => Effect.void,
         settleEndedContinuations: () => Effect.succeed(0),
+        carryReleased: () => Effect.succeed(0),
       }),
     );
     const epoch = yield* withTurnHook(routing, ({ receipt, endTurn }) =>
@@ -676,6 +681,7 @@ it.effect("keeps a receipt whose write failed, so its turn end applies it", () =
         attemptEnded: () => Effect.void,
         attemptRegistered: () => Effect.void,
         settleEndedContinuations: () => Effect.succeed(0),
+        carryReleased: () => Effect.succeed(0),
       }),
     );
     const epoch = yield* withTurnHook(
@@ -742,10 +748,11 @@ const routeThroughAdapter = (
   );
 };
 
-it.effect("never offers Claude a factory steer, and shows it as not sent; Codex gets it", () =>
+it.effect("never steers an unproven Claude session, which takes it next turn; Codex gets it", () =>
   Effect.gen(function* () {
+    // B1-14: it waits for the turn's continuation instead (Change A).
     const claude = yield* routeThroughAdapter("claudeAgent");
-    assert.deepEqual(claude.outcome, { _tag: "Blocked", reason: "adapter_cannot_deliver" });
+    assert.deepEqual(claude.outcome, { _tag: "Offered", nextTurn: true });
     assert.deepEqual(claude.steered, []);
     const codex = yield* routeThroughAdapter("codex");
     assert.equal(codex.outcome._tag, "Offered");

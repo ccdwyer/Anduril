@@ -225,13 +225,8 @@ it.effect("lists the root and running children with the harness's own capabiliti
         target.unavailable,
       ]),
       [
-        [
-          "root",
-          root.thread,
-          "claudeAgent",
-          { sameTurn: false, nextTurn: false },
-          "harness_cannot_take_corrections",
-        ],
+        // B1-14: an unproven Claude session takes a correction in its next turn (section 3).
+        ["root", root.thread, "claudeAgent", { sameTurn: false, nextTurn: true }, null],
         ["child", child.thread, "codex", { sameTurn: true, nextTurn: true }, null],
       ],
     );
@@ -241,7 +236,7 @@ it.effect("lists the root and running children with the harness's own capabiliti
       new Map(proven).set(root.thread, { owner: {}, proven: true }),
     );
     const [proven] = (yield* rpc.getComposerState({ requestId }, alice)).targets;
-    assert.deepEqual(proven?.capabilities, { sameTurn: true, nextTurn: false });
+    assert.deepEqual(proven?.capabilities, { sameTurn: true, nextTurn: true });
     assert.equal(proven?.unavailable, null);
     const [entry] = state.receipts;
     assert.equal(entry?.send.content, "Use the new icon.");

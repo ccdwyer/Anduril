@@ -17,6 +17,7 @@ import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import {
+  continuationText,
   deliveredSteerText,
   revisionFollowUpBody,
   revisionFollowUpText,
@@ -200,6 +201,7 @@ const withObserver = <A, E, R>(body: (calls: Array<unknown>) => Effect.Effect<A,
       attemptEnded: unused,
       attemptRegistered: unused,
       settleEndedContinuations: unused,
+      carryReleased: unused,
     }),
   );
   return seed.pipe(
@@ -335,6 +337,25 @@ it.effect("refuses a factory steer while no turn is open, and the session goes o
   ),
 );
 
+it.effect("lets a continuation's prompt through as the new run's own, tying nothing", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      // B1-14: the continuation run's first prompt carries the hand-offs as delivered.
+      const session = yield* openScripted();
+      const text = continuationText([
+        deliveredSteerText("command:a", { kind: "immaterial" }, CORRECTION),
+      ]);
+      yield* session.offer(prompt("continuation", text));
+      yield* session.emit(rootFrame);
+      yield* session.emit(echo("continuation"));
+      yield* session.emit(result);
+      assert.deepEqual(session.offered, ["continuation"]);
+      assert.deepEqual(yield* ties, []);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), []);
+    }),
+  ),
+);
+
 it.effect("marks a steer the turn ended before as queued, then as run once it echoes", () =>
   withObserver((calls) =>
     Effect.gen(function* () {
@@ -348,6 +369,25 @@ it.effect("marks a steer the turn ended before as queued, then as run once it ec
       assert.deepEqual(yield* handedAtTurnEnd(calls), [
         { late: "command:a#1", reason: "queued_after_turn" },
         { late: "command:a#1", reason: "ran_after_turn" },
+      ]);
+    }),
+  ),
+);
+
+it.effect("marks a queued steer Claude then drops as dropped, so the factory may carry it", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      yield* session.offer(steer("steer-1", "command:a"));
+      yield* session.emit(result);
+      yield* session.emit(
+        frame({ type: "command_lifecycle", command_uuid: "steer-1", state: "discarded" }),
+      );
+      assert.deepEqual(yield* ties, [{ command_id: "command:a", state: "dropped" }]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "queued_after_turn" },
+        { late: "command:a#1", reason: "adapter_refused" },
       ]);
     }),
   ),

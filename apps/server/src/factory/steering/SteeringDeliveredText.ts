@@ -51,15 +51,16 @@ export const deliveredSteerText = (
   )}`;
 
 /**
- * B1-14 (Fable 15:39 UTC, section 4): a continuation carries the hand-offs as delivered, then one
- * fixed line. The conversation so far is the pending work, so nothing else is restated.
+ * B1-14 (Fable 15:39 UTC, section 4): one fixed line, then the hand-offs as delivered. The
+ * conversation so far is the pending work, so nothing else is restated. The line comes first so
+ * the prompt never opens as a steer, which the Claude observer would hold to an open turn.
  */
 export const continuationText = (deliveries: ReadonlyArray<string>): string =>
-  `${deliveries.join("\n\n")}\n\nYour last turn ended before you read ${
+  `Your last turn ended before you read ${
     deliveries.length === 1 ? "this correction" : "these corrections"
   }. Carry on with the work in progress in this conversation, with ${
     deliveries.length === 1 ? "it" : "them"
-  } applied.`;
+  } applied.\n\n${deliveries.join("\n\n")}`;
 
 /**
  * Q4 slice 4b (Fable 20:45 UTC): a revision bound after delivery reaches the agent by one

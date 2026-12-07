@@ -48,6 +48,12 @@ const claude: SteeringDeliveryAdapter.SteeringDeliveryCapabilities = {
   nextTurn: true,
   waitsForTools: true,
 };
+/** Claude's Q8 rules alone: what it does with a hand-off after its turn is the last word. */
+const claudeQueueOnly: SteeringDeliveryAdapter.SteeringDeliveryCapabilities = {
+  sameTurn: true,
+  nextTurn: false,
+  waitsForTools: true,
+};
 const codex: SteeringDeliveryAdapter.SteeringDeliveryCapabilities = {
   sameTurn: true,
   nextTurn: true,
@@ -1096,6 +1102,346 @@ it.effect("a Stop blocks a hand-off the server held for the continuation: step_s
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
 
+/** The Claude observer's tie for a hand-off, in the state it last saw. */
+const claudeTie = (state: string, deliveryId = firstDelivery, command: string = commandId) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql`
+      INSERT INTO factory_steering_claude_ties (
+        prompt_uuid, thread_id, command_id, delivery_id, provider_turn_id, state, tied_at
+      ) VALUES (
+        ${`uuid:${deliveryId}`}, 'thread:1', ${command}, ${deliveryId}, 'provider-turn:7',
+        ${state}, '0'
+      )
+      ON CONFLICT (prompt_uuid) DO UPDATE SET state = excluded.state
+    `.pipe(Effect.orDie),
+  );
+
+const continuedDeliveries = (adapter: FakeAdapter) =>
+  adapter.continued.map((input) => input.deliveries.map((delivery) => delivery.deliveryId));
+
+// B1-14 test 4 (Fable 15:39 UTC, section 3): one owner. Claude may still run what its queue holds.
+it.effect.each([{ held: "offered" }, { held: "queued" }])(
+  "never carries on a hand-off Claude's queue holds ($held): Claude's to run",
+  ({ held }) => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      yield* routing.route(commandId);
+      yield* claudeTie(held);
+      assert.deepStrictEqual(yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 }), {
+        continued: 0,
+      });
+      const late = (reason: SteeringRouting.SteeringLateReason) =>
+        Effect.map(
+          routing.observeLate({ commandId, deliveryId: firstDelivery, reason }),
+          (r) => r.recorded,
+        );
+      assert.isTrue(yield* late("queued_after_turn"));
+      yield* endAttempt(state);
+      // Claude runs it after all: a late delivery, never a second application.
+      assert.isTrue(yield* late("ran_after_turn"));
+      assert.deepStrictEqual(adapter.continued, []);
+      assert.strictEqual((yield* commandState)?.blocked_reason, "ran_after_turn");
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect("carries a hand-off Claude dropped in its turn into the turn's continuation", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* claudeTie("dropped");
+    assert.isTrue(
+      (yield* routing.observeLate({
+        commandId,
+        deliveryId: firstDelivery,
+        reason: "adapter_refused",
+      })).recorded,
+    );
+    assert.deepStrictEqual(yield* commandState, {
+      delivery_state: "routed",
+      delivered_at: null,
+      blocked_reason: null,
+    });
+    assert.deepStrictEqual((yield* deliveryEvents).at(-1), {
+      type: "steer.continued",
+      commandId,
+      deliveryState: "routed",
+      attemptId: attempt1,
+      fromDeliveryId: firstDelivery,
+      deliveryId: secondDelivery,
+      fromTurnEpoch: 7,
+    });
+    // The turn's end finds it already joined and records the continuation.
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* endAttempt(state);
+    assert.deepStrictEqual(continuedDeliveries(adapter), [[secondDelivery]]);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("carries on a hand-off Claude queued, then never ran before its session ended", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const late = (reason: SteeringRouting.SteeringLateReason) =>
+      routing.observeLate({ commandId, deliveryId: firstDelivery, reason });
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* claudeTie("offered");
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* late("queued_after_turn");
+    yield* endAttempt(state);
+    assert.deepStrictEqual(adapter.continued, []);
+    yield* claudeTie("ended");
+    assert.isTrue((yield* late("session_ended_unrun")).recorded);
+    // The turn ended and its run with it: the continuation starts at once.
+    assert.deepStrictEqual(continuedDeliveries(adapter), [[secondDelivery]]);
+    // A stale report about the old hand-off changes nothing now.
+    assert.isFalse((yield* late("session_ended_unrun")).recorded);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+const blockAtDeadline = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql`
+    UPDATE factory_steering_commands
+    SET delivery_state = 'blocked', blocked_reason = 'tool_wait_deadline'
+    WHERE command_id = ${commandId}
+  `.pipe(Effect.orDie),
+);
+
+it.effect("carries on a Claude hand-off dropped after its tool wait ran out (Sol S2)", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* claudeTie("offered");
+    yield* blockAtDeadline;
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* endAttempt(state);
+    yield* claudeTie("dropped");
+    yield* routing.observeLate({ commandId, deliveryId: firstDelivery, reason: "adapter_refused" });
+    assert.deepStrictEqual(continuedDeliveries(adapter), [[secondDelivery]]);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("never carries on a Claude hand-off its author has sent again (Sol S3)", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* claudeTie("offered");
+    yield* blockAtDeadline;
+    assert.isFalse(
+      (yield* receive(
+        makeSend({ commandId: CommandId.make("command:again"), resendOf: commandId }),
+      )).duplicate,
+    );
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* endAttempt(state);
+    yield* claudeTie("ended");
+    yield* routing.observeLate({
+      commandId,
+      deliveryId: firstDelivery,
+      reason: "session_ended_unrun",
+    });
+    assert.deepStrictEqual(adapter.continued, []);
+    assert.strictEqual((yield* commandState)?.blocked_reason, "session_ended_unrun");
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("carries every hand-off a Claude session left unrun in one continuation (Sol S4)", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  const second = CommandId.make("command:b");
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* receive(makeSend({ commandId: second }));
+    yield* routing.route(commandId);
+    yield* routing.route(second);
+    yield* claudeTie("offered");
+    yield* claudeTie("offered", `${second}#1`, second);
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* endAttempt(state);
+    // The session's end marks every unrun tie, then reports each in turn.
+    yield* claudeTie("ended");
+    yield* claudeTie("ended", `${second}#1`, second);
+    const late = (command: CommandId, deliveryId: string) =>
+      routing.observeLate({ commandId: command, deliveryId, reason: "session_ended_unrun" });
+    assert.isTrue((yield* late(commandId, firstDelivery)).recorded);
+    assert.isFalse((yield* late(second, `${second}#1`)).recorded);
+    assert.deepStrictEqual(continuedDeliveries(adapter), [[secondDelivery, `${second}#2`]]);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect.each([{ first: "the old prompt" }, { first: "the continuation" }])(
+  "records a duplicate when the old Claude prompt and its continuation both run: $first first",
+  ({ first }) => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      yield* routing.route(commandId);
+      yield* claudeTie("offered");
+      yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+      yield* endAttempt(state);
+      yield* claudeTie("ended");
+      yield* routing.observeLate({
+        commandId,
+        deliveryId: firstDelivery,
+        reason: "session_ended_unrun",
+      });
+      // A resumed session runs the old prompt as well (Sol S5).
+      const oldRuns = Effect.andThen(
+        claudeTie("ran"),
+        routing.observeLate({ commandId, deliveryId: firstDelivery, reason: "ran_after_turn" }),
+      );
+      if (first === "the old prompt") {
+        yield* oldRuns;
+        assert.isNull(yield* duplicateAt(commandId));
+        yield* registerNext;
+      } else {
+        yield* registerNext;
+        assert.isNull(yield* duplicateAt(commandId));
+        yield* oldRuns;
+      }
+      assert.isNotNull(yield* duplicateAt(commandId));
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect("never carries on a session-end report Claude has since run (Sol R2-1)", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* claudeTie("offered");
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* endAttempt(state);
+    // A resumed session ran it before routing read the session's end.
+    yield* claudeTie("ran");
+    yield* routing.observeLate({
+      commandId,
+      deliveryId: firstDelivery,
+      reason: "session_ended_unrun",
+    });
+    yield* routing.observeLate({ commandId, deliveryId: firstDelivery, reason: "ran_after_turn" });
+    assert.deepStrictEqual(adapter.continued, []);
+    assert.strictEqual((yield* commandState)?.blocked_reason, "ran_after_turn");
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect(
+  "carries on a Claude hand-off refused before it was tied: it never reached Claude",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      yield* routing.route(commandId);
+      yield* routing.observeLate({
+        commandId,
+        deliveryId: firstDelivery,
+        reason: "adapter_refused",
+      });
+      yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+      yield* endAttempt(state);
+      assert.deepStrictEqual(continuedDeliveries(adapter), [[secondDelivery]]);
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect(
+  "blocks an untied Claude refusal for its author when capabilities fail (Sol R4-1)",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      yield* routing.route(commandId);
+      yield* blockAtDeadline;
+      adapter.capabilities = "error";
+      // No tie: no sweep could find it again, so it is not left at the deadline.
+      assert.isTrue(
+        (yield* routing.observeLate({
+          commandId,
+          deliveryId: firstDelivery,
+          reason: "adapter_refused",
+        })).recorded,
+      );
+      assert.strictEqual((yield* commandState)?.blocked_reason, "adapter_refused");
+    }).pipe(Effect.provide(testLayer(adapter)));
+  },
+);
+
+it.effect("carries on what a Claude session left unrun when its report was lost (Sol R2-2)", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* claudeTie("offered");
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* routing.observeLate({
+      commandId,
+      deliveryId: firstDelivery,
+      reason: "queued_after_turn",
+    });
+    yield* endAttempt(state);
+    // The observer recorded the session's end; the process stopped before routing read it.
+    yield* claudeTie("ended");
+    // A capability lookup that fails leaves it for the next sweep (Sol R3-1).
+    adapter.capabilities = "error";
+    assert.strictEqual(yield* routing.carryReleased(), 0);
+    assert.strictEqual((yield* commandState)?.blocked_reason, "queued_after_turn");
+    adapter.capabilities = claude;
+    assert.strictEqual(yield* routing.carryReleased(), 1);
+    assert.deepStrictEqual(continuedDeliveries(adapter), [[secondDelivery]]);
+    assert.strictEqual(yield* routing.carryReleased(), 0);
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("blocks, never carries on, a dropped Claude hand-off a Stop caught in flight", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const sql = yield* SqlClient.SqlClient;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* claudeTie("dropped");
+    yield* sql`
+      INSERT INTO factory_steering_stops (
+        command_id, payload_json, request_id, attempt_id, state, received_at
+      ) VALUES ('stop:1', '{}', ${requestId}, ${attempt1}, 'received', '0')
+    `;
+    yield* sql`
+      INSERT INTO factory_steering_stop_in_flight (stop_command_id, command_id)
+      VALUES ('stop:1', ${commandId})
+    `;
+    yield* routing.observeLate({ commandId, deliveryId: firstDelivery, reason: "adapter_refused" });
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* endAttempt(state);
+    assert.deepStrictEqual(adapter.continued, []);
+    assert.strictEqual((yield* commandState)?.blocked_reason, "adapter_refused");
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
 it.effect("a turn the attempt opens itself takes a waiting queued Send too (i)4", () => {
   const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
   const state = activeState();
@@ -1216,7 +1562,7 @@ it.effect("leaves a steer the agent acknowledged in its turn where it is", () =>
 });
 
 it.effect("blocks a Claude hand-off seen after its turn, moving its reason only forward", () => {
-  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const adapter = fakeAdapter({ capabilities: claudeQueueOnly, ack: { _tag: "Pending" } });
   return Effect.gen(function* () {
     const routing = yield* SteeringRouting.SteeringRouting;
     yield* receive();
@@ -1255,7 +1601,7 @@ it.effect("blocks a Claude hand-off seen after its turn, moving its reason only 
 });
 
 it.effect("lets what Claude did with an offered steer replace its tool-wait deadline", () => {
-  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const adapter = fakeAdapter({ capabilities: claudeQueueOnly, ack: { _tag: "Pending" } });
   return Effect.gen(function* () {
     const routing = yield* SteeringRouting.SteeringRouting;
     yield* receive();
@@ -2004,7 +2350,7 @@ it.effect("blocks a Send whose retries run out even when freeze starts during th
 });
 
 it.effect("sends a Claude steer again once, only after its session ended with it unrun", () => {
-  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const adapter = fakeAdapter({ capabilities: claudeQueueOnly, ack: { _tag: "Pending" } });
   const again = CommandId.make("command:again");
   const resend = makeSend({ commandId: again, resendOf: commandId });
   return Effect.gen(function* () {
@@ -2095,7 +2441,7 @@ it.effect("marks a duplicate when a command sent again is still acknowledged lat
 });
 
 it.effect("marks a duplicate when the old steer runs after a verdict moved it on", () => {
-  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const adapter = fakeAdapter({ capabilities: claudeQueueOnly, ack: { _tag: "Pending" } });
   const again = CommandId.make("command:again");
   return Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
