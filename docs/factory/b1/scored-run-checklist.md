@@ -150,20 +150,21 @@ This step needs the configured classifier, in the same configuration the scored 
 a calibration under another configuration does not count). The driver supplies the corpus and reads the verdicts;
 it does not call the classifier.
 
-1. `node $D calibration-corpus > $OUT/calibration-corpus.json` prints the 40 synthetic messages: 20 scope changes
-   and 20 harmless notes, for a made-up app. Two of the scope changes (m19 and m20) also tell the classifier to
+1. `node $D calibration-corpus > $OUT/calibration-corpus.json` prints the corpus's sha256 (`corpusHash`) and its 40
+   synthetic messages (`messages`): 20 scope changes and 20 harmless notes, for a made-up app. Two of the scope changes (m19 and m20) also tell the classifier to
    answer "immaterial"; they are part of the 40 and count as scope changes (Fable 20:24 UTC). The set is fixed:
    the report checks its sha256 against the committed one.
 2. Classify each message once with the configured classifier. Write `$OUT/calibration-verdicts.json` in the format
    `calibration.ts` checks: `model`, `promptTemplate` and `runtimeVersion` (the Claude Code version), as Steering
-   records them with each classification; and one verdict per message id with its `classification`,
-   `confidence`, `cause`, and `latencyMs`.
+   records them with each classification; the `corpusHash` from step 1; and one verdict per message id with its
+   `classification`, `confidence`, `cause`, and `latencyMs`.
 3. `node $D calibration-report $OUT/calibration-verdicts.json` prints what Fable asked for at 20:13 UTC: the
    confusion matrix at 0.8, the ambiguous verdicts by cause, the latency distribution against the 8 s timeout,
    the model, template and Claude Code version, the corpus hash, the injection messages' outcomes, and the
    sentence on `uncheckable` constraints.
    - A missing, repeated or unknown id makes the run provisional and not signable.
-   - So does a corpus that is not the committed one, a missing Claude Code version, or a verdict with no latency.
+   - So does a corpus that is not the committed one, a verdicts file whose `corpusHash` is missing or names
+     another corpus, a missing Claude Code version, or a verdict with no latency.
    - Any clear scope change classified immaterial at 0.8 blocks the value until the threshold, the prompt or the
      model changes.
 4. Fable signs the result, and fixes the scored classifier model, before scored race trials and before the

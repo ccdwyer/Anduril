@@ -148,6 +148,7 @@ import {
 import {
   CALIBRATION_CORPUS,
   type CalibrationRun,
+  corpusHash,
   parseCalibrationRun,
   renderCalibrationReport,
 } from "./calibration.ts";
@@ -5078,7 +5079,9 @@ function b1ReportText(outDir: string) {
     unbound: unboundRefusals([...race.records, ...drills, ...fence.records]),
     // Fable 19:59 UTC rule 5: every hold escalation, a null recipient counted apart.
     escalations: escalationRecipients(abandoned),
-    calibration: calibration.records[0] ?? null,
+    // Sol R1 S2: a file that is there but unreadable is listed once, as unreadable, not as absent.
+    calibration:
+      calibration.records[0] ?? (NodeFS.existsSync(verdictsFile) ? ("unreadable" as const) : null),
     sections: [run, steer, race, continuation, drill, fence, stop, calibration]
       .map((each) => each.text)
       .filter((text) => text !== ""),
@@ -5152,7 +5155,10 @@ async function main(argv: ReadonlyArray<string>) {
     return;
   }
   if (command === "calibration-corpus") {
-    console.log(JSON.stringify(CALIBRATION_CORPUS, null, 2));
+    // Sol R1 S1: the hash goes with the messages, for the verdicts file to record.
+    console.log(
+      JSON.stringify({ corpusHash: corpusHash(), messages: CALIBRATION_CORPUS }, null, 2),
+    );
     return;
   }
   if (command === "calibration-report") {

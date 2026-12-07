@@ -10,6 +10,7 @@ import {
   renderEscalationRecipientLines,
 } from "./abandoned.ts";
 import {
+  CALIBRATION_CORPUS,
   CALIBRATION_THRESHOLD,
   type CalibrationRun,
   calibrationSignable,
@@ -69,18 +70,32 @@ export interface B1ReportInput {
   readonly unbound?: ReadonlyArray<UnboundRefusal>;
   /** Every `hold.escalated` the records hold, by recipient (Fable 19:59 UTC rule 5). */
   readonly escalations?: ReadonlyArray<EscalationRecipient>;
-  /** Q2 condition 3: the calibration run in the output folder; null when there is none. */
-  readonly calibration?: CalibrationRun | null;
+  /**
+   * Q2 condition 3: the calibration run in the output folder; null when there is none, and
+   * `unreadable` when the file is there but could not be read (listed once, with the record sets).
+   */
+  readonly calibration?: CalibrationRun | null | "unreadable";
 }
 
 /** Q2 condition 3 in brief (Fable 20:13 UTC); the full report is `driver.ts calibration-report`. */
-function calibrationLines(run: CalibrationRun | null, missing: Array<string>): Array<string> {
+function calibrationLines(
+  run: CalibrationRun | null | "unreadable",
+  missing: Array<string>,
+): Array<string> {
+  // Sol R1 S2: already listed among the unreadable record sets, so not listed again.
+  if (run === "unreadable")
+    return ["- **Not evaluable:** `calibration-verdicts.json` could not be read; see below."];
   if (run === null) {
     missing.push("Q2 calibration: not run (no calibration-verdicts.json in the output folder)");
     return ["- Not run: no `calibration-verdicts.json` in the output folder."];
   }
   const result = evaluateCalibration(run);
-  const { signable, reasons } = calibrationSignable(run);
+  const { signable, reasons } = calibrationSignable(
+    run,
+    CALIBRATION_CORPUS,
+    CALIBRATION_THRESHOLD,
+    result,
+  );
   if (!signable) missing.push(`Q2 calibration: not signable (${reasons.join("; ")})`);
   if (result.fn.length > 0)
     missing.push(

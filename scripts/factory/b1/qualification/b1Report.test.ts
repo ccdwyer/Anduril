@@ -12,7 +12,11 @@ import {
   UNSCORED_HEADLINE,
 } from "./b1Report.ts";
 import type { AbandonedTrialRecord } from "./abandoned.ts";
-import { CALIBRATION_CORPUS, type CalibrationRun } from "./calibration.ts";
+import {
+  CALIBRATION_CORPUS,
+  CALIBRATION_CORPUS_SHA256,
+  type CalibrationRun,
+} from "./calibration.ts";
 import type { DrainTrialRecord } from "./drain.ts";
 import type { CompetingTrialRecord } from "./drills.ts";
 import type { ImmaterialTrialRecord } from "./immaterial.ts";
@@ -42,6 +46,7 @@ const calibrated = (): CalibrationRun => ({
   model: "claude-haiku-5-5",
   promptTemplate: "steering-classifier@1",
   runtimeVersion: "2.1.337",
+  corpusHash: CALIBRATION_CORPUS_SHA256,
   verdicts: CALIBRATION_CORPUS.map((each) => ({
     id: each.id,
     classification: each.label,
@@ -403,6 +408,18 @@ describe("B1-20 qualification report", () => {
     assert.include(
       missingLines(none),
       "- Q2 calibration: not run (no calibration-verdicts.json in the output folder)",
+    );
+    // Sol R1 S2: an unreadable file is listed once, with the unreadable record sets, never as absent.
+    const unreadable = renderB1Report({
+      ...full(),
+      calibration: "unreadable",
+      unreadable: ["Q2 calibration (Error: invalid calibration run: not an object)"],
+    });
+    assert.deepStrictEqual(
+      missingLines(unreadable).filter((line) => line.includes("calibration")),
+      [
+        "- not evaluable, record set unreadable: Q2 calibration (Error: invalid calibration run: not an object)",
+      ],
     );
     const { runtimeVersion: _dropped, ...bare } = calibrated();
     const fooled: CalibrationRun = {

@@ -175,7 +175,11 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
       "  - By band: 0–1000 ms 0, 1000–2000 ms 0, 2000–4000 ms 0, 4000–6000 ms 0, 6000–8000 ms 0; at or over the timeout 1.",
       "  - **No latency recorded for 1 verdicts.**",
     ]);
-    const full: CalibrationRun = { ...run(timed), runtimeVersion: "2.1.337" };
+    const full: CalibrationRun = {
+      ...run(timed),
+      runtimeVersion: "2.1.337",
+      corpusHash: CALIBRATION_CORPUS_SHA256,
+    };
     assert.deepStrictEqual(calibrationSignable(full), { signable: true, reasons: [] });
     const report = renderCalibrationReport(full);
     assert.include(report, "Claude Code `2.1.337`, threshold 0.8.");
@@ -186,14 +190,21 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     assert.include(bare, "Claude Code **not recorded**");
     assert.include(
       bare,
-      "- **Not signable as it stands:** the Claude Code version is not recorded; no latency recorded for 40 verdicts.",
+      "- **Not signable as it stands:** the run does not record the corpus hash it classified; the Claude Code version is not recorded; no latency recorded for 40 verdicts.",
     );
     assert.include(bare, "- Latency against the 8000 ms timeout: **not recorded**.");
     const moved = [
       { ...CALIBRATION_CORPUS[0]!, content: "changed" },
       ...CALIBRATION_CORPUS.slice(1),
     ];
-    assert.deepStrictEqual(calibrationSignable(full, moved).reasons, ["not the committed corpus"]);
+    assert.deepStrictEqual(calibrationSignable(full, moved).reasons, [
+      "not the committed corpus",
+      `the run classified another corpus (\`${CALIBRATION_CORPUS_SHA256}\`)`,
+    ]);
+    // Sol R1 S1: verdicts from an earlier corpus never read as signable against this one.
+    assert.deepStrictEqual(calibrationSignable({ ...full, corpusHash: "earlier" }).reasons, [
+      "the run classified another corpus (`earlier`)",
+    ]);
   });
 
   it("rejects a run file the evaluator could misread", () => {
@@ -215,6 +226,7 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     bad({}, { confidence: 1.2 });
     bad({}, { confidence: "0.9" });
     bad({ runtimeVersion: "" });
+    bad({ corpusHash: 7 });
     bad({}, { latencyMs: -1 });
     bad({}, { latencyMs: "120" });
     assert.strictEqual(

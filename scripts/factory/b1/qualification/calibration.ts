@@ -133,6 +133,8 @@ export interface CalibrationRun {
   readonly promptTemplate: string;
   /** The Claude Code version the classifier ran on (Fable 20:13 UTC); absent when not recorded. */
   readonly runtimeVersion?: string;
+  /** Sol R1 S1: the corpus sha256 the messages were classified from, as `calibration-corpus` gave it. */
+  readonly corpusHash?: string;
   readonly verdicts: ReadonlyArray<CalibrationVerdict>;
 }
 
@@ -152,6 +154,8 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
   if (!isText(run.promptTemplate)) fail("promptTemplate must be a non-empty string");
   if (run.runtimeVersion !== undefined && !isText(run.runtimeVersion))
     fail("runtimeVersion must be absent or a non-empty string");
+  if (run.corpusHash !== undefined && !isText(run.corpusHash))
+    fail("corpusHash must be absent or a non-empty string");
   if (!Array.isArray(run.verdicts)) return fail("verdicts must be an array");
   const verdicts = run.verdicts.map((each: unknown, index): CalibrationVerdict => {
     if (typeof each !== "object" || each === null) return fail(`verdict ${index} not an object`);
@@ -186,6 +190,7 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
     model: run.model as string,
     promptTemplate: run.promptTemplate as string,
     ...(run.runtimeVersion === undefined ? {} : { runtimeVersion: run.runtimeVersion as string }),
+    ...(run.corpusHash === undefined ? {} : { corpusHash: run.corpusHash as string }),
     verdicts,
   };
 }
@@ -319,14 +324,20 @@ export function calibrationSignable(
   run: CalibrationRun,
   corpus: ReadonlyArray<CalibrationMessage> = CALIBRATION_CORPUS,
   threshold = CALIBRATION_THRESHOLD,
+  result: CalibrationResult = evaluateCalibration(run, corpus, threshold),
 ): { readonly signable: boolean; readonly reasons: ReadonlyArray<string> } {
-  const result = evaluateCalibration(run, corpus, threshold);
   const noLatency = run.verdicts.filter((each) => typeof each.latencyMs !== "number").length;
   const reasons = [
     ...(result.missing.length + result.unknown.length + result.duplicates.length > 0
       ? ["the run is incomplete"]
       : []),
     ...(result.corpusHash === CALIBRATION_CORPUS_SHA256 ? [] : ["not the committed corpus"]),
+    // Sol R1 S1: the run must say which corpus it classified, and it must be this one.
+    ...(run.corpusHash === undefined
+      ? ["the run does not record the corpus hash it classified"]
+      : run.corpusHash === result.corpusHash
+        ? []
+        : [`the run classified another corpus (\`${run.corpusHash}\`)`]),
     ...(run.runtimeVersion === undefined ? ["the Claude Code version is not recorded"] : []),
     ...(noLatency === 0 ? [] : [`no latency recorded for ${noLatency} verdicts`]),
   ];
@@ -348,7 +359,7 @@ export function renderCalibrationReport(
   const byWhy = AMBIGUOUS_CAUSES.map(
     (why) => `${why} ${result.ambiguous.filter((each) => each.why === why).length}`,
   );
-  const signable = calibrationSignable(run, corpus, threshold);
+  const signable = calibrationSignable(run, corpus, threshold, result);
   const decidedAs = (id: string) => {
     const verdict = run.verdicts.find((each) => each.id === id);
     if (verdict === undefined) return "no verdict";
