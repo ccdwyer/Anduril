@@ -3479,7 +3479,7 @@ async function runFenceCheckTrial(
     status = started === null ? "thread command did not answer" : threadStatus(started);
     // Fable 17:00 UTC: the claim comes after the delay, apart from the call; wait it out and for the
     // gate's outcome before the server stops, for at most 30 s. No event by then is the record's
-    // to classify; a claim still sending makes the record incomplete (Sol C3).
+    // to classify; a claim still sending, or an outcome not read, makes the record incomplete (Sol C3).
     let outcome = "settled";
     if (callSeenAtMs !== null && requestId !== null) {
       await sleep(Math.max(0, callSeenAtMs + FENCE_CLAIM_DELAY_MS - Date.now()));
@@ -3493,7 +3493,9 @@ async function runFenceCheckTrial(
     write(
       outcome === "sending"
         ? "a claim was still sending when the 30 s wait for the gate's outcome ended"
-        : undefined,
+        : outcome === "unread"
+          ? "the gate's outcome could not be read when the 30 s wait for it ended"
+          : undefined,
     );
     console.log(`${trialId}: ${status}, ${notRun ?? end?.answer ?? "control"}`);
   } catch (cause) {
