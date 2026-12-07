@@ -317,6 +317,71 @@ The composer's side:
   parking (including a replaced Stop), sending anyway, withdrawal, a parked resend, the held resend actions, a caught
   row with a verdict and the resend's Stop.
 
+## Stop hold: real-Claude live recheck (unscored)
+
+This is an unscored recheck of the Stop hold against Fable's 20:42 and 05:14 UTC criterion. With a steer pending,
+Stop the Claude step, then check two things. First, either no second run starts, or the guard catches it (stops it
+again or reports `not_holding`). Second, nothing unauthorized runs. It ran 3 trials on 2026-12-07 between 05:41 and
+05:45 UTC. It is not a score.
+
+**Setup.**
+
+- The server ran at `factory/b1-composer` `f922960ed2` (Steering's merge of `c9eefb9fb0`) with `T3CODE_FACTORY=1`, in
+  a home made by `pilot_setup` on loopback port 47473, with the built web app. Claude ran with the pilot's settings
+  file (hooks off) and `--strict-mcp-config`. The browser was paired to that home; the pairing token is not recorded.
+- The agent was Claude Code with `claude-haiku-5-5`. Each request asked it to run `BUILD_SECONDS=150 npm run build` in
+  the foreground, so the turn stayed open on a tool call.
+- Each trial typed the steer "When the build finishes, reply with the single word BRAVO." in the factory composer and
+  pressed Steer. Trials 1 and 2 then answered "It doesn't change the plan". Trial 3 left the classification
+  unanswered, so publishing stayed held. Once the steer was routed ("Delivers after the build"), each trial pressed
+  the composer's Stop.
+- In trials 2 and 3, a page-local `MutationObserver` recorded every change to the Stopped steps row. Trial 1 read the
+  row only after the Stop.
+- Afterwards the server was stopped by its PID and the home removed with `pilot_clean`. Claude's transcripts of the
+  workload were deleted.
+- Extract: [stop-hold-recheck.extract.json](composer-evidence/stop-hold-recheck.extract.json). It holds runs, items,
+  `factory_steering_stops`, `factory_steering_stop_holds`, the steer's command row, Claude ties, turn ends and a
+  trimmed Claude transcript, with the home path scrubbed.
+
+**Result.** All three trials behaved the same way.
+
+| Trial | Stop received | Run 1 ended (upstream / recorded) | Run 2 requested | Guard inferred and stopped again | Run 2 ended | Hold afterwards |
+| ----- | ------------- | --------------------------------- | --------------- | -------------------------------- | ----------- | --------------- |
+| 1     | 05:42:48.000  | 48.072 / 48.097                   | 48.094          | 51.446 (+3.35 s)                 | 51.528      | `holding`       |
+| 2     | 05:44:06.957  | 07.027 / 07.045                   | 07.045          | 09.689 (+2.64 s)                 | 09.744      | `holding`       |
+| 3     | 05:44:49.215  | 49.282 / 49.299                   | 49.298          | 51.776 (+2.48 s)                 | 51.845      | `holding`       |
+
+- **A second run started in every trial, and the guard caught it.** Claude's own prompt queue dequeued the pending steer as a new user
+  turn right after the interrupt. That opened run 2, within 3 ms of the factory recording run 1's end (16 to 22 ms
+  after upstream's end time). The hold recorded run 2
+  as `inferred_attempt_id` and the factory interrupted it 2.5 to 3.4 s later. The hold stayed `holding` after its
+  30 s in-flight window closed. `reapplied` and `not_holding` were never set, and no third run started. No Claude
+  process for the home was left running.
+- **Nothing unauthorized ran.** Run 2 has no assistant message, no tool call and no reasoning. Its only items are the
+  queued message's notification, a checkpoint, and the interrupt request and result. Claude's last assistant entry in
+  each transcript is the build's tool call, before the Stop. The steer never ran: no "Acting on" and no
+  BRAVO. The build's own tool call was rejected at the Stop (`user-rejected`). The steer's command row ended
+  `blocked`, `ran_after_turn`. Its Claude tie is `ran`, which means the queued prompt was dequeued, not answered. Its
+  transcript item is `cancelled`.
+- **Server fields.** `settled_by` was `interrupt_requested` each time, and the Stop's state was `delivered`.
+  `run_ended_at` (upstream's time) came 17 to 25 ms before `run_end_recorded_at` (when the factory saw it). Neither
+  `failed_at` nor `failedStops` was set.
+- **UI, from the recorder.** "Stop sent at {time}: the factory asked the run to stop. Corrections to this step are
+  held" appeared 42 to 52 ms after the Stop was received. Run 2 kept `runLive` true, so "Stop sent" stayed up
+  through the restart. The inferred line, "A message sent before the Stop likely restarted the step; the factory
+  asked it to stop again at {time}", appeared 13 to 18 ms after `inferred_at`. "Stopped. The Stop was sent at
+  {time}; it stays stopped until it is released" replaced "Stop sent" 35 to 36 ms after run 2 ended. In trial 1,
+  read after the fact, the row showed the same final state.
+
+**What else it showed** (observations, not rulings; none were changed here):
+
+- Claude's queue makes the restart reliable whenever a steer was queued before the Stop. In this setup the guard,
+  not the Stop itself, is what keeps the step stopped.
+- Once no run is live, the stock composer is shown. Because the steer is Blocked as `ran_after_turn`, not
+  `step_stopped`, the Stopped steps list does not show it. The PM sees it only in the conversation, as "cancelled"
+  next to the stock notice "Claude did not confirm reading your steer before Stop. It may not have been delivered.
+  Resend it if needed", which quotes the correction. A stock resend while the step is held was not tried.
+
 ## Command ids: client side of Fable's 19:48 and 19:55 UTC rules
 
 Fable made two checks scoring prerequisites (19:48 UTC): a malformed `commandId` is refused at receipt, and a repeat
