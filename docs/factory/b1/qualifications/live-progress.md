@@ -875,6 +875,13 @@ here, and its name and path are recorded nowhere in this repository.
 
 ### Proposed values for the register amendment (for Fable to sign)
 
+**Fable 2026-12-07 17:09 UTC: approved for the merged register amendment, in force when Fable signs it.** D5:
+`build_link` 180 / 600 s and `lint` 60 / 120 s unchanged, `test_run` **340 / 510 s** (rounded up, one class).
+D3: `build_link` **33 s**, dependency install **394 s**, simulator boot and app install **68 s** (3 × the 22.60 s
+consecutive window, not 73 s); the outbound effect stays held. The values and notes are in the
+[register amendment draft](../register-amendment-draft.md#-33-waits-warnings-deadlines-and-stuck). The proposals
+below are kept as sent.
+
 By the D5 rule ([freeze § 3.3](../../baseline/freeze/README.md#33-waits-warnings-deadlines-and-stuck)): warning =
 max(proposed, 2 × largest live sample), deadline = max(proposed, 3 × largest live sample), with no discretion.
 
