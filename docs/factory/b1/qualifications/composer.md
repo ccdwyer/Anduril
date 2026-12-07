@@ -143,9 +143,12 @@ composer's side:
   work was done". "Applied and verified" and "Applied, but its check failed" are unchanged: they report a check.
 - `not_determined` reads "Not determined: the factory could not see all of the agent's work after this reached it".
   It never says the agent ignored the correction. Where the scan was blind (`blind_source`) stays on the server.
+- `revision_not_delivered` (Fable 05:14 UTC; Steering `fc70d562e7`, Q4 slice 4b): a material correction whose changed
+  plan never reached the agent before its turn closed reads "Not applied: the changed plan did not reach the agent
+  before its turn ended". It never reads as Ignored and has no blind-source variant.
 - The composer shows only what the person wrote, never the fixed "Acting on <id>" line the server adds to the
   delivered steer. Until the turn ends the row reads "Delivered to the agent".
-- One browser test covers both labels.
+- One browser test covers these labels.
 
 ## Lost Send: live check (unscored)
 

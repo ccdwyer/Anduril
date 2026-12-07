@@ -635,6 +635,10 @@ describe("FactorySteeringComposerView", () => {
     ).toBe(
       "Not determined: the factory could not see all of the agent's work after this reached it",
     );
+    // Fable 05:14 UTC: a material correction whose changed plan never reached the agent.
+    expect(
+      await text(entry({ deliveryState: "delivered" }, { notApplied: "revision_not_delivered" })),
+    ).toBe("Not applied: the changed plan did not reach the agent before its turn ended");
   });
 
   it("names a tool wait by what the agent is doing, and the harness's label only otherwise", async () => {
