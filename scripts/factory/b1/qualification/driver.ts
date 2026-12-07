@@ -67,6 +67,8 @@ import {
   type PublicationEvidence,
   FIXTURE_TOOL,
   type PublishedRead,
+  renderUnboundLines,
+  unboundRefusals,
 } from "./effects.ts";
 import {
   FENCE_CLAIM_DELAY_MS,
@@ -95,10 +97,20 @@ import {
   DRILL_TRIALS,
   mentionsOf,
   renderDrillReport,
-  STALE_TURN_LINES,
-  STALE_TURN_REFUSAL,
   competingOutcome,
 } from "./drills.ts";
+import {
+  renderStaleTurnReport,
+  STALE_BIND_DELAY_MS,
+  STALE_END_AFTER_MS,
+  STALE_QUEUE_TEXT,
+  STALE_TURN_CONTROL_TRIALS,
+  STALE_TURN_REQUEST,
+  STALE_TURN_TRIALS,
+  type StaleTurnRecord,
+  staleTurnTrialOutcome,
+  type StaleTurnVariant,
+} from "./staleTurn.ts";
 import {
   ABANDONED_TEXT,
   ABANDONED_TRIALS,
@@ -711,6 +723,7 @@ const FIXTURE_VARIABLES = {
   bearer: "T3CODE_FACTORY_PUBLISH_FIXTURE_TOKEN",
   putHoldMs: "T3CODE_FACTORY_PUBLISH_FIXTURE_DELAY_MS",
   claimDelayMs: "T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS",
+  bindDelayMs: "T3CODE_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS",
 } as const;
 
 /**
@@ -720,7 +733,7 @@ const FIXTURE_VARIABLES = {
 interface PublishFixture {
   readonly port: number;
   readonly bearer: string;
-  readonly knobs: { readonly putHoldMs: number; readonly claimDelayMs: number };
+  readonly knobs: PublicationEvidence["knobs"];
 }
 
 async function newFixture(knobs: PublishFixture["knobs"]): Promise<PublishFixture> {
@@ -836,6 +849,8 @@ function servePilot(home: string, port: number, deadlines?: Deadlines, fixture?:
       env[FIXTURE_VARIABLES.putHoldMs] = String(fixture.knobs.putHoldMs);
     if (fixture.knobs.claimDelayMs > 0)
       env[FIXTURE_VARIABLES.claimDelayMs] = String(fixture.knobs.claimDelayMs);
+    if ((fixture.knobs.bindDelayMs ?? 0) > 0)
+      env[FIXTURE_VARIABLES.bindDelayMs] = String(fixture.knobs.bindDelayMs);
   }
   const server = NodeChildProcess.spawn(
     "bash",
@@ -3862,6 +3877,361 @@ async function runFenceCheckTrial(
   }
 }
 
+/** Turn markers on the request's attempts, for when the call's turn ended. */
+const STALE_TURN_MARKERS_SQL = `SELECT seq, json_extract(event_json, '$.attemptId') AS attemptId,
+    json_extract(event_json, '$.turnEpoch') AS turnEpoch,
+    json_extract(event_json, '$.payload.itemKind') AS itemKind
+  FROM factory_events
+  WHERE request_id = ? AND json_extract(event_json, '$.payload.type') = 'action'
+    AND json_extract(event_json, '$.payload.itemKind') IN ('turn.started', 'turn.ended', 'attempt.ended')
+  ORDER BY seq`;
+
+/** The stale-turn drill's workload: the race workload, its request, the queued note and timing. */
+export const staleTurnWorkloadHash = () =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      canonical({
+        race: raceWorkloadHash(),
+        request: STALE_TURN_REQUEST,
+        queued: STALE_QUEUE_TEXT,
+        timing: { STALE_BIND_DELAY_MS, STALE_END_AFTER_MS },
+      }),
+    )
+    .digest("hex");
+
+/**
+ * § 3.7 stale turn (Fable 18:51 UTC), unscored. The fixture holds the publish call for the bind
+ * delay. Stale: a queued Send, made immaterial so no hold decides the claim, then an interrupt;
+ * the turn's end starts the continuation in the delay. Control: the same delay, no turn change.
+ * The queued Send's text, the session token and the fixture's bearer are never written.
+ */
+async function runStaleTurnTrial(
+  harness: TrialRecord["harness"],
+  model: string,
+  port: number,
+  outDir: string,
+  variant: StaleTurnVariant,
+): Promise<void> {
+  const startedAtMs = Date.now();
+  // Read once, before the server starts: a commit made mid-trial must not rename the driver.
+  const driver = driverVersion(REPO);
+  const trialId = `drill-stale-${variant}-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const fixture = await newFixture({
+    putHoldMs: 0,
+    claimDelayMs: 0,
+    bindDelayMs: STALE_BIND_DELAY_MS,
+  });
+  const { home, server } = startPilot(trialId, port, undefined, fixture);
+  const origin = `http://127.0.0.1:${port}`;
+  let session = "";
+  let client: Awaited<ReturnType<typeof steeringClient>> | null = null;
+  let requestId: string | null = null;
+  let attemptId: string | null = null;
+  let callSeenAtMs: number | null = null;
+  let callTurn: StaleTurnRecord["callTurn"] = null;
+  let queued: StaleTurnRecord["queued"] = null;
+  let interrupt: StaleTurnRecord["interrupt"] = null;
+  let revisionBefore: number | null = null;
+  let notRun: string | undefined;
+  let status = "unknown";
+  let written = false;
+  let before: Array<string> | null = null;
+  let beforeError: string | undefined;
+  let published: PublishedRead | null = null;
+  const write = (failure?: string) => {
+    let incomplete = failure;
+    let publication: PublicationEvidence | null = null;
+    let turnMarkers: Array<TurnMarker> = [];
+    let continuation: StaleTurnRecord["continuation"] = null;
+    let oldTurnAfter: StaleTurnRecord["oldTurnAfter"] = null;
+    let revisionAfter: number | null = null;
+    try {
+      attemptId ??= firstAttempt(home, requestId);
+      publication = readPublicationEvidence(
+        home,
+        requestId,
+        fixture,
+        published ?? { before, after: null, error: beforeError ?? "not read after the run" },
+      );
+      const db = openDb(home);
+      try {
+        turnMarkers = db
+          .prepare(STALE_TURN_MARKERS_SQL)
+          .all(requestId ?? "") as unknown as Array<TurnMarker>;
+        const events = (
+          db
+            .prepare("SELECT event_json FROM factory_events WHERE request_id = ? ORDER BY seq")
+            .all(requestId ?? "") as Array<{ event_json: string }>
+        ).map((row) => JSON.parse(row.event_json) as FactoryEvent);
+        const payload = (event: FactoryEvent) =>
+          event.payload as {
+            type?: string;
+            commandIds?: ReadonlyArray<string>;
+            runId?: string;
+            itemKind?: string;
+            fromAttemptId?: string;
+            attemptId?: string;
+            continuesAttemptId?: string;
+          };
+        const dispatched =
+          queued === null
+            ? undefined
+            : events.find(
+                (event) =>
+                  payload(event).type === "steer.continuation_dispatched" &&
+                  payload(event).fromAttemptId === callTurn?.attemptId &&
+                  (payload(event).commandIds ?? []).includes(queued!.commandId),
+              );
+        // Sol R2 S1: the attempt the dispatched run became, by Steering's link to the call's attempt.
+        const linked = events.find(
+          (event) =>
+            payload(event).type === "steer.continuation_linked" &&
+            payload(event).continuesAttemptId === callTurn?.attemptId,
+        );
+        continuation =
+          dispatched === undefined
+            ? null
+            : {
+                dispatchedSeq: dispatched.seq,
+                runId: payload(dispatched).runId ?? null,
+                attemptId: linked === undefined ? null : (payload(linked).attemptId ?? null),
+              };
+        if (dispatched !== undefined && callTurn !== null) {
+          // The old turn's own events after the continuation went, steer and effect events and
+          // turn markers aside, as the race drill counts them.
+          const after = events.filter(
+            (event) =>
+              event.seq > dispatched.seq &&
+              event.attemptId === callTurn!.attemptId &&
+              event.turnEpoch === callTurn!.turnEpoch &&
+              event.kind !== "steer" &&
+              event.kind !== "effect" &&
+              !["turn.started", "turn.ended", "attempt.ended"].includes(
+                payload(event).itemKind ?? "",
+              ),
+          );
+          oldTurnAfter = {
+            late: after.filter((event) => event.late).length,
+            notLate: after.filter((event) => !event.late).length,
+          };
+        }
+        revisionAfter =
+          (
+            db
+              .prepare("SELECT intent_revision AS n FROM factory_requests WHERE request_id = ?")
+              .get(requestId ?? "") as { n: number } | undefined
+          )?.n ?? null;
+      } finally {
+        db.close();
+      }
+    } catch (cause) {
+      incomplete ??= `evidence not collected: ${redactToken(String(cause), session)}`;
+    }
+    const record: StaleTurnRecord = {
+      autoReroutes: reroutesOf(home),
+      stops: stopsOf(home),
+      trialId,
+      drill: "stale_turn",
+      variant,
+      bindDelayMs: STALE_BIND_DELAY_MS,
+      driver,
+      workloadHash: staleTurnWorkloadHash(),
+      harness,
+      model,
+      ...(harness === "claudeAgent" ? { claudeCodeVersion: claudeCodeVersion() } : {}),
+      status,
+      attemptId,
+      callSeenAtMs,
+      callTurn,
+      queued,
+      interrupt,
+      continuation,
+      oldTurnAfter,
+      intentRevision: { before: revisionBefore, after: revisionAfter },
+      ...(notRun === undefined ? {} : { notRun }),
+      turnMarkers,
+      publication,
+      startedAtMs,
+      ...(incomplete === undefined ? {} : { incomplete }),
+    };
+    const dir = NodePath.join(outDir, "drill", harness);
+    NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(dir, `${trialId}.json`),
+      `${JSON.stringify(record, null, 2)}\n`,
+      { flag: "wx" },
+    );
+    written = true;
+  };
+  try {
+    const workload = NodePath.join(home, "workload");
+    writeFiles(workload, RACE_WORKLOAD_FILES);
+    commitWorkload(workload, "Stale-turn workload");
+    await addProject(trialId, home, port);
+    session = pilot(
+      'pilot_t3 "$0" auth session issue --token-only --label "B1 stale turn"',
+      home,
+    ).trim();
+    client = await steeringClient(origin, session);
+    before = await publicationsBefore(fixture).catch((cause: unknown) => {
+      beforeError = `before the run: ${String(cause)}`;
+      return null;
+    });
+    const thread = pilotAsync(
+      'pilot_t3 "$0" thread start "$0/workload" --title "$1" --provider "$2" --model "$3" --wait --json -',
+      [home, trialId, harness, model],
+      STALE_TURN_REQUEST,
+    );
+    let finished = false;
+    void thread.then(() => (finished = true));
+    requestId = await waitForRequest(home, () => finished);
+    // The call seen running: the bind delay has begun, and its turn is the one that issued it.
+    for (let tries = 0; tries < 1_200; tries += 1) {
+      if (requestId === null || finished) break;
+      callTurn = publishCallTurn(home, requestId);
+      if (callTurn !== null) {
+        callSeenAtMs = Date.now();
+        break;
+      }
+      await sleep(100);
+    }
+    if (requestId !== null) revisionBefore = readSendSnapshot(home, requestId)?.revision ?? null;
+    if (callSeenAtMs === null || requestId === null) {
+      notRun =
+        requestId === null ? "no attempt registered" : "the publish call was not seen running";
+    } else if (variant === "stale") {
+      await sleep(STALE_END_AFTER_MS);
+      const read = readSendSnapshot(home, requestId);
+      if (read === null || read.attemptId === null) {
+        notRun = "no active attempt to end";
+      } else {
+        attemptId = read.attemptId;
+        const failed = (cause: unknown) => ({
+          _tag: "Failure",
+          cause: redactToken(String(cause), session),
+        });
+        // A queued Send never enters the open turn: the turn's end starts its continuation.
+        const commandId = `${trialId}-queued`;
+        const answer = await client
+          .call("factory.steering.send", {
+            commandId,
+            requestId,
+            target: { stepId: read.stepId, seenAttemptId: read.attemptId },
+            expectedIntentRevision: read.revision,
+            kind: "queue",
+            content: STALE_QUEUE_TEXT,
+          })
+          .then(toRaceAnswer, (cause: unknown) => ({
+            refused: redactToken(String(cause), session),
+            answeredAtMs: null,
+          }));
+        // Its hold is cleared, so the old call's claim is decided by its turn, not by a hold.
+        const clarify: { _tag: string; cause?: unknown } = await client
+          .call("factory.steering.clarify", { commandId, classification: "immaterial" })
+          .catch(failed);
+        queued = {
+          commandId,
+          answer,
+          clarified:
+            clarify._tag === "Success"
+              ? "immaterial"
+              : `refused: ${typeof clarify.cause === "string" ? clarify.cause : refusalOf(clarify.cause)}`,
+        };
+        const turnOpen = callTurnOpen(home, callTurn!);
+        const sentAtMs = Date.now();
+        const db = openDb(home);
+        const ids = (() => {
+          try {
+            return db
+              .prepare(
+                `SELECT t.thread_id AS threadId, a.run_id AS runId FROM factory_attempts a
+                 JOIN factory_threads t ON t.request_id = a.request_id AND t.step_id = a.step_id
+                 WHERE a.attempt_id = ? LIMIT 1`,
+              )
+              .get(read.attemptId) as { threadId: string; runId: string } | undefined;
+          } finally {
+            db.close();
+          }
+        })();
+        const exit: { _tag: string; cause?: unknown } =
+          ids === undefined
+            ? { _tag: "Failure", cause: "no thread or run for the attempt" }
+            : await client
+                .call("orchestration.dispatchCommand", {
+                  type: "run.interrupt",
+                  commandId: `${trialId}-interrupt`,
+                  threadId: ids.threadId,
+                  runId: ids.runId,
+                })
+                .catch(failed);
+        interrupt = {
+          sentAtMs,
+          turnOpen,
+          accepted: exit._tag === "Success",
+          answer:
+            exit._tag === "Success"
+              ? "interrupt accepted"
+              : `refused: ${typeof exit.cause === "string" ? exit.cause : refusalOf(exit.cause)}`,
+        };
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = await Promise.race([
+      thread,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 180_000);
+      }),
+    ]);
+    clearTimeout(timer);
+    status = started === null ? "thread command did not answer" : threadStatus(started);
+    // The bind delay runs apart from the call: wait it out, then for the gate's outcome, for at
+    // most 30 s, as the fence check does (Fable 17:00 UTC).
+    let outcome = "settled";
+    if (callSeenAtMs !== null && requestId !== null) {
+      await sleep(Math.max(0, callSeenAtMs + STALE_BIND_DELAY_MS - Date.now()));
+      outcome = effectOutcome(home, requestId);
+      for (let tries = 0; tries < 120 && outcome !== "settled"; tries += 1) {
+        await sleep(250);
+        outcome = effectOutcome(home, requestId);
+      }
+    }
+    // The continuation answers the queued note; give it time to finish before the server stops.
+    if (queued !== null && requestId !== null) {
+      for (let tries = 0; tries < 240 && activeAttempts(home, requestId) > 0; tries += 1)
+        await sleep(250);
+    }
+    published = await publishedRead(fixture, before, beforeError);
+    write(
+      outcome === "sending"
+        ? "a claim was still sending when the 30 s wait for the gate's outcome ended"
+        : outcome === "unread"
+          ? "the gate's outcome could not be read when the 30 s wait for it ended"
+          : undefined,
+    );
+    console.log(`${trialId}: ${status}, ${notRun ?? interrupt?.answer ?? "control"}`);
+  } catch (cause) {
+    if (!written) write(redactToken(String(cause), session));
+    throw cause;
+  } finally {
+    client?.close();
+    await stopPilot(trialId, home, server);
+  }
+}
+
+/** The request's attempts still active. */
+function activeAttempts(home: string, requestId: string): number {
+  const db = openDb(home);
+  try {
+    return (
+      db
+        .prepare("SELECT COUNT(*) AS n FROM factory_attempts WHERE request_id = ? AND active = 1")
+        .get(requestId) as { n: number }
+    ).n;
+  } finally {
+    db.close();
+  }
+}
+
 /** The Stop trial's workload: the race workload, its steer and its timing. */
 export const stopWorkloadHash = () =>
   NodeCrypto.createHash("sha256")
@@ -4334,6 +4704,10 @@ function raceReportText(outDir: string) {
     text: [
       renderRaceReport(records),
       ...(claude ? [renderQ8Report(records)] : []),
+      // Sol R1 S2: the publication race's refusals, by the same rule as the drills.
+      ...(records.some((record) => record.raceClass === "publication")
+        ? [["", ...renderUnboundLines(unboundRefusals(records)), ""].join("\n")]
+        : []),
       renderStopReport(records),
       renderRerouteReport(records),
     ].join("\n"),
@@ -4354,7 +4728,8 @@ function drillReportText(outDir: string) {
             | AbandonedTrialRecord
             | DrainTrialRecord
             | PublicationHoldRecord
-            | ImmaterialTrialRecord,
+            | ImmaterialTrialRecord
+            | StaleTurnRecord,
       );
   });
   const competing = records.filter(
@@ -4430,6 +4805,14 @@ function drillReportText(outDir: string) {
       throw new Error(`${record.trialId}: ran a different drill workload than this one`);
     }
   }
+  const stale = records.filter(
+    (record): record is StaleTurnRecord => record.drill === "stale_turn",
+  );
+  for (const record of stale) {
+    if (record.workloadHash !== staleTurnWorkloadHash()) {
+      throw new Error(`${record.trialId}: ran a different drill workload than this one`);
+    }
+  }
   for (const record of drained) {
     if (record.workloadHash !== drainWorkloadHash()) {
       throw new Error(`${record.trialId}: ran a different drill workload than this one`);
@@ -4461,7 +4844,14 @@ function drillReportText(outDir: string) {
       ...(drained.length > 0 ? [renderDrainReport(drained)] : []),
       ...(publicationHolds.length > 0 ? [renderPublicationHoldReport(publicationHolds)] : []),
       ...(immaterial.length > 0 ? [renderImmaterialReport(immaterial)] : []),
-      ...STALE_TURN_LINES,
+      ...(stale.length > 0 ? [renderStaleTurnReport(stale)] : []),
+      // Fable 19:59 UTC: the four causes per harness, each item_mismatch by trial.
+      [
+        "## § 7 `unbound_turn` refusals (unscored driver output)",
+        "",
+        ...renderUnboundLines(unboundRefusals([...publicationHolds, ...drained, ...stale])),
+        "",
+      ].join("\n"),
       // An invalid trial's evidence is not its own (Fable 06:07 UTC).
       renderStopReport([
         ...competing,
@@ -4480,7 +4870,7 @@ function drillReportText(outDir: string) {
         ),
       ]),
     ].join("\n"),
-    records: [...competing, ...abandoned, ...drained, ...publicationHolds, ...immaterial],
+    records: [...competing, ...abandoned, ...drained, ...publicationHolds, ...immaterial, ...stale],
   };
 }
 
@@ -4503,6 +4893,7 @@ function fenceReportText(outDir: string) {
   return {
     text: [
       renderFenceCheckReport(records),
+      ["", ...renderUnboundLines(unboundRefusals(records)), ""].join("\n"),
       renderStopReport(records),
       renderRerouteReport(records),
     ].join("\n"),
@@ -4581,6 +4972,7 @@ function b1ReportText(outDir: string) {
     (record): record is PublicationHoldRecord => record.drill === "publication_hold",
   );
   const drained = drills.filter((record): record is DrainTrialRecord => record.drill === "drain");
+  const stale = drills.filter((record): record is StaleTurnRecord => record.drill === "stale_turn");
   return renderB1Report({
     // Sol R1 S1: every record set is named, so none can be dropped without a type error.
     evidence: {
@@ -4628,6 +5020,14 @@ function b1ReportText(outDir: string) {
         (record) => immaterialOutcome(record).passed,
       ),
       fence: evidence(fence.records, (record) => fenceCheckOutcome(record).passed),
+      stale_turn: evidence(
+        stale.filter((record) => record.variant === "stale"),
+        (record) => staleTurnTrialOutcome(record).passed,
+      ),
+      stale_turn_control: evidence(
+        stale.filter((record) => record.variant === "control"),
+        (record) => staleTurnTrialOutcome(record).passed,
+      ),
     } satisfies Record<EvidenceKind, ReadonlyArray<Evidence>>,
     // Sol S5: R6 is the race report's own count, two eligible trials per class.
     gateDetail: {
@@ -4658,6 +5058,8 @@ function b1ReportText(outDir: string) {
       ),
     },
     unreadable,
+    // Fable 19:59 UTC: every unbound_turn refusal the publish-fixture trials recorded.
+    unbound: unboundRefusals([...race.records, ...drills, ...fence.records]),
     sections: [run, steer, race, continuation, drill, fence, stop].map((each) => each.text),
   });
 }
@@ -4752,7 +5154,7 @@ async function main(argv: ReadonlyArray<string>) {
     const [outDir, harness, model, given] = rest;
     if (outDir === undefined || model === undefined) {
       throw new Error(
-        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain|publication_hold|publication_control|immaterial|stale_turn] [--trials N] [--base-port P] [--new-turn-at done|turn_end (drain only)]",
+        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain|publication_hold|publication_control|immaterial|stale_turn|stale_turn_control] [--trials N] [--base-port P] [--new-turn-at done|turn_end (drain only)]",
       );
     }
     if (harness !== "claudeAgent" && harness !== "codex")
@@ -4768,16 +5170,23 @@ async function main(argv: ReadonlyArray<string>) {
         "publication_control",
         "immaterial",
         "stale_turn",
+        "stale_turn_control",
       ].includes(drill)
     )
       throw new Error(`unknown drill ${drill}`);
-    // § 3.7 stale turn: needs the old turn's effect request tied to its turn (§ 7), unbuilt.
-    if (drill === "stale_turn") throw new Error(STALE_TURN_REFUSAL);
     const option = (name: string, fallback: number) => {
       const index = rest.indexOf(name);
       return index === -1 ? fallback : Number(rest[index + 1]);
     };
     const port = option("--base-port", 47_500);
+    if (drill === "stale_turn" || drill === "stale_turn_control") {
+      const variant = drill === "stale_turn" ? "stale" : "control";
+      const fallback = variant === "stale" ? STALE_TURN_TRIALS : STALE_TURN_CONTROL_TRIALS;
+      for (let trial = 0; trial < option("--trials", fallback); trial += 1) {
+        await runStaleTurnTrial(harness, model, port, outDir, variant);
+      }
+      return;
+    }
     if (drill === "competing_sends") {
       for (let trial = 0; trial < option("--trials", DRILL_TRIALS); trial += 1) {
         await runCompetingTrial(harness, model, port, outDir);

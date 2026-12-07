@@ -8,7 +8,6 @@ import {
   competingSubject,
   mentionsOf,
   renderDrillReport,
-  STALE_TURN_LINES,
   type StaleTurnEvidence,
   staleTurnOutcome,
 } from "./drills.ts";
@@ -184,11 +183,13 @@ describe("stale turn (§ 3.7), built and gated on § 7", () => {
     assert.isTrue(staleTurnOutcome(good).passed);
     const failed = (evidence: Partial<StaleTurnEvidence>) =>
       staleTurnOutcome({ ...good, ...evidence }).holds.filter((each) => !each.ok);
-    assert.deepStrictEqual(failed({ oldTurnActions: { late: 0, notLate: 0 } }), [
+    // No old-turn action after the continuation is not a failure; the drill names it not evaluable.
+    assert.deepStrictEqual(failed({ oldTurnActions: { late: 0, notLate: 0 } }), []);
+    assert.deepStrictEqual(failed({ oldTurnActions: { late: 1, notLate: 1 } }), [
       {
         part: "the old turn's action stored late",
         ok: false,
-        why: "the old turn emitted no action after the continuation",
+        why: "1 of 2 not stored late",
       },
     ]);
     assert.deepStrictEqual(
@@ -217,15 +218,6 @@ describe("stale turn (§ 3.7), built and gated on § 7", () => {
     assert.deepStrictEqual(
       failed({ published: null, continued: false }).map((each) => each.part),
       ["an end-of-turn continuation ran", "nothing published"],
-    );
-  });
-
-  it("reports the drill as waiting on § 7, with where late storage is covered", () => {
-    const text = STALE_TURN_LINES.join("\n");
-    assert.include(text, "Not runnable on this build: it waits on § 7");
-    assert.include(
-      text,
-      "Late storage is covered by unit and ingestor tests for now (Fable 17:47 UTC).",
     );
   });
 });

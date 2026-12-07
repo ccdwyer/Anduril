@@ -174,23 +174,10 @@ export function competingOutcome(record: CompetingTrialRecord): DrillOutcome {
   };
 }
 
-/** Why `drill stale_turn` refuses to run until § 7 is built (Fable 07:15, 15:39 and 17:25 UTC). */
-export const STALE_TURN_REFUSAL =
-  "stale_turn waits on § 7 of the B1-14 design: an effect request cannot yet be tied to the turn that issued it, so the old turn's request would be claimed under the continuation's fence (the 15:14 UTC known defect).";
-
-/** § 3.7 stale turn: reported, not run, on this build. */
-export const STALE_TURN_LINES: ReadonlyArray<string> = [
-  "## Drill: stale turn (§ 3.7)",
-  "",
-  "- Not runnable on this build: it waits on § 7 of the B1-14 design, which ties an effect request to the turn that issued it (the 15:14 UTC known defect is live on Codex since slice 1 and on Claude since slice 2). The driver's checks are built and unit-tested; `drill stale_turn` refuses until § 7 lands.",
-  "- Late storage is covered by unit and ingestor tests for now (Fable 17:47 UTC). Late-storage counts from other trials are reported apart and do not count toward this drill's 2 trials per harness (Fable 07:15 UTC).",
-  "",
-];
-
 /**
  * § 3.7 stale turn: "After an end-of-turn continuation, the old turn emits an action and requests an
- * effect. Must hold: both stored late; neither advances state nor authorizes the effect." What the
- * driver will read once § 7 is built; the reader is wired with § 7.
+ * effect. Must hold: both stored late; neither advances state nor authorizes the effect." The
+ * stale-turn drill (`staleTurn.ts`) reads it from each trial.
  */
 export interface StaleTurnEvidence {
   /** The hand-off continued as the step's next attempt (B1-14). */
@@ -223,9 +210,11 @@ export function staleTurnOutcome(evidence: StaleTurnEvidence): {
     holds.push(ok ? { part: name, ok } : { part: name, ok, why });
   part("an end-of-turn continuation ran", evidence.continued, "no continuation");
   const actions = evidence.oldTurnActions;
+  // An old turn that emits nothing after the continuation leaves this half not evaluable, which
+  // the drill reports; only an action accepted as current fails it.
   part(
     "the old turn's action stored late",
-    actions !== null && actions.late > 0 && actions.notLate === 0,
+    actions !== null && actions.notLate === 0,
     actions === null
       ? "not read"
       : actions.late + actions.notLate === 0
