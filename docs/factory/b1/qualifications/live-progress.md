@@ -909,3 +909,33 @@ second):
 - **Claude compaction.** Already signed at 33 s for `claude-haiku-5-5` (Fable, 2026-12-06 20:17 UTC).
 - **Q6.** A builder on this Mac can still read other projects' credential files. This is an accepted limit of the
   pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Claim-time fence check on the fixed fixture (Fable 17:00 UTC, unscored)
+
+Steering's fixture change (`2c62d5a2ae` and `8c2bc35325`, merged at `ea0396d07e`) runs the delayed claim apart
+from the MCP call, so a turn's end no longer stops the claim. The rerun used the driver at `1a02c2db9f` plus
+this commit's uncommitted changes (each record says so): per harness, 1 control, 2 Stop and 2 interrupt trials,
+all with a 15000 ms claim delay. Nothing is scored, and it does not count toward the stale-turn drill.
+
+| Harness                     | Control: claimed, confirmed, listed once | Stop: turn ended, `stale_fence`, list unchanged | Interrupt: turn ended, `stale_fence`, list unchanged |
+| --------------------------- | ---------------------------------------- | ----------------------------------------------- | ---------------------------------------------------- |
+| Claude (`claude-haiku-5-5`) | 1 of 1                                   | 2 of 2                                          | 2 of 2                                               |
+| Codex (`gpt-6-luna`)        | 1 of 1                                   | 2 of 2                                          | 2 of 2                                               |
+
+- **Both halves held in every Stop and interrupt trial.** The intervention was accepted while the call's turn was
+  open, and the server ended that turn: each Stop row recorded the call's turn as open at receipt and settled
+  `interrupt_requested`, each run ended `interrupted`, and no later turn started. After the delay the gate recorded
+  exactly one `effect.blocked` with `stale_fence` for that attempt's publication, made no claim, and
+  `GET /publications` was unchanged.
+- **The report gives only what the trials recorded** (Fable 16:42 and 17:00 UTC), per harness:
+  - cancelled before claim: the turn's end cancelled the publish call (its item ended `interrupted`) in 4 of 4;
+  - refused with `stale_fence`: 4 of 4;
+  - fixture failures (the turn ended and the delay passed, but the gate recorded no event): 0 of 4.
+- **The driver waits out the delay (Fable 17:00 UTC, limit 1).** After the claim delay it polls until the gate has
+  recorded an effect event and no claim of the request is still sending, for at most 30 s, before it reads the
+  target and stops the server.
+- **No silent worker failure or shutdown fault was seen** (limit 2), so nothing was reported to Steering.
+- **`pilot.sh` guard.** In one Codex interrupt trial, the home guard refused the home once: its `find` scan lost a
+  race with temporary `t3-write-*` cache files that were removed mid-scan. The same message appeared once in the
+  § 3.7 run above. The trial's evidence is complete and every pilot home was removed. It is noted here, not
+  changed in this slice.

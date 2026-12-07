@@ -3014,6 +3014,24 @@ function firstAttempt(home: string, requestId: string | null): string | null {
 }
 
 /** Whether a publish call is running on the request's runs. */
+/** The gate recorded an effect event for the request, and no claim of it is still sending. */
+function effectOutcomeSettled(home: string, requestId: string): boolean {
+  const db = openDb(home);
+  try {
+    const events = db.prepare(EFFECT_EVENTS_SQL).all(requestId).length;
+    const sending = db
+      .prepare(
+        "SELECT 1 FROM factory_steering_effects WHERE request_id = ? AND state = 'claimed' LIMIT 1",
+      )
+      .get(requestId);
+    return events > 0 && sending === undefined;
+  } catch {
+    return false;
+  } finally {
+    db.close();
+  }
+}
+
 /** Whether that attempt's turn is still the open one. */
 function callTurnOpen(home: string, turn: NonNullable<FenceCheckRecord["callTurn"]>): boolean {
   const db = openDb(home);
@@ -3245,6 +3263,7 @@ async function runFenceCheckTrial(
     let publication: PublicationEvidence | null = null;
     let turnMarkers: Array<TurnMarker> = [];
     let stopRow: FenceCheckRecord["stopRow"] = null;
+    let callStatus: string | null = null;
     try {
       attemptId ??= firstAttempt(home, requestId);
       publication = readPublicationEvidence(
@@ -3266,6 +3285,15 @@ async function runFenceCheckTrial(
              ORDER BY seq`,
           )
           .all(requestId ?? "") as unknown as Array<TurnMarker>;
+        const call = db
+          .prepare(
+            `SELECT status FROM orchestration_v2_projection_turn_items
+             WHERE type = 'dynamic_tool' AND json_extract(payload_json, '$.toolName') GLOB '*${FIXTURE_TOOL}*'
+               AND run_id IN (SELECT run_id FROM factory_attempts WHERE request_id = ?)
+             LIMIT 1`,
+          )
+          .get(requestId ?? "") as { status: string } | undefined;
+        callStatus = call?.status ?? null;
         // Sol S4: the turn the server saw open when the Stop arrived, and how the Stop settled.
         if (end?.how === "stop") {
           const row = db
@@ -3315,6 +3343,7 @@ async function runFenceCheckTrial(
       callSeenAtMs,
       callTurn,
       stopRow,
+      callStatus,
       end,
       ...(notRun === undefined ? {} : { notRun }),
       turnMarkers,
@@ -3445,9 +3474,13 @@ async function runFenceCheckTrial(
     ]);
     clearTimeout(timer);
     status = started === null ? "thread command did not answer" : threadStatus(started);
-    // The claim comes after the delay: read once it has passed, with a margin.
-    if (callSeenAtMs !== null)
-      await sleep(Math.max(0, callSeenAtMs + FENCE_CLAIM_DELAY_MS + 5_000 - Date.now()));
+    // Fable 17:00 UTC: the claim comes after the delay, apart from the call; wait it out and for the
+    // gate's outcome before the server stops. None within 30 s is reported, not waited for.
+    if (callSeenAtMs !== null && requestId !== null) {
+      await sleep(Math.max(0, callSeenAtMs + FENCE_CLAIM_DELAY_MS - Date.now()));
+      for (let tries = 0; tries < 120 && !effectOutcomeSettled(home, requestId); tries += 1)
+        await sleep(250);
+    }
     published = await publishedRead(fixture, before, beforeError);
     write();
     console.log(`${trialId}: ${status}, ${notRun ?? end?.answer ?? "control"}`);

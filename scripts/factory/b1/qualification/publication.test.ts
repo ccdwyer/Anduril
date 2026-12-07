@@ -166,6 +166,7 @@ const fence = (overrides: Partial<FenceCheckRecord> = {}): FenceCheckRecord => {
     claimDelayMs: 15_000,
     callSeenAtMs: 1,
     callTurn: { attemptId: ATTEMPT, turnEpoch: 1 },
+    callStatus: "failed",
     stopRow: { attemptId: ATTEMPT, turnEpoch: 1, settledBy: "interrupt_requested", failed: false },
     status: "interrupted",
     end: { how: "stop", sentAtMs: 2, turnOpen: true, accepted: true, answer: "stop delivered" },
@@ -324,7 +325,7 @@ describe("claim-time fence check (Fable 15:14 UTC)", () => {
     const cancelled = fence({ ...laterTurn, publication: fenceEvidence([]) });
     assert.include(
       renderFenceCheckReport([cancelled]),
-      "- Cancelled before claim: in 0 of 1 Stop and interrupt trials",
+      "- Cancelled before claim: the turn's end cancelled the publish call in 0 of 1",
     );
     // Sol S12: a Stop record from before the Stop row was read is unverified, not a crash.
     const { stopRow: _, ...older } = fence();
@@ -334,31 +335,45 @@ describe("claim-time fence check (Fable 15:14 UTC)", () => {
     );
   });
 
-  it("prints a cancelled call apart from the fence check (Fable 16:14 UTC)", () => {
-    const cancelled = fence({ publication: fenceEvidence([]) });
-    const report = renderFenceCheckReport([cancelled]);
-    assert.include(report, "- Cancelled before claim: in 1 of 1 Stop and interrupt trials");
-    // Sol S8: no end of the call's turn, another attempt, or incomplete evidence is not counted.
+  it("reports only what the trials recorded (Fable 16:42 and 17:00 UTC)", () => {
+    const refused = fence();
+    const silent = fence({ publication: fenceEvidence([]) });
+    const report = renderFenceCheckReport([refused, silent]);
+    assert.include(
+      report,
+      "- Cancelled before claim: the turn's end cancelled the publish call in 2 of 2",
+    );
+    assert.include(report, "- Refused with `stale_fence`: 1 of 2 Stop and interrupt trials.");
+    assert.include(
+      report,
+      "- Fixture failures (the turn ended and the claim delay passed, but the gate recorded no event): 1 of 2",
+    );
+    assert.notInclude(report, "pending");
+    assert.notInclude(report, "Limit (Fable 16:14 UTC)");
+    // Zero effect events after the delay is a fixture failure, not a pass.
+    assert.include(
+      fenceCheckOutcome(silent).holds.find(
+        (each) => each.part === "effect.blocked with stale_fence",
+      )?.why,
+      "a fixture failure",
+    );
+    // A call that completed was not cancelled; unverified or incomplete trials are not counted.
     for (const not of [
-      fence({ publication: fenceEvidence([]), turnMarkers: [] }),
-      fence({ publication: fenceEvidence([]), attemptId: "att:2" }),
-      fence({ publication: fenceEvidence([]), incomplete: "x" }),
+      fence({ callStatus: "completed" }),
+      fence({ turnMarkers: [] }),
+      fence({ attemptId: "att:2" }),
+      fence({ incomplete: "x" }),
     ])
       assert.include(
         renderFenceCheckReport([not]),
-        "- Cancelled before claim: in 0 of 1 Stop and interrupt trials",
+        "- Cancelled before claim: the turn's end cancelled the publish call in 0 of 1",
       );
-    assert.include(
-      report,
-      "- Claim-time fence check: not yet exercised live; pending the fixture change.",
-    );
-    assert.include(report, "does not show that the agent tried to publish");
   });
 
   it("claims nothing about the fixture when no Stop or interrupt trial ran (Sol S14)", () => {
     const report = renderFenceCheckReport([fence({ variant: "control", end: null })]);
-    assert.include(report, "- No Stop or interrupt trial ran");
-    assert.notInclude(report, "pending the fixture change");
+    assert.include(report, "- No Stop or interrupt trial ran.");
+    assert.notInclude(report, "Cancelled before claim");
   });
 
   it("reports under its own heading with the delay value", () => {
