@@ -141,6 +141,8 @@ const entry = (
             notApplied: null,
             verified: null,
             escalation: null,
+            escalationRecipient: null,
+            escalationRecipientMissingReason: null,
             blockedEscalation: null,
             duplicateAtMs: null,
             stoppedBy: null,
@@ -357,6 +359,55 @@ describe("FactorySteeringComposerView", () => {
       .toBeVisible();
     await expect.element(screen.getByText(/factory checks whether/)).not.toBeInTheDocument();
     await expect.element(screen.getByTestId("factory-command-frozen")).not.toBeInTheDocument();
+  });
+
+  // Fable 19:53/19:59 UTC: an escalation names who received it, or says nobody could.
+  it("says who an ambiguous hold escalated to, or that nobody could receive it", async () => {
+    const ambiguous = (status: Parameters<typeof entry>[1]) =>
+      entry(
+        {
+          holds: [
+            {
+              holdId: SteeringHoldId.make("hold:1"),
+              commandId,
+              stepId: ios.stepId,
+              state: "held",
+              classification: "ambiguous",
+            },
+          ],
+        },
+        status,
+      );
+    const owner = SteeringAuthorId.make("pm:owner");
+    const cases = [
+      [
+        { escalation: "owner", escalationRecipientMissingReason: "no_project_owner" },
+        "Publishing held: unclear whether this changes the plan, escalated with no project owner to receive it",
+      ],
+      [
+        { escalation: "author", escalationRecipientMissingReason: "no_author" },
+        "Publishing held: unclear whether this changes the plan, escalated with no author to receive it",
+      ],
+      [
+        { escalation: "owner", escalationRecipient: owner },
+        "Publishing held: unclear whether this changes the plan. The project owner, pm:owner, was asked",
+      ],
+    ] as const;
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ entries: [ambiguous(cases[0][0])] })} />,
+    );
+    for (const [status, text] of cases) {
+      await screen.rerender(
+        <FactorySteeringComposerView {...props({ entries: [ambiguous(status)] })} />,
+      );
+      await expect.element(screen.getByText(text)).toBeVisible();
+      if ("escalationRecipientMissingReason" in status) {
+        await expect.element(screen.getByText(/project owner was asked/)).not.toBeInTheDocument();
+        await expect
+          .element(screen.getByText(/escalated to the project owner/i))
+          .not.toBeInTheDocument();
+      }
+    }
   });
 
   it("shows an instruction as unsent while this browser is offline", async () => {

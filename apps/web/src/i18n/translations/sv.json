@@ -22559,8 +22559,15 @@
   ],
   "2f67ab5c12ce202b": "Factoryn har kontrollerat detta; publiceringen hålls kvar tills frysningen hävs",
   "2c0df42e0b40009b": "Publiceringen hålls tillbaka medan factoryn kontrollerar om detta ändrar planen",
-  "7ddbaccad28a71a4": "Publiceringen hålls tillbaka: oklart om detta ändrar planen. Projektägaren har tillfrågats",
+  "b41ba55f45c5f24f": "Publiceringen hålls tillbaka: oklart om detta ändrar planen; eskalerat utan någon projektägare som kan ta emot det",
+  "8d0a86ab919656fb": "Publiceringen hålls tillbaka: oklart om detta ändrar planen; eskalerat utan någon författare som kan ta emot det",
   "12c40e7487dc6330": "Publiceringen hålls tillbaka: oklart om detta ändrar planen. Berätta för factoryn vilket det är",
+  "7ddbaccad28a71a4": "Publiceringen hålls tillbaka: oklart om detta ändrar planen. Projektägaren har tillfrågats",
+  "e8c4796f4540634d": [
+    "Publiceringen hålls tillbaka: oklart om detta ändrar planen. Projektägaren, ",
+    ["recipient"],
+    ", har tillfrågats"
+  ],
   "db329d07845b1cf6": "Detta ändrar planen; tidigare bevis för de berörda stegen räknas inte längre",
   "b9a5374b487fa821": "Detta ändrar inte planen; publiceringen fortsätter",
   "423bf0fb5c489b8d": "Bekräfta",

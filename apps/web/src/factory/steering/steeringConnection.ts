@@ -71,6 +71,8 @@ const NO_STATUS: SteeringCommandStatus = {
   notApplied: null,
   verified: null,
   escalation: null,
+  escalationRecipient: null,
+  escalationRecipientMissingReason: null,
   blockedEscalation: null,
   duplicateAtMs: null,
   stoppedBy: null,

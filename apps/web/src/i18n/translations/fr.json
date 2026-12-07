@@ -22816,8 +22816,15 @@
   ],
   "2f67ab5c12ce202b": "La factory a vérifié ceci ; la publication reste suspendue jusqu'à la levée du gel",
   "2c0df42e0b40009b": "La publication est suspendue pendant que la factory vérifie si cela change le plan",
-  "7ddbaccad28a71a4": "Publication suspendue : on ne sait pas si cela change le plan. Le propriétaire du projet a été sollicité",
+  "b41ba55f45c5f24f": "Publication suspendue : on ne sait pas si cela change le plan ; escaladé sans propriétaire du projet pour le recevoir",
+  "8d0a86ab919656fb": "Publication suspendue : on ne sait pas si cela change le plan ; escaladé sans auteur pour le recevoir",
   "12c40e7487dc6330": "Publication suspendue : on ne sait pas si cela change le plan. Indiquez à la factory ce qu’il en est",
+  "7ddbaccad28a71a4": "Publication suspendue : on ne sait pas si cela change le plan. Le propriétaire du projet a été sollicité",
+  "e8c4796f4540634d": [
+    "Publication suspendue : on ne sait pas si cela change le plan. Le propriétaire du projet, ",
+    ["recipient"],
+    ", a été sollicité"
+  ],
   "db329d07845b1cf6": "Cela change le plan ; les preuves antérieures des étapes concernées ne comptent plus",
   "b9a5374b487fa821": "Cela ne change pas le plan ; la publication continue",
   "423bf0fb5c489b8d": "Confirmer",
