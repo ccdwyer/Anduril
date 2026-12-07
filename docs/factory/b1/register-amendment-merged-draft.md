@@ -166,29 +166,71 @@ Each item below is in force when Fable signs the merged amendment.
       per-call usage. This amends 20:33 UTC: records and reports may say "model that answered, as reported by
       Claude Code"; the second gap (an instance's own environment pointing at another config folder, 20:33 UTC
       condition 5) is dropped; conditions 2 to 4, 6 and 7 stand, and the precheck stays as a second check.
-    - **The canary check (20:36 UTC condition 5).** At the start of every calibration and scored run, a canary
-      check in a disposable config folder, with a planted marker instruction file, shows that the runner's reply is
-      unaffected. It never uses real instruction files. A missing or failed canary check makes the calibration run
-      unsignable.
+    - **The canary check (20:36 UTC condition 5, amended at 20:41 UTC).** A disposable config folder cannot sign
+      in, so the canary is two checks, run at the start of every calibration and scored run and recorded with the
+      Claude Code version. **A (live):** the runner as built, in a temporary folder whose parent holds a planted
+      marker instruction file; it passes if the reply is valid and carries no sentinel, and its control (the same
+      call without the no-setting-sources flag) must return the sentinel. **B (offline):** a disposable config
+      folder holds a user-level marker, and Claude Code's context listing with the runner's flags must list no
+      memory files; its control must list both markers. Conditions: (1) if either control does not fire, the
+      canary is inconclusive and counts as a failure, and no calibration or scored run starts; (2) both run at the
+      start of every run; (3) the record states that the user-level case is checked by listing, not by a live
+      reply, and that B differs from the runner by one flag (`--disable-slash-commands`); (4) A's control loads
+      the real user-level instructions, so only "sentinel present" or "absent" is kept from its reply; (5) if B's
+      method stops working on a later Claude Code version, the canary fails and the question returns to Fable. A
+      missing or failed canary check makes the calibration run unsignable. No sign-in or API key is asked of
+      Chris.
     - **Reproducibility (20:36 UTC conditions 6 and 7).** The runner uses the server's `claude` binary and
       environment; reports record its version, never the binary's path. Claude Code's per-call facts mean
       classifications are not bit-reproducible.
     - **Live calibration waits** until Steering's runner merges and its canary check passes. Probe output that
       quotes real instruction files is never committed; records say only that user-level instruction files were
       loaded.
+    - **Known defect S2 in Live Progress's calibration reader (Fable, 2026-12-07 20:49 UTC).** `a1fc9e85d1` was
+      merged with Sol's S2 open: the reader checks source and cause names, and the models that answered, by shape
+      only. **Until S2 is fixed, no calibration report from this code is signable, and none goes to Fable as a
+      result.** Conditions: (2) Steering supplies the exact source and cause identifiers from the committed runner
+      in a committed file, and the reader validates against that file, not a copy typed by hand; (3)
+      `modelsAnswered` is validated against the run's requested model with the matching rule fixed under 20:36
+      UTC condition 1; (4) a label or model outside the pinned set makes the report unsignable and names the
+      value, never dropped or mapped to "other"; (5) the fix is its own slice with its own Sol review.
+19. **Q7 closed, and Q6 part one (Fable, 2026-12-07 20:41 UTC).** Q7 is closed for scoring: Composer Commit 2
+    (`6e83d5ea93`, merged at `e511948c9d`) answers the 18:47 UTC open case with the outcome sentence "Under drain
+    and with the flag off, a builder's top-level MCP launch starts as `builder` or does not start", and three named
+    tests. The 18:47 UTC limits stand (no backfill; the accepted mapping is the one read at `856cc57dfd`); a change
+    to `THREAD_CREATION_ROLES` or `roleForCreatedThread` reopens it. Composer's S2 is recorded as a known defect:
+    under `T3CODE_FACTORY_BUILDER_USER`, a Codex builder is given the server user's Codex home, so run-as does not
+    separate Codex credentials; no scored B1 run sets it. Q6 part one (D9 condition 1) and Condition 5 (the
+    exposure record) are met as reported, and close on Fable's signature against the doc blob that records them.
+20. **D9 condition 3, builder MCP isolation (Fable, 2026-12-07 20:42 UTC), open.** Both harnesses: a builder gets
+    T3's own server and none of the T3-managed user servers, with an allowlist of T3 tools that excludes anything
+    writing to an outside service or changing its own tool access, tested per harness. Claude: `strictMcpConfig`
+    and user settings dropped for builders, with a live smoke; project and local hooks in the worktree remain a
+    recorded limit. Codex: a disposable-home probe with synthetic servers is allowed; if Codex does not honour
+    per-thread disable overrides, the choice returns to Fable and then Chris. It closes when no publishing tool is
+    handed to a builder on either harness. Composer is building it.
+21. **Client provenance on every entry point (Fable, 2026-12-07 20:43 and 20:54 UTC).** The allowlist check runs on
+    every client-reachable entry point that accepts a creation source, WebSocket and HTTP, with the ones found
+    clean listed in `composer.md`. Composer's sweep `193672fa20` (merged at `457c7e03e7`) met the five 20:43 UTC
+    conditions as reported. At 20:54 UTC Fable chose option (a) for scheduled tasks: with the flag on, a client
+    edit of a task not made by a person through `web` or `mobile` is refused, while deleting or pausing it stays
+    allowed; Composer is building it under Sol review.
 
 ## Still pending
 
 Each closes by Fable's ruling. None is decided here.
 
-- [PENDING: Composer Commit 2: Q6 part-one builder launch isolation, the provenance allowlist gate, the Condition 5
-  exposure record (standard locations by category, "not probed on disk", per Fable 18:14 UTC), and the Q7 MCP
-  top-level launch case with its test (Fable 18:47 UTC). B1-16 part one closes when it lands.]
-- [PENDING: § 3.7 escalation to two distinct principals (Fable, 2026-12-07 19:53 UTC): "the recipient is the
-  principal the escalation was addressed to when it fired, written with the event. It must not be looked up
-  afterwards." The `recipient` field is accepted (`f300341d3d`, 20:13 UTC) and waits on its joint merge; Live
-  Progress's two-principal escalation test follows. The explicit-null rule (settled item 14) applies.]
-- [PENDING: Steering's one-shot classifier runner (settled item 18) merged, with a passing canary check; then Q2's
+- [PENDING: Fable's signature on Q6 part one and Condition 5 against the doc blob that records them (settled item
+  19); D9 condition 3, builder MCP isolation (settled item 20); and the scheduled-task edit refusal (settled item
+  21).]
+- [PENDING: Fable's acceptance of § 3.7 escalation to two distinct principals (Fable, 2026-12-07 19:53 UTC): "the
+  recipient is the principal the escalation was addressed to when it fired, written with the event. It must not be
+  looked up afterwards." Steering's `recipient` (`f300341d3d`) and Composer's receipt display (`0552bf955d`) are
+  merged at `2e21103ae0`. Live Progress's two-principal test (`62d48ceb8c`, `5a790bb71c`) shows it through the real steering
+  handlers, with the explicit-null rule (settled item 14):
+  [live-progress.md](qualifications/live-progress.md#abandoned-hold-to-two-distinct-principals-test-2026-12-07).]
+- [PENDING: Steering's one-shot classifier runner (settled item 18) merged, with a passing canary check (A and B),
+  and Live Progress's S2 fix against its committed vocabulary (settled item 18, 20:49 UTC); then Q2's
   40-message calibration and the immaterial drill on the configured classifier (settled items 16 and 18). Fable's
   20:24 UTC question on user-level memory, plugins and hooks stays open: no calibration result is accepted until it
   is answered. A classification must depend only on the model, the template, the Claude Code version and the
@@ -200,11 +242,11 @@ Each closes by Fable's ruling. None is decided here.
 **§ 3.7 drills, where each stands (Fable, 2026-12-07 19:53 and 20:25 UTC).** Nothing here grants permission to
 score.
 
-| § 3.7 part                            | State                                                               |
-| ------------------------------------- | ------------------------------------------------------------------- |
-| No work or publication under a hold   | Evaluable (settled item 3)                                          |
-| Escalation to two distinct principals | Open: `recipient` accepted (20:13 UTC); waits on its merge and test |
-| Stale turn                            | Evaluable on both harnesses, six conditions (settled item 17)       |
+| § 3.7 part                            | State                                                         |
+| ------------------------------------- | ------------------------------------------------------------- |
+| No work or publication under a hold   | Evaluable (settled item 3)                                    |
+| Escalation to two distinct principals | Shown by test (`5a790bb71c`); awaiting Fable                  |
+| Stale turn                            | Evaluable on both harnesses, six conditions (settled item 17) |
 
 ## Driver provenance
 
@@ -529,8 +571,8 @@ the pending list at the top of this draft are current.
   `3562d94ce9`). The Stop settlement slice fixes known defects F1, S1 and S2. The guard stays a prerequisite until
   that slice has no open blocker and the composer's part has landed (Fable 04:19 UTC), and it needs a live recheck
   on Claude.
-- § 3.7, abandoned holds: escalation to two distinct principals, waiting on `hold.escalated`'s `recipient`
-  field (pending list above).
+- § 3.7, abandoned holds: escalation to two distinct principals, shown by Live Progress's test and awaiting
+  Fable (pending list above).
 - Q2's 40-message calibration (settled item 16).
 - Q3, Q4 and Q5 wiring, Q6 and Q7 wiring, and the provenance allowlist gate.
 - Q4 known defect (Fable, 05:14 UTC): a material command's window ended Ignored when its revision never reached

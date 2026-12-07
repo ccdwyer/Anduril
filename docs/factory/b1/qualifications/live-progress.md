@@ -1407,14 +1407,93 @@ A precheck refusal is listed in the B1 report with its cause. The reports also s
 - the precheck does not see a policy delivered another way, such as an MDM profile, and this limit applies to this
   Mac only.
 
+**Known defect S2 (Fable 20:49 UTC).** `a1fc9e85d1` was merged with Sol's S2 open. The reader checks source and
+cause names, and the models that answered, by shape only. **Until S2 is fixed, no calibration report from this
+code is signable, and none goes to Fable as a result.**
+
+- The fix validates source and cause names against the identifiers Steering commits with its runner, read from
+  that committed file, not typed by hand.
+- It checks `modelsAnswered` against the run's requested model with the matching rule fixed under 20:36 UTC
+  condition 1.
+- A value outside the pinned set makes the report unsignable and names the value.
+- It is its own slice with its own Sol review.
+
+**Canary, amended (Fable 20:41 UTC).** The canary is two checks, A (live, a parent-folder marker) and B (offline,
+a user-level marker found by listing), each with a control that must fire. An inconclusive canary is a failure. The
+verdicts file's `canary` still records one result; recording A and B separately belongs with the S2 slice.
+
 **Still open:**
 
-- Live calibration waits for Steering's runner to merge and pass its canary check.
+- Live calibration waits for Steering's runner to merge and pass its canary check, and for the S2 fix.
 - Fable's 20:24 UTC question (user-level memory, plugins and hooks) is unanswered, so no calibration result is
   accepted yet.
 - A precheck refusal during a scored trial cannot be listed from trial records yet. Steering records it as cause
   `error`, and the driver will list it once Steering records a distinct cause.
 - The canary check at the start of a scored run is in the checklist. No trial record carries it yet.
+
+**Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Abandoned hold to two distinct principals, test (2026-12-07)
+
+**What is shown.** Fable 03:16 and 19:53 UTC ask that an abandoned hold escalate to the author and then to a
+different principal, the project owner, each written with the event when it fired. Fable 19:59 UTC adds the
+explicit-null rule. Steering's `recipient` (`f300341d3d`) and Composer's receipt display (`0552bf955d`) are merged
+at `2e21103ae0`. `62d48ceb8c` and `5a790bb71c` add three tests to `SteeringTwoPrincipals.test.ts`. It is a
+test-only change, with no Steering production code changed.
+
+**How.** Each test runs through:
+
+- the real steering RPC;
+- the real factory coordinator;
+- a `SteeringIdentity` with person A as the author and a separate project owner. It answers the owner only for
+  the test's own request, and another principal for any other request.
+
+Person A sends a steer through the RPC. With no classifier model it is held ambiguous and never clarified. Each
+test then runs the runtime's own escalation sweep (`escalateDue`) on the default deadlines (10 and 30 minutes),
+under a test clock.
+
+The events and the composer state are read right after each deadline. The project owner is changed just before
+the owner deadline and again just after it. So the owner's event must name the owner at the moment it fired, and
+a reread after the later change must be unchanged. Both escalations must carry the held hold's id and person A's
+command.
+
+**Named owner:**
+
+- At 10 minutes, `hold.escalated` fires at the author level, addressed to person A.
+- At 30 minutes, it fires at the owner level, addressed to the project owner, a different principal.
+- The composer state shows each recipient in turn.
+
+**No project owner:**
+
+- The owner-level event still fires. `recipient` is present and null, never omitted or empty, with
+  `recipientMissingReason` `no_project_owner`.
+- The composer shows the same.
+
+**An author that does not read as a principal** (a hand-written store; the RPC always names the author): the
+author-level event is null with `no_author`.
+
+**In every case:**
+
+- the hold stays held through 10 more hours;
+- the sweeps send nothing more to the agent;
+- the intent revision stays at 0.
+
+The steer itself reaches the agent with its revision pending; the hold is on the revision.
+
+**The report reader on real events.** Live Progress's `abandoned.ts` reader runs on the request's whole event
+stream, as the server wrote it.
+It counts two named recipients with no anomaly. With no owner, it counts one named recipient and one anomaly,
+listed with its trial, level and `no_project_owner`. With the unreadable author it gives `none` with `no_author`.
+
+**What this does not show.** It runs the sweep directly under a test clock, not the 5-second worker or a live
+agent. It uses the default deadlines, not the drill's shortened ones.
+
+**Checks:**
+
+- the steering tests pass, 26 files and 463 tests;
+- the server typecheck is clean;
+- lint is clean.
 
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).
