@@ -55,7 +55,11 @@ import {
   withMetrics,
 } from "../observability/Metrics.ts";
 import * as FactoryBuilderSessions from "../factory/builder/BuilderSessions.ts";
-import { BUILDER_MCP_TOOLS, builderMcpCapabilities } from "../factory/builder/BuilderIsolation.ts";
+import {
+  builderAllowedMcpTools,
+  builderMcpCapabilities,
+} from "../factory/builder/BuilderIsolation.ts";
+import * as FactoryPublishFixture from "../factory/steering/FactoryPublishFixture.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -815,6 +819,8 @@ export const layerWithOptions = (
                     resolved.capabilities.has("preview") === granted.has("preview") &&
                     resolved.capabilities.has("device") === granted.has("device") &&
                     resolved.capabilities.has("pull-requests") === granted.has("pull-requests") &&
+                    // A builder's tools follow the publish fixture's switch, which is fixed for the
+                    // server's life, so a reused builder credential still carries the right ones.
                     (resolved.tools !== undefined) === builder &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
@@ -868,7 +874,12 @@ export const layerWithOptions = (
                   ...(builder
                     ? {
                         withheld: new Set([...capabilities].filter((name) => !granted.has(name))),
-                        tools: BUILDER_MCP_TOOLS,
+                        // The same switch that registers the fixture's tool (Fable 21:56 UTC).
+                        tools: builderAllowedMcpTools(
+                          yield* FactoryPublishFixture.enabled.pipe(
+                            Effect.orElseSucceed(() => false),
+                          ),
+                        ),
                       }
                     : {}),
                   subagent,

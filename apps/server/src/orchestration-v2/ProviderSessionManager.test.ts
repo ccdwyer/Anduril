@@ -33,6 +33,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -67,6 +68,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { builderAllowedMcpTools } from "../factory/builder/BuilderIsolation.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
@@ -1457,9 +1459,10 @@ const insertBuilderRow = (sql: SqlClient.SqlClient, threadId: ThreadId) => sql`
   ) VALUES (${threadId}, 'builder', ${threadId}, ${threadId}, 'web/root', 'test', 0)
 `;
 
-it.effect(
-  "ProviderSessionManagerV2 starts a builder isolated, without publication tools, alone (B1-16)",
-  () =>
+// The fixture's tool joins a builder's list only with Steering's publish fixture on (Fable 21:56 UTC).
+it.effect.each([false, true])(
+  "ProviderSessionManagerV2 starts a builder isolated, without publication tools, alone (B1-16; fixture %s)",
+  (fixture) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const mcpConfigs = yield* Ref.make<
@@ -1489,12 +1492,18 @@ it.effect(
           providerInstanceId: modelSelection.instanceId,
           threadId: builderThreadId,
         });
-        yield* manager.open({
-          threadId: builderThreadId,
-          providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        });
+        yield* manager
+          .open({ threadId: builderThreadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(
+            Effect.provide(
+              Layer.succeed(
+                ConfigProvider.ConfigProvider,
+                ConfigProvider.fromUnknown(
+                  fixture ? { T3CODE_FACTORY: true, T3CODE_FACTORY_PUBLISH_FIXTURE: true } : {},
+                ),
+              ),
+            ),
+          );
         assert.deepStrictEqual(yield* Ref.get(opened), [{ runAsUser: null }]);
 
         const token = (yield* Ref.get(mcpConfigs))
@@ -1504,6 +1513,7 @@ it.effect(
         assert.isTrue(resolved?.capabilities.has("orchestration"));
         assert.isFalse(resolved?.capabilities.has("pull-requests"));
         assert.isFalse(resolved?.capabilities.has("issues"));
+        assert.deepStrictEqual(resolved?.tools, builderAllowedMcpTools(fixture));
         assert.deepStrictEqual(
           yield* sql`
           SELECT thread_id, role, isolation, run_as_user, driver FROM factory_session_launches
