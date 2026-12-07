@@ -96,7 +96,14 @@ export async function runCalibration(input: {
     templateHash: input.templateHash,
     ...(input.driver === null ? {} : { driver: input.driver }),
   };
-  const canary = { model, ...(await ports.canary()) };
+  // Sol R2 S2: once the version is known, a canary that cannot run is recorded as a stopped run.
+  let result: SteeringClassifierRunner.CanaryResult;
+  try {
+    result = await ports.canary();
+  } catch (cause) {
+    return { run: { ...base, verdicts: [] }, stopped: `canary did not run (${why(cause)})` };
+  }
+  const canary = { model, ...result };
   if (!canary.passed) return { run: { ...base, canary, verdicts: [] }, stopped: "canary failed" };
   if (canary.runtimeVersion !== runtimeVersion)
     return {
@@ -108,6 +115,12 @@ export async function runCalibration(input: {
     return {
       run: { ...base, canary, precheck: { start }, verdicts: [] },
       stopped: `precheck refused at the start (${start.cause})`,
+    };
+  // Sol R2 S13: a version change before the first call already holds the run; classify nothing.
+  if (start.runtimeVersion !== runtimeVersion)
+    return {
+      run: { ...base, canary, precheck: { start }, verdicts: [] },
+      stopped: `Claude Code changed to ${start.runtimeVersion} before the first call`,
     };
   const verdicts: Array<CalibrationVerdict> = [];
   for (const message of corpus)

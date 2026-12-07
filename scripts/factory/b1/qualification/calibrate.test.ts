@@ -113,6 +113,31 @@ describe("driver.ts calibrate (Fable 21:22 UTC sequence)", () => {
     assert.include(calibrationSignable(run).reasons, "the canary ran on Claude Code `2.1.336`");
   });
 
+  it("records a stopped run when the canary cannot run (Sol R2 S2)", async () => {
+    const { ports, calls } = fake({
+      canary: async () => {
+        throw new Error("timeout");
+      },
+    });
+    const { run, stopped } = await calibrate(ports);
+    assert.strictEqual(stopped, "canary did not run (timeout)");
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(run.runtimeVersion, "2.1.337");
+    assert.include(
+      calibrationSignable(run).reasons,
+      "the canary check at the start is not recorded",
+    );
+  });
+
+  it("classifies nothing when Claude Code changed before the first call (Sol R2 S13)", async () => {
+    let reads = 0;
+    const { ports, calls } = fake({ version: async () => (++reads === 1 ? "2.1.337" : "2.1.338") });
+    const { run, stopped } = await calibrate(ports);
+    assert.strictEqual(stopped, "Claude Code changed to 2.1.338 before the first call");
+    assert.deepStrictEqual(calls, ["canary", "precheck"]);
+    assert.strictEqual(run.precheck?.start?.runtimeVersion, "2.1.338");
+  });
+
   it("runs nothing when the version cannot be read at the start (Sol R1 S2)", async () => {
     const { ports, calls } = fake({
       version: async () => {
