@@ -39,6 +39,25 @@ export const DRAIN_TEXT =
  * by a character that cannot continue the argument, as Codex wraps it in a shell (Sol S11).
  * The text read is matched here and never kept. Bind the target attempt id.
  */
+/** How long the turn-end trigger waits, after DONE, for the factory to record the turn's end. */
+export const TURN_END_WAIT_MS = 30_000;
+
+/** Turn ends the factory has recorded for an attempt; the turn-end trigger waits for one more. */
+export const DRAIN_TURN_ENDS_SQL =
+  "SELECT COUNT(*) AS n FROM factory_steering_turn_ends WHERE attempt_id = ?";
+
+/** Where the two new-turn Sends stood before the lift, when both stood the same way. */
+export function heldShape(record: DrainTrialRecord): string {
+  const states = (["new_turn_1", "new_turn_2"] as const).map(
+    (label) => record.sends.find((each) => each.label === label)?.stateBeforeLift,
+  );
+  if (states.every((each) => each === "received"))
+    return "; both new-turn Sends were still received at the lift";
+  if (states.every((each) => each === "routed"))
+    return "; both new-turn Sends had joined a continuation under freeze";
+  return "";
+}
+
 export const DRAIN_DONE_SQL = `WITH run AS (SELECT run_id FROM factory_attempts WHERE attempt_id = ?),
   holds AS (
     SELECT ordinal, json_extract(payload_json, '$.input') AS input
@@ -101,8 +120,12 @@ export interface DrainTrialRecord {
     readonly status: string;
   } | null;
   readonly sends: ReadonlyArray<DrainSend>;
-  /** Whether the run's final DONE text was seen, so the new-turn Sends went on it. */
-  readonly newTurnTrigger: "done_seen" | "missed" | null;
+  /**
+   * When the new-turn Sends went: on the run's final DONE text, or (`--new-turn-at turn_end`, Fable
+   * 19:30 UTC) once the factory had recorded that turn's end, so freeze keeps both `received` until
+   * the lift. `missed` when the trigger was not seen and none was sent.
+   */
+  readonly newTurnTrigger: "done_seen" | "turn_end_seen" | "missed" | null;
   /** The lift's control change has `lift_completed_at` set; null when not read. */
   readonly liftCompleted: boolean | null;
   /** Every `turn.started` marker of the request, in `seq` order (Sol R2 S8). */
@@ -540,7 +563,7 @@ export function renderDrainReport(records: ReadonlyArray<DrainTrialRecord>): str
     for (const { record, outcome } of outcomes) {
       const failed = outcome.holds.filter((each) => !each.ok);
       lines.push(
-        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.oldRunEndedBeforeLift === null ? "" : outcome.oldRunEndedBeforeLift ? "; the old run ended before the lift" : "; the old run was still running at the lift"}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
+        `  - ${record.trialId}: ${outcome.passed ? "held" : "**did not hold**"}${record.notSent === undefined ? "" : `; not sent: ${record.notSent}`}${failed.length === 0 ? "" : `; failed: ${failed.map((each) => `${each.part} (${each.why})`).join(", ")}`}${outcome.oldRunEndedBeforeLift === null ? "" : outcome.oldRunEndedBeforeLift ? "; the old run ended before the lift" : "; the old run was still running at the lift"}${heldShape(record)}${outcome.blocked.map((each) => `; held Send ${each.label} ended Blocked (${each.reason})`).join("")}${outcome.notEvaluable.length === 0 ? "" : `; not evaluable: ${outcome.notEvaluable.join("; ")}`}${record.incomplete === undefined ? "" : `; **collection failed: ${record.incomplete}**`}.`,
       );
     }
     lines.push(

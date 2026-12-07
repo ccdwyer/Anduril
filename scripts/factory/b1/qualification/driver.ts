@@ -142,6 +142,8 @@ import {
   DRAIN_STOCK_REQUEST,
   DRAIN_TEXT,
   DRAIN_TRIALS,
+  DRAIN_TURN_ENDS_SQL,
+  TURN_END_WAIT_MS,
   type DrainPhase,
   type DrainSend,
   type DrainSendLabel,
@@ -2211,6 +2213,7 @@ async function runDrainTrial(
   model: string,
   port: number,
   outDir: string,
+  newTurnAt: "done" | "turn_end" = "done",
 ): Promise<void> {
   const startedAtMs = Date.now();
   // Read once, before the server starts: a commit made mid-trial must not rename the driver.
@@ -2496,10 +2499,24 @@ async function runDrainTrial(
           if (!seen) await sleep(END_OF_TURN_POLL_MS);
         }
         newTurnTrigger = seen ? "done_seen" : "missed";
+        // Fable 19:30 UTC: after DONE, wait for the factory to record that turn's end, so no open
+        // turn takes the Sends and freeze keeps both received until the lift.
+        if (seen && newTurnAt === "turn_end") {
+          const ends = db.prepare(DRAIN_TURN_ENDS_SQL);
+          const endsAt = () => (ends.get(last.attemptId) as { n: number }).n;
+          const before = endsAt();
+          const deadline = Date.now() + TURN_END_WAIT_MS;
+          let ended = false;
+          while (!ended && Date.now() < deadline) {
+            ended = endsAt() > before;
+            if (!ended) await sleep(END_OF_TURN_POLL_MS);
+          }
+          newTurnTrigger = ended ? "turn_end_seen" : "missed";
+        }
       } finally {
         db.close();
       }
-      if (newTurnTrigger === "done_seen") {
+      if (newTurnTrigger === "done_seen" || newTurnTrigger === "turn_end_seen") {
         await Promise.all([send("new_turn_1", last), send("new_turn_2", last)]);
       }
       await thread;
@@ -4733,7 +4750,7 @@ async function main(argv: ReadonlyArray<string>) {
     const [outDir, harness, model, given] = rest;
     if (outDir === undefined || model === undefined) {
       throw new Error(
-        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain|publication_hold|publication_control|immaterial|stale_turn] [--trials N] [--base-port P]",
+        "usage: driver.ts drill <out-dir> <claudeAgent|codex> <model> [competing_sends|abandoned_hold|abandoned_hold_late|drain|publication_hold|publication_control|immaterial|stale_turn] [--trials N] [--base-port P] [--new-turn-at turn_end (drain only)]",
       );
     }
     if (harness !== "claudeAgent" && harness !== "codex")
@@ -4773,7 +4790,15 @@ async function main(argv: ReadonlyArray<string>) {
     }
     if (drill === "drain") {
       for (let trial = 0; trial < option("--trials", DRAIN_TRIALS); trial += 1) {
-        await runDrainTrial(harness, model, port, outDir);
+        await runDrainTrial(
+          harness,
+          model,
+          port,
+          outDir,
+          rest.includes("--new-turn-at") && rest[rest.indexOf("--new-turn-at") + 1] === "turn_end"
+            ? "turn_end"
+            : "done",
+        );
       }
       return;
     }

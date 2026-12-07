@@ -5,9 +5,11 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   DRAIN_DONE_SQL,
+  DRAIN_TURN_ENDS_SQL,
   type DrainSend,
   CONTINUATION_REFUSED_NOT_EVALUABLE,
   drainOutcome,
+  heldShape,
   type DrainTrialRecord,
   liftGatheringNotEvaluable,
   NEW_TURN_NOT_EVALUABLE,
@@ -726,7 +728,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     ]);
     assert.include(
       renderDrainReport([blocked]),
-      "  - drill-drain-1: held; held Send new_turn_2 ended Blocked (target_kept_changing); not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
+      "  - drill-drain-1: held; both new-turn Sends were still received at the lift; held Send new_turn_2 ended Blocked (target_kept_changing); not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
     );
     assert.deepStrictEqual(drainOutcome(record()).blocked, []);
     // A Block the automatic re-route superseded is not reported as the end.
@@ -741,6 +743,51 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     assert.deepStrictEqual(rerouted.blocked, []);
   });
 
+  it("names where both new-turn Sends stood at the lift (Fable 19:30 UTC)", () => {
+    assert.strictEqual(
+      heldShape(record({ newTurnTrigger: "turn_end_seen" })),
+      "; both new-turn Sends were still received at the lift",
+    );
+    const joined = record({
+      sends: [
+        sent("under_drain", "delivered", 2),
+        sent("open_turn_under_freeze", "waiting_on_tool", 3),
+        sent("new_turn_1", "routed", 4),
+        sent("new_turn_2", "routed", 5),
+      ],
+    });
+    assert.strictEqual(
+      heldShape(joined),
+      "; both new-turn Sends had joined a continuation under freeze",
+    );
+    const mixed = record({
+      sends: [
+        sent("under_drain", "delivered", 2),
+        sent("open_turn_under_freeze", "waiting_on_tool", 3),
+        sent("new_turn_1", "routed", 4),
+        sent("new_turn_2", "received", 5),
+      ],
+    });
+    assert.strictEqual(heldShape(mixed), "");
+    assert.include(
+      renderDrainReport([record()]),
+      "; both new-turn Sends were still received at the lift",
+    );
+  });
+
+  it("counts only the attempt's recorded turn ends for the turn-end trigger", () => {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE factory_steering_turn_ends (
+      attempt_id TEXT NOT NULL, turn_epoch INTEGER NOT NULL, ended_at TEXT NOT NULL,
+      continuation TEXT, PRIMARY KEY (attempt_id, turn_epoch));
+      INSERT INTO factory_steering_turn_ends VALUES ('att:1', 1, 't', NULL), ('att:2', 1, 't', NULL);`);
+    const count = () => (db.prepare(DRAIN_TURN_ENDS_SQL).get("att:1") as { n: number }).n;
+    assert.strictEqual(count(), 1);
+    db.exec("INSERT INTO factory_steering_turn_ends VALUES ('att:1', 2, 't', NULL)");
+    assert.strictEqual(count(), 2);
+    db.close();
+  });
+
   it("reports each trial and what it cannot show yet", () => {
     const report = renderDrainReport([
       record(),
@@ -749,7 +796,7 @@ describe("drain during an active run (§ 3.7, B1-18, Fable Q5)", () => {
     assert.include(report, "- drain: 1 of 2 trials held what the driver can see (2 needed).");
     assert.include(
       report,
-      "  - drill-drain-1: held; not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
+      "  - drill-drain-1: held; both new-turn Sends were still received at the lift; not evaluable: the one-continuation check of Fable 17:51 UTC (no end of the old run recorded).",
     );
     assert.include(
       report,
