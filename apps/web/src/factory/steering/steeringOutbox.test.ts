@@ -752,13 +752,18 @@ describe("presentSteeringCommand", () => {
     ).toEqual({ kind: "verified", passed: false });
     expect(
       presentRecord({ deliveryState: "delivered" }, { notApplied: "ignored" }).headline,
-    ).toEqual({ kind: "not_applied", cause: "ignored", blindSource: null });
+    ).toEqual({ kind: "not_applied", cause: "ignored", blindSource: null, delivered: true });
     expect(
       presentRecord(
         { deliveryState: "delivered" },
         { notApplied: "not_determined", notAppliedBlindSource: "unclassified" },
       ).headline,
-    ).toEqual({ kind: "not_applied", cause: "not_determined", blindSource: "unclassified" });
+    ).toEqual({
+      kind: "not_applied",
+      cause: "not_determined",
+      blindSource: "unclassified",
+      delivered: true,
+    });
   });
 
   it("summarizes released holds by classification", () => {

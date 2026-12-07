@@ -144,6 +144,8 @@ export type SteeringCommandHeadline =
       readonly kind: "not_applied";
       readonly cause: SteeringNotAppliedCause;
       readonly blindSource: SteeringBlindSource | null;
+      /** The correction's own receipt says it reached the agent (Fable 22:19 UTC). */
+      readonly delivered: boolean;
     }
   | { readonly kind: "verified"; readonly passed: boolean }
   | { readonly kind: "withdrawn" };
@@ -247,6 +249,7 @@ const headlineFor = (entry: SteeringOutboxEntry): SteeringCommandHeadline => {
       kind: "not_applied",
       cause: status.notApplied,
       blindSource: status.notAppliedBlindSource ?? null,
+      delivered: receipt.deliveryState === "delivered",
     };
   }
   switch (receipt.deliveryState) {

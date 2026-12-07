@@ -753,10 +753,19 @@ describe("FactorySteeringComposerView", () => {
     ).toBe(
       "Not determined: the factory could not see all of the agent's work after this reached it",
     );
-    // Fable 05:14 UTC: a material correction whose changed plan never reached the agent.
+    // Fable 05:14 UTC: a material correction whose changed plan never reached the agent. Fable
+    // 22:19 UTC: it says the correction itself arrived, so the person checks before resending.
     expect(
       await text(entry({ deliveryState: "delivered" }, { notApplied: "revision_not_delivered" })),
-    ).toBe("Not applied: the changed plan did not reach the agent before its turn ended");
+    ).toBe(
+      "Not confirmed: your correction reached the agent, which may already have acted on it, but the changed plan did not reach it before its turn ended. Check the agent's work before you send it again.",
+    );
+    // Only a receipt that says it was delivered claims the correction reached the agent.
+    expect(
+      await text(entry({ deliveryState: "routed" }, { notApplied: "revision_not_delivered" })),
+    ).toBe(
+      "Not confirmed: the changed plan did not reach the agent before its turn ended. Check the agent's work before you send it again.",
+    );
   });
 
   it("names a tool wait by what the agent is doing, and the harness's label only otherwise", async () => {

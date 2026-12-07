@@ -4,11 +4,9 @@ import type {
   FactoryIntentRevision,
   FactoryStepId,
   SteeringAuthorId,
-  SteeringBlindSource,
   SteeringBlockedEscalation,
   SteeringBlockedReason,
   SteeringConfirmation,
-  SteeringNotAppliedCause,
   SteeringStopHoldView,
   SteeringStopRelease,
 } from "@t3tools/contracts";
@@ -414,7 +412,7 @@ function headlineText(
     case "applied":
       return gt`Applied: the agent said it is acting on this. That acknowledges it; it does not prove the work was done`;
     case "not_applied":
-      return notAppliedText(headline.cause, headline.blindSource, gt);
+      return notAppliedText(headline, gt);
     case "verified":
       return headline.passed ? gt`Applied and verified` : gt`Applied, but its check failed`;
     case "withdrawn":
@@ -545,8 +543,7 @@ function toolDeadlineText(waitClass: string | null, label: string | null, gt: Tr
 }
 
 function notAppliedText(
-  cause: SteeringNotAppliedCause,
-  blindSource: SteeringBlindSource | null,
+  { cause, blindSource, delivered }: Extract<SteeringCommandHeadline, { kind: "not_applied" }>,
   gt: Translate,
 ): string {
   switch (cause) {
@@ -557,8 +554,12 @@ function notAppliedText(
     case "contradicted":
       return gt`Not applied: the agent's next action contradicts it`;
     // Fable 05:14 UTC: the changed plan it was bound to never reached the agent, so never Ignored.
+    // Fable 22:19 UTC: the correction itself did, and may have been acted on, so a person checks
+    // before resending. Only a receipt that says it was delivered claims that it reached the agent.
     case "revision_not_delivered":
-      return gt`Not applied: the changed plan did not reach the agent before its turn ended`;
+      return delivered
+        ? gt`Not confirmed: your correction reached the agent, which may already have acted on it, but the changed plan did not reach it before its turn ended. Check the agent's work before you send it again.`
+        : gt`Not confirmed: the changed plan did not reach the agent before its turn ended. Check the agent's work before you send it again.`;
     // Fable Q4: the action scan was blind for part of the window, so this is never "ignored".
     case "not_determined":
       switch (blindSource) {
