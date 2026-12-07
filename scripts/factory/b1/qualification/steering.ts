@@ -7,6 +7,7 @@
 import type { FactoryEvent } from "@t3tools/contracts";
 
 import { claudeCodeVersionLine } from "./report.ts";
+import type { StopEvidence } from "./stops.ts";
 
 /**
  * The steer trial's workload, kept out of `fixtures.ts` so the R4/R5 hashes stay as registered.
@@ -166,6 +167,8 @@ export interface CompactionWindow {
 
 export interface SteerTrialRecord {
   readonly trialId: string;
+  /** Stop settlement in the trial's home (Fable 05:14 UTC); absent from older records. */
+  readonly stops?: StopEvidence | { readonly error: string };
   readonly workloadHash: string;
   readonly harness: "claudeAgent" | "codex";
   readonly model: string;

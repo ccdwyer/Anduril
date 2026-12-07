@@ -339,6 +339,14 @@ export const FactoryActivityProjection = Schema.Struct({
       since: Schema.Number,
     }),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /**
+   * Failed Stops, keyed by command id (Fable 04:19 UTC): a notice on the step, never Blocked, open
+   * until Steering's `stop.failure_cleared`. Older projections decode as none.
+   */
+  stopFailures: Schema.Record(
+    Schema.String,
+    Schema.Struct({ label: Schema.String, since: Schema.Number }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** B1-18: the factory's mode as last announced to this request. Older projections are open. */
   controlMode: Schema.Literals(["open", "drain", "freeze"]).pipe(
     Schema.withDecodingDefault(Effect.succeed("open" as const)),
