@@ -1718,6 +1718,7 @@ describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
             PATH: "/usr/bin:/bin",
             HOME: "/Users/fabricated",
             GITHUB_TOKEN: "fabricated-host-token",
+            BASH_MAX_TIMEOUT_MS: "9999999",
           }),
           Effect.provideService(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, {
             allocateSessionId: Effect.succeed("native-thread-claude-builder"),
@@ -1781,6 +1782,11 @@ describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
         assert.isUndefined(builder?.options.env?.GITHUB_TOKEN);
         assert.equal(builder?.options.env?.GIT_TERMINAL_PROMPT, "0");
         assert.equal(builder?.options.env?.HOME, "/Users/fabricated");
+        // B1-20 (Fable 2026-12-08 06:15 UTC): builder sessions receive factory Bash timeout constants, not host values.
+        assert.isUndefined(stock?.options.env?.BASH_DEFAULT_TIMEOUT_MS);
+        assert.equal(stock?.options.env?.BASH_MAX_TIMEOUT_MS, "9999999");
+        assert.equal(builder?.options.env?.BASH_DEFAULT_TIMEOUT_MS, "1200000");
+        assert.equal(builder?.options.env?.BASH_MAX_TIMEOUT_MS, "1200000");
         assert.deepStrictEqual(builder?.launchAs, { runAsUser: "t3builder" });
         // D9 Condition 3: a builder loads only the MCP servers T3 passes and no user settings.
         assert.isUndefined(stock?.options.strictMcpConfig);

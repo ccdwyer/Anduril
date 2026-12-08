@@ -65,6 +65,20 @@ describe("builder environment", () => {
     assert.notInclude(JSON.stringify(environment), fabricated);
   });
 
+  // B1-20 (Fable 2026-12-08 06:15 UTC): hardcoded factory constants, never inherited from host.
+  it("sets 1,200,000 ms Bash timeout constants and never inherits host values", () => {
+    const bare = builderEnvironment({});
+    assert.strictEqual(bare.BASH_DEFAULT_TIMEOUT_MS, "1200000");
+    assert.strictEqual(bare.BASH_MAX_TIMEOUT_MS, "1200000");
+
+    const withHostTimeouts = builderEnvironment({
+      BASH_DEFAULT_TIMEOUT_MS: "60000",
+      BASH_MAX_TIMEOUT_MS: "9999999",
+    });
+    assert.strictEqual(withHostTimeouts.BASH_DEFAULT_TIMEOUT_MS, "1200000");
+    assert.strictEqual(withHostTimeouts.BASH_MAX_TIMEOUT_MS, "1200000");
+  });
+
   it("withholds the pull request, issue, browser and device tool families", () => {
     assert.deepStrictEqual(
       [
@@ -128,6 +142,26 @@ describe("run-as-builder switch", () => {
       ],
       env: { PATH: "/usr/bin", GIT_TERMINAL_PROMPT: "0" },
     });
+  });
+
+  it("carries BASH_DEFAULT_TIMEOUT_MS and BASH_MAX_TIMEOUT_MS via --preserve-env", () => {
+    const result = builderLaunch(
+      { runAsUser: "t3builder" },
+      {
+        command: "claude",
+        args: ["--print"],
+        env: builderEnvironment({ PATH: "/usr/bin", HOME: "/home/server" }),
+      },
+    );
+    const preserveArg = result.args.find((arg) => arg.startsWith("--preserve-env="));
+    assert.isDefined(preserveArg);
+    const preserved = preserveArg.slice("--preserve-env=".length).split(",");
+    assert.include(preserved, "BASH_DEFAULT_TIMEOUT_MS");
+    assert.include(preserved, "BASH_MAX_TIMEOUT_MS");
+    assert.notInclude(preserved, "HOME");
+    assert.strictEqual(result.env.BASH_DEFAULT_TIMEOUT_MS, "1200000");
+    assert.strictEqual(result.env.BASH_MAX_TIMEOUT_MS, "1200000");
+    assert.isUndefined(result.env.HOME);
   });
 
   it("accepts only a plain user name", () => {

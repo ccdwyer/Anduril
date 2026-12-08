@@ -58,6 +58,12 @@ export const builderEnvironment = (host: NodeJS.ProcessEnv): NodeJS.ProcessEnv =
     environment[`GIT_CONFIG_KEY_${index}`] = key;
     environment[`GIT_CONFIG_VALUE_${index}`] = value;
   });
+  // B1-20 (Fable 2026-12-08 06:15 UTC): factory constants, never inherited from host (not in
+  // BUILDER_ALLOWED_VARIABLES). ClaudeAdapterV2 drops `--settings` for builders under D9 Condition 3
+  // (Sol S3), so setting these here keeps Sol S3 intact and gives pilot and production Claude
+  // builders 20-minute Bash timeout ceilings.
+  environment.BASH_DEFAULT_TIMEOUT_MS = "1200000";
+  environment.BASH_MAX_TIMEOUT_MS = "1200000";
   return environment;
 };
 

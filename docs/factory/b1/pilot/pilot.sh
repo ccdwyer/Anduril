@@ -55,10 +55,12 @@ pilot_setup() {
     echo "pilot_setup: CPU helper not built; CPU probes will be unknown" >&2
   # A-2 isolation: no user hooks, no personal MCP servers, no Codex plugins, apps, memories or
   # notify. Codex server names are read at setup time and never written to the repository.
-  # B1-20 (Fable, 15:55 UTC): R4 and R5 run with one harness setting. Claude's Bash tool allows
-  # 20 min per command, so a 750 s silent build_link hang runs to the end in the foreground.
-  printf '{"disableAllHooks": true, "env": {"BASH_DEFAULT_TIMEOUT_MS": "1200000", "BASH_MAX_TIMEOUT_MS": "1200000"}}\n' \
-    >"$home/claude-nohooks.json" || return 1
+  # claude-nohooks.json (--settings) applies to stock threads only; factory builder sessions drop
+  # --settings under D9 Condition 3 (ee816c607e). Builder sessions exclude user hooks via
+  # settingSources: ["project", "local"] (the synthetic pilot workload has no .claude/ directory)
+  # and receive BASH_DEFAULT_TIMEOUT_MS=1200000 and BASH_MAX_TIMEOUT_MS=1200000 as factory
+  # constants from builderEnvironment (BuilderIsolation.ts, B1-20 / Fable 2026-12-08 06:15 UTC).
+  printf '{"disableAllHooks": true}\n' >"$home/claude-nohooks.json" || return 1
   # Listed with the same flags the server passes: with plugins off, plugin-provided servers are
   # gone, and naming one in `-c mcp_servers.<name>.enabled=false` makes an entry with no transport.
   local codex_flags="--disable hooks --disable plugins --disable apps --disable memories"

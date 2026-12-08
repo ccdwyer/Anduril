@@ -176,6 +176,10 @@ export interface TrialAnalysis {
   readonly invalid: ReadonlyArray<string>;
   /** Fable 15:55 condition 2: registration to the attempt's first event. */
   readonly registrationGapMs: number | null;
+  /** Attempt duration on the coordinator clock (end - start). */
+  readonly durationMs: number;
+  /** Runner liveness handshake events observed during the trial (Fable 2026-12-08 06:15 UTC). */
+  readonly handshakes: number;
   /** R1: runner check-in intervals while the attempt ran. */
   readonly checkIns: {
     readonly count: number;
@@ -260,6 +264,10 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
     })
     .map((event) => event.receivedAt)
     .filter((at) => at <= end);
+  const handshakes = events.filter(
+    (event) =>
+      event.kind === "liveness" && isRunner(event) && payloadOf(event)["type"] === "handshake",
+  ).length;
   const intervals = checkInTimes.slice(1).map((at, index) => at - checkInTimes[index]!);
 
   // R2: a check-in exactly 30 s late recovers before any sample sees the loss, but the fold keeps
@@ -627,6 +635,8 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
       record.registeredAt === null || attemptEvents[0] === undefined
         ? null
         : attemptEvents[0].receivedAt - record.registeredAt,
+    durationMs: Math.max(0, end - start),
+    handshakes,
     checkIns: {
       count: checkInTimes.length,
       maxIntervalMs: intervals.length === 0 ? null : Math.max(...intervals),
@@ -822,13 +832,34 @@ function seconds(ms: number | null) {
 // Claude Code's own Bash limits: 2 min unless the agent asks for more, at most 10 min.
 const CLAUDE_DEFAULT_BASH_MAX_MS = 600_000;
 
-/** Fable 15:55 condition 3: the raised Claude timeouts, and what the defaults would have done. */
+/**
+ * Fable 15:55 condition 3 and 2026-12-08 06:15 UTC: how this build delivers the raised Claude Bash
+ * timeouts on builder sessions, and what Claude's own defaults would have done.
+ */
 export function claudeTimeoutNote(): string {
   const cut = qualificationFixtures("claudeAgent").filter(
     (fixture) =>
       fixture.holdSeconds * 1000 > CLAUDE_DEFAULT_BASH_MAX_MS && fixture.commands.length === 1,
   );
-  return `Claude ran with Bash timeouts raised to 1,200,000 ms (\`BASH_DEFAULT_TIMEOUT_MS\` and \`BASH_MAX_TIMEOUT_MS\`). With Claude's defaults (2 min per command unless the agent asks for more, at most 10 min), the tool would have ended every command still running at 10 min: ${cut.map((fixture) => `${fixture.id} (${fixture.holdSeconds} s)`).join(", ")}. Each would have closed its wait before its flag window or quiet phase ended.`;
+  return `This build sets \`BASH_DEFAULT_TIMEOUT_MS\` and \`BASH_MAX_TIMEOUT_MS\` to \`1200000\` (1,200,000 ms) as factory constants in \`builderEnvironment\` (\`BuilderIsolation.ts\`) on builder sessions (not via \`--settings\`). With Claude's defaults (2 min per command unless the agent asks for more, at most 10 min), the tool would have ended every command still running at 10 min: ${cut.map((fixture) => `${fixture.id} (${fixture.holdSeconds} s)`).join(", ")}. Each would have closed its wait before its flag window or quiet phase ended.`;
+}
+
+/** Fable 2026-12-08 06:15 UTC condition 3: handshake count for every Claude trial longer than 600 s. */
+export function claudeLongTrialHandshakesLine(analyses: ReadonlyArray<TrialAnalysis>): string {
+  const long = analyses.filter(
+    (analysis) =>
+      analysis.harness === "claudeAgent" && analysis.durationMs > CLAUDE_DEFAULT_BASH_MAX_MS,
+  );
+  return `Claude trials longer than 600 s (handshake count, Fable 2026-12-08 06:15 UTC): ${
+    long.length === 0
+      ? "none"
+      : long
+          .map(
+            (analysis) =>
+              `${analysis.fixtureId} (${seconds(analysis.durationMs)}, ${analysis.handshakes} ${analysis.handshakes === 1 ? "handshake" : "handshakes"})`,
+          )
+          .join(", ")
+  }.`;
 }
 
 const counted = (analyses: ReadonlyArray<TrialAnalysis>) =>
@@ -917,6 +948,7 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
       ...(harness === "claudeAgent"
         ? [
             `- ${claudeTimeoutNote()}`,
+            `- ${claudeLongTrialHandshakesLine(mine)}`,
             `- ${claudeCodeVersionLine(mine.map((analysis) => analysis.claudeCodeVersion))}`,
           ]
         : []),
@@ -959,11 +991,11 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
       // § 11: a probe can reach a verdict from output growth while its CPU reading is unknown.
       `- Probes with CPU unknown, by cause: ${causes(mine, "cpuUnknownByCause")}.`,
       "",
-      "| Trial | Status | Model | Node | Settings | Registration gap | Deadline to flag | False stalls | Probes after deadline | Longest silence |",
-      "| ----- | ------ | ----- | ---- | -------- | ---------------- | ---------------- | ------------ | --------------------- | --------------- |",
+      "| Trial | Status | Model | Node | Settings | Registration gap | Handshakes | Deadline to flag | False stalls | Probes after deadline | Longest silence |",
+      "| ----- | ------ | ----- | ---- | -------- | ---------------- | ---------- | ---------------- | ------------ | --------------------- | --------------- |",
       ...mine.map(
         (analysis) =>
-          `| ${analysis.fixtureId}${analysis.invalid.length > 0 ? " (invalid)" : ""} | ${analysis.status} | ${analysis.model} | ${analysis.nodeVersion} | ${analysis.harnessSettings} | ${analysis.registrationGapMs === null ? "—" : `${analysis.registrationGapMs} ms`} | ${analysis.suite === "R4" ? `${seconds(analysis.flagLatencyMs)}${analysis.flagged === true ? "" : " (miss)"}` : "—"} | ${analysis.falseStalls.length} | ${analysis.probes.afterDeadline} of ${analysis.probes.expectedAfterDeadline} | ${seconds(analysis.longestSilenceMs)} |`,
+          `| ${analysis.fixtureId}${analysis.invalid.length > 0 ? " (invalid)" : ""} | ${analysis.status} | ${analysis.model} | ${analysis.nodeVersion} | ${analysis.harnessSettings} | ${analysis.registrationGapMs === null ? "—" : `${analysis.registrationGapMs} ms`} | ${analysis.handshakes} | ${analysis.suite === "R4" ? `${seconds(analysis.flagLatencyMs)}${analysis.flagged === true ? "" : " (miss)"}` : "—"} | ${analysis.falseStalls.length} | ${analysis.probes.afterDeadline} of ${analysis.probes.expectedAfterDeadline} | ${seconds(analysis.longestSilenceMs)} |`,
       ),
       "",
     );

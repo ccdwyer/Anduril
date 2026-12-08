@@ -13,6 +13,8 @@ import {
 import {
   analyzeDisplay,
   analyzeTrial,
+  claudeLongTrialHandshakesLine,
+  claudeTimeoutNote,
   displaySummary,
   renderReport,
   type SteeringChecks,
@@ -966,6 +968,102 @@ describe("B1-20 report", () => {
     assert.isAbove(analysis.invalid.length, 0);
     assert.isAbove(analysis.falseStalls.length, 0);
     assert.include(renderReport([analysis]), "- R5 false stalls: 1 of 1 trials");
+  });
+
+  it("reports builderEnvironment Bash timeouts and lists handshake counts for Claude trials longer than 600 s (Fable 2026-12-08 06:15 UTC)", () => {
+    const note = claudeTimeoutNote();
+    assert.include(note, "`builderEnvironment`");
+    assert.include(note, "`BASH_DEFAULT_TIMEOUT_MS`");
+    assert.include(note, "`BASH_MAX_TIMEOUT_MS`");
+    assert.include(note, "1,200,000 ms");
+    assert.notInclude(note, "Claude ran with Bash timeouts raised");
+
+    const claudeFixture = (id: string) =>
+      qualificationFixtures("claudeAgent").find((each) => each.id === id)!;
+
+    // 200 s Claude trial (<= 600 s): not listed in the > 600 s summary, still in the table.
+    seq = 0;
+    const shortClaude = analyzeTrial(testHang, {
+      ...record(
+        merge(opening(T0), [openTest(T0 + 5_000)], checkIns(T0 + 10_000, T0 + 200_000), [
+          testClosed(T0 + 199_000),
+          attemptEnded(T0 + 200_000),
+        ]),
+      ),
+      harness: "claudeAgent",
+    });
+    assert.strictEqual(shortClaude.durationMs, 200_000);
+    assert.strictEqual(shortClaude.handshakes, 1);
+
+    // 700 s Claude trial with 1 handshake.
+    seq = 0;
+    const longSingle = analyzeTrial(claudeFixture("r5-build-1"), {
+      ...record(
+        merge(
+          opening(T0),
+          [buildOpened(T0 + 5_000)],
+          checkIns(T0 + 10_000, T0 + 700_000),
+          [
+            ev(
+              "liveness",
+              T0 + 610_000,
+              { type: "probe", waitId: "b", probe: "progress" },
+              { emitterId: "coordinator:monitor" },
+            ),
+          ],
+          [buildClosed(T0 + 670_000), attemptEnded(T0 + 700_000)],
+        ),
+      ),
+      harness: "claudeAgent",
+    });
+    assert.strictEqual(longSingle.durationMs, 700_000);
+    assert.strictEqual(longSingle.handshakes, 1);
+
+    // 760 s Claude trial with 2 handshakes (e.g., mid-trial session restart/reconnect).
+    seq = 0;
+    const longMulti = analyzeTrial(claudeFixture("r4-build-link-1"), {
+      ...record(
+        merge(
+          opening(T0),
+          [buildOpened(T0 + 5_000)],
+          checkIns(T0 + 10_000, T0 + 760_000),
+          [
+            ev("liveness", T0 + 400_000, {
+              type: "handshake",
+              clockOffsetMs: 0,
+              clockUncertaintyMs: 0,
+            }),
+          ],
+          [buildClosed(T0 + 755_000), attemptEnded(T0 + 760_000)],
+        ),
+      ),
+      harness: "claudeAgent",
+    });
+    assert.strictEqual(longMulti.durationMs, 760_000);
+    assert.strictEqual(longMulti.handshakes, 2);
+
+    // 700 s Codex trial: must not appear in the Claude > 600 s summary line.
+    const longCodex = { ...longSingle, harness: "codex" as const, fixtureId: "r5-build-2" };
+
+    assert.strictEqual(
+      claudeLongTrialHandshakesLine([shortClaude, longCodex]),
+      "Claude trials longer than 600 s (handshake count, Fable 2026-12-08 06:15 UTC): none.",
+    );
+    assert.strictEqual(
+      claudeLongTrialHandshakesLine([shortClaude, longSingle, longMulti, longCodex]),
+      "Claude trials longer than 600 s (handshake count, Fable 2026-12-08 06:15 UTC): r5-build-1 (700.0 s, 1 handshake), r4-build-link-1 (760.0 s, 2 handshakes).",
+    );
+
+    const report = renderReport([shortClaude, longSingle, longMulti, longCodex]);
+    const [, claudeSection] = report.split("## claudeAgent");
+    assert.isDefined(claudeSection);
+    assert.include(
+      claudeSection,
+      "- Claude trials longer than 600 s (handshake count, Fable 2026-12-08 06:15 UTC): r5-build-1 (700.0 s, 1 handshake), r4-build-link-1 (760.0 s, 2 handshakes).",
+    );
+    assert.include(claudeSection, "| Handshakes |");
+    assert.include(claudeSection, "| r5-build-1 | completed | m | v25 | s | 2 ms | 1 |");
+    assert.include(claudeSection, "| r4-build-link-1 | completed | m | v25 | s | 2 ms | 2 |");
   });
 });
 
