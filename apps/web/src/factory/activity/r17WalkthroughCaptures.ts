@@ -78,6 +78,7 @@ export interface R17ScenarioResult {
   readonly capturePath: string;
   readonly anchorMs: number;
   readonly evaluatedAtMs: number;
+  readonly windowSize: string;
   readonly elapsed: string;
   readonly elapsedMs: number;
   readonly answers: R17ScenarioAnswers;
@@ -370,10 +371,11 @@ export function formatWalkthroughRecordMarkdown(record: R17WalkthroughRecord): s
       "",
       `- Capture: \`${scenario.capturePath}\``,
       `- Evaluated at: \`anchor_ms (${scenario.anchorMs}) + ${record.fixedOffsetMs} ms = ${scenario.evaluatedAtMs} ms\``,
+      `- Window size at reveal: \`${scenario.windowSize}\``,
       `- Elapsed: **${scenario.elapsed}** (\`${scenario.elapsedMs.toFixed(1)} ms\`)`,
       "- Verbatim answers:",
       `  1. Last action: ${JSON.stringify(scenario.answers.lastAction)}`,
-      `  2. Current state (wait/contact): ${JSON.stringify(scenario.answers.currentState)}`,
+      `  2. Current state: ${JSON.stringify(scenario.answers.currentState)}`,
       `  3. Whether to intervene: ${JSON.stringify(scenario.answers.whetherToIntervene)}`,
       "",
     );

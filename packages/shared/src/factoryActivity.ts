@@ -804,8 +804,8 @@ function activityStateAt(projection: FactoryActivityProjection, now: number): Ra
       }
     }
     if (lostRunners.size > 0) {
-      // G2: preserve what the run was waiting on when contact was lost.
-      const lostWait = waits.find((wait) => lostRunners.has(wait.emitterId)) ?? waits[0];
+      // G2: preserve what the lost runner itself was waiting on; never attribute a healthy runner's wait (Sol R2).
+      const lostWait = waits.find((wait) => lostRunners.has(wait.emitterId));
       const detail =
         lostWait === undefined ? undefined : lostWait.unblocker || lostWait.label || undefined;
       return {

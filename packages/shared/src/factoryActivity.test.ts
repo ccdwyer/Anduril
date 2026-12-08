@@ -1393,4 +1393,88 @@ describe("factoryActivity R17 view-model gaps (G1, G2, G3)", () => {
     assert.strictEqual(paused.nextActor, "none");
     assert.strictEqual(paused.interventionNeeded, false);
   });
+
+  it("does not attribute a healthy child runner's open wait to a silent parent runner on contact_lost (Sol R2)", () => {
+    const events = [
+      ev({
+        kind: "liveness",
+        emitterId: "runner-parent",
+        attemptId: "attempt-parent",
+        receivedAt: T0,
+        label: "Parent connected",
+        payload: { type: "handshake", clockOffsetMs: 0, clockUncertaintyMs: 0 },
+      }),
+      ev({
+        kind: "action",
+        emitterId: "runner-parent",
+        attemptId: "attempt-parent",
+        receivedAt: T0,
+        label: "Parent turn started",
+        payload: { type: "action", itemKind: FACTORY_TURN_STARTED },
+      }),
+      ev({
+        kind: "liveness",
+        emitterId: "runner-child",
+        attemptId: "attempt-child",
+        receivedAt: T0,
+        label: "Child connected",
+        payload: { type: "handshake", clockOffsetMs: 0, clockUncertaintyMs: 0 },
+      }),
+      ev({
+        kind: "wait_opened",
+        emitterId: "runner-child",
+        attemptId: "attempt-child",
+        receivedAt: T0 + 2_000,
+        label: "child lint",
+        payload: {
+          waitId: "w-child-lint",
+          waitClass: "lint",
+          unblocker: "child lint",
+          warnMs: 60_000,
+          deadlineMs: 120_000,
+        },
+      }),
+      // Healthy child keeps checking in while parent goes silent for 40 s.
+      ev({
+        kind: "liveness",
+        emitterId: "runner-child",
+        attemptId: "attempt-child",
+        receivedAt: T0 + 10_000,
+        label: "Child check-in",
+        payload: { type: "check_in" },
+      }),
+      ev({
+        kind: "liveness",
+        emitterId: "runner-child",
+        attemptId: "attempt-child",
+        receivedAt: T0 + 20_000,
+        label: "Child check-in",
+        payload: { type: "check_in" },
+      }),
+      ev({
+        kind: "liveness",
+        emitterId: "runner-child",
+        attemptId: "attempt-child",
+        receivedAt: T0 + 30_000,
+        label: "Child check-in",
+        payload: { type: "check_in" },
+      }),
+      ev({
+        kind: "liveness",
+        emitterId: "runner-child",
+        attemptId: "attempt-child",
+        receivedAt: T0 + 40_000,
+        label: "Child check-in",
+        payload: { type: "check_in" },
+      }),
+    ];
+
+    const v = view(events, T0 + 40_000);
+    assert.strictEqual(v.state, "contact_lost");
+    assert.isUndefined(v.detail);
+    assert.isUndefined(v.waitingForMs);
+    assert.strictEqual(v.sinceCheckInMs, 40_000);
+    assert.strictEqual(v.nextActor, "pm_or_operator");
+    assert.strictEqual(v.interventionNeeded, true);
+  });
 });

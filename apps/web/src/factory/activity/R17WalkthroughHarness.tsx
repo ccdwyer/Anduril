@@ -30,8 +30,18 @@ type WalkthroughStage =
   | { readonly kind: "practice_revealed"; readonly startedAtMs: number }
   | { readonly kind: "practice_done"; readonly elapsedMs: number }
   | { readonly kind: "scenario_ready"; readonly index: 0 | 1 }
-  | { readonly kind: "scenario_revealed"; readonly index: 0 | 1; readonly startedAtMs: number }
-  | { readonly kind: "scenario_answering"; readonly index: 0 | 1; readonly elapsedMs: number }
+  | {
+      readonly kind: "scenario_revealed";
+      readonly index: 0 | 1;
+      readonly startedAtMs: number;
+      readonly revealWindowSize: string;
+    }
+  | {
+      readonly kind: "scenario_answering";
+      readonly index: 0 | 1;
+      readonly elapsedMs: number;
+      readonly revealWindowSize: string;
+    }
   | { readonly kind: "complete"; readonly recordedAtIso: string };
 
 const EMPTY_ANSWERS: R17ScenarioAnswers = {
@@ -133,7 +143,12 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
           setStage({ kind: "practice_done", elapsedMs });
         } else {
           setDraftAnswers(EMPTY_ANSWERS);
-          setStage({ kind: "scenario_answering", index: stage.index, elapsedMs });
+          setStage({
+            kind: "scenario_answering",
+            index: stage.index,
+            elapsedMs,
+            revealWindowSize: stage.revealWindowSize,
+          });
         }
       }
     };
@@ -161,12 +176,13 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
 
   const handleRevealScenario = (index: 0 | 1, event: React.MouseEvent<HTMLButtonElement>) => {
     event.currentTarget.blur();
-    // Sol N2: capture the viewport size at reveal time so later window resizing cannot alter the record.
-    setRevealedWindowSize((prev) => prev ?? props.windowSize ?? currentWindowSize());
-    setStage({ kind: "scenario_revealed", index, startedAtMs: nowPerf() });
+    // Sol R2 nit: capture viewport size at each scored reveal so per-scenario dimensions are preserved.
+    const revealWindowSize = props.windowSize ?? currentWindowSize();
+    setRevealedWindowSize((prev) => prev ?? revealWindowSize);
+    setStage({ kind: "scenario_revealed", index, startedAtMs: nowPerf(), revealWindowSize });
   };
 
-  const handleSubmitAnswers = (index: 0 | 1, elapsedMs: number) => {
+  const handleSubmitAnswers = (index: 0 | 1, elapsedMs: number, revealWindowSize: string) => {
     const snapshot = scoredSnapshots[index];
     const slot = index === 0 ? "Scenario A" : "Scenario B";
     const result: R17ScenarioResult = {
@@ -175,6 +191,7 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
       capturePath: snapshot.capturePath,
       anchorMs: snapshot.anchorMs,
       evaluatedAtMs: snapshot.evaluatedAtMs,
+      windowSize: revealWindowSize,
       elapsed: formatElapsedTenthsNoRound(elapsedMs),
       elapsedMs,
       answers: {
@@ -400,7 +417,7 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
             className="space-y-4"
             onSubmit={(event) => {
               event.preventDefault();
-              handleSubmitAnswers(stage.index, stage.elapsedMs);
+              handleSubmitAnswers(stage.index, stage.elapsedMs, stage.revealWindowSize);
             }}
           >
             <label className="block space-y-1.5">
