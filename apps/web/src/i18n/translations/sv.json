@@ -22564,6 +22564,7 @@
   "19add2c04e8809aa": "Dina korrigeringar",
   "84442e4f5cce55d9": ["Köad till ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Till ", ["label"], ": ", ["content"]],
+  "0f5624eadc7a95f7": "Återkallad: den kan redan ha nått agenten. Kontrollera agentens arbete",
   "5a7b7b117f31986c": "Återkallad för sent: agenten hade redan tagit emot den",
   "8df8a6913be0286c": "Inte återkallad än: fabriken bekräftade inte återkallandet, så den kan fortfarande ha den här korrigeringen",
   "88ad74134e63a1ac": "Detta lät det stoppade steget köra igen",

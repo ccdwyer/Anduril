@@ -22743,6 +22743,7 @@
   "19add2c04e8809aa": "Suas correções",
   "84442e4f5cce55d9": ["Na fila para ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Para ", ["label"], ": ", ["content"]],
+  "0f5624eadc7a95f7": "Retirada: ela pode já ter chegado ao agente. Verifique o trabalho do agente",
   "5a7b7b117f31986c": "Retirada tarde demais: o agente já a tinha recebido",
   "8df8a6913be0286c": "Ainda não retirada: a fábrica não confirmou a retirada, então talvez ainda tenha esta correção",
   "88ad74134e63a1ac": "Isso deixou a etapa parada executar de novo",

@@ -805,6 +805,46 @@ describe("FactorySteeringComposerView", () => {
     await expect.element(screen.getByRole("button", { name: /Withdraw/ })).not.toBeInTheDocument();
   });
 
+  // Fable 00:55 UTC (Option b): withdrawing an adapter error keeps it Blocked, since whether it
+  // reached the agent is unknown; the row never says the agent received it.
+  it("shows a withdrawn adapter error as Blocked, saying it may have reached the agent", async () => {
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [
+            entry(
+              {
+                deliveryState: "blocked",
+                holds: [
+                  {
+                    holdId: SteeringHoldId.make("hold:1"),
+                    commandId,
+                    stepId: ios.stepId,
+                    state: "withdrawn",
+                    classification: "ambiguous",
+                  },
+                ],
+              },
+              { blockedReason: "adapter_error", withdrawnTooLate: true },
+            ),
+          ],
+        })}
+      />,
+    );
+    const status = screen.getByTestId("factory-command-status");
+    await expect.element(status).toBeVisible();
+    expect(status.element().textContent).toBe(
+      "Blocked: the hand-off to the agent did not complete, and it may or may not have reached the agent. Check the agent's work before you send it again.",
+    );
+    expect(screen.getByTestId("factory-command-withdrawn-too-late").element().textContent).toBe(
+      "Withdrawn: it may already have reached the agent. Check the agent's work",
+    );
+    await expect.element(screen.getByText(/Publishing held/)).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: /Withdraw/ })).not.toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Your corrections" });
+    await expect.element(list.getByRole("button", { name: "Stop iOS build" })).toBeVisible();
+  });
+
   // Fable 00:44 UTC: the hand-off may have reached the agent, so it never reads "not sent", and
   // only Stop and Escalate are offered.
   it("says an adapter error may have reached the agent", async () => {

@@ -363,7 +363,10 @@ function CommandList(
             )}
             {view.withdrawnTooLate ? (
               <p className="text-muted-foreground" data-testid="factory-command-withdrawn-too-late">
-                {gt`Withdrawn too late: the agent had already received it`}
+                {/* Fable 00:55 UTC: an adapter error's delivery is unknown, so never "received". */}
+                {view.headline.kind === "blocked" && view.headline.reason === "adapter_error"
+                  ? gt`Withdrawn: it may already have reached the agent. Check the agent's work`
+                  : gt`Withdrawn too late: the agent had already received it`}
               </p>
             ) : null}
             {view.escalated === null ? null : (

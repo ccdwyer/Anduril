@@ -450,11 +450,12 @@ export const presentSteeringCommand = (
 
 /**
  * Commands still worth showing: not withdrawn, not verified as passing, unless run twice (Q8) or
- * withdrawn after the agent received it (R3-4, Fable 23:40 UTC).
+ * withdrawn when the agent had it or may have had it (R3-4, Fable 23:40 and 00:55 UTC).
  */
 export const isSteeringCommandOpen = (entry: SteeringOutboxEntry): boolean => {
   if (entry.record?.status.duplicateAtMs != null) return true;
-  // R3-4: the author withdrew it and the agent had it anyway; the row stays to say so.
+  // R3-4: withdrawn after delivery, or after an adapter error whose delivery is unknown; the row
+  // stays to say the agent had it, or may have.
   if (entry.record?.status.withdrawnTooLate === true) return true;
   // S13: "Send it anyway" changed nothing; the row stays to say so, even after a passing check.
   if (entry.releaseDuplicate === true) return true;

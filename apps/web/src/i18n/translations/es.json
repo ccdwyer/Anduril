@@ -22721,6 +22721,7 @@
   "19add2c04e8809aa": "Tus correcciones",
   "84442e4f5cce55d9": ["En cola para ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Para ", ["label"], ": ", ["content"]],
+  "0f5624eadc7a95f7": "Retirada: puede que ya le haya llegado al agente. Revisa el trabajo del agente",
   "5a7b7b117f31986c": "Retirada demasiado tarde: el agente ya la había recibido",
   "8df8a6913be0286c": "Aún no retirada: la fábrica no confirmó la retirada, así que puede que todavía tenga esta corrección",
   "88ad74134e63a1ac": "Esto dejó que el paso detenido vuelva a ejecutarse",

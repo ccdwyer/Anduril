@@ -22411,6 +22411,7 @@
   "19add2c04e8809aa": "Your corrections",
   "84442e4f5cce55d9": ["Queued for ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["To ", ["label"], ": ", ["content"]],
+  "0f5624eadc7a95f7": "Withdrawn: it may already have reached the agent. Check the agent's work",
   "5a7b7b117f31986c": "Withdrawn too late: the agent had already received it",
   "8df8a6913be0286c": "Not withdrawn yet: the factory did not confirm the withdrawal, so it may still have this correction",
   "88ad74134e63a1ac": "This let the stopped step run again",

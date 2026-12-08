@@ -211,9 +211,16 @@ composer's side:
   - Its actions already match an unknown delivery: Stop and Escalate only. Send again and Queue are never offered,
     since either could apply it twice. The escalation line "It was escalated because the hand-off to the agent did
     not go through" says nothing about delivery and is unchanged.
-  - Open for Fable (Sol S1): with an ambiguous hold, the row also offers Clarify and Withdraw, as every Blocked row
-    does. Neither sends it again. But the server withdraws a Send with no `delivered_at` as `withdrawn`, so after
-    Withdraw the row reads "Withdrawn" and leaves the list, although the agent may have it. Unchanged here.
+  - With an ambiguous hold, the row also offers Clarify and Withdraw, as every Blocked row does. Neither sends it
+    again. Sol S1 asked to remove them; Fable declined that at 00:55 UTC.
+  - Withdrawing it (Fable 00:55 UTC, option b; closes Sol S1). Before, the server withdrew a Send with no
+    `delivered_at` as `withdrawn`, so the row read "Withdrawn" and left the list although the agent may have it.
+    Steering's fix slice (item 4) now keeps it Blocked `adapter_error`, withdraws its holds and records `withdrawn_at`,
+    so its receipt sets `withdrawnTooLate` with no contract change. The composer keeps the row listed, with the
+    Blocked text above and "Withdrawn: it may already have reached the agent. Check the agent's work" in place of
+    "Withdrawn too late: the agent had already received it", which a delivered row still shows. Its hold is withdrawn,
+    so Clarify and Withdraw are gone; Stop and Escalate stay. The line is in all 11 catalogs. A browser test covers
+    the row; it fails if the line reads "received" again.
 - Tests: a browser test shows the ambiguous-hold example (delivery headline, the line, no hold text and no Withdraw)
   and the new `adapter_error` text with no Send again. A unit test keeps a withdrawn-too-late command whose check
   passed in the open list; it fails without that rule.
