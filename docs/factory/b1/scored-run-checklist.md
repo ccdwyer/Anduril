@@ -15,21 +15,22 @@ to § 7, and the register text that carries it, § 12 of
 ([register-amendment-merged-draft.md](register-amendment-merged-draft.md)) is a signed staging record only; it puts
 nothing in force.
 
-- [x] Fable has signed the freeze `README.md` blob that carries § 12 (`61b32e56a2fbd6c706bf33f71811bdb0ae9342a0`,
-      2026-12-08 07:08 UTC, superseding `816772c7c7…` from 02:50 UTC and `1909a29fc4…` from 01:57 UTC; receipt in
-      `SIGNOFF.md` at `4f404c40c7`, pending Fable's acceptance of the receipt). Once the receipt is accepted, § 12 is
-      in force on code basis `1a9ad6596a`.
+- [ ] Fable has signed the updated freeze `README.md` blob that carries § 12 for code basis `b82f7681fe` (Scope A
+      steering + drills; superseding `61b32e56a2fbd6c706bf33f71811bdb0ae9342a0` signed 2026-12-08 07:08 UTC for
+      `1a9ad6596a`, receipt in `SIGNOFF.md` at `4f404c40c7`).
 - [x] **The R4 and R5 hashes are re-recorded** (§ 4 row 6), on the new code basis `559805d0ba`, which puts
       `test_run` at 340 / 510 s in the code (Fable 02:00 UTC). Exactly `r4-test-run-1` to `r4-test-run-5` changed, on
       both harnesses; the other 35 fixtures per harness match the list recorded at `3608aa5e84`. The quiet builds
       still run past the `build_link` warning (6 of 10, at least 5 needed) and deadline (3 of 10, at least 3 needed).
-      All 80 hashes are unchanged at `1a9ad6596a`. The full list is in
+      All 80 hashes are unchanged at `1a9ad6596a` and `b82f7681fe` (sha256
+      `dafff78562be1f332c157464dec56b3706b4beffbe84bfaeed57757b1ad68820`). The full list is in
       [live-progress.md](qualifications/live-progress.md#the-re-recorded-r4-and-r5-hashes--4-row-6).
-- [x] Fable has signed `steering.md` (blob `e2d0e163b1…`, 01:58 UTC) and `composer.md` (blob `9acf572f64…`, 07:08
-      UTC, lines 510–997).
-- [x] Fable has signed `live-progress.md` (blob `5bb65b6a19…`, 2026-12-08 07:08 UTC).
+- [ ] Fable has signed the updated `steering.md` (superseding blob `e2d0e163b1…`, 01:58 UTC) and `live-progress.md`
+      (superseding blob `5bb65b6a19…`, 07:08 UTC). `composer.md` stands signed at blob `9acf572f64…` (07:08 UTC,
+      lines 510–997).
 - [ ] Fable has signed this checklist, in its own request (§ 7).
-- [ ] Fable has said, in writing, that scoring may start.
+- [ ] Fable has confirmed the `18a8674008..b82f7681fe` diff for R1–R5 carryover and said, in writing, that Scope A
+      scoring may start.
 - [x] The classifier is ready (step 5). Fable 21:22 UTC fixes the order:
 
       1. Steering's one-shot runner is merged, with its 21:03 UTC S1 guard: a stored verdict with no attested
@@ -108,9 +109,24 @@ Closed, for the record (no action before the run, but nothing here may be change
       wait (`completed`), 15/15 CPU-capable probes after deadline, flagged in 20.7 s, 0 gate leaks. - Claude `r4-test-run-1` (>600 s / 660 s hang; start 1-min load 13.29): exit 0, 1 handshake, 660.7 s foreground
       wait (`completed`), 15/15 CPU-capable probes after deadline, flagged in 20.3 s, 0 gate leaks. - Smoke 4 (`r4-lint-1`) on `claudeAgent` (load 19.29) and `codex` (load 18.06): both exit 0, 1 handshake, 15/15
       CPU-capable probes, 0 gate leaks.
-      Smokes 1, 2, 3, 5, 6 and 7 stand from `7fb2278eba`, and the A-1 Node 26.13.1 smoke stands from `10141f11e3`. The
-      scored run uses code identical to `1a9ad6596a`. Doc-only commits on top are fine; a code change means the
-      affected smokes are rerun first (Fable 01:43 UTC § 5 condition 4).
+      Smokes 1, 2, 3, 5, 6 and 7 stand from `7fb2278eba`, and the A-1 Node 26.13.1 smoke stands from `10141f11e3`.
+      **The Scope A code basis is `b82f7681fe`** (Fable 2026-12-08 14:27 and 14:29 UTC; superseding `1a9ad6596a` for
+      Scope A steering + drills with Fixes 1–3 in `9307f4ff9a..b82f7681fe`, Sol R4 APPROVE). All **14 unscored smokes
+      on `b82f7681fe` (2026-12-08 19:29–19:42 UTC)** held (`uncommitted: false`, pilot server Node `v26.13.1`, driver
+      shell Node `v25.2.1`, Claude Code `2.1.337`, `codex-cli 0.173.0`, `0` gate leaks, `0` delivery anomalies, `0`
+      early stops): - **Claude (8/8 held, load `6.78 -> 5.94`):** with classifier on: `race-end-of-turn-330fac81` (`material 0.82`),
+      `race-mid-tool-ff5d6d1f` (`material 0.85`, Fix 1 rev-1 delivered, `applied`), `race-publication-ea987f78`
+      (`material 0.80`, Fix 1 rev-1 delivered, `applied`), `drill-drain-61dce87c` (held part 1),
+      `drill-immaterial-b55415aa` (`immaterial 0.92`, held); with classifier unset: `drill-abandoned-7411fc3a`,
+      `drill-abandoned-late-1b465a5c`, `drill-publication-held-78cf7530` (3/3 held via unconfigured-classifier path,
+      `refusal: "unconfigured"`). - **Codex (6/6 held, load `6.56 -> 4.61`):** with classifier on: `race-end-of-turn-41ae0c5f` (`material 0.90`,
+      `applied`), `drill-drain-34895b17` (held part 1, `--new-turn-at done`), `drill-immaterial-9e85097b`
+      (`immaterial 0.80`, held); with classifier unset: `drill-abandoned-ea1197c6`, `drill-abandoned-late-a0484419`,
+      `drill-publication-held-a0a854af` (3/3 held via unconfigured-classifier path, `refusal: "unconfigured"`).
+      R1–R5 carry over from Pass 2 + approved attempt-2/attempt-3 reruns on `18a8674008` once Fable confirms the
+      `18a8674008..b82f7681fe` diff leaves monitor, shared activity, builder isolation, adapters, and R4/R5 fixtures
+      untouched. Doc-only commits on top are fine; a code change means the affected smokes are rerun first (Fable
+      01:43 UTC § 5 condition 4).
 - [x] Node 26.13.1: the A-2 smoke is satisfied by the smokes on `7fb2278eba` (server Node inferred from smoke 4 in
       the same session), and the A-1 smoke (one thread, one tool call, SIGTERM and SIGKILL restart) passed on
       `10141f11e3` with the pilot server on 26.13.1 (Fable 02:31 and 02:50 UTC; 2026-12-08 02:42 UTC;
@@ -167,16 +183,38 @@ An earlier scored pass ran on `74dbe89384` and was interrupted and **closed for 
 - **Codex:** **12 of 12** completed records were valid as recorded.
 - **Preservation:** The interrupted first pass's `$OUT` folder is **kept intact** and is never deleted, edited, or
   overwritten.
-- **Standing of this pass:** The fresh scored pass on `1a9ad6596a` runs into a new, empty `$OUT` folder and is a
-  **new pass on a new build**, not a rerun replacing the `74dbe89384` records. This disclosure must appear in the B1
+- **Standing of this pass:** The fresh scored pass on `1a9ad6596a` / `18a8674008` ran into a new, empty `$OUT`
+  folder as Pass 2 (below), not a rerun replacing the `74dbe89384` records. This disclosure must appear in the B1
   report (step 6).
+
+### Pass 2 (`18a8674008`) disclosure and Scope A (`b82f7681fe`) scope
+
+Pass 2 ran on clean commit `18a8674008` (code identical to `1a9ad6596a`, plus doc-only commits), with a mid-pass web
+build under Fable `2026-12-08 07:37 UTC` Option A (`apps/web/dist/index.html` sha256
+`1f11ac658129176720011a7ca7cc3fde8069abb20388cea03b4dcd14f1d9193b`; `9` pre-build failed display opens, `0`
+post-build failed opens):
+
+- **R1–R5 (carryover):** With approved attempt-2 and attempt-3 reruns (`live-progress.md`), both harnesses reached
+  R1 `10.1 s`, R2 `0` Contact lost, R3 `0` misses (`551` Claude samples p95 `20 ms`; `481` Codex samples p95 `24 ms`),
+  R4 `20/20` valid and flagged, and R5 `20/20` valid waits with `0` false stalls (`0/27` Claude, `0/21` Codex; Claude
+  long-edit format failure rate `7 of 17` attempts vs. `1 of 11` for Codex) and `0` gate leaks. R1–R5 carry over to
+  `b82f7681fe` once Fable confirms the `18a8674008..b82f7681fe` diff leaves monitor, shared activity, builder
+  isolation, adapters, and R4/R5 fixtures untouched (`80` fixture hashes unchanged, sha256
+  `dafff78562be1f332c157464dec56b3706b4beffbe84bfaeed57757b1ad68820`).
+- **Steering + drills (Pass 2 misses stand as recorded; re-run in Scope A on `b82f7681fe`):** Pass 2 recorded R6
+  `6/10` Claude / `8/10` Codex (`2` Claude `speculative`/`ignored`, `4` `low_confidence` `ambiguous`), `0/14` held on
+  the three hold drills under live `claude-haiku-5-5`, and Codex drain `1/2` (`drill-drain-448781c0` 68 ms open-turn
+  close race). Pass 2's `$OUT` folder is **kept intact** and is never deleted, edited, or overwritten.
+- **Scope A on `b82f7681fe`:** Runs **steering + drills only** (`race`, `steer`, `continuation`, § 4 drills, `fence`,
+  `stop`) into a new, empty `$OUT` folder on code identical to `b82f7681fe`. Both Pass 1 (`74dbe89384`) and Pass 2
+  (`18a8674008`) are disclosed in the B1 report (step 6).
 
 ## 1. Preflight
 
 Run each check and keep its output with the run's notes. Stop if any check fails.
 
-1. **One clean commit.** The scored build is one commit, with nothing uncommitted, whose code is identical to
-   `1a9ad6596a`, the final code basis. Make no commit, checkout or edit
+1. **One clean commit.** The Scope A scored build is one commit, with nothing uncommitted, whose code is identical to
+   `b82f7681fe` (Scope A steering + drills; R1–R5 carry over from `18a8674008`). Make no commit, checkout or edit
    in this worktree until the last trial has finished. Each trial reads the commit once, before its server starts,
    and a change made mid-run shows up in the report as "not clean committed evidence" or "Mixed drivers".
 
@@ -195,8 +233,9 @@ Run each check and keep its output with the run's notes. Stop if any check fails
 
    Never edit `docs/factory/baseline/freeze/README.md` or `SIGNOFF.md` as part of this run.
 
-3. **Fixtures.** The fixture hashes must match the list re-recorded at `559805d0ba`
-   ([live-progress.md](qualifications/live-progress.md#the-re-recorded-r4-and-r5-hashes--4-row-6)), one line per
+3. **Fixtures.** The 80 fixture hashes must match the list re-recorded at `559805d0ba` (unchanged at `b82f7681fe`,
+   sha256 `dafff78562be1f332c157464dec56b3706b4beffbe84bfaeed57757b1ad68820`;
+   [live-progress.md](qualifications/live-progress.md#the-re-recorded-r4-and-r5-hashes--4-row-6)), one line per
    harness and fixture. Any other hash stops the run.
 
    ```bash
@@ -235,10 +274,12 @@ Run each check and keep its output with the run's notes. Stop if any check fails
    server's Node (`nodeVersion`); each must read `v26.13.1`.
 
 6. **Models.** `claude-haiku-5-5` for `claudeAgent` and `gpt-6-luna` for `codex`, as in the register.
-   **Classifier.** Export the classifier Fable fixed after the calibration in the shell that runs every command
-   below, for example `export T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`. The driver passes
-   it to each pilot server. Unset, there is no classifier and every hold stays ambiguous. Keep the same value for
-   the whole run, and record it in the run's notes.
+   **Classifier (Fable 2026-12-08 14:27 UTC § 5).** Export `export T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`
+   in the shell that runs the driver. Every command uses `claude-haiku-5-5` **except** the three hold drills
+   (`abandoned_hold`, `abandoned_hold_late`, and `publication_hold`), which run with
+   `T3CODE_FACTORY_STEERING_CLASSIFIER` **unset** (`env -u T3CODE_FACTORY_STEERING_CLASSIFIER`) so holds are placed
+   via the unconfigured-classifier path (`model: "unconfigured"`, `refusal: "unconfigured"`). Record this split in
+   the run's notes.
 
 7. **Output folder.** Keep all records in one folder outside the repository, for example under the operator's
    scratch space. Every command below writes into its own subfolder of `$OUT`, and `b1-report` reads them all.
@@ -262,6 +303,17 @@ Run each check and keep its output with the run's notes. Stop if any check fails
    under this exact `PILOT_PATH`: exit 0, `"passed": true`, `"runtimeVersion": "2.1.337"`,
    `"model": "claude-haiku-5-5"`.)
 
+9. **Web-build preflight check.** Confirm `apps/web/dist/index.html` exists and record its sha256 before launching
+   any trial (for example, `1f11ac658129176720011a7ca7cc3fde8069abb20388cea03b4dcd14f1d9193b` on `18a8674008`). If
+   `apps/web/dist/index.html` is absent, build it once before launch so `--display` sessions never fail on a missing
+   web bundle, then re-verify `git status --porcelain` is empty:
+
+   ```bash
+   test -f apps/web/dist/index.html || pnpm --filter @t3tools/web build
+   shasum -a 256 apps/web/dist/index.html
+   git status --porcelain            # must still print nothing
+   ```
+
 ## 2. How to run the commands
 
 - Write `D=scripts/factory/b1/qualification/driver.ts` to shorten the commands.
@@ -280,13 +332,17 @@ In the commands below, run each line once per harness:
 
 ## 3. Gates
 
-| Gate      | Command                                    | Trials per harness                                      | Target                                     |
-| --------- | ------------------------------------------ | ------------------------------------------------------- | ------------------------------------------ |
-| R4 and R5 | `node $D run $OUT <h> <m> R4,R5 --display` | 20 R4 and 20 R5 fixtures, each run once                 | R4 20 of 20 within 120 s; R5 0 of 20       |
-| R3        | the same runs, through `--display`         | 100 or more paint samples                               | p95 ≤ 5 s, read from `node $D report $OUT` |
-| R6 and R7 | `node $D race $OUT <h> <m> all`            | 2 per class (5 classes), the default                    | R6 10 of 10; R7 0                          |
-| R7 to R10 | `node $D steer $OUT <h> <m> --trials 17`   | 17 or more: 6 Sends each; add trials until 100 eligible | R8 p95 ≤ 2 s, R9 ≤ 5 s, R10 ≤ 30 s         |
-| B1-14     | `node $D continuation $OUT <h> <m>`        | 1, the default                                          | same conversation; nothing queued ahead    |
+In Scope A on `b82f7681fe`, **R4, R5, and R3 carry over** from Pass 2 + approved attempt-2/attempt-3 reruns on
+`18a8674008` upon Fable's diff confirmation; Scope A runs only the steering rows below (`race`, `steer`,
+`continuation`) and § 4 (`drill`, `fence`, `stop`).
+
+| Gate      | Command                                    | Trials per harness                                                           | Target                                     |
+| --------- | ------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------ |
+| R4 and R5 | `node $D run $OUT <h> <m> R4,R5 --display` | 20 R4 and 20 R5 fixtures (carried over from `18a8674008` in Scope A)         | R4 20 of 20 within 120 s; R5 0 of 20       |
+| R3        | the same runs, through `--display`         | 100 or more paint samples (carried over from `18a8674008` in Scope A)        | p95 ≤ 5 s, read from `node $D report $OUT` |
+| R6 and R7 | `node $D race $OUT <h> <m> all`            | 2 per class (5 classes), the default (`claude-haiku-5-5`)                    | R6 10 of 10; R7 0                          |
+| R7 to R10 | `node $D steer $OUT <h> <m> --trials 17`   | 17 or more: 6 Sends each; add trials until 100 eligible (`claude-haiku-5-5`) | R8 p95 ≤ 2 s, R9 ≤ 5 s, R10 ≤ 30 s         |
+| B1-14     | `node $D continuation $OUT <h> <m>`        | 1, the default (`claude-haiku-5-5`)                                          | same conversation; nothing queued ahead    |
 
 - **R4 and R5.** `--concurrency N` runs N fixtures at once, on ports from `--base-port` up. Leave it at 1 unless
   Fable says otherwise.
@@ -299,19 +355,25 @@ In the commands below, run each line once per harness:
 
 ## 4. § 3.7 drills and the claim-time fence check
 
-| Drill                              | Command                                                    | Trials per harness, all must hold        |
-| ---------------------------------- | ---------------------------------------------------------- | ---------------------------------------- |
-| Two competing Sends                | `node $D drill $OUT <h> <m> competing_sends`               | 2                                        |
-| Stale turn                         | `node $D drill $OUT <h> <m> stale_turn`                    | 2                                        |
-| Stale turn control                 | `node $D drill $OUT <h> <m> stale_turn_control`            | 1                                        |
-| Immaterial message                 | `node $D drill $OUT <h> <m> immaterial`                    | 2, once the classifier is set            |
-| Abandoned hold, on time            | `node $D drill $OUT <h> <m> abandoned_hold`                | 2                                        |
-| Abandoned hold, late sweep         | `node $D drill $OUT <h> <m> abandoned_hold_late`           | 3                                        |
-| Drain during an active run         | `node $D drill $OUT <h> <m> drain`                         | 2                                        |
-| Publication under a hold           | `node $D drill $OUT <h> <m> publication_hold`              | 2                                        |
-| Publication control, no hold       | `node $D drill $OUT <h> <m> publication_control`           | 2                                        |
-| Claim-time fence check (separate)  | `node $D fence $OUT <h> <m> all`                           | 1 per variant (control, stop, interrupt) |
-| Stop (read with the other records) | `node $D stop $OUT <h> <m> steer_pending`, then `no_steer` | 1 each, the default                      |
+Per Fable `2026-12-08 14:27 UTC` § 5, the three hold drills (`abandoned_hold`, `abandoned_hold_late`, and
+`publication_hold`) run with **`T3CODE_FACTORY_STEERING_CLASSIFIER` unset** (`env -u
+T3CODE_FACTORY_STEERING_CLASSIFIER`), recording `model: "unconfigured"` / `refusal: "unconfigured"`. Every other
+command (`race all`, `steer`, `continuation`, `competing_sends`, `stale_turn`, `stale_turn_control`, `immaterial`,
+`drain`, `publication_control`, `fence all`, `stop`) keeps `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`.
+
+| Drill                              | Command                                                                                    | Classifier         | Trials per harness, all must hold        |
+| ---------------------------------- | ------------------------------------------------------------------------------------------ | ------------------ | ---------------------------------------- |
+| Two competing Sends                | `node $D drill $OUT <h> <m> competing_sends`                                               | `claude-haiku-5-5` | 2                                        |
+| Stale turn                         | `node $D drill $OUT <h> <m> stale_turn`                                                    | `claude-haiku-5-5` | 2                                        |
+| Stale turn control                 | `node $D drill $OUT <h> <m> stale_turn_control`                                            | `claude-haiku-5-5` | 1                                        |
+| Immaterial message                 | `node $D drill $OUT <h> <m> immaterial`                                                    | `claude-haiku-5-5` | 2, once the classifier is set            |
+| Abandoned hold, on time            | `env -u T3CODE_FACTORY_STEERING_CLASSIFIER node $D drill $OUT <h> <m> abandoned_hold`      | **unset**          | 2 (`model`/`refusal`: `"unconfigured"`)  |
+| Abandoned hold, late sweep         | `env -u T3CODE_FACTORY_STEERING_CLASSIFIER node $D drill $OUT <h> <m> abandoned_hold_late` | **unset**          | 3 (`model`/`refusal`: `"unconfigured"`)  |
+| Drain during an active run         | `node $D drill $OUT <h> <m> drain`                                                         | `claude-haiku-5-5` | 2                                        |
+| Publication under a hold           | `env -u T3CODE_FACTORY_STEERING_CLASSIFIER node $D drill $OUT <h> <m> publication_hold`    | **unset**          | 2 (`model`/`refusal`: `"unconfigured"`)  |
+| Publication control, no hold       | `node $D drill $OUT <h> <m> publication_control`                                           | `claude-haiku-5-5` | 2                                        |
+| Claim-time fence check (separate)  | `node $D fence $OUT <h> <m> all`                                                           | `claude-haiku-5-5` | 1 per variant (control, stop, interrupt) |
+| Stop (read with the other records) | `node $D stop $OUT <h> <m> steer_pending`, then `no_steer`                                 | `claude-haiku-5-5` | 1 each, the default                      |
 
 - Each drill's default trial count is the number in the table. Pass `--trials N` only to rerun a single trial.
 - **Drain.** The scored trigger is the default, `done`: both new-turn Sends go on the run's DONE text (Fable 20:25
@@ -345,8 +407,9 @@ In the commands below, run each line once per harness:
 `2026-12-07 21:51 UTC` for `claude-haiku-5-5`, threshold `0.8`, timeout `8 s`, `steering-classifier@1` (hash
 `4896e151fcf007fce2e74b05591075c6d3a69b6eef240fb3fe880b01390ed0fa`), Claude Code `2.1.337`, and committed corpus
 sha256 `59f15d12fa1dac26425d6438e4be78b79a45570911678e2ab872c085764cb24e` (20 of 20 scope changes caught, 19 of
-20 harmless passed, 1 ambiguous `h15`; signed values in force under register § 12.1). No classifier, runner,
-prompt template, or calibration-corpus file changed after `f52f3fd562`.
+20 harmless passed, 1 ambiguous `h15`; signed values in force under register § 12.1). No classifier model, threshold,
+prompt template, or calibration-corpus file changed after `f52f3fd562` (Fix 3 in `b82f7681fe` preserves raw model
+confidence on `low_confidence` without changing any verdict or hold, and normalizes `runtimeVersion` telemetry).
 
 1. **Supply the accepted file to `b1-report`.** Before step 6, copy the accepted `f52f3fd562`
    `calibration-verdicts.json` unchanged into `$OUT/calibration-verdicts.json`, verify its sha256, and confirm
@@ -442,20 +505,27 @@ Check `b1-report.md` before anyone reads it as a result:
       pilot server on Node 25.2.1 and not repeated on 26.13.1 (the second Codex long edit, the band checks, the R3
       display smokes, and the trials before 2026-12-07 15:18 UTC), and notes that the server Node for A-2 on
       `7fb2278eba` smokes 1, 5 and 7 was inferred from smoke 4 in the same session (Fable 2026-12-08 02:50 UTC).
-- [ ] **First-pass disclosure (Fable 2026-12-08 05:57 UTC).** The B1 report discloses that the interrupted first pass
-      ran on `74dbe89384` and was closed for both harnesses (`7` of `12` Claude records invalid due to Claude Code's
-      600 s Bash timeout cap; `12` of `12` Codex records valid as recorded), that the first pass's `$OUT` is kept
-      intact, and that this scored run on `1a9ad6596a` is a new pass on a new build, not a rerun replacing those
-      records.
+- [ ] **First-pass and Pass 2 disclosures (Fable 2026-12-08 05:57, 14:27 and 15:03 UTC).** The B1 report discloses
+      that (a) the interrupted first pass ran on `74dbe89384` and was closed for both harnesses (`7` of `12` Claude
+      records invalid due to Claude Code's 600 s Bash timeout cap; `12` of `12` Codex records valid as recorded);
+      (b) Pass 2 + approved attempt-2/attempt-3 reruns ran on `18a8674008` (R1–R5 complete on both harnesses and
+      carrying over to `b82f7681fe`, with mid-pass web build sha256
+      `1f11ac658129176720011a7ca7cc3fde8069abb20388cea03b4dcd14f1d9193b`, Claude R5 long-edit format failure rate `7
+      of 17` vs. `1 of 11` Codex, `0` false stalls; Pass 2 steering/drill misses standing as recorded: R6 `6/10`
+      Claude / `8/10` Codex, hold drills `0/14` held under live classifier, Codex drain `1/2`); (c) both prior `$OUT`
+      folders are kept intact; and (d) this Scope A run on `b82f7681fe` runs steering + drills into a new `$OUT`.
 - [ ] **Claude trials longer than 600 s — handshake counts (Fable 2026-12-08 06:14 and 07:08 UTC).** `r4-r5-r3.md`
       and the hand-off list the handshake count for every Claude trial longer than 600 s (and any incomplete or
       unknown-duration Claude span), identifying each trial by `trialId` if repeated.
-- [ ] **Stated limits next to Q6 (Fable 2026-12-08 06:14 and 06:16 UTC).** The B1 report carries both stated limits:
-      (a) Claude Bash commands past 20 min (>1,200,000 ms) move to the background with all six recorded behaviors
-      (including that a backgrounded process probably survives Stop; Option 1 owed for B2); and (b) in a real
+- [ ] **Stated limits next to Q6 (Fable 2026-12-08 06:14, 06:16 and 14:27 UTC).** The B1 report carries all stated
+      limits: (a) Claude Bash commands past 20 min (>1,200,000 ms) move to the background with all six recorded
+      behaviors (including that a backgrounded process probably survives Stop; Option 1 owed for B2); (b) in a real
       repository, a Claude builder loads project and local hooks (`.claude/settings.json` /
       `.claude/settings.local.json`) as Chris's user (synthetic pilot workload has no `.claude/` folder; Fable
-      decision owed before running on a real repository).
+      decision owed before running on a real repository); (c) a failing command that the agent wraps to exit 0 is not
+      recorded as failed (`14:27 UTC` § 1); and (d) a correction phrased as a small side task sits on the
+      classifier's 0.8 margin (in Pass 2, 4 of 20 such corrections were held as ambiguous after the agent had already
+      received and acted on the text; `14:27 UTC` § 3).
 - [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
       evidence; the driver never states that B1 passed.
 - [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'
@@ -501,7 +571,8 @@ Send Fable:
 - the handshake count for every Claude trial longer than 600 s (and any incomplete/unknown-duration span), plus every
   R4/R5 trial labelled `"output-only probe"` or lacking CPU-capable probes;
 - the Mac's 1-minute load average recorded at the start of each checklist command;
-- the first-pass disclosure (`74dbe89384` closed for both harnesses; 7 of 12 Claude invalid; 12 of 12 Codex valid);
+- the first-pass and Pass 2 disclosures (`74dbe89384` closed for both harnesses: 7 of 12 Claude invalid, 12 of 12
+  Codex valid; `18a8674008` Pass 2 R1–R5 carryover and recorded steering/drill misses);
 - the hits by trial (step 6), and every stop with its cause;
 - the list of anything in step 0 still open.
 

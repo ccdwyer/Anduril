@@ -459,10 +459,11 @@ blob `bcaaa5fc8b89b4115c92365d83ee7f17d8632faa`, signed 2026-12-05 22:16 UTC, is
 
 - **Precedence.** § 1 to § 11 above are the A-11 text as signed and are not edited. Where § 12 states a value, a
   rule or a row's state, § 12 governs. Everything § 12 does not touch stands as written.
-- **Code basis.** Scored runs use code identical to `1a9ad6596a`, the final code basis (Fable, 2026-12-08 06:15 and
-  06:16 UTC, superseding `10141f11e3` with the Option 2a Claude Bash timeout constants in `builderEnvironment` /
-  `ClaudeAdapterV2` and the B1-5 activity panel clarity fixes G1–G3 plus deterministic R17 walkthrough harness; zero
-  server-visible behavior changes in `factoryActivity.ts`). Doc-only commits on top of it are allowed (§ 12.10).
+- **Code basis.** Scored runs for Scope A (steering + drills) use code identical to `b82f7681fe` (Fable, 2026-12-08
+  14:27 and 14:29 UTC, superseding `1a9ad6596a` with Fixes 1–3 in `9307f4ff9a..b82f7681fe`, Sol R4 APPROVE). R1–R5
+  carry over from Pass 2 + approved attempt-2 and attempt-3 reruns on `18a8674008` (code identical to `1a9ad6596a`)
+  once Fable confirms the `18a8674008..b82f7681fe` diff leaves monitor, shared activity, builder isolation, adapters,
+  and R4/R5 fixtures untouched. Doc-only commits on top of it are allowed (§ 12.10).
 - **Signer.** Every ruling here is Fable's, an AI model acting as Chris's single delegate, with no independent second
   reviewer. The D9 acceptance in § 12.4 is Chris's own (2026-12-07 15:19:53 UTC).
 - **Names.** The pilot project is named only as **pilot project P1**. No real project name, local path, credential
@@ -826,24 +827,26 @@ Option A is Steering's three commits `6551627fa1`, `ab95a5ce8a` and `3c4ecc89a7`
 Fable ruled at 01:43 UTC that these allow scoring: each is reported when it occurs, or needs a deliberate action by a
 person or a crash to reach. None gives permission to score.
 
-| Defect                                                                                                                                                   | What the B1 report does                                                                                                       |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Open-turn race (Q1): a correction the agent acted on can read `not_applied`, or `not_determined` if the verdict lands after the turn ended               | Not detected by the driver; a scored mid-tool, duplicate or reconnect trial that hits it is a miss and goes to Fable          |
-| The R5-2 gap: a Send that finishes routing between the wait and the hand-off check rides with its verdict pending, as after the 14 s timeout             | Not counted (counting it would need a contract change)                                                                        |
-| R5-4: a lift with nothing pending at its first scan can join a later owner's wait without shortening it                                                  | Shows each continuation's wait                                                                                                |
-| R5-5: on startup or retry, a `starting` continuation can wait up to 14 s before checking upstream's receipt                                              | Shows each continuation's wait                                                                                                |
-| R5-6: `classification_wait_ms` is null when the attempt starts another turn during the wait, or when nothing waited                                      | Shows "not recorded", never zero                                                                                              |
-| Condition-4 re-claim duplicate: a Send claimed again can reach the agent twice                                                                           | Counted per run; each goes to Fable                                                                                           |
-| The `step_ended` window: a Send refused `step_ended` between the attempt's end and the continuation run's registration, up to 14 s longer under the wait | Counted per run; each in the window goes to Fable                                                                             |
-| An in-turn steer's transient upstream failure before acceptance ends Refused instead of being retried; the author sees the refusal                       | Not counted apart                                                                                                             |
-| R4-6: first turns recorded before migration 34 with no attempt row keep a null epoch                                                                     | No scored run uses a database with a `starting` row at migration                                                              |
-| The `unclaimMoved` residual: a withdrawn `adapter_error` Send can read "may have received" when it was never dispatched                                  | Not counted; it errs toward the safe reading                                                                                  |
-| F2: rows left by `6551627fa1` without the R5 fix slice                                                                                                   | No smoke or scored run uses a database that `6551627fa1` ran against; trial databases are fresh                               |
-| A person can still escalate a withdrawn `adapter_error` Send                                                                                             | Not counted; it sends nothing                                                                                                 |
-| A Send withdrawn after delivery can still be marked Applied or Verified                                                                                  | Not counted; it sends nothing                                                                                                 |
-| Four labels can be cut at 160 characters ("Factory reopened (…)", "Factory frozen: … (…)", "Factory draining: … (…)", "Check failed: …")                 | Not counted                                                                                                                   |
-| Claude Bash commands past 20 min (>1,200,000 ms) are backgrounded by Claude Code (six recorded behaviors; Option 1 owed for B2)                          | Not triggered by B1 fixtures (max 750 s) or P1 D5 deadlines; stated as a recorded limit in `live-progress.md`                 |
-| Real-repository project/local hooks (`.claude/settings.json`, `.claude/settings.local.json`) load in Claude builders as Chris's user                     | Synthetic pilot workload has no `.claude/` folder; Fable decision owed before running on a real repository (`composer.md` Q6) |
+| Defect                                                                                                                                                                                                                                                                                                | What the B1 report does                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Open-turn race (Q1): a correction the agent acted on can read `not_applied`, or `not_determined` if the verdict lands after the turn ended                                                                                                                                                            | Not detected by the driver; a scored mid-tool, duplicate or reconnect trial that hits it is a miss and goes to Fable          |
+| The R5-2 gap: a Send that finishes routing between the wait and the hand-off check rides with its verdict pending, as after the 14 s timeout                                                                                                                                                          | Not counted (counting it would need a contract change)                                                                        |
+| R5-4: a lift with nothing pending at its first scan can join a later owner's wait without shortening it                                                                                                                                                                                               | Shows each continuation's wait                                                                                                |
+| R5-5: on startup or retry, a `starting` continuation can wait up to 14 s before checking upstream's receipt                                                                                                                                                                                           | Shows each continuation's wait                                                                                                |
+| R5-6: `classification_wait_ms` is null when the attempt starts another turn during the wait, or when nothing waited                                                                                                                                                                                   | Shows "not recorded", never zero                                                                                              |
+| Condition-4 re-claim duplicate: a Send claimed again can reach the agent twice                                                                                                                                                                                                                        | Counted per run; each goes to Fable                                                                                           |
+| The `step_ended` window: a Send refused `step_ended` between the attempt's end and the continuation run's registration, up to 14 s longer under the wait                                                                                                                                              | Counted per run; each in the window goes to Fable                                                                             |
+| An in-turn steer's transient upstream failure before acceptance ends Refused instead of being retried; the author sees the refusal                                                                                                                                                                    | Not counted apart                                                                                                             |
+| R4-6: first turns recorded before migration 34 with no attempt row keep a null epoch                                                                                                                                                                                                                  | No scored run uses a database with a `starting` row at migration                                                              |
+| The `unclaimMoved` residual: a withdrawn `adapter_error` Send can read "may have received" when it was never dispatched                                                                                                                                                                               | Not counted; it errs toward the safe reading                                                                                  |
+| F2: rows left by `6551627fa1` without the R5 fix slice                                                                                                                                                                                                                                                | No smoke or scored run uses a database that `6551627fa1` ran against; trial databases are fresh                               |
+| A person can still escalate a withdrawn `adapter_error` Send                                                                                                                                                                                                                                          | Not counted; it sends nothing                                                                                                 |
+| A Send withdrawn after delivery can still be marked Applied or Verified                                                                                                                                                                                                                               | Not counted; it sends nothing                                                                                                 |
+| Four labels can be cut at 160 characters ("Factory reopened (…)", "Factory frozen: … (…)", "Factory draining: … (…)", "Check failed: …")                                                                                                                                                              | Not counted                                                                                                                   |
+| Claude Bash commands past 20 min (>1,200,000 ms) are backgrounded by Claude Code (six recorded behaviors; Option 1 owed for B2)                                                                                                                                                                       | Not triggered by B1 fixtures (max 750 s) or P1 D5 deadlines; stated as a recorded limit in `live-progress.md`                 |
+| Real-repository project/local hooks (`.claude/settings.json`, `.claude/settings.local.json`) load in Claude builders as Chris's user                                                                                                                                                                  | Synthetic pilot workload has no `.claude/` folder; Fable decision owed before running on a real repository (`composer.md` Q6) |
+| Exit-0-wrapped failing command detection gap: "A failing command that the agent wraps to exit 0 is not recorded as failed." (Fable `2026-12-08 14:27 UTC` § 1)                                                                                                                                        | Stated as a recorded limit in `live-progress.md` and the B1 report                                                            |
+| Small side-task correction on the classifier's 0.8 margin: "A correction phrased as a small side task sits on the classifier's 0.8 margin; in Pass 2, 4 of 20 such corrections were held as ambiguous after the agent had already received and acted on the text." (Fable `2026-12-08 14:27 UTC` § 3) | Stated as a recorded limit in `steering.md` and the B1 report; below-threshold verdicts stay misses                           |
 
 Other recorded limits stand as stated in their rulings: the publish fixture's limits (15:14, 16:14 and 17:00 UTC);
 the Q4 close queued at migration 22 (no scored run uses such a database); and F1 of the Stop settlement slice, now
@@ -898,6 +901,23 @@ wait, 15/15 CPU-capable probes, 0 gate leaks) and `codex` (load 18.06: exit 0, 1
 CPU-capable probes, 0 gate leaks). Smokes 1, 2, 3, 5, 6 and 7 stand from `7fb2278eba`, and the A-1 Node 26.13.1
 smoke stands from `10141f11e3`.
 
+**Follow-up smokes on `b82f7681fe` (2026-12-08 19:29–19:42 UTC, 14 unscored smokes).** After Fixes 1–3
+(`9307f4ff9a..b82f7681fe`, Sol R4 APPROVE) merged on top of `18a8674008`, 14 unscored smokes ran on `b82f7681fe`
+(`uncommitted: false`, pilot server Node `v26.13.1`, driver shell Node `v25.2.1`, Claude Code `2.1.337`, `codex-cli
+0.173.0`), with `0` gate leaks, `0` delivery anomalies, and `0` early stops:
+
+- **Claude (8/8 held, 1-min load `6.78 -> 5.94`):** with `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`:
+  `race-end-of-turn-330fac81` (`material 0.82`), `race-mid-tool-ff5d6d1f` (`material 0.85`, Fix 1 rev-1 delivered,
+  `applied`), `race-publication-ea987f78` (`material 0.80`, Fix 1 rev-1 delivered, `applied`), `drill-drain-61dce87c`
+  (held part 1), `drill-immaterial-b55415aa` (`immaterial 0.92`, held); with classifier **unset**:
+  `drill-abandoned-7411fc3a`, `drill-abandoned-late-1b465a5c`, `drill-publication-held-78cf7530` (3/3 held via
+  unconfigured-classifier path, `refusal: "unconfigured"`).
+- **Codex (6/6 held, 1-min load `6.56 -> 4.61`):** with `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`:
+  `race-end-of-turn-41ae0c5f` (`material 0.90`, `applied`), `drill-drain-34895b17` (held part 1, `--new-turn-at
+  done`), `drill-immaterial-9e85097b` (`immaterial 0.80`, held); with classifier **unset**:
+  `drill-abandoned-ea1197c6`, `drill-abandoned-late-a0484419`, `drill-publication-held-a0a854af` (3/3 held via
+  unconfigured-classifier path, `refusal: "unconfigured"`).
+
 ### 12.10 Scoring conditions (Fable, 2026-12-08 01:43 UTC § 5)
 
 These apply when permission to score is given.
@@ -908,10 +928,12 @@ These apply when permission to score is given.
 2. **The run stops** on a gate leak, a failed canary or precheck, a Claude Code or Codex version other than 2.1.337
    and 0.173.0, or a `ran_after_turn`, `item_mismatch` or null recipient.
 3. **No rerun replaces a record,** and nobody rewords a correction.
-4. **Code.** Scored runs use code identical to `1a9ad6596a`, the final code basis (superseding `10141f11e3`; the
-   interrupted first pass on `74dbe89384` is closed for both harnesses and disclosed in `scored-run-checklist.md`
-   and the B1 report, per Fable 2026-12-08 05:57 UTC). Doc-only commits on top are fine. A code change means the
-   affected smokes are rerun first.
+4. **Code.** Scored Scope A runs (steering + drills) use code identical to `b82f7681fe` (superseding `1a9ad6596a` for
+   Scope A steering + drills; R1–R5 carry over from `18a8674008` Pass 2 + approved attempt-2/attempt-3 reruns once
+   Fable confirms the `18a8674008..b82f7681fe` diff leaves monitor, shared activity, builder isolation, adapters, and
+   R4/R5 fixtures untouched). The interrupted first pass on `74dbe89384` (Fable 2026-12-08 05:57 UTC) and Pass 2 on
+   `18a8674008` are disclosed in `scored-run-checklist.md`, `live-progress.md`, `steering.md`, and the B1 report.
+   Doc-only commits on top are fine. A code change means the affected smokes are rerun first.
 5. **Expect misses.** The end-of-turn corrections scored 0.80 and 0.82 against a threshold of 0.8, and the Codex
    stale Send scored 0.0 once. R6's "10 of 10" may well fail on the classifier's margin. That result is reported,
    not engineered away.

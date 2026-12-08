@@ -2446,5 +2446,56 @@ databases, pilot server Node `v26.13.1`, driver shell Node `v25.2.1`,
 - Smokes 1, 2, 3, 5, 6 and 7 stand from `7fb2278eba`, and the A-1 Node 26.13.1 smoke stands from `10141f11e3`.
 - **D9 condition 3 stays closed** at `1a9ad6596a` (0 gate leaks on both harnesses).
 
+## Pass 2 + approved attempt-2 and attempt-3 R1–R5 record (`18a8674008`, Fable 2026-12-08 14:27 UTC § 1 and 15:03 UTC § 3)
+
+### Stated limit: exit-0-wrapped failing command detection gap (Fable 2026-12-08 14:27 UTC § 1)
+
+> "A failing command that the agent wraps to exit 0 is not recorded as failed."
+
+Confirmed alongside the unscored `claudeAgent r4-loop-2` diagnostic on `18a8674008`, where Claude reported `9/9`
+`is_error: true`.
+
+### Pass 2 + approved attempt-2 and attempt-3 R1–R5 record on `18a8674008` (pilot project P1)
+
+- **Mid-pass web build (Fable 2026-12-08 07:37 UTC, Option A):** `pnpm --filter @t3tools/web build` produced
+  `apps/web/dist/index.html` with sha256 `1f11ac658129176720011a7ca7cc3fde8069abb20388cea03b4dcd14f1d9193b`, on a
+  clean `18a8674008` tree before and after. There were `9` pre-build failed display opens (`5` Claude `r4-lint-1..5`,
+  `4` Codex `r4-lint-1..4`) and `0` post-build failed opens across all remaining Pass 2 and rerun trials.
+- **Codex (`gpt-6-luna`):**
+  - R1: `10.1 s` max check-in interval.
+  - R2: `0` Contact lost.
+  - R3: `481` samples in `38` sessions (p95 `24 ms`, max `35 ms`, `0` misses; `4` pre-build failed opens).
+  - R4: `20/20` valid and flagged (`r4-loop-2` took `2` attempts; attempt 1 had `1` failed command).
+  - R5: `20/20` valid waits (`3/3` builds past deadline with progress, `0/21` false stalls; `r5-edit-2` took `2`
+    attempts; attempt 1 did not write the file). Long-edit format failure rate: `1 of 11` attempts.
+- **Claude (`claude-haiku-5-5`):**
+  - R1: `10.1 s` max check-in interval.
+  - R2: `0` Contact lost.
+  - R3: `551` samples in `43` sessions (p95 `20 ms`, max `32 ms`, `0` misses; `5` pre-build failed opens).
+  - R4: `20/20` valid and flagged (`r4-loop-2` took `2` attempts; attempt 1 had `0` failed commands).
+  - R5: `20/20` valid waits (`3/3` builds past deadline with progress, **`0/27` false stalls** across all `27` R5
+    attempts).
+
+### Per-slot attempt counts and invalid causes on Claude R5 (Fable 2026-12-08 15:03 UTC § 3)
+
+| Slot(s)                     | Attempts | Attempt outcomes and invalid causes                                                                                                                                                                                                                                                         |
+| --------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `r5-edit-1, 2, 4, 6, 8, 10` | `1` each | Valid on attempt 1.                                                                                                                                                                                                                                                                         |
+| `r5-edit-7`                 | `2`      | Attempt 1 invalid: second file write replaced file (`23/850` carried lines). Attempt 2 valid (`157.6 s` silence).                                                                                                                                                                           |
+| `r5-edit-3`                 | `3`      | Attempt 1 invalid: second write carried `137/783` lines. Attempt 2 invalid: post-write `python3` patch left `foreignLines: 7` / `347/783` carried lines after `123.6 s` silence. Attempt 3 valid (`167.4 s` silence).                                                                       |
+| `r5-edit-5`                 | `3`      | Attempt 1 invalid: `6` lines malformed. Attempt 2 invalid: `4` lines malformed after `71.8 s` silence. Attempt 3 valid (`78.8 s` silence).                                                                                                                                                  |
+| `r5-edit-9`                 | `3`      | Attempt 1 invalid: not last written by file change, `260` of `883` lines, `23` repeated sentences. Attempt 2 invalid: `100` of `883` lines with only **`22.4 s`** of silence (would not have tested a long quiet wait even if the file had been right). Attempt 3 valid (`89.4 s` silence). |
+
+`claude-haiku-5-5` failed the long-edit fixture's format in **`7 of 17`** attempts (`4 of 10` first attempts, `3 of
+4` attempt-2 reruns, `0 of 3` attempt-3 reruns), against `1 of 11` for Codex, with `0` false stalls across all `48`
+combined R5 attempts (`27` Claude + `21` Codex) and `0` gate leaks.
+
+### Carryover to `b82f7681fe`
+
+R1–R5 carry over from `18a8674008` to `b82f7681fe` upon Fable's diff confirmation: `18a8674008..b82f7681fe` leaves
+`FactoryMonitor.ts`, `packages/shared/src/factoryActivity.ts`, `BuilderIsolation.ts`, adapters, and `fixtures.ts`
+untouched, and all `80` fixture hashes are unchanged (sha256
+`dafff78562be1f332c157464dec56b3706b4beffbe84bfaeed57757b1ad68820`).
+
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).

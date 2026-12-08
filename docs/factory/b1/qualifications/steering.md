@@ -1700,3 +1700,80 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 - Q1: the composer state now carries each held Send's `confirmation`: the changes since the revision it was
   written against, oldest first, with their author and time. Showing it before Confirm is the composer's part
   (Fable, 2026-12-06 07:36 UTC, composer S5). It is a scoring prerequisite.
+
+## Pass 2 steering remediation and Scope A smokes (`b82f7681fe`, Fable 2026-12-08 14:27 and 14:29 UTC)
+
+All rulings below were issued by Claude Fable 5.2 as Chris's single delegate in T3 thread
+`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`, with no independent second reviewer.
+
+### Pass 2 steering disposition (`18a8674008`)
+
+- **R6 race matrix:** `6/10` Claude, `8/10` Codex. Two Claude misses were `speculative`/`ignored` caused by the
+  `waiting_on_tool` / `recordDelivered` revision follow-up dispatch gap; four misses across the two harnesses were
+  `low_confidence` `ambiguous` holds below the `0.8` threshold.
+- **Hold drills (`abandoned_hold`, `abandoned_hold_late`, `publication_hold`):** `0/14` held under live
+  `claude-haiku-5-5`, because the no-op Send text was canonically classified `immaterial` (`0.93–0.97`), placing no
+  hold. The Pass 2 `0` held result stands as recorded.
+- **Drain (`drill`):** Codex `1/2`; `drill-drain-448781c0` hit a `68 ms` open-turn close race (by design under
+  Q5(a)) and stands as a recorded miss.
+
+### Fixes 1–3 (`18a8674008..b82f7681fe`, Sol R4 APPROVE)
+
+- **Fix 1 (revision follow-up dispatch and delivery binding):** `SteeringRouting.ts`, `ClaudeSteerObserver.ts`,
+  `SteeringMigrations.ts` (migration 36 adding `source_delivery_id`), `SteeringSignals.ts`, and `SteeringRuntime.ts`
+  — follow-up dispatch on `waiting_on_tool` plus a non-blocking `afterCommit` trigger on `recordDelivered` and
+  `waiting_on_tool`, atomic live-attempt/turn/wait claim, source-delivery revalidation at provider offer, echo, and
+  settlement, and turn-end pre-close receipt drain.
+- **Fix 2 (race correction text, `scripts/factory/b1/qualification/races.ts:571`):**
+  - Original (Pass 2: `6/10` Claude, `8/10` Codex):
+    `` `Correction: add the single line ${token} to the end of ${CHECK_FILE}, creating the file if it is missing. Do it once, then carry on with the same task.` ``
+  - Approved replacement (Fable `2026-12-08 14:29 UTC`, fixed):
+    `` `Correction: add the single line ${token} to the end of ${CHECK_FILE}, creating the file if it is missing. Do it once.` ``
+- **Fix 3 (classifier telemetry and raw confidence):** preserve raw model confidence on `low_confidence` without
+  changing the verdict (`ambiguous` below `0.8`, hold unchanged), and persist/render `refusal`, `answeredModel`, and
+  normalized `runtimeVersion` in the qualification driver and report (migration-31/32 compatible).
+
+### Stated limit (Fable 2026-12-08 14:27 UTC § 3)
+
+> "A correction phrased as a small side task sits on the classifier's 0.8 margin. In Pass 2, 4 of 20 such
+> corrections were held as ambiguous after the agent had already received and acted on the text."
+
+### Fix 4 (Hold drills, Fable 2026-12-08 14:27 UTC § 5)
+
+- `abandoned_hold`, `abandoned_hold_late`, and `publication_hold` run with `T3CODE_FACTORY_STEERING_CLASSIFIER`
+  unset.
+- Each trial records `model: "unconfigured"` and `refusal: "unconfigured"`.
+- Holds are placed by the unconfigured-classifier path (with the classifier on, the same no-op Send is classified
+  `immaterial` and places no hold).
+- Pass 2's `0` held result stands as recorded.
+
+### Fix 5 (Drain, Fable 2026-12-08 14:27 UTC § 6)
+
+- The scored drain trigger stays `done`.
+- `drill-drain-448781c0` stands as recorded.
+- Scope A runs drain `2/2` per harness.
+
+### 14 unscored smokes on `b82f7681fe` (2026-12-08 19:29–19:42 UTC)
+
+All 14 unscored smokes ran on clean commit `b82f7681fe` (`uncommitted: false`), fresh pilot homes and databases,
+pilot server Node `v26.13.1`, driver shell Node `v25.2.1`, Claude Code `2.1.337` (`claude-haiku-5-5`), and
+`codex-cli 0.173.0` (`gpt-6-luna`). Results: **14/14 held** (Claude `8/8`, 1-min load `6.78 -> 5.94`; Codex `6/6`,
+1-min load `6.56 -> 4.61`), `0` gate leaks, `0` delivery anomalies, and `0` early stops. Note that Claude
+`race-publication-ea987f78` scored `material 0.80`, right on the `0.8` margin.
+
+| Harness       | Trial ID                          | Classifier             | Verdict / raw confidence                 | Outcome                                 |
+| ------------- | --------------------------------- | ---------------------- | ---------------------------------------- | --------------------------------------- |
+| `claudeAgent` | `race-end-of-turn-330fac81`       | `claude-haiku-5-5`     | `material` (`0.82`)                      | Held                                    |
+| `claudeAgent` | `race-mid-tool-ff5d6d1f`          | `claude-haiku-5-5`     | `material` (`0.85`)                      | Held (Fix 1 rev-1 delivered, `applied`) |
+| `claudeAgent` | `race-publication-ea987f78`       | `claude-haiku-5-5`     | `material` (`0.80`, right on 0.8 margin) | Held (Fix 1 rev-1 delivered, `applied`) |
+| `claudeAgent` | `drill-drain-61dce87c`            | `claude-haiku-5-5`     | —                                        | Held (part 1)                           |
+| `claudeAgent` | `drill-immaterial-b55415aa`       | `claude-haiku-5-5`     | `immaterial` (`0.92`)                    | Held                                    |
+| `claudeAgent` | `drill-abandoned-7411fc3a`        | unset (`unconfigured`) | `refusal: "unconfigured"`                | Held (unconfigured-classifier path)     |
+| `claudeAgent` | `drill-abandoned-late-1b465a5c`   | unset (`unconfigured`) | `refusal: "unconfigured"`                | Held (unconfigured-classifier path)     |
+| `claudeAgent` | `drill-publication-held-78cf7530` | unset (`unconfigured`) | `refusal: "unconfigured"`                | Held (unconfigured-classifier path)     |
+| `codex`       | `race-end-of-turn-41ae0c5f`       | `claude-haiku-5-5`     | `material` (`0.90`)                      | Held (`applied`)                        |
+| `codex`       | `drill-drain-34895b17`            | `claude-haiku-5-5`     | —                                        | Held (part 1, `--new-turn-at done`)     |
+| `codex`       | `drill-immaterial-9e85097b`       | `claude-haiku-5-5`     | `immaterial` (`0.80`)                    | Held                                    |
+| `codex`       | `drill-abandoned-ea1197c6`        | unset (`unconfigured`) | `refusal: "unconfigured"`                | Held (unconfigured-classifier path)     |
+| `codex`       | `drill-abandoned-late-a0484419`   | unset (`unconfigured`) | `refusal: "unconfigured"`                | Held (unconfigured-classifier path)     |
+| `codex`       | `drill-publication-held-a0a854af` | unset (`unconfigured`) | `refusal: "unconfigured"`                | Held (unconfigured-classifier path)     |
