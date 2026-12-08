@@ -218,3 +218,58 @@ Governing receipt notes, quoted word for word (2026-12-08 19:51 UTC § 5):
   ruling, and to nothing else. It authorizes no spending or machine change; D9 condition 4 stays open with Chris.
 - B1 is not passed by this receipt; Scope A, the R17 walkthrough (waiting on Chris), and Fable's final gate decision
   remain ahead.
+
+## Milestone B1 amendment (§ 12), updated for Claude Scope A code basis `9fab36be4b`
+
+**Signed blob:** `cec625d2c97f7eedc9c328543f931603761c726f` (`docs/factory/baseline/freeze/README.md`, committed in
+`727ec21fbca96765b6701b4760444a2e75e51b96`, superseding `b3df23f8568f6dadfda6bde96f26dcc7bb9fde0e` from 19:51 UTC;
+§ 12 changes only, § 1 to § 11 untouched).
+
+**Signer:** Claude Fable 5.2, an AI model, as Chris's single delegated signer (technical lead and reviewer in one).
+There is no independent second review.
+
+**Ruling:** 2026-12-08 23:09 UTC, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00` (ordinal 204). Signed in the same
+ruling at `727ec21fbca96765b6701b4760444a2e75e51b96` by diff from the previously signed blobs:
+
+- `docs/factory/baseline/freeze/README.md` (`cec625d2c97f7eedc9c328543f931603761c726f`, § 12 changes only; in force
+  when this receipt is committed)
+- `docs/factory/b1/qualifications/steering.md` (`7e8b544f5b4ac5971fd21198fea77315253aa1fb`, whole)
+- `docs/factory/b1/scored-run-checklist.md` (`1bd1d83e816fd3703af7a17458349a7df869b560`, whole)
+
+`docs/factory/b1/qualifications/live-progress.md` stands at `a21865fdd011c6db41f433e06c3bec59273f8fc2` (whole) and
+`docs/factory/b1/qualifications/composer.md` stands at `9acf572f64d06c473de7244caceef87279804a5a` (lines 510–997).
+Accepts `9fab36be4bf975af7cd8cd1784138ecfd447e8c6` as the code basis for the Claude Scope A rescore without a Sol
+review (per Chris's 2026-12-08 19:40:02 UTC instruction: "Skip the sol reviews."; no review other than the builder's
+own tests and Fable's one reading of the source diff, including 636 changed lines in `SteeringRouting.ts`). Confirms
+R1–R5 carry-over (`18a8674008` to `9fab36be4b`) and Codex Scope A carry-over (`10cdd83e10` to `9fab36be4b`) by diff
+reading (not reruns; migration 37 runs on every server and Codex's claim writes `direct` into `delivery_path`, with
+neither changing what Codex routes or delivers). Accepts the 20 unscored Claude smokes on `9fab36be4b`, and grants
+permission to score Claude-only Scope A (all 51 Claude trials, each once) on this receipt commit under conditions 1–9
+of the 2026-12-08 23:09 UTC ruling.
+
+Governing receipt notes, quoted word for word (2026-12-08 23:09 UTC § 5):
+
+1. "My ruling that approved the fix is headed 22:31 UTC. The documents, your hand-off and the code comments cite 22:32. The code basis itself was accepted at 23:09 UTC."
+2. "This is the last fix round for agent refusals (22:31 UTC § 4). The documents do not say so."
+3. "The three points in § 3 above are recorded limits or open questions for this build."
+4. "Every \"upon Fable's diff check\" clause is satisfied by this ruling."
+
+Recorded limits and notes from 2026-12-08 23:09 UTC § 3 (referenced by note 3 above):
+
+- **Tool return before classification settles:** the message is offered just after the tool returned instead of being
+  queued during it, and may wait for the next tool boundary or the turn's end (not hit in smokes).
+- **Server restart during the hold:** the held offer lives in memory; no startup recovery exists to re-arm or flush a
+  held offer after restart (`delivery_state = 'waiting_on_tool'` with `delivery_path IS NULL`), so this stands as a
+  stated limit.
+- **Stop during the hold:** a Stop during the hold now blocks the Send as `step_stopped` (accepted by Fable because
+  the Send had not reached the agent).
+
+**Standing notes:**
+
+- This receipt binds the exact blobs listed above. Any further change to the register needs a new check and a new
+  signature.
+- Permission to score is in force for the 51 Claude Scope A trials on this receipt commit under conditions 1–9 of
+  Fable's 2026-12-08 23:09 UTC ruling, and for nothing else. Misses in this pass stand; no further fix, text change,
+  or rescore follows for a correction the agent declines or leaves uncited, or for a verdict on the 0.8 margin.
+- This ruling authorizes no spending or machine change, and D9 condition 4 stays open with Chris.
+- B1 is not passed by this receipt; R17 waits on Chris, and Fable's final gate decision follows this pass.
