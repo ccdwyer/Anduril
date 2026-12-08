@@ -1,19 +1,30 @@
 # B1 scored qualification run: checklist
 
 **Status: not in force.** This is the command sequence for the scored B1 run, written ahead of time. Nothing here
-may be run as a scored run until Fable signs the merged register amendment and grants permission to score. Until
-then, every trial is unscored driver output.
+may be run as a scored run until Fable signs the register text (§ 12 of the freeze `README.md`), this checklist,
+`steering.md` and `live-progress.md`, and grants permission to score in writing (Fable, 2026-12-08 01:43 UTC § 7).
+Until then, every trial is unscored driver output.
 
 All commands run from the repository root. The work is on pilot project P1, and this file names nothing else.
 
 ## 0. Before you start
 
-Each item below blocks the scored run until it closes. The source is the merged amendment draft
-([register-amendment-merged-draft.md](register-amendment-merged-draft.md)), whose pending list is the current one,
-and Fable's standing list as of 21:11 UTC: D9 conditions 3 and 4; the classifier runner, canary and calibration,
-with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; the signed amendment.
+Each item below blocks the scored run until it closes. The source is Fable's 01:43 UTC ruling (2026-12-08), § 4
+to § 7, and the register text that carries it, § 12 of
+[`baseline/freeze/README.md`](../baseline/freeze/README.md#12-milestone-b1-amendment). The merged draft
+([register-amendment-merged-draft.md](register-amendment-merged-draft.md)) is a signed staging record only; it puts
+nothing in force.
 
-- [ ] Fable has signed the merged amendment and said, in writing, that scoring may start.
+- [ ] Fable has signed the freeze `README.md` blob that carries § 12. That signature brings the D5 thresholds, the
+      D3 bounds, the classifier values and the CPU probe's method and 0.10 s floor into force.
+- [ ] **The R4 and R5 hashes are re-recorded** after that signature and before any scored run (§ 4 row 6). The
+      hangs, loops and quiet builds read their warning and deadline from the thresholds in force, so the
+      `test_run` hang hashes change with 340 / 510 s. On the scored commit, run `node scripts/factory/b1/qualification/driver.ts hashes`, compare each line
+      with the list recorded at `3608aa5e84`, and record every changed hash in a doc-only commit that goes to Fable
+      with this checklist. Check again that at least 5 quiet builds still run past the `build_link` warning and at
+      least 3 past its deadline (15:36 UTC).
+- [ ] Fable has signed `steering.md`, `live-progress.md` and this checklist, each in its own request (§ 7).
+- [ ] Fable has said, in writing, that scoring may start.
 - [ ] The classifier is ready (step 5). Fable 21:22 UTC fixes the order:
 
       1. Steering's one-shot runner is merged, with its 21:03 UTC S1 guard: a stored verdict with no attested
@@ -24,8 +35,9 @@ with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; th
       3. The canary passes on the merged commit. Done on `f52f3fd562`.
       4. The 40-message Q2 calibration runs on that commit, with `driver.ts calibrate`. Done on `f52f3fd562`.
       5. Fable accepts the Q2 calibration report. Done at 21:51 UTC, for `claude-haiku-5-5`, threshold 0.8,
-         timeout 8 s, `steering-classifier@1` (hash `4896e151…0ed0fa`) and Claude Code 2.1.337. These become
-         signed values when she signs the amendment blob that states them.
+         timeout 8 s, `steering-classifier@1` (hash
+         `4896e151fcf007fce2e74b05591075c6d3a69b6eef240fb3fe880b01390ed0fa`) and Claude Code 2.1.337. These become
+         signed values when Fable signs the register blob that states them (§ 12.1).
 
       The scored run uses exactly these values. A run on another Claude Code version goes to Fable first (21:51 UTC
       condition 4). Each scored trial records the classifier's verdict and confidence for the message it sent
@@ -36,17 +48,21 @@ with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; th
       UTC: checks A and B, each with a control that must fire, recorded with the Claude Code version), on the same
       configuration as the calibration: the same Claude Code version, model requested and template hash. An
       inconclusive canary is a failure, and the run does not start.
-- [ ] Fable has signed Q6 part one and Condition 5 against the doc blob that records them.
-- [ ] D9 condition 3, builder MCP isolation, has closed on both harnesses. Fable closed it at `40c7a84f83` (21:45
-      UTC), then reopened it at 21:56 UTC: the builder allowlist withheld Steering's publish fixture tool
-      `factory_fixture_publish`, so smokes 2 and 3 could not run. Composer's fix allows that tool only while
-      `FactoryPublishFixture.enabled` holds, the one predicate that also registers it (Fable 21:58 UTC). That fix
-      merged, and smoke 4 passed on `e84652e04b`; it closes when smoke 4 passes on the final candidate commit
-      (Fable 22:26 UTC). On Codex the evidence is the MCP namespace in the rollout, the completed fixture calls
-      and the unit tests: the rollout does not show the full tool list.
-- [ ] D9 condition 4: Chris's pilot-scoped publication credential exists, and a real push or PR to the pilot's host
-      is sampled for the outbound-effect D3 bound. Until then the bound is held; record it as held.
-- [ ] The seven smoke reruns (Fable 21:11 and 23:01 UTC), all unscored, each once per harness unless stated, on one clean
+- [ ] **Loopback-only scored runs** (Fable 01:43 UTC § 6). D9 condition 4, Chris's pilot-scoped publication
+      credential, is not a prerequisite for scored runs that publish only to the loopback fixture. Confirm before
+      the run, and keep it true throughout:
+
+      1. No real dispatcher is wired, and no push, PR or other real publication happens in any scored run.
+      2. The outbound-effect D3 bound stays held and unsampled; record it as held. Scored R10 trials issue no
+         outbound effect.
+      3. The B1 report says that real publication was not exercised, and that B1-16's failing push was shown with
+         fabricated credentials only (step 6).
+      4. If Chris later provides the credential, sampling the bound is a separate unscored step that goes to Fable
+         first. It is never folded into a scored run.
+
+      Condition 4 stays open for any real publication; it is Chris's to answer.
+
+- [x] The seven smoke reruns (Fable 21:11 and 23:01 UTC), all unscored, each once per harness unless stated, on one clean
       candidate commit with the flag on, the scored builder configuration and
       `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`, after Steering's runner, Composer's D9 condition 3
       slice, its fixture-tool fix and Live Progress's withheld-tool reader have merged, and then Steering's
@@ -74,6 +90,21 @@ with Live Progress's S2 fix; the Q2 calibration report; the six smoke reruns; th
 
 Closed, for the record (no action before the run, but nothing here may be changed):
 
+- [x] The seven smokes passed on `7fb2278eba` (2026-12-08 01:21–01:34 UTC, unscored; live-progress.md). The scored
+      run uses code identical to `7fb2278eba`. Doc-only commits on top are fine; a code change means the affected
+      smokes are rerun first (Fable 01:43 UTC § 5 condition 4).
+- [x] D9 conditions 1, 2 and 5 (Q6 part one, Q7 roles, the exposure record): final at `composer.md` blob
+      `d7a1ef7243…`, lines 510 to 986 (Fable 01:43 UTC).
+- [x] D9 condition 3, builder MCP isolation: closed again by smoke 4 at `7fb2278eba`, 0 gate leaks on both
+      harnesses (Fable 01:43 UTC). On Codex the evidence is the MCP namespace in the rollout, the completed
+      fixture calls and the unit tests: the rollout does not show the full tool list. A change to the allowlist,
+      the strict MCP or setting-sources wiring, the Codex per-thread override or a harness version reopens it.
+- [x] The known defects allow scoring (Fable 01:43 UTC § 5), under the conditions in "When the run stops" below
+      and in step 6. The list is register § 12.7.
+- [x] The three CPU checks as the builder user: met for B1 under D9 by the existing checks run as the server's
+      user (§ 4 row 2). The row returns if run-as is ever used.
+- [x] Q3 condition 4 (`858fdba618`), Q10 (`30fcecbd05`) and Q5 (`f3fb938b02`): done (§ 4 rows 3 to 5).
+
 - [x] § 3.7 abandoned hold, two distinct principals and the explicit-null missing recipient: closed for scoring at
       `d5468851c8` (Fable 21:04 UTC). A change to `abandoned.ts`, to the escalation path in the coordinator, or to
       migration 30 reopens it.
@@ -88,6 +119,18 @@ Closed, for the record (no action before the run, but nothing here may be change
       is fully met. Leaving `preview_*` and `device_*` out of the builder allowlist is approved, with its four
       conditions carried by the D9 condition 3 slice (Fable 21:05 UTC).
 
+### When the run stops
+
+The run stops at once, goes to Fable, and nothing more runs until Fable rules (Fable 01:43 UTC § 5 condition 2), on:
+
+- a **gate leak** (a withheld tool call that did not fail);
+- a **failed canary or precheck**, including an inconclusive canary;
+- a **Claude Code or Codex version** other than 2.1.337 and 0.173.0;
+- a **`ran_after_turn`**, an **`item_mismatch`** or a **null recipient** (`recipient: null` on `hold.escalated`).
+
+**No rerun replaces a record, and nobody rewords a correction** (§ 5 condition 3). A trial that fails, stops or
+misses stays in the record as it ran. A rerun, where Fable allows one, is added beside it.
+
 ## 1. Preflight
 
 Run each check and keep its output with the run's notes. Stop if any check fails.
@@ -101,8 +144,9 @@ Run each check and keep its output with the run's notes. Stop if any check fails
    git rev-parse HEAD                # the scored commit; write it down
    ```
 
-2. **Freeze register.** The freeze `README.md` must be the signed blob. Today that is
-   `bcaaa5fc8b89b4115c92365d83ee7f17d8632faa`. If the signed amendment names a new blob, use that one instead.
+2. **Freeze register.** The freeze `README.md` must be the blob Fable signed with § 12, as recorded in
+   `SIGNOFF.md`. The A-11 blob `bcaaa5fc8b89b4115c92365d83ee7f17d8632faa` does not carry the B1 values and is not
+   enough for a scored run.
 
    ```bash
    git rev-parse HEAD:docs/factory/baseline/freeze/README.md
@@ -110,14 +154,15 @@ Run each check and keep its output with the run's notes. Stop if any check fails
 
    Never edit `docs/factory/baseline/freeze/README.md` or `SIGNOFF.md` as part of this run.
 
-3. **Fixtures.** The fixture hashes must match the table in the signed register, one line per harness and fixture.
+3. **Fixtures.** The fixture hashes must match the hashes re-recorded after the register signature (step 0), one
+   line per harness and fixture.
 
    ```bash
    node scripts/factory/b1/qualification/driver.ts hashes
    ```
 
 4. **Harness versions.** Record both versions in the run's notes. The register names Claude Code `2.1.337` and
-   codex-cli `0.173.0`. A different version is a different run; stop and ask Fable.
+   codex-cli `0.173.0`. A different version stops the run before it starts; ask Fable.
 
    ```bash
    claude --version
@@ -343,9 +388,18 @@ Check `b1-report.md` before anyone reads it as a result:
       condition-4 duplicate is in the missing list and goes to Fable. "Not recorded by this server" on the final
       candidate means the trial ran on the wrong server.
 - [ ] **Corrections below threshold.** A scored race correction classified below 0.8, immaterial or ambiguous is
-      a miss for that trial and goes to Fable (21:51 UTC condition 2). The smokes scored 0.80 to 0.85, so expect
-      it; nobody rewords the correction text (Fable 22:26 UTC § 5). A `not_applied / revision_not_delivered`
-      stays a miss whatever its label says (Fable 22:19 UTC condition 2).
+      a miss for that trial and goes to Fable (21:51 UTC condition 2). The smokes on `7fb2278eba` scored 0.80 and
+      0.82 at the end of a turn, and the Codex stale Send 0.0 once, so expect misses on the classifier's margin.
+      R6's "10 of 10" may well fail; that result is reported, not engineered away, and nobody rewords the
+      correction text (Fable 01:43 UTC § 5 condition 5). A `not_applied / revision_not_delivered` stays a miss
+      whatever its label says (Fable 22:19 UTC condition 2).
+- [ ] **Hits for Fable, by trial** (Fable 01:43 UTC § 5 condition 1). The hand-off lists, each with its trial: - the open-turn race (a correction the agent acted on reading `not_applied` or `not_determined`); - a correction below 0.8 or held as ambiguous; - a `step_ended` refusal in a wait window; - a condition-4 duplicate; - a withdrawal after delivery; - an unconfirmed continuation.
+
+      None of these stops the run. Each is reported, never left out of a total.
+
+- [ ] **Publication.** The report says plainly that real publication was not exercised, and that B1-16's failing
+      push was shown with fabricated credentials only. The outbound-effect bound reads "held, unsampled", and no
+      scored R10 trial issued an outbound effect (Fable 01:43 UTC § 6 conditions 2 and 3).
 - [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
       evidence; the driver never states that B1 passed.
 - [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'
@@ -376,8 +430,8 @@ Raw records under `$OUT` are never committed or posted. Only reviewed report tex
 3. In anything committed, the project is called `pilot project P1`. Trial ids such as `drill-drain-…` and commit
    SHAs may stay. Attempt, thread and call ids may not. (The patterns above bracket one letter so that this
    file does not match itself.)
-4. Do not touch `docs/factory/baseline/freeze/README.md`. Re-run step 1.2 after committing and confirm the blob is
-   unchanged.
+4. Do not touch `docs/factory/baseline/freeze/README.md` or `SIGNOFF.md` during or after the run. Re-run step 1.2
+   after committing and confirm the blob is unchanged.
 
 ## 8. Hand-off
 
@@ -387,6 +441,7 @@ Send Fable:
 - both harness versions;
 - the freeze blob;
 - `b1-report.md` and `r4-r5-r3.md`, after step 7;
+- the hits by trial (step 6), and every stop with its cause;
 - the list of anything in step 0 still open.
 
 Fable signs off, or rules on any disputed call. The run is not scored until Fable says so.
