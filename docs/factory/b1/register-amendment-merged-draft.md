@@ -406,6 +406,24 @@ Each item below is in force when Fable signs the merged amendment.
 32. **Smoke 7: a Stop and its release (Fable, 2026-12-07 23:01 UTC).** Option A also changes the Stop service and
     the lift order. One Stop on an active run per harness, with its timing, then release of the hold with
     `releaseStop`, joins the six smokes on the final candidate commit. Smoke 2 already exercises the lift.
+33. **Per-run delivery counts in the B1 report (Fable, 2026-12-07 23:13 and 23:40 UTC).** Each run's report counts
+    (1) Sends withdrawn after delivery (R3-4 condition 4); (2) condition-4 duplicates, a Send claimed again that
+    reached the agent twice, each listed for Fable; and (3) continuations whose send could not be confirmed, with
+    their failed checks (R3-9). A server before Steering's migration 34 reads "not recorded", never zero.
+34. **Known defects for the record (Fable, 2026-12-08 00:44 UTC).** These are accepted for the record, and none
+    gives permission to score:
+    - R5-4 and R5-5 (wait time);
+    - R5-6, a null `classification_wait_ms`, which the report shows as "not recorded", never zero;
+    - the open-turn race (Q1): a scored mid-tool, duplicate or reconnect trial that hits it is a miss and goes to
+      Fable;
+    - the condition-4 re-claim duplicate;
+    - the `step_ended` window;
+    - the in-turn steer's transient refusal;
+    - the R4-6 null epochs;
+    - the four labels that can be cut at 160 characters.
+
+    Steering fixes R5-1 to R5-3 in its own slice, which gets a fresh review of two rounds at most. When the smoke
+    package arrives, Fable decides whether the list allows scoring.
 
 ## Still pending
 
@@ -415,9 +433,13 @@ Each closes by Fable's ruling. None is decided here.
   19), and D9 condition 3, builder MCP isolation, closed again when smoke 4 passes on the final candidate commit
   (settled items 25 and 30).]
 - [PENDING: Fable's signature on the amendment blob that states the calibration values (settled item 27).]
-- [PENDING: the seven smoke reruns on one clean final candidate commit, with their rules (settled items 24 and 32),
-  after Steering's Option A (settled item 28) and Live Progress's corrected checks (settled items 30 and 31) merge. The runs on
-  `f52f3fd562` and `e84652e04b` do not count. The work-product check is closed (settled item 23).]
+- [PENDING: the seven smoke reruns, once, on one clean final candidate commit, with their rules (settled items 24
+  and 32). The commit must merge three slices: Steering's R5-1 to R5-3 fix slice on Option A (settled items 28 and
+  34), the Composer's slice (the "Withdrawn too late" card and the `adapter_error` text), and Live Progress's
+  report counts (settled item 33). Option A's base `6551627fa1` is merged at `4486cdfbac`, and no smoke runs on it
+  (Fable 00:44 UTC). The runs on `f52f3fd562` and `e84652e04b` do not count. The work-product check is closed
+  (settled item 23).]
+- [PENDING: Fable's decision, on the smoke package, whether the known defects (settled item 34) allow scoring.]
 - [PENDING: Fable's signature on the candidate `composer.md` blob `7c2d729409a71fa3e53c792a1c96756343e1665e`
   (settled item 29), once the smokes pass on the final candidate.]
 - [PENDING: Chris's pilot-scoped publication credential (Q6 condition 4), then a real push or PR to the pilot's host

@@ -335,7 +335,12 @@ Check `b1-report.md` before anyone reads it as a result:
       UTC condition 7). A `step_ended` refusal inside a wait window is listed in the missing list and goes to
       Fable: the known defect of Fable 22:26 UTC § 4 ("A correction sent after the run ended and before the
       continuation's run registers is refused as `step_ended`, although the step is about to continue. The
-      classification wait lengthens this window by up to 14 s. The author sees the refusal.").
+      classification wait lengthens this window by up to 14 s. The author sees the refusal."). A null wait reads
+      "not recorded", never zero (Fable 00:44 UTC, R5-6).
+- [ ] **Delivery counts per run.** Each trial's line gives its withdrawals after delivery, its condition-4
+      duplicates and its unconfirmed continuations with their failed checks (Fable 23:13 and 23:40 UTC). Each
+      condition-4 duplicate is in the missing list and goes to Fable. "Not recorded by this server" on the final
+      candidate means the trial ran on the wrong server.
 - [ ] **Corrections below threshold.** A scored race correction classified below 0.8, immaterial or ambiguous is
       a miss for that trial and goes to Fable (21:51 UTC condition 2). The smokes scored 0.80 to 0.85, so expect
       it; nobody rewords the correction text (Fable 22:26 UTC § 5). A `not_applied / revision_not_delivered`

@@ -1895,5 +1895,66 @@ outcome twice, declined as a follow-up. Round 2: S2 still open when no `open` wa
 (should), the B1 report dropped the reason a trial's part 2 was not evaluable, fixed. Round 3: approve, no new
 findings.
 
+## Fable 23:13, 23:40 and 00:44 UTC: per-run delivery counts, the null wait, and the known defects (2026-12-08)
+
+Steering's Option A base (`6551627fa1`) is merged at `4486cdfbac`. Its fix slice for R5-1 to R5-3 and the
+Composer's slice are still to come. No smoke runs until all three slices, with this one, are merged into one clean
+commit (Fable 00:44 UTC).
+
+**What each run's report now counts.** Each trial's database is read after its server stops, as for its builder
+tool calls and continuation waits. The facts are Steering's (`steering.md`, "Sol round 3", R3-9).
+
+1. **Withdrawals after delivery (Fable 23:40 UTC, R3-4 condition 4).** These are the
+   `factory_steering_commands` rows with `withdrawn_at` set and a delivery state other than `withdrawn`. Such a
+   Send reads delivered, "withdrawn too late". Each one is a `steer.withdrawn` event with `tooLate`, or a
+   `steer.delivered` event with `withdrawnTooLate`. The line names the Sends, and flags the run if the events and
+   rows disagree.
+2. **Condition-4 duplicates (Fable 23:13 UTC condition 4).** These are the commands with `duplicate_at` set and a
+   late receipt for the same command: a Send claimed again that reached the agent twice, a known defect. Each one
+   is named on the run's line, and each also goes on the report's missing list for Fable.
+3. **Unconfirmed continuations (R3-9).** These are the continuations whose `continuation_check_failures` is above
+   zero, each with its failed checks and its state now, and the count of `steer.continuation_unconfirmed` events.
+   There is one event per continuation.
+
+A server before migration 34 reads "not recorded by this server", never zero: it records a late withdrawal as
+withdrawn and leaves some duplicates unmarked. A database that could not be read
+reads "not read".
+
+**The null wait (Fable 00:44 UTC, R5-6).** `classification_wait_ms` is null when the attempt starts another turn
+during the wait. The continuation-wait line used to show a null wait as "none". It now shows it as "not recorded",
+never as zero. A unit test, "shows a null wait as not recorded, never as zero", checks this.
+
+**Known defects, accepted for the record (Fable 00:44 UTC).** None gives permission to score. When the smoke package
+arrives, Fable decides whether this list allows scoring.
+
+| Defect                                                                                                                                     | What the B1 report does with it                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| R5-4: a lift with nothing pending at its first scan can join a later owner's wait without shortening it                                    | Shows each continuation's wait                                                                                       |
+| R5-5: on startup or retry, a `starting` continuation can wait up to 14 s before checking upstream's receipt                                | Shows each continuation's wait                                                                                       |
+| R5-6: `classification_wait_ms` is null when the attempt starts another turn during the wait                                                | Shows "not recorded", never zero                                                                                     |
+| Open-turn race (Q1): a correction the agent acted on can read `not_applied`, or `not_determined` if the verdict lands after the turn ended | Not detected by the driver; a scored mid-tool, duplicate or reconnect trial that hits it is a miss and goes to Fable |
+| Condition-4 re-claim duplicate: a Send claimed again can reach the agent twice                                                             | Counted per run; each goes to Fable                                                                                  |
+| The `step_ended` window: a Send refused `step_ended` between the attempt's end and the continuation run's registration                     | Counted per run; each in the window goes to Fable (22:26 UTC § 4)                                                    |
+| An in-turn steer's transient upstream failure ends Refused instead of being retried; the author sees the refusal                           | Not counted apart                                                                                                    |
+| R4-6: first turns recorded before migration 34 with no attempt row keep a null epoch                                                       | Not counted; no scored run uses a database with a `starting` row at migration (23:13 UTC condition 7)                |
+| Four labels can be cut at 160 characters ("Factory reopened (…)", "Factory frozen: … (…)", "Factory draining: … (…)", "Check failed: …")   | Not counted                                                                                                          |
+
+**Still to come before the smokes.**
+
+- Steering's fix slice for R5-1 to R5-3.
+- The Composer's slice: the "Withdrawn too late" card, its locales, `composer.md`, and the new `adapter_error` text.
+- This slice.
+- The PM merges all three into one clean commit.
+- Live Progress runs the seven smokes once on that commit.
+
+Still open after that: D9 condition 4 (Chris's pilot-scoped publication credential) and Fable's signatures.
+
+The commits are on base `4486cdfbac`: `fb13a3851c` (the change), then `bc1dc5b545` (review fixes). Sol
+(`gpt-6.2-sol`, medium) reviewed it in two rounds and approved in the second. Round 1: S1 and S2 (blockers), a
+server before migration 34 already has `withdrawn_at`, `duplicate_at` and late receipts but records a late
+withdrawal as withdrawn and leaves some duplicates unmarked, so it could print a false zero; fixed, all three
+counts are read only where migration 34 is present. S3 (nit), the test did not cover a `steer.delivered` event
+with `withdrawnTooLate`; fixed. Round 2: approve, no new findings.
+
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).

@@ -63,6 +63,8 @@ import {
   raceOutcome,
   sameConversationOutcome,
   type ContinuationWaitRead,
+  type DeliveryAnomalyRead,
+  readDeliveryAnomalies,
   readContinuationWaits,
 } from "./races.ts";
 import { type ApplicationRow, type BlindPeriod } from "./applied.ts";
@@ -546,7 +548,18 @@ function readBuilderTools(
     } catch {
       // No continuation tables: the waits and refusals are unknown.
     }
-    const read = { classifications, ...(continuations === undefined ? {} : { continuations }) };
+    // Fable 23:13 and 23:40 UTC: counted per run; absent when unread, never zero.
+    let deliveryAnomalies: DeliveryAnomalyRead | null | undefined;
+    try {
+      deliveryAnomalies = readDeliveryAnomalies(db);
+    } catch {
+      // No steering tables or events: the counts are unknown.
+    }
+    const read = {
+      classifications,
+      ...(continuations === undefined ? {} : { continuations }),
+      ...(deliveryAnomalies === undefined ? {} : { deliveryAnomalies }),
+    };
     try {
       const rows = db.prepare(BUILDER_TOOL_CALLS_SQL).all() as unknown as Array<BuilderToolCallRow>;
       return {
