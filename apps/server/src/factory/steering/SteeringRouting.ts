@@ -10,10 +10,17 @@ import {
   type SteeringDeliveryLevel,
   type SteeringDeliveryState,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -38,6 +45,17 @@ import { heldByOf, makeDeliverStop } from "./SteeringStopHolds.ts";
  * Signed by Fable as a configurable cold-start default (Q3, 2026-12-05 23:48 UTC).
  */
 export const DEFAULT_TOOL_WAIT_BOUND_MS = 600_000;
+
+/**
+ * Fable 22:16 UTC condition 1: the longest a continuation waits for the Sends it carries to be
+ * classified. It covers the classifier's version check (5 s) and its call (8 s), with 1 s to
+ * record and apply the verdict. Past it, or once each is classified, the continuation starts.
+ */
+export const CONTINUATION_CLASSIFICATION_WAIT_MS = 14_000;
+/** How often a waiting continuation checks whether its Sends are classified. */
+const CONTINUATION_CLASSIFICATION_POLL = "100 millis";
+/** Fable 23:13 UTC (condition 5): how soon upstream is asked again when it could not answer. */
+export const CONTINUATION_CHECK_RETRY = "10 seconds";
 
 export class SteeringRoutingStoreError extends Schema.TaggedError<SteeringRoutingStoreError>()(
   "SteeringRoutingStoreError",
@@ -172,8 +190,11 @@ export class SteeringRouting extends Context.Service<
       readonly attemptId: FactoryAttemptId;
       readonly runId: string;
     }) => Effect.Effect<void, RoutingError>;
-    /** After a freeze lifts: routes the Sends it held, in receipt order. Returns the count. */
-    readonly releaseFrozen: (liftThrough?: number) => Effect.Effect<number, RoutingError>;
+    /**
+     * After a freeze lifts: routes the Sends it held, in receipt order. Returns the count. It starts
+     * no continuation; the lift's `resumeContinuations` does.
+     */
+    readonly releaseFrozen: () => Effect.Effect<number, RoutingError>;
     /**
      * Plan 3.4 again before routing: the step may have changed attempt since the receipt. Checks
      * the attempt is still current where it claims or blocks; Blocked if it never settles.
@@ -228,13 +249,51 @@ const encodeRunIdsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Sc
 type ContinuationGate =
   | { readonly _tag: "None" }
   | { readonly _tag: "Waiting" }
+  // A carried Send's verdict is pending again at authorization, inside its deadline (Sol R4-2).
+  | { readonly _tag: "Rewait" }
+  | { readonly _tag: "Start" | "Moved" | "Refuse"; readonly moved: ReadonlyArray<CommandRow> }
+  // A `starting` continuation upstream holds: recorded from its run, never sent again (R3-1).
   | {
-      readonly _tag: "Start" | "Moved";
+      readonly _tag: "Held";
       readonly moved: ReadonlyArray<CommandRow>;
-    };
+      readonly run: { readonly runId: RunId; readonly queuedAheadRunIds: ReadonlyArray<RunId> };
+    }
+  // Became `starting` after upstream was asked: ask again.
+  | { readonly _tag: "Recheck" };
+
+// The fiber starting one continuation; `again` and `liftThrough` are what later triggers asked.
+interface ContinuationOwner {
+  readonly done: Deferred.Deferred<boolean>;
+  again: boolean;
+  liftThrough: number | undefined;
+  // Its own wait and any lift's that joined it (Sol R3-6).
+  readonly waits: Array<WaitInterval>;
+  // When its verdict wait ends, from the first wait's start; a lift's finished wait brings it
+  // forward (Sol R4-4). Null until it first waits.
+  deadlineMs: number | null;
+}
+
+interface WaitInterval {
+  readonly fromMs: number;
+  readonly toMs: number;
+}
+
+/** Milliseconds covered by the intervals, each moment counted once. */
+const waitedMsOf = (intervals: ReadonlyArray<WaitInterval>): number | null => {
+  if (intervals.length === 0) return null;
+  let total = 0;
+  let until = -Infinity;
+  for (const { fromMs, toMs } of [...intervals].sort((a, b) => a.fromMs - b.fromMs)) {
+    total += Math.max(0, toMs - Math.max(fromMs, until));
+    until = Math.max(until, toMs);
+  }
+  return total;
+};
 
 const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   readonly toolWaitBoundMs: number;
+  /** 0, the default: no classifier is configured, so a continuation starts at once. */
+  readonly classificationWaitMs?: number;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
@@ -243,6 +302,15 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const appendEvent = yield* makeAppendSteeringEvent;
   const deliverStop = yield* makeDeliverStop;
   const headerBindingOf = yield* makeHeaderBindingOf;
+  const classificationWaitMs = options.classificationWaitMs ?? 0;
+  const waits = yield* FiberSet.make<boolean>();
+  const owners = new Map<string, ContinuationOwner>();
+  // Sol R2-5: a wait spent on a continuation still pending (frozen, say), kept for its outcome.
+  // Overlapping waits (its own and a lift's) count once.
+  const waitedBefore = new Map<string, ReadonlyArray<WaitInterval>>();
+  // Starts a continuation again once upstream could not answer; set to startContinuation below.
+  let askAgain: (attemptId: FactoryAttemptId, turnEpoch: number) => Effect.Effect<boolean> = () =>
+    Effect.succeed(false);
 
   const store = <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -371,6 +439,11 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           WHERE k.command_id = ${commandId} AND k.state = 'ran'
             AND k.delivery_id <> factory_steering_commands.delivery_id
         ))
+        -- Fable 23:13 UTC (condition 4): a replaced hand-off reached the agent, a replayed
+        -- continuation's say, and so did the current one, in either order.
+        OR (delivered_at IS NOT NULL AND EXISTS (
+          SELECT 1 FROM factory_steering_late_receipts l WHERE l.command_id = ${commandId}
+        ))
       )
   `;
 
@@ -402,6 +475,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 WHERE command_id = ${commandId} AND delivery_seq > ${Number(seq)}
                 ON CONFLICT DO NOTHING
               `;
+              yield* markDuplicate(commandId, now);
             }
             return false;
           }
@@ -425,6 +499,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             )}, delivery_level = ${level},
                 delivery_state = CASE
                   WHEN delivery_state IN ('routed', 'waiting_on_tool', 'blocked') THEN 'delivered'
+                  -- Fable 23:13 UTC (condition 3): withdrawn too late, it reached the agent.
+                  WHEN delivery_state = 'withdrawn' THEN 'delivered'
                   ELSE delivery_state
                 END
             WHERE command_id = ${commandId} AND delivery_id = ${deliveryId}
@@ -456,6 +532,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               attemptId: FactoryAttemptId.make(row.target_attempt_id),
               deliveryId,
               level,
+              ...(row.delivery_state === "withdrawn" ? { withdrawnTooLate: true } : {}),
             },
           });
           return true;
@@ -1074,14 +1151,25 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     ORDER BY receipt_order
   `;
 
+  // The hand-offs a `starting` continuation was authorized with, under the ids it sent them as.
+  const authorizedSet = Effect.fn("SteeringRouting.authorizedSet")(function* (json: string) {
+    const rows: Array<CommandRow> = [];
+    for (const delivery of decodeDeliveriesJson(json)) {
+      const row = yield* readCommand(delivery.commandId);
+      if (row !== undefined) rows.push({ ...row, delivery_id: delivery.deliveryId });
+    }
+    return rows;
+  });
+
   // Records what starting the turn's continuation did, once, and marks it started. Returns
   // whether this call recorded it, so starting it again never repeats its event.
   const decideContinuation = Effect.fn("SteeringRouting.decideContinuation")(function* (
     attemptId: FactoryAttemptId,
     turnEpoch: number,
     moved: ReadonlyArray<CommandRow>,
-    outcome: "dispatched" | "refused" | "error" | "stopped" | "rerouted",
+    outcome: "dispatched" | "refused" | "stopped" | "rerouted",
     dispatched?: { readonly runId: string; readonly queuedAheadRunIds: ReadonlyArray<string> },
+    waitedMs: number | null = null,
   ) {
     yield* sql`
       UPDATE factory_steering_turn_ends SET continuation = 'started'
@@ -1093,14 +1181,15 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     const recorded = yield* sql`
       INSERT INTO factory_steering_continuations (
         attempt_id, turn_epoch, request_id, step_id, outcome, decided_at, deliveries_json,
-        run_id, queued_ahead_json
+        run_id, queued_ahead_json, classification_wait_ms
       ) VALUES (
         ${attemptId}, ${turnEpoch}, ${first.request_id}, ${first.step_id}, ${outcome},
         ${DateTime.formatIso(yield* DateTime.now)},
         ${encodeDeliveriesJson(
           moved.map((row) => ({ commandId: row.command_id, deliveryId: row.delivery_id ?? "" })),
         )},
-        ${dispatched?.runId ?? null}, ${encodeRunIdsJson(dispatched?.queuedAheadRunIds ?? [])}
+        ${dispatched?.runId ?? null}, ${encodeRunIdsJson(dispatched?.queuedAheadRunIds ?? [])},
+        ${waitedMs}
       )
       ON CONFLICT DO NOTHING
       RETURNING attempt_id
@@ -1122,8 +1211,12 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const settleLinked = Effect.fn("SteeringRouting.settleLinked")(function* (
     attemptId: FactoryAttemptId,
   ) {
-    const [firstTurn] = yield* sql<{ readonly started_at_ms: number }>`
-      SELECT started_at_ms FROM factory_steering_attempt_first_turns WHERE attempt_id = ${attemptId}
+    const [firstTurn] = yield* sql<{
+      readonly started_at_ms: number;
+      readonly turn_epoch: number | null;
+    }>`
+      SELECT started_at_ms, turn_epoch FROM factory_steering_attempt_first_turns
+      WHERE attempt_id = ${attemptId}
     `;
     // Not begun yet: its first turn's start settles them.
     if (firstTurn === undefined) return;
@@ -1134,9 +1227,12 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     for (const row of linked) {
       for (const delivery of decodeDeliveriesJson(row.deliveries_json)) {
         // The hand-off reaches the agent in the new attempt, so its Applied window and its
-        // citations are that attempt's (Q4), from when upstream began that turn.
+        // citations are that attempt's (Q4), from when upstream began that turn. Bound to that
+        // turn, so a later revision's follow-up goes into it while it is open (Sol R3-2).
         yield* sql`
-          UPDATE factory_steering_commands SET target_attempt_id = ${attemptId}
+          UPDATE factory_steering_commands
+          SET target_attempt_id = ${attemptId},
+              delivery_turn_epoch = COALESCE(${firstTurn.turn_epoch}, delivery_turn_epoch)
           WHERE command_id = ${delivery.commandId} AND delivery_id = ${delivery.deliveryId}
             AND delivered_at IS NULL
         `;
@@ -1225,92 +1321,348 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     }
   });
 
+  /**
+   * Fable 23:40 UTC (R3-1, R3-8): upstream could not say whether it holds a `starting`
+   * continuation, or a send failed while it holds none. It stays `starting`, counted and shown
+   * from the first failure, and is asked again later: never delivered, refused or idle.
+   */
+  const unconfirmed = Effect.fn("SteeringRouting.unconfirmed")(function* (
+    attemptId: FactoryAttemptId,
+    turnEpoch: number,
+  ) {
+    // Sol R4-3: scheduled first, so a failure to record the failure still leaves it asked again.
+    yield* FiberSet.run(
+      waits,
+      Effect.andThen(
+        Effect.sleep(CONTINUATION_CHECK_RETRY),
+        Effect.suspend(() => askAgain(attemptId, turnEpoch)),
+      ),
+    );
+    yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const [counted] = yield* sql<{
+            readonly continuation_check_failures: number;
+            readonly starting_deliveries_json: string | null;
+          }>`
+            UPDATE factory_steering_turn_ends
+            SET continuation_check_failures = continuation_check_failures + 1
+            WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+              AND continuation = 'starting'
+            RETURNING continuation_check_failures, starting_deliveries_json
+          `;
+          if (counted?.continuation_check_failures !== 1) return;
+          const carried =
+            counted.starting_deliveries_json === null
+              ? yield* selectMoved(attemptId, turnEpoch)
+              : yield* authorizedSet(counted.starting_deliveries_json);
+          const first = carried[0];
+          if (first === undefined) return;
+          yield* appendEvent({
+            requestId: FactoryRequestId.make(first.request_id),
+            stepId: FactoryStepId.make(first.step_id),
+            attemptId,
+            payload: {
+              type: "steer.continuation_unconfirmed",
+              fromAttemptId: attemptId,
+              fromTurnEpoch: turnEpoch,
+              commandIds: carried.map((row) => CommandId.make(row.command_id)),
+            },
+          });
+        }),
+      ),
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("Steering could not record an unconfirmed continuation", cause),
+      ),
+    );
+    return false;
+  });
+
+  // A Stop marked these in flight, but they never reached the agent: unmarked, whatever their
+  // state now (Sol R3-3), and a Stop with none left in flight no longer waits on them.
+  const unmarkUnsent = Effect.fn("SteeringRouting.unmarkUnsent")(function* (
+    commandIds: ReadonlyArray<string>,
+  ) {
+    if (commandIds.length === 0) return;
+    const unmarked = yield* sql<{ readonly stop_command_id: string }>`
+      DELETE FROM factory_steering_stop_in_flight
+      WHERE command_id IN (
+        SELECT command_id FROM factory_steering_commands
+        WHERE command_id IN ${sql.in(commandIds)} AND delivered_at IS NULL
+      )
+      RETURNING stop_command_id
+    `;
+    for (const stop of new Set(unmarked.map((row) => row.stop_command_id))) {
+      yield* sql`
+        UPDATE factory_steering_stop_holds SET in_flight_until = NULL
+        WHERE command_id = ${stop} AND NOT EXISTS (
+          SELECT 1 FROM factory_steering_stop_in_flight WHERE stop_command_id = ${stop}
+        )
+      `;
+    }
+  });
+
+  // Upstream refused it and holds none of it: its hand-offs block, no Stop counts them in flight
+  // (Sol R4-7), and the turn end is settled, all at once.
+  const refuseContinuation = Effect.fn("SteeringRouting.refuseContinuation")(function* (
+    attemptId: FactoryAttemptId,
+    turnEpoch: number,
+    moved: ReadonlyArray<CommandRow>,
+    waitedMs: number | null,
+  ) {
+    yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* unmarkUnsent(moved.map((row) => row.command_id));
+          for (const row of moved) {
+            yield* block(row, "routed", row.delivery_id ?? "", "adapter_refused");
+          }
+          yield* decideContinuation(attemptId, turnEpoch, moved, "refused", undefined, waitedMs);
+        }),
+      ),
+    );
+    return false;
+  });
+
+  // Records the continuation upstream took, from its run, once.
+  const settleContinuation = Effect.fn("SteeringRouting.settleContinuation")(function* (
+    attemptId: FactoryAttemptId,
+    turnEpoch: number,
+    moved: ReadonlyArray<CommandRow>,
+    run: { readonly runId: RunId; readonly queuedAheadRunIds: ReadonlyArray<RunId> },
+    waitedMs: number | null,
+  ) {
+    const first = moved[0];
+    yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const recorded = yield* decideContinuation(
+            attemptId,
+            turnEpoch,
+            moved,
+            "dispatched",
+            run,
+            waitedMs,
+          );
+          if (!recorded || first === undefined) return;
+          yield* appendEvent({
+            requestId: FactoryRequestId.make(first.request_id),
+            stepId: FactoryStepId.make(first.step_id),
+            attemptId,
+            payload: {
+              type: "steer.continuation_dispatched",
+              fromAttemptId: attemptId,
+              fromTurnEpoch: turnEpoch,
+              commandIds: moved.map((row) => CommandId.make(row.command_id)),
+              runId: run.runId,
+              queuedAheadRunIds: run.queuedAheadRunIds,
+            },
+          });
+          // The ingestor may have registered the run already.
+          const next = yield* coordinator.attemptOfRun(run.runId);
+          if (next !== null) yield* linkContinuation(next, run.runId);
+        }),
+      ),
+    );
+    return true;
+  });
+
   // Starts the continuation recorded for a turn end, once the attempt's run has ended. A crash
-  // between authorizing and recording leaves it `starting`; starting it again replays the same
-  // upstream run, since the adapter starts at most one per key.
-  const startContinuation = Effect.fn("SteeringRouting.startContinuation")(
-    function* (attemptId: FactoryAttemptId, turnEpoch: number, liftThrough?: number) {
-      const gate: ContinuationGate = yield* store(
-        sql.withTransaction(
-          Effect.gen(function* () {
-            const [turnEnd] = yield* sql<{ readonly continuation: string | null }>`
-              SELECT continuation FROM factory_steering_turn_ends
-              WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
-            `;
-            if (turnEnd?.continuation === "starting") {
-              return { _tag: "Start", moved: yield* selectMoved(attemptId, turnEpoch) } as const;
-            }
-            if (turnEnd?.continuation !== "pending") return { _tag: "None" } as const;
-            // Any hand-off it carries names the step; with none, there is nothing to start.
-            const [first] = yield* selectMoved(attemptId, turnEpoch);
-            if (first === undefined) {
-              yield* decideContinuation(attemptId, turnEpoch, [], "rerouted");
-              return { _tag: "None" } as const;
-            }
-            const step = yield* coordinator.stepTarget({
-              requestId: FactoryRequestId.make(first.request_id),
-              stepId: FactoryStepId.make(first.step_id),
-            });
-            // Condition (i)4: never while the attempt's run is still going; its end starts it.
-            if (step._tag === "Active" && step.currentAttemptId === attemptId) {
-              return { _tag: "Waiting" } as const;
-            }
-            // Section 5: a stopped step starts nothing. Settled here, so `starting` always means
-            // an authorized dispatch.
-            if ((yield* heldByOf(sql, first.request_id, first.step_id)) !== null) {
-              const moved = yield* selectMoved(attemptId, turnEpoch);
-              for (const row of moved) {
-                yield* block(row, "routed", row.delivery_id ?? "", "step_stopped");
+  // between authorizing and recording leaves it `starting`; upstream's receipt then says whether
+  // it was sent (R2-3 option B), and one it holds is never sent again (R3-1).
+  const dispatchContinuation = Effect.fn("SteeringRouting.dispatchContinuation")(
+    function* (
+      attemptId: FactoryAttemptId,
+      turnEpoch: number,
+      liftThrough: number | undefined,
+      waitedMs: number | null,
+      deadlineMs: number | null = null,
+    ) {
+      // Fable 23:13 UTC (R2-3, option B): before a `starting` one goes on, upstream says
+      // whether it holds it. Only this continuation's owner sends it, and it awaits each send, so
+      // no send for its key is in flight while it asks: the answer is final.
+      let gate: ContinuationGate = { _tag: "Recheck" };
+      // Rechecked only if it became `starting` after upstream was asked.
+      while (gate._tag === "Recheck") {
+        const [peek] = yield* store(sql<{ readonly continuation: string | null }>`
+          SELECT continuation FROM factory_steering_turn_ends
+          WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+        `);
+        let upstream: SteeringDeliveryAdapter.SteeringContinuationHeld | undefined;
+        if (peek?.continuation === "starting") {
+          const answer = yield* adapter
+            .continuationSent({ attemptId, fromTurnEpoch: turnEpoch })
+            .pipe(Effect.option);
+          // Condition 5: it stays `starting`, counted and shown, and is asked again later.
+          if (Option.isNone(answer)) return yield* unconfirmed(attemptId, turnEpoch);
+          upstream = answer.value;
+        }
+        gate = yield* store(
+          sql.withTransaction(
+            Effect.gen(function* () {
+              const [turnEnd] = yield* sql<{
+                readonly continuation: string | null;
+                readonly starting_deliveries_json: string | null;
+              }>`
+                SELECT continuation, starting_deliveries_json FROM factory_steering_turn_ends
+                WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+              `;
+              if (turnEnd?.continuation === "starting") {
+                if (upstream === undefined) return { _tag: "Recheck" } as const;
+                if (upstream._tag !== "Absent") {
+                  // What upstream holds or refused is exactly the hand-offs it was authorized with
+                  // (R2-3, 3c), whatever a Stop, withdrawal or verdict did to them since. One
+                  // authorized before migration 34 kept no list: as before.
+                  const moved =
+                    turnEnd.starting_deliveries_json === null
+                      ? yield* selectMoved(attemptId, turnEpoch)
+                      : yield* authorizedSet(turnEnd.starting_deliveries_json);
+                  // R3-1: upstream's own receipt says rejected, so nothing reached the agent.
+                  return upstream._tag === "Held"
+                    ? ({ _tag: "Held", moved, run: upstream } as const)
+                    : ({ _tag: "Refuse", moved } as const);
+                }
+                // Upstream never got it: nothing was sent, so it goes through the gate again with
+                // what it carries now. The revisions its unsent message named are forgotten.
+                if (turnEnd.starting_deliveries_json !== null) {
+                  const unsent = decodeDeliveriesJson(turnEnd.starting_deliveries_json);
+                  if (unsent.length > 0) {
+                    const ids = unsent.map((delivery) => delivery.deliveryId);
+                    yield* sql`
+                      DELETE FROM factory_steering_delivery_revisions
+                      WHERE delivery_id IN ${sql.in(ids)}
+                    `;
+                    // A Stop took them as in flight; they never left, so the gate Blocks them
+                    // step_stopped, as for a continuation not yet started (holdStep).
+                    yield* unmarkUnsent(unsent.map((delivery) => delivery.commandId));
+                  }
+                }
+                yield* sql`
+                  UPDATE factory_steering_turn_ends
+                  SET continuation = 'pending', starting_deliveries_json = NULL
+                  WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+                `;
+              } else if (turnEnd?.continuation !== "pending") return { _tag: "None" } as const;
+              // Any hand-off it carries names the step; with none, there is nothing to start.
+              const [first] = yield* selectMoved(attemptId, turnEpoch);
+              if (first === undefined) {
+                yield* decideContinuation(
+                  attemptId,
+                  turnEpoch,
+                  [],
+                  "rerouted",
+                  undefined,
+                  waitedMs,
+                );
+                return { _tag: "None" } as const;
               }
-              yield* decideContinuation(attemptId, turnEpoch, moved, "stopped");
-              return { _tag: "None" } as const;
-            }
-            // The step went on in another attempt: its hand-offs go there as ordinary Sends.
-            if (!stillTargets(step, attemptId)) {
+              const step = yield* coordinator.stepTarget({
+                requestId: FactoryRequestId.make(first.request_id),
+                stepId: FactoryStepId.make(first.step_id),
+              });
+              // Condition (i)4: never while the attempt's run is still going; its end starts it.
+              if (step._tag === "Active" && step.currentAttemptId === attemptId) {
+                return { _tag: "Waiting" } as const;
+              }
+              // Section 5: a stopped step starts nothing. Settled here, so `starting` always means
+              // an authorized dispatch.
+              if ((yield* heldByOf(sql, first.request_id, first.step_id)) !== null) {
+                const moved = yield* selectMoved(attemptId, turnEpoch);
+                for (const row of moved) {
+                  yield* block(row, "routed", row.delivery_id ?? "", "step_stopped");
+                }
+                yield* decideContinuation(
+                  attemptId,
+                  turnEpoch,
+                  moved,
+                  "stopped",
+                  undefined,
+                  waitedMs,
+                );
+                return { _tag: "None" } as const;
+              }
+              // The step went on in another attempt: its hand-offs go there as ordinary Sends.
+              if (!stillTargets(step, attemptId)) {
+                const moved = yield* selectMoved(attemptId, turnEpoch);
+                for (const row of moved) yield* unclaimMoved(row, "route");
+                yield* decideContinuation(
+                  attemptId,
+                  turnEpoch,
+                  moved,
+                  "rerouted",
+                  undefined,
+                  waitedMs,
+                );
+                return { _tag: "Moved", moved } as const;
+              }
+              // Sol R4-2 (Fable 00:21 UTC): a Send that joined after the wait's last look, its
+              // verdict still pending, is waited for within the same deadline, never past it.
+              if (
+                classificationWaitMs > 0 &&
+                (deadlineMs === null || DateTime.toEpochMillis(yield* DateTime.now) < deadlineMs) &&
+                (yield* classifying(attemptId, turnEpoch))
+              ) {
+                return { _tag: "Rewait" } as const;
+              }
+              // In one statement with the mode, so a freeze committed first keeps it pending for
+              // the lift; one authorized first goes ahead, as a claimed effect does. Drain allows.
+              const authorized = yield* sql`
+                UPDATE factory_steering_turn_ends SET continuation = 'starting'
+                WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+                  AND continuation = 'pending'
+                  AND COALESCE(
+                    (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1),
+                    'open'
+                  ) <> 'freeze'
+                  -- Sol L2: while a lift from freeze is owed, only the lift starts one, after its
+                  -- held Sends have joined; a run's or turn's end leaves it pending until then.
+                  -- Sol L4: a lift starts one only while no newer lift is owed.
+                  AND NOT EXISTS (
+                    SELECT 1 FROM factory_steering_control_changes
+                    WHERE previous_mode = 'freeze' AND mode <> 'freeze' AND lift_completed_at IS NULL
+                      AND seq > ${liftThrough ?? -1}
+                  )
+                RETURNING attempt_id
+              `;
+              if (authorized.length === 0) return { _tag: "Waiting" } as const;
+              // Read with the authorization, so every Send that joined before it goes along, and
+              // kept with it: once `starting`, its set never changes (R2-3).
               const moved = yield* selectMoved(attemptId, turnEpoch);
-              for (const row of moved) yield* unclaimMoved(row, "route");
-              yield* decideContinuation(attemptId, turnEpoch, moved, "rerouted");
-              return { _tag: "Moved", moved } as const;
-            }
-            // In one statement with the mode, so a freeze committed first keeps it pending for
-            // the lift; one authorized first goes ahead, as a claimed effect does. Drain allows.
-            const authorized = yield* sql`
-              UPDATE factory_steering_turn_ends SET continuation = 'starting'
-              WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
-                AND continuation = 'pending'
-                AND COALESCE(
-                  (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1),
-                  'open'
-                ) <> 'freeze'
-                -- Sol L2: while a lift from freeze is owed, only the lift starts one, after its
-                -- held Sends have joined; a run's or turn's end leaves it pending until then.
-                -- Sol L4: a lift starts one only while no newer lift is owed.
-                AND NOT EXISTS (
-                  SELECT 1 FROM factory_steering_control_changes
-                  WHERE previous_mode = 'freeze' AND mode <> 'freeze' AND lift_completed_at IS NULL
-                    AND seq > ${liftThrough ?? -1}
-                )
-              RETURNING attempt_id
-            `;
-            if (authorized.length === 0) return { _tag: "Waiting" } as const;
-            // Read with the authorization, so every Send that joined before it goes along.
-            return { _tag: "Start", moved: yield* selectMoved(attemptId, turnEpoch) } as const;
-          }),
-        ),
-      );
+              yield* sql`
+                UPDATE factory_steering_turn_ends
+                SET starting_deliveries_json = ${encodeDeliveriesJson(
+                  moved.map((row) => ({
+                    commandId: row.command_id,
+                    deliveryId: row.delivery_id ?? "",
+                  })),
+                )}
+                WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+              `;
+              return { _tag: "Start", moved } as const;
+            }),
+          ),
+        );
+      }
       switch (gate._tag) {
         case "None":
         case "Waiting":
           return false;
+        case "Rewait":
+          return "rewait" as const;
         case "Moved":
           for (const row of gate.moved) yield* routeToCurrent(CommandId.make(row.command_id));
           return true;
+        case "Held":
+          return yield* settleContinuation(attemptId, turnEpoch, gate.moved, gate.run, waitedMs);
+        case "Refuse":
+          return yield* refuseContinuation(attemptId, turnEpoch, gate.moved, waitedMs);
         case "Start":
           break;
       }
       const first = gate.moved[0];
       if (first === undefined) {
-        yield* store(decideContinuation(attemptId, turnEpoch, [], "rerouted"));
+        yield* store(decideContinuation(attemptId, turnEpoch, [], "rerouted", undefined, waitedMs));
         return false;
       }
       const ack = yield* adapter
@@ -1332,55 +1684,228 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             SteeringDeliveryError: () => Effect.succeed({ _tag: "Error" } as const),
           }),
         );
-      if (ack._tag !== "Dispatched") {
-        const reason = ack._tag === "Error" ? "adapter_error" : "adapter_refused";
-        for (const row of gate.moved) yield* block(row, "routed", row.delivery_id ?? "", reason);
-        yield* store(
-          decideContinuation(
-            attemptId,
-            turnEpoch,
-            gate.moved,
-            ack._tag === "Error" ? "error" : "refused",
-          ),
-        );
-        return false;
+      if (ack._tag === "Dispatched") {
+        return yield* settleContinuation(attemptId, turnEpoch, gate.moved, ack, waitedMs);
       }
-      yield* store(
-        sql.withTransaction(
-          Effect.gen(function* () {
-            const recorded = yield* decideContinuation(
-              attemptId,
-              turnEpoch,
-              gate.moved,
-              "dispatched",
-              ack,
-            );
-            if (!recorded) return;
-            yield* appendEvent({
-              requestId: FactoryRequestId.make(first.request_id),
-              stepId: FactoryStepId.make(first.step_id),
-              attemptId,
-              payload: {
-                type: "steer.continuation_dispatched",
-                fromAttemptId: attemptId,
-                fromTurnEpoch: turnEpoch,
-                commandIds: gate.moved.map((row) => CommandId.make(row.command_id)),
-                runId: ack.runId,
-                queuedAheadRunIds: ack.queuedAheadRunIds,
-              },
-            });
-            // The ingestor may have registered the run already.
-            const next = yield* coordinator.attemptOfRun(ack.runId);
-            if (next !== null) yield* linkContinuation(next, ack.runId);
-          }),
-        ),
-      );
-      return true;
+      // Fable 23:40 UTC (R3-1): nothing is terminal until upstream says what it holds. Refused is
+      // terminal only once it holds none of it, or its receipt says rejected.
+      const after = yield* adapter
+        .continuationSent({ attemptId, fromTurnEpoch: turnEpoch })
+        .pipe(Effect.option);
+      if (Option.isSome(after) && after.value._tag === "Held") {
+        return yield* settleContinuation(attemptId, turnEpoch, gate.moved, after.value, waitedMs);
+      }
+      if (Option.isSome(after) && (after.value._tag === "Rejected" || ack._tag === "Refused")) {
+        return yield* refuseContinuation(attemptId, turnEpoch, gate.moved, waitedMs);
+      }
+      return yield* unconfirmed(attemptId, turnEpoch);
     },
-    Effect.catchCause((cause) =>
-      Effect.as(Effect.logError("Steering continuation could not be started", cause), false),
-    ),
+    (effect, attemptId, turnEpoch) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("Steering continuation could not be started", cause).pipe(
+            // Sol R4-3: a failure, say a record rolled back after upstream accepted it, is asked
+            // again from upstream's receipt, counted and shown; a `starting` one never strands.
+            Effect.andThen(Cause.hasFails(cause) ? unconfirmed(attemptId, turnEpoch) : Effect.void),
+            Effect.as(false),
+          ),
+        ),
+      ),
   );
+
+  // A Send the continuation carries whose verdict is not in yet: its hold still waits for one.
+  const classifying = (attemptId: FactoryAttemptId, turnEpoch: number) =>
+    sql<{ readonly command_id: string }>`
+      SELECT c.command_id FROM factory_steering_commands c
+      JOIN factory_steering_holds h ON h.command_id = c.command_id
+      WHERE c.target_attempt_id = ${attemptId} AND c.continued_from_epoch = ${turnEpoch}
+        AND c.delivery_state = 'routed' AND c.delivered_at IS NULL
+        AND c.command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
+        AND h.state = 'held' AND h.classification = 'pending' AND h.frozen_at IS NULL
+      LIMIT 1
+    `.pipe(Effect.map((rows) => rows.length > 0));
+
+  // Whether any of these continuations carries a Send still waiting for its verdict.
+  const anyClassifying = (
+    keys: ReadonlyArray<{ readonly attemptId: FactoryAttemptId; readonly turnEpoch: number }>,
+  ) =>
+    Effect.forEach(keys, (key) => classifying(key.attemptId, key.turnEpoch)).pipe(
+      Effect.map((pending) => pending.some(Boolean)),
+      Effect.orElseSucceed(() => false),
+    );
+
+  /**
+   * Fable 22:16 UTC (Option A): waits, at most `classificationWaitMs`, for the verdicts of the Sends
+   * these continuations carry, all at once. Returns when it waited; null when nothing was due.
+   */
+  const awaitVerdicts = Effect.fn("SteeringRouting.awaitVerdicts")(function* (
+    keys: ReadonlyArray<{ readonly attemptId: FactoryAttemptId; readonly turnEpoch: number }>,
+  ) {
+    if (classificationWaitMs <= 0 || !(yield* anyClassifying(keys))) return null;
+    const fromMs = DateTime.toEpochMillis(yield* DateTime.now);
+    yield* anyClassifying(keys).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced(CONTINUATION_CLASSIFICATION_POLL),
+        until: (still) => !still,
+      }),
+      Effect.timeoutOption(Duration.millis(classificationWaitMs)),
+    );
+    return { fromMs, toMs: DateTime.toEpochMillis(yield* DateTime.now) };
+  });
+
+  /**
+   * The owner's wait for the verdicts of the Sends its continuation carries, until none is pending
+   * or its deadline passes. The deadline starts with its first wait and never moves later; a lift's
+   * finished wait may bring it forward (Sol R4-4), seen at the next look.
+   */
+  const awaitOwnVerdicts = Effect.fn("SteeringRouting.awaitOwnVerdicts")(function* (
+    owner: ContinuationOwner,
+    attemptId: FactoryAttemptId,
+    turnEpoch: number,
+  ) {
+    if (classificationWaitMs <= 0) return null;
+    const pending = classifying(attemptId, turnEpoch).pipe(Effect.orElseSucceed(() => false));
+    if (!(yield* pending)) return null;
+    const fromMs = DateTime.toEpochMillis(yield* DateTime.now);
+    owner.deadlineMs ??= fromMs + classificationWaitMs;
+    const over = Effect.map(
+      DateTime.now,
+      (now) => DateTime.toEpochMillis(now) >= (owner.deadlineMs ?? 0),
+    );
+    yield* Effect.gen(function* () {
+      return !(yield* pending) || (yield* over);
+    }).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced(CONTINUATION_CLASSIFICATION_POLL),
+        until: (done) => done,
+      }),
+      Effect.timeoutOption(Duration.millis(Math.max(0, owner.deadlineMs - fromMs))),
+    );
+    return { fromMs, toMs: DateTime.toEpochMillis(yield* DateTime.now) };
+  });
+
+  /**
+   * Fable 22:38 UTC (S3, S5): one owner per continuation in this process. A trigger while it runs
+   * asks it to try again once done, so none starts it beside the owner; a lift waits for it (S4).
+   * Stop, freeze and drain are read at authorization, after the wait. No wait due: it starts inline.
+   */
+  const startContinuation = Effect.fn("SteeringRouting.startContinuation")(function* (
+    attemptId: FactoryAttemptId,
+    turnEpoch: number,
+    liftThrough?: number,
+    // A lift's own wait, shared by every continuation it starts.
+    waited?: { readonly fromMs: number; readonly toMs: number } | null,
+  ) {
+    // The epoch is last and numeric, so the key is unambiguous.
+    const key = `${attemptId}:${turnEpoch}`;
+    // Asked before any owner is registered, so nothing can interrupt between the two (Sol R3-7).
+    const waitFirst =
+      liftThrough === undefined &&
+      waited === undefined &&
+      classificationWaitMs > 0 &&
+      (yield* anyClassifying([{ attemptId, turnEpoch }]));
+    const body = Effect.fn("SteeringRouting.continuationOwner")(function* (
+      owner: ContinuationOwner,
+    ) {
+      if (waited === undefined) {
+        const own = yield* awaitOwnVerdicts(owner, attemptId, turnEpoch);
+        if (own !== null) owner.waits.push(own);
+      }
+      let started = false;
+      for (;;) {
+        owner.again = false;
+        const spent = [...(waitedBefore.get(key) ?? []), ...owner.waits];
+        const outcome = yield* dispatchContinuation(
+          attemptId,
+          turnEpoch,
+          owner.liftThrough,
+          waitedMsOf(spent),
+          owner.deadlineMs,
+        );
+        if (outcome === "rewait") {
+          const more = yield* awaitOwnVerdicts(owner, attemptId, turnEpoch);
+          if (more !== null) owner.waits.push(more);
+          owner.again = true;
+        } else if (outcome) {
+          started = true;
+        }
+        const [left] = yield* sql<{ readonly continuation: string | null }>`
+            SELECT continuation FROM factory_steering_turn_ends
+            WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
+          `.pipe(Effect.orElseSucceed(() => []));
+        // Sol R4-5: kept until its outcome is recorded, also while it stays `starting`.
+        const open = left?.continuation === "pending" || left?.continuation === "starting";
+        if (open && spent.length > 0) waitedBefore.set(key, spent);
+        else waitedBefore.delete(key);
+        if (!owner.again) {
+          owners.delete(key);
+          return started;
+        }
+      }
+    });
+    // Claims the continuation and runs it, or hands the trigger to its owner. The claim and its
+    // cleanup are installed with nothing interruptible between them (Sol R3-7).
+    const claim = Effect.uninterruptibleMask((restore) =>
+      Effect.suspend((): Effect.Effect<boolean> => {
+        const running = owners.get(key);
+        if (running !== undefined) {
+          running.again = true;
+          if (liftThrough === undefined) return Effect.succeed(false);
+          running.liftThrough = Math.max(running.liftThrough ?? -1, liftThrough);
+          if (waited != null) {
+            running.waits.push(waited);
+            // Sol R4-4: the lift's wait is over, so the owner waits no longer than it did.
+            running.deadlineMs = Math.min(
+              running.deadlineMs ?? Number.POSITIVE_INFINITY,
+              waited.fromMs + classificationWaitMs,
+            );
+          }
+          return restore(Deferred.await(running.done));
+        }
+        const owner: ContinuationOwner = {
+          done: Deferred.makeUnsafe<boolean>(),
+          again: false,
+          liftThrough,
+          waits: waited == null ? [] : [waited],
+          deadlineMs: waited == null ? null : waited.fromMs + classificationWaitMs,
+        };
+        owners.set(key, owner);
+        return Effect.onExit(restore(body(owner)), (exit) =>
+          Effect.suspend(() => {
+            if (owners.get(key) === owner) owners.delete(key);
+            return Deferred.succeed(owner.done, Exit.isSuccess(exit) && exit.value);
+          }),
+        );
+      }),
+    );
+    if (waitFirst) {
+      yield* FiberSet.run(waits, claim);
+      // Started, or not, once the wait ends.
+      return false;
+    }
+    return yield* claim;
+  });
+
+  askAgain = (attemptId, turnEpoch) =>
+    startContinuation(attemptId, turnEpoch).pipe(Effect.orElseSucceed(() => false));
+
+  // A lift starts its continuations in receipt order, after one shared wait for their verdicts.
+  const startForLift = Effect.fn("SteeringRouting.startForLift")(function* (
+    keys: ReadonlyArray<{
+      readonly attemptId: FactoryAttemptId;
+      readonly turnEpoch: number;
+      // Its attempt's run has ended, so it may start now; the rest are not waited for.
+      readonly due: boolean;
+    }>,
+    liftThrough: number | undefined,
+  ) {
+    const waitedMs = yield* awaitVerdicts(keys.filter((key) => key.due));
+    let started = 0;
+    for (const { attemptId, turnEpoch } of keys) {
+      if (yield* startContinuation(attemptId, turnEpoch, liftThrough ?? -1, waitedMs)) started += 1;
+    }
+    return started;
+  });
 
   // Change A (Fable 15:39 UTC): a Send with no open turn to join goes with the continuation of
   // the attempt's latest turn, so a correction received before its step ended is not lost. One
@@ -1575,8 +2100,14 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const resumeContinuations: SteeringRouting["Service"]["resumeContinuations"] = Effect.fn(
     "SteeringRouting.resumeContinuations",
   )(function* (liftThrough?: number) {
-    const pending = yield* store(sql<{ readonly attempt_id: string; readonly turn_epoch: number }>`
-      SELECT t.attempt_id, t.turn_epoch FROM factory_steering_turn_ends t
+    const pending = yield* store(sql<{
+      readonly attempt_id: string;
+      readonly turn_epoch: number;
+      readonly due: number;
+    }>`
+      SELECT t.attempt_id, t.turn_epoch,
+             (t.continuation = 'starting' OR t.attempt_ended_at IS NOT NULL) AS due
+      FROM factory_steering_turn_ends t
       WHERE t.continuation IN ('pending', 'starting')
       -- In receipt order of the earliest Send each continuation carries.
       ORDER BY (
@@ -1585,26 +2116,28 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           AND c.delivery_state = 'routed' AND c.delivered_at IS NULL
       )
     `);
+    const keys = pending.map((row) => ({
+      attemptId: FactoryAttemptId.make(row.attempt_id),
+      turnEpoch: row.turn_epoch,
+      due: row.due === 1,
+    }));
+    if (liftThrough !== undefined) return yield* startForLift(keys, liftThrough);
     let started = 0;
-    for (const row of pending) {
-      if (
-        yield* startContinuation(FactoryAttemptId.make(row.attempt_id), row.turn_epoch, liftThrough)
-      ) {
-        started += 1;
-      }
+    for (const { attemptId, turnEpoch } of keys) {
+      if (yield* startContinuation(attemptId, turnEpoch)) started += 1;
     }
     return started;
   });
 
   const turnStarted: SteeringRouting["Service"]["turnStarted"] = Effect.fn(
     "SteeringRouting.turnStarted",
-  )(function* ({ attemptId, observedAtMs }) {
+  )(function* ({ attemptId, turnEpoch, observedAtMs }) {
     yield* store(
       sql.withTransaction(
         Effect.gen(function* () {
           const first = yield* sql`
-            INSERT INTO factory_steering_attempt_first_turns (attempt_id, started_at_ms)
-            VALUES (${attemptId}, ${observedAtMs})
+            INSERT INTO factory_steering_attempt_first_turns (attempt_id, started_at_ms, turn_epoch)
+            VALUES (${attemptId}, ${observedAtMs}, ${turnEpoch})
             ON CONFLICT DO NOTHING
             RETURNING attempt_id
           `;
@@ -1856,12 +2389,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
 
   const releaseFrozen: SteeringRouting["Service"]["releaseFrozen"] = Effect.fn(
     "SteeringRouting.releaseFrozen",
-  )(function* (liftThrough?: number) {
+  )(function* () {
     if (!(yield* control.admitsNewWork)) return 0;
-    const through =
-      liftThrough ??
-      (yield* control.pendingLift.pipe(Effect.orElseSucceed(() => null))) ??
-      undefined;
     const held = yield* store(sql<{ readonly command_id: string }>`
       SELECT command_id FROM factory_steering_commands
       WHERE delivery_state = 'received' AND target_attempt_id IS NOT NULL
@@ -1880,11 +2409,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         released += 1;
       }
     }
-    // Each joined turn's continuation starts once, carrying every held Send that joined it, in
-    // receipt order. A crash before this leaves them pending, for resumeContinuations.
-    for (const { attemptId, turnEpoch } of gathered.values()) {
-      yield* startContinuation(attemptId, turnEpoch, through);
-    }
+    // Sol R2-4, R3-5: the continuations these joined are left pending. The lift starts every one
+    // owed in its single pass, after one shared wait, once each held Send has joined.
     return released;
   });
 
@@ -2088,5 +2614,7 @@ const cannotDeliverReason = (
       ? "no_open_turn"
       : "adapter_cannot_deliver";
 
-export const layerWith = (options: { readonly toolWaitBoundMs: number }) =>
-  Layer.effect(SteeringRouting, makeWith(options));
+export const layerWith = (options: {
+  readonly toolWaitBoundMs: number;
+  readonly classificationWaitMs?: number;
+}) => Layer.effect(SteeringRouting, makeWith(options));

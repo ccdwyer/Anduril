@@ -8,7 +8,7 @@ import type * as NodeSqlite from "node:sqlite";
 
 export interface StopRow {
   readonly commandId: string;
-  /** `interrupt_requested`, `turn_end`, `startup` or `no_open_turn`; null while unsettled. */
+  /** `interrupt_requested`, `turn_end`, `startup`, `no_open_turn` or `no_live_run`; null while unsettled. */
   readonly settledBy: string | null;
   readonly receivedAtMs: number;
   /** Upstream's completion time for the stopped turn; null when upstream gave none. */
@@ -115,7 +115,13 @@ export function stopSample(row: StopRow, resolutionMs: number): StopSample | nul
   return { kind: "sample", ms: end - row.receivedAtMs };
 }
 
-const SETTLED_BY = ["interrupt_requested", "turn_end", "startup", "no_open_turn"] as const;
+const SETTLED_BY = [
+  "interrupt_requested",
+  "turn_end",
+  "startup",
+  "no_open_turn",
+  "no_live_run",
+] as const;
 
 export function renderStopReport(
   records: ReadonlyArray<{

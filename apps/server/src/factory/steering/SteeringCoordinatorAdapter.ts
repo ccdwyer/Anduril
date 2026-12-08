@@ -70,7 +70,8 @@ const notAppliedLabel = (
     case "not_determined":
       return undeterminedLabel(source);
     case "revision_not_delivered":
-      return "Correction not applied: the changed plan did not reach the agent";
+      // Fable 22:19 and 22:24 UTC: only a delivered hand-off gets a verdict, so it did reach the agent.
+      return "Correction not confirmed: it reached the agent, which may have acted on it, but the changed plan did not reach it. Check its work before resending.";
   }
 };
 
@@ -84,7 +85,10 @@ const labelOf = (payload: SteeringEventPayload): string => {
     case "steer.confirmed":
       return "Correction confirmed";
     case "steer.withdrawn":
-      return "Correction withdrawn";
+      // Fable 23:40 UTC (R3-4): after delivery it reads delivered, never withdrawn.
+      return payload.tooLate === true
+        ? "Correction withdrawn too late: the agent had already received it"
+        : "Correction withdrawn";
     case "steer.escalated":
       // It only records and shows; nothing is resent (B1-13).
       return payload.reason === "stop_not_holding"
@@ -111,7 +115,9 @@ const labelOf = (payload: SteeringEventPayload): string => {
               ? "Correction not sent: the step is stopped and this message did not let it run again"
               : `Correction blocked: ${payload.reason.replaceAll("_", " ")}`;
     case "steer.delivered":
-      return "Correction reached the agent";
+      return payload.withdrawnTooLate === true
+        ? "Correction reached the agent; its withdrawal came too late"
+        : "Correction reached the agent";
     case "steer.continued":
       return "Correction carried into the next turn";
     case "steer.continuation_dispatched":
@@ -119,6 +125,9 @@ const labelOf = (payload: SteeringEventPayload): string => {
       return payload.queuedAheadRunIds.length === 0
         ? "Correction sent as the step's next run"
         : "Correction sent as the step's next run, after work already waiting on this thread";
+    case "steer.continuation_unconfirmed":
+      // Fable 23:40 UTC (R3-1): neither delivered nor refused while it is asked again.
+      return "Correction waiting: the factory could not confirm its next run was sent and keeps checking";
     case "steer.continuation_linked":
       // Fable 15:39 UTC: never a retry, reassignment or failure.
       return "Step continues in a new run with the correction (not a retry)";

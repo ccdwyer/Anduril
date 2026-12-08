@@ -467,6 +467,8 @@ const layerSteeringDependencies = Layer.mergeAll(
   FactoryCoordinator.layer,
   layerThreadManagementProvided,
   SteeringIdentity.layer,
+  // B1 Steering: what upstream holds of a continuation, read before it goes on.
+  layerCommandReceiptStoreProvided,
 );
 
 export const layerProduction = Layer.mergeAll(

@@ -11,9 +11,48 @@ import type { FactoryComposerSnapshot } from "./factoryComposerModel";
 export function FactoryLiftNotice(props: { readonly snapshot: FactoryComposerSnapshot }) {
   const gt = useGT();
   const lift = props.snapshot.liftIncomplete;
+  const unconfirmed = props.snapshot.unconfirmedContinuations;
   // Sol S4: the server reports an owed lift for any request; one with no factory steps is stock.
-  if (lift === null || props.snapshot.targets.length === 0) return null;
-  const { sends, continuations } = lift;
+  if (props.snapshot.targets.length === 0) return null;
+  return (
+    <>
+      {lift === null ? null : (
+        <LiftIncomplete sends={lift.sends} continuations={lift.continuations} />
+      )}
+      {unconfirmed === null ? null : (
+        <section
+          aria-label={gt`Continuation not confirmed`}
+          className="mb-2 space-y-1 rounded-md border border-warning/32 bg-warning-surface px-3 py-2 text-xs text-warning-foreground wrap-anywhere"
+          data-testid="factory-continuation-unconfirmed"
+        >
+          {/* Fable 23:13 UTC (condition 5): it may have been sent; nothing is guessed. */}
+          <p className="font-medium">
+            {gt`${plural(
+              { continuations: unconfirmed.continuations },
+              {
+                one: part`${{ continuations: unconfirmed.continuations }} continuation waits: the factory could not confirm whether it was sent`,
+                other: part`${{ continuations: unconfirmed.continuations }} continuations wait: the factory could not confirm whether they were sent`,
+              },
+            )}`}
+          </p>
+          <p>
+            {gt`${plural(
+              { failedChecks: unconfirmed.failedChecks },
+              {
+                one: part`Checked ${{ failedChecks: unconfirmed.failedChecks }} time without an answer; the factory keeps asking`,
+                other: part`Checked ${{ failedChecks: unconfirmed.failedChecks }} times without an answer; the factory keeps asking`,
+              },
+            )}`}
+          </p>
+        </section>
+      )}
+    </>
+  );
+}
+
+function LiftIncomplete(props: { readonly sends: number; readonly continuations: number }) {
+  const gt = useGT();
+  const { sends, continuations } = props;
   return (
     <section
       aria-label={gt`Freeze lift`}

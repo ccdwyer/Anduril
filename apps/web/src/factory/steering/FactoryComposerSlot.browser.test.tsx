@@ -58,6 +58,7 @@ const connection = (
     controlReason: null,
     controlSetAtMs: null,
     liftIncomplete: null,
+    unconfirmedContinuations: null,
     targets,
     rootNotRunning: false,
     records: [],

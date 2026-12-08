@@ -50,6 +50,19 @@ export type SteeringContinuationAck =
     }
   | { readonly _tag: "Refused" };
 
+/**
+ * Fable 23:13 and 23:40 UTC (R2-3 option B, R3-1): what upstream holds of a continuation. Held
+ * names the run its accepted message is in; Rejected is upstream's own refusal on its receipt.
+ */
+export type SteeringContinuationHeld =
+  | { readonly _tag: "Absent" }
+  | { readonly _tag: "Rejected" }
+  | {
+      readonly _tag: "Held";
+      readonly runId: RunId;
+      readonly queuedAheadRunIds: ReadonlyArray<RunId>;
+    };
+
 /** B1-13: the per-provider side of routing. A later acknowledgment calls SteeringRouting. */
 export class SteeringDeliveryAdapter extends Context.Service<
   SteeringDeliveryAdapter,
@@ -92,5 +105,14 @@ export class SteeringDeliveryAdapter extends Context.Service<
       readonly attemptId: FactoryAttemptId;
       readonly runId: RunId;
     }) => Effect.Effect<boolean, SteeringDeliveryError>;
+    /**
+     * Read only (Fable 23:13 UTC, R2-3 option B): what upstream holds of the continuation for
+     * `attemptId` and `fromTurnEpoch`, by its command receipt and, when accepted, its run. Fails
+     * when upstream cannot say, or cannot yet name the run.
+     */
+    readonly continuationSent: (input: {
+      readonly attemptId: FactoryAttemptId;
+      readonly fromTurnEpoch: number;
+    }) => Effect.Effect<SteeringContinuationHeld, SteeringDeliveryError>;
   }
 >()("t3/factory/steering/SteeringDeliveryAdapter") {}

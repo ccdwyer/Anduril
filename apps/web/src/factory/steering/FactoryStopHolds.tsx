@@ -437,6 +437,11 @@ function StopHoldText(props: {
     });
   } else if (hold.settledBy === "no_open_turn") {
     lines.push({ key: "settled", text: gt`The agent had no turn open when the Stop arrived` });
+  } else if (hold.settledBy === "no_live_run") {
+    lines.push({
+      key: "settled",
+      text: gt`The step's run had ended and its next run had not started when the Stop arrived`,
+    });
   }
   for (const reapplied of hold.reapplied) {
     const at = props.format(reapplied.atMs);

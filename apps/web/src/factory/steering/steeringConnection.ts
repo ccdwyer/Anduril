@@ -39,6 +39,7 @@ export const composerSnapshot = (state: SteeringComposerState): FactoryComposerS
     controlReason: state.controlReason,
     controlSetAtMs: state.controlSetAtMs,
     liftIncomplete: state.liftIncomplete,
+    unconfirmedContinuations: state.unconfirmedContinuations,
     targets,
     rootNotRunning,
     // The Send carries `resendOf` too; the record keeps the receipt's own fields only.
@@ -76,6 +77,7 @@ const NO_STATUS: SteeringCommandStatus = {
   blockedEscalation: null,
   duplicateAtMs: null,
   stoppedBy: null,
+  withdrawnTooLate: false,
 };
 
 const typedFailure = (result: AtomCommandResult<unknown, unknown>) =>

@@ -48,6 +48,8 @@ export interface SteeringCommandStatus {
   readonly duplicateAtMs: number | null;
   /** Q2 (Fable 02:47 UTC): the Stop that caught this hand-off already on its way to the agent. */
   readonly stoppedBy: CommandId | null;
+  /** Fable 23:13 UTC: withdrawn after upstream already held it; it reached the agent. */
+  readonly withdrawnTooLate: boolean;
 }
 
 export interface SteeringCommandRecord {
@@ -197,6 +199,8 @@ export interface SteeringCommandPresentation {
   readonly resentAs: SteeringCommandHeadline | null;
   /** Q8: this command still reached the agent after it was sent again (server clock). */
   readonly duplicateAtMs: number | null;
+  /** Fable 23:13 UTC: withdrawn too late, so it reached the agent. */
+  readonly withdrawnTooLate: boolean;
   /** B1-13: its escalation to the project owner, kept after the command moves on. */
   readonly escalated: SteeringBlockedEscalation | null;
   /** Condition 2: what this Send did to the Stop holding its step, decided at its receipt. */
@@ -433,6 +437,7 @@ export const presentSteeringCommand = (
     resendOfEarlier: entry.send.resendOf !== undefined,
     resentAs: resentAs === null ? null : headlineFor(resentAs),
     duplicateAtMs: entry.record?.status.duplicateAtMs ?? null,
+    withdrawnTooLate: entry.record?.status.withdrawnTooLate === true,
     escalated,
     stopRelease: entry.record?.receipt.stopRelease ?? null,
     releaseDuplicate: entry.releaseDuplicate === true,

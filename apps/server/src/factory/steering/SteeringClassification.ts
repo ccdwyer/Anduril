@@ -27,6 +27,7 @@ import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
 import * as SteeringClassifierRunner from "./SteeringClassifierRunner.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
+import * as SteeringRouting from "./SteeringRouting.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 
 // Plan 3.5 leaves both open. Fable signed them as cold-start, configurable defaults, not targets
@@ -200,6 +201,8 @@ const make = Effect.gen(function* () {
   const control = yield* FactoryDrainControl.FactoryDrainControl;
   const appendEvent = yield* makeAppendSteeringEvent;
   const fibers = yield* FiberSet.make<void>();
+  // Present where routing runs: a new revision's follow-up then goes at once (Fable 22:16 UTC).
+  const routing = yield* Effect.serviceOption(SteeringRouting.SteeringRouting);
 
   const storeError = (commandId: CommandId) => (cause: SqlError.SqlError) =>
     new SteeringClassificationStoreError({ commandId, cause });
@@ -538,6 +541,21 @@ const make = Effect.gen(function* () {
     `;
     yield* setPending("released", "material");
     yield* released("material", advanced);
+    // Fable 22:16 UTC (g): a hand-off already in an open turn gets this revision's follow-up now,
+    // not at the next one-second sweep.
+    if (Option.isSome(routing)) {
+      yield* sql.afterCommit(
+        FiberSet.run(
+          fibers,
+          routing.value.followUpRevisions().pipe(
+            Effect.asVoid,
+            Effect.catchCause((cause) =>
+              Effect.logError("Steering could not follow up a new revision", cause),
+            ),
+          ),
+        ).pipe(Effect.asVoid),
+      );
+    }
     const reopened = yield* reopenLater(command, advanced);
     return {
       outcome: outcome("material", { intentRevision: advanced }),

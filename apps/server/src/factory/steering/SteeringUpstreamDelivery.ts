@@ -10,12 +10,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import {
   SteeringDeliveryAdapter,
   SteeringDeliveryError,
+  type SteeringContinuationHeld,
   type SteeringDeliveryCapabilities,
 } from "./SteeringDeliveryAdapter.ts";
 import { continuationText } from "./SteeringDeliveredText.ts";
@@ -89,6 +91,10 @@ export interface UpstreamSteerPort {
     readonly target: UpstreamSteerTarget;
     readonly runId: RunId;
   }) => Effect.Effect<boolean, SteeringDeliveryError>;
+  /** Read only: whether upstream committed the command a message id was sent as. */
+  readonly commandReceived: (
+    messageId: MessageId,
+  ) => Effect.Effect<SteeringContinuationHeld, SteeringDeliveryError>;
 }
 
 export const make = (port: UpstreamSteerPort): SteeringDeliveryAdapter["Service"] => ({
@@ -134,6 +140,7 @@ export const make = (port: UpstreamSteerPort): SteeringDeliveryAdapter["Service"
     const target = yield* port.target(input.attemptId);
     return target === null ? true : yield* port.runEnded({ target, runId: input.runId });
   }),
+  continuationSent: (input) => port.commandReceived(factoryContinuationMessageId(input)),
 });
 
 const STEP_PREFIX = "step:";
@@ -145,6 +152,8 @@ export const makePort = Effect.gen(function* () {
   const instances = yield* ProviderInstanceRegistry;
   // Absent (a CLI or test layer without the runner), no Claude session counts as proven.
   const sessions = yield* Effect.serviceOption(ClaudeSteerObserver.ClaudeSteerSessions);
+  // Absent, upstream cannot say whether it holds a continuation, so a replay waits.
+  const receipts = yield* Effect.serviceOption(CommandReceiptStore.CommandReceiptStoreV2);
   const fail = (operation: string) => (cause: unknown) =>
     new SteeringDeliveryError({ operation, cause });
 
@@ -215,7 +224,20 @@ export const makePort = Effect.gen(function* () {
           .pipe(
             Effect.as("steered" as const),
             Effect.catchTags({
-              OrchestratorDispatchError: () => Effect.succeed("refused" as const),
+              // Sol R4-1: upstream can raise this after it accepted the steer (work after its
+              // commit), so its own receipt says which it was. Absent stays Refused (known defect).
+              OrchestratorDispatchError: () =>
+                Option.isNone(receipts)
+                  ? Effect.succeed("refused" as const)
+                  : receipts.value
+                      .getByCommandId(CommandId.make(messageId))
+                      .pipe(
+                        Effect.map((receipt) =>
+                          Option.isSome(receipt) && receipt.value.status === "accepted"
+                            ? ("steered" as const)
+                            : ("refused" as const),
+                        ),
+                      ),
               OrchestratorCommandRejectedError: () => Effect.succeed("refused" as const),
               OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed("refused" as const),
               ThreadManagementProviderInstanceDisabledError: () =>
@@ -259,7 +281,8 @@ export const makePort = Effect.gen(function* () {
               queuedAheadRunIds: ahead(result.run.id, result.run.ordinal),
             })),
             Effect.catchTags({
-              OrchestratorDispatchError: () => Effect.succeed("refused" as const),
+              // Sol R4-1: a dispatch error is no refusal; it may leave no receipt, so routing
+              // counts it and asks upstream again.
               OrchestratorCommandRejectedError: () => Effect.succeed("refused" as const),
               OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed("refused" as const),
               ThreadManagementProviderInstanceDisabledError: () =>
@@ -296,6 +319,36 @@ export const makePort = Effect.gen(function* () {
         }),
         Effect.mapError(fail("runEnded")),
       ),
+    // Fable 23:40 UTC (R3-1): read only and never a send, so an archived thread still answers.
+    commandReceived: Effect.fn("SteeringUpstreamDelivery.commandReceived")(
+      function* (messageId: MessageId) {
+        if (Option.isNone(receipts)) return yield* Effect.fail("no command receipt store");
+        const receipt = yield* receipts.value.getByCommandId(CommandId.make(messageId));
+        if (Option.isNone(receipt)) return { _tag: "Absent" } as const;
+        if (receipt.value.status === "rejected") return { _tag: "Rejected" } as const;
+        const records = yield* threads.getThreadRecords(
+          receipt.value.threadId,
+          ["runs", "messages"],
+          { messageIds: [messageId] },
+        );
+        const runId = records.messages.find((message) => message.id === messageId)?.runId;
+        const run = records.runs.find((candidate) => candidate.id === runId);
+        // Accepted, but its run cannot be named yet: routing asks again later.
+        if (run === undefined) return yield* Effect.fail("accepted, its run not readable yet");
+        return {
+          _tag: "Held",
+          runId: run.id,
+          queuedAheadRunIds: records.runs
+            .filter(
+              (other) =>
+                other.id !== run.id && UNENDED_RUN.has(other.status) && other.ordinal < run.ordinal,
+            )
+            .toSorted((left, right) => left.ordinal - right.ordinal)
+            .map((other) => other.id),
+        } as const;
+      },
+      Effect.mapError(fail("commandReceived")),
+    ),
   } satisfies UpstreamSteerPort;
 });
 

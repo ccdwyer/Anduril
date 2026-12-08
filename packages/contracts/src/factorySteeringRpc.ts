@@ -204,6 +204,11 @@ export const SteeringReceiptStatus = Schema.Struct({
    * the release rule. Null otherwise.
    */
   stoppedBy: Schema.NullOr(CommandId),
+  /**
+   * Fable 23:13 UTC (condition 3): withdrawn after upstream already held it, so it reached the
+   * agent. Its state reads delivered; the withdrawal came too late.
+   */
+  withdrawnTooLate: Schema.Boolean,
 });
 export type SteeringReceiptStatus = typeof SteeringReceiptStatus.Type;
 
@@ -294,6 +299,14 @@ export const SteeringComposerState = Schema.Struct({
    */
   liftIncomplete: Schema.NullOr(
     Schema.Struct({ sends: NonNegativeInt, continuations: NonNegativeInt }),
+  ),
+  /**
+   * Fable 23:13 UTC (condition 5): continuations of this request that may have been sent once,
+   * where upstream could not yet say whether it holds them, with how often it could not. Each
+   * waits and is asked again by the server. Null when there are none.
+   */
+  unconfirmedContinuations: Schema.NullOr(
+    Schema.Struct({ continuations: NonNegativeInt, failedChecks: NonNegativeInt }),
   ),
   targets: Schema.Array(SteeringComposerTargetView),
   receipts: Schema.Array(SteeringComposerReceipt),

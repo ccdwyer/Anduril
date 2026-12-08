@@ -60,6 +60,11 @@ export interface FactoryComposerSnapshot {
    * held by it (both may be 0). Null when none is owed, and always null while frozen.
    */
   readonly liftIncomplete: { readonly sends: number; readonly continuations: number } | null;
+  /** Fable 23:13 UTC: continuations upstream could not yet confirm, retried by the server. */
+  readonly unconfirmedContinuations: {
+    readonly continuations: number;
+    readonly failedChecks: number;
+  } | null;
   /** Threads with an active attempt, the root's included while its agent runs. */
   readonly targets: ReadonlyArray<FactoryComposerTarget>;
   /** The root's agent is not running, so it cannot be named; the composer says so. */

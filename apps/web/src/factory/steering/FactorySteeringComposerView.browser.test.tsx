@@ -146,6 +146,7 @@ const entry = (
             blockedEscalation: null,
             duplicateAtMs: null,
             stoppedBy: null,
+            withdrawnTooLate: false,
             ...status,
           },
           confirmation,

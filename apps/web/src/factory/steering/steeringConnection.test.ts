@@ -101,6 +101,7 @@ describe("composer state from the server", () => {
       controlReason: "Release audit",
       controlSetAtMs: 5,
       liftIncomplete: { sends: 1, continuations: 0 },
+      unconfirmedContinuations: null,
       targets: [
         {
           stepId: FactoryStepId.make("step:root"),
@@ -162,6 +163,7 @@ describe("composer state from the server", () => {
       controlReason: "Release audit",
       controlSetAtMs: 5,
       liftIncomplete: { sends: 1, continuations: 0 },
+      unconfirmedContinuations: null,
     });
     // Q10: what reached the request outside steering travels as the server sent it.
     expect(snapshot.unheldSends).toEqual([unheld]);

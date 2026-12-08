@@ -22715,6 +22715,41 @@
   "ed47ca0a82d0e786": "En pause : la factory est gelée",
   "3b189076e7bb6542": "Affichage de la dernière mise à jour reçue avant la coupure de la connexion.",
   "b134f0b607456aad": "Activité récente",
+  "eb4338e823bacf4c": "Continuation non confirmée",
+  "1f3abd9ae2170073": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [
+          ["continuations"],
+          " continuation attend : la factory n’a pas pu confirmer si elle a été envoyée"
+        ],
+        "other": [
+          ["continuations"],
+          " continuations attendent : la factory n’a pas pu confirmer si elles ont été envoyées"
+        ]
+      }
+    ]
+  ],
+  "23ef5d6af8a1ccfe": [
+    [
+      "failedChecks",
+      "plural",
+      {
+        "one": [
+          "Vérifié ",
+          ["failedChecks"],
+          " fois sans réponse ; la factory continue de demander"
+        ],
+        "other": [
+          "Vérifié ",
+          ["failedChecks"],
+          " fois sans réponse ; la factory continue de demander"
+        ]
+      }
+    ]
+  ],
   "a34df6749fdd8b1d": "Levée du gel",
   "ffe60b1a7836259e": "Levée non terminée ; la factory continue de réessayer",
   "e9703a4f61817105": [
@@ -22794,6 +22829,7 @@
   "19add2c04e8809aa": "Vos corrections",
   "84442e4f5cce55d9": ["En file pour ", ["label"], " : ", ["content"]],
   "b22b5b3a48c7447d": ["À ", ["label"], " : ", ["content"]],
+  "5a7b7b117f31986c": "Retirée trop tard : l’agent l’avait déjà reçue",
   "8df8a6913be0286c": "Pas encore retirée : la factory n'a pas confirmé le retrait, elle a donc peut-être encore cette correction",
   "88ad74134e63a1ac": "Cela a laissé reprendre l’étape arrêtée",
   "495ca3609af7bcd3": "L’étape a de nouveau été arrêtée après que vous avez écrit ceci ; elle reste donc arrêtée",
@@ -22967,6 +23003,7 @@
   "3ae5ebba38f7f410": "L’arrêt ne tient pas : l’exécution a redémarré, ou a continué, après que la factory lui a demandé de s’arrêter",
   "5e5fba52e093711e": "La factory a redémarré pendant cet arrêt et l’a terminé au démarrage",
   "c6e42c23b8f2c141": "L’agent n’avait aucun tour ouvert à l’arrivée de l’arrêt",
+  "e92c56b08a626736": "L’exécution de l’étape était terminée et la suivante n’avait pas commencé à l’arrivée de l’arrêt",
   "07582bf25afd59b7": ["La factory lui avait déjà demandé de s’arrêter à ", ["time"]],
   "29bd5aa83a919b81": [
     "Un message envoyé avant l’arrêt a probablement relancé l’étape ; la factory lui a de nouveau demandé de s’arrêter à ",

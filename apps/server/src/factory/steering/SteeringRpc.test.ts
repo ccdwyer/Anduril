@@ -2711,3 +2711,37 @@ it.effect("the PM may escalate a Stop the owner issued that is not holding", () 
     );
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
+
+// Fable 23:13 UTC (option B): what the person sees of a continuation upstream has not confirmed,
+// and of a withdrawal that came too late (conditions 3 and 5).
+it.effect("shows unconfirmed continuations and a withdrawal that came too late", () => {
+  const { upstream } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    yield* rpc.send(sendTo("command:late"), alice);
+    assert.isNull((yield* rpc.getComposerState({ requestId }, alice)).unconfirmedContinuations);
+    yield* sql`
+      INSERT INTO factory_steering_turn_ends (
+        attempt_id, turn_epoch, ended_at, continuation, continuation_check_failures
+      ) VALUES
+        (${child.attempt}, 98, '2026-12-07T00:00:00.000Z', 'starting', 2),
+        (${child.attempt}, 99, '2026-12-07T00:00:00.000Z', 'starting', 0),
+        ('attempt:elsewhere', 1, '2026-12-07T00:00:00.000Z', 'starting', 5)
+    `;
+    assert.deepEqual((yield* rpc.getComposerState({ requestId }, alice)).unconfirmedContinuations, {
+      continuations: 1,
+      failedChecks: 2,
+    });
+    assert.isFalse((yield* receiptOf("command:late"))?.status.withdrawnTooLate);
+    yield* sql`
+      UPDATE factory_steering_commands
+      SET delivery_state = 'delivered', withdrawn_at = '2026-12-07T00:00:00.000Z'
+      WHERE command_id = 'command:late'
+    `;
+    const late = yield* receiptOf("command:late");
+    assert.strictEqual(late?.deliveryState, "delivered");
+    assert.isTrue(late?.status.withdrawnTooLate);
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});

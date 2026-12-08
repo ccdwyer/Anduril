@@ -731,7 +731,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     only after its turn), or still has no receipt when its turn ends (`unanswered`, Sol K4), is recorded `failed`
     with that reason, and nothing retries it.
   - When the turn closes, a material steer whose bound revision did not reach the agent by then is not Applied
-    with cause `revision_not_delivered` ("Correction not applied: the changed plan did not reach the agent"),
+    with cause `revision_not_delivered` ("Correction not confirmed: it reached the agent, which may have acted on
+    it, but the changed plan did not reach it. Check its work before resending.", Fable 22:19 and 22:24 UTC),
     never Ignored (Fable, 05:14 UTC). Ignored needs a bound revision that reached the agent and no action naming
     it. A blind period gives "not determined" only to a steer bound by its end, and for a material one only when
     the revision had reached the agent by then; otherwise no action in it could decide the steer, and the close
@@ -869,6 +870,331 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     as before a Send whose
     continuation's run ended without linking", and "continues a Send whose continuation's run finished before
     it was routed again". Live check, one drain trial per harness with LP, still to run.
+  - Option A (Fable, 2026-12-07 22:16 UTC), a change to this design after smoke 1 on `e84652e04b` ended
+    `revision_not_delivered` on both harnesses. A continuation used to start as soon as it was authorized,
+    with the hand-off still unclassified, so its header could not name the revision a material verdict
+    bound a few seconds later. Now:
+    - With a classifier configured (`T3CODE_FACTORY_STEERING_CLASSIFIER`), a continuation waits before it
+      starts while any Send it carries still has a hold waiting for its verdict (pending, not frozen). The
+      wait ends when each such Send has a verdict, or after at most 14 s (`CONTINUATION_CLASSIFICATION_WAIT_MS`:
+      the version check's 5 s, the classifier call's 8 s, and 1 s to record and apply the verdict), checked
+      every 100 ms. Then the continuation is started as before, and each header names the revision its Send
+      is bound to by then. On a timeout, an ambiguous verdict or a refusal, the continuation starts without a
+      bound revision and the hold stays (condition 1): the classifier can delay a continuation, never drop
+      it. The wait runs on its own fiber, so no ingest, turn-end or Send call waits on the classifier; only
+      a lift waits for it (below).
+    - With no classifier configured, the continuation starts at once, as before (condition 6).
+    - The gates are read after the wait, at authorization, as before (conditions 2 and 3): a Stop received
+      during the wait starts nothing and blocks each hand-off `step_stopped`; a freeze leaves the
+      continuation pending for the lift; a drain lets it start. Runs queued ahead on the thread are still
+      read just before it is queued and recorded (`queuedAheadRunIds`, Change B).
+    - A Stop during the wait (Fable 22:38 UTC, S1, option 1a). Once a run ends its step reads Ended, and a
+      Stop used to be refused `step_not_active`. The Stop service now takes a Stop on an ended step whose
+      last attempt still owes a continuation: a turn end `pending` or `starting`, or a continuation
+      `dispatched` and not yet linked to an attempt. That covers the whole window from the run's end until
+      the continuation's run registers, not only the added wait. The Stop holds the step like any other.
+      The continuation's gate then refuses to start and blocks each hand-off `step_stopped` (Withdraw stays
+      available, 04:47 UTC). The hold lifts only by the existing `releaseStop`, and the step is listed in the
+      "Stopped steps" strip. With no live run there is nothing to interrupt: the Stop settles `no_live_run`
+      (a new `SteeringStopSettledBy` value, shown as "The step's run had ended and its next run had not
+      started when the Stop arrived"), and only `interrupt_requested` Stops are interrupt timing samples, so
+      it never is one. Such a Stop is received and its hold written in one transaction (Sol R2-1), so no
+      continuation can be authorized between the two; test "R2-1: a Stop with no live run is received and
+      held in one transaction". An ended step that owes no continuation still refuses `step_not_active`. A Stop that
+      arrives after the continuation was authorized (`starting`, or dispatched and not linked) cannot take
+      back that dispatch: its run's turns count as a restart under the Stop-hold guard, and the factory asks
+      the run to stop again. Tests: "Option A (c): a Stop sent during the wait holds the step; no
+      continuation starts" (through the Stop service) and "S1: a Stop is taken until the continuation's run
+      registers, and refused after" (both sides).
+    - The receipt does not read delivered during the wait (condition 4): the hand-off stays `routed`, with
+      `continued: true`, until the continuation's first turn starts.
+    - A second correction (condition 5, as amended by Fable 22:38 UTC, S2 option 2a): one received after the
+      turn ended, while the run was still finishing, joins the same continuation (Change A). The wait covers
+      it too, under the same 14 s bound. It rides in that continuation when its verdict is immaterial, or
+      when it was sent against the first correction's revision; each header then names its own Send's bound
+      revision, so the later one carries the latest revision. One sent after the run ended is refused at
+      receipt as `step_ended`, as before (Fable 22:26 UTC, option 1).
+    - A second material correction sent against the same revision as the first is ordered behind it. The
+      existing confirmation rule applies: it becomes `needs_confirmation`, its author sees "needs your
+      confirmation", and the continuation starts without it. After the author confirms, it is routed to the
+      continuation's attempt. Until that attempt's first turn starts it waits Blocked
+      `target_kept_changing`, uncharged, and that first turn routes it (`routeLinkedWaiting`). If the
+      continuation's attempt has already ended when the author confirms, the Send follows the linked
+      attempts to the step's last attempt and joins the continuation of that attempt's latest turn, which
+      starts the step again as a further continuation ("Correction carried into the next turn", then
+      "Correction sent as the step's next run"). If that continuation has already started, the Send waits
+      Blocked `target_kept_changing` for its run. If no attempt continues the step, the Send is refused
+      `step_ended`. Each outcome is shown to the author; none is silent. Test, with the real classification
+      service: "S2: a second material correction at the same revision waits for its author, then goes to
+      the continuation's attempt".
+    - Behaviour change from the 15:39 design (S2): a continuation used to start at once and carry both
+      Sends unclassified. The second's later material verdict then asked for confirmation even though it
+      had been delivered, and confirming could deliver it again. With the wait, an unconfirmed material
+      change no longer reaches the agent in a continuation.
+    - Timing (condition 7): the wait is inside the correction's measured time, since a continuation's
+      hand-off is delivered only when its first turn starts. Each continuation records the wait in
+      `factory_steering_continuations.classification_wait_ms` (migration 33): milliseconds from the start of
+      the wait to the dispatch decision, or null when it did not wait. It is recorded for every outcome
+      (`dispatched`, `stopped`, `refused`, `rerouted`; `error` only on rows recorded before Sol R3-1).
+    - A material verdict also sends the revision's follow-up at once, instead of at the next one-second sweep
+      (`SteeringClassification` triggers `followUpRevisions` after the revision commits). The sweep stays as
+      the fallback.
+    - One owner per continuation (Fable 22:38 UTC, S3 and S5). In this process only one fiber starts a given
+      continuation (attempt and turn): the turn end, the run's end, the sweep or a lift. A trigger that
+      arrives while that fiber waits or dispatches does not start a second one. Instead it asks the owner
+      to check once more when it is done, and a lift also waits for it. The owner's
+      `classification_wait_ms` is the one recorded, and a later trigger never records null over a wait
+      already spent. A `starting` continuation started again (after a crash, or a trigger the owner did not
+      cover) first asks upstream what it holds (below). If upstream holds it, nothing is sent again
+      (Sol R3-1): the continuation is recorded from the run upstream holds it in. So recovery never adds a
+      revision: the header the agent reads is the one the first dispatch sent, naming only the revision
+      recorded for that hand-off (`factory_steering_delivery_revisions`). A material verdict with no recorded
+      row stays "revision pending" and takes the usual path: a follow-up at once when the steer's turn is
+      open, otherwise the close records `revision_not_delivered` with the "not confirmed" label. Tests: "S3:
+      a trigger while the continuation is being sent starts nothing beside it and credits no revision" (two
+      triggers) and "S3: recovery records a started continuation without the revision it never carried"
+      (crash recovery).
+    - After a server restart, startup recovery (`FactoryControlLift.recoverAtStartup`: any owed lift, then
+      `resumeContinuations`) starts each continuation still `pending` or `starting` again. A pending one
+      waits afresh, at most 14 s; the wait spent before the restart was in memory and is lost, so
+      `classification_wait_ms` counts only the wait after the restart. For a `starting` one, upstream is
+      asked first, as below.
+    - Recorded limit, like the Stop's one try at a time (Fable 03:51 UTC): the one owner holds inside one
+      server process only. Two processes on one database could each wait for, and start, the same
+      continuation. Upstream starts at most one run per key, and a continuation it holds is recorded from
+      that run, so the second credits no revision the message did not carry. Two processes also break the "never got it"
+      answer below, which is final only because one owner sends each continuation.
+    - A `starting` continuation and upstream (Fable 23:13 UTC, Sol R2-3, option B). The 23:01 invariant does
+      not hold: once a continuation is `starting`, a Send it was authorized with can still leave it by
+      three paths.
+      1. A Stop marks it in flight.
+      2. Its author withdraws it.
+      3. A stale material verdict sets it to `needs_confirmation`; its author confirms; it is claimed again
+         under a new delivery id.
+
+      So the continuation keeps the list it was authorized with (`starting_deliveries_json`, migration 34,
+      written in the authorizing transaction). Before a `starting` continuation goes on, the factory asks
+      upstream, read only, what it holds of the continuation's message: `continuationSent`, in factory-owned
+      code (`SteeringUpstreamDelivery`), reads upstream's command receipt for the continuation's message id
+      (`CommandReceiptStoreV2.getByCommandId`). No receipt: absent. A receipt with status `rejected`:
+      rejected. An accepted one: held, in the run the thread's records name for that message, with the
+      unended runs before it as `queuedAheadRunIds`. An accepted receipt whose run cannot be read yet is no
+      answer. The check never sends, so an archived thread still answers. Production wires that store into
+      steering with one line in `runtimeLayer.ts`.
+      - "Never got it" is final when read (condition 1). Upstream commits a dispatch's receipt in the same
+        transaction as its message, inside the dispatch call, with no queue after it. At startup the
+        process that sent it has exited. In a running server only the continuation's owner sends it, and
+        the owner waits for each send to return before it asks. If the owner's fiber is interrupted, the
+        owner is released only once that fiber has exited. So no send for that key is in flight while the
+        owner asks.
+      - Same key, different content (condition 2). Upstream keys the dispatch by command id, so it keeps the
+        first content and starts no second run. Since Sol R3-1 nothing is sent again at all: delivery is
+        settled against the stored list, under the ids its hand-offs were first sent as. If upstream's
+        receipt says `rejected`, the hand-offs block `adapter_refused`, with no send.
+      - Upstream holds it. The continuation is recorded `dispatched` from the run upstream holds it in,
+        without a send, and the stored list is settled when that run's first turn starts.
+        - A Stop taken while it was `starting`: the hand-off reached the agent and reads delivered; the
+          hold stays.
+        - A withdrawal (condition 3): the Send reached the agent, so it reads delivered, never withdrawn.
+          The receipt's `withdrawnTooLate` is set, and the composer says "Withdrawn too late: the agent
+          had already received it".
+        - A re-claim (condition 4): the old hand-off reached the agent and is kept as a late receipt. The
+          new hand-off is still delivered to the step's next attempt, so the agent may act on it twice.
+          Known defect. The command records `duplicate_at` (shown as "It also reached the agent …, so the
+          agent may act on it twice"). Every B1 report gives its count; Live Progress wires it into
+          `b1Report.ts` from the facts listed under "Sol round 3" below. A scored trial that hits it goes to
+          Fable.
+      - Upstream never got it. Nothing was sent, so the continuation goes back to `pending`. Its list is
+        cleared, the revisions its unsent message named are forgotten, and it goes through the gate again
+        with what it carries now. A Send a Stop marked in flight is unmarked, since it never left; on the
+        stopped step the gate Blocks it `step_stopped`, as for any continuation not yet started. A withdrawn
+        Send stays withdrawn and is not sent. A re-claimed Send is not sent with it and stays Blocked
+        `target_kept_changing`, visible to its author, who may send it again.
+      - Upstream cannot answer (condition 5): the continuation stays `starting`, the failure is counted
+        (`continuation_check_failures`, migration 34), and the factory asks again every 10 s. Nothing is
+        guessed. What the person sees is under "Sol round 3" below.
+      - Started before migration 34 (condition 7): a `starting` row with no stored list. If upstream holds
+        it, the replay reads the continuation's hand-offs as before 3c. If upstream never got it, the row
+        goes through the gate like any other.
+      - Tests (`SteeringRouting.test.ts`), for each branch with a Stop, a withdrawal and a re-claim: "Option
+        B: upstream holds it; a Stop taken while starting, its record settles it", "… a withdrawal while
+        starting reads delivered, too late", "… a re-claim while starting is applied twice and marked so";
+        "Option B: upstream never got it; a Stop taken while starting, nothing is sent", "… a withdrawal while
+        starting stays withdrawn", "… a re-claim while starting is never sent twice"; and "Option B: upstream
+        cannot answer; it stays starting, counted, and is asked again". Also "asks upstream's command
+        receipts what it holds of a continuation" (`SteeringUpstreamDelivery.test.ts`) and "shows
+        unconfirmed continuations and a withdrawal that came too late" (`SteeringRpc.test.ts`). Each part
+        fails its own tests when disabled: the upstream answer, the in-flight unmark, the withdrawn-to-delivered
+        rule, the duplicate mark, the retry and the forgotten revisions.
+
+    - Sol round 3 (Fable 23:40 UTC). What changed, by finding:
+      - R3-1, no resend and nothing terminal on an error. A continuation upstream holds is never sent again
+        (above). A send that does not come back `Dispatched` records nothing until upstream is asked: held
+        records `dispatched` from its run; a receipt that says `rejected` refuses it; absent after a
+        refusal refuses it (`adapter_refused`, outcome `refused`). Absent after an error, or no answer,
+        leaves it `starting`, counted, and asked again every 10 s; the next try finds it absent and sends it
+        again through the gate. So `adapter_refused` is terminal only when upstream holds none of it and
+        refused the send, or its receipt says `rejected`, and a dispatch error is never terminal: the
+        continuation outcome `error` is no longer recorded.
+      - What the person sees after repeated failures (R3-1 condition 2, R3-8). From the first failure the
+        activity row `steer.continuation_unconfirmed` reads "Correction waiting: the factory could not
+        confirm its next run was sent and keeps checking", recorded once per continuation. The composer's
+        lift notice shows "Continuation not confirmed" with "N continuation(s) wait: the factory could not
+        confirm whether it was sent" and the count of failed checks, for as long as it stays `starting`,
+        and polls meanwhile. Its Sends stay routed: never delivered, refused or idle.
+      - R3-2, the hand-off and the first turn. When the continuation's first turn starts, its hand-offs are
+        bound to that turn's epoch (`factory_steering_attempt_first_turns.turn_epoch`, migration 34), so a
+        later revision's follow-up goes into that turn while it is open. A turn that has truly ended still
+        records `turn_ended`.
+      - R3-3. When upstream never got a `starting` continuation, the Stop marks of every undelivered Send
+        in its stored list are cleared, whatever that Send's state is now.
+      - R3-4, a withdrawal after delivery (option a). A Send that reached the agent keeps its delivered
+        state whichever comes first, the withdrawal or the delivery record. Its holds are withdrawn, and
+        the withdrawal is recorded (`withdrawn_by`, `withdrawn_at`; `steer.withdrawn` with `tooLate: true`,
+        or `steer.delivered` with `withdrawnTooLate: true`). The receipt's `withdrawnTooLate` is set. This
+        changes what every post-delivery withdrawal shows, not only the Option B case: before, such a Send
+        read withdrawn. For example, a Send held on an ambiguous verdict, delivered and then withdrawn, now
+        reads delivered with "Withdrawn too late: the agent had already received it", and its hold is
+        withdrawn. The Composer owns the final card, the 11 locales and `composer.md`.
+      - R3-5. Releasing held Sends starts no continuation; the lift starts them, once.
+      - R3-6. A lift's wait that began before a sweep's owner is merged into that owner's recorded wait.
+      - R3-7. An owner whose start is interrupted is released only after its fiber exits, and a later
+        trigger still starts the continuation.
+      - R3-8. The `steer.continuation_unconfirmed` event, above.
+      - R3-9, facts for the B1 report (Live Progress wires them; this slice does not edit `b1Report.ts`):
+        - Condition-4 duplicates: `factory_steering_commands` rows with `duplicate_at IS NOT NULL` and a
+          row in `factory_steering_late_receipts` with the same `command_id`.
+        - Withdrawals after delivery (R3-4 condition 4): `factory_steering_commands` rows with
+          `withdrawn_at IS NOT NULL AND delivery_state <> 'withdrawn'`; events `steer.withdrawn` with
+          `tooLate: true` and `steer.delivered` with `withdrawnTooLate: true`.
+        - Unconfirmed continuations: `factory_steering_turn_ends.continuation_check_failures` (failed
+          checks per continuation), and `steer.continuation_unconfirmed` events (one per continuation).
+      - Tests (`SteeringRouting.test.ts`): "R3-1 (i): thread archived before recovery, message held:
+        dispatched, not sent", "R3-1 (ii): thread archived, message never received: refused", "R3-1:
+        upstream's receipt says rejected: refused without a send", "R3-1: a refused send upstream holds
+        anyway is dispatched, not refused", "R3-1 (iii): a projection read error after a successful
+        dispatch is not terminal", "R3-1: a dispatch error upstream never saw is retried, not recorded as
+        an error", and the R3-2 to R3-7 tests named after their finding. Each R3 fix fails its own tests
+        when disabled: the no-resend gate, held versus rejected, the check after a refused send, the error
+        that is not terminal, the one event, the Stop marks for any state, the turn binding and both
+        withdrawal orders.
+
+    - Sol round 4 (Fable 00:21 and 00:34 UTC). What changed, by finding:
+      - R4-1, a dispatch error is not a refusal. Upstream raises `OrchestratorDispatchError` for failures
+        that may leave no receipt (missing projection state, an adapter lookup), and also after it
+        accepted a command: `dispatchCommandWithReceipt` calls `offerDelegatedCompletionDeliveries` after
+        `commitCommand`, under `mapDispatchError`, when the stored events claim a subagent completion.
+        - Continuations: the error is a delivery error, so it is counted, shown and asked again, and
+          upstream's receipt decides (R3-1). Deterministic refusals (rejected, previously rejected,
+          instance disabled, thread archived) stay terminal once upstream holds none of it.
+        - In-turn steers: on that error the factory reads upstream's receipt for the steer's message id,
+          read only, in factory code (`Orchestrator.ts` unchanged). Accepted reads steered and settles as
+          any steer. Rejected or absent reads Refused. Absent is final there: the dispatch call has
+          returned, the commit happens inside it under the thread's lock, and only routing sends that
+          message id, so no commit for it can still land. A receipt that cannot be read is a delivery
+          error (`adapter_error`). Its composer text, "Blocked, not sent: the hand-off to the agent did
+          not go through", says not sent although the hand-off may have reached the agent; listed for
+          the Composer, not changed here. "Send again" is already withheld after `adapter_error`.
+        - Known defect (Fable 00:21 UTC, verbatim): "A transient upstream failure on an in-turn steer
+          ends Refused instead of being retried. The author sees the refusal."
+      - R4-2. Authorization checks again for a carried Send whose verdict is pending. Inside the
+        continuation's deadline (14 s from its first wait; a fresh one if it never waited), it waits
+        again, never past that deadline; at the deadline it goes as before.
+      - R4-3. Any failure after authorization, such as a record rolled back after upstream accepted it,
+        goes through the counted retry, which settles it from upstream's receipt without a restart. The
+        retry is scheduled before the failure is recorded, so a failure to record it still retries.
+      - R4-4. A lift's finished wait brings a later owner's deadline forward, so the lift waits no longer
+        than its own 14 s.
+      - R4-5. The wait already spent is kept while the continuation is `pending` or `starting`, and
+        recorded with its outcome.
+      - R4-6. Migration 34 sets `turn_epoch` to 1 for first turns recorded before it, where the attempt
+        has begun a turn (`factory_attempts.turn_epoch >= 1`): the coordinator numbers an attempt's
+        turns from 1, so that is the only unambiguous value. Continuation hand-offs already settled
+        into such a first turn are bound to it. With no attempt row the epoch stays null, and a revision
+        follow-up for it records `turn_ended` as before (recorded limit). 23:13 condition 7 stands: no
+        scored run uses a database with a `starting` row at migration.
+      - R4-7. A terminal refusal clears the Stop marks of its undelivered Sends in the same transaction.
+      - Tests: "R4-2: a verdict pending at authorization is waited for, then the revision goes", "R4-2:
+        a verdict still pending at the deadline rides as before, never past it", "R4-3: a record rolled
+        back after upstream accepted it settles without a restart", "R4-4: a lift's finished wait ends a
+        later owner's wait with it", "R4-5: the wait before an unconfirmed send is recorded when it
+        settles", "R4-7: a rejected continuation leaves no Stop counting it in flight"
+        (`SteeringRouting.test.ts`); "reports a continuation's dispatch error as an error, not a
+        refusal" and "a steer's dispatch error reads steered when upstream accepted it"
+        (`SteeringUpstreamDelivery.test.ts`); "migration 34 binds first turns recorded before it, only
+        where the epoch is known" (`SteeringMigrations.test.ts`). Each fails when its fix is disabled.
+
+    - A lift and waiting continuations (S4, Sol R2-4). The lift's order is now (Fable 23:01 UTC, R2-2):
+      1. Apply the verdicts stored under freeze (`classifyPending`). The confirmation rule therefore runs
+         before any continuation chooses the Sends it carries: two same-revision material Sends stored
+         under freeze send only the first, and the second waits for its author.
+      2. Route the held Sends (`releaseFrozen`).
+      3. Start every continuation owed (`resumeContinuations`).
+
+      `releaseFrozen` no longer starts the continuations its Sends joined on its own. It hands every owed
+      continuation to one start: one shared wait of at most 14 s for the verdicts of all those whose
+      attempt's run has ended, in parallel. Then each starts in receipt order of the earliest Send it
+      carries, still once and only after every held Send has joined (17:51 UTC). A continuation whose own
+      wait was already running is waited for; it began earlier, so it also ends within those 14 s, and its
+      owner then starts it under the lift.
+
+      The longest a lift takes is about 13 s for each Send whose stored verdict must be taken again under
+      the 21:03 guards (5 s version check and 8 s classifier call, one Send after another), plus the 14 s
+      shared wait, plus one dispatch call per continuation. A Send whose verdict is still valid adds no
+      model call.
+
+      The 06:08 rules hold. A continuation that fails to start keeps the lift owed, shown as incomplete and
+      retried by the sweep. A freeze set again during the lift starts nothing, because authorization reads
+      the mode in the same statement, and the lift stays owed. A freeze set again after the verdicts and
+      before the held Sends leaves those verdicts applied, routes and starts nothing, and keeps the lift
+      owed. Tests:
+      - "S4: a lift waits for the verdict, then starts the continuation before it returns";
+      - "R2-2: at a lift, two material verdicts stored under freeze apply first; the second waits for its
+        author and is delivered once";
+      - in `FactoryControlLift.test.ts`, "lifts in order: verdicts, Sends, continuations, then effects claimed
+        again" and "frozen again after the verdicts: they stay applied, nothing starts, still owed".
+
+    - Wait time across a freeze (Sol R2-5). A wait spent on a continuation that a freeze then kept pending
+      is kept, in this process, until its outcome is recorded, and added to any later wait. Overlapping
+      waits, its own and a lift's, count once.
+    - Tests (`SteeringRouting.test.ts`, with the verdict landing late): "Option A (a): the continuation waits
+      for the verdict; its header names the revision", "Option A (b): with none / with ambiguous, the
+      continuation starts without a revision and the hold stays", "Option A (c): a Stop sent during the wait
+      holds the step; no continuation starts", "Option A (d): a freeze during the wait holds the
+      continuation; a drain lets it go", "Option A (d): under drain, the continuation starts once the verdict
+      lands", "Option A (e): a second correction sent against the first's revision rides in the one
+      continuation" (with the real classification service; it also checks the `step_ended` case),
+      "Option A (f): with no classifier configured, the continuation starts at once", "Option A: a run queued
+      ahead during the wait is still recorded (Change B)" and "Option A (g): a new revision's follow-up goes at
+      once, not at the next sweep". Disabling the wait fails the first 7; removing the trigger times out (g).
+      Each fix for Sol round 1 also fails its own tests when disabled: the replay rule, the one owner, the
+      inline lift wait, and the Stop on an ended step.
+    - Known defect (Fable 22:26 UTC, verbatim): "A correction sent after the run ended and before the
+      continuation's run registers is refused as `step_ended`, although the step is about to continue. The
+      classification wait lengthens this window by up to 14 s. The author sees the refusal."
+    - Owed before use beyond B1, not a B1 prerequisite (Fable 22:26 UTC): option 2, where a Send for an ended
+      step whose last attempt's continuation is still pending joins that continuation instead of being refused.
+    - Fable's question 1, the open-turn race: Option A changes only continuations. A correction delivered
+      into a turn that is still open goes without a revision, as before. If its material verdict lands while
+      that turn is open, the follow-up goes at once; if the turn ends before the follow-up reaches the agent
+      (or the adapter refuses it), the close records `not_applied` with `revision_not_delivered`, whatever
+      the agent did. If the verdict lands only after the turn ended, the close records `not_determined`
+      (`unclassified`). Known defect: a correction the agent did act on in that turn (for example, the check
+      file holds its token and the agent named it) can still be recorded `not_applied` /
+      `revision_not_delivered`. The PM's label says the agent may have acted on it and asks for a check of
+      its work before resending.
+    - Fable's question 2, what the receipt shows: `SteeringReceiptStatus.notApplied` is
+      `"revision_not_delivered"`, with no `notAppliedBlindSource`. The hand-off was delivered (its
+      `deliveryLevel` stays set), and `continued` says whether it went by a continuation. The receipt carries no
+      text; the composer words it (`apps/web`). The activity row's label is Fable's text above (147
+      characters, tested whole against the 160-character label bound). Only a delivered hand-off gets this
+      cause: `closeWindow` judges only hand-offs in state `delivered` with a delivery time
+      (`SteeringApplication.test.ts`: "never closes a hand-off that has not reached the agent as
+      revision_not_delivered").
+    - Other labels that can be cut mid-text by the 160-character bound (Fable 22:24 UTC condition 3; not
+      changed here): "Factory reopened (…)", "Factory frozen: no new work starts (…)" and "Factory draining: no
+      new requests start (…)" carry the person's free-text reason, and "Check failed: …" carries the check's
+      reference. Labels that embed a reason code use only short fixed values and stay under the bound.
   - Gates: a Stop hold refuses the continuation, and each hand-off is Blocked `step_stopped`. A hand-off the
     server still holds for a continuation is not recorded as in flight by the Stop, since it never went
     upstream; the gate blocks it. Freeze holds it

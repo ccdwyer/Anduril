@@ -22620,6 +22620,50 @@
   "ed47ca0a82d0e786": "Pausado: a factory está congelada",
   "3b189076e7bb6542": "Mostrando a última atualização recebida antes da queda da conexão.",
   "b134f0b607456aad": "Atividade recente",
+  "eb4338e823bacf4c": "Continuação não confirmada",
+  "1f3abd9ae2170073": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [
+          ["continuations"],
+          " continuação aguarda: a fábrica não conseguiu confirmar se ela foi enviada"
+        ],
+        "many": [
+          ["continuations"],
+          " continuações aguardam: a fábrica não conseguiu confirmar se foram enviadas"
+        ],
+        "other": [
+          ["continuations"],
+          " continuações aguardam: a fábrica não conseguiu confirmar se foram enviadas"
+        ]
+      }
+    ]
+  ],
+  "23ef5d6af8a1ccfe": [
+    [
+      "failedChecks",
+      "plural",
+      {
+        "one": [
+          "Verificado ",
+          ["failedChecks"],
+          " vez sem resposta; a fábrica continua perguntando"
+        ],
+        "many": [
+          "Verificado ",
+          ["failedChecks"],
+          " vezes sem resposta; a fábrica continua perguntando"
+        ],
+        "other": [
+          "Verificado ",
+          ["failedChecks"],
+          " vezes sem resposta; a fábrica continua perguntando"
+        ]
+      }
+    ]
+  ],
   "a34df6749fdd8b1d": "Liberação do congelamento",
   "ffe60b1a7836259e": "Liberação não concluída; a fábrica continua tentando",
   "e9703a4f61817105": [
@@ -22699,6 +22743,7 @@
   "19add2c04e8809aa": "Suas correções",
   "84442e4f5cce55d9": ["Na fila para ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Para ", ["label"], ": ", ["content"]],
+  "5a7b7b117f31986c": "Retirada tarde demais: o agente já a tinha recebido",
   "8df8a6913be0286c": "Ainda não retirada: a fábrica não confirmou a retirada, então talvez ainda tenha esta correção",
   "88ad74134e63a1ac": "Isso deixou a etapa parada executar de novo",
   "495ca3609af7bcd3": "A etapa foi parada de novo depois que você escreveu isto, então continua parada",
@@ -22883,6 +22928,7 @@
   "3ae5ebba38f7f410": "A Parada não está segurando: a execução reiniciou, ou continuou, depois que a fábrica pediu que parasse",
   "5e5fba52e093711e": "A fábrica reiniciou enquanto esta Parada estava em andamento e a concluiu ao iniciar",
   "c6e42c23b8f2c141": "O agente não tinha um turno aberto quando a Parada chegou",
+  "e92c56b08a626736": "A execução da etapa havia terminado e a próxima execução ainda não tinha começado quando a Parada chegou",
   "07582bf25afd59b7": ["A fábrica já tinha pedido que parasse às ", ["time"]],
   "29bd5aa83a919b81": [
     "Uma mensagem enviada antes da Parada provavelmente reiniciou a etapa; a fábrica pediu de novo que parasse às ",

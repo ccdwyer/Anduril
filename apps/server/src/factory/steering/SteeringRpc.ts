@@ -156,6 +156,7 @@ interface CommandRow {
   readonly escalated_at: string | null;
   readonly resend_of: string | null;
   readonly duplicate_at: string | null;
+  readonly withdrawn_at: string | null;
   readonly stopped_by: string | null;
   readonly target_attempt_id: string | null;
   readonly delivered_at: string | null;
@@ -200,6 +201,7 @@ const statusOf = (row: CommandRow): SteeringReceiptStatus =>
           },
     duplicateAtMs: row.duplicate_at === null ? null : epochMillis(row.duplicate_at),
     stoppedBy: row.stopped_by,
+    withdrawnTooLate: row.withdrawn_at !== null && row.delivery_state !== "withdrawn",
   });
 
 const epochMillis = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
@@ -324,7 +326,7 @@ const make = Effect.gen(function* () {
         SELECT c.command_id, c.payload_json, c.delivery_state, c.expected_intent_revision,
                c.blocked_reason, c.wait_class,
                c.wait_deadline_ms, c.wait_label, c.delivery_level, c.continued_from_epoch, c.resend_of,
-               c.duplicate_at, c.target_attempt_id, c.delivered_at,
+               c.duplicate_at, c.withdrawn_at, c.target_attempt_id, c.delivered_at,
                (SELECT te.continuation FROM factory_steering_turn_ends te
                 WHERE te.attempt_id = c.target_attempt_id
                   AND te.turn_epoch = c.continued_from_epoch) AS continuation,
@@ -389,6 +391,23 @@ const make = Effect.gen(function* () {
           `;
     const liftIncomplete =
       liftOwed === undefined ? null : yield* FactoryControlLift.liftLeft(sql, requestId);
+    const [unconfirmed] = yield* sql<{
+      readonly continuations: number;
+      readonly failed_checks: number | null;
+    }>`
+        SELECT COUNT(*) AS continuations, SUM(te.continuation_check_failures) AS failed_checks
+        FROM factory_steering_turn_ends te
+        JOIN factory_attempts a ON a.attempt_id = te.attempt_id
+        WHERE a.request_id = ${requestId} AND te.continuation = 'starting'
+          AND te.continuation_check_failures > 0
+      `;
+    const unconfirmedContinuations =
+      unconfirmed === undefined || unconfirmed.continuations === 0
+        ? null
+        : {
+            continuations: unconfirmed.continuations,
+            failedChecks: unconfirmed.failed_checks ?? 0,
+          };
     const frozenMode = controlRow?.mode === "freeze";
     // Under freeze a Send that needs a new turn stays held: not yet routed (routing would have
     // put a steer into an open turn), or carried to a continuation not yet authorized to start.
@@ -631,6 +650,7 @@ const make = Effect.gen(function* () {
       controlReason: controlRow?.reason ?? null,
       controlSetAtMs: controlRow === undefined ? null : epochMillis(controlRow.set_at),
       liftIncomplete,
+      unconfirmedContinuations,
       targets,
       receipts: entries.flatMap((entry) => (Option.isSome(entry) ? [entry.value] : [])),
       unheldSends,

@@ -63,8 +63,10 @@ export function useFactoryComposerConnection(
     return () => clearTimeout(timer);
   }, [checking, checkKey]);
   // Sol S2: finishing a lift appends no factory event, so no activity frame refetches the state.
-  // Poll while one is owed, so the notice clears once the server's retry completes it.
-  const liftOwed = data !== null && data.liftIncomplete !== null;
+  // Poll while one is owed, so the notice clears once the server's retry completes it; the same
+  // for a continuation upstream has not confirmed (Fable 23:13 UTC).
+  const liftOwed =
+    data !== null && (data.liftIncomplete !== null || data.unconfirmedContinuations !== null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server while its lift is unfinished
   useEffect(() => {
     if (!liftOwed) return;

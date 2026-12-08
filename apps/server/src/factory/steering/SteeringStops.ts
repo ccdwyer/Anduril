@@ -104,6 +104,18 @@ const make = Effect.gen(function* () {
     { readonly payloadJson: string; readonly outcome: Deferred.Deferred<StopResult, StopError> }
   >();
 
+  // The step's run has ended and its continuation's run has not registered yet: pending or
+  // waiting to start, or dispatched and not linked to an attempt.
+  const continuationOwed = (attemptId: FactoryAttemptId) =>
+    sql<{ readonly owed: number }>`
+      SELECT 1 AS owed FROM factory_steering_turn_ends
+      WHERE attempt_id = ${attemptId} AND continuation IN ('pending', 'starting')
+      UNION ALL
+      SELECT 1 AS owed FROM factory_steering_continuations
+      WHERE attempt_id = ${attemptId} AND outcome = 'dispatched' AND linked_attempt_id IS NULL
+      LIMIT 1
+    `.pipe(Effect.map((rows) => rows.length > 0));
+
   const mayStop = Effect.fn("SteeringStops.mayStop")(function* (
     requestId: FactoryRequestId,
     actor: SteeringAuthorId,
@@ -160,10 +172,21 @@ const make = Effect.gen(function* () {
             requestId: command.requestId,
             stepId: command.stepId,
           });
-          if (step._tag !== "Active") return yield* refuse("step_not_active");
-          const turnEpoch = yield* coordinator.openTurnEpoch(step.currentAttemptId);
+          // Fable 22:38 UTC (S1): an ended step whose continuation's run has not registered yet
+          // takes a Stop too. No live run to interrupt: the hold is what stops the continuation.
+          const attemptId =
+            step._tag === "Active"
+              ? step.currentAttemptId
+              : step._tag === "Ended" &&
+                  step.lastAttemptId !== undefined &&
+                  (yield* continuationOwed(step.lastAttemptId))
+                ? step.lastAttemptId
+                : null;
+          if (attemptId === null) return yield* refuse("step_not_active");
+          const turnEpoch =
+            step._tag === "Active" ? yield* coordinator.openTurnEpoch(attemptId) : null;
           // A turn after this one, on this attempt or a later one, is a restart (Stop-hold guard).
-          const afterTurnEpoch = yield* coordinator.latestTurnEpoch(step.currentAttemptId);
+          const afterTurnEpoch = yield* coordinator.latestTurnEpoch(attemptId);
           const now = DateTime.formatIso(yield* DateTime.now);
           yield* sql`
               INSERT INTO factory_steering_stops (
@@ -171,17 +194,17 @@ const make = Effect.gen(function* () {
                 after_turn_epoch, claimed_at
               ) VALUES (
                 ${command.commandId}, ${payloadJson}, ${command.requestId},
-                ${step.currentAttemptId}, ${turnEpoch}, 'received', ${now}, ${afterTurnEpoch}, ${now}
+                ${attemptId}, ${turnEpoch}, 'received', ${now}, ${afterTurnEpoch}, ${now}
               )
             `;
           yield* recordTransition(sql, command.commandId, "stop", command.actor);
           yield* appendEvent({
             ...event,
-            attemptId: step.currentAttemptId,
+            attemptId,
             payload: {
               type: "stop.received",
               commandId: command.commandId,
-              attemptId: step.currentAttemptId,
+              attemptId,
             },
           });
           // Fable 04:19 UTC: a newer Stop on the step closes an earlier failed Stop's notice,
@@ -199,7 +222,7 @@ const make = Effect.gen(function* () {
           for (const row of superseded) {
             yield* appendEvent({
               ...event,
-              attemptId: step.currentAttemptId,
+              attemptId,
               payload: {
                 type: "stop.failure_cleared",
                 commandId: CommandId.make(row.command_id),
@@ -207,10 +230,17 @@ const make = Effect.gen(function* () {
               },
             });
           }
-          return { attemptId: step.currentAttemptId, turnEpoch, delivered: false, attempt: 1 };
+          // Sol R2-1: with no live run, the hold commits with the receipt, so no continuation
+          // can be authorized between them.
+          if (step._tag !== "Active") {
+            yield* deliverStop(command, attemptId, yield* DateTime.now, "no_live_run");
+            return { attemptId, turnEpoch, delivered: true, attempt: 1, settled: true };
+          }
+          return { attemptId, turnEpoch, delivered: false, attempt: 1 };
         }),
       )
       .pipe(Effect.catchTags({ SqlError: storeError }));
+    if ("settled" in receipt) return { state: "delivered", duplicate: false } satisfies StopResult;
     if (receipt.delivered) return { state: "delivered", duplicate: true } satisfies StopResult;
 
     // No open turn at receipt: there is nothing to end, so the Stop is delivered as is.

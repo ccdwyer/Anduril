@@ -18,8 +18,12 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import { OrchestratorDispatchError } from "../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
@@ -118,6 +122,12 @@ const adapter = (
             : { runId: RunId.make("run:2"), queuedAheadRunIds: [RunId.make("run:queued")] };
         }),
       runEnded: () => Effect.succeed(false),
+      commandReceived: (messageId) =>
+        Effect.succeed(
+          continued.some((sent) => sent.messageId === messageId)
+            ? { _tag: "Held", runId: RunId.make("run:2"), queuedAheadRunIds: [] }
+            : { _tag: "Absent" },
+        ),
     }),
   };
 };
@@ -344,6 +354,75 @@ it.effect("dispatches into the named turn on the run's own selection", () =>
   }),
 );
 
+// Sol R4-1 (Fable 00:21 UTC condition): upstream raises a dispatch error after it accepted the
+// steer, too; its own receipt says which it was.
+it.effect("a steer's dispatch error reads steered when upstream accepted it", () =>
+  Effect.gen(function* () {
+    const runSelection = { instanceId: ProviderInstanceId.make("codex"), model: "run-model" };
+    const deliverWith = (status: "accepted" | "rejected" | null) =>
+      Effect.gen(function* () {
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+        const delivery = yield* SteeringDeliveryAdapter;
+        yield* coordinator.registerAttempt({
+          requestId: base.requestId,
+          runId: FactoryRunId.make(target.runId),
+          stepId: base.stepId,
+          parentStepId: null,
+          attemptId: base.attemptId,
+          label: "Child",
+        });
+        const epoch = yield* coordinator.beginTurn(base.attemptId, "provider-turn:live");
+        return yield* delivery.deliver(deliver(epoch));
+      }).pipe(
+        Effect.provide(
+          SteeringUpstreamDelivery.layer.pipe(
+            Layer.provideMerge(FactoryCoordinator.layer),
+            Layer.provideMerge(Sqlite.layerMemory),
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(ThreadManagement.ThreadManagementService)({
+                  getThreadRecords: () =>
+                    Effect.succeed({
+                      runs: [
+                        {
+                          id: target.runId,
+                          providerInstanceId: "codex",
+                          modelSelection: runSelection,
+                        },
+                      ],
+                    } as never),
+                  dispatch: (command) =>
+                    Effect.fail(
+                      new OrchestratorDispatchError({
+                        commandId: command.commandId,
+                        commandType: command.type,
+                        cause: "completion delivery offer failed after commit",
+                      }),
+                    ),
+                }),
+                Layer.mock(ProviderInstanceRegistry)({
+                  getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
+                }),
+                Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
+                  getByCommandId: () =>
+                    Effect.succeed(
+                      status === null
+                        ? Option.none()
+                        : Option.some({ status, threadId: target.threadId } as never),
+                    ),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    const accepted = yield* deliverWith("accepted");
+    assert.notStrictEqual(accepted._tag, "Refused");
+    assert.deepEqual(yield* deliverWith("rejected"), { _tag: "Refused" });
+    assert.deepEqual(yield* deliverWith(null), { _tag: "Refused" });
+  }),
+);
+
 it.effect("continues as a queued system run on the run's own selection, naming runs ahead", () =>
   Effect.gen(function* () {
     const sent: Array<unknown> = [];
@@ -508,6 +587,67 @@ it.effect(
         queuedAheadRunIds: [RunId.make("run:waiting")],
       });
     }),
+);
+
+// Sol R4-1: upstream failed the dispatch, maybe with no receipt: an error, never a refusal.
+it.effect("reports a continuation's dispatch error as an error, not a refusal", () =>
+  Effect.gen(function* () {
+    const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadRecords: () =>
+        Effect.succeed({
+          thread: { projectId: ProjectId.make("project:1") },
+          runs: [
+            {
+              id: target.runId,
+              ordinal: 1,
+              status: "completed",
+              providerInstanceId: "codex",
+              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "m" },
+            },
+          ],
+        }) as never,
+      sendToThread: (input) =>
+        Effect.fail(
+          new OrchestratorDispatchError({
+            commandId: input.commandId,
+            commandType: "message.dispatch",
+            cause: "projection state missing",
+          }),
+        ),
+    });
+    const instances = Layer.mock(ProviderInstanceRegistry)({
+      getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
+    });
+    const result = yield* Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const delivery = yield* SteeringDeliveryAdapter;
+      yield* coordinator.registerAttempt({
+        requestId: base.requestId,
+        runId: FactoryRunId.make(target.runId),
+        stepId: base.stepId,
+        parentStepId: null,
+        attemptId: base.attemptId,
+        label: "Child",
+      });
+      return yield* delivery.continueTurn({
+        ...base,
+        fromTurnEpoch: 1,
+        deliveries: [
+          { commandId: CommandId.make("command:a"), deliveryId: "command:a#2", content: "Go." },
+        ],
+      });
+    }).pipe(
+      Effect.result,
+      Effect.provide(
+        SteeringUpstreamDelivery.layer.pipe(
+          Layer.provideMerge(FactoryCoordinator.layer),
+          Layer.provideMerge(Sqlite.layerMemory),
+          Layer.provide(Layer.merge(threads, instances)),
+        ),
+      ),
+    );
+    assert.isTrue(Result.isFailure(result));
+  }),
 );
 
 // The turn-end hook on a real factory_turns row, with signals, receipts and a fake routing.
@@ -768,5 +908,100 @@ it.effect("never steers an unproven Claude session, which takes it next turn; Co
     assert.deepEqual(queued.steered, []);
     const unknown = yield* routeThroughAdapter("opencode");
     assert.deepEqual(unknown.outcome, { _tag: "Blocked", reason: "adapter_cannot_deliver" });
+  }),
+);
+
+// Fable 23:13 UTC (option B) and 23:40 UTC (R3-1): read only, by the continuation's own message
+// id, never a send, so an archived thread still answers.
+it.effect("asks upstream's command receipts what it holds of a continuation", () =>
+  Effect.gen(function* () {
+    const asked: Array<string> = [];
+    const messageOf = (fromTurnEpoch: number) =>
+      factoryContinuationMessageId({ attemptId: base.attemptId, fromTurnEpoch });
+    // Epoch 1 accepted into run:continuation; 2 never received; 3 rejected; 4 accepted, its run
+    // not readable yet.
+    const receipts = (answer: "read" | "error") =>
+      Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
+        getByCommandId: (commandId) =>
+          Effect.suspend(() => {
+            asked.push(commandId);
+            if (answer === "error") {
+              return Effect.fail(
+                new CommandReceiptStore.CommandReceiptStoreReadError({ commandId }),
+              );
+            }
+            const status =
+              commandId === CommandId.make(messageOf(3))
+                ? "rejected"
+                : commandId === CommandId.make(messageOf(2))
+                  ? undefined
+                  : "accepted";
+            return Effect.succeed(
+              status === undefined
+                ? Option.none()
+                : Option.some({ status, threadId: target.threadId } as never),
+            );
+          }),
+      });
+    const runOf = (id: string, ordinal: number, status: string) => ({ id, ordinal, status });
+    const upstream = Layer.merge(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadRecords: (_threadId, _fields, filter) =>
+          Effect.succeed({
+            messages:
+              filter?.messageIds?.[0] === messageOf(1)
+                ? [{ id: messageOf(1), runId: "run:continuation" }]
+                : [],
+            runs: [
+              runOf("run:done", 1, "completed"),
+              runOf("run:waiting", 2, "queued"),
+              runOf("run:continuation", 3, "queued"),
+              runOf("run:after", 4, "queued"),
+            ],
+          }) as never,
+        sendToThread: () => Effect.die("never sends"),
+      }),
+      Layer.mock(ProviderInstanceRegistry)({}),
+    );
+    const sentOn = (
+      layer: Layer.Layer<CommandReceiptStore.CommandReceiptStoreV2> | Layer.Layer<never>,
+      fromTurnEpoch: number,
+    ) =>
+      Effect.flatMap(SteeringDeliveryAdapter, (delivery) =>
+        delivery.continuationSent({ attemptId: base.attemptId, fromTurnEpoch }),
+      ).pipe(
+        Effect.result,
+        Effect.provide(
+          SteeringUpstreamDelivery.layer.pipe(
+            Layer.provideMerge(Sqlite.layerMemory),
+            Layer.provide(Layer.merge(upstream, layer)),
+          ),
+        ),
+      );
+    const answers = [
+      yield* sentOn(receipts("read"), 1),
+      yield* sentOn(receipts("read"), 2),
+      yield* sentOn(receipts("read"), 3),
+      yield* sentOn(receipts("read"), 4),
+      yield* sentOn(receipts("error"), 1),
+      // No receipt store: it cannot say, so it never guesses.
+      yield* sentOn(Layer.empty, 1),
+    ];
+    assert.deepStrictEqual(
+      answers.map((answer) => (Result.isSuccess(answer) ? answer.success : "cannot answer")),
+      [
+        {
+          _tag: "Held",
+          runId: RunId.make("run:continuation"),
+          queuedAheadRunIds: [RunId.make("run:waiting")],
+        },
+        { _tag: "Absent" },
+        { _tag: "Rejected" },
+        "cannot answer",
+        "cannot answer",
+        "cannot answer",
+      ],
+    );
+    assert.deepStrictEqual(asked, [1, 2, 3, 4, 1].map(messageOf));
   }),
 );
