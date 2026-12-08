@@ -1701,7 +1701,11 @@ describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
           {
             instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
             displayName: undefined,
-            environment: [],
+            environment: [
+              // Sol S3: conflicting provider-instance values must not override factory timeout constants on builders.
+              { name: "BASH_MAX_TIMEOUT_MS", value: "60000", sensitive: false },
+              { name: "BASH_DEFAULT_TIMEOUT_MS", value: "30000", sensitive: false },
+            ],
             enabled: true,
             config: {
               ...DEFAULT_CLAUDE_SETTINGS,
@@ -1782,9 +1786,10 @@ describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
         assert.isUndefined(builder?.options.env?.GITHUB_TOKEN);
         assert.equal(builder?.options.env?.GIT_TERMINAL_PROMPT, "0");
         assert.equal(builder?.options.env?.HOME, "/Users/fabricated");
-        // B1-20 (Fable 2026-12-08 06:15 UTC): builder sessions receive factory Bash timeout constants, not host values.
-        assert.isUndefined(stock?.options.env?.BASH_DEFAULT_TIMEOUT_MS);
-        assert.equal(stock?.options.env?.BASH_MAX_TIMEOUT_MS, "9999999");
+        // B1-20 (Fable 2026-12-08 06:15 UTC, Sol S3): builder sessions always receive factory Bash
+        // timeout constants, never host values or conflicting provider-instance overrides.
+        assert.equal(stock?.options.env?.BASH_DEFAULT_TIMEOUT_MS, "30000");
+        assert.equal(stock?.options.env?.BASH_MAX_TIMEOUT_MS, "60000");
         assert.equal(builder?.options.env?.BASH_DEFAULT_TIMEOUT_MS, "1200000");
         assert.equal(builder?.options.env?.BASH_MAX_TIMEOUT_MS, "1200000");
         assert.deepStrictEqual(builder?.launchAs, { runAsUser: "t3builder" });

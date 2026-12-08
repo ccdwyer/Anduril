@@ -216,6 +216,7 @@ import {
   resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
+  BUILDER_BASH_TIMEOUT_ENV,
   builderEnvironment,
   builderLaunch,
   type FactoryBuilderConfig,
@@ -16797,14 +16798,19 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       hostEnvironment,
     );
     const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
-    const claudeBuilderEnvironment = yield* makeClaudeEnvironment(
-      config,
-      yield* mergeClaudeProcessEnvironment(
-        { ...config, enabled },
-        environment,
-        builderEnvironment(hostEnvironment),
-      ),
-    );
+    // Sol S3: apply factory Bash timeout constants after provider-instance environment merging so
+    // instance overrides or unresolved secret deletions cannot lower or remove them on builders.
+    const claudeBuilderEnvironment: NodeJS.ProcessEnv = {
+      ...(yield* makeClaudeEnvironment(
+        config,
+        yield* mergeClaudeProcessEnvironment(
+          { ...config, enabled },
+          environment,
+          builderEnvironment(hostEnvironment),
+        ),
+      )),
+      ...BUILDER_BASH_TIMEOUT_ENV,
+    };
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = yield* resolveClaudeSdkExecutablePath(

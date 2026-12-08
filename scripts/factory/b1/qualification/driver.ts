@@ -13,6 +13,8 @@ import * as NodeSqlite from "node:sqlite";
 
 import type { FactoryEvent } from "@t3tools/contracts";
 
+import { BUILDER_BASH_TIMEOUT_ENV } from "../../../../apps/server/src/factory/builder/BuilderIsolation.ts";
+
 import {
   BUILDER_TOOL_CALLS_SQL,
   type BuilderToolCallRow,
@@ -434,16 +436,20 @@ function commitWorkload(workload: string, message: string) {
   git("commit", "-q", "-m", message);
 }
 
+/** Effective builder settings recorded with each new Claude trial (Sol S4: `--settings` is dropped for builders). */
+export function claudeBuilderSettingsSummary(): string {
+  return `builder: strictMcpConfig=true settingSources=project,local BASH_DEFAULT_TIMEOUT_MS=${BUILDER_BASH_TIMEOUT_ENV.BASH_DEFAULT_TIMEOUT_MS} BASH_MAX_TIMEOUT_MS=${BUILDER_BASH_TIMEOUT_ENV.BASH_MAX_TIMEOUT_MS} (--settings dropped)`;
+}
+
 /** Launch settings as recorded with each run; configured MCP server names never leave the home. */
-function harnessSettings(home: string, harness: TrialRecord["harness"]): string {
+export function harnessSettings(home: string, harness: TrialRecord["harness"]): string {
+  if (harness === "claudeAgent") {
+    return claudeBuilderSettingsSummary();
+  }
   const settings = JSON.parse(
     NodeFS.readFileSync(NodePath.join(home, "userdata/settings.json"), "utf8"),
   ) as { providerInstances: Record<string, { config: { launchArgs: string } }> };
   const launchArgs = settings.providerInstances[harness]?.config.launchArgs ?? "";
-  if (harness === "claudeAgent") {
-    const claude = NodeFS.readFileSync(NodePath.join(home, "claude-nohooks.json"), "utf8").trim();
-    return `${launchArgs.replace(home, "<home>")} ${claude}`;
-  }
   let servers = 0;
   const redacted = launchArgs.replace(/mcp_servers\.[^.\s]+\.enabled=false/g, () => {
     servers += 1;

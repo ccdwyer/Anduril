@@ -2,7 +2,7 @@ import type { FactoryEvent } from "@t3tools/contracts";
 import { FACTORY_STEP_DEADLINE_MS, FACTORY_WAIT_THRESHOLDS } from "@t3tools/shared/factoryActivity";
 import { assert, describe, it } from "@effect/vitest";
 
-import { fixtureHash, touchesEditFile } from "./driver.ts";
+import { claudeBuilderSettingsSummary, fixtureHash, touchesEditFile } from "./driver.ts";
 import {
   checkEditFile,
   fileChangeEvidence,
@@ -1120,6 +1120,17 @@ describe("B1-20 report", () => {
     assert.strictEqual(missingBounds.durationKind, "unknown");
     assert.strictEqual(missingBounds.handshakes, 0);
 
+    // Sol S1: closing-event-only record (no independent start boundary) -> unknown duration.
+    seq = 0;
+    const closingOnly = analyzeTrial(claudeFixture("r4-build-link-2"), {
+      ...record([attemptEnded(T0 + 700_000)]),
+      trialId: "r4-build-link-2-close-only",
+      harness: "claudeAgent",
+    });
+    assert.isNull(closingOnly.durationMs);
+    assert.strictEqual(closingOnly.durationKind, "unknown");
+    assert.strictEqual(closingOnly.handshakes, 0);
+
     // Sol S1: long trial with zero recorded handshakes (e.g., handshake dropped/unrecorded).
     seq = 0;
     const zeroHandshakes = analyzeTrial(claudeFixture("r4-build-link-3"), {
@@ -1140,6 +1151,7 @@ describe("B1-20 report", () => {
       superseded,
       incomplete,
       missingBounds,
+      closingOnly,
       zeroHandshakes,
     ]);
     assert.include(line, "r4-build-link-1 [r4-build-link-1-run1] (755.0 s, 2 handshakes)");
@@ -1151,11 +1163,28 @@ describe("B1-20 report", () => {
       line,
       "r4-build-link-2 [r4-build-link-2-empty] (duration unknown, 0 handshakes)",
     );
+    assert.include(
+      line,
+      "r4-build-link-2 [r4-build-link-2-close-only] (duration unknown, 0 handshakes)",
+    );
     assert.include(line, "r4-build-link-3 [r4-build-link-3-zero] (700.0 s, 0 handshakes)");
 
     const report = renderReport([superseded, incomplete]);
     assert.include(report, "| r4-build-link-1 [r4-build-link-1-run1]");
     assert.include(report, "| r4-build-link-1 [r4-build-link-1-run2]");
+
+    // Sol S4: new Claude trials record effective builder settings; older saved records preserve theirs.
+    const builderSettings = claudeBuilderSettingsSummary();
+    assert.include(builderSettings, "BASH_DEFAULT_TIMEOUT_MS=1200000");
+    assert.include(builderSettings, "BASH_MAX_TIMEOUT_MS=1200000");
+    assert.include(builderSettings, "strictMcpConfig=true");
+    assert.include(builderSettings, "--settings dropped");
+    const legacy = { ...superseded, harnessSettings: "--settings <home>/claude-nohooks.json" };
+    const current = { ...incomplete, harnessSettings: builderSettings };
+    const mixedReport = renderReport([legacy, current]);
+    assert.include(mixedReport, "--settings <home>/claude-nohooks.json");
+    assert.include(mixedReport, builderSettings);
+    assert.include(mixedReport, "Mixed harness settings (2)");
   });
 });
 

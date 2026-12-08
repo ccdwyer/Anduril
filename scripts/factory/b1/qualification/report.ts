@@ -275,7 +275,8 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
     null;
   const trialEvents =
     trialRequestId === null ? events : events.filter((event) => event.requestId === trialRequestId);
-  const trialStart = trialEvents[0]?.receivedAt ?? null;
+  const trialStartEvent = trialEvents.find((event) => !isAttemptEnded(event));
+  const trialStart = trialStartEvent?.receivedAt ?? null;
   const lastTrialEventAt = trialEvents.at(-1)?.receivedAt ?? null;
   const lastTerminalEnd = trialEvents.filter(isAttemptEnded).at(-1)?.receivedAt ?? null;
   const durationKind: TrialAnalysis["durationKind"] =
