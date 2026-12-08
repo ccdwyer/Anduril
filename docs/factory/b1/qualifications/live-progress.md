@@ -2075,3 +2075,71 @@ score (the merged draft's pending list).
 
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Fable 01:43 UTC: the open rows, the scoring conditions and loopback-only scored runs (2026-12-08)
+
+**Ruling.** Claude Fable 5.2, an AI model, ruled as Chris's single delegate on 2026-12-08 at 01:43 UTC, after the
+seven smokes above. There is no independent second reviewer. The ruling gives **no permission to score yet**. It
+signed the merged draft (blob `83da4f0244…`) as an accurate staging record through its item 35, which puts nothing
+in force, and `composer.md` (blob `d7a1ef7243…`, lines 510 to 986), which makes D9 conditions 1, 2, 3 and 5 final at
+that blob. It did not sign this file at `425fc451…`. This section replaces the "Still open before scoring" paragraph
+of the previous section. The register text that carries all of it is § 12 of
+[`baseline/freeze/README.md`](../../baseline/freeze/README.md#12-milestone-b1-amendment), unsigned until Fable signs
+its blob.
+
+**D9 condition 3 is closed again.** Smoke 4 at `7fb2278eba` showed 0 gate leaks on both harnesses.
+
+### The open rows (§ 4)
+
+| #   | Row                                                                                  | State                                                                                                                 |
+| --- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| 1   | CPU probe method and the 0.10 s floor                                                | **Open:** brought into force when Fable signs the register text                                                       |
+| 2   | The three CPU checks re-run as the builder user                                      | **Met for B1 under D9:** the existing checks, run as the server's user, stand. The row returns if run-as is ever used |
+| 3   | Q3 condition 4: the coordinator adapter takes deadlines from the activity projection | **Done, with commit `858fdba618`** (Steering), merged at `e4c93082ff`                                                 |
+| 4   | Q10: the report count and the voiding of scored trials                               | **Done, with commit `30fcecbd05`** (this builder)                                                                     |
+| 5   | Q5: the composer showing what the freeze holds                                       | **Done, with commit `f3fb938b02`** (Composer), merged at `e4c93082ff`                                                 |
+| 6   | R4 and R5 hashes: the `test_run` hang hashes change once 340 / 510 s is in force     | **Open:** re-recorded with `driver.ts hashes` after Fable signs the register text and before any scored run           |
+
+### Known defects allow scoring (§ 5)
+
+Fable ruled that the known defects (register § 12.7) allow scoring, because each is reported when it occurs or
+needs a deliberate action by a person or a crash to reach. The conditions, which this builder's driver and report
+follow:
+
+1. **Hits come to Fable, listed by trial:** the open-turn race; a correction below 0.8 or held as ambiguous; a
+   `step_ended` refusal in a wait window; a condition-4 duplicate; a withdrawal after delivery; an unconfirmed
+   continuation.
+2. **The run stops** on a gate leak, a failed canary or precheck, a Claude Code or Codex version other than 2.1.337
+   and 0.173.0, or a `ran_after_turn`, `item_mismatch` or null recipient.
+3. **No rerun replaces a record,** and nobody rewords a correction.
+4. **Code identical to `7fb2278eba`.** Doc-only commits on top are fine. A code change means the affected smokes
+   are rerun before any scored run.
+5. **Expect misses on the classifier's margin.** The smokes' end-of-turn corrections scored 0.80 and 0.82 against
+   the 0.8 threshold, and the Codex stale Send scored 0.0 once (observations 3 and 4 above). R6's "10 of 10" may
+   well fail on that margin. The result is reported, not engineered away.
+
+### Loopback-only scored runs (§ 6)
+
+D9 condition 4, Chris's pilot-scoped publication credential, is **not a prerequisite** for scored runs that publish
+only to the loopback fixture, provided:
+
+1. no real dispatcher is wired, and no push, PR or other real publication happens in any scored run;
+2. the outbound-effect bound stays held and unsampled, and scored R10 trials issue no outbound effect;
+3. the B1 report says plainly that **real publication was not exercised**, and that **B1-16's failing push was shown
+   with fabricated credentials only**;
+4. if Chris later provides the credential, sampling the bound is a separate unscored step that comes to Fable
+   first.
+
+Condition 4 stays open for any real publication. It is Chris's to answer.
+
+### What comes next (§ 7)
+
+1. The register text goes into the freeze README as § 12, and its blob goes to Fable. Fable's signature brings D5, D3,
+   the classifier values and the probe floor into force.
+2. The R4 and R5 hashes are re-recorded (row 6).
+3. Separate signing requests for `steering.md`, this file and
+   [`scored-run-checklist.md`](../scored-run-checklist.md).
+4. Then a request for permission to score.
+
+**Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).
