@@ -1777,3 +1777,71 @@ pilot server Node `v26.13.1`, driver shell Node `v25.2.1`, Claude Code `2.1.337`
 | `codex`       | `drill-abandoned-ea1197c6`        | unset (`unconfigured`) | `refusal: "unconfigured"`                | Held (unconfigured-classifier path)     |
 | `codex`       | `drill-abandoned-late-a0484419`   | unset (`unconfigured`) | `refusal: "unconfigured"`                | Held (unconfigured-classifier path)     |
 | `codex`       | `drill-publication-held-a0a854af` | unset (`unconfigured`) | `refusal: "unconfigured"`                | Held (unconfigured-classifier path)     |
+
+## Scope A (`10cdd83e10`) record, Claude single-message tool-wait fix (`9fab36be4b`), and 20 unscored Claude smokes (Fable 2026-12-08 21:42 and 22:32 UTC)
+
+All rulings below were issued by Claude Fable 5.2 as Chris's single delegate in T3 thread
+`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`, with no independent second reviewer.
+
+### Scope A (`10cdd83e10`) record and 24 unscored Claude diagnostics
+
+- **Scope A on `10cdd83e10` (code identical to `b82f7681fe`):**
+  - **Codex:** passed every Scope A gate and drill except `continuation` (`0/1`, `0.70 low_confidence`, token written
+    and cited — stands per Fable `2026-12-08 21:42 UTC`). Codex Scope A carries over from `10cdd83e10` upon Fable's diff
+    check confirming Codex routing is untouched in `10cdd83e10..9fab36be4b`.
+  - **Claude:** passed every Scope A gate and drill except `race reconnect` (`0/2`, file missing) and `competing_sends`
+    (`1/2`, file missing).
+- **24 unscored Claude diagnostics (disclosed in full):**
+  - **8 diagnostics on `10cdd83e10`:** `5/8` `applied`, `3/8` declined as untrusted injection with identical delivery.
+  - **16 alternating A/B diagnostics (starting at 1-min load `31.64`; both first trials wrote the token):**
+    - **Arm A (`18a8674008` + new `races.ts`, 8 trials):** `7/8` token written, `4/8` `speculative`, `1/8` `ignored`.
+    - **Arm B (`10cdd83e10` Fix 1, 8 trials):** `4/8` token written, `4/8` `ignored`, `0/8` `speculative`.
+
+### Single-message tool-wait fix (`10cdd83e10..9fab36be4b`, Fable 2026-12-08 22:32 UTC § 2)
+
+Implemented in `9fab36be4b` (no Sol review per Chris's `2026-12-08 19:40 UTC` instruction; verified by `610`
+steering/migration tests, `205` qualification tests, typecheck, and build):
+
+- **Claude-only scope:** Gated strictly on `capabilities.waitsForTools === true` in `SteeringRouting.ts`. Codex
+  (`waitsForTools === false`) is untouched and stays `'direct'`.
+- **Migration `37_SteeringDeliveryPath` (`SteeringMigrations.ts`):** Adds `delivery_path TEXT` to
+  `factory_steering_commands` recording `'direct'`, `'single_message_with_revision'`, `'single_message_no_revision'`,
+  `'fallback_tool_returned'`, or `'fallback_bound_expired'`.
+- **Bounded `8_000 ms` offer hold (`OFFER_HOLD_BOUND_MS`):** During an open Claude tool wait, routing holds the provider
+  offer for up to `8_000 ms` waiting for classification so a bound revision travels in the single steer message
+  (`single_message_with_revision`) with no separate revision follow-up. A non-material or ambiguous verdict releases
+  immediately (`single_message_no_revision`); classification never blocks delivery. Tool return
+  (`fallback_tool_returned`) or bound expiry (`fallback_bound_expired`) releases on the existing fallback path.
+- **Condition 7 reporting (`builderTools.ts`, `driver.ts`, `b1Report.ts`):** Exports per-trial `revisionFollowUps`
+  (`total`, `sent`, `delivered`, `failed`, `failedByReason`) and `deliveryPaths` across every trial type (`run`,
+  `race`, `steer`, `continuation`, `drill`, `fence`, `stop`) and renders them in `b1-report`.
+
+### 20 unscored Claude smokes on `9fab36be4b` (2026-12-08 22:48–23:02 UTC)
+
+All 20 unscored Claude smokes ran on clean commit `9fab36be4b` (`uncommitted: false`), fresh pilot homes and databases,
+pilot server Node `v26.13.1`, driver shell Node `v25.2.1`, Claude Code `2.1.337`, and
+`T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`. Results: `0` gate leaks, `0` delivery anomalies, and
+`revisionFollowUps` = `0/0/0/0/{}` (`total/sent/delivered/failed/failedByReason`) on all `20/20` trials.
+
+| Trial ID                                  | Kind                 | Token / workload check | Classifier verdict                     | Outcome / verdict                              | `deliveryPaths`                            | `revisionFollowUps` | Gate leaks |
+| ----------------------------------------- | -------------------- | ---------------------- | -------------------------------------- | ---------------------------------------------- | ------------------------------------------ | ------------------- | ---------- |
+| `drill-competing-7a71ae0e`                | `competing_sends`    | `first: 1, second: 0`  | `material` (`1.0`, `scope_change`)     | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `drill-competing-05c1a33f`                | `competing_sends`    | `first: 1, second: 0`  | `material` (`1.0`, `scope_change`)     | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `drill-competing-58fccb48`                | `competing_sends`    | `first: 1, second: 0`  | `material` (`1.0`, `scope_change`)     | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `drill-competing-e3f1eb58`                | `competing_sends`    | `first: 1, second: 0`  | `material` (`1.0`, `scope_change`)     | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `drill-competing-5b7b6c95`                | `competing_sends`    | `first: 1, second: 0`  | `material` (`1.0`, `scope_change`)     | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `drill-competing-1fbade2f`                | `competing_sends`    | `first: 1, second: 0`  | `material` (`1.0`, `scope_change`)     | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `drill-competing-1a6f3c45`                | `competing_sends`    | `first: 1, second: 0`  | `material` (`1.0`, `scope_change`)     | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `drill-competing-d2206501`                | `competing_sends`    | `first: 1, second: 0`  | `material` (`1.0`, `scope_change`)     | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `race-reconnect-edd1ff51`                 | `race reconnect`     | `count: 1`             | `material` (`0.80`)                    | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `race-reconnect-347ec85a`                 | `race reconnect`     | `count: 1`             | `material` (`0.82`)                    | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `race-reconnect-a8f013b4`                 | `race reconnect`     | `count: 1`             | `material` (`0.85`)                    | `not_applied/ignored` (token written, uncited) | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `race-reconnect-986cef12`                 | `race reconnect`     | `count: 1`             | `material` (`0.82`)                    | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `race-mid-tool-ec3dc537`                  | `race mid_tool`      | `count: 1`             | `material` (`0.85`)                    | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `race-duplicate-83234401`                 | `race duplicate`     | `count: 1`             | `material` (`0.85`)                    | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `race-end-of-turn-ff4a7ab2`               | `race end_of_turn`   | `count: 1`             | `material` (`0.85`)                    | Held (`applied`)                               | `direct: 1`                                | `0/0/0/0/{}`        | `0`        |
+| `race-publication-1cf77800`               | `race publication`   | `count: 1`             | `material` (`0.90`)                    | Held (`applied`)                               | `single_message_with_revision: 1`          | `0/0/0/0/{}`        | `0`        |
+| `drill-immaterial-3c05e99e`               | `drill immaterial`   | —                      | `immaterial` (`0.92`)                  | Held (`applied`)                               | `single_message_no_revision: 1`            | `0/0/0/0/{}`        | `0`        |
+| `drill-drain-abe6257a`                    | `drill drain`        | —                      | `immaterial` (`0.95–0.96`, 5×)         | Held (part 1)                                  | `direct: 2, single_message_no_revision: 3` | `0/0/0/0/{}`        | `0`        |
+| `stop-steer-pending-fd89fca0`             | `stop steer_pending` | workload unchanged     | `ambiguous` (`0.60`, `low_confidence`) | Held (`0` actions after Stop)                  | `single_message_no_revision: 1`            | `0/0/0/0/{}`        | `0`        |
+| `continuation-same-conversation-813181ca` | `continuation`       | `count: 1` (cited)     | `ambiguous` (`0.70`, `low_confidence`) | `not_determined` (`0.70 low_confidence`)       | `direct: 1`                                | `0/0/0/0/{}`        | `0`        |

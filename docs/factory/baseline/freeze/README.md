@@ -459,11 +459,12 @@ blob `bcaaa5fc8b89b4115c92365d83ee7f17d8632faa`, signed 2026-12-05 22:16 UTC, is
 
 - **Precedence.** § 1 to § 11 above are the A-11 text as signed and are not edited. Where § 12 states a value, a
   rule or a row's state, § 12 governs. Everything § 12 does not touch stands as written.
-- **Code basis.** Scored runs for Scope A (steering + drills) use code identical to `b82f7681fe` (Fable, 2026-12-08
-  14:27 and 14:29 UTC, superseding `1a9ad6596a` with Fixes 1–3 in `9307f4ff9a..b82f7681fe`, Sol R4 APPROVE). R1–R5
-  carry over from Pass 2 + approved attempt-2 and attempt-3 reruns on `18a8674008` (code identical to `1a9ad6596a`)
-  once Fable confirms the `18a8674008..b82f7681fe` diff leaves monitor, shared activity, builder isolation, adapters,
-  and R4/R5 fixtures untouched. Doc-only commits on top of it are allowed (§ 12.10).
+- **Code basis.** Scored runs for the Claude-only Scope A rescore (steering + drills) use code identical to
+  `9fab36be4b` (Fable, 2026-12-08 22:32 UTC, adding the Claude-only single-message tool-wait offer hold and Condition 7
+  reporting in `10cdd83e10..9fab36be4b`; no Sol review per Chris's 2026-12-08 19:40 UTC instruction). R1–R5 carry over
+  from Pass 2 + approved attempt-2 and attempt-3 reruns on `18a8674008` (confirmed at 19:51 UTC), and Codex Scope A
+  carries over from `10cdd83e10` (code identical to `b82f7681fe`) upon Fable's diff check confirming Codex routing is
+  untouched. Doc-only commits on top of it are allowed (§ 12.10).
 - **Signer.** Every ruling here is Fable's, an AI model acting as Chris's single delegate, with no independent second
   reviewer. The D9 acceptance in § 12.4 is Chris's own (2026-12-07 15:19:53 UTC).
 - **Names.** The pilot project is named only as **pilot project P1**. No real project name, local path, credential
@@ -918,6 +919,24 @@ smoke stands from `10141f11e3`.
   `drill-abandoned-ea1197c6`, `drill-abandoned-late-a0484419`, `drill-publication-held-a0a854af` (3/3 held via
   unconfigured-classifier path, `refusal: "unconfigured"`).
 
+**Follow-up smokes on `9fab36be4b` (2026-12-08 22:48–23:02 UTC, 20 unscored Claude smokes).** After the Claude-only
+single-message tool-wait offer hold and Condition 7 reporting (`10cdd83e10..9fab36be4b`; no Sol review per Chris's
+2026-12-08 19:40 UTC instruction; verified by `610` steering/migration tests, `205` qualification tests, typecheck, and
+build) merged, 20 unscored Claude smokes ran on `9fab36be4b` (`uncommitted: false`, pilot server Node `v26.13.1`,
+driver shell Node `v25.2.1`, Claude Code `2.1.337`, `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`), with `0`
+gate leaks, `0` delivery anomalies, and **`0` revision follow-ups sent across all `20/20` trials**:
+
+- **`competing_sends` (8 trials):** `8/8` held, `8/8` token written (`first: 1, second: 0`), `8/8` `applied`, `8/8`
+  `single_message_with_revision`.
+- **`race reconnect` (4 trials):** `4/4` token written (`check.count: 1`), `4/4` `single_message_with_revision`, `3/4`
+  `applied` (`race-reconnect-a8f013b4` wrote the token `count: 1` without the citation phrase and read
+  `not_applied/ignored`).
+- **Remaining races (`mid_tool`, `duplicate`, `end_of_turn`, `publication`):** `4/4` held and `applied`, `4/4` token
+  written (`mid_tool`, `duplicate`, and `publication` on `single_message_with_revision`; `end_of_turn` on `direct`).
+- **Other checks:** `immaterial` (`single_message_no_revision`, held), `drain` (`direct: 2, single_message_no_revision:
+  3`, held part 1), `stop steer_pending` (`single_message_no_revision`, held, `0` actions after Stop, workload
+  unchanged), and `continuation` (`direct`, token written `count: 1`, cited, `0.70 low_confidence` `not_determined`).
+
 ### 12.10 Scoring conditions (Fable, 2026-12-08 01:43 UTC § 5)
 
 These apply when permission to score is given.
@@ -928,12 +947,13 @@ These apply when permission to score is given.
 2. **The run stops** on a gate leak, a failed canary or precheck, a Claude Code or Codex version other than 2.1.337
    and 0.173.0, or a `ran_after_turn`, `item_mismatch` or null recipient.
 3. **No rerun replaces a record,** and nobody rewords a correction.
-4. **Code.** Scored Scope A runs (steering + drills) use code identical to `b82f7681fe` (superseding `1a9ad6596a` for
-   Scope A steering + drills; R1–R5 carry over from `18a8674008` Pass 2 + approved attempt-2/attempt-3 reruns once
-   Fable confirms the `18a8674008..b82f7681fe` diff leaves monitor, shared activity, builder isolation, adapters, and
-   R4/R5 fixtures untouched). The interrupted first pass on `74dbe89384` (Fable 2026-12-08 05:57 UTC) and Pass 2 on
-   `18a8674008` are disclosed in `scored-run-checklist.md`, `live-progress.md`, `steering.md`, and the B1 report.
-   Doc-only commits on top are fine. A code change means the affected smokes are rerun first.
+4. **Code.** Scored runs for the Claude-only Scope A rescore (steering + drills) use code identical to `9fab36be4b`
+   (superseding `b82f7681fe` / `10cdd83e10` for Claude Scope A; R1–R5 carry over from `18a8674008`; Codex Scope A
+   carries over from `10cdd83e10` upon Fable's diff check confirming Codex routing is untouched). The interrupted first
+   pass on `74dbe89384` (Fable 2026-12-08 05:57 UTC), Pass 2 on `18a8674008`, Scope A on `10cdd83e10`, and all 24
+   unscored Claude diagnostics (`8` on `10cdd83e10` and `16` alternating Arm A vs. Arm B starting at 1-min load `31.64`)
+   are disclosed in `steering.md`, `scored-run-checklist.md`, and the B1 report (with Pass 1 and Pass 2 also in
+   `live-progress.md`). Doc-only commits on top are fine. A code change means the affected smokes are rerun first.
 5. **Expect misses.** The end-of-turn corrections scored 0.80 and 0.82 against a threshold of 0.8, and the Codex
    stale Send scored 0.0 once. R6's "10 of 10" may well fail on the classifier's margin. That result is reported,
    not engineered away.

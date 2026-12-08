@@ -15,22 +15,23 @@ to § 7, and the register text that carries it, § 12 of
 ([register-amendment-merged-draft.md](register-amendment-merged-draft.md)) is a signed staging record only; it puts
 nothing in force.
 
-- [ ] Fable has signed the updated freeze `README.md` blob that carries § 12 for code basis `b82f7681fe` (Scope A
-      steering + drills; superseding `61b32e56a2fbd6c706bf33f71811bdb0ae9342a0` signed 2026-12-08 07:08 UTC for
-      `1a9ad6596a`, receipt in `SIGNOFF.md` at `4f404c40c7`).
+- [ ] Fable has signed the updated freeze `README.md` blob that carries § 12 for code basis `9fab36be4b` (Claude-only
+      Scope A rescore; superseding `b3df23f8568f6dadfda6bde96f26dcc7bb9fde0e` signed 2026-12-08 19:51 UTC for
+      `b82f7681fe` / `10cdd83e10`, receipt in `SIGNOFF.md` at `10cdd83e10`).
 - [x] **The R4 and R5 hashes are re-recorded** (§ 4 row 6), on the new code basis `559805d0ba`, which puts
       `test_run` at 340 / 510 s in the code (Fable 02:00 UTC). Exactly `r4-test-run-1` to `r4-test-run-5` changed, on
       both harnesses; the other 35 fixtures per harness match the list recorded at `3608aa5e84`. The quiet builds
       still run past the `build_link` warning (6 of 10, at least 5 needed) and deadline (3 of 10, at least 3 needed).
-      All 80 hashes are unchanged at `1a9ad6596a` and `b82f7681fe` (sha256
+      All 80 hashes are unchanged at `1a9ad6596a`, `b82f7681fe`, and `9fab36be4b` (sha256
       `dafff78562be1f332c157464dec56b3706b4beffbe84bfaeed57757b1ad68820`). The full list is in
       [live-progress.md](qualifications/live-progress.md#the-re-recorded-r4-and-r5-hashes--4-row-6).
-- [ ] Fable has signed the updated `steering.md` (superseding blob `e2d0e163b1…`, 01:58 UTC) and `live-progress.md`
-      (superseding blob `5bb65b6a19…`, 07:08 UTC). `composer.md` stands signed at blob `9acf572f64…` (07:08 UTC,
+- [ ] Fable has signed the updated `steering.md` (superseding blob `c88cea5519…`, 19:51 UTC). `live-progress.md` stands
+      signed at blob `a21865fdd0…` (19:51 UTC), and `composer.md` stands signed at blob `9acf572f64…` (07:08 UTC,
       lines 510–997).
 - [ ] Fable has signed this checklist, in its own request (§ 7).
-- [ ] Fable has confirmed the `18a8674008..b82f7681fe` diff for R1–R5 carryover and said, in writing, that Scope A
-      scoring may start.
+- [ ] Fable has confirmed the `10cdd83e10..9fab36be4b` diff leaves Codex routing untouched (for Codex Scope A carryover
+      from `10cdd83e10`; R1–R5 already carried over from `18a8674008`) and said, in writing, that the Claude-only
+      Scope A rescore may start.
 - [x] The classifier is ready (step 5). Fable 21:22 UTC fixes the order:
 
       1. Steering's one-shot runner is merged, with its 21:03 UTC S1 guard: a stored verdict with no attested
@@ -123,10 +124,20 @@ Closed, for the record (no action before the run, but nothing here may be change
       `applied`), `drill-drain-34895b17` (held part 1, `--new-turn-at done`), `drill-immaterial-9e85097b`
       (`immaterial 0.80`, held); with classifier unset: `drill-abandoned-ea1197c6`, `drill-abandoned-late-a0484419`,
       `drill-publication-held-a0a854af` (3/3 held via unconfigured-classifier path, `refusal: "unconfigured"`).
-      R1–R5 carry over from Pass 2 + approved attempt-2/attempt-3 reruns on `18a8674008` once Fable confirms the
-      `18a8674008..b82f7681fe` diff leaves monitor, shared activity, builder isolation, adapters, and R4/R5 fixtures
-      untouched. Doc-only commits on top are fine; a code change means the affected smokes are rerun first (Fable
-      01:43 UTC § 5 condition 4).
+      R1–R5 carry over from Pass 2 + approved attempt-2/attempt-3 reruns on `18a8674008` (confirmed at 19:51 UTC).
+      **The Claude-only Scope A rescore code basis is `9fab36be4b`** (Fable 2026-12-08 22:32 UTC; adding the Claude-only
+      single-message tool-wait offer hold and Condition 7 reporting in `10cdd83e10..9fab36be4b`; no Sol review per
+      Chris's 2026-12-08 19:40 UTC instruction). All **20 unscored Claude smokes on `9fab36be4b` (2026-12-08
+      22:48–23:02 UTC)** ran clean (`uncommitted: false`, pilot server Node `v26.13.1`, driver shell Node `v25.2.1`,
+      Claude Code `2.1.337`, `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`, `0` gate leaks, `0` delivery
+      anomalies, `0` revision follow-ups sent across all `20/20` trials): `competing_sends` `8/8` held & `applied`
+      (`first: 1, second: 0`, `single_message_with_revision`); `race reconnect` `4/4` token written &
+      `single_message_with_revision`, `3/4` `applied` (`race-reconnect-a8f013b4` token written `count: 1`, uncited,
+      `not_applied/ignored`); `mid_tool`/`duplicate`/`end_of_turn`/`publication` `4/4` held & `applied`; `immaterial`,
+      `drain` (part 1), and `stop steer_pending` (`0` actions after Stop, workload unchanged) held; `continuation`
+      (`direct`, token written `count: 1`, cited, `0.70 low_confidence` `not_determined`). Codex Scope A carries over
+      from `10cdd83e10` upon Fable's diff check confirming Codex routing is untouched. Doc-only commits on top are fine;
+      a code change means the affected smokes are rerun first (Fable 01:43 UTC § 5 condition 4).
 - [x] Node 26.13.1: the A-2 smoke is satisfied by the smokes on `7fb2278eba` (server Node inferred from smoke 4 in
       the same session), and the A-1 smoke (one thread, one tool call, SIGTERM and SIGKILL restart) passed on
       `10141f11e3` with the pilot server on 26.13.1 (Fable 02:31 and 02:50 UTC; 2026-12-08 02:42 UTC;
@@ -187,36 +198,47 @@ An earlier scored pass ran on `74dbe89384` and was interrupted and **closed for 
   folder as Pass 2 (below), not a rerun replacing the `74dbe89384` records. This disclosure must appear in the B1
   report (step 6).
 
-### Pass 2 (`18a8674008`) disclosure and Scope A (`b82f7681fe`) scope
+### Pass 2 (`18a8674008`), Scope A (`10cdd83e10`), and Claude-only Scope A rescore (`9fab36be4b`)
 
 Pass 2 ran on clean commit `18a8674008` (code identical to `1a9ad6596a`, plus doc-only commits), with a mid-pass web
 build under Fable `2026-12-08 07:37 UTC` Option A (`apps/web/dist/index.html` sha256
 `1f11ac658129176720011a7ca7cc3fde8069abb20388cea03b4dcd14f1d9193b`; `9` pre-build failed display opens, `0`
 post-build failed opens):
 
-- **R1–R5 (carryover):** With approved attempt-2 and attempt-3 reruns (`live-progress.md`), both harnesses reached
-  R1 `10.1 s`, R2 `0` Contact lost, R3 `0` misses (`551` Claude samples p95 `20 ms`; `481` Codex samples p95 `24 ms`),
-  R4 `20/20` valid and flagged, and R5 `20/20` valid waits with `0` false stalls (`0/27` Claude, `0/21` Codex; Claude
-  long-edit format failure rate `7 of 17` attempts vs. `1 of 11` for Codex) and `0` gate leaks. R1–R5 carry over to
-  `b82f7681fe` once Fable confirms the `18a8674008..b82f7681fe` diff leaves monitor, shared activity, builder
-  isolation, adapters, and R4/R5 fixtures untouched (`80` fixture hashes unchanged, sha256
+- **R1–R5 (carryover from `18a8674008`):** With approved attempt-2 and attempt-3 reruns (`live-progress.md`), both
+  harnesses reached R1 `10.1 s`, R2 `0` Contact lost, R3 `0` misses (`551` Claude samples p95 `20 ms`; `481` Codex
+  samples p95 `24 ms`), R4 `20/20` valid and flagged, and R5 `20/20` valid waits with `0` false stalls (`0/27` Claude,
+  `0/21` Codex; Claude long-edit format failure rate `7 of 17` attempts vs. `1 of 11` for Codex) and `0` gate leaks.
+  R1–R5 were confirmed closed and carried over at `19:51 UTC` (`80` fixture hashes unchanged at `9fab36be4b`, sha256
   `dafff78562be1f332c157464dec56b3706b4beffbe84bfaeed57757b1ad68820`).
-- **Steering + drills (Pass 2 misses stand as recorded; re-run in Scope A on `b82f7681fe`):** Pass 2 recorded R6
-  `6/10` Claude / `8/10` Codex (`2` Claude `speculative`/`ignored`, `4` `low_confidence` `ambiguous`), `0/14` held on
-  the three hold drills under live `claude-haiku-5-5`, and Codex drain `1/2` (`drill-drain-448781c0` 68 ms open-turn
-  close race). Pass 2's `$OUT` folder is **kept intact** and is never deleted, edited, or overwritten.
-- **Scope A on `b82f7681fe`:** Runs **steering + drills only** (`race`, `steer`, `continuation`, § 4 drills, `fence`,
-  `stop`) into a new, empty `$OUT` folder on code identical to `b82f7681fe`. Both Pass 1 (`74dbe89384`) and Pass 2
-  (`18a8674008`) are disclosed in the B1 report (step 6).
+- **Pass 2 steering + drills (`18a8674008`):** Pass 2 recorded R6 `6/10` Claude / `8/10` Codex (`2` Claude
+  `speculative`/`ignored`, `4` `low_confidence` `ambiguous`), `0/14` held on the three hold drills under live
+  `claude-haiku-5-5`, and Codex drain `1/2` (`drill-drain-448781c0` 68 ms open-turn close race). Pass 2's `$OUT` folder
+  is **kept intact** and is never deleted, edited, or overwritten.
+- **Scope A on `10cdd83e10` (code identical to `b82f7681fe`):** Disclosed in full (including the watcher false-positive
+  resume), with its `$OUT` folder **kept intact**. Codex passed every gate and drill except `continuation` (`0/1`,
+  `0.70 low_confidence`, token written & cited — stands per Fable `21:42 UTC`) and carries over to `9fab36be4b` upon
+  Fable's diff check confirming Codex routing is untouched. Claude passed all except `race reconnect` (`0/2`, file
+  missing) and `competing_sends` (`1/2`, file missing).
+- **Unscored Claude diagnostics & smokes (disclosed):** 24 unscored Claude diagnostics (`8` on `10cdd83e10`: `5/8`
+  applied, `3/8` declined as untrusted injection; `16` alternating Arm A vs. Arm B starting at 1-min load `31.64`) and
+  `20` unscored Claude smokes on `9fab36be4b` (`22:48–23:02 UTC`, `0` revision follow-ups sent across `20/20` trials,
+  `0` gate leaks; details in `steering.md` and `README.md` § 12.9).
+- **Claude-only Scope A rescore on `9fab36be4b`:** Runs **Claude-only Scope A (`51` trials, 1 per trial)** (`race`,
+  `steer`, `continuation`, § 4 drills, `fence`, `stop`) into a new, empty `$OUT` folder on code identical to
+  `9fab36be4b`, keeping the same classifier split (`claude-haiku-5-5` for all commands except `abandoned_hold`,
+  `abandoned_hold_late`, and `publication_hold` which run unset). Pass 1 (`74dbe89384`), Pass 2 (`18a8674008`), Scope A
+  (`10cdd83e10`), the 24 diagnostics, and the 20 smokes are all disclosed in the B1 report (step 6).
 
 ## 1. Preflight
 
 Run each check and keep its output with the run's notes. Stop if any check fails.
 
-1. **One clean commit.** The Scope A scored build is one commit, with nothing uncommitted, whose code is identical to
-   `b82f7681fe` (Scope A steering + drills; R1–R5 carry over from `18a8674008`). Make no commit, checkout or edit
-   in this worktree until the last trial has finished. Each trial reads the commit once, before its server starts,
-   and a change made mid-run shows up in the report as "not clean committed evidence" or "Mixed drivers".
+1. **One clean commit.** The Claude-only Scope A rescore build is one commit, with nothing uncommitted, whose code is
+   identical to `9fab36be4b` (Claude-only Scope A steering + drills, `51` trials; R1–R5 carried over from `18a8674008`,
+   Codex Scope A carried over from `10cdd83e10`). Make no commit, checkout or edit in this worktree until the last trial
+   has finished. Each trial reads the commit once, before its server starts, and a change made mid-run shows up in the
+   report as "not clean committed evidence" or "Mixed drivers".
 
    ```bash
    git status --porcelain            # must print nothing
@@ -233,8 +255,8 @@ Run each check and keep its output with the run's notes. Stop if any check fails
 
    Never edit `docs/factory/baseline/freeze/README.md` or `SIGNOFF.md` as part of this run.
 
-3. **Fixtures.** The 80 fixture hashes must match the list re-recorded at `559805d0ba` (unchanged at `b82f7681fe`,
-   sha256 `dafff78562be1f332c157464dec56b3706b4beffbe84bfaeed57757b1ad68820`;
+3. **Fixtures.** The 80 fixture hashes must match the list re-recorded at `559805d0ba` (unchanged at `b82f7681fe` and
+   `9fab36be4b`, sha256 `dafff78562be1f332c157464dec56b3706b4beffbe84bfaeed57757b1ad68820`;
    [live-progress.md](qualifications/live-progress.md#the-re-recorded-r4-and-r5-hashes--4-row-6)), one line per
    harness and fixture. Any other hash stops the run.
 
@@ -323,7 +345,8 @@ Run each check and keep its output with the run's notes. Stop if any check fails
   and reported; do not delete its record.
 - Never paste a pairing link, credential, steer text or reply text into notes, chat or a committed file.
 
-In the commands below, run each line once per harness:
+In the commands below, for the Claude-only Scope A rescore on `9fab36be4b` (`51` trials, 1 per trial), run only the
+`claudeAgent` row (Codex Scope A carries over from `10cdd83e10`):
 
 | Harness     | `<h>`         | `<m>`              |
 | ----------- | ------------- | ------------------ |
@@ -332,9 +355,10 @@ In the commands below, run each line once per harness:
 
 ## 3. Gates
 
-In Scope A on `b82f7681fe`, **R4, R5, and R3 carry over** from Pass 2 + approved attempt-2/attempt-3 reruns on
-`18a8674008` upon Fable's diff confirmation; Scope A runs only the steering rows below (`race`, `steer`,
-`continuation`) and § 4 (`drill`, `fence`, `stop`).
+In the Claude-only Scope A rescore on `9fab36be4b`, **R4, R5, and R3 carry over** from Pass 2 + approved
+attempt-2/attempt-3 reruns on `18a8674008`, and **Codex Scope A carries over** from `10cdd83e10` upon Fable's diff
+check confirming Codex routing is untouched; this rescore runs only Claude (`claudeAgent`, `51` trials) on the steering
+rows below (`race`, `steer`, `continuation`) and § 4 (`drill`, `fence`, `stop`).
 
 | Gate      | Command                                    | Trials per harness                                                           | Target                                     |
 | --------- | ------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------ |
@@ -505,15 +529,19 @@ Check `b1-report.md` before anyone reads it as a result:
       pilot server on Node 25.2.1 and not repeated on 26.13.1 (the second Codex long edit, the band checks, the R3
       display smokes, and the trials before 2026-12-07 15:18 UTC), and notes that the server Node for A-2 on
       `7fb2278eba` smokes 1, 5 and 7 was inferred from smoke 4 in the same session (Fable 2026-12-08 02:50 UTC).
-- [ ] **First-pass and Pass 2 disclosures (Fable 2026-12-08 05:57, 14:27 and 15:03 UTC).** The B1 report discloses
-      that (a) the interrupted first pass ran on `74dbe89384` and was closed for both harnesses (`7` of `12` Claude
-      records invalid due to Claude Code's 600 s Bash timeout cap; `12` of `12` Codex records valid as recorded);
-      (b) Pass 2 + approved attempt-2/attempt-3 reruns ran on `18a8674008` (R1–R5 complete on both harnesses and
-      carrying over to `b82f7681fe`, with mid-pass web build sha256
+- [ ] **Prior-pass, Scope A (`10cdd83e10`), diagnostic, and smoke disclosures (Fable 2026-12-08 05:57, 14:27, 15:03,
+      21:42, and 22:32 UTC).** The B1 report discloses that (a) the interrupted first pass ran on `74dbe89384` and was
+      closed for both harnesses (`7` of `12` Claude records invalid due to Claude Code's 600 s Bash timeout cap; `12`
+      of `12` Codex records valid as recorded); (b) Pass 2 + approved attempt-2/attempt-3 reruns ran on `18a8674008`
+      (R1–R5 complete on both harnesses and carried over, with mid-pass web build sha256
       `1f11ac658129176720011a7ca7cc3fde8069abb20388cea03b4dcd14f1d9193b`, Claude R5 long-edit format failure rate `7
       of 17` vs. `1 of 11` Codex, `0` false stalls; Pass 2 steering/drill misses standing as recorded: R6 `6/10`
-      Claude / `8/10` Codex, hold drills `0/14` held under live classifier, Codex drain `1/2`); (c) both prior `$OUT`
-      folders are kept intact; and (d) this Scope A run on `b82f7681fe` runs steering + drills into a new `$OUT`.
+      Claude / `8/10` Codex, hold drills `0/14` held under live classifier, Codex drain `1/2`); (c) Scope A on
+      `10cdd83e10` (plus watcher false-positive resume; Codex passed all except `continuation` `0/1` `0.70
+      low_confidence` and carries over; Claude missed `race reconnect` `0/2` and `competing_sends` `1/2`); (d) the 24
+      unscored Claude diagnostics (`8` on `10cdd83e10` + `16` alternating Arm A vs. Arm B starting at 1-min load
+      `31.64`) and `20` unscored Claude smokes on `9fab36be4b`; (e) all prior `$OUT` folders are kept intact; and (f)
+      this Claude-only Scope A rescore on `9fab36be4b` (`51` trials) runs into a new `$OUT`.
 - [ ] **Claude trials longer than 600 s — handshake counts (Fable 2026-12-08 06:14 and 07:08 UTC).** `r4-r5-r3.md`
       and the hand-off list the handshake count for every Claude trial longer than 600 s (and any incomplete or
       unknown-duration Claude span), identifying each trial by `trialId` if repeated.
@@ -571,8 +599,10 @@ Send Fable:
 - the handshake count for every Claude trial longer than 600 s (and any incomplete/unknown-duration span), plus every
   R4/R5 trial labelled `"output-only probe"` or lacking CPU-capable probes;
 - the Mac's 1-minute load average recorded at the start of each checklist command;
-- the first-pass and Pass 2 disclosures (`74dbe89384` closed for both harnesses: 7 of 12 Claude invalid, 12 of 12
-  Codex valid; `18a8674008` Pass 2 R1–R5 carryover and recorded steering/drill misses);
+- the prior-pass, Scope A (`10cdd83e10`), diagnostic, and smoke disclosures (`74dbe89384` closed for both harnesses:
+  7 of 12 Claude invalid, 12 of 12 Codex valid; `18a8674008` Pass 2 R1–R5 carryover and recorded steering/drill misses;
+  `10cdd83e10` Scope A plus watcher false-positive resume and Codex Scope A carryover; `24` unscored Claude diagnostics
+  starting at load `31.64`; and `20` unscored Claude smokes on `9fab36be4b`);
 - the hits by trial (step 6), and every stop with its cause;
 - the list of anything in step 0 still open.
 
