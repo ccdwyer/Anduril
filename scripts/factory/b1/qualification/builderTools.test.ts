@@ -16,7 +16,10 @@ import {
   normalizeBuilderToolsRecord,
   normalizeRuntimeVersion,
   readBuilderClassifications,
+  readDeliveryPaths,
+  readRevisionFollowUps,
   renderBuilderToolLines,
+  renderRevisionDeliveryLines,
 } from "./builderTools.ts";
 
 const call = (toolName: string, status: string, input: unknown = {}): BuilderToolCallRow => ({
@@ -504,5 +507,154 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
       },
     ]);
     mig32.close();
+  });
+
+  it("reads revision follow-ups and delivery paths across missing, pre-37, and migration-37 schemas (Fable 22:32 UTC condition 7)", () => {
+    // Missing tables -> undefined (unknown, never zero).
+    const emptyDb = new NodeSqlite.DatabaseSync(":memory:");
+    assert.isUndefined(readRevisionFollowUps(emptyDb));
+    assert.isUndefined(readDeliveryPaths(emptyDb));
+    emptyDb.close();
+
+    // Pre-migration-37 DB: commands table has no delivery_path column; followups table is present and empty.
+    const pre37 = new NodeSqlite.DatabaseSync(":memory:");
+    pre37.exec(`
+      CREATE TABLE factory_steering_commands (command_id TEXT PRIMARY KEY);
+      INSERT INTO factory_steering_commands VALUES ('cmd:1');
+      CREATE TABLE factory_steering_revision_followups (
+        command_id TEXT PRIMARY KEY, state TEXT NOT NULL, failure TEXT
+      );
+    `);
+    assert.isUndefined(readDeliveryPaths(pre37));
+    assert.deepStrictEqual(readRevisionFollowUps(pre37), {
+      total: 0,
+      sent: 0,
+      delivered: 0,
+      failed: 0,
+      failedByReason: {},
+    });
+    pre37.close();
+
+    // Migration-37 DB: counts delivery_path (ignoring NULL) and follow-ups by state & failedByReason.
+    const mig37 = new NodeSqlite.DatabaseSync(":memory:");
+    mig37.exec(`
+      CREATE TABLE factory_steering_commands (command_id TEXT PRIMARY KEY, delivery_path TEXT);
+      INSERT INTO factory_steering_commands VALUES
+        ('cmd:1', 'single_message_with_revision'),
+        ('cmd:2', 'single_message_with_revision'),
+        ('cmd:3', 'single_message_no_revision'),
+        ('cmd:4', 'fallback_tool_returned'),
+        ('cmd:5', 'fallback_bound_expired'),
+        ('cmd:6', 'direct'),
+        ('cmd:7', NULL);
+      CREATE TABLE factory_steering_revision_followups (
+        command_id TEXT PRIMARY KEY, state TEXT NOT NULL, failure TEXT
+      );
+      INSERT INTO factory_steering_revision_followups VALUES
+        ('cmd:4', 'delivered', NULL),
+        ('cmd:5', 'sent', NULL),
+        ('cmd:8', 'failed', 'turn_ended'),
+        ('cmd:9', 'failed', 'turn_ended'),
+        ('cmd:10', 'failed', 'attempt_superseded'),
+        ('cmd:11', 'failed', NULL);
+    `);
+    assert.deepStrictEqual(readDeliveryPaths(mig37), {
+      direct: 1,
+      fallback_bound_expired: 1,
+      fallback_tool_returned: 1,
+      single_message_no_revision: 1,
+      single_message_with_revision: 2,
+    });
+    assert.deepStrictEqual(readRevisionFollowUps(mig37), {
+      total: 6,
+      sent: 1,
+      delivered: 1,
+      failed: 4,
+      failedByReason: {
+        attempt_superseded: 1,
+        turn_ended: 2,
+        unknown: 1,
+      },
+    });
+    mig37.close();
+  });
+
+  it("renders Condition 7 delivery paths and follow-ups while keeping legacy Pass 2 / Scope A JSONs compatible", () => {
+    const records: Array<BuilderToolsRecord> = [
+      {
+        trialId: "race-mid-1",
+        harness: "claudeAgent",
+        publishFixtureEnabled: false,
+        allowed: [],
+        refused: [],
+        leaks: [],
+        unparsed: [],
+        classifications: [
+          {
+            classification: "material",
+            cause: "model",
+            confidence: 0.95,
+            model: "claude-haiku-5-5",
+          },
+        ],
+        deliveryPaths: { single_message_with_revision: 1 },
+        revisionFollowUps: { total: 0, sent: 0, delivered: 0, failed: 0, failedByReason: {} },
+      },
+      {
+        trialId: "race-mid-2",
+        harness: "claudeAgent",
+        publishFixtureEnabled: false,
+        allowed: [],
+        refused: [],
+        leaks: [],
+        unparsed: [],
+        classifications: [],
+        deliveryPaths: { fallback_tool_returned: 1 },
+        revisionFollowUps: {
+          total: 2,
+          sent: 0,
+          delivered: 1,
+          failed: 1,
+          failedByReason: { turn_ended: 1 },
+        },
+      },
+      {
+        // Legacy Scope A / Pass 2 Codex record without optional Condition 7 fields.
+        trialId: "codex-scope-a",
+        harness: "codex",
+        publishFixtureEnabled: false,
+        allowed: [],
+        refused: [],
+        leaks: [],
+        unparsed: [],
+        classifications: [],
+      },
+    ];
+    assert.deepStrictEqual(renderBuilderToolLines(records), [
+      "- claudeAgent: 2 trials read; refused calls to withheld tools 0; gate leaks 0; unparsed names 0.",
+      "  - race-mid-1: publish fixture off; refused 0; classified material 0.95 (model, claude-haiku-5-5); delivery paths `single_message_with_revision` 1; revision follow-ups 0.",
+      "  - race-mid-2: publish fixture off; refused 0; no Send classified; delivery paths `fallback_tool_returned` 1; revision follow-ups 2 (sent 0, delivered 1, failed 1 [`turn_ended` 1]).",
+      `- codex: 1 trials read; refused calls to withheld tools 0; gate leaks 0; unparsed names 0. ${CODEX_LOWER_BOUND_SENTENCE}`,
+      "  - codex-scope-a: publish fixture off; refused 0; no Send classified.",
+    ]);
+    assert.deepStrictEqual(renderRevisionDeliveryLines(records), [
+      "- claudeAgent: delivery paths `fallback_tool_returned` 1, `single_message_with_revision` 1 (2 of 2 trials); revision follow-ups 2 (sent 0, delivered 1, failed 1 [`turn_ended` 1]) (2 of 2 trials).",
+      "  - race-mid-1: delivery paths `single_message_with_revision` 1; revision follow-ups 0.",
+      "  - race-mid-2: delivery paths `fallback_tool_returned` 1; revision follow-ups 2 (sent 0, delivered 1, failed 1 [`turn_ended` 1]).",
+      "- codex: delivery paths not recorded; revision follow-ups not recorded.",
+    ]);
+    const report = renderB1Report({ evidence: {}, sections: [], builderTools: records });
+    assert.include(
+      report,
+      "## Revision follow-ups and delivery paths (Fable 22:32 UTC condition 7)",
+    );
+    assert.include(
+      report,
+      "- claudeAgent: delivery paths `fallback_tool_returned` 1, `single_message_with_revision` 1 (2 of 2 trials); revision follow-ups 2 (sent 0, delivered 1, failed 1 [`turn_ended` 1]) (2 of 2 trials).",
+    );
+    assert.include(
+      report,
+      "- codex: delivery paths not recorded; revision follow-ups not recorded.",
+    );
   });
 });

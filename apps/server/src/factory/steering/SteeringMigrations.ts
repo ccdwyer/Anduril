@@ -868,6 +868,14 @@ const migration0036 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_steering_revision_followups ADD COLUMN source_delivery_id TEXT`;
 });
 
+const migration0037 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable 2026-12-08 22:32 UTC § 2 & condition 7: record which offer path delivered a steer
+  // ('direct', 'single_message_with_revision', 'single_message_no_revision',
+  // 'fallback_tool_returned', 'fallback_bound_expired'). Null while held or on older rows.
+  yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_path TEXT`;
+});
+
 const STEERING_MIGRATIONS = {
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -905,6 +913,7 @@ const STEERING_MIGRATIONS = {
   "34_SteeringContinuationStartingSet": migration0034,
   "35_SteeringStopInFlightDelivery": migration0035,
   "36_SteeringRevisionFollowUpSourceDelivery": migration0036,
+  "37_SteeringDeliveryPath": migration0037,
 };
 
 const loader = Migrator.fromRecord(STEERING_MIGRATIONS);

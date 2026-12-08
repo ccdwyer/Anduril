@@ -19,10 +19,13 @@ import {
   BUILDER_TOOL_CALLS_SQL,
   type BuilderToolCallRow,
   type BuilderToolsRecord,
+  type RevisionFollowUpRead,
   builderGateLeaks,
   classifyBuilderToolCalls,
   normalizeBuilderToolsRecord,
   readBuilderClassifications,
+  readDeliveryPaths,
+  readRevisionFollowUps,
 } from "./builderTools.ts";
 import { type DisplayRecord, type DisplaySession, openDisplay } from "./display.ts";
 import {
@@ -558,10 +561,26 @@ function readBuilderTools(
     } catch {
       // No steering tables or events: the counts are unknown.
     }
+    // Fable 2026-12-08 22:32 UTC condition 7: follow-up counts and delivery paths; absent when
+    // unread or on pre-migration-37 DBs.
+    let revisionFollowUps: RevisionFollowUpRead | undefined;
+    try {
+      revisionFollowUps = readRevisionFollowUps(db);
+    } catch {
+      // Missing or unreadable follow-ups table: leave absent.
+    }
+    let deliveryPaths: Readonly<Record<string, number>> | undefined;
+    try {
+      deliveryPaths = readDeliveryPaths(db);
+    } catch {
+      // Pre-migration-37 or missing commands table: leave absent.
+    }
     const read = {
       classifications,
       ...(continuations === undefined ? {} : { continuations }),
       ...(deliveryAnomalies === undefined ? {} : { deliveryAnomalies }),
+      ...(revisionFollowUps === undefined ? {} : { revisionFollowUps }),
+      ...(deliveryPaths === undefined ? {} : { deliveryPaths }),
     };
     try {
       const rows = db.prepare(BUILDER_TOOL_CALLS_SQL).all() as unknown as Array<BuilderToolCallRow>;

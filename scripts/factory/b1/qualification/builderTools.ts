@@ -73,6 +73,18 @@ export interface BuilderClassificationRecord {
   readonly runtimeVersion?: string | null;
 }
 
+/**
+ * Fable 2026-12-08 22:32 UTC condition 7: revision follow-up counts per trial, read from
+ * `factory_steering_revision_followups`. Pure counts and fixed internal failure reasons only.
+ */
+export interface RevisionFollowUpRead {
+  readonly total: number;
+  readonly sent: number;
+  readonly delivered: number;
+  readonly failed: number;
+  readonly failedByReason: Readonly<Record<string, number>>;
+}
+
 /** One trial's reading, written beside its record. */
 export interface BuilderToolsRecord extends BuilderToolCalls {
   readonly trialId: string;
@@ -91,6 +103,16 @@ export interface BuilderToolsRecord extends BuilderToolCalls {
    * unread, null when the server predates them.
    */
   readonly deliveryAnomalies?: DeliveryAnomalyRead | null;
+  /**
+   * Fable 2026-12-08 22:32 UTC condition 7: revision follow-up counts (`sent`/`delivered`/`failed`
+   * and `failedByReason`); absent on older records or when the table is missing.
+   */
+  readonly revisionFollowUps?: RevisionFollowUpRead;
+  /**
+   * Fable 2026-12-08 22:32 UTC condition 7: counts of `factory_steering_commands.delivery_path`
+   * enum values; absent on pre-migration-37 databases and older records.
+   */
+  readonly deliveryPaths?: Readonly<Record<string, number>>;
   /** Why the database could not be read; the calls are then unknown, never zero. */
   readonly error?: string;
 }
@@ -149,6 +171,69 @@ export function readBuilderClassifications(
     )
     .all() as unknown as Array<BuilderClassificationRecord>;
   return rows.map(normalizeBuilderClassification);
+}
+
+/**
+ * Fable 2026-12-08 22:32 UTC condition 7: reads revision follow-up counts from
+ * `factory_steering_revision_followups`. Returns undefined when the table is absent.
+ */
+export function readRevisionFollowUps(
+  db: NodeSqlite.DatabaseSync,
+): RevisionFollowUpRead | undefined {
+  const table = db
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'factory_steering_revision_followups'",
+    )
+    .get();
+  if (table === undefined) return undefined;
+  const rows = db
+    .prepare("SELECT state, failure FROM factory_steering_revision_followups")
+    .all() as Array<{ readonly state: string; readonly failure: string | null }>;
+  let sent = 0;
+  let delivered = 0;
+  let failed = 0;
+  const failedCounts = new Map<string, number>();
+  for (const row of rows) {
+    if (row.state === "sent") sent += 1;
+    else if (row.state === "delivered") delivered += 1;
+    else if (row.state === "failed") {
+      failed += 1;
+      const reason = row.failure ?? "unknown";
+      failedCounts.set(reason, (failedCounts.get(reason) ?? 0) + 1);
+    }
+  }
+  const failedByReason = Object.fromEntries(
+    [...failedCounts.entries()].toSorted(([a], [b]) => a.localeCompare(b)),
+  );
+  return { total: rows.length, sent, delivered, failed, failedByReason };
+}
+
+/**
+ * Fable 2026-12-08 22:32 UTC condition 7: reads `delivery_path` counts from
+ * `factory_steering_commands`. Returns undefined on pre-migration-37 databases or when the table
+ * is absent.
+ */
+export function readDeliveryPaths(
+  db: NodeSqlite.DatabaseSync,
+): Readonly<Record<string, number>> | undefined {
+  const columns = new Set(
+    (
+      db.prepare("PRAGMA table_info(factory_steering_commands)").all() as Array<{
+        readonly name: string;
+      }>
+    ).map((col) => col.name),
+  );
+  if (!columns.has("delivery_path")) return undefined;
+  const rows = db
+    .prepare(
+      `SELECT delivery_path AS path, COUNT(*) AS n
+       FROM factory_steering_commands
+       WHERE delivery_path IS NOT NULL
+       GROUP BY delivery_path
+       ORDER BY delivery_path`,
+    )
+    .all() as Array<{ readonly path: string; readonly n: number }>;
+  return Object.fromEntries(rows.map((row) => [row.path, row.n]));
 }
 
 const TOOL_NAME = /^[A-Za-z0-9_-]+$/;
@@ -239,6 +324,20 @@ const formatClassification = (each: BuilderClassificationRecord): string => {
   return `${each.classification} ${each.confidence ?? "no confidence"} (${cause}, ${each.model ?? "no model"})`;
 };
 
+const formatCountMap = (counts: Readonly<Record<string, number>>): string => {
+  const entries = Object.entries(counts)
+    .filter(([, n]) => n > 0)
+    .toSorted(([a], [b]) => a.localeCompare(b));
+  return entries.length === 0 ? "none" : entries.map(([key, n]) => `\`${key}\` ${n}`).join(", ");
+};
+
+const formatRevisionFollowUps = (followUps: RevisionFollowUpRead): string => {
+  if (followUps.total === 0) return "revision follow-ups 0";
+  const failedDetail =
+    followUps.failed === 0 ? "" : ` [${formatCountMap(followUps.failedByReason)}]`;
+  return `revision follow-ups ${followUps.total} (sent ${followUps.sent}, delivered ${followUps.delivered}, failed ${followUps.failed}${failedDetail})`;
+};
+
 /** The report's section: refused calls per trial and per harness, leaks, unparsed names. */
 export function renderBuilderToolLines(records: ReadonlyArray<BuilderToolsRecord>): Array<string> {
   return (["claudeAgent", "codex"] as const).flatMap((harness) => {
@@ -266,6 +365,97 @@ export function renderBuilderToolLines(records: ReadonlyArray<BuilderToolsRecord
             : record.classifications.length === 0
               ? "no Send classified"
               : `classified ${record.classifications.map(formatClassification).join("; ")}`,
+          ...(record.deliveryPaths === undefined
+            ? []
+            : [`delivery paths ${formatCountMap(record.deliveryPaths)}`]),
+          ...(record.revisionFollowUps === undefined
+            ? []
+            : [formatRevisionFollowUps(record.revisionFollowUps)]),
+        ];
+        return [`  - ${record.trialId}: ${parts.join("; ")}.`];
+      }),
+    ];
+  });
+}
+
+/**
+ * Fable 2026-12-08 22:32 UTC condition 7: per-harness totals and per-trial breakdown of revision
+ * follow-ups and delivery paths. Records without these optional fields (older Pass 2 / Scope A
+ * JSONs) are counted as not recorded rather than zero.
+ */
+export function renderRevisionDeliveryLines(
+  records: ReadonlyArray<BuilderToolsRecord>,
+): Array<string> {
+  return (["claudeAgent", "codex"] as const).flatMap((harness) => {
+    const mine = records.filter((each) => each.harness === harness);
+    if (mine.length === 0) return [`- ${harness}: no trials read.`];
+    const read = mine.filter((each) => each.error === undefined);
+    const withFollowUps = read.filter((each) => each.revisionFollowUps !== undefined);
+    const withPaths = read.filter((each) => each.deliveryPaths !== undefined);
+    const totalFollowUps = withFollowUps.reduce(
+      (sum, each) => sum + (each.revisionFollowUps?.total ?? 0),
+      0,
+    );
+    const sentFollowUps = withFollowUps.reduce(
+      (sum, each) => sum + (each.revisionFollowUps?.sent ?? 0),
+      0,
+    );
+    const deliveredFollowUps = withFollowUps.reduce(
+      (sum, each) => sum + (each.revisionFollowUps?.delivered ?? 0),
+      0,
+    );
+    const failedFollowUps = withFollowUps.reduce(
+      (sum, each) => sum + (each.revisionFollowUps?.failed ?? 0),
+      0,
+    );
+    const failedByReason = new Map<string, number>();
+    for (const each of withFollowUps) {
+      for (const [reason, count] of Object.entries(each.revisionFollowUps?.failedByReason ?? {})) {
+        failedByReason.set(reason, (failedByReason.get(reason) ?? 0) + count);
+      }
+    }
+    const pathCounts = new Map<string, number>();
+    for (const each of withPaths) {
+      for (const [path, count] of Object.entries(each.deliveryPaths ?? {})) {
+        pathCounts.set(path, (pathCounts.get(path) ?? 0) + count);
+      }
+    }
+    const aggregatedFollowUps: RevisionFollowUpRead = {
+      total: totalFollowUps,
+      sent: sentFollowUps,
+      delivered: deliveredFollowUps,
+      failed: failedFollowUps,
+      failedByReason: Object.fromEntries(
+        [...failedByReason.entries()].toSorted(([a], [b]) => a.localeCompare(b)),
+      ),
+    };
+    const aggregatedPaths = Object.fromEntries(
+      [...pathCounts.entries()].toSorted(([a], [b]) => a.localeCompare(b)),
+    );
+    const followUpSummary =
+      withFollowUps.length === 0
+        ? "revision follow-ups not recorded"
+        : `${formatRevisionFollowUps(aggregatedFollowUps)} (${withFollowUps.length} of ${mine.length} trials)`;
+    const pathSummary =
+      withPaths.length === 0
+        ? "delivery paths not recorded"
+        : `delivery paths ${formatCountMap(aggregatedPaths)} (${withPaths.length} of ${mine.length} trials)`;
+    return [
+      `- ${harness}: ${pathSummary}; ${followUpSummary}.`,
+      ...mine.flatMap((record) => {
+        if (record.error !== undefined) {
+          return [`  - ${record.trialId}: **not read** (${record.error}).`];
+        }
+        if (record.deliveryPaths === undefined && record.revisionFollowUps === undefined) {
+          return [];
+        }
+        const parts = [
+          record.deliveryPaths === undefined
+            ? "delivery paths not recorded"
+            : `delivery paths ${formatCountMap(record.deliveryPaths)}`,
+          record.revisionFollowUps === undefined
+            ? "revision follow-ups not recorded"
+            : formatRevisionFollowUps(record.revisionFollowUps),
         ];
         return [`  - ${record.trialId}: ${parts.join("; ")}.`];
       }),

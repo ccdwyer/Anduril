@@ -48,6 +48,7 @@ const layerRouting = Layer.unwrap(
         classificationWaitMs: Option.isSome(selection)
           ? SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS
           : 0,
+        offerHoldBoundMs: Option.isSome(selection) ? SteeringRouting.OFFER_HOLD_BOUND_MS : 0,
       }),
     ),
   ),

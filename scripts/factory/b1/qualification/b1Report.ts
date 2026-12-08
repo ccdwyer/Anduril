@@ -32,6 +32,7 @@ import {
   builderGateLeaks,
   type BuilderToolsRecord,
   renderBuilderToolLines,
+  renderRevisionDeliveryLines,
 } from "./builderTools.ts";
 import { PUBLICATION_HOLD_TRIALS } from "./publication.ts";
 import { STALE_TURN_CONTROL_TRIALS, STALE_TURN_TRIALS } from "./staleTurn.ts";
@@ -577,6 +578,14 @@ export function renderB1Report(input: B1ReportInput): string {
     ...(builderTools.length === 0
       ? ["- No trial databases read."]
       : renderDeliveryAnomalyLines(builderTools)),
+    "",
+    "## Revision follow-ups and delivery paths (Fable 22:32 UTC condition 7)",
+    "",
+    "Counted per trial from `factory_steering_commands.delivery_path` and `factory_steering_revision_followups`. Older Pass 2 / Scope A records without these fields are counted as not recorded.",
+    "",
+    ...(builderTools.length === 0
+      ? ["- No trial databases read."]
+      : renderRevisionDeliveryLines(builderTools)),
     "",
     "## `hold.escalated` recipients (Fable 19:53 and 19:59 UTC)",
     "",

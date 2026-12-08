@@ -54,8 +54,24 @@ export const DEFAULT_TOOL_WAIT_BOUND_MS = 600_000;
 export const CONTINUATION_CLASSIFICATION_WAIT_MS = 14_000;
 /** How often a waiting continuation checks whether its Sends are classified. */
 const CONTINUATION_CLASSIFICATION_POLL = "100 millis";
+/**
+ * Fable 2026-12-08 22:32 UTC § 2 (conditions 1–2): bounded offer hold during Claude's open
+ * tool-wait window so the single `#1` message carries the committed intent revision when
+ * classification settles before the tool returns. Matches the 8 s classifier timeout.
+ */
+export const OFFER_HOLD_BOUND_MS = 8_000;
+/** How often a held Claude offer checks verdict settlement, tool close, or cancellation. */
+const OFFER_HOLD_POLL_MS = 50;
 /** Fable 23:13 UTC (condition 5): how soon upstream is asked again when it could not answer. */
 export const CONTINUATION_CHECK_RETRY = "10 seconds";
+
+/** Fable 2026-12-08 22:32 UTC § 2 & condition 7: which offer path delivered a steer. */
+export type SteeringDeliveryPath =
+  | "direct"
+  | "single_message_with_revision"
+  | "single_message_no_revision"
+  | "fallback_tool_returned"
+  | "fallback_bound_expired";
 
 export class SteeringRoutingStoreError extends Schema.TaggedError<SteeringRoutingStoreError>()(
   "SteeringRoutingStoreError",
@@ -299,6 +315,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   readonly toolWaitBoundMs: number;
   /** 0, the default: no classifier is configured, so a continuation starts at once. */
   readonly classificationWaitMs?: number;
+  /** 0, the default: no classifier is configured, so Claude offers immediately during tool waits. */
+  readonly offerHoldBoundMs?: number;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
@@ -308,8 +326,23 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const deliverStop = yield* makeDeliverStop;
   const headerBindingOf = yield* makeHeaderBindingOf;
   const classificationWaitMs = options.classificationWaitMs ?? 0;
+  const offerHoldBoundMs = options.offerHoldBoundMs ?? 0;
   const waits = yield* FiberSet.make<boolean>();
   const followUpFibers = yield* FiberSet.make<void>();
+  const offerHoldFibers = yield* FiberSet.make<void>();
+  interface HeldOffer {
+    readonly commandId: string;
+    readonly attemptId: FactoryAttemptId;
+    readonly turnEpoch: number;
+    wake: Deferred.Deferred<void>;
+  }
+  const heldOffers = new Map<string, HeldOffer>();
+  const wakeHeldOffers = (predicate?: (entry: HeldOffer) => boolean) =>
+    Effect.forEach(
+      [...heldOffers.values()].filter((entry) => predicate === undefined || predicate(entry)),
+      (entry) => Deferred.succeed(entry.wake, undefined).pipe(Effect.asVoid),
+      { discard: true },
+    );
   const owners = new Map<string, ContinuationOwner>();
   // Sol R2-5: a wait spent on a continuation still pending (frozen, say), kept for its outcome.
   // Overlapping waits (its own and a lift's) count once.
@@ -333,10 +366,27 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
    * What the agent reads: the factory header (Fable, 17:50 UTC), then the person's text. A header
    * naming a revision is recorded by hand-off, so its receipt also delivers that revision (Q4 4b).
    */
-  const deliveredContent = (row: CommandRow, deliveryId: string) =>
+  const deliveredContent = (
+    row: CommandRow,
+    deliveryId: string,
+    recordPath?: SteeringDeliveryPath,
+  ) =>
     store(
       Effect.gen(function* () {
         const binding = yield* headerBindingOf(row.command_id);
+        if (recordPath !== undefined) {
+          const finalPath: SteeringDeliveryPath =
+            recordPath === "direct"
+              ? "direct"
+              : binding.kind === "material"
+                ? "single_message_with_revision"
+                : "single_message_no_revision";
+          yield* sql`
+            UPDATE factory_steering_commands
+            SET delivery_path = ${finalPath}
+            WHERE command_id = ${row.command_id} AND delivery_id = ${deliveryId}
+          `;
+        }
         if (binding.kind === "material") {
           yield* sql`
             INSERT INTO factory_steering_delivery_revisions (
@@ -350,6 +400,29 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           binding,
           decodeSendJson(row.payload_json).content,
         );
+      }),
+    );
+
+  // Whether classification has settled for `commandId` (either a revision committed, or no
+  // unfrozen pending hold remains). Used only during Claude's open tool-wait offer hold.
+  const classificationStatus = (commandId: string) =>
+    sql<{
+      readonly intent_revision: number | null;
+      readonly pending_holds: number;
+    }>`
+      SELECT
+        (SELECT intent_revision FROM factory_steering_revisions
+         WHERE command_id = ${commandId} LIMIT 1) AS intent_revision,
+        (SELECT COUNT(*) FROM factory_steering_holds
+         WHERE command_id = ${commandId} AND state = 'held'
+           AND classification = 'pending' AND frozen_at IS NULL) AS pending_holds
+    `.pipe(
+      Effect.map(([status]) => {
+        const revision = status?.intent_revision ?? null;
+        return {
+          settled: revision !== null || (status?.pending_holds ?? 0) === 0,
+          revision,
+        };
       }),
     );
 
@@ -701,7 +774,17 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                     ELSE ${openTurnEpoch}
                   END,
                   delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
-                  wait_deadline_ms = NULL, blocked_reason = NULL, reroute_owed = NULL
+                  wait_deadline_ms = NULL, blocked_reason = NULL, reroute_owed = NULL,
+                  delivery_path = CASE
+                    WHEN ${capabilities?.waitsForTools === true ? 0 : 1} = 1
+                      AND ${openTurnEpoch} IS NOT NULL
+                      AND NOT EXISTS (
+                        SELECT 1 FROM factory_steering_turn_ends
+                        WHERE attempt_id = ${target.attemptId} AND turn_epoch = ${openTurnEpoch}
+                      )
+                    THEN 'direct'
+                    ELSE NULL
+                  END
               WHERE command_id = ${commandId} AND delivery_state = 'received'
                 AND NOT EXISTS (
                   SELECT 1 FROM factory_steering_stop_holds h
@@ -776,13 +859,153 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         : yield* settled(commandId, deliveryId);
     }
 
+    const enterToolWait = (
+      wait: {
+        readonly waitId: string;
+        readonly waitClass: string;
+        readonly label: string;
+        readonly deadlineAtMs: number | null;
+      },
+      nowMs: number,
+      deadlineAtMs: number,
+      checkFollowUp: boolean,
+    ) => {
+      // Only a frozen deadline can already be past: the steer is Blocked at once.
+      const breached = deadlineAtMs <= nowMs;
+      return store(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const changed = yield* sql`
+                UPDATE factory_steering_commands
+                SET delivery_state = ${breached ? "blocked" : "waiting_on_tool"},
+                    blocked_reason = ${breached ? "tool_wait_deadline" : null},
+                    wait_id = ${wait.waitId}, wait_class = ${wait.waitClass},
+                    wait_label = ${wait.label},
+                    wait_started_ms = ${nowMs}, wait_deadline_ms = ${deadlineAtMs}
+                WHERE command_id = ${commandId} AND delivery_state = 'routed'
+                  AND delivery_id = ${deliveryId}
+                RETURNING command_id
+              `;
+            if (changed.length === 0) return "moved" as const;
+            if (breached) {
+              yield* blockEvent(
+                { ...row, wait_class: wait.waitClass, wait_started_ms: nowMs },
+                "tool_wait_deadline",
+                nowMs,
+              );
+              return "blocked" as const;
+            }
+            yield* appendEvent({
+              ...eventFor(row),
+              payload: {
+                type: "steer.waiting_on_tool",
+                commandId,
+                deliveryState: "waiting_on_tool",
+                attemptId: target.attemptId,
+                deliveryId,
+                waitId: wait.waitId,
+                waitClass: wait.waitClass,
+                label: wait.label,
+                deadlineAtMs,
+              },
+            });
+            if (checkFollowUp) {
+              // If classification committed a material revision between deliveredContent() and
+              // entering waiting_on_tool, follow up immediately rather than waiting for the sweep.
+              const [followUpDue] = yield* sql<{ readonly command_id: string }>`
+                SELECT r.command_id FROM factory_steering_revisions r
+                JOIN factory_steering_commands c ON c.command_id = r.command_id
+                WHERE r.command_id = ${commandId}
+                  AND (c.revision_delivered IS NULL OR c.revision_delivered <> r.intent_revision)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM factory_steering_delivery_revisions d
+                    WHERE d.delivery_id = c.delivery_id
+                      AND d.command_id = c.command_id
+                      AND d.intent_revision = r.intent_revision
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM factory_steering_revision_followups f
+                    WHERE f.command_id = r.command_id
+                  )
+                LIMIT 1
+              `;
+              if (followUpDue !== undefined) {
+                yield* sql.afterCommit(
+                  triggerFollowUp("Steering could not follow up a waiting revision"),
+                );
+              }
+            }
+            return "waiting" as const;
+          }),
+        ),
+      );
+    };
+
+    // Fable 2026-12-08 22:32 UTC § 2: Claude-only single-message offer hold during an open tool
+    // wait (conditions 1–3, 6). Codex (`waitsForTools === false`) never enters this branch.
+    let claudeDeliveryPath: SteeringDeliveryPath | undefined =
+      sameTurn && capabilities?.waitsForTools === true ? "direct" : undefined;
+    if (sameTurn && capabilities?.waitsForTools === true && offerHoldBoundMs > 0) {
+      const openWait = yield* coordinator.openToolWait(target.attemptId);
+      if (openWait !== null) {
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        const deadlineAtMs = openWait.deadlineAtMs ?? nowMs + options.toolWaitBoundMs;
+        if (deadlineAtMs > nowMs) {
+          const status = yield* store(classificationStatus(commandId));
+          if (status.settled) {
+            // Case 1: classification already settled before #1 was offered.
+            claudeDeliveryPath =
+              status.revision !== null
+                ? "single_message_with_revision"
+                : "single_message_no_revision";
+          } else {
+            // Case 2: enter waiting_on_tool now (preserving R9 <= 0.01 s) and hold the provider
+            // offer asynchronously until classification settles, the tool returns, or the hold
+            // bound expires. Register in heldOffers before committing waiting_on_tool so
+            // followUpRevisions() can never race #r1 ahead of the held #1.
+            const entry: HeldOffer = {
+              commandId,
+              attemptId: target.attemptId,
+              turnEpoch,
+              wake: Deferred.makeUnsafe<void>(),
+            };
+            heldOffers.set(deliveryId, entry);
+            const entered = yield* enterToolWait(openWait, nowMs, deadlineAtMs, false).pipe(
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit) && exit.value === "waiting"
+                  ? Effect.void
+                  : Effect.sync(() => {
+                      if (heldOffers.get(deliveryId) === entry) heldOffers.delete(deliveryId);
+                    }),
+              ),
+            );
+            if (entered === "waiting") {
+              yield* startOfferHold({
+                entry,
+                row,
+                target,
+                turnEpoch,
+                deliveryId,
+                capabilities,
+                waitId: openWait.waitId,
+                holdDeadlineMs: Math.min(nowMs + offerHoldBoundMs, deadlineAtMs),
+              });
+              return { _tag: "WaitingOnTool", waitId: openWait.waitId, deadlineAtMs } as const;
+            }
+            if (entered === "blocked") return blocked("tool_wait_deadline");
+            return yield* settled(commandId, deliveryId);
+          }
+        }
+      }
+    }
+
     const ack = yield* adapter
       .deliver({
         ...target,
         turnEpoch,
         commandId,
         deliveryId,
-        content: yield* deliveredContent(row, deliveryId),
+        content: yield* deliveredContent(row, deliveryId, claudeDeliveryPath),
       })
       .pipe(
         Effect.catchTags({
@@ -820,73 +1043,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     if (wait !== null) {
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const deadlineAtMs = wait.deadlineAtMs ?? nowMs + options.toolWaitBoundMs;
-      // Only a frozen deadline can already be past: the steer is Blocked at once.
-      const breached = deadlineAtMs <= nowMs;
-      const waiting = yield* store(
-        sql.withTransaction(
-          Effect.gen(function* () {
-            const changed = yield* sql`
-                UPDATE factory_steering_commands
-                SET delivery_state = ${breached ? "blocked" : "waiting_on_tool"},
-                    blocked_reason = ${breached ? "tool_wait_deadline" : null},
-                    wait_id = ${wait.waitId}, wait_class = ${wait.waitClass},
-                    wait_label = ${wait.label},
-                    wait_started_ms = ${nowMs}, wait_deadline_ms = ${deadlineAtMs}
-                WHERE command_id = ${commandId} AND delivery_state = 'routed'
-                  AND delivery_id = ${deliveryId}
-                RETURNING command_id
-              `;
-            if (changed.length === 0) return "moved" as const;
-            if (breached) {
-              yield* blockEvent(
-                { ...row, wait_class: wait.waitClass, wait_started_ms: nowMs },
-                "tool_wait_deadline",
-                nowMs,
-              );
-              return "blocked" as const;
-            }
-            yield* appendEvent({
-              ...eventFor(row),
-              payload: {
-                type: "steer.waiting_on_tool",
-                commandId,
-                deliveryState: "waiting_on_tool",
-                attemptId: target.attemptId,
-                deliveryId,
-                waitId: wait.waitId,
-                waitClass: wait.waitClass,
-                label: wait.label,
-                deadlineAtMs,
-              },
-            });
-            // If classification committed a material revision between deliveredContent() and
-            // entering waiting_on_tool, follow up immediately rather than waiting for the sweep.
-            const [followUpDue] = yield* sql<{ readonly command_id: string }>`
-              SELECT r.command_id FROM factory_steering_revisions r
-              JOIN factory_steering_commands c ON c.command_id = r.command_id
-              WHERE r.command_id = ${commandId}
-                AND (c.revision_delivered IS NULL OR c.revision_delivered <> r.intent_revision)
-                AND NOT EXISTS (
-                  SELECT 1 FROM factory_steering_delivery_revisions d
-                  WHERE d.delivery_id = c.delivery_id
-                    AND d.command_id = c.command_id
-                    AND d.intent_revision = r.intent_revision
-                )
-                AND NOT EXISTS (
-                  SELECT 1 FROM factory_steering_revision_followups f
-                  WHERE f.command_id = r.command_id
-                )
-              LIMIT 1
-            `;
-            if (followUpDue !== undefined) {
-              yield* sql.afterCommit(
-                triggerFollowUp("Steering could not follow up a waiting revision"),
-              );
-            }
-            return "waiting" as const;
-          }),
-        ),
-      );
+      const waiting = yield* enterToolWait(wait, nowMs, deadlineAtMs, true);
       if (waiting === "blocked") return blocked("tool_wait_deadline");
       if (waiting === "waiting") {
         return { _tag: "WaitingOnTool", waitId: wait.waitId, deadlineAtMs } as const;
@@ -1098,6 +1255,11 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const followUpRevisions: SteeringRouting["Service"]["followUpRevisions"] = Effect.fn(
     "SteeringRouting.followUpRevisions",
   )(function* () {
+    // Fable 2026-12-08 22:32 UTC § 2: wake any held Claude tool-wait offers immediately when a
+    // revision commits so #1 releases with the revision rather than dispatching a separate #r1.
+    if (heldOffers.size > 0) {
+      yield* wakeHeldOffers();
+    }
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const due = yield* store(sql<{
       readonly command_id: string;
@@ -1160,6 +1322,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     `);
     let sent = 0;
     for (const row of due) {
+      if (row.delivery_id !== null && heldOffers.has(row.delivery_id)) continue;
       const attemptId = FactoryAttemptId.make(row.target_attempt_id);
       const deliveryId = revisionFollowUpId(row.command_id, row.intent_revision);
       // Sol R1 B1, B2, N1: verify the live attempt, open turn, and open tool wait atomically
@@ -1375,6 +1538,331 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       );
     }
     return sent;
+  });
+
+  type HeldOfferInput = {
+    readonly entry: HeldOffer;
+    readonly row: CommandRow;
+    readonly target: {
+      readonly requestId: FactoryRequestId;
+      readonly stepId: FactoryStepId;
+      readonly attemptId: FactoryAttemptId;
+    };
+    readonly turnEpoch: number;
+    readonly deliveryId: string;
+    readonly capabilities: SteeringDeliveryAdapter.SteeringDeliveryCapabilities;
+    readonly waitId: string;
+    readonly holdDeadlineMs: number;
+  };
+
+  type HeldOfferDecision =
+    | { readonly _tag: "Cancel" }
+    | { readonly _tag: "Stopped" }
+    | {
+        readonly _tag: "Release";
+        readonly path: Exclude<SteeringDeliveryPath, "direct">;
+      }
+    | { readonly _tag: "Wait"; readonly remainingMs: number };
+
+  const isHeldOfferStopped = Effect.fn("SteeringRouting.isHeldOfferStopped")(function* (
+    row: CommandRow,
+  ) {
+    if ((yield* heldByOf(sql, row.request_id, row.step_id)) !== null) return true;
+    const inFlight = yield* sql`
+      SELECT 1 FROM factory_steering_stop_in_flight WHERE command_id = ${row.command_id} LIMIT 1
+    `;
+    return inFlight.length > 0;
+  });
+
+  // Inside the caller's transaction: an offer held on the server never went upstream, so a Stop
+  // cancels it cleanly instead of letting a stray steer reach Claude after Stop.
+  const blockStoppedHeldOfferTx = Effect.fn("SteeringRouting.blockStoppedHeldOfferTx")(function* (
+    row: CommandRow,
+    deliveryId: string,
+    atMs: number,
+  ) {
+    yield* unmarkUnsent([{ commandId: row.command_id, deliveryId }]);
+    const changed = yield* sql`
+      UPDATE factory_steering_commands
+      SET delivery_state = 'blocked', blocked_reason = 'step_stopped'
+      WHERE command_id = ${row.command_id} AND delivery_id = ${deliveryId}
+        AND delivery_state = 'waiting_on_tool' AND delivery_path IS NULL
+        AND delivered_at IS NULL AND withdrawn_at IS NULL
+      RETURNING command_id
+    `;
+    if (changed.length === 0) return false;
+    yield* blockEvent(row, "step_stopped", atMs);
+    return true;
+  });
+
+  const cancelStoppedHeldOffer = Effect.fn("SteeringRouting.cancelStoppedHeldOffer")(function* (
+    row: CommandRow,
+    deliveryId: string,
+  ) {
+    yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          yield* blockStoppedHeldOfferTx(row, deliveryId, nowMs);
+        }),
+      ),
+    );
+  });
+
+  const evaluateHeldOffer = Effect.fn("SteeringRouting.evaluateHeldOffer")(function* (
+    input: HeldOfferInput,
+  ): Effect.fn.Return<HeldOfferDecision, RoutingError> {
+    const { row, target, turnEpoch, deliveryId } = input;
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const [live] = yield* store(sql<{
+      readonly delivery_state: string;
+      readonly delivery_id: string | null;
+      readonly delivery_path: string | null;
+      readonly delivered_at: string | null;
+      readonly withdrawn_at: string | null;
+      readonly wait_deadline_ms: number | null;
+    }>`
+      SELECT delivery_state, delivery_id, delivery_path, delivered_at, withdrawn_at,
+             wait_deadline_ms
+      FROM factory_steering_commands WHERE command_id = ${row.command_id}
+    `);
+    if (
+      live === undefined ||
+      live.delivery_id !== deliveryId ||
+      live.delivery_state !== "waiting_on_tool" ||
+      live.delivery_path !== null ||
+      live.delivered_at !== null ||
+      live.withdrawn_at !== null ||
+      (live.wait_deadline_ms !== null && live.wait_deadline_ms <= nowMs)
+    ) {
+      return { _tag: "Cancel" } as const;
+    }
+    if (yield* store(isHeldOfferStopped(row))) {
+      return { _tag: "Stopped" } as const;
+    }
+    const step = yield* coordinator.stepTarget({
+      requestId: target.requestId,
+      stepId: target.stepId,
+    });
+    if (step._tag !== "Active" || step.currentAttemptId !== target.attemptId) {
+      return { _tag: "Cancel" } as const;
+    }
+    const openEpoch = yield* coordinator.openTurnEpoch(target.attemptId);
+    const [turnEndedRow] = yield* store(sql<{ readonly turn_epoch: number }>`
+      SELECT turn_epoch FROM factory_steering_turn_ends
+      WHERE attempt_id = ${target.attemptId} AND turn_epoch = ${turnEpoch}
+    `);
+    if (openEpoch !== turnEpoch || turnEndedRow !== undefined) {
+      return { _tag: "Cancel" } as const;
+    }
+    const status = yield* store(classificationStatus(row.command_id));
+    if (status.settled) {
+      return {
+        _tag: "Release",
+        path:
+          status.revision !== null ? "single_message_with_revision" : "single_message_no_revision",
+      } as const;
+    }
+    const openWait = yield* coordinator.openToolWait(target.attemptId, input.waitId);
+    if (openWait === null) {
+      return { _tag: "Release", path: "fallback_tool_returned" } as const;
+    }
+    if (nowMs >= input.holdDeadlineMs) {
+      return { _tag: "Release", path: "fallback_bound_expired" } as const;
+    }
+    return {
+      _tag: "Wait",
+      remainingMs: Math.max(1, Math.min(OFFER_HOLD_POLL_MS, input.holdDeadlineMs - nowMs)),
+    } as const;
+  });
+
+  /**
+   * Atomically claims and dispatches a held Claude tool-wait offer once. Returns true when a
+   * fallback offer returned Pending and followUpRevisions should be checked after heldOffers
+   * cleanup in case a material revision committed while deliver() was in flight.
+   */
+  const releaseHeldOffer = Effect.fn("SteeringRouting.releaseHeldOffer")(function* (
+    input: HeldOfferInput,
+    requestedPath: Exclude<SteeringDeliveryPath, "direct">,
+  ) {
+    const { row, target, turnEpoch, deliveryId } = input;
+    const claimed = yield* store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const [live] = yield* sql<{
+            readonly delivery_state: string;
+            readonly delivery_id: string | null;
+            readonly delivery_path: string | null;
+            readonly delivered_at: string | null;
+            readonly withdrawn_at: string | null;
+            readonly wait_deadline_ms: number | null;
+          }>`
+            SELECT delivery_state, delivery_id, delivery_path, delivered_at, withdrawn_at,
+                   wait_deadline_ms
+            FROM factory_steering_commands WHERE command_id = ${row.command_id}
+          `;
+          if (
+            live === undefined ||
+            live.delivery_id !== deliveryId ||
+            live.delivery_state !== "waiting_on_tool" ||
+            live.delivery_path !== null ||
+            live.delivered_at !== null ||
+            live.withdrawn_at !== null ||
+            (live.wait_deadline_ms !== null && live.wait_deadline_ms <= nowMs)
+          ) {
+            return null;
+          }
+          if (yield* isHeldOfferStopped(row)) {
+            yield* blockStoppedHeldOfferTx(row, deliveryId, nowMs);
+            return null;
+          }
+          const step = yield* coordinator.stepTarget({
+            requestId: target.requestId,
+            stepId: target.stepId,
+          });
+          if (step._tag !== "Active" || step.currentAttemptId !== target.attemptId) {
+            return null;
+          }
+          const openEpoch = yield* coordinator.openTurnEpoch(target.attemptId);
+          const [turnEndedRow] = yield* sql<{ readonly turn_epoch: number }>`
+            SELECT turn_epoch FROM factory_steering_turn_ends
+            WHERE attempt_id = ${target.attemptId} AND turn_epoch = ${turnEpoch}
+          `;
+          if (openEpoch !== turnEpoch || turnEndedRow !== undefined) {
+            return null;
+          }
+          const binding = yield* headerBindingOf(row.command_id);
+          const finalPath: Exclude<SteeringDeliveryPath, "direct"> =
+            binding.kind === "material"
+              ? "single_message_with_revision"
+              : requestedPath === "single_message_with_revision"
+                ? "single_message_no_revision"
+                : requestedPath;
+          const updated = yield* sql`
+            UPDATE factory_steering_commands
+            SET delivery_path = ${finalPath}
+            WHERE command_id = ${row.command_id} AND delivery_id = ${deliveryId}
+              AND delivery_state = 'waiting_on_tool' AND delivery_path IS NULL
+              AND delivered_at IS NULL AND withdrawn_at IS NULL
+            RETURNING command_id
+          `;
+          if (updated.length === 0) return null;
+          if (binding.kind === "material") {
+            yield* sql`
+              INSERT INTO factory_steering_delivery_revisions (
+                delivery_id, command_id, intent_revision
+              ) VALUES (${deliveryId}, ${row.command_id}, ${binding.revision})
+              ON CONFLICT DO NOTHING
+            `;
+          }
+          return {
+            content: deliveredSteerText(
+              row.command_id,
+              binding,
+              decodeSendJson(row.payload_json).content,
+            ),
+            finalPath,
+          };
+        }),
+      ),
+    );
+    if (claimed === null) return false;
+    const ack = yield* adapter
+      .deliver({
+        ...target,
+        turnEpoch,
+        commandId: CommandId.make(row.command_id),
+        deliveryId,
+        content: claimed.content,
+      })
+      .pipe(
+        Effect.catchTags({
+          SteeringDeliveryError: () => Effect.succeed({ _tag: "Error" } as const),
+        }),
+      );
+    switch (ack._tag) {
+      case "Acknowledged":
+        yield* recordDelivered(row.command_id, deliveryId, ack.level);
+        return false;
+      case "Error":
+        yield* block(row, "waiting_on_tool", deliveryId, "adapter_error");
+        return false;
+      case "Refused":
+        if (input.capabilities.nextTurn !== true) {
+          yield* block(row, "waiting_on_tool", deliveryId, "adapter_refused");
+        }
+        return false;
+      case "Pending":
+        return claimed.finalPath !== "single_message_with_revision";
+    }
+  });
+
+  const startOfferHold = Effect.fn("SteeringRouting.startOfferHold")(function* (
+    input: HeldOfferInput,
+  ) {
+    const runHold = Effect.gen(function* () {
+      let checkFollowUpAfterRelease = false;
+      yield* Effect.gen(function* () {
+        for (;;) {
+          const wake = Deferred.makeUnsafe<void>();
+          input.entry.wake = wake;
+          const decision = yield* evaluateHeldOffer(input);
+          if (decision._tag === "Cancel") return;
+          if (decision._tag === "Stopped") {
+            yield* cancelStoppedHeldOffer(input.row, input.deliveryId);
+            return;
+          }
+          if (decision._tag === "Release") {
+            checkFollowUpAfterRelease = yield* releaseHeldOffer(input, decision.path);
+            return;
+          }
+          yield* Effect.raceFirst(
+            Effect.sleep(Duration.millis(decision.remainingMs)),
+            Deferred.await(wake),
+          );
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (heldOffers.get(input.deliveryId) === input.entry) {
+              heldOffers.delete(input.deliveryId);
+            }
+          }),
+        ),
+      );
+      if (checkFollowUpAfterRelease) {
+        const [followUpDue] = yield* store(sql<{ readonly command_id: string }>`
+          SELECT r.command_id FROM factory_steering_revisions r
+          JOIN factory_steering_commands c ON c.command_id = r.command_id
+          WHERE r.command_id = ${input.row.command_id}
+            AND (c.revision_delivered IS NULL OR c.revision_delivered <> r.intent_revision)
+            AND NOT EXISTS (
+              SELECT 1 FROM factory_steering_delivery_revisions d
+              WHERE d.delivery_id = c.delivery_id
+                AND d.command_id = c.command_id
+                AND d.intent_revision = r.intent_revision
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM factory_steering_revision_followups f
+              WHERE f.command_id = r.command_id
+            )
+          LIMIT 1
+        `);
+        if (followUpDue !== undefined) {
+          yield* triggerFollowUp("Steering could not follow up a released fallback offer");
+        }
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("factory.steering.offer-hold-failed", {
+          commandId: input.row.command_id,
+          deliveryId: input.deliveryId,
+          cause,
+        }),
+      ),
+    );
+    yield* FiberSet.run(offerHoldFibers, runHold);
   });
 
   const nextTurnFor = Effect.fn("SteeringRouting.nextTurnFor")(function* (commandId: CommandId) {
@@ -2382,6 +2870,13 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               VALUES (${attemptId}, ${turnEpoch}, ${now})
               ON CONFLICT DO NOTHING
             `;
+            if (heldOffers.size > 0) {
+              yield* sql.afterCommit(
+                wakeHeldOffers(
+                  (entry) => entry.attemptId === attemptId && entry.turnEpoch === turnEpoch,
+                ),
+              );
+            }
             // Q4 4b (Sol K4): this turn's receipts are already in, so a follow-up still unanswered
             // never reached the agent in it.
             yield* sql`
@@ -3037,4 +3532,5 @@ const cannotDeliverReason = (
 export const layerWith = (options: {
   readonly toolWaitBoundMs: number;
   readonly classificationWaitMs?: number;
+  readonly offerHoldBoundMs?: number;
 }) => Layer.effect(SteeringRouting, makeWith(options));

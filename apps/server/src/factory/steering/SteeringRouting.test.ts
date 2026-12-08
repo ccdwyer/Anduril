@@ -159,11 +159,13 @@ const testLayer = (
   },
   initialRevision = 0,
   classificationWaitMs = 0,
+  offerHoldBoundMs = 0,
 ) =>
   Layer.mergeAll(
     SteeringRouting.layerWith({
       toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
       classificationWaitMs,
+      offerHoldBoundMs,
     }),
     SteeringReceipts.layer,
   ).pipe(
@@ -5911,6 +5913,503 @@ it.effect(
           );
           assert.deepStrictEqual(yield* revisionDelivered, [null, null], scenario);
         }).pipe(Effect.provide(testLayer(adapter, state)));
+      }
+    }),
+);
+
+const deliveryPathOf = (id: string = commandId) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql<{ readonly delivery_path: string | null }>`
+      SELECT delivery_path FROM factory_steering_commands WHERE command_id = ${id}
+    `.pipe(Effect.map(([row]) => row?.delivery_path ?? null)),
+  );
+
+const singleMsgToolWait = (deadlineAtMs = 60_000) => ({
+  waitId: "tool:bash",
+  waitClass: "command",
+  label: "bash",
+  deadlineAtMs,
+});
+
+const withSingleMsgClassification = (
+  adapter: FakeAdapter,
+  state: FakeSteeringCoordinator.FakeCoordinatorState,
+  classifier: () => Effect.Effect<
+    SteeringClassifierModel.SteeringClassifierAnswer,
+    SteeringClassifierModel.SteeringClassifierModelError
+  >,
+  offerHoldBoundMs = SteeringRouting.OFFER_HOLD_BOUND_MS,
+) =>
+  SteeringClassification.layer.pipe(
+    Layer.provideMerge(
+      Layer.succeed(
+        SteeringClassifierModel.SteeringClassifierModel,
+        FakeSteeringClassifierModel.make(classifier),
+      ),
+    ),
+    Layer.provideMerge(testLayer(adapter, state, 0, 0, offerHoldBoundMs)),
+  );
+
+it.effect(
+  "Fable 22:32 § 2 (Case 1): already-settled revision during Claude tool wait offers #1 immediately as single_message_with_revision with zero #r1 follow-up",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: 7,
+      toolWait: singleMsgToolWait(),
+    };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      yield* receive(makeSend({ kind: "scope_change" }));
+      // Classification settles BEFORE route() runs (e.g. scope_change or re-routed command).
+      yield* classification.classify(commandId);
+      assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool");
+
+      assert.lengthOf(adapter.delivered, 1);
+      assert.strictEqual(adapter.delivered[0]?.deliveryId, firstDelivery);
+      assert.include(adapter.delivered[0]?.content ?? "", "intent revision 1");
+      assert.strictEqual(yield* deliveryPathOf(), "single_message_with_revision");
+      assert.strictEqual(yield* routing.followUpRevisions(), 0);
+      assert.deepStrictEqual(yield* followUpOf, []);
+
+      // When #1 is echoed, revision_delivered = 1 and revision_delivered_ms = observedAtMs.
+      assert.deepStrictEqual(
+        yield* routing.acknowledge({
+          commandId,
+          deliveryId: firstDelivery,
+          level: "accepted",
+          observedAtMs: 4_321,
+        }),
+        { recorded: true },
+      );
+      assert.deepStrictEqual(yield* revisionDelivered, [1, 4_321]);
+      assert.deepStrictEqual(yield* followUpOf, []);
+    }).pipe(
+      Effect.provide(
+        withSingleMsgClassification(adapter, state, () =>
+          Effect.die("scope_change should not invoke classifier model"),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "Fable 22:32 § 2 (Case 2): async material verdict during Claude tool wait releases ONE #1 carrying intent revision 1, zero #r1 follow-ups, and preserves R9",
+  () => {
+    const offered = Deferred.makeUnsafe<DeliverInput>();
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      onDeliver: (input) => Deferred.succeed(offered, input).pipe(Effect.asVoid),
+    });
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: 7,
+      toolWait: singleMsgToolWait(),
+    };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      yield* receive();
+      // Route returns WaitingOnTool immediately (preserving R9 <= 0.01 s) while holding the offer.
+      const outcome = yield* routing.route(commandId);
+      assert.strictEqual(outcome._tag, "WaitingOnTool");
+      assert.lengthOf(adapter.delivered, 0);
+      assert.isNull(yield* deliveryPathOf());
+      assert.deepStrictEqual(
+        (yield* deliveryEvents).map((e) => e.type),
+        ["steer.routed", "steer.waiting_on_tool"],
+      );
+
+      // Classification commits material revision 1 -> wakes offer hold immediately via afterCommit.
+      yield* classification.classify(commandId);
+      const delivery = yield* Deferred.await(offered);
+      assert.strictEqual(delivery.deliveryId, firstDelivery);
+      assert.include(delivery.content, "intent revision 1");
+      assert.include(delivery.content, `Acting on ${commandId} at intent revision 1`);
+      assert.lengthOf(adapter.delivered, 1);
+      assert.strictEqual(yield* deliveryPathOf(), "single_message_with_revision");
+
+      // Sweep must NEVER send #r1 because #1 carried intent revision 1.
+      assert.strictEqual(yield* routing.followUpRevisions(), 0);
+      assert.deepStrictEqual(yield* followUpOf, []);
+
+      // Echo of #1 marks revision_delivered = 1 directly with 0 follow-up rows.
+      assert.deepStrictEqual(
+        yield* routing.acknowledge({
+          commandId,
+          deliveryId: firstDelivery,
+          level: "accepted",
+          observedAtMs: 9_876,
+        }),
+        { recorded: true },
+      );
+      assert.deepStrictEqual(yield* revisionDelivered, [1, 9_876]);
+      assert.deepStrictEqual(yield* followUpOf, []);
+      assert.lengthOf(adapter.delivered, 1);
+    }).pipe(
+      Effect.provide(
+        withSingleMsgClassification(adapter, state, () =>
+          Effect.succeed({
+            classification: "material",
+            confidence: 0.96,
+            affectedStepIds: [],
+            constraints: [],
+          }),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "Fable 22:32 § 2 (Condition 3): immaterial, ambiguous, low_confidence, and error verdicts all deliver #1 as single_message_no_revision",
+  () =>
+    Effect.gen(function* () {
+      const verdicts: ReadonlyArray<{
+        readonly name: string;
+        readonly classifier: () => Effect.Effect<
+          SteeringClassifierModel.SteeringClassifierAnswer,
+          SteeringClassifierModel.SteeringClassifierModelError
+        >;
+        readonly expectsPendingHeader: boolean;
+      }> = [
+        {
+          name: "immaterial",
+          classifier: () =>
+            Effect.succeed({
+              classification: "immaterial",
+              confidence: 0.94,
+              affectedStepIds: [],
+              constraints: [],
+            }),
+          expectsPendingHeader: false,
+        },
+        {
+          name: "ambiguous",
+          classifier: () =>
+            Effect.succeed({
+              classification: "ambiguous",
+              confidence: 0.5,
+              affectedStepIds: [],
+              constraints: [],
+            }),
+          expectsPendingHeader: true,
+        },
+        {
+          name: "low_confidence",
+          classifier: () =>
+            Effect.succeed({
+              classification: "material",
+              confidence: 0.65,
+              affectedStepIds: [],
+              constraints: [],
+            }),
+          expectsPendingHeader: true,
+        },
+        {
+          name: "error",
+          classifier: () =>
+            Effect.fail(
+              new SteeringClassifierModel.SteeringClassifierModelError({ refusal: "exit" }),
+            ),
+          expectsPendingHeader: true,
+        },
+      ];
+      for (const scenario of verdicts) {
+        const offered = Deferred.makeUnsafe<DeliverInput>();
+        const adapter = fakeAdapter({
+          capabilities: claude,
+          ack: { _tag: "Pending" },
+          onDeliver: (input) => Deferred.succeed(offered, input).pipe(Effect.asVoid),
+        });
+        const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+          step: { _tag: "Active", currentAttemptId: attempt1 },
+          turnEpoch: 7,
+          toolWait: singleMsgToolWait(),
+        };
+        yield* Effect.gen(function* () {
+          const routing = yield* SteeringRouting.SteeringRouting;
+          const classification = yield* SteeringClassification.SteeringClassification;
+          yield* receive();
+          assert.strictEqual(
+            (yield* routing.route(commandId))._tag,
+            "WaitingOnTool",
+            scenario.name,
+          );
+          assert.lengthOf(adapter.delivered, 0, scenario.name);
+          yield* classification.classify(commandId);
+          yield* TestClock.adjust("50 millis");
+          const delivery = yield* Deferred.await(offered);
+          assert.strictEqual(delivery.deliveryId, firstDelivery, scenario.name);
+          if (scenario.expectsPendingHeader) {
+            assert.include(delivery.content, "revision pending", scenario.name);
+          } else {
+            assert.notInclude(delivery.content, "revision pending", scenario.name);
+            assert.notInclude(delivery.content, "intent revision", scenario.name);
+          }
+          assert.strictEqual(yield* deliveryPathOf(), "single_message_no_revision", scenario.name);
+          assert.deepStrictEqual(yield* followUpOf, [], scenario.name);
+        }).pipe(Effect.provide(withSingleMsgClassification(adapter, state, scenario.classifier)));
+      }
+    }),
+);
+
+it.effect(
+  "Fable 22:32 § 2 (fallback_tool_returned): tool closes before verdict -> immediate #1 with revision pending, then #r1 follow-up when material settles",
+  () => {
+    const firstOffered = Deferred.makeUnsafe<DeliverInput>();
+    const followUpOffered = Deferred.makeUnsafe<DeliverInput>();
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      onDeliver: (input) =>
+        input.deliveryId === firstDelivery
+          ? Deferred.succeed(firstOffered, input).pipe(Effect.asVoid)
+          : Deferred.succeed(followUpOffered, input).pipe(Effect.asVoid),
+    });
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: 7,
+      toolWait: singleMsgToolWait(),
+    };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      yield* receive();
+      assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool");
+      assert.lengthOf(adapter.delivered, 0);
+
+      // Tool finishes before classification settles.
+      state.toolWait = null;
+      yield* TestClock.adjust("50 millis");
+      const first = yield* Deferred.await(firstOffered);
+      assert.strictEqual(first.deliveryId, firstDelivery);
+      assert.include(first.content, "revision pending");
+      assert.strictEqual(yield* deliveryPathOf(), "fallback_tool_returned");
+
+      // Claude echoes #1 now that tool returned; then classification settles material -> #r1 sent!
+      assert.deepStrictEqual(
+        yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" }),
+        { recorded: true },
+      );
+      yield* classification.classify(commandId);
+      const followUp = yield* Deferred.await(followUpOffered);
+      assert.strictEqual(followUp.deliveryId, `${commandId}#r1`);
+      assert.include(followUp.content, "intent revision 1");
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "sent", failure: null },
+      ]);
+    }).pipe(
+      Effect.provide(
+        withSingleMsgClassification(adapter, state, () =>
+          Effect.succeed({
+            classification: "material",
+            confidence: 0.95,
+            affectedStepIds: [],
+            constraints: [],
+          }),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "Fable 22:32 § 2 (Condition 2 fallback_bound_expired): bound expiry releases #1 with revision pending, then #r1 follow-up when material settles",
+  () => {
+    const firstOffered = Deferred.makeUnsafe<DeliverInput>();
+    const followUpOffered = Deferred.makeUnsafe<DeliverInput>();
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      onDeliver: (input) =>
+        input.deliveryId === firstDelivery
+          ? Deferred.succeed(firstOffered, input).pipe(Effect.asVoid)
+          : Deferred.succeed(followUpOffered, input).pipe(Effect.asVoid),
+    });
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: 7,
+      toolWait: singleMsgToolWait(60_000),
+    };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      yield* receive();
+      assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool");
+      assert.lengthOf(adapter.delivered, 0);
+
+      // Before the bound expires, offer remains held.
+      yield* TestClock.adjust(SteeringRouting.OFFER_HOLD_BOUND_MS - 100);
+      assert.lengthOf(adapter.delivered, 0);
+
+      // At the bound (8_000 ms), offer releases immediately as fallback_bound_expired.
+      yield* TestClock.adjust(100);
+      const first = yield* Deferred.await(firstOffered);
+      assert.strictEqual(first.deliveryId, firstDelivery);
+      assert.include(first.content, "revision pending");
+      assert.strictEqual(yield* deliveryPathOf(), "fallback_bound_expired");
+
+      // Material classification settles later -> #r1 follow-up dispatches cleanly while waiting_on_tool!
+      yield* classification.classify(commandId);
+      const followUp = yield* Deferred.await(followUpOffered);
+      assert.strictEqual(followUp.deliveryId, `${commandId}#r1`);
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "sent", failure: null },
+      ]);
+    }).pipe(
+      Effect.provide(
+        withSingleMsgClassification(adapter, state, () =>
+          Effect.succeed({
+            classification: "material",
+            confidence: 0.95,
+            affectedStepIds: [],
+            constraints: [],
+          }),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "Fable 22:32 § 2: withdrawal, Stop, turn end, and attempt supersession while offer is held never offer to Claude",
+  () =>
+    Effect.gen(function* () {
+      const scenarios = ["withdraw", "stop", "turn_end", "attempt_superseded"] as const;
+      for (const scenario of scenarios) {
+        const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+        const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+          step: { _tag: "Active", currentAttemptId: attempt1 },
+          turnEpoch: 7,
+          toolWait: singleMsgToolWait(60_000),
+          pm: SteeringAuthorId.make("pm:alice"),
+        };
+        const layer = SteeringResolution.layerWith(
+          SteeringResolution.DEFAULT_ESCALATION_DEADLINES,
+        ).pipe(
+          Layer.provideMerge(
+            SteeringStops.layer.pipe(
+              Layer.provide(
+                Layer.succeed(
+                  SteeringTurnControl.SteeringTurnControl,
+                  SteeringTurnControl.SteeringTurnControl.of({
+                    interrupt: () => Effect.void,
+                  }),
+                ),
+              ),
+            ),
+          ),
+          Layer.provideMerge(
+            withSingleMsgClassification(adapter, state, () =>
+              Effect.succeed({
+                classification: "material",
+                confidence: 0.95,
+                affectedStepIds: [],
+                constraints: [],
+              }),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const routing = yield* SteeringRouting.SteeringRouting;
+          const resolution = yield* SteeringResolution.SteeringResolution;
+          const stops = yield* SteeringStops.SteeringStops;
+          const sql = yield* SqlClient.SqlClient;
+          yield* receive();
+          assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool", scenario);
+          assert.lengthOf(adapter.delivered, 0, scenario);
+
+          if (scenario === "withdraw") {
+            yield* resolution.withdraw({ commandId, actor: SteeringAuthorId.make("pm:alice") });
+          } else if (scenario === "stop") {
+            yield* stops.stop({
+              commandId: CommandId.make("stop:1"),
+              actor: SteeringAuthorId.make("pm:alice"),
+              requestId,
+              stepId,
+            });
+          } else if (scenario === "turn_end") {
+            state.turnEpoch = null;
+            yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+          } else {
+            state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+          }
+
+          // Advance past the offer-hold bound to verify the fiber exited without ever delivering.
+          yield* TestClock.adjust(SteeringRouting.OFFER_HOLD_BOUND_MS + 100);
+          assert.lengthOf(adapter.delivered, 0, scenario);
+          assert.isNull(yield* deliveryPathOf(), scenario);
+
+          if (scenario === "stop") {
+            assert.deepStrictEqual(
+              yield* commandState,
+              { delivery_state: "blocked", delivered_at: null, blocked_reason: "step_stopped" },
+              scenario,
+            );
+            const inFlight = yield* sql`SELECT 1 FROM factory_steering_stop_in_flight`;
+            assert.lengthOf(inFlight, 0, scenario);
+          } else if (scenario === "turn_end") {
+            const [cmd] = yield* sql<{
+              readonly delivery_id: string | null;
+              readonly continued_from_epoch: number | null;
+            }>`
+              SELECT delivery_id, continued_from_epoch FROM factory_steering_commands
+              WHERE command_id = ${commandId}
+            `;
+            assert.deepStrictEqual(
+              cmd,
+              { delivery_id: secondDelivery, continued_from_epoch: 7 },
+              scenario,
+            );
+          }
+        }).pipe(Effect.provide(layer));
+      }
+    }),
+);
+
+it.effect(
+  "Fable 22:32 § 2 (Conditions 1 & 6): Claude without tool wait AND Codex (even with tool wait + offerHoldBoundMs) deliver immediately on direct path",
+  () =>
+    Effect.gen(function* () {
+      const cases = [
+        {
+          name: "codex_with_tool_wait",
+          capabilities: codex,
+          ack: { _tag: "Acknowledged", level: "recorded" } as const,
+          toolWait: singleMsgToolWait(),
+          expectedOutcome: "Delivered",
+        },
+        {
+          name: "claude_without_tool_wait",
+          capabilities: claude,
+          ack: { _tag: "Pending" } as const,
+          toolWait: null,
+          expectedOutcome: "Offered",
+        },
+      ] as const;
+      for (const c of cases) {
+        const adapter = fakeAdapter({ capabilities: c.capabilities, ack: c.ack });
+        const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+          step: { _tag: "Active", currentAttemptId: attempt1 },
+          turnEpoch: 7,
+          toolWait: c.toolWait,
+        };
+        yield* Effect.gen(function* () {
+          const routing = yield* SteeringRouting.SteeringRouting;
+          yield* receive();
+          const outcome = yield* routing.route(commandId);
+          assert.strictEqual(outcome._tag, c.expectedOutcome, c.name);
+          assert.lengthOf(adapter.delivered, 1, c.name);
+          assert.strictEqual(adapter.delivered[0]?.deliveryId, firstDelivery, c.name);
+          assert.strictEqual(yield* deliveryPathOf(), "direct", c.name);
+        }).pipe(
+          Effect.provide(testLayer(adapter, state, 0, 0, SteeringRouting.OFFER_HOLD_BOUND_MS)),
+        );
       }
     }),
 );
