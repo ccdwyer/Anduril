@@ -24363,6 +24363,7 @@
   "19add2c04e8809aa": "Twoje korekty",
   "84442e4f5cce55d9": ["W kolejce dla ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Do ", ["label"], ": ", ["content"]],
+  "0f5624eadc7a95f7": "Wycofano: poprawka mogła już dotrzeć do agenta. Sprawdź pracę agenta",
   "5a7b7b117f31986c": "Wycofano za późno: agent już ją otrzymał",
   "8df8a6913be0286c": "Jeszcze nie wycofano: fabryka nie potwierdziła wycofania, więc może nadal mieć tę poprawkę",
   "88ad74134e63a1ac": "Dzięki temu zatrzymany krok może znowu działać",

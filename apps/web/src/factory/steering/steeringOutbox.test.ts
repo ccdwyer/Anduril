@@ -803,6 +803,11 @@ describe("presentSteeringCommand", () => {
     // R3-4 (Fable 23:40 UTC): a withdrawal after delivery stays listed, even once its check passes.
     const tooLate = { verified: { passed: true }, withdrawnTooLate: true };
     expect(isSteeringCommandOpen(entry(record({ deliveryState: "applied" }, tooLate)))).toBe(true);
+    // Fable 00:55 UTC: a withdrawn adapter error keeps its Blocked state and stays listed.
+    const withdrawnError = { blockedReason: "adapter_error" as const, withdrawnTooLate: true };
+    expect(isSteeringCommandOpen(entry(record({ deliveryState: "blocked" }, withdrawnError)))).toBe(
+      true,
+    );
     // S13: a passing first receipt still shows that "Send it anyway" changed nothing.
     const passed = record({ deliveryState: "applied" }, { verified: { passed: true } });
     const stopId = CommandId.make("stop:1");
