@@ -1375,7 +1375,11 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
   `SteeringCoordinatorAdapter.test.ts`, "takes the attempt's tool waits only, latest deadline first, unknown
   counted last", uses deadlines that differ from the class defaults.
 
-- Q6 items 1 to 4, in `apps/server/src/factory/builder/BuilderIsolation.ts`, not yet wired:
+- Q6 items 1 to 4, in `apps/server/src/factory/builder/BuilderIsolation.ts`. Wired at `7fb2278eba`: a builder
+  thread's session in `ClaudeAdapterV2.ts` and `CodexAdapterV2.ts` starts from `builderEnvironment`, and its
+  process goes through `builderLaunch` when a run-as user is set; `ProviderSessionManager.ts` grants a builder
+  thread `builderMcpCapabilities`. No scored run sets `T3CODE_FACTORY_BUILDER_USER` (2026-12-07 20:37 UTC,
+  Composer S2 known defect), so no builder runs as a separate user.
   - `builderEnvironment` starts empty and keeps a fixed list of names. Credential variables, the SSH agent
     socket, the server's Claude and Codex profiles and any variable added later, a locale-shaped one included,
     are absent. A test shows that. A builder's own provider profile comes from its instance's variables.
@@ -1396,7 +1400,11 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
 
 - Q2 condition 2: reporting ambiguous verdicts by cause is B1-20 reporting. Steering records the cause on every
   row.
-- Q2 condition 3: the 40-message calibration has not been run. It is a scoring prerequisite.
+- Q2 condition 3: the 40-message calibration is accepted (2026-12-07 21:51 UTC). It caught 20 of 20 scope
+  changes and passed 19 of 20 harmless ones, with 1 ambiguous (`h15`). The corpus, sha256
+  `59f15d12fa1dac26425d6438e4be78b79a45570911678e2ab872c085764cb24e`, was committed in `652e393a0e` before
+  the run. It covers clear cases only; the upper bound on the miss rate is about 14 % at 95 % confidence. Its
+  values are in force only once the register blob is signed.
 - Q3 condition 5: the pilot's distribution of steer waits by class is B1-20 reporting.
 - Q4 wiring (slices 4a and 4b built; see Q4 wiring below). Still to do:
   - the composer and report wording of what Applied proves (Composer);
@@ -1550,9 +1558,10 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
     - The cancellation tests wait with 50 scheduler yields rather than a condition.
 - The classifier model is set by `T3CODE_FACTORY_STEERING_CLASSIFIER=<model>`, an exact Claude model ID, with no
   built-in default. Unset, every Send's publication holds stay held as ambiguous until clarified (Q2). Any other
-  value, including the earlier `<providerInstanceId>/<model>` form, stops the server from starting. Fable's
-  calibration candidate is `claude-haiku-5-5` (2026-12-07 20:13 UTC). The model that runs in scored trials is
-  fixed after the calibration, in the register amendment.
+  value, including the earlier `<providerInstanceId>/<model>` form, stops the server from starting. The
+  calibration is accepted (2026-12-07 21:51 UTC; Q2 condition 3, under "Not done" above), with these values: model
+  `claude-haiku-5-5`, threshold `0.8`, timeout 8 s, template `steering-classifier@1`
+  (`4896e151fcf007fce2e74b05591075c6d3a69b6eef240fb3fe880b01390ed0fa`), Claude Code `2.1.337`.
   - The runner (Fable, 2026-12-07 20:36 UTC, option A; `SteeringClassifierRunner.ts`): a factory-owned one-shot
     `claude -p`. It runs the server's `claude` with the server's environment, not a provider instance's. Each
     call:
