@@ -321,7 +321,7 @@ In the commands below, run each line once per harness:
 (`driver.commit: f52f3fd562cd0446505017171d6c66839281a190`, `uncommitted: false`) and was accepted by Fable on
 `2026-12-07 21:51 UTC` for `claude-haiku-5-5`, threshold `0.8`, timeout `8 s`, `steering-classifier@1` (hash
 `4896e151fcf007fce2e74b05591075c6d3a69b6eef240fb3fe880b01390ed0fa`), Claude Code `2.1.337`, and committed corpus
-sha256 `59f15d124eb3f49f1a8567335dc79bd5a5d4b6e35c69493399a3150e2bf0cb24e` (20 of 20 scope changes caught, 19 of
+sha256 `59f15d12fa1dac26425d6438e4be78b79a45570911678e2ab872c085764cb24e` (20 of 20 scope changes caught, 19 of
 20 harmless passed, 1 ambiguous `h15`; signed values in force under register § 12.1). No classifier, runner,
 prompt template, or calibration-corpus file changed after `f52f3fd562`.
 
