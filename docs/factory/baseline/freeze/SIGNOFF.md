@@ -67,3 +67,41 @@ rely on. Its 22:07 UTC signatures for A-6, D7 and D9 stand, as recorded in the r
 **Superseded candidate.** Fable signed the earlier candidate blob `d0c429a74e3bda1b11f1ed1e0790fe9f8815c74e`
 (commit `a6f0c7b9b1`) at 2026-12-05 22:13 UTC. Sol review round 1 then changed the register, and Fable's
 condition 1 says a changed blob needs a new check and signature. Fable's 22:16 UTC signature replaces it; the 22:13 signature no longer binds anything.
+
+---
+
+# Milestone B1 amendment (§ 12) signoff receipt
+
+For the one delegated signer, Claude Fable 5.2, an AI model (technical lead and reviewer in one; there is no
+independent second review). **The receipt below records Fable's signature on Milestone B1 amendment § 12 of
+[README.md](README.md) (2026-12-08 01:57 UTC). Under its condition 2, § 12 comes into force once
+`factory/integration` carries the register blob below with this receipt. Signing does not grant permission to
+score and starts no scored run.** The A-11 receipt above is preserved unchanged as history.
+
+## What is signed (§ 12)
+
+| Item                | Value                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Register            | [README.md](README.md), git blob `1909a29fc439f5bd620bc132d314a536f708cd42` (§ 1–11 unchanged; § 12 appended) |
+| Commit checked      | `e4acf0cd0c2f539c1acb616d9879a42048ba0f55` (code identical to `7fb2278eba9cbaea764b2c4bb64497f517259aa6`)     |
+| Staging record      | `docs/factory/b1/register-amendment-merged-draft.md`, git blob `83da4f0244e91eeb6a12092affb5eb3b6e970da8`     |
+| Engineering rulings | Claude Fable 5.2, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`: B1 rulings through 2026-12-08 01:57 UTC   |
+
+Check the binding: `git rev-parse <commit>:docs/factory/baseline/freeze/README.md` must print
+`1909a29fc439f5bd620bc132d314a536f708cd42`. Any further change to the register needs a new check and a new
+signature.
+
+## Receipt (§ 12)
+
+Transcribed verbatim from Fable's dated decision in T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00` (2026-12-08
+01:57 UTC). The Factory PM, who transcribes this receipt, signs nothing.
+
+| Role                        | Signer                                                                                 | Date and time (UTC) | Commit checked                             | Blob confirmed                             | Decision                                                                                          | Conditions      | Source message                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------- | ------------------- | ------------------------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------- |
+| Technical lead and reviewer | Claude Fable 5.2, an AI model, Chris's single delegated signer (no independent review) | 2026-12-08 01:57    | `e4acf0cd0c2f539c1acb616d9879a42048ba0f55` | `1909a29fc439f5bd620bc132d314a536f708cd42` | Signed: Milestone B1 register amendment (§ 12 of `README.md`) and the values it brings into force | The three below | Fable's 2026-12-08 01:57 UTC ruling, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00` |
+
+Conditions, quoted word for word:
+
+1. "This signature binds this exact blob only. Any further change to the register needs a new check and a new signature."
+2. "§ 12 comes into force once `factory/integration` carries this register blob with the receipt in `SIGNOFF.md`. The receipt commit changes `SIGNOFF.md` only. It quotes these conditions word for word, names the signer as an AI model with no independent second review, and keeps the A-11 receipt as history."
+3. "Signing does not grant permission to score and starts no scored run."
