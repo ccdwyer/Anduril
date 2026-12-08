@@ -15,9 +15,10 @@ to § 7, and the register text that carries it, § 12 of
 ([register-amendment-merged-draft.md](register-amendment-merged-draft.md)) is a signed staging record only; it puts
 nothing in force.
 
-- [x] Fable has signed the freeze `README.md` blob that carries § 12 (`1909a29fc439f5bd620bc132d314a536f708cd42`,
-      2026-12-08 01:57 UTC; receipt in `SIGNOFF.md` at `0e59ca4251`). § 12 is in force: the D5 thresholds, the D3
-      bounds, the classifier values and the CPU probe's method and 0.10 s floor are signed values.
+- [x] Fable has signed the freeze `README.md` blob that carries § 12 (`816772c7c732edabc6b64046a22e9304b257fc5e`,
+      2026-12-08 02:50 UTC, superseding `1909a29fc4…` from 01:57 UTC; receipt in `SIGNOFF.md` at `b5ef3f099c`).
+      § 12 is in force: the D5 thresholds, the D3 bounds, the classifier values and the CPU probe's method and
+      0.10 s floor are signed values.
 - [x] **The R4 and R5 hashes are re-recorded** (§ 4 row 6), on the new code basis `559805d0ba`, which puts
       `test_run` at 340 / 510 s in the code (Fable 02:00 UTC). Exactly `r4-test-run-1` to `r4-test-run-5` changed, on
       both harnesses; the other 35 fixtures per harness match the list recorded at `3608aa5e84`. The quiet builds
@@ -96,14 +97,16 @@ Closed, for the record (no action before the run, but nothing here may be change
       basis is now `559805d0ba`, which changes only `test_run`'s threshold and its unit tests (Fable 02:00 UTC).
       Fable ruled that only smoke 4 is rerun for it; it passed on both harnesses (2026-12-08 02:22–02:27 UTC, 0 gate
       leaks), and smokes 1, 2, 3, 5, 6 and 7 stand. `559805d0ba` is merged at `0fefeefddf`. **The final code basis
-      is `10141f11e3`** (Fable 02:32 UTC), which adds only the report's corrected bounds text and needs no smoke
+      is `10141f11e3`** (Fable 02:31 UTC), which adds only the report's corrected bounds text and needs no smoke
       rerun. The scored run uses code identical to `10141f11e3`. Doc-only commits on top are fine; a code change
       means the affected smokes are rerun first (Fable 01:43 UTC § 5 condition 4).
-- [x] Node 26.13.1: the A-2 smoke is satisfied by the smokes on `7fb2278eba`, and the A-1 smoke (one thread, one
-      tool call, SIGTERM and SIGKILL restart) passed on `10141f11e3` with the pilot server on 26.13.1 (Fable 02:32
-      UTC; 2026-12-08 02:42 UTC; live-progress.md).
-- [ ] Fable has signed the freeze `README.md` blob carrying the corrected § 12 (code basis `10141f11e3` and the
-      Node facts). Under the § 12 receipt's condition 1, any change to the register needs a new check and a new
+- [x] Node 26.13.1: the A-2 smoke is satisfied by the smokes on `7fb2278eba` (server Node inferred from smoke 4 in
+      the same session), and the A-1 smoke (one thread, one tool call, SIGTERM and SIGKILL restart) passed on
+      `10141f11e3` with the pilot server on 26.13.1 (Fable 02:31 and 02:50 UTC; 2026-12-08 02:42 UTC;
+      live-progress.md).
+- [x] Fable has signed the freeze `README.md` blob carrying the corrected § 12 (`816772c7c732edabc6b64046a22e9304b257fc5e`,
+      2026-12-08 02:50 UTC; receipt in `SIGNOFF.md` at `b5ef3f099c`), naming code basis `10141f11e3` and both Node
+      versions. Under the § 12 receipt's condition 1, any further change to the register needs a new check and a new
       signature.
 - [x] D9 conditions 1, 2 and 5 (Q6 part one, Q7 roles, the exposure record): final at `composer.md` blob
       `d7a1ef7243…`, lines 510 to 986 (Fable 01:43 UTC).
@@ -429,6 +432,10 @@ Check `b1-report.md` before anyone reads it as a result:
 - [ ] **Publication.** The report says plainly that real publication was not exercised, and that B1-16's failing
       push was shown with fabricated credentials only. The outbound-effect bound reads "held, unsampled", and no
       scored R10 trial issued an outbound effect (Fable 01:43 UTC § 6 conditions 2 and 3).
+- [ ] **Prerequisite evidence on Node 25.2.1.** The B1 report states which prerequisite evidence was taken with the
+      pilot server on Node 25.2.1 and not repeated on 26.13.1 (the second Codex long edit, the band checks, the R3
+      display smokes, and the trials before 2026-12-07 15:18 UTC), and notes that the server Node for A-2 on
+      `7fb2278eba` smokes 1, 5 and 7 was inferred from smoke 4 in the same session (Fable 2026-12-08 02:50 UTC).
 - [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
       evidence; the driver never states that B1 passed.
 - [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'
@@ -468,6 +475,7 @@ Send Fable:
 
 - the scored commit;
 - both harness versions;
+- both Node versions (pilot server and driver shell, each labelled);
 - the freeze blob;
 - `b1-report.md` and `r4-r5-r3.md`, after step 7;
 - the hits by trial (step 6), and every stop with its cause;
