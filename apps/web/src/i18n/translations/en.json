@@ -22511,7 +22511,7 @@
   "6768847eacebd5e9": "Blocked, not sent: it can't be carried into the agent's next turn yet",
   "9d69dd1155783103": "Blocked, not sent: the agent's turn would not take it",
   "ec2c839adfe87cad": "Blocked, not sent: the step kept restarting",
-  "31b29bb90d8463c9": "Blocked, not sent: the hand-off to the agent did not go through",
+  "4bce91ec5861d6fd": "Blocked: the hand-off to the agent did not complete, and it may or may not have reached the agent. Check the agent's work before you send it again.",
   "71a83306c3cf6ab8": "Blocked: loading the reason",
   "eb0c614acbf2f18e": "Blocked: the agent's turn ended before it took this. It is still in the agent's queue and will probably run as new work. Stop the agent if that work should not go on",
   "fdc024507fc68e4d": "Blocked: it reached the agent after its turn ended, and the agent started acting on it as new work. Stop the agent if that work should not go on",

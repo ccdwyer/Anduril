@@ -486,8 +486,9 @@ function blockedText(
       return gt`Blocked, not sent: the step kept restarting`;
     case "tool_wait_deadline":
       return toolDeadlineText(headline.waitClass, headline.label, gt);
+    // Fable 00:44 UTC: the hand-off may have reached the agent, so never "not sent".
     case "adapter_error":
-      return gt`Blocked, not sent: the hand-off to the agent did not go through`;
+      return gt`Blocked: the hand-off to the agent did not complete, and it may or may not have reached the agent. Check the agent's work before you send it again.`;
     // The Send's own reply has no status, and a late Claude receipt may still run (Q8).
     case null:
       return gt`Blocked: loading the reason`;

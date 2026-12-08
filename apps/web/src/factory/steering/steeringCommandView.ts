@@ -448,9 +448,14 @@ export const presentSteeringCommand = (
   };
 };
 
-/** Commands still worth showing: not withdrawn, not verified as passing, unless run twice (Q8). */
+/**
+ * Commands still worth showing: not withdrawn, not verified as passing, unless run twice (Q8) or
+ * withdrawn after the agent received it (R3-4, Fable 23:40 UTC).
+ */
 export const isSteeringCommandOpen = (entry: SteeringOutboxEntry): boolean => {
   if (entry.record?.status.duplicateAtMs != null) return true;
+  // R3-4: the author withdrew it and the agent had it anyway; the row stays to say so.
+  if (entry.record?.status.withdrawnTooLate === true) return true;
   // S13: "Send it anyway" changed nothing; the row stays to say so, even after a passing check.
   if (entry.releaseDuplicate === true) return true;
   const headline = headlineFor(entry);

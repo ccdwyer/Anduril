@@ -22885,7 +22885,7 @@
   "6768847eacebd5e9": "Blockiert, nicht gesendet: Sie kann noch nicht in die nächste Runde des Agenten übernommen werden",
   "9d69dd1155783103": "Blockiert, nicht gesendet: Die Runde des Agenten hat sie nicht angenommen",
   "ec2c839adfe87cad": "Blockiert, nicht gesendet: Der Schritt wurde immer wieder neu gestartet",
-  "31b29bb90d8463c9": "Blockiert, nicht gesendet: Die Übergabe an den Agenten ist nicht durchgegangen",
+  "4bce91ec5861d6fd": "Blockiert: Die Übergabe an den Agenten wurde nicht abgeschlossen, und die Korrektur hat ihn möglicherweise erreicht oder auch nicht. Prüfen Sie die Arbeit des Agenten, bevor Sie die Korrektur erneut senden.",
   "71a83306c3cf6ab8": "Blockiert: Grund wird geladen",
   "eb0c614acbf2f18e": "Blockiert: Die Runde des Agenten endete, bevor er es annahm. Es steht noch in seiner Warteschlange und läuft wahrscheinlich als neue Arbeit. Stoppe den Agenten, wenn diese Arbeit nicht weitergehen soll",
   "fdc024507fc68e4d": "Blockiert: Es erreichte den Agenten erst nach Ende seiner Runde, und der Agent hat begonnen, es als neue Arbeit zu bearbeiten. Stoppe den Agenten, wenn diese Arbeit nicht weitergehen soll",

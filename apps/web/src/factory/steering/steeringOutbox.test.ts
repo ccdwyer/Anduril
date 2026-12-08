@@ -784,7 +784,7 @@ describe("presentSteeringCommand", () => {
     expect(released("immaterial")).toEqual({ kind: "immaterial" });
   });
 
-  it("drops withdrawn and passing commands from the open list, unless they ran twice", () => {
+  it("drops withdrawn and passing commands from the open list, unless they ran twice or were withdrawn too late", () => {
     const entry = (r: SteeringCommandRecord) =>
       settleSteeringSend(queued(), commandId, { type: "received", record: r })[0]!;
     expect(isSteeringCommandOpen(entry(record({ deliveryState: "withdrawn" })))).toBe(false);
@@ -800,6 +800,9 @@ describe("presentSteeringCommand", () => {
     ).toBe(true);
     const twice = { verified: { passed: true }, duplicateAtMs: 9_000 };
     expect(isSteeringCommandOpen(entry(record({ deliveryState: "applied" }, twice)))).toBe(true);
+    // R3-4 (Fable 23:40 UTC): a withdrawal after delivery stays listed, even once its check passes.
+    const tooLate = { verified: { passed: true }, withdrawnTooLate: true };
+    expect(isSteeringCommandOpen(entry(record({ deliveryState: "applied" }, tooLate)))).toBe(true);
     // S13: a passing first receipt still shows that "Send it anyway" changed nothing.
     const passed = record({ deliveryState: "applied" }, { verified: { passed: true } });
     const stopId = CommandId.make("stop:1");

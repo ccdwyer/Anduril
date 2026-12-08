@@ -187,6 +187,37 @@ composer's side:
   delivered steer. Until the turn ends the row reads "Delivered to the agent".
 - One browser test covers these labels.
 
+## Withdrawn too late, and a hand-off that did not complete (Fable 2026-12-07 23:40, 2026-12-08 00:44 UTC)
+
+- **A withdrawal after delivery (R3-4, conditions 2 and 5).** Since Steering's Option A (`6551627fa1`), a Send that
+  reached the agent keeps its delivered state when it is withdrawn, whichever the server records first. Its holds are
+  withdrawn and its receipt sets `withdrawnTooLate`. This changes what every post-delivery withdrawal shows, not only
+  a continuation's: before, such a Send read "Withdrawn" and left the list.
+  - Its row keeps its delivery headline (for example "Delivered to the agent") and adds "Withdrawn too late: the agent
+    had already received it". The line has no closing full stop, like the other single-clause lines on a row.
+  - Example: a Send held on an ambiguous verdict, delivered into an open turn and then withdrawn. It reads "Delivered
+    to the agent" with the line above. Its hold is withdrawn, so the "Publishing held" line and the Clarify and
+    Withdraw actions are gone.
+  - It stays in the composer's list whatever happens next, even once its check passes, so the person sees that the
+    agent had it.
+  - The 11 catalogs carry the line. Steering wrote the first translations; the Composer aligned zh (智能体 for
+    "agent", as elsewhere in the composer) and ru (the correction as "его").
+  - Known limit, on Steering's side: until Steering's R5-1 fix lands, a Send withdrawn while it waits for
+    confirmation can still read "Needs you" with Confirm. The composer does not hide Confirm itself.
+- **`adapter_error` (Fable 00:44 UTC).** It read "Blocked, not sent: the hand-off to the agent did not go through",
+  but the hand-off may have reached the agent. It now reads "Blocked: the hand-off to the agent did not complete, and
+  it may or may not have reached the agent. Check the agent's work before you send it again." The 10 other catalogs
+  have hand translations with the same meaning, in each one's existing form of address.
+  - Its actions already match an unknown delivery: Stop and Escalate only. Send again and Queue are never offered,
+    since either could apply it twice. The escalation line "It was escalated because the hand-off to the agent did
+    not go through" says nothing about delivery and is unchanged.
+  - Open for Fable (Sol S1): with an ambiguous hold, the row also offers Clarify and Withdraw, as every Blocked row
+    does. Neither sends it again. But the server withdraws a Send with no `delivered_at` as `withdrawn`, so after
+    Withdraw the row reads "Withdrawn" and leaves the list, although the agent may have it. Unchanged here.
+- Tests: a browser test shows the ambiguous-hold example (delivery headline, the line, no hold text and no Withdraw)
+  and the new `adapter_error` text with no Send again. A unit test keeps a withdrawn-too-late command whose check
+  passed in the open list; it fails without that rule.
+
 ## Lost Send: live check (unscored)
 
 This is live evidence for the zero-lost-corrections row. Steering's small fixes (`c8bb8b3719`) let a Send that reached
