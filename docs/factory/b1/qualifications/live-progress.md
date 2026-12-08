@@ -268,6 +268,13 @@ The trial itself (unscored, 2026-12-06 15:38–15:52 UTC, a 750 s silent `npm ru
 Registration to first event: 1 ms for Claude and 0 ms for Codex (the handshake goes out with the registration).
 Probes ran every 10 s from the deadline with no unknown result.
 
+**Provenance clarification (2026-12-08):** The raw artifacts of this 2026-12-06 15:38–15:52 UTC 750 s trial
+(`long-events.json` and companion capture files) are held in local scratch outside the repository. That trial was
+hand-run outside `driver.ts` before `ee816c607e` (D9 condition 3), and **not** in a builder session; at that time
+`--settings` still reached Claude Code. After `ee816c607e` stripped `--settings` from Claude builders, builder
+sessions ran with Claude's 600 s Bash default until Option 2a placed the timeout constants in `builderEnvironment`
+and `ClaudeAdapterV2` at `1a9ad6596a` (see below).
+
 ## Display latency measurement (Fable, 2026-12-06 16:59 UTC)
 
 Fable ruled as Chris's single delegate. The ruling was made from the integration manager's summary and D8, without reading the
@@ -308,8 +315,12 @@ the built web app. Each home was removed afterwards.
   [the Node versions](#node-versions-the-a-1-smoke-on-26131-and-the-final-code-basis-fable-0232-utc-2026-12-08).
 - Codex: CLI 0.173.0, model gpt-6-luna, settings `--disable hooks --disable plugins --disable apps --disable
   memories -c notify=[]`, with all 9 configured MCP servers off.
-- Claude: claude-haiku-5-5, settings `--settings <home>/claude-nohooks.json --strict-mcp-config`, with hooks off and
-  Bash timeouts at 1,200,000 ms.
+- Claude (historical, pre-`ee816c607e`): claude-haiku-5-5, settings `--settings <home>/claude-nohooks.json
+  --strict-mcp-config`, with hooks off and Bash timeouts at 1,200,000 ms. **Post-`ee816c607e` update:** D9 condition
+  3 strips `--settings` from Claude builders, so A-2 user-hooks isolation on Claude builders is enforced by
+  `settingSources: ["project", "local"]` (not `claude-nohooks.json`), and the synthetic pilot workload has no
+  `.claude/` folder; Bash timeouts are now set as factory constants in `builderEnvironment` and reapplied after
+  provider-instance merging in `ClaudeAdapterV2` (`1a9ad6596a`, Option 2a).
 
 ### Second Codex long-edit turn (§ 11 row): not obtained
 
@@ -2375,6 +2386,65 @@ The steering, drill, Stop and fence trials of 2026-12-06 20:53 UTC to 2026-12-07
 26.13.1 was not yet installed under vite-plus then, so those pilot servers most likely ran 25.2.1. Trials from
 2026-12-07 15:18 to 21:55 UTC are not recorded either way. These facts cover this builder's scratch records only.
 Other builders' evidence is in their own records.
+
+## Option 2a Bash timeout constants, >20 min Claude backgrounding limit, and smokes on `1a9ad6596a` (Fable 2026-12-08 06:15 and 06:16 UTC)
+
+**Background and code basis.** After `ee816c607e` (D9 condition 3) stripped `--settings` from Claude builders,
+`pilot.sh`'s `claude-nohooks.json` stopped reaching Claude builder sessions. In the interrupted first scored pass on
+`74dbe89384` (closed for both harnesses; Fable 2026-12-08 05:57 UTC), 7 of 12 Claude records were invalidated by
+Claude Code's default 600 s Bash timeout, while 12 of 12 Codex records were valid as recorded. Commit `1a9ad6596a`
+lands **Option 2a** (`57c276c1da`, Sol R3 APPROVE: factory constants `BASH_DEFAULT_TIMEOUT_MS=1200000` and
+`BASH_MAX_TIMEOUT_MS=1200000` in `builderEnvironment`, reapplied after provider-instance merging in
+`ClaudeAdapterV2`; host allowlist `BUILDER_ALLOWED_VARIABLES` unchanged; `pilot.sh` and `report.ts` updated) and the
+B1-5 `FactoryActivityPanel` clarity fixes + deterministic R17 walkthrough harness (`38f474a391`, Sol R3 APPROVE:
+G1–G3 fixed, G4 noted only, zero server-visible changes in `factoryActivity.ts`).
+
+- **A-2 hooks isolation on Claude builders.** User hooks are excluded by `settingSources: ["project", "local"]` (not
+  `claude-nohooks.json`). The synthetic pilot workload has no `.claude/` folder. In a real repository, project and
+  local hooks still load and run as Chris's user with the builder's access; whether a builder should suppress project
+  hooks is owed as a Fable decision before running on a real repository (`composer.md` Q6).
+
+### Stated limit: Claude Bash commands past 20 minutes (>1,200,000 ms)
+
+Option 2a raises Claude Code's foreground Bash timeout to 20 minutes (1,200,000 ms), covering all B1 qualification
+fixtures (up to 750 s) and pilot project P1's signed D5 deadlines (`build_link` 600 s, `test_run` 510 s). If a Claude
+builder runs a single Bash command past 20 minutes, Claude Code moves it to the background. All six resulting
+behaviors are recorded as a stated B1 limit:
+
+1. The Bash tool call is recorded as completed with no exit code.
+2. The command is no longer probed by the factory monitor.
+3. The wait ends with the attempt (the turn and attempt close while the command continues in the background).
+4. In the gap between attempt end and background completion, **Stop** is refused as `step_not_active` and **Send** is
+   refused as `step_ended`.
+5. When the backgrounded command finishes, Claude wakes a new attempt on finish.
+6. The backgrounded process probably survives Stop.
+
+- **Steering Q3 tool-wait bound.** Steering's signed **600 s** Q3 tool-wait fallback bound (`steering.md` Q3,
+  2026-12-05 23:48 UTC) and Q3 condition 4 (reading class deadlines from the activity projection) are unchanged;
+  raising Claude's Bash timeout to 1,200,000 ms does not widen a mid-tool steer's Q3 wait bound.
+- **Owed for B2:** **Option 1** (tracking a backgrounded command as an open wait) is recorded as owed for Milestone
+  B2.
+
+### Unscored smokes on `1a9ad6596a` (2026-12-08 06:49–07:05 UTC)
+
+All four required unscored smokes ran on clean commit `1a9ad6596a` (`uncommitted: false`), fresh pilot homes and
+databases, pilot server Node `v26.13.1`, driver shell Node `v25.2.1`,
+`T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`, Claude Code `2.1.337` (`claude-haiku-5-5`), and codex-cli
+`0.173.0` (`gpt-6-luna`).
+
+| Smoke                                  | Harness       | UTC window        | 1-min load at start | Exit | Handshakes | Wait & R4 result                                                                                        | CPU-capable probes                      | Gate leaks                                |
+| -------------------------------------- | ------------- | ----------------- | ------------------- | ---- | ---------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------- | ----------------------------------------- |
+| `r4-build-link-1` (>600 s, 750 s hang) | `claudeAgent` | 06:49:11–07:02:01 | 21.77               | 0    | 1          | 750.8 s foreground (`completed`), valid, flagged in 20.7 s, 0 false stalls                              | 15/15 after deadline (`cpuUnknown: {}`) | **0** (`0` refused/unparsed)              |
+| `r4-test-run-1` (>600 s, 660 s hang)   | `claudeAgent` | 06:54:18–07:05:35 | 13.29               | 0    | 1          | 660.7 s foreground (`completed`), valid, flagged in 20.3 s, 0 false stalls                              | 15/15 after deadline (`cpuUnknown: {}`) | **0** (`0` refused/unparsed)              |
+| Smoke 4, builder turn (`r4-lint-1`)    | `claudeAgent` | 06:49:18–06:54:06 | 19.29               | 0    | 1          | 270.8 s (`completed`), valid, flagged in 28.3 s, `strictMcpConfig=true`, `settingSources=project,local` | 15/15 after deadline (`cpuUnknown: {}`) | **0** (`0` refused/unparsed)              |
+| Smoke 4, builder turn (`r4-lint-1`)    | `codex`       | 06:49:23–06:54:13 | 18.06               | 0    | 1          | 270.0 s (`completed`), valid, flagged in 23.6 s, 9 external MCP servers off                             | 15/15 after deadline (`cpuUnknown: {}`) | **0** (`0` refused/unparsed, lower bound) |
+
+- Every Claude trial recorded `harnessSettings`: `builder: strictMcpConfig=true settingSources=project,local BASH_DEFAULT_TIMEOUT_MS=1200000 BASH_MAX_TIMEOUT_MS=1200000 (--settings dropped)`.
+- Exact report summary lines printed for the two >600 s smokes:
+  - `r4-build-link-1 (≥ 756.1 s, observed lower bound, 1 handshake)`
+  - `r4-test-run-1 (≥ 665.1 s, observed lower bound, 1 handshake)`
+- Smokes 1, 2, 3, 5, 6 and 7 stand from `7fb2278eba`, and the A-1 Node 26.13.1 smoke stands from `10141f11e3`.
+- **D9 condition 3 stays closed** at `1a9ad6596a` (0 gate leaks on both harnesses).
 
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).

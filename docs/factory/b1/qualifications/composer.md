@@ -580,9 +580,12 @@ Fable's Q6 conditions 1, 2 and 5 (2026-12-07 15:18 UTC), on the single-user devi
 (`apps/server/src/factory/builder/BuilderSessions.ts`). For a `builder`:
 
 - **Environment.** The Claude and Codex adapters start the agent from `builderEnvironment`, the allow-listed host
-  variables with git's credential helper emptied and push URLs rewritten to a transport that does not exist. The
-  server's own environment, provider profiles and token variables are not passed. Codex applies it to the
-  app-server it spawns. Claude applies it to the CLI it spawns for each turn.
+  variables (`BUILDER_ALLOWED_VARIABLES`, unchanged) with git's credential helper emptied, push URLs rewritten to a
+  transport that does not exist, and two factory constants set directly on the environment:
+  `BASH_DEFAULT_TIMEOUT_MS=1200000` and `BASH_MAX_TIMEOUT_MS=1200000` (`1a9ad6596a`, Option 2a; fixed factory
+  constants, never inherited from the host environment, and reapplied after provider-instance environment merging on
+  Claude builder sessions in `ClaudeAdapterV2`). The server's own environment, provider profiles and token variables
+  are not passed. Codex applies it to the app-server it spawns. Claude applies it to the CLI it spawns for each turn.
 - **Launch.** `builderLaunch` wraps the command in `sudo -n -u <user>` when `T3CODE_FACTORY_BUILDER_USER` is set.
   It is unset in the pilot, so the builder runs as the server's user (D9).
 - **Other harnesses.** A builder on any other harness does not start: the session manager refuses it before the
@@ -728,6 +731,12 @@ check.
 
 A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the pilot
 (D9, Chris 2026-12-07 15:19:53 UTC).
+
+**Stated limit — project and local hooks in a real repository (Fable 2026-12-08 06:16 UTC § 2).** In a real
+repository, a Claude builder loads that repository's project and local hooks (`.claude/settings.json` and
+`.claude/settings.local.json`), which run as Chris's user with the builder's access. The synthetic pilot workload has
+no `.claude/` folder, so no project or local hooks run during B1 qualification. Whether a builder should suppress
+project hooks is owed as a Fable decision before running on a real repository.
 
 **Fabricated read test.** `BuilderIsolation.test.ts`, "Condition 5 fabricated read test", makes a disposable home
 under the temporary directory and writes a fabricated value at each conventional path below. A shell started with
@@ -886,8 +895,10 @@ Live one-turn smoke, 2026-12-07, unscored:
 - **Limits.**
   - Init also listed five plugins named `cc-plugin-*` (`agents-md`, `telemetry`, `privacy`, `plugin-authoring`,
     `verbs`). See "Plugins a builder loads" below.
-  - Project and local settings still load from the builder's worktree, so hooks the project commits there run in a
-    builder.
+  - Project and local settings (`.claude/settings.json` and `.claude/settings.local.json`) still load from the
+    builder's worktree, so in a real repository those hooks run as Chris's user with the builder's access. The
+    synthetic pilot workload has no `.claude/` folder. Whether a builder should suppress project hooks is owed as a
+    Fable decision before running on a real repository (Fable 2026-12-08 06:16 UTC § 2).
   - The CLI's sign-in comes from the user's home (D9).
 
 **Plugins a builder loads (Fable 2026-12-07 21:25 UTC item 4).** A second disposable run, unscored, answered it
