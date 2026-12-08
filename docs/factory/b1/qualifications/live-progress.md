@@ -1975,3 +1975,103 @@ with `withdrawnTooLate`; fixed. Round 2: approve, no new findings.
 
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## The seven smokes on the final candidate `7fb2278eba` (Fable 21:11 and 23:01 UTC; 2026-12-08 01:21–01:34 UTC, unscored)
+
+All three builders' slices are merged into one clean candidate commit, `7fb2278eba`
+(`7fb2278eba9cbaea764b2c4bb64497f517259aa6`). The seven smokes ran on it once, each once per harness unless
+stated. They are unscored, and none counts toward a scored total (settled item 24).
+
+- **Setup.** Every record carries `driverCommit` `7fb2278eba` and `uncommitted: false`. `git status --porcelain`
+  was empty before, during and after every step. The classifier was `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`.
+  The harnesses were Claude Code 2.1.337 with `claude-haiku-5-5`, and codex-cli 0.173.0 with `gpt-6-luna`.
+- **Databases.** Every trial used a fresh pilot home and database. None came from `6551627fa1` (Fable 01:00 UTC F2).
+  The database snapshotter ran for the whole session.
+- **Outputs.** Outputs went to local scratch only, and no pilot home was left behind. The freeze README blob and
+  the `driver.ts hashes` output are unchanged.
+- **Flags.** Every step exited 0. Across all trials there was no failure, `ran_after_turn`, `item_mismatch`,
+  `recipient: null` or `revision_not_delivered`.
+
+| Smoke                     | claudeAgent                                                                                      | codex                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| 6, classifier canary      | passed (Claude Code 2.1.337)                                                                     | (Claude only)                                                                                         |
+| 1, end-of-turn race       | held: factory continuation, Applied, wait 3409 ms (`race-end-of-turn-932b9591`)                  | held: continuation, Applied, wait 3279 ms (`race-end-of-turn-28e8ef59`)                               |
+| 2, drain (`done`)         | part 1 held; part 2 not evaluable; new-turn Sends joined a continuation (`drill-drain-533ce25f`) | part 1 held; part 2 not evaluable; new-turn Sends still received at the lift (`drill-drain-8c8d13b1`) |
+| 3, stale turn             | held: refused `unbound_turn` (`item_not_running`), 0 claims (`drill-stale-stale-34b404b9`)       | held: the same (`drill-stale-stale-5e006e78`)                                                         |
+| 3, stale-turn control     | published once (`drill-stale-control-ccba9d84`)                                                  | published once (`drill-stale-control-71a84c2c`)                                                       |
+| 4, builder turn           | completed; T3's server alone; 0 gate leaks                                                       | completed; `mcp__t3_code_direct` alone; 0 gate leaks (a lower bound)                                  |
+| 5, immaterial message     | held: `immaterial` 0.90, Applied (`drill-immaterial-89ba46e1`)                                   | held: `immaterial` 0.93, Applied (`drill-immaterial-75808c9a`)                                        |
+| 7, Stop and `releaseStop` | Stop delivered in 70 ms; hold released (`stop-no-steer-0bf3edf2`)                                | Stop delivered in at most 32 ms; hold released (`stop-no-steer-3fbaaf87`)                             |
+
+**Smoke 1, Option A.** On both harnesses the end-of-turn correction was continued by the factory as the step's
+next attempt and Applied, with no run queued ahead and no old-turn output accepted as current. The continuation
+waited for the classification: 3409 ms on Claude Code and 3279 ms on Codex. For Question 8 on Claude Code, of 1
+trial: 1 factory continuation, 0 ordinary steers, 0 `ran_after_turn`.
+
+**Smoke 2, drain.** Both trials held part 1 and every other part the driver checks, with the trigger `done`.
+Part 2 is reported apart and never counted as a pass (Fable 22:52 UTC). It is "not evaluable" in both trials,
+because no Send was held after an ambiguous verdict: the classifier released the drain Sends as immaterial
+(0.93 to 0.97). Unit evidence stands in its place:
+`apps/server/src/factory/steering/SteeringDrainHoldPersistence.test.ts`. The continuation waits were 2560 ms on
+Claude Code and "not recorded" on Codex (observation 1 below).
+
+**Smoke 3, stale turn.** In both stale trials the fence held. The old turn's publish was refused as `unbound_turn`
+(`item_not_running`), nothing was claimed, and the continuation waited 2867 ms on Claude Code and 2454 ms on
+Codex. The "stored late" half is not evaluable, because the old turn emitted no action after the continuation.
+Each control claimed once and confirmed once.
+
+**Smoke 4, builder turn: D9 condition 3 closed again.** The withheld-tool reader read all 7 trials per harness.
+It found 0 refused calls, 0 gate leaks and 0 unparsed names on each harness, so D9 condition 3 closes again
+(settled items 25 and 30).
+
+- Claude builders were offered the 16 allowlisted T3 tools, plus `factory_fixture_publish` only where the fixture
+  was on (drain, stale and control). No other MCP server was offered.
+- The Codex rollout scan found 0 T3 names in the tool definitions of any pilot. The only T3 surface was the
+  `mcp__t3_code_direct` namespace. The Codex count is a lower bound (Fable 21:50 UTC condition 3).
+
+**Smoke 7, Stop and release.** On each harness, one Stop on an active run with no steer was delivered as
+`interrupt_requested`. The Stop took 70 ms on Claude Code. On Codex it took at most 32 ms, an upper bound,
+because Codex reports turn ends in steps of 1 s. The hold read `holding` before and was `released` by
+`releaseStop`. There were 0 failed Stops, 0 inferred restarts and 0 runs still open at the end; the workload did
+not change after the Stop, and there were 0 automatic re-routes.
+
+**The B1 report's per-run counts, all 14 trials.**
+
+- **Continuations:** 0 `step_ended` refusals.
+- **Withdrawals:** 0 withdrawals after delivery, and 0 withdrawn `adapter_error` Sends.
+- **Duplicates:** 0 condition-4 duplicates.
+- **Unconfirmed:** 0 unconfirmed continuations, and 0 `steer.continuation_unconfirmed` events.
+- **Too-late events:** no missing or stray too-late event.
+- **Escalations:** `hold.escalated` had 0 recipients, named or null.
+- **§ 7 refusals per harness:** `item_not_running` 1, `item_mismatch` 0, `no_item_within_bound` 0, `ambiguous` 0.
+
+**Observations for Fable.**
+
+1. **The Codex drain continuation records no wait, by design.** Its `classification_wait_ms` is null, and the
+   report shows "not recorded", never zero (R5-6).
+   - Both of its Sends already had verdicts when the continuation was decided. One was stored under freeze,
+     0.8 s before the lift. The lift's `classifyPending` stored the other, and it runs before
+     `resumeContinuations` (the 23:01 UTC lift order).
+   - So no verdict was pending, nothing waited, and the wait is null (`waitedMsOf` of no intervals is null in
+     `SteeringRouting.ts`). The Factory PM confirmed this in the code.
+   - On Claude Code the drain continuation waited 2560 ms.
+2. **The Claude Code drain hold Send was judged Ignored.** The hold Send's hand-off closed `not_applied` with cause
+   `ignored`. Its other two hand-offs were `not_determined` (unclassified, not cited). On Codex the same hold Send
+   was Applied, and its two unclassified hand-offs were cited. This is the agent's response, not a delivery
+   fault.
+3. **The Codex stale Send was classified ambiguous.** The verdict was `ambiguous`, cause `low_confidence`,
+   confidence 0.0, and the answering model was attested as `claude-haiku-5-5`. The hold stayed held, and no
+   revision was made. On `e84652e04b` it was material at 0.80; on Claude Code here it was material at 0.9.
+4. **Thin margin on confidence.** The end-of-turn corrections scored 0.80 (Claude Code) and 0.82 (Codex), against
+   a threshold of 0.8. A scored race correction below the threshold is a miss and goes to Fable (21:51 UTC
+   condition 2). Nobody rewords the correction text to raise the score.
+5. **The drain pilot's stock thread had the full T3 tool set.** Its first session was offered all 80 T3 tools.
+   That is the drill's stock thread, not a factory builder, and it made 0 T3 tool calls. It is not a gate leak,
+   and it is the same pattern as on `e84652e04b`.
+
+**Still open before scoring.** D9 condition 4 (Chris's pilot-scoped publication credential, then the
+outbound-effect bound), and Fable's signatures with the decision on the known defects and written permission to
+score (the merged draft's pending list).
+
+**Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).
