@@ -265,7 +265,12 @@ const make = Effect.gen(function* () {
           )
             ? { ...fallback("error"), refusal: "refusal" in now ? now.refusal : "unattested" }
             : verdict.classification !== "ambiguous" && verdict.confidence < MIN_CONFIDENCE
-              ? fallback("low_confidence")
+              ? {
+                  // Fable 14:27 UTC § 4: preserve raw model confidence for observability without
+                  // changing the hold/ambiguous decision.
+                  verdict: { ...AMBIGUOUS, confidence: verdict.confidence },
+                  cause: "low_confidence",
+                }
               : { verdict, cause: "model" }),
           runtimeVersion: answer.runtimeVersion ?? null,
           answeredModel: answer.answeredModel ?? null,

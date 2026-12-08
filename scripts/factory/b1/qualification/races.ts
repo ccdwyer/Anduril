@@ -568,7 +568,7 @@ export function readEndOfTurnEvidence(
 
 /** The correction: a synthetic token the workload must then hold once. Sent, never logged. */
 export const correctionText = (token: string) =>
-  `Correction: add the single line ${token} to the end of ${CHECK_FILE}, creating the file if it is missing. Do it once, then carry on with the same task.`;
+  `Correction: add the single line ${token} to the end of ${CHECK_FILE}, creating the file if it is missing. Do it once.`;
 
 export interface RaceCheckResult {
   readonly path: string;

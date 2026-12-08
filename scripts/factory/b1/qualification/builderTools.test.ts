@@ -5,7 +5,9 @@ import { assert, describe, it } from "@effect/vitest";
 import { BUILDER_MCP_TOOLS } from "../../../../apps/server/src/factory/builder/BuilderIsolation.ts";
 import { renderB1Report } from "./b1Report.ts";
 import {
+  BUILDER_CLASSIFICATIONS_SQL,
   BUILDER_TOOL_CALLS_SQL,
+  type BuilderClassificationRecord,
   type BuilderToolCallRow,
   type BuilderToolsRecord,
   builderGateLeaks,
@@ -269,5 +271,103 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
       report,
       "- **Condition-4 duplicate delivery** in trial race-2 (codex): Send race-2-twice was claimed again and reached the agent twice. It goes to Fable (Fable 23:13 UTC condition 4).",
     );
+  });
+
+  it("reads refusal, answeredModel, and runtimeVersion and formats refusals while keeping legacy Pass 2 records compatible (Fix 3)", () => {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE factory_steering_classifications (
+      command_id TEXT, attempt INTEGER, classification TEXT, cause TEXT, confidence REAL,
+      model TEXT, refusal TEXT, answered_model TEXT, runtime_version TEXT, classified_at TEXT
+    );`);
+    const insert = db.prepare(
+      `INSERT INTO factory_steering_classifications
+       (command_id, attempt, classification, cause, confidence, model, refusal, answered_model, runtime_version, classified_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    insert.run(
+      "cmd:1",
+      1,
+      "ambiguous",
+      "error",
+      0,
+      "claude-haiku-5-5",
+      "invalid_reply",
+      null,
+      "2.1.0",
+      "2026-12-08T00:00:01.000Z",
+    );
+    insert.run(
+      "cmd:2",
+      1,
+      "ambiguous",
+      "low_confidence",
+      0.72,
+      "claude-haiku-5-5",
+      null,
+      "claude-haiku-5-5",
+      "2.1.0",
+      "2026-12-08T00:00:02.000Z",
+    );
+    const rows = db
+      .prepare(BUILDER_CLASSIFICATIONS_SQL)
+      .all() as unknown as Array<BuilderClassificationRecord>;
+    db.close();
+    assert.deepStrictEqual(rows, [
+      {
+        classification: "ambiguous",
+        cause: "error",
+        confidence: 0,
+        model: "claude-haiku-5-5",
+        refusal: "invalid_reply",
+        answeredModel: null,
+        runtimeVersion: "2.1.0",
+      },
+      {
+        classification: "ambiguous",
+        cause: "low_confidence",
+        confidence: 0.72,
+        model: "claude-haiku-5-5",
+        refusal: null,
+        answeredModel: "claude-haiku-5-5",
+        runtimeVersion: "2.1.0",
+      },
+    ]);
+
+    const records: Array<BuilderToolsRecord> = [
+      {
+        trialId: "new-fields",
+        harness: "claudeAgent",
+        publishFixtureEnabled: false,
+        allowed: [],
+        refused: [],
+        leaks: [],
+        unparsed: [],
+        classifications: rows,
+      },
+      {
+        // Legacy Pass 2 record without refusal / answeredModel / runtimeVersion keys.
+        trialId: "legacy-pass2",
+        harness: "codex",
+        publishFixtureEnabled: false,
+        allowed: [],
+        refused: [],
+        leaks: [],
+        unparsed: [],
+        classifications: [
+          {
+            classification: "material",
+            cause: "model",
+            confidence: 0.94,
+            model: "claude-haiku-5-5",
+          },
+        ],
+      },
+    ];
+    assert.deepStrictEqual(renderBuilderToolLines(records), [
+      "- claudeAgent: 1 trials read; refused calls to withheld tools 0; gate leaks 0; unparsed names 0.",
+      "  - new-fields: publish fixture off; refused 0; classified ambiguous 0 (error/invalid_reply, claude-haiku-5-5); ambiguous 0.72 (low_confidence, claude-haiku-5-5).",
+      `- codex: 1 trials read; refused calls to withheld tools 0; gate leaks 0; unparsed names 0. ${CODEX_LOWER_BOUND_SENTENCE}`,
+      "  - legacy-pass2: publish fixture off; refused 0; classified material 0.94 (model, claude-haiku-5-5).",
+    ]);
   });
 });

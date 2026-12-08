@@ -16,6 +16,7 @@ import type { FactoryEvent } from "@t3tools/contracts";
 import { BUILDER_BASH_TIMEOUT_ENV } from "../../../../apps/server/src/factory/builder/BuilderIsolation.ts";
 
 import {
+  BUILDER_CLASSIFICATIONS_SQL,
   BUILDER_TOOL_CALLS_SQL,
   type BuilderToolCallRow,
   type BuilderToolsRecord,
@@ -538,14 +539,20 @@ function readBuilderTools(
   try {
     let classifications: BuilderToolsRecord["classifications"] = null;
     try {
-      classifications = db
-        .prepare(
-          `SELECT classification, cause, confidence, model FROM factory_steering_classifications
-           ORDER BY classified_at, command_id, attempt`,
-        )
-        .all() as unknown as NonNullable<BuilderToolsRecord["classifications"]>;
+      classifications = db.prepare(BUILDER_CLASSIFICATIONS_SQL).all() as unknown as NonNullable<
+        BuilderToolsRecord["classifications"]
+      >;
     } catch {
-      // No steering tables: the classifications are unknown, never none.
+      try {
+        classifications = db
+          .prepare(
+            `SELECT classification, cause, confidence, model FROM factory_steering_classifications
+             ORDER BY classified_at, command_id, attempt`,
+          )
+          .all() as unknown as NonNullable<BuilderToolsRecord["classifications"]>;
+      } catch {
+        // No steering tables: the classifications are unknown, never none.
+      }
     }
     // Fable 22:16 UTC condition 7 and 22:26 UTC § 4: absent when unread, never empty.
     let continuations: ContinuationWaitRead | undefined;

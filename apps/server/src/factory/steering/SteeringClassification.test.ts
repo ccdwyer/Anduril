@@ -177,6 +177,64 @@ it.effect("holds on low confidence", () =>
   }).pipe(Effect.provide(returning(verdict("immaterial", 0.5)))),
 );
 
+it.effect(
+  "preserves raw model confidence on low_confidence without advancing intent_revision (Fix 3)",
+  () =>
+    Effect.gen(function* () {
+      const outcome = yield* receiveAndClassify();
+      assert.strictEqual(outcome.classification, "ambiguous");
+      assert.strictEqual(outcome.intentRevision, null);
+      assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+      assert.deepStrictEqual(yield* revisionRows, []);
+      assert.deepStrictEqual(yield* eventTypes, ["steer.received", "hold.ambiguous"]);
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql<{
+        readonly classification: string;
+        readonly cause: string;
+        readonly confidence: number;
+        readonly affected_step_ids_json: string;
+        readonly constraints_json: string;
+      }>`
+        SELECT classification, cause, confidence, affected_step_ids_json, constraints_json
+        FROM factory_steering_classifications WHERE command_id = 'command:a'
+      `;
+      assert.deepStrictEqual(rows, [
+        {
+          classification: "ambiguous",
+          cause: "low_confidence",
+          confidence: 0.72,
+          affected_step_ids_json: "[]",
+          constraints_json: "[]",
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        returning({
+          classification: "material",
+          confidence: 0.72,
+          affectedStepIds: [stepId],
+          constraints: ["do not touch foo.ts"],
+        }),
+      ),
+    ),
+);
+
+it.effect("keeps confidence 0 on classifier error where no model confidence exists (Fix 3)", () =>
+  Effect.gen(function* () {
+    const outcome = yield* receiveAndClassify();
+    assert.strictEqual(outcome.classification, "ambiguous");
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ readonly cause: string; readonly confidence: number }>`
+      SELECT cause, confidence FROM factory_steering_classifications WHERE command_id = 'command:a'
+    `;
+    assert.deepStrictEqual(rows, [{ cause: "error", confidence: 0 }]);
+  }).pipe(
+    Effect.provide(
+      testLayer(() => Effect.fail(new SteeringClassifierModel.SteeringClassifierModelError({}))),
+    ),
+  ),
+);
+
 it.effect("holds when the classifier times out", () =>
   Effect.gen(function* () {
     const fiber = yield* Effect.forkChild(receiveAndClassify());

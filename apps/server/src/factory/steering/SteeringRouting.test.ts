@@ -3701,12 +3701,13 @@ it.effect(
       assert.include(adapter.continued[0]?.deliveries[0]?.content, pendingHeader("command:a"));
       assert.deepStrictEqual(yield* revisionRows, []);
       // Its first turn delivers the steer, never the revision it did not carry. The usual path
-      // follows: the revision's follow-up goes into that turn while it is open (Sol R3-2).
+      // follows: recordDelivered dispatches the revision's follow-up immediately into that open
+      // turn, without waiting for the 1 s sweep (Sol R3-2, Fable 14:27 UTC § 2).
       state.step = { _tag: "Active", currentAttemptId: nextAttempt };
       state.turnEpoch = 1;
       yield* registerNext;
       assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
-      assert.strictEqual(yield* routing.followUpRevisions(), 1);
+      assert.strictEqual(yield* routing.followUpRevisions(), 0);
       assert.deepStrictEqual(yield* followUpOf, [
         { delivery_id: `${commandId}#r1`, state: "sent", failure: null },
       ]);
@@ -3748,8 +3749,9 @@ it.effect(
       state.turnEpoch = 1;
       yield* registerNext;
       assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
-      // Sol R3-2: that turn is still open, so the revision's follow-up goes into it.
-      assert.strictEqual(yield* routing.followUpRevisions(), 1);
+      // Sol R3-2 + Fable 14:27 UTC § 2: recordDelivered sent the follow-up into that open turn
+      // immediately, so the sweep finds nothing left to send.
+      assert.strictEqual(yield* routing.followUpRevisions(), 0);
       assert.deepStrictEqual(yield* followUpOf, [
         { delivery_id: `${commandId}#r1`, state: "sent", failure: null },
       ]);
@@ -4983,4 +4985,367 @@ it.effect("Item 4: a Send never handed off still becomes withdrawn", () =>
       }).pipe(Effect.provide(withResolutions(adapter, activeState())));
     }
   }),
+);
+
+it.effect(
+  "Fix 1: waiting_on_tool steer dispatches #r<rev> cleanly without prematurely marking revision_delivered",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: 7,
+      toolWait: {
+        waitId: "tool:bash",
+        waitClass: "command",
+        label: "bash",
+        deadlineAtMs: 60_000,
+      },
+    };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      const outcome = yield* routing.route(commandId);
+      assert.strictEqual(outcome._tag, "WaitingOnTool");
+      assert.strictEqual((yield* commandState)?.delivery_state, "waiting_on_tool");
+      assert.strictEqual(adapter.delivered.length, 1);
+      assert.include(adapter.delivered[0]?.content, "revision pending");
+
+      // Material revision commits while the steer is still waiting on the running tool.
+      yield* boundTo(1);
+      assert.strictEqual(yield* routing.followUpRevisions(), 1);
+      assert.lengthOf(adapter.delivered, 2);
+      assert.deepStrictEqual(
+        [
+          adapter.delivered[1]?.deliveryId,
+          adapter.delivered[1]?.attemptId,
+          adapter.delivered[1]?.turnEpoch,
+        ],
+        [`${commandId}#r1`, attempt1, 7],
+      );
+      assert.strictEqual(
+        adapter.delivered[1]?.content,
+        '[Factory correction command:a · intent revision 1]\nThe correction above is now bound to intent revision 1.\n\nWhen you act on this correction, first say "Acting on command:a at intent revision 1".',
+      );
+      // Pending ack: revision_delivered MUST stay null until the adapter echoes #r1.
+      assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "sent", failure: null },
+      ]);
+
+      // When the tool finishes and the steer itself echoes, no duplicate follow-up is sent.
+      yield* TestClock.adjust(1_000);
+      assert.deepStrictEqual(
+        yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" }),
+        { recorded: true },
+      );
+      assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+      assert.lengthOf(adapter.delivered, 2);
+      assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
+
+      // Only once Claude echoes #r1 does revision_delivered record the echo timestamp.
+      yield* TestClock.adjust(500);
+      assert.deepStrictEqual(
+        yield* routing.acknowledge({
+          commandId,
+          deliveryId: `${commandId}#r1`,
+          level: "accepted",
+        }),
+        { recorded: true },
+      );
+      assert.deepStrictEqual(yield* revisionDelivered, [1, 1_500]);
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "delivered", failure: null },
+      ]);
+      assert.strictEqual(yield* routing.followUpRevisions(), 0);
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect(
+  "Fix 1: waiting_on_tool steer whose header already carried rev N does not send a duplicate follow-up",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: 7,
+      toolWait: {
+        waitId: "tool:bash",
+        waitClass: "command",
+        label: "bash",
+        deadlineAtMs: 60_000,
+      },
+    };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      yield* boundTo(1);
+      const outcome = yield* routing.route(commandId);
+      assert.strictEqual(outcome._tag, "WaitingOnTool");
+      assert.include(
+        adapter.delivered[0]?.content,
+        "[Factory correction command:a · intent revision 1]",
+      );
+      // Header already carried rev 1 (recorded in factory_steering_delivery_revisions).
+      assert.strictEqual(yield* routing.followUpRevisions(), 0);
+      assert.lengthOf(adapter.delivered, 1);
+      assert.deepStrictEqual(yield* followUpOf, []);
+      // Echoing the steer itself delivers rev 1 from factory_steering_delivery_revisions.
+      yield* TestClock.adjust(2_000);
+      yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" });
+      assert.deepStrictEqual(yield* revisionDelivered, [1, 2_000]);
+      assert.lengthOf(adapter.delivered, 1);
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect(
+  "Fix 1: recordDelivered triggers followUpRevisions immediately without waiting for the 1 s sweep",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      // Routed (not waiting_on_tool), delivered_at still null.
+      const outcome = yield* routing.route(commandId);
+      assert.deepStrictEqual(outcome, { _tag: "Offered", nextTurn: false });
+      assert.lengthOf(adapter.delivered, 1);
+
+      // Material revision commits while still in 'routed': sweep skips it before delivery.
+      yield* boundTo(1);
+      assert.strictEqual(yield* routing.followUpRevisions(), 0);
+      assert.lengthOf(adapter.delivered, 1);
+
+      // The steer's receipt lands: recordDelivered must dispatch #r1 immediately.
+      assert.deepStrictEqual(
+        yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" }),
+        { recorded: true },
+      );
+      assert.lengthOf(adapter.delivered, 2);
+      assert.deepStrictEqual(
+        [
+          adapter.delivered[1]?.deliveryId,
+          adapter.delivered[1]?.attemptId,
+          adapter.delivered[1]?.turnEpoch,
+        ],
+        [`${commandId}#r1`, attempt1, 7],
+      );
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "sent", failure: null },
+      ]);
+      // Subsequent sweep has nothing left to send.
+      assert.strictEqual(yield* routing.followUpRevisions(), 0);
+    }).pipe(Effect.provide(testLayer(adapter)));
+  },
+);
+
+it.effect(
+  "Fix 1: waiting_on_tool steer rolled into a continuation carries rev cleanly with no stale follow-up",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: 7,
+      toolWait: {
+        waitId: "tool:bash",
+        waitClass: "command",
+        label: "bash",
+        deadlineAtMs: 60_000,
+      },
+    };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool");
+      yield* boundTo(1);
+      // #r1 is sent into turn 7 while waiting_on_tool, still pending.
+      assert.strictEqual(yield* routing.followUpRevisions(), 1);
+      assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
+
+      // Turn 7 ends before the steer echoes: #r1 fails unanswered, steer rolls into continuation.
+      state.turnEpoch = null;
+      yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "failed", failure: "unanswered" },
+      ]);
+      assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
+
+      // Attempt ends and continuation dispatches with rev 1 directly in its header.
+      state.step = { _tag: "Ended", lastAttemptId: attempt1 };
+      yield* routing.attemptEnded({ attemptId: attempt1 });
+      assert.lengthOf(adapter.continued, 1);
+      assert.include(
+        adapter.continued[0]?.deliveries[0]?.content,
+        "[Factory correction command:a · intent revision 1]",
+      );
+
+      // Continuation's first turn delivers the steer AND rev 1 cleanly; no follow-up into turn 1.
+      state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+      state.turnEpoch = 1;
+      yield* registerNext;
+      assert.deepStrictEqual(yield* revisionDelivered, [1, nextTurnAtMs]);
+      assert.strictEqual(yield* routing.followUpRevisions(), 0);
+      assert.deepStrictEqual(
+        adapter.delivered.map((input) => [input.deliveryId, input.attemptId, input.turnEpoch]),
+        [
+          [`${commandId}#1`, attempt1, 7],
+          [`${commandId}#r1`, attempt1, 7],
+        ],
+      );
+    }).pipe(Effect.provide(testLayer(adapter, state)));
+  },
+);
+
+it.effect(
+  "Fix 1 negative: never sends a revision follow-up for waiting_on_tool into a turn the steer never reached",
+  () =>
+    Effect.gen(function* () {
+      const toolWait = {
+        waitId: "tool:bash",
+        waitClass: "command",
+        label: "bash",
+        deadlineAtMs: 60_000,
+      };
+      const cases = [
+        "turn_ended_epoch_changed",
+        "turn_ended_in_db",
+        "superseded_attempt",
+        "step_ended",
+        "continuation",
+        "withdrawn",
+        "blocked_deadline",
+        "deadline_past_before_sweep",
+        "stopped_step",
+        "claude_tie_dropped",
+      ] as const;
+
+      for (const scenario of cases) {
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+        const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+          step: { _tag: "Active", currentAttemptId: attempt1 },
+          turnEpoch: 7,
+          toolWait: { ...toolWait, deadlineAtMs: nowMs + 60_000 },
+          pm: SteeringAuthorId.make("pm:alice"),
+        };
+        yield* Effect.gen(function* () {
+          const routing = yield* SteeringRouting.SteeringRouting;
+          const resolution = yield* SteeringResolution.SteeringResolution;
+          const stops = yield* SteeringStops.SteeringStops;
+          const sql = yield* SqlClient.SqlClient;
+          yield* receive();
+          assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool", scenario);
+          assert.lengthOf(adapter.delivered, 1, scenario);
+
+          switch (scenario) {
+            case "turn_ended_epoch_changed":
+              state.turnEpoch = 8;
+              break;
+            case "turn_ended_in_db":
+              yield* sql`
+                INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at)
+                VALUES (${attempt1}, 7, '1970-01-01T00:00:01.000Z')
+              `.pipe(Effect.orDie);
+              break;
+            case "superseded_attempt":
+              state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+              break;
+            case "step_ended":
+              state.step = { _tag: "Ended", lastAttemptId: attempt1 };
+              break;
+            case "continuation":
+              state.turnEpoch = null;
+              yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+              break;
+            case "withdrawn":
+              yield* resolution.withdraw({
+                commandId,
+                actor: SteeringAuthorId.make("pm:alice"),
+              });
+              break;
+            case "blocked_deadline":
+              yield* TestClock.adjust(60_000);
+              assert.strictEqual(yield* routing.expireToolWaits(), 1, scenario);
+              break;
+            case "deadline_past_before_sweep":
+              yield* TestClock.adjust(60_000);
+              break;
+            case "stopped_step":
+              yield* stops.stop(stopOf("stop:1"));
+              break;
+            case "claude_tie_dropped":
+              yield* sql`
+                INSERT INTO factory_steering_claude_ties (
+                  prompt_uuid, thread_id, command_id, delivery_id, provider_turn_id, state, tied_at
+                ) VALUES (
+                  'uuid:1', 'thread:1', ${commandId}, ${firstDelivery}, 'turn:7', 'dropped',
+                  '1970-01-01T00:00:01.000Z'
+                )
+              `.pipe(Effect.orDie);
+              break;
+          }
+
+          yield* boundTo(1);
+          assert.strictEqual(yield* routing.followUpRevisions(), 0, scenario);
+          assert.lengthOf(adapter.delivered, 1, scenario);
+          assert.deepStrictEqual(yield* followUpOf, [], scenario);
+          assert.deepStrictEqual(yield* revisionDelivered, [null, null], scenario);
+        }).pipe(Effect.provide(withResolutions(adapter, state)));
+      }
+    }),
+);
+
+it.effect(
+  "Fix 1: material classification on a waiting_on_tool steer triggers #r<rev> immediately without a sweep",
+  () => {
+    const sent = Deferred.makeUnsafe<string>();
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      onDeliver: (input) =>
+        input.deliveryId.endsWith("#r1") ? Deferred.succeed(sent, input.deliveryId) : Effect.void,
+    });
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: 7,
+      toolWait: {
+        waitId: "tool:bash",
+        waitClass: "command",
+        label: "bash",
+        deadlineAtMs: 60_000,
+      },
+    };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      yield* receive();
+      assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool");
+      yield* classification.classify(commandId);
+      // Classification's afterCommit trigger dispatches #r1 immediately while waiting_on_tool.
+      assert.strictEqual(yield* Deferred.await(sent), `${commandId}#r1`);
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "sent", failure: null },
+      ]);
+      // Still unacknowledged: revision_delivered remains null until Claude echoes #r1.
+      assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
+    }).pipe(
+      Effect.provide(
+        SteeringClassification.layer.pipe(
+          Layer.provideMerge(
+            Layer.succeed(
+              SteeringClassifierModel.SteeringClassifierModel,
+              FakeSteeringClassifierModel.make(() =>
+                Effect.succeed({
+                  classification: "material",
+                  confidence: 0.95,
+                  affectedStepIds: [],
+                  constraints: [],
+                }),
+              ),
+            ),
+          ),
+          Layer.provideMerge(testLayer(adapter, state)),
+        ),
+      ),
+    );
+  },
 );

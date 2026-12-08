@@ -26,6 +26,15 @@ WHERE ti.type = 'dynamic_tool' AND (
 )
 ORDER BY ti.updated_at, ti.ordinal`;
 
+/**
+ * Live classifications recorded in the trial's database (Fable 21:51 UTC condition 1,
+ * 2026-12-08 14:27 UTC § 4).
+ */
+export const BUILDER_CLASSIFICATIONS_SQL = `SELECT classification, cause, confidence, model, refusal,
+  answered_model AS answeredModel, runtime_version AS runtimeVersion
+FROM factory_steering_classifications
+ORDER BY classified_at, command_id, attempt`;
+
 export interface BuilderToolCallRow {
   readonly status: string;
   readonly toolName: string;
@@ -51,6 +60,17 @@ export interface BuilderToolCalls {
   readonly unparsed: ReadonlyArray<{ readonly toolName: string; readonly status: string }>;
 }
 
+/** One live classification entry; optional fields stay absent in legacy Pass 2 records. */
+export interface BuilderClassificationRecord {
+  readonly classification: string;
+  readonly cause: string | null;
+  readonly confidence: number | null;
+  readonly model: string | null;
+  readonly refusal?: string | null;
+  readonly answeredModel?: string | null;
+  readonly runtimeVersion?: string | null;
+}
+
 /** One trial's reading, written beside its record. */
 export interface BuilderToolsRecord extends BuilderToolCalls {
   readonly trialId: string;
@@ -58,12 +78,7 @@ export interface BuilderToolsRecord extends BuilderToolCalls {
   /** Whether the trial's server ran Steering's disposable publish fixture (Fable 21:56 UTC). */
   readonly publishFixtureEnabled: boolean;
   /** Each live classification the trial's Sends got (Fable 21:51 UTC condition 1); null if unread. */
-  readonly classifications: ReadonlyArray<{
-    readonly classification: string;
-    readonly cause: string | null;
-    readonly confidence: number | null;
-    readonly model: string | null;
-  }> | null;
+  readonly classifications: ReadonlyArray<BuilderClassificationRecord> | null;
   /**
    * The trial's continuation waits and `step_ended` refusals (Fable 22:16 UTC condition 7, 22:26
    * UTC § 4), read from the same database; absent when unread.
@@ -158,6 +173,14 @@ export function builderGateLeaks(records: ReadonlyArray<BuilderToolsRecord>): Ar
   );
 }
 
+const formatClassification = (each: BuilderClassificationRecord): string => {
+  const cause =
+    each.refusal != null && each.refusal.length > 0
+      ? `${each.cause ?? "no cause"}/${each.refusal}`
+      : (each.cause ?? "no cause");
+  return `${each.classification} ${each.confidence ?? "no confidence"} (${cause}, ${each.model ?? "no model"})`;
+};
+
 /** The report's section: refused calls per trial and per harness, leaks, unparsed names. */
 export function renderBuilderToolLines(records: ReadonlyArray<BuilderToolsRecord>): Array<string> {
   return (["claudeAgent", "codex"] as const).flatMap((harness) => {
@@ -184,7 +207,7 @@ export function renderBuilderToolLines(records: ReadonlyArray<BuilderToolsRecord
             ? "classifications not read"
             : record.classifications.length === 0
               ? "no Send classified"
-              : `classified ${record.classifications.map((each) => `${each.classification} ${each.confidence ?? "no confidence"} (${each.cause ?? "no cause"}, ${each.model ?? "no model"})`).join("; ")}`,
+              : `classified ${record.classifications.map(formatClassification).join("; ")}`,
         ];
         return [`  - ${record.trialId}: ${parts.join("; ")}.`];
       }),
