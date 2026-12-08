@@ -1179,6 +1179,38 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
           between the start's check and the owner's own look could still make an inline start wait up
           to 14 s. Only an owner started to wait now waits. No test: nothing can run between those two
           reads in a test without a hook in the routing code.
+      - G1 micro-slice (Fable 01:11 UTC), on top of `ab95a5ce8a`; Sol fix-slice round 2 finding G1
+        (false delivery status). When an earlier Send turned material, classification reopened the
+        released immaterial holds of later Sends excluding only the `withdrawn` state, so a Send
+        withdrawn while kept Blocked (item 4) or after delivery (R3-4, R5-1) could be held again and
+        moved to `needs_confirmation`, which `confirm` refuses. Both `reopenLater` and the
+        `needs_confirmation` update in `SteeringClassification.ts` now also require `withdrawn_at IS
+        NULL`. Test: "leaves a withdrawn Send alone when an earlier command turns material"
+        (`SteeringClassification.test.ts`), for the `adapter_error` and the delivered case; it fails
+        when either guard is disabled, for each case.
+      - The one-time `withdrawn` sweep (Fable 01:11 UTC): every query or branch in
+        `apps/server/src/factory/steering/` that tests `delivery_state` against `'withdrawn'`, and
+        whether it should test `withdrawn_at` instead.
+        - `SteeringClassification.ts`, `reopenLater`: could re-hold a withdrawn Send. Fixed (G1).
+        - `SteeringClassification.ts`, the `needs_confirmation` update: could show a withdrawn Send as
+          needing confirmation and emit `steer.needs_confirmation` for it, a confirmation `confirm`
+          then refuses. Fixed (G1).
+        - `SteeringResolution.ts`, `withdraw`'s already-done check: tests both already. Left.
+        - `SteeringResolution.ts`, `withdraw`'s update: it writes the state: `withdrawn` while
+          `delivered_at` is null, except a `blocked/adapter_error` hand-off (item 4). A hand-off still in
+          flight then reads delivered on its late receipt (`recordDelivered`, below). Left.
+        - `SteeringResolution.ts`, `tooLate` for `steer.withdrawn`, and `SteeringRpc.ts`,
+          `withdrawnTooLate`: display only, and they need the state as well as `withdrawn_at` to tell
+          too late from in time. Left.
+        - `SteeringRouting.ts`, `recordDelivered`: a late receipt moves a `withdrawn` Send to
+          `delivered` (Fable 23:13 UTC, condition 3: it reached the agent); a withdrawn `blocked` one
+          already moves by the `blocked` branch, and either sends `withdrawnTooLate`. It sends
+          nothing. Left.
+        - Not tested against `'withdrawn'`, so outside the sweep, noted only: a person may still
+          escalate a withdrawn `blocked/adapter_error` Send (`SteeringEscalations.ts`; it records and
+          shows, nothing is resent), and a Send withdrawn after delivery can still be marked
+          applied or verified, as R3-4 left it. Neither sends, resends, re-routes, re-holds or
+          re-confirms it.
       - Known defects accepted for the record (Fable 00:44 UTC):
         - R5-2's narrow gap: a Send that finishes routing between the verdict wait's last look and
           authorization rides with its verdict pending, the same outcome as the accepted 14 s timeout.

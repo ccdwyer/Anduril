@@ -521,6 +521,72 @@ it.effect("judges again when the revision moves while the verdict is in flight",
   }),
 );
 
+// Sol G1 (Fable 01:11 UTC): withdrawn, kept Blocked by item 4 or delivered, it is never held again.
+it.effect("leaves a withdrawn Send alone when an earlier command turns material", () =>
+  Effect.gen(function* () {
+    const shapes = [
+      [
+        "adapter_error",
+        `delivery_state = 'blocked', blocked_reason = 'adapter_error', delivery_id = 'command:b#1'`,
+      ],
+      ["delivered", `delivery_state = 'delivered', delivered_at = '2026-12-08T00:00:00.000Z'`],
+    ] as const;
+    for (const [shape, columns] of shapes) {
+      const gate = yield* Deferred.make<SteeringClassifierVerdict>();
+      yield* Effect.gen(function* () {
+        const classification = yield* SteeringClassification.SteeringClassification;
+        const sql = yield* SqlClient.SqlClient;
+        yield* receiveBoth;
+        const first = yield* Effect.forkChild(classification.classify(CommandId.make("command:a")));
+        yield* classification.classify(sendB.commandId);
+        yield* sql.unsafe(
+          `UPDATE factory_steering_commands SET ${columns},
+             withdrawn_at = '2026-12-08T00:00:01.000Z', withdrawn_by = 'pm:alice'
+           WHERE command_id = 'command:b'`,
+        );
+        const before = yield* sql`
+          SELECT delivery_state, blocked_reason FROM factory_steering_commands
+          WHERE command_id = ${sendB.commandId}
+        `;
+        yield* Deferred.succeed(gate, verdict("material"));
+        yield* Fiber.join(first);
+        assert.deepStrictEqual(
+          yield* holdsOf(sendB.commandId),
+          [["released", "immaterial"]],
+          shape,
+        );
+        assert.notInclude(yield* eventTypes, "hold.reopened", shape);
+        // Even with its hold pending again, a material verdict leaves its state alone.
+        yield* sql`
+          UPDATE factory_steering_holds SET state = 'held', classification = 'pending',
+            classified_at = NULL
+          WHERE command_id = ${sendB.commandId}
+        `;
+        yield* classification.classify(sendB.commandId);
+        assert.deepStrictEqual(
+          yield* sql`
+            SELECT delivery_state, blocked_reason FROM factory_steering_commands
+            WHERE command_id = ${sendB.commandId}
+          `,
+          before,
+          shape,
+        );
+        assert.notInclude(yield* eventTypes, "steer.needs_confirmation", shape);
+      }).pipe(
+        Effect.provide(
+          testLayer((input) =>
+            input.content === "first"
+              ? Deferred.await(gate)
+              : Effect.succeed(
+                  verdict(input.changesSinceSeen.length > 0 ? "material" : "immaterial"),
+                ),
+          ),
+        ),
+      );
+    }
+  }),
+);
+
 it.effect("leaves an Applied Send alone when an earlier command turns material", () =>
   Effect.gen(function* () {
     const gate = yield* Deferred.make<SteeringClassifierVerdict>();

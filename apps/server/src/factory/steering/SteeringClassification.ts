@@ -409,6 +409,8 @@ const make = Effect.gen(function* () {
       WHERE c.request_id = ${command.request_id} AND c.receipt_order > ${command.receipt_order}
         AND h.state = 'released' AND h.classification = 'immaterial'
         AND c.delivery_state NOT IN ('applied', 'verified', 'withdrawn', 'undeliverable')
+        -- Sol G1 (Fable 01:11 UTC): withdrawn in any state, it is never held again.
+        AND c.withdrawn_at IS NULL
       ORDER BY c.receipt_order, h.hold_id
     `;
     yield* Effect.forEach(holds, (hold) =>
@@ -508,6 +510,7 @@ const make = Effect.gen(function* () {
         SET delivery_state = 'needs_confirmation', current_intent_revision = ${current}
         WHERE command_id = ${commandId}
           AND delivery_state NOT IN ('undeliverable', 'withdrawn', 'applied', 'verified')
+          AND withdrawn_at IS NULL
           AND NOT (delivery_state = 'needs_confirmation'
                    AND current_intent_revision IS ${current})
         RETURNING command_id
