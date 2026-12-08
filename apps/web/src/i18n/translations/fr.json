@@ -22932,7 +22932,7 @@
   "6768847eacebd5e9": "Bloqué, non envoyé : elle ne peut pas encore être reportée au prochain tour de l’agent",
   "9d69dd1155783103": "Bloqué, non envoyé : le tour de l’agent ne l’a pas acceptée",
   "ec2c839adfe87cad": "Bloqué, non envoyé : l’étape redémarrait sans cesse",
-  "31b29bb90d8463c9": "Bloqué, non envoyé : la transmission à l’agent n’a pas abouti",
+  "4bce91ec5861d6fd": "Bloqué : la transmission à l’agent n’a pas abouti, et la correction lui est peut-être parvenue, ou peut-être pas. Vérifiez le travail de l’agent avant de renvoyer la correction.",
   "71a83306c3cf6ab8": "Bloqué : chargement du motif",
   "eb0c614acbf2f18e": "Bloqué : le tour de l’agent s’est terminé avant qu’il ne le prenne. Il est toujours dans la file de l’agent et sera probablement exécuté comme un nouveau travail. Arrêtez l’agent si ce travail ne doit pas continuer",
   "fdc024507fc68e4d": "Bloqué : il a atteint l’agent après la fin de son tour, et l’agent a commencé à le traiter comme un nouveau travail. Arrêtez l’agent si ce travail ne doit pas continuer",

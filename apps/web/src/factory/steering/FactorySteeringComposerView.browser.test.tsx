@@ -769,6 +769,62 @@ describe("FactorySteeringComposerView", () => {
     );
   });
 
+  // R3-4 (Fable 23:40 UTC): a Send withdrawn after it reached the agent reads delivered. Example: a
+  // Send held on an ambiguous verdict, delivered into an open turn, then withdrawn.
+  it("shows a withdrawal that came too late as delivered, with its hold withdrawn", async () => {
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [
+            entry(
+              {
+                deliveryState: "delivered",
+                holds: [
+                  {
+                    holdId: SteeringHoldId.make("hold:1"),
+                    commandId,
+                    stepId: ios.stepId,
+                    state: "withdrawn",
+                    classification: "ambiguous",
+                  },
+                ],
+              },
+              { withdrawnTooLate: true },
+            ),
+          ],
+        })}
+      />,
+    );
+    const status = screen.getByTestId("factory-command-status");
+    await expect.element(status).toBeVisible();
+    expect(status.element().textContent).toBe("Delivered to the agent");
+    expect(screen.getByTestId("factory-command-withdrawn-too-late").element().textContent).toBe(
+      "Withdrawn too late: the agent had already received it",
+    );
+    await expect.element(screen.getByText(/Publishing held/)).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: /Withdraw/ })).not.toBeInTheDocument();
+  });
+
+  // Fable 00:44 UTC: the hand-off may have reached the agent, so it never reads "not sent", and
+  // only Stop and Escalate are offered.
+  it("says an adapter error may have reached the agent", async () => {
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({
+          entries: [entry({ deliveryState: "blocked" }, { blockedReason: "adapter_error" })],
+        })}
+      />,
+    );
+    const status = screen.getByTestId("factory-command-status");
+    await expect.element(status).toBeVisible();
+    expect(status.element().textContent).toBe(
+      "Blocked: the hand-off to the agent did not complete, and it may or may not have reached the agent. Check the agent's work before you send it again.",
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Send again" }))
+      .not.toBeInTheDocument();
+  });
+
   it("names a tool wait by what the agent is doing, and the harness's label only otherwise", async () => {
     const text = async (entryArg: SteeringOutboxEntry) => {
       await using screen = await render(

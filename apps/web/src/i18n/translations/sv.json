@@ -22667,7 +22667,7 @@
   "6768847eacebd5e9": "Blockerat, inte skickat: den kan inte föras över till agentens nästa omgång än",
   "9d69dd1155783103": "Blockerat, inte skickat: agentens omgång tog inte emot den",
   "ec2c839adfe87cad": "Blockerat, inte skickat: steget startade om hela tiden",
-  "31b29bb90d8463c9": "Blockerat, inte skickat: överlämningen till agenten gick inte igenom",
+  "4bce91ec5861d6fd": "Blockerat: överlämningen till agenten slutfördes inte, och korrigeringen kan ha nått agenten eller inte. Kontrollera agentens arbete innan du skickar korrigeringen igen.",
   "71a83306c3cf6ab8": "Blockerat: läser in orsaken",
   "eb0c614acbf2f18e": "Blockerat: agentens omgång tog slut innan den tog emot det. Det ligger kvar i agentens kö och körs troligen som nytt arbete. Stoppa agenten om det arbetet inte ska fortsätta",
   "fdc024507fc68e4d": "Blockerat: det nådde agenten efter att dess omgång tagit slut, och agenten började arbeta med det som nytt arbete. Stoppa agenten om det arbetet inte ska fortsätta",

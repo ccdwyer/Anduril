@@ -22834,7 +22834,7 @@
   "6768847eacebd5e9": "Bloqueado, no enviado: todavía no se puede trasladar al siguiente turno del agente",
   "9d69dd1155783103": "Bloqueado, no enviado: el turno del agente no la aceptó",
   "ec2c839adfe87cad": "Bloqueado, no enviado: el paso se reiniciaba una y otra vez",
-  "31b29bb90d8463c9": "Bloqueado, no enviado: la entrega al agente no se completó",
+  "4bce91ec5861d6fd": "Bloqueado: la entrega al agente no se completó, y puede que la corrección le haya llegado o no. Revisa el trabajo del agente antes de volver a enviar la corrección.",
   "71a83306c3cf6ab8": "Bloqueado: cargando el motivo",
   "eb0c614acbf2f18e": "Bloqueado: el turno del agente terminó antes de que lo tomara. Sigue en la cola del agente y probablemente se ejecutará como trabajo nuevo. Detén al agente si ese trabajo no debe continuar",
   "fdc024507fc68e4d": "Bloqueado: llegó al agente después de que terminara su turno, y el agente empezó a tratarlo como trabajo nuevo. Detén al agente si ese trabajo no debe continuar",
