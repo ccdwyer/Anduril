@@ -32,12 +32,15 @@ const BUILD_LINK_DEADLINE_MS = 600_000;
  */
 export const FACTORY_STEP_DEADLINE_MS = BUILD_LINK_DEADLINE_MS;
 
-/** A-11 3.3 cold-start values. Classes not listed there warn at 240 s and have no deadline. */
+/**
+ * A-11 3.3 cold-start values, with register § 12.1 D5 for pilot project P1 in force: `test_run`
+ * warns at 340 s with a 510 s deadline. Classes not listed there warn at 240 s and have no deadline.
+ */
 export const FACTORY_WAIT_THRESHOLDS: Readonly<
   Record<FactoryWaitClass, { readonly warnMs: number; readonly deadlineMs: number | null }>
 > = {
   build_link: { warnMs: 180_000, deadlineMs: BUILD_LINK_DEADLINE_MS },
-  test_run: { warnMs: 45_000, deadlineMs: 60_000 },
+  test_run: { warnMs: 340_000, deadlineMs: 510_000 },
   lint: { warnMs: 60_000, deadlineMs: 120_000 },
   dependency_install: { warnMs: FACTORY_UNCLASSIFIED_WARN_MS, deadlineMs: null },
   tool: { warnMs: FACTORY_UNCLASSIFIED_WARN_MS, deadlineMs: null },

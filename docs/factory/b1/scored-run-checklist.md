@@ -15,15 +15,17 @@ to § 7, and the register text that carries it, § 12 of
 ([register-amendment-merged-draft.md](register-amendment-merged-draft.md)) is a signed staging record only; it puts
 nothing in force.
 
-- [ ] Fable has signed the freeze `README.md` blob that carries § 12. That signature brings the D5 thresholds, the
-      D3 bounds, the classifier values and the CPU probe's method and 0.10 s floor into force.
-- [ ] **The R4 and R5 hashes are re-recorded** after that signature and before any scored run (§ 4 row 6). The
-      hangs, loops and quiet builds read their warning and deadline from the thresholds in force, so the
-      `test_run` hang hashes change with 340 / 510 s. On the scored commit, run `node scripts/factory/b1/qualification/driver.ts hashes`, compare each line
-      with the list recorded at `3608aa5e84`, and record every changed hash in a doc-only commit that goes to Fable
-      with this checklist. Check again that at least 5 quiet builds still run past the `build_link` warning and at
-      least 3 past its deadline (15:36 UTC).
-- [ ] Fable has signed `steering.md`, `live-progress.md` and this checklist, each in its own request (§ 7).
+- [x] Fable has signed the freeze `README.md` blob that carries § 12 (`1909a29fc439f5bd620bc132d314a536f708cd42`,
+      2026-12-08 01:57 UTC; receipt in `SIGNOFF.md` at `0e59ca4251`). § 12 is in force: the D5 thresholds, the D3
+      bounds, the classifier values and the CPU probe's method and 0.10 s floor are signed values.
+- [x] **The R4 and R5 hashes are re-recorded** (§ 4 row 6), on the new code basis `559805d0ba`, which puts
+      `test_run` at 340 / 510 s in the code (Fable 02:00 UTC). Exactly `r4-test-run-1` to `r4-test-run-5` changed, on
+      both harnesses; the other 35 fixtures per harness match the list recorded at `3608aa5e84`. The quiet builds
+      still run past the `build_link` warning (6 of 10, at least 5 needed) and deadline (3 of 10, at least 3 needed).
+      The full list is in [live-progress.md](qualifications/live-progress.md#the-re-recorded-r4-and-r5-hashes--4-row-6).
+- [x] Fable has signed `steering.md` (blob `e2d0e163b1…`, 01:58 UTC) and `composer.md` (blob `e9a69b7bf0…`, 01:59
+      UTC).
+- [ ] Fable has signed `live-progress.md` and this checklist, each in its own request (§ 7).
 - [ ] Fable has said, in writing, that scoring may start.
 - [ ] The classifier is ready (step 5). Fable 21:22 UTC fixes the order:
 
@@ -90,13 +92,16 @@ nothing in force.
 
 Closed, for the record (no action before the run, but nothing here may be changed):
 
-- [x] The seven smokes passed on `7fb2278eba` (2026-12-08 01:21–01:34 UTC, unscored; live-progress.md). The scored
-      run uses code identical to `7fb2278eba`. Doc-only commits on top are fine; a code change means the affected
-      smokes are rerun first (Fable 01:43 UTC § 5 condition 4).
+- [x] The seven smokes passed on `7fb2278eba` (2026-12-08 01:21–01:34 UTC, unscored; live-progress.md). The code
+      basis is now `559805d0ba`, which changes only `test_run`'s threshold and its unit tests (Fable 02:00 UTC).
+      Fable ruled that only smoke 4 is rerun for it; it passed on both harnesses (2026-12-08 02:22–02:27 UTC, 0 gate
+      leaks), and smokes 1, 2, 3, 5, 6 and 7 stand. The scored run uses code identical to `559805d0ba`, or the merge
+      commit that carries it once Fable has that SHA. Doc-only commits on top are fine; a code change means the
+      affected smokes are rerun first (Fable 01:43 UTC § 5 condition 4).
 - [x] D9 conditions 1, 2 and 5 (Q6 part one, Q7 roles, the exposure record): final at `composer.md` blob
       `d7a1ef7243…`, lines 510 to 986 (Fable 01:43 UTC).
 - [x] D9 condition 3, builder MCP isolation: closed again by smoke 4 at `7fb2278eba`, 0 gate leaks on both
-      harnesses (Fable 01:43 UTC). On Codex the evidence is the MCP namespace in the rollout, the completed
+      harnesses (Fable 01:43 UTC), and kept closed by smoke 4 at `559805d0ba`, again 0 gate leaks. On Codex the evidence is the MCP namespace in the rollout, the completed
       fixture calls and the unit tests: the rollout does not show the full tool list. A change to the allowlist,
       the strict MCP or setting-sources wiring, the Codex per-thread override or a harness version reopens it.
 - [x] The known defects allow scoring (Fable 01:43 UTC § 5), under the conditions in "When the run stops" below
@@ -135,7 +140,8 @@ misses stays in the record as it ran. A rerun, where Fable allows one, is added 
 
 Run each check and keep its output with the run's notes. Stop if any check fails.
 
-1. **One clean commit.** The scored build is one commit, with nothing uncommitted. Make no commit, checkout or edit
+1. **One clean commit.** The scored build is one commit, with nothing uncommitted, whose code is identical to
+   `559805d0ba`. Make no commit, checkout or edit
    in this worktree until the last trial has finished. Each trial reads the commit once, before its server starts,
    and a change made mid-run shows up in the report as "not clean committed evidence" or "Mixed drivers".
 
@@ -154,8 +160,9 @@ Run each check and keep its output with the run's notes. Stop if any check fails
 
    Never edit `docs/factory/baseline/freeze/README.md` or `SIGNOFF.md` as part of this run.
 
-3. **Fixtures.** The fixture hashes must match the hashes re-recorded after the register signature (step 0), one
-   line per harness and fixture.
+3. **Fixtures.** The fixture hashes must match the list re-recorded at `559805d0ba`
+   ([live-progress.md](qualifications/live-progress.md#the-re-recorded-r4-and-r5-hashes--4-row-6)), one line per
+   harness and fixture. Any other hash stops the run.
 
    ```bash
    node scripts/factory/b1/qualification/driver.ts hashes
