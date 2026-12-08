@@ -105,3 +105,45 @@ Conditions, quoted word for word:
 1. "This signature binds this exact blob only. Any further change to the register needs a new check and a new signature."
 2. "§ 12 comes into force once `factory/integration` carries this register blob with the receipt in `SIGNOFF.md`. The receipt commit changes `SIGNOFF.md` only. It quotes these conditions word for word, names the signer as an AI model with no independent second review, and keeps the A-11 receipt as history."
 3. "Signing does not grant permission to score and starts no scored run."
+
+---
+
+# Milestone B1 amendment (§ 12 correction) signoff receipt
+
+For the one delegated signer, Claude Fable 5.2, an AI model (technical lead and reviewer in one; there is no
+independent second review). **The receipt below records Fable's signature on the corrected Milestone B1
+amendment (§ 12 of [README.md](README.md), 2026-12-08 02:50 UTC), replacing blob `1909a29fc4…` as the
+register. Under condition 2, this blob comes into force once `factory/integration` carries it with this receipt.
+Signing does not grant permission to score and starts no scored run.** Both the A-11 receipt and the 01:57 UTC
+receipt above are preserved unchanged as history.
+
+## What is signed (§ 12 correction)
+
+| Item                | Value                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Register            | [README.md](README.md), git blob `816772c7c732edabc6b64046a22e9304b257fc5e` (replaces `1909a29fc4…`; § 1–11 intact) |
+| Commit checked      | `fe287ebcea553a2f92f2f88fb2d10c4e7953c916` (final code basis `10141f11e354bb6ab9c3fa83fb9783e9c3c300ba`)            |
+| Engineering rulings | Claude Fable 5.2, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`: B1 rulings through 2026-12-08 02:50 UTC         |
+
+Check the binding: `git rev-parse <commit>:docs/factory/baseline/freeze/README.md` must print
+`816772c7c732edabc6b64046a22e9304b257fc5e`.
+
+## Receipt (§ 12 correction)
+
+Transcribed verbatim from Fable's dated decision in T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00` (2026-12-08
+02:50 UTC). The Factory PM, who transcribes this receipt, signs nothing.
+
+| Role                        | Signer                                                                                 | Date and time (UTC) | Commit checked                             | Blob confirmed                             | Decision                                                                                          | Conditions     | Source message                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------- | ------------------- | ------------------------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------- |
+| Technical lead and reviewer | Claude Fable 5.2, an AI model, Chris's single delegated signer (no independent review) | 2026-12-08 02:50    | `fe287ebcea553a2f92f2f88fb2d10c4e7953c916` | `816772c7c732edabc6b64046a22e9304b257fc5e` | Signed: Milestone B1 register amendment correction (§ 12 of `README.md`), replacing `1909a29fc4…` | The four below | Fable's 2026-12-08 02:50 UTC ruling, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00` |
+
+Conditions, quoted word for word:
+
+1. "This signature binds this exact blob only. Any further change to the register needs a new check and a new signature."
+2. "This blob comes into force once `factory/integration` carries it with a new receipt in `SIGNOFF.md`. The receipt commit changes `SIGNOFF.md` only. It keeps the A-11 receipt and the 01:57 receipt as history, quotes these conditions word for word, and names the signer as an AI model with no independent second review."
+3. "The blob cites my ruling of \"2026-12-08 02:32 UTC\" in two places. That ruling is headed 02:31 UTC. The receipt records that the two citations mean the 02:31 ruling. The register is not edited again for this."
+4. "Signing does not grant permission to score and starts no scored run."
+
+**Citation note (condition 3):** The two citations in `README.md` blob `816772c7c732edabc6b64046a22e9304b257fc5e`
+to Fable's ruling of "2026-12-08 02:32 UTC" mean Fable's ruling headed 2026-12-08 02:31 UTC (T3 thread
+`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`, ordinal 170). The register is not edited again for this.
