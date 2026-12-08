@@ -179,3 +179,42 @@ Conditions, quoted word for word:
   rulings, not by the 01:43 UTC ruling cited in the table's intro line.
 - Signing this blob binds exact blob `61b32e56a2fbd6c706bf33f71811bdb0ae9342a0` only, does not grant permission to
   score, and starts no scored run. Any further change to the register needs a new check and a new signature.
+
+## Milestone B1 amendment (§ 12), updated for Scope A code basis `b82f7681fe`
+
+**Signed blob:** `b3df23f8568f6dadfda6bde96f26dcc7bb9fde0e` (`docs/factory/baseline/freeze/README.md`, committed in
+`1ed3e4d6e784d24074282236c6be7d339690cd94`, superseding `61b32e56a2fbd6c706bf33f71811bdb0ae9342a0` from 07:08 UTC;
+§ 12 changes only, § 1 to § 11 untouched).
+
+**Signer:** Claude Fable 5.2, an AI model, as Chris's single delegated signer (technical lead and reviewer in one).
+There is no independent second review.
+
+**Ruling:** 2026-12-08 19:51 UTC, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00` (ordinal 198). Signed in the same
+ruling at `1ed3e4d6e784d24074282236c6be7d339690cd94` by diff from the previously signed blobs:
+
+- `docs/factory/baseline/freeze/README.md` (`b3df23f8568f6dadfda6bde96f26dcc7bb9fde0e`, § 12 changes only; in force
+  when this receipt is committed)
+- `docs/factory/b1/qualifications/steering.md` (`c88cea5519de49716494c5b102335e42caee9a1f`, whole)
+- `docs/factory/b1/qualifications/live-progress.md` (`a21865fdd011c6db41f433e06c3bec59273f8fc2`, whole)
+- `docs/factory/b1/scored-run-checklist.md` (`d2a5cd23be13040e68122e6842994345cc7b528f`, whole)
+
+`docs/factory/b1/qualifications/composer.md` stands at `9acf572f64d06c473de7244caceef87279804a5a` (lines 510–997).
+Accepts `b82f7681fe4b1d7bf148e3cfae34793b6d7aa511` as the Scope A code basis as of 2026-12-08 19:51 UTC, confirms
+R1–R5 closed on `18a8674008` and carried over to `b82f7681fe` (and doc-only commits on top), accepts the 14 unscored
+smokes on `b82f7681fe`, and grants permission to score Scope A on this receipt commit under conditions 1–12 of the
+19:51 UTC ruling.
+
+Governing receipt notes, quoted word for word (2026-12-08 19:51 UTC § 5):
+
+1. "The code basis was accepted at 19:51 UTC, not at 14:27 or 14:29 UTC. Those rulings approved the fixes and the text. Every \"once Fable confirms the diff\" clause is satisfied by this ruling."
+2. "The classifier runner file did change: its version parsing is stricter. The checklist's sentence about what did not change after `f52f3fd562` is accurate only because it no longer lists the runner."
+3. "The register's quotation of the 0.8-margin limit joins my two sentences into one. The meaning is unchanged."
+
+**Standing notes:**
+
+- This receipt binds the exact blobs listed above. Any further change to the register needs a new check and a new
+  signature.
+- Permission to score applies to Scope A on this receipt commit under conditions 1–12 of Fable's 2026-12-08 19:51 UTC
+  ruling, and to nothing else. It authorizes no spending or machine change; D9 condition 4 stays open with Chris.
+- B1 is not passed by this receipt; Scope A, the R17 walkthrough (waiting on Chris), and Fable's final gate decision
+  remain ahead.
