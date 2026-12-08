@@ -5,7 +5,7 @@
  * Names only: no arguments, results or ids are recorded. Local driver output; no trial is scored.
  */
 import { builderAllowedMcpTools } from "../../../../apps/server/src/factory/builder/BuilderIsolation.ts";
-import type { ContinuationWaitRead } from "./races.ts";
+import type { ContinuationWaitRead, DeliveryAnomalyRead } from "./races.ts";
 
 /** How each harness names a T3 tool (Composer's check): Claude, Codex, Codex outside Code Mode. */
 export const T3_TOOL_PREFIXES = ["mcp__t3-code__", "t3-code.", "t3-code-direct."] as const;
@@ -69,6 +69,8 @@ export interface BuilderToolsRecord extends BuilderToolCalls {
    * UTC § 4), read from the same database; absent when unread.
    */
   readonly continuations?: ContinuationWaitRead;
+  /** Withdrawals after delivery, condition-4 duplicates and unconfirmed continuations; absent when unread. */
+  readonly deliveryAnomalies?: DeliveryAnomalyRead;
   /** Why the database could not be read; the calls are then unknown, never zero. */
   readonly error?: string;
 }

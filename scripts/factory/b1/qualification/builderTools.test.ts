@@ -207,6 +207,11 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
           waits: [{ outcome: "dispatched", waitMs: 3100 }],
           stepEndedRefusals: [{ commandId: "race-2-second", inWaitWindow: true }],
         },
+        deliveryAnomalies: {
+          withdrawnAfterDelivery: { commandIds: ["race-2-late"], events: 1 },
+          duplicates: ["race-2-twice"],
+          unconfirmed: { continuations: [], events: 0 },
+        },
       },
       {
         trialId: "race-3",
@@ -248,6 +253,15 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
     assert.include(
       report,
       "- **`step_ended` refusal in the continuation wait window** in trial race-2 (codex): Send race-2-second.",
+    );
+    // Fable 23:13 and 23:40 UTC: counted per run, and each condition-4 duplicate listed for Fable.
+    assert.include(
+      report,
+      "- race-2 (codex): withdrawn after delivery 1 (race-2-late); condition-4 duplicates **1** (race-2-twice); unconfirmed continuations 0, `steer.continuation_unconfirmed` events 0.",
+    );
+    assert.include(
+      report,
+      "- **Condition-4 duplicate delivery** in trial race-2 (codex): Send race-2-twice was claimed again and reached the agent twice. It goes to Fable (Fable 23:13 UTC condition 4).",
     );
   });
 });

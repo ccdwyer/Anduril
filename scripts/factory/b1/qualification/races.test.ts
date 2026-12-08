@@ -18,7 +18,10 @@ import {
   q8Outcome,
   raceOutcome,
   type RaceTrialRecord,
+  duplicatesForFable,
   readContinuationWaits,
+  readDeliveryAnomalies,
+  renderDeliveryAnomalyLines,
   readEndOfTurnEvidence,
   renderContinuationWaitLines,
   renderQ8Report,
@@ -1213,8 +1216,101 @@ describe("continuation waits and `step_ended` refusals (Fable 22:16 UTC conditio
         { trialId: "race-2", harness: "claudeAgent" },
       ]),
       [
-        "- race-1 (claudeAgent): continuation waits none (refused), 2980 ms (dispatched); `step_ended` refusals 0.",
+        "- race-1 (claudeAgent): continuation waits not recorded (refused), 2980 ms (dispatched); `step_ended` refusals 0.",
         "- race-2 (claudeAgent): not read.",
+      ],
+    );
+  });
+
+  it("shows a null wait as not recorded, never as zero (Fable 00:44 UTC, R5-6)", () => {
+    const [line] = renderContinuationWaitLines([
+      {
+        trialId: "race-1",
+        harness: "codex",
+        continuations: {
+          waits: [{ outcome: "rerouted", waitMs: null }],
+          stepEndedRefusals: [],
+        },
+      },
+    ]);
+    assert.strictEqual(
+      line,
+      "- race-1 (codex): continuation waits not recorded (rerouted); `step_ended` refusals 0.",
+    );
+    assert.notMatch(line!, /\b0 ms/);
+  });
+});
+
+describe("withdrawals after delivery, condition-4 duplicates, unconfirmed continuations (Fable 23:13 and 23:40 UTC)", () => {
+  const steeringDb = (current: boolean) => {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE factory_steering_commands (command_id TEXT, delivery_state TEXT,
+        withdrawn_at TEXT ${current ? ", duplicate_at TEXT" : ""});
+      CREATE TABLE factory_steering_turn_ends (attempt_id TEXT, turn_epoch INTEGER,
+        continuation TEXT ${current ? ", continuation_check_failures INTEGER NOT NULL DEFAULT 0" : ""});
+      ${current ? "CREATE TABLE factory_steering_late_receipts (command_id TEXT);" : ""}
+      CREATE TABLE factory_events (event_json TEXT);
+      INSERT INTO factory_steering_commands (command_id, delivery_state, withdrawn_at) VALUES
+        ('too-late', 'delivered', '2026-12-07T10:00:05.000Z'),
+        ('withdrawn', 'withdrawn', '2026-12-07T10:00:04.000Z'),
+        ('kept', 'delivered', NULL),
+        ('twice', 'delivered', NULL),
+        ('marked-only', 'delivered', NULL);`);
+    db.exec(`INSERT INTO factory_events VALUES
+        (json_object('payload', json_object('type', 'steer.withdrawn', 'commandId', 'too-late',
+          'tooLate', json('true')))),
+        (json_object('payload', json_object('type', 'steer.withdrawn', 'commandId', 'withdrawn'))),
+        (json_object('payload', json_object('type', 'steer.delivered', 'commandId', 'kept')));`);
+    if (current)
+      db.exec(`UPDATE factory_steering_commands SET duplicate_at = '2026-12-07T10:00:06.000Z'
+          WHERE command_id IN ('twice', 'marked-only');
+        INSERT INTO factory_steering_late_receipts VALUES ('twice');
+        INSERT INTO factory_steering_turn_ends VALUES
+          ('a:1', 1, 'starting', 3), ('a:2', 1, 'started', 0), ('a:3', 2, 'started', 1);
+        INSERT INTO factory_events VALUES
+          (json_object('payload', json_object('type', 'steer.continuation_unconfirmed')));`);
+    return db;
+  };
+
+  it("counts each per run from Steering's facts, and a server without them as not recorded", () => {
+    const db = steeringDb(true);
+    const read = readDeliveryAnomalies(db);
+    db.close();
+    assert.deepStrictEqual(read, {
+      withdrawnAfterDelivery: { commandIds: ["too-late"], events: 1 },
+      // Marked but with no late receipt: not a condition-4 duplicate.
+      duplicates: ["twice"],
+      unconfirmed: {
+        continuations: [
+          { attemptId: "a:1", turnEpoch: 1, state: "starting", failures: 3 },
+          { attemptId: "a:3", turnEpoch: 2, state: "started", failures: 1 },
+        ],
+        events: 1,
+      },
+    });
+    const trials = [{ trialId: "race-1", harness: "codex", deliveryAnomalies: read }];
+    assert.deepStrictEqual(renderDeliveryAnomalyLines(trials), [
+      "- race-1 (codex): withdrawn after delivery 1 (too-late); condition-4 duplicates **1** (twice); unconfirmed continuations 2 (a:1 turn 1: 3 failed checks, now starting, a:3 turn 2: 1 failed checks, now started), `steer.continuation_unconfirmed` events 1.",
+    ]);
+    assert.deepStrictEqual(duplicatesForFable(trials), [
+      "**Condition-4 duplicate delivery** in trial race-1 (codex): Send twice was claimed again and reached the agent twice. It goes to Fable (Fable 23:13 UTC condition 4).",
+    ]);
+    const old = steeringDb(false);
+    const before = readDeliveryAnomalies(old);
+    old.close();
+    assert.deepStrictEqual(before, {
+      withdrawnAfterDelivery: { commandIds: ["too-late"], events: 1 },
+      duplicates: null,
+      unconfirmed: null,
+    });
+    assert.deepStrictEqual(
+      renderDeliveryAnomalyLines([
+        { trialId: "race-2", harness: "claudeAgent", deliveryAnomalies: before },
+        { trialId: "race-3", harness: "claudeAgent" },
+      ]),
+      [
+        "- race-2 (claudeAgent): withdrawn after delivery 1 (too-late); condition-4 duplicates not recorded by this server; unconfirmed continuations not recorded by this server.",
+        "- race-3 (claudeAgent): not read.",
       ],
     );
   });

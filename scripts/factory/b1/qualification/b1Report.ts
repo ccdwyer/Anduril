@@ -37,7 +37,9 @@ import { STALE_TURN_CONTROL_TRIALS, STALE_TURN_TRIALS } from "./staleTurn.ts";
 import {
   type DriverVersion,
   driverLine,
+  duplicatesForFable,
   renderContinuationWaitLines,
+  renderDeliveryAnomalyLines,
   stepEndedInWindow,
 } from "./races.ts";
 
@@ -466,6 +468,7 @@ export function renderB1Report(input: B1ReportInput): string {
       "A gate leak holds this whole run: the counts in this report still include the leaking trial, and none stands until Fable rules (Fable 21:50 UTC condition 1).",
     );
   missing.push(...stepEndedInWindow(builderTools));
+  missing.push(...duplicatesForFable(builderTools));
   const drainLines = drainShapeLines(input.evidence.drain ?? [], missing);
   const nullRecipients = nullRecipientLines(
     input.escalations ?? [],
@@ -560,6 +563,14 @@ export function renderB1Report(input: B1ReportInput): string {
     ...(builderTools.length === 0
       ? ["- No trial databases read."]
       : renderContinuationWaitLines(builderTools)),
+    "",
+    "## Withdrawals after delivery, condition-4 duplicates and unconfirmed continuations (Fable 23:13 and 23:40 UTC)",
+    "",
+    "Counted per run from the trial's database. A Send withdrawn after delivery reads delivered, withdrawn too late. A Send claimed again that reached the agent twice is a known defect, and each goes to Fable. An unconfirmed continuation is one whose send the factory could not confirm, with its failed checks.",
+    "",
+    ...(builderTools.length === 0
+      ? ["- No trial databases read."]
+      : renderDeliveryAnomalyLines(builderTools)),
     "",
     "## `hold.escalated` recipients (Fable 19:53 and 19:59 UTC)",
     "",
