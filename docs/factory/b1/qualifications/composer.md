@@ -705,10 +705,10 @@ check.
 
 **Limits for Fable.**
 
-- Only `t3_thread_launch` and `create_threads` record a spawner. A builder can still reach a thread that does not
-  start as a builder another way: an MCP fork of another, non-builder thread (`t3_thread_transfer`), a
-  `schedule_task` that creates a new thread later, or `t3_thread_import`. The gate reads only lineage and the spawner
-  record.
+- Only `t3_thread_launch` and `create_threads` record a spawner. The other ways to reach a thread that does not start
+  as a builder (an MCP fork of another, non-builder thread with `t3_thread_transfer`, a `schedule_task` that creates
+  a new thread later, or `t3_thread_import`) are now withheld from builders by the allowlist (D9 Condition 3),
+  directly and through `tool_call`. The gate reads only lineage and the spawner record.
 - Builder terminals (rule 7, Q6 item 1) are not wired. A terminal the PM opens in a builder's worktree runs with the
   server's environment.
 - A builder switching provider instance can resume a provider thread it had on the other instance before it had a
