@@ -427,27 +427,50 @@ Each item below is in force when Fable signs the merged amendment.
     Steering fixes R5-1 to R5-3 in its own slice, which gets a fresh review of two rounds at most. When the smoke
     package arrives, Fable decides whether the list allows scoring.
 
+35. **The seven smokes passed on the final candidate `7fb2278eba` (2026-12-08 01:21–01:34 UTC, unscored).** All
+    three builders' slices are merged into one clean commit, `7fb2278eba`, and every record carries it with
+    `uncommitted: false`. Setup: classifier `claude-haiku-5-5`, fresh databases, Claude Code 2.1.337 with
+    `claude-haiku-5-5`, and codex-cli 0.173.0 with `gpt-6-luna`. Each smoke ran once per harness unless stated.
+    Every step exited 0, with no failure, `ran_after_turn`, `item_mismatch`, `recipient: null` or
+    `revision_not_delivered`.
+    - **Smoke 6:** the canary passed.
+    - **Smoke 1:** Option A held. Each correction was continued and Applied, after classification waits of
+      3409 ms (Claude Code) and 3279 ms (Codex).
+    - **Smoke 2:** drain part 1 held. Part 2 is "not evaluable", with `SteeringDrainHoldPersistence.test.ts` as
+      its unit evidence (settled item 31).
+    - **Smoke 3:** each stale turn was refused as `unbound_turn` (`item_not_running`), and each control published
+      once.
+    - **Smoke 4:** 0 refused calls and 0 gate leaks on both harnesses. This closes D9 condition 3 again (settled
+      items 25 and 30).
+    - **Smoke 5:** each immaterial Send was Applied.
+    - **Smoke 7:** the Stops took 70 ms (Claude Code) and at most 32 ms (Codex), and `releaseStop` released each
+      hold.
+
+    The per-run counts were zero in all 14 trials: `step_ended` refusals, withdrawals after delivery, withdrawn
+    `adapter_error` Sends, condition-4 duplicates and unconfirmed continuations. The Codex drain continuation's
+    null wait is by design: both of its verdicts were stored before the lift's `resumeContinuations` ran, so
+    nothing waited (R5-6, shown "not recorded"). The other observations (a Claude drain hold Send judged Ignored, a
+    Codex stale Send classified ambiguous at 0.0, the thin 0.80 and 0.82 margins, and the stock thread's full tool
+    set) are in [live-progress.md](qualifications/live-progress.md#the-seven-smokes-on-the-final-candidate-7fb2278eba-fable-2111-and-2301-utc-2026-12-08-01210134-utc-unscored).
+
 ## Still pending
 
-Each closes by Fable's ruling. None is decided here.
+Only the pre-scoring gates remain. Each closes by Chris's or Fable's ruling. None is decided here.
 
-- [PENDING: Fable's signature on Q6 part one and Condition 5 against the doc blob that records them (settled item
-  19), and D9 condition 3, builder MCP isolation, closed again when smoke 4 passes on the final candidate commit
-  (settled items 25 and 30).]
-- [PENDING: Fable's signature on the amendment blob that states the calibration values (settled item 27).]
-- [PENDING: the seven smoke reruns, once, on one clean final candidate commit, with their rules (settled items 24
-  and 32). The commit must merge three slices: Steering's R5-1 to R5-3 fix slice on Option A (settled items 28 and
-  34, with a fourth item, the `adapter_error` withdrawal, added at 00:55 UTC), the Composer's slices (the
-  "Withdrawn too late" card and the `adapter_error` text, merged at `64d06fedfa`, then the withdrawn
-  `adapter_error` row), and Live Progress's report counts (settled item 33). Option A's base `6551627fa1` is merged at `4486cdfbac`, and no smoke runs on it
-  (Fable 00:44 UTC). The runs on `f52f3fd562` and `e84652e04b` do not count. The work-product check is closed
-  (settled item 23).]
-- [PENDING: Fable's decision, on the smoke package, whether the known defects (settled item 34) allow scoring.]
-- [PENDING: Fable's signature on the candidate `composer.md` blob `7c2d729409a71fa3e53c792a1c96756343e1665e`
-  (settled item 29), once the smokes pass on the final candidate.]
-- [PENDING: Chris's pilot-scoped publication credential (Q6 condition 4), then a real push or PR to the pilot's host
-  sampled for the outbound-effect D3 bound.]
-- [PENDING: the register's own text, written once the items above close and Fable has read this draft.]
+- [PENDING: D9 condition 4. Chris creates the pilot-scoped publication credential, or decides on the
+  outbound-effect D3 bound. A real push or PR to the pilot's host is then sampled for that bound.]
+- [PENDING: Fable's signatures on the blobs of the four docs: this draft, `live-progress.md`, `steering.md` and
+  `composer.md`.
+  - These signatures cover Q6 part one and condition 5 (settled item 19) and the calibration values (settled
+    item 27).
+  - They also cover the `composer.md` blob (settled item 29). At `7fb2278eba` that blob is
+    `d7a1ef7243baa46b14dc8d4958fc090565537e35`, which replaces the earlier candidate `7c2d729409`.
+  - With the signatures, Fable decides whether the known defects (settled item 34) allow scoring, and gives
+    written permission to score.]
+
+Closed since the last draft: the seven smokes on the final candidate (settled item 35), and D9 condition 3, closed
+again by smoke 4 (settled items 25 and 30). The register's own text is written once the two items above close and
+Fable has read this draft.
 
 **§ 3.7 drills, where each stands (Fable, 2026-12-07 19:53, 20:25 and 21:04 UTC).** Nothing here grants permission to
 score.
