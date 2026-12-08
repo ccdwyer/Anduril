@@ -225,4 +225,58 @@ describe("R17WalkthroughHarness (Fable 2026-12-08 06:23 UTC)", () => {
     expect(parsed.scenarios[1]?.elapsed).toBe("5.1 s");
     expect(parsed.keyboardCheck).toBe("not_recorded");
   });
+
+  it("omits state hints and suppresses held Space auto-repeat after stopping the clock (Sol S2/S3)", async () => {
+    let perfNow = 100;
+    await using screen = await render(
+      <R17WalkthroughHarness
+        commitSha="deadbeef11"
+        order={["quiet-build", "dead-worker"]}
+        nowPerf={() => perfNow}
+      />,
+    );
+
+    // Sol S2: intro copy must not hint "(wait or contact)".
+    expect(screen.getByTestId("r17-stage-intro").element().textContent).not.toContain(
+      "(wait or contact)",
+    );
+
+    await userEvent.click(screen.getByTestId("r17-start-button"));
+    await userEvent.click(screen.getByTestId("r17-reveal-button"));
+    perfNow += 2_300;
+
+    // Stop the clock with Space, then fire an auto-repeat Space keydown before releasing Space.
+    await act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: " ", code: "Space", cancelable: true }),
+      );
+    });
+    await expect.element(screen.getByTestId("r17-stage-scenario-answering")).toBeVisible();
+    expect(screen.getByTestId("r17-stage-scenario-answering").element().textContent).not.toContain(
+      "(wait or contact)",
+    );
+
+    const repeatEvent = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      repeat: true,
+      cancelable: true,
+    });
+    await act(() => {
+      window.dispatchEvent(repeatEvent);
+    });
+    expect(repeatEvent.defaultPrevented).toBe(true);
+    expect(
+      (screen.getByTestId("r17-answer-last-action").element() as HTMLTextAreaElement).value,
+    ).toBe("");
+
+    // Release Space and verify normal typing with spaces works.
+    await act(() => {
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: " ", code: "Space" }));
+    });
+    await userEvent.type(screen.getByTestId("r17-answer-last-action"), "build started");
+    expect(
+      (screen.getByTestId("r17-answer-last-action").element() as HTMLTextAreaElement).value,
+    ).toBe("build started");
+  });
 });

@@ -76,13 +76,48 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
   const [practiceElapsedMs, setPracticeElapsedMs] = useState<number | null>(null);
   const [draftAnswers, setDraftAnswers] = useState<R17ScenarioAnswers>(EMPTY_ANSWERS);
   const [completedResults, setCompletedResults] = useState<ReadonlyArray<R17ScenarioResult>>([]);
+  const [revealedWindowSize, setRevealedWindowSize] = useState<string | null>(null);
   const [keyboardCheck, setKeyboardCheck] = useState<R17KeyboardCheckVerdict>("not_recorded");
   const [copiedKind, setCopiedKind] = useState<"markdown" | "json" | null>(null);
+  const stopSpaceHeldRef = useRef(false);
 
   const scoredSnapshots: readonly [R17CaptureSnapshot, R17CaptureSnapshot] = [
     SCORED_SNAPSHOTS[order[0]],
     SCORED_SNAPSHOTS[order[1]],
   ];
+
+  // Sol S3: suppress auto-repeat Space events from the timer-stopping keypress until Space is
+  // released, so holding Space slightly past the transition cannot insert whitespace into the
+  // newly focused first answer textarea.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes window key listeners to suppress Space repeat bleed after stopping the clock
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!stopSpaceHeldRef.current) return;
+      if (event.code === "Space" || event.key === " ") {
+        if (event.repeat) {
+          event.preventDefault();
+        } else {
+          stopSpaceHeldRef.current = false;
+        }
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === "Space" || event.key === " ") {
+        stopSpaceHeldRef.current = false;
+      }
+    };
+    const onBlur = () => {
+      stopSpaceHeldRef.current = false;
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes window keydown while a panel is revealed so Space stops the timer and covers it immediately
   useEffect(() => {
@@ -91,6 +126,7 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
       if (event.repeat) return;
       if (event.code === "Space" || event.key === " ") {
         event.preventDefault();
+        stopSpaceHeldRef.current = true;
         const elapsedMs = Math.max(0, nowPerf() - stage.startedAtMs);
         if (stage.kind === "practice_revealed") {
           setPracticeElapsedMs(elapsedMs);
@@ -125,6 +161,8 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
 
   const handleRevealScenario = (index: 0 | 1, event: React.MouseEvent<HTMLButtonElement>) => {
     event.currentTarget.blur();
+    // Sol N2: capture the viewport size at reveal time so later window resizing cannot alter the record.
+    setRevealedWindowSize((prev) => prev ?? props.windowSize ?? currentWindowSize());
     setStage({ kind: "scenario_revealed", index, startedAtMs: nowPerf() });
   };
 
@@ -162,8 +200,10 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
     setPracticeElapsedMs(null);
     setDraftAnswers(EMPTY_ANSWERS);
     setCompletedResults([]);
+    setRevealedWindowSize(null);
     setKeyboardCheck("not_recorded");
     setCopiedKind(null);
+    stopSpaceHeldRef.current = false;
   };
 
   const record: R17WalkthroughRecord | null =
@@ -172,7 +212,7 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
           commitSha,
           recordedAtIso: stage.recordedAtIso,
           browserUserAgent: props.userAgent ?? currentUserAgent(),
-          windowSize: props.windowSize ?? currentWindowSize(),
+          windowSize: revealedWindowSize ?? props.windowSize ?? currentWindowSize(),
           fixedOffsetMs: R17_FIXED_OFFSET_MS,
           practiceRevealUsed,
           practiceCaptureId: "gui-interaction",
@@ -231,7 +271,7 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
               </li>
               <li>
                 Off the clock, type your answers into three blank boxes: (1) Last action, (2)
-                Current state (wait or contact), (3) Whether to intervene.
+                Current state, (3) Whether to intervene.
               </li>
               <li>
                 Optionally try one Practice Reveal first on a separate capture to test clicking
@@ -377,7 +417,7 @@ export function R17WalkthroughHarness(props: R17WalkthroughHarnessProps) {
               />
             </label>
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium">2. Current state (wait or contact)</span>
+              <span className="text-xs font-medium">2. Current state</span>
               <textarea
                 data-testid="r17-answer-current-state"
                 rows={2}

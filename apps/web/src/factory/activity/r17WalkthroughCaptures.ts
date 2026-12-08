@@ -138,7 +138,9 @@ const CAPTURE_REGISTRY: Readonly<
 
 /**
  * Adapts an unmodified A-gate live worker capture up to `upToMs` into sequenced `FactoryEvent`
- * envelopes for `foldFactoryEvents`, with zero synthetic rows added.
+ * envelopes for `foldFactoryEvents` (Sol N1: a captured check-in carrying a `probe` splits into a
+ * `liveness` check-in event plus a `liveness` probe event, and the first action of an attempt maps
+ * to `FACTORY_TURN_STARTED` so the fold tracks turn state faithfully from the captured timestamps).
  */
 function adaptCaptureToFactoryEvents(
   capture: RawWorkerCapture,
