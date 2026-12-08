@@ -1171,3 +1171,226 @@ describe("factoryActivity reconnect (B1-6)", () => {
     }
   });
 });
+
+describe("factoryActivity R17 view-model gaps (G1, G2, G3)", () => {
+  it("reports waitingForMs and builder next-actor cue for a quiet-build wait (G1, G3)", () => {
+    const events = [
+      handshake(T0),
+      turnStarted(T0),
+      action(T0 + 1_000, "build: Xcode build started"),
+      ev({
+        kind: "wait_opened",
+        receivedAt: T0 + 1_000,
+        label: "wait: Xcode build",
+        payload: {
+          type: "wait_opened",
+          waitId: "xcode-build",
+          waitClass: "build_link",
+          unblocker: "Xcode build",
+          ...FACTORY_WAIT_THRESHOLDS.build_link,
+        },
+      }),
+      ...checkIns(T0 + 10_000, T0 + 200_000),
+    ];
+
+    const at30 = view(events, T0 + 31_000);
+    assert.strictEqual(at30.state, "waiting_on");
+    assert.strictEqual(at30.detail, "Xcode build");
+    assert.strictEqual(at30.waitingForMs, 30_000);
+    assert.strictEqual(at30.nextActor, "builder");
+    assert.strictEqual(at30.interventionNeeded, false);
+
+    const at120 = view(events, T0 + 121_000);
+    assert.strictEqual(at120.state, "waiting_on");
+    assert.strictEqual(at120.detail, "Xcode build");
+    assert.strictEqual(at120.waitingForMs, 120_000);
+    assert.strictEqual(at120.nextActor, "builder");
+    assert.strictEqual(at120.interventionNeeded, false);
+
+    const pastWarn = view(events, T0 + 186_000);
+    assert.strictEqual(pastWarn.state, "longer_than_usual");
+    assert.strictEqual(pastWarn.detail, "Xcode build");
+    assert.strictEqual(pastWarn.waitingForMs, 185_000);
+    assert.strictEqual(pastWarn.nextActor, "builder");
+    assert.strictEqual(pastWarn.interventionNeeded, false);
+  });
+
+  it("retains wait detail and sets PM/operator intervene cue on dead-worker contact_lost (G2, G3)", () => {
+    const events = [
+      handshake(T0),
+      action(T0 + 50, "install: started"),
+      ev({
+        kind: "wait_opened",
+        receivedAt: T0 + 50,
+        label: "wait: dependency install",
+        payload: {
+          type: "wait_opened",
+          waitId: "expo-install",
+          waitClass: "dependency_install",
+          unblocker: "dependency install",
+          warnMs: FACTORY_UNCLASSIFIED_WARN_MS,
+          deadlineMs: null,
+        },
+      }),
+    ];
+
+    const beforeLoss = view(events, T0 + 15_000);
+    assert.strictEqual(beforeLoss.state, "waiting_on");
+    assert.strictEqual(beforeLoss.detail, "dependency install");
+    assert.strictEqual(beforeLoss.waitingForMs, 14_950);
+    assert.strictEqual(beforeLoss.nextActor, "builder");
+    assert.strictEqual(beforeLoss.interventionNeeded, false);
+
+    const lostAt120 = view(events, T0 + 130_000);
+    assert.strictEqual(lostAt120.state, "contact_lost");
+    assert.strictEqual(lostAt120.detail, "dependency install");
+    assert.strictEqual(lostAt120.waitingForMs, 129_950);
+    assert.strictEqual(lostAt120.sinceCheckInMs, 130_000);
+    assert.strictEqual(lostAt120.lastAction, "install: started");
+    assert.strictEqual(lostAt120.nextActor, "pm_or_operator");
+    assert.strictEqual(lostAt120.interventionNeeded, true);
+  });
+
+  it("omits detail on contact_lost without open wait and prefers the lost runner's wait (G2)", () => {
+    const noWait = view([handshake(T0), turnStarted(T0)], T0 + 40_000);
+    assert.strictEqual(noWait.state, "contact_lost");
+    assert.isUndefined(noWait.detail);
+    assert.isUndefined(noWait.waitingForMs);
+
+    const emptyUnblocker = view(
+      [
+        handshake(T0),
+        ev({
+          kind: "wait_opened",
+          receivedAt: T0 + 1_000,
+          label: "npm install",
+          payload: {
+            type: "wait_opened",
+            waitId: "w-empty-unblocker",
+            waitClass: "dependency_install",
+            unblocker: "",
+            warnMs: FACTORY_UNCLASSIFIED_WARN_MS,
+            deadlineMs: null,
+          },
+        }),
+      ],
+      T0 + 40_000,
+    );
+    assert.strictEqual(emptyUnblocker.state, "contact_lost");
+    assert.strictEqual(emptyUnblocker.detail, "npm install");
+
+    const child = { emitterId: "session:child", attemptId: "child-attempt", stepId: "child" };
+    const multiRunner = view(
+      [
+        handshake(T0),
+        ev({
+          kind: "wait_opened",
+          receivedAt: T0 + 1_000,
+          label: "wait: parent build",
+          payload: {
+            type: "wait_opened",
+            waitId: "w-parent",
+            waitClass: "build_link",
+            unblocker: "parent build",
+            ...FACTORY_WAIT_THRESHOLDS.build_link,
+          },
+        }),
+        ev({ ...handshake(T0 + 2_000), ...child }),
+        ev({
+          kind: "wait_opened",
+          receivedAt: T0 + 3_000,
+          label: "wait: child lint",
+          payload: {
+            type: "wait_opened",
+            waitId: "w-child",
+            waitClass: "lint",
+            unblocker: "child lint",
+            ...FACTORY_WAIT_THRESHOLDS.lint,
+          },
+          ...child,
+        }),
+        ev({ ...checkIn(T0 + 35_000), ...child }),
+      ],
+      T0 + 40_000,
+    );
+    assert.strictEqual(multiRunner.state, "contact_lost");
+    assert.strictEqual(multiRunner.detail, "parent build");
+  });
+
+  it("classifies nextActor and interventionNeeded for all PM-visible states (G3)", () => {
+    // Working & waiting_unknown -> builder, no intervention.
+    const active = [handshake(T0), turnStarted(T0), ...checkIns(T0 + 10_000, T0 + 60_000)];
+    assert.strictEqual(view(active, T0 + 5_000).nextActor, "builder");
+    assert.strictEqual(view(active, T0 + 5_000).interventionNeeded, false);
+    assert.strictEqual(view(active, T0 + 45_000).state, "waiting_unknown");
+    assert.strictEqual(view(active, T0 + 45_000).nextActor, "builder");
+    assert.strictEqual(view(active, T0 + 45_000).interventionNeeded, false);
+
+    // needs_you & blocked -> pm_or_operator, intervene.
+    const needsYou = view(
+      [
+        handshake(T0),
+        turnStarted(T0),
+        ev({
+          kind: "steer",
+          receivedAt: T0 + 1_000,
+          label: "Confirm deploy",
+          payload: { type: "steer.needs_confirmation", commandId: "c1" },
+        }),
+      ],
+      T0 + 2_000,
+    );
+    assert.strictEqual(needsYou.state, "needs_you");
+    assert.strictEqual(needsYou.nextActor, "pm_or_operator");
+    assert.strictEqual(needsYou.interventionNeeded, true);
+
+    const blocked = view(
+      [
+        handshake(T0),
+        turnStarted(T0),
+        ev({
+          kind: "steer",
+          receivedAt: T0 + 1_000,
+          label: "Adapter cannot deliver",
+          payload: { type: "steer.blocked", commandId: "c2" },
+        }),
+      ],
+      T0 + 2_000,
+    );
+    assert.strictEqual(blocked.state, "blocked");
+    assert.strictEqual(blocked.nextActor, "pm_or_operator");
+    assert.strictEqual(blocked.interventionNeeded, true);
+
+    // idle & paused -> none, no intervention.
+    const ended = [
+      handshake(T0),
+      turnStarted(T0),
+      ev({
+        kind: "action",
+        receivedAt: T0 + 1_000,
+        label: "Turn finished",
+        payload: { type: "action", itemKind: FACTORY_TURN_ENDED },
+      }),
+    ];
+    assert.strictEqual(view(ended, T0 + 2_000).state, "idle");
+    assert.strictEqual(view(ended, T0 + 2_000).nextActor, "none");
+    assert.strictEqual(view(ended, T0 + 2_000).interventionNeeded, false);
+
+    const paused = view(
+      [
+        ...ended,
+        ev({
+          kind: "steer",
+          receivedAt: T0 + 2_000,
+          emitterId: "coordinator:steering:thread",
+          label: "Factory frozen",
+          payload: { type: "control.changed", mode: "freeze" },
+        }),
+      ],
+      T0 + 3_000,
+    );
+    assert.strictEqual(paused.state, "paused");
+    assert.strictEqual(paused.nextActor, "none");
+    assert.strictEqual(paused.interventionNeeded, false);
+  });
+});
