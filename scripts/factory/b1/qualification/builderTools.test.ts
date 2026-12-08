@@ -208,7 +208,9 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
           stepEndedRefusals: [{ commandId: "race-2-second", inWaitWindow: true }],
         },
         deliveryAnomalies: {
-          withdrawnAfterDelivery: { commandIds: ["race-2-late"], events: 1 },
+          withdrawnAfterDelivery: { commandIds: ["race-2-late"], withoutEvent: [] },
+          withdrawnAdapterError: [],
+          strayTooLateEvents: [],
           duplicates: ["race-2-twice"],
           unconfirmed: { continuations: [], events: 0 },
         },
@@ -258,6 +260,10 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
     assert.include(
       report,
       "- race-2 (codex): withdrawn after delivery 1 (race-2-late); condition-4 duplicates **1** (race-2-twice); unconfirmed continuations 0, `steer.continuation_unconfirmed` events 0.",
+    );
+    assert.include(
+      report,
+      "  - race-2: withdrawn after an `adapter_error`, so it may already have reached the agent, 0 (Fable 00:55 UTC).",
     );
     assert.include(
       report,

@@ -566,7 +566,7 @@ export function renderB1Report(input: B1ReportInput): string {
     "",
     "## Withdrawals after delivery, condition-4 duplicates and unconfirmed continuations (Fable 23:13 and 23:40 UTC)",
     "",
-    "Counted per run from the trial's database. A Send withdrawn after delivery reads delivered, withdrawn too late. A Send claimed again that reached the agent twice is a known defect, and each goes to Fable. An unconfirmed continuation is one whose send the factory could not confirm, with its failed checks.",
+    "Counted per run from the trial's database. A Send withdrawn after delivery reads delivered, withdrawn too late. A withdrawn `adapter_error` Send keeps its state and may already have reached the agent; it is counted on its own line (Fable 00:55 UTC). A Send claimed again that reached the agent twice is a known defect, and each goes to Fable. An unconfirmed continuation is one whose send the factory could not confirm, with its failed checks.",
     "",
     ...(builderTools.length === 0
       ? ["- No trial databases read."]
