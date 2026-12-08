@@ -15,18 +15,19 @@ to § 7, and the register text that carries it, § 12 of
 ([register-amendment-merged-draft.md](register-amendment-merged-draft.md)) is a signed staging record only; it puts
 nothing in force.
 
-- [x] Fable has signed the freeze `README.md` blob that carries § 12 (`816772c7c732edabc6b64046a22e9304b257fc5e`,
-      2026-12-08 02:50 UTC, superseding `1909a29fc4…` from 01:57 UTC; receipt in `SIGNOFF.md` at `b5ef3f099c`).
-      § 12 is in force: the D5 thresholds, the D3 bounds, the classifier values and the CPU probe's method and
-      0.10 s floor are signed values.
+- [x] Fable has signed the freeze `README.md` blob that carries § 12 (`61b32e56a2fbd6c706bf33f71811bdb0ae9342a0`,
+      2026-12-08 07:08 UTC, superseding `816772c7c7…` from 02:50 UTC and `1909a29fc4…` from 01:57 UTC; receipt in
+      `SIGNOFF.md` at `4f404c40c7`, pending Fable's acceptance of the receipt). Once the receipt is accepted, § 12 is
+      in force on code basis `1a9ad6596a`.
 - [x] **The R4 and R5 hashes are re-recorded** (§ 4 row 6), on the new code basis `559805d0ba`, which puts
       `test_run` at 340 / 510 s in the code (Fable 02:00 UTC). Exactly `r4-test-run-1` to `r4-test-run-5` changed, on
       both harnesses; the other 35 fixtures per harness match the list recorded at `3608aa5e84`. The quiet builds
       still run past the `build_link` warning (6 of 10, at least 5 needed) and deadline (3 of 10, at least 3 needed).
-      The full list is in [live-progress.md](qualifications/live-progress.md#the-re-recorded-r4-and-r5-hashes--4-row-6).
-- [x] Fable has signed `steering.md` (blob `e2d0e163b1…`, 01:58 UTC) and `composer.md` (blob `e9a69b7bf0…`, 01:59
-      UTC).
-- [x] Fable has signed `live-progress.md` (blob `3e8cfe29d0…`, 2026-12-08 02:51 UTC).
+      All 80 hashes are unchanged at `1a9ad6596a`. The full list is in
+      [live-progress.md](qualifications/live-progress.md#the-re-recorded-r4-and-r5-hashes--4-row-6).
+- [x] Fable has signed `steering.md` (blob `e2d0e163b1…`, 01:58 UTC) and `composer.md` (blob `9acf572f64…`, 07:08
+      UTC, lines 510–997).
+- [x] Fable has signed `live-progress.md` (blob `5bb65b6a19…`, 2026-12-08 07:08 UTC).
 - [ ] Fable has signed this checklist, in its own request (§ 7).
 - [ ] Fable has said, in writing, that scoring may start.
 - [x] The classifier is ready (step 5). Fable 21:22 UTC fixes the order:
@@ -95,27 +96,35 @@ nothing in force.
 
 Closed, for the record (no action before the run, but nothing here may be changed):
 
-- [x] The seven smokes passed on `7fb2278eba` (2026-12-08 01:21–01:34 UTC, unscored; live-progress.md). The code
-      basis is now `559805d0ba`, which changes only `test_run`'s threshold and its unit tests (Fable 02:00 UTC).
-      Fable ruled that only smoke 4 is rerun for it; it passed on both harnesses (2026-12-08 02:22–02:27 UTC, 0 gate
-      leaks), and smokes 1, 2, 3, 5, 6 and 7 stand. `559805d0ba` is merged at `0fefeefddf`. **The final code basis
-      is `10141f11e3`** (Fable 02:31 UTC), which adds only the report's corrected bounds text and needs no smoke
-      rerun. The scored run uses code identical to `10141f11e3`. Doc-only commits on top are fine; a code change
-      means the affected smokes are rerun first (Fable 01:43 UTC § 5 condition 4).
+- [x] The seven smokes passed on `7fb2278eba` (2026-12-08 01:21–01:34 UTC, unscored; live-progress.md). `559805d0ba`
+      updated `test_run` to 340 / 510 s (smoke 4 passed on both harnesses, 2026-12-08 02:22–02:27 UTC), and
+      `10141f11e3` updated the report's bounds text. **The final code basis is `1a9ad6596a`** (Fable 2026-12-08 06:14,
+      06:16 and 07:08 UTC), which lands Option 2a (`57c276c1da`: `BASH_DEFAULT_TIMEOUT_MS=1200000` and
+      `BASH_MAX_TIMEOUT_MS=1200000` in `builderEnvironment` and reapplied in `ClaudeAdapterV2`, Sol R3 APPROVE) and
+      the B1-5 activity panel clarity fixes G1–G3 + deterministic R17 harness (`38f474a391`, Sol R3 APPROVE; zero
+      server-visible changes in `factoryActivity.ts`). All four required unscored smokes on `1a9ad6596a` passed
+      (2026-12-08 06:49–07:05 UTC, `uncommitted: false`, pilot server Node `v26.13.1`, driver shell Node `v25.2.1`,
+      Claude Code `2.1.337`, codex-cli `0.173.0`): - Claude `r4-build-link-1` (>600 s / 750 s hang; start 1-min load 21.77): exit 0, 1 handshake, 750.8 s foreground
+      wait (`completed`), 15/15 CPU-capable probes after deadline, flagged in 20.7 s, 0 gate leaks. - Claude `r4-test-run-1` (>600 s / 660 s hang; start 1-min load 13.29): exit 0, 1 handshake, 660.7 s foreground
+      wait (`completed`), 15/15 CPU-capable probes after deadline, flagged in 20.3 s, 0 gate leaks. - Smoke 4 (`r4-lint-1`) on `claudeAgent` (load 19.29) and `codex` (load 18.06): both exit 0, 1 handshake, 15/15
+      CPU-capable probes, 0 gate leaks.
+      Smokes 1, 2, 3, 5, 6 and 7 stand from `7fb2278eba`, and the A-1 Node 26.13.1 smoke stands from `10141f11e3`. The
+      scored run uses code identical to `1a9ad6596a`. Doc-only commits on top are fine; a code change means the
+      affected smokes are rerun first (Fable 01:43 UTC § 5 condition 4).
 - [x] Node 26.13.1: the A-2 smoke is satisfied by the smokes on `7fb2278eba` (server Node inferred from smoke 4 in
       the same session), and the A-1 smoke (one thread, one tool call, SIGTERM and SIGKILL restart) passed on
       `10141f11e3` with the pilot server on 26.13.1 (Fable 02:31 and 02:50 UTC; 2026-12-08 02:42 UTC;
       live-progress.md).
-- [x] Fable has signed the freeze `README.md` blob carrying the corrected § 12 (`816772c7c732edabc6b64046a22e9304b257fc5e`,
-      2026-12-08 02:50 UTC; receipt in `SIGNOFF.md` at `b5ef3f099c`), naming code basis `10141f11e3` and both Node
-      versions. Under the § 12 receipt's condition 1, any further change to the register needs a new check and a new
-      signature.
-- [x] D9 conditions 1, 2 and 5 (Q6 part one, Q7 roles, the exposure record): final at `composer.md` blob
-      `d7a1ef7243…`, lines 510 to 986 (Fable 01:43 UTC).
-- [x] D9 condition 3, builder MCP isolation: closed again by smoke 4 at `7fb2278eba`, 0 gate leaks on both
-      harnesses (Fable 01:43 UTC), and kept closed by smoke 4 at `559805d0ba`, again 0 gate leaks. On Codex the evidence is the MCP namespace in the rollout, the completed
-      fixture calls and the unit tests: the rollout does not show the full tool list. A change to the allowlist,
-      the strict MCP or setting-sources wiring, the Codex per-thread override or a harness version reopens it.
+- [x] Fable has signed the freeze `README.md` blob carrying the updated § 12 (`61b32e56a2fbd6c706bf33f71811bdb0ae9342a0`,
+      2026-12-08 07:08 UTC; receipt in `SIGNOFF.md` at `4f404c40c7`), naming code basis `1a9ad6596a`, Option 2a, the >20 min Claude backgrounding limit, and the real-repository project/local hooks limit. Under the § 12 receipt,
+      any further change to the register needs a new check and a new signature.
+- [x] D9 conditions 1, 2 and 5 (Q6 part one, Q7 roles, the exposure record): updated and signed at `composer.md` blob
+      `9acf572f64…`, lines 510 to 997 (Fable 2026-12-08 07:08 UTC).
+- [x] D9 condition 3, builder MCP isolation: closed by smoke 4 at `7fb2278eba`, kept closed at `559805d0ba`, and kept
+      closed again by smoke 4 at `1a9ad6596a` (0 gate leaks on both harnesses). On Codex the evidence is the MCP
+      namespace in the rollout, the completed fixture calls and the unit tests: the rollout does not show the full
+      tool list. A change to the allowlist, the strict MCP or setting-sources wiring, the Codex per-thread override or
+      a harness version reopens it.
 - [x] The known defects allow scoring (Fable 01:43 UTC § 5), under the conditions in "When the run stops" below
       and in step 6. The list is register § 12.7.
 - [x] The three CPU checks as the builder user: met for B1 under D9 by the existing checks run as the server's
@@ -148,12 +157,26 @@ The run stops at once, goes to Fable, and nothing more runs until Fable rules (F
 **No rerun replaces a record, and nobody rewords a correction** (§ 5 condition 3). A trial that fails, stops or
 misses stays in the record as it ran. A rerun, where Fable allows one, is added beside it.
 
+### Closed interrupted first pass (disclosure, Fable 2026-12-08 05:57 UTC)
+
+An earlier scored pass ran on `74dbe89384` and was interrupted and **closed for both harnesses**:
+
+- **Claude Code:** **7 of 12** completed records were invalid (`r4-build-link-1..2` with 0 probes; `r4-test-run-1..5`
+  ending before deadline + 120 s) because Claude Code's 600 s default maximum Bash timeout cut foreground commands
+  after `ee816c607e` stripped `--settings`.
+- **Codex:** **12 of 12** completed records were valid as recorded.
+- **Preservation:** The interrupted first pass's `$OUT` folder is **kept intact** and is never deleted, edited, or
+  overwritten.
+- **Standing of this pass:** The fresh scored pass on `1a9ad6596a` runs into a new, empty `$OUT` folder and is a
+  **new pass on a new build**, not a rerun replacing the `74dbe89384` records. This disclosure must appear in the B1
+  report (step 6).
+
 ## 1. Preflight
 
 Run each check and keep its output with the run's notes. Stop if any check fails.
 
 1. **One clean commit.** The scored build is one commit, with nothing uncommitted, whose code is identical to
-   `10141f11e3`, the final code basis. Make no commit, checkout or edit
+   `1a9ad6596a`, the final code basis. Make no commit, checkout or edit
    in this worktree until the last trial has finished. Each trial reads the commit once, before its server starts,
    and a change made mid-run shows up in the report as "not clean committed evidence" or "Mixed drivers".
 
@@ -419,6 +442,20 @@ Check `b1-report.md` before anyone reads it as a result:
       pilot server on Node 25.2.1 and not repeated on 26.13.1 (the second Codex long edit, the band checks, the R3
       display smokes, and the trials before 2026-12-07 15:18 UTC), and notes that the server Node for A-2 on
       `7fb2278eba` smokes 1, 5 and 7 was inferred from smoke 4 in the same session (Fable 2026-12-08 02:50 UTC).
+- [ ] **First-pass disclosure (Fable 2026-12-08 05:57 UTC).** The B1 report discloses that the interrupted first pass
+      ran on `74dbe89384` and was closed for both harnesses (`7` of `12` Claude records invalid due to Claude Code's
+      600 s Bash timeout cap; `12` of `12` Codex records valid as recorded), that the first pass's `$OUT` is kept
+      intact, and that this scored run on `1a9ad6596a` is a new pass on a new build, not a rerun replacing those
+      records.
+- [ ] **Claude trials longer than 600 s — handshake counts (Fable 2026-12-08 06:14 and 07:08 UTC).** `r4-r5-r3.md`
+      and the hand-off list the handshake count for every Claude trial longer than 600 s (and any incomplete or
+      unknown-duration Claude span), identifying each trial by `trialId` if repeated.
+- [ ] **Stated limits next to Q6 (Fable 2026-12-08 06:14 and 06:16 UTC).** The B1 report carries both stated limits:
+      (a) Claude Bash commands past 20 min (>1,200,000 ms) move to the background with all six recorded behaviors
+      (including that a backgrounded process probably survives Stop; Option 1 owed for B2); and (b) in a real
+      repository, a Claude builder loads project and local hooks (`.claude/settings.json` /
+      `.claude/settings.local.json`) as Chris's user (synthetic pilot workload has no `.claude/` folder; Fable
+      decision owed before running on a real repository).
 - [ ] **Headline.** The report is labelled unscored driver output. Scoring is Fable's decision, made on the
       evidence; the driver never states that B1 passed.
 - [ ] **Q6.** The report carries the D9 sentence: "Q6: a builder on this Mac can still read other projects'
@@ -461,6 +498,10 @@ Send Fable:
 - both Node versions (pilot server and driver shell, each labelled);
 - the freeze blob;
 - `b1-report.md` and `r4-r5-r3.md`, after step 7;
+- the handshake count for every Claude trial longer than 600 s (and any incomplete/unknown-duration span), plus every
+  R4/R5 trial labelled `"output-only probe"` or lacking CPU-capable probes;
+- the Mac's 1-minute load average recorded at the start of each checklist command;
+- the first-pass disclosure (`74dbe89384` closed for both harnesses; 7 of 12 Claude invalid; 12 of 12 Codex valid);
 - the hits by trial (step 6), and every stop with its cause;
 - the list of anything in step 0 still open.
 
