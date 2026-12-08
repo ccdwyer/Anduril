@@ -5,7 +5,11 @@ import {
   type OrchestrationV2StoredEvent,
   type ThreadId,
 } from "@t3tools/contracts";
-import { factoryActivityViewAt, factoryProbeCoverage } from "@t3tools/shared/factoryActivity";
+import {
+  FACTORY_WAIT_THRESHOLDS,
+  factoryActivityViewAt,
+  factoryProbeCoverage,
+} from "@t3tools/shared/factoryActivity";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -207,6 +211,9 @@ it.effect("re-reads a spoiled read against an existing baseline and measures the
   }),
 );
 
+/** 10 s past `test_run`'s deadline in force, so a wait opened that long ago is probed. */
+const PAST_TEST_RUN_DEADLINE_MS = FACTORY_WAIT_THRESHOLDS.test_run.deadlineMs! + 10_000;
+
 it.layer(layer)("FactoryMonitor", (it) => {
   it.effect("checks in on a live runner without moving the last useful action", () =>
     Effect.gen(function* () {
@@ -231,8 +238,7 @@ it.layer(layer)("FactoryMonitor", (it) => {
   it.effect("probes a breached wait from output growth and flags three no-progress probes", () =>
     Effect.gen(function* () {
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
-      // test_run's deadline is 60 s.
-      yield* startTestRun("hang", 70_000);
+      yield* startTestRun("hang", PAST_TEST_RUN_DEADLINE_MS);
       const state: { live: boolean; progressed: boolean | undefined } = {
         live: true,
         progressed: true,
@@ -254,6 +260,9 @@ it.layer(layer)("FactoryMonitor", (it) => {
       ]);
       assert.deepStrictEqual(tracked[0], ["hang\u0000item:hang-cmd", "hang-cmd"]);
       const projection = yield* coordinator.readProjection("hang" as FactoryRequestId);
+      // Register § 12.1, D5: `test_run` warns at 340 s with a 510 s deadline.
+      const wait = projection.openWaits["item:hang-cmd"];
+      assert.deepStrictEqual([wait?.warnMs, wait?.deadlineMs], [340_000, 510_000]);
       const view = factoryActivityViewAt(projection, yield* coordinator.now);
       assert.strictEqual(view.state, "appears_stuck");
     }),
@@ -262,7 +271,7 @@ it.layer(layer)("FactoryMonitor", (it) => {
   it.effect("records an unseen interval as unknown, which breaks a no-progress run", () =>
     Effect.gen(function* () {
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
-      yield* startTestRun("unseen", 70_000);
+      yield* startTestRun("unseen", PAST_TEST_RUN_DEADLINE_MS);
       const state: { live: boolean; progressed: boolean | undefined } = {
         live: true,
         progressed: false,
@@ -301,7 +310,7 @@ it.layer(layer)("FactoryMonitor", (it) => {
   it.effect("reads a quiet build that uses CPU as progress and a hang as stuck (B1-4 CPU)", () =>
     Effect.gen(function* () {
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
-      yield* startTestRun("quiet", 70_000);
+      yield* startTestRun("quiet", PAST_TEST_RUN_DEADLINE_MS);
       let cpu: FactoryCpuSample = { measured: false, cause: "no_baseline" };
       const { sources } = scripted({ live: true, progressed: false });
       const withCpu: FactoryMonitorSources = {
@@ -354,7 +363,7 @@ it.layer(layer)("FactoryMonitor", (it) => {
   it.effect("never reads no progress while the CPU signal applies but is unknown", () =>
     Effect.gen(function* () {
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
-      yield* startTestRun("blind", 70_000);
+      yield* startTestRun("blind", PAST_TEST_RUN_DEADLINE_MS);
       const { sources } = scripted({ live: true, progressed: false });
       const withCpu: FactoryMonitorSources = {
         ...sources,
@@ -398,7 +407,7 @@ it.layer(layer)("FactoryMonitor", (it) => {
     Effect.gen(function* () {
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
       const sql = yield* SqlClient.SqlClient;
-      yield* startTestRun("shared", 70_000);
+      yield* startTestRun("shared", PAST_TEST_RUN_DEADLINE_MS);
       let cpu: FactoryCpuSample = {
         measured: false,
         cause: "no_baseline",
@@ -481,7 +490,7 @@ it.layer(layer)("FactoryMonitor", (it) => {
 
   it.effect("sends neither check-ins nor probes while the session is not live", () =>
     Effect.gen(function* () {
-      yield* startTestRun("gone", 70_000);
+      yield* startTestRun("gone", PAST_TEST_RUN_DEADLINE_MS);
       const before = (yield* labels("gone")).length;
       const { sources } = scripted({ live: false, progressed: true });
       yield* monitorTick(sources);
@@ -517,7 +526,7 @@ it.layer(layer)("FactoryMonitor", (it) => {
 
   it.effect("does not probe a command that has not started", () =>
     Effect.gen(function* () {
-      yield* startTestRun("queued", 70_000, "pending");
+      yield* startTestRun("queued", PAST_TEST_RUN_DEADLINE_MS, "pending");
       const { sources } = scripted({ live: true, progressed: false });
       for (let tick = 0; tick < 4; tick++) yield* monitorTick(sources);
       // Check-ins continue; no probe can make a pending command look stuck.

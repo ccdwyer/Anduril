@@ -181,8 +181,19 @@ const merge = (...groups: ReadonlyArray<ReadonlyArray<FactoryEvent>>) =>
     .toSorted((left, right) => left.receivedAt - right.receivedAt || left.seq - right.seq)
     .map((event, index) => ({ ...event, seq: index + 1 }) as FactoryEvent);
 
+/**
+ * The report reads a hang's deadline from its fixture and the wait's from its `wait_opened`
+ * payload, so these tests pin a 45 s warning and 60 s deadline instead of the `test_run` values in
+ * force (register § 12.1, D5).
+ */
+const TEST_RUN_FIXTURE = { warnMs: 45_000, deadlineMs: 60_000 } as const;
+const testRunHang = (): QualificationFixture => ({
+  ...fixture("r4-test-run-1"),
+  ...TEST_RUN_FIXTURE,
+});
+
 describe("B1-20 report", () => {
-  const testHang = fixture("r4-test-run-1");
+  const testHang = testRunHang();
   const openTest = (at: number) =>
     ev(
       "wait_opened",
@@ -192,7 +203,7 @@ describe("B1-20 report", () => {
         waitId: "w",
         waitClass: "test_run",
         unblocker: "tests",
-        ...FACTORY_WAIT_THRESHOLDS.test_run,
+        ...TEST_RUN_FIXTURE,
       },
       { label: "npm test" },
     );
@@ -970,14 +981,14 @@ describe("B1-20 steering checks (Fable 16:53, 17:17, 17:24)", () => {
           waitId: "w",
           waitClass: "test_run",
           unblocker: "tests",
-          ...FACTORY_WAIT_THRESHOLDS.test_run,
+          ...TEST_RUN_FIXTURE,
         },
         { label: "npm test" },
       ),
       ev("wait_closed", T0 + 290_000, { type: "wait_closed", waitId: "w", outcome: "completed" }),
       attemptEnded(T0 + 300_000),
     ]);
-    return analyzeTrial(fixture("r4-test-run-1"), { ...record(events), steering });
+    return analyzeTrial(testRunHang(), { ...record(events), steering });
   };
   const gap = (requestId: string | null, afterSequence: number, throughSequence: number) => ({
     cause: "thread-deleted",

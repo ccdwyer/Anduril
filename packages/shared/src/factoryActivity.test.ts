@@ -22,6 +22,11 @@ const decodeProjection = Schema.decodeUnknownSync(FactoryActivityProjection);
 
 const MIN = 60_000;
 const T0 = 1_000_000;
+/**
+ * The fold reads a wait's thresholds from its `wait_opened` payload, so these tests pin their own
+ * 45 s warning and 60 s deadline instead of the `test_run` values in force (register § 12.1, D5).
+ */
+const TEST_RUN_FIXTURE = { warnMs: 45_000, deadlineMs: 60_000 } as const;
 
 let seq = 0;
 const ev = (partial: {
@@ -261,7 +266,7 @@ describe("factoryActivity waits (B1-4)", () => {
         waitId: "w1",
         waitClass: "test_run",
         unblocker: "Tests",
-        ...FACTORY_WAIT_THRESHOLDS.test_run,
+        ...TEST_RUN_FIXTURE,
       },
     });
   const probe = (at: number, result: "progress" | "no_progress") =>
@@ -573,7 +578,7 @@ describe("factoryActivity waits (B1-4)", () => {
               waitClass: "test_run",
               unblocker: "tests",
               commandKey: key,
-              ...FACTORY_WAIT_THRESHOLDS.test_run,
+              ...TEST_RUN_FIXTURE,
             },
           }),
         );
