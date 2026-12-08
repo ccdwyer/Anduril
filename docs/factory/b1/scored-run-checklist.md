@@ -95,9 +95,16 @@ Closed, for the record (no action before the run, but nothing here may be change
 - [x] The seven smokes passed on `7fb2278eba` (2026-12-08 01:21–01:34 UTC, unscored; live-progress.md). The code
       basis is now `559805d0ba`, which changes only `test_run`'s threshold and its unit tests (Fable 02:00 UTC).
       Fable ruled that only smoke 4 is rerun for it; it passed on both harnesses (2026-12-08 02:22–02:27 UTC, 0 gate
-      leaks), and smokes 1, 2, 3, 5, 6 and 7 stand. The scored run uses code identical to `559805d0ba`, or the merge
-      commit that carries it once Fable has that SHA. Doc-only commits on top are fine; a code change means the
-      affected smokes are rerun first (Fable 01:43 UTC § 5 condition 4).
+      leaks), and smokes 1, 2, 3, 5, 6 and 7 stand. `559805d0ba` is merged at `0fefeefddf`. **The final code basis
+      is `10141f11e3`** (Fable 02:32 UTC), which adds only the report's corrected bounds text and needs no smoke
+      rerun. The scored run uses code identical to `10141f11e3`. Doc-only commits on top are fine; a code change
+      means the affected smokes are rerun first (Fable 01:43 UTC § 5 condition 4).
+- [x] Node 26.13.1: the A-2 smoke is satisfied by the smokes on `7fb2278eba`, and the A-1 smoke (one thread, one
+      tool call, SIGTERM and SIGKILL restart) passed on `10141f11e3` with the pilot server on 26.13.1 (Fable 02:32
+      UTC; 2026-12-08 02:42 UTC; live-progress.md).
+- [ ] Fable has signed the freeze `README.md` blob carrying the corrected § 12 (code basis `10141f11e3` and the
+      Node facts). Under the § 12 receipt's condition 1, any change to the register needs a new check and a new
+      signature.
 - [x] D9 conditions 1, 2 and 5 (Q6 part one, Q7 roles, the exposure record): final at `composer.md` blob
       `d7a1ef7243…`, lines 510 to 986 (Fable 01:43 UTC).
 - [x] D9 condition 3, builder MCP isolation: closed again by smoke 4 at `7fb2278eba`, 0 gate leaks on both
@@ -141,7 +148,7 @@ misses stays in the record as it ran. A rerun, where Fable allows one, is added 
 Run each check and keep its output with the run's notes. Stop if any check fails.
 
 1. **One clean commit.** The scored build is one commit, with nothing uncommitted, whose code is identical to
-   `559805d0ba`. Make no commit, checkout or edit
+   `10141f11e3`, the final code basis. Make no commit, checkout or edit
    in this worktree until the last trial has finished. Each trial reads the commit once, before its server starts,
    and a change made mid-run shows up in the report as "not clean committed evidence" or "Mixed drivers".
 
@@ -176,13 +183,28 @@ Run each check and keep its output with the run's notes. Stop if any check fails
    codex --version
    ```
 
-5. **Models.** `claude-haiku-5-5` for `claudeAgent` and `gpt-6-luna` for `codex`, as in the register.
+5. **Node versions, both recorded and labelled.** Record the **pilot server's** Node and the **driver shell's**
+   Node in the run's notes, each with its label. The pilot server must be on 26.13.1, the version in
+   `package.json` `engines`; any other version stops the run before it starts. The driver shell is on 25.2.1.
+
+   ```bash
+   export PILOT_PATH="$HOME/.local/bin:$HOME/.local/share/vite-plus/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+   node --version   # driver shell
+   bash -c 'source docs/factory/b1/pilot/pilot.sh && env -i PATH="$PILOT_PATH" node --version'   # pilot server
+   ```
+
+   Without the `export`, `pilot.sh` gives the pilot server the driver shell's own `node`, which is 25.2.1 under
+   nvm. The vite-plus `node` shim in that path reads `package.json` `engines` and runs 26.13.1. Set it in the shell
+   that runs the driver, and stop if the second command does not print `v26.13.1`. Every R4 and R5 trial record
+   also stores the pilot server's Node (`nodeVersion`); each must read `v26.13.1`.
+
+6. **Models.** `claude-haiku-5-5` for `claudeAgent` and `gpt-6-luna` for `codex`, as in the register.
    **Classifier.** Export the classifier Fable fixed after the calibration in the shell that runs every command
    below, for example `export T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`. The driver passes
    it to each pilot server. Unset, there is no classifier and every hold stays ambiguous. Keep the same value for
    the whole run, and record it in the run's notes.
 
-6. **Output folder.** Keep all records in one folder outside the repository, for example under the operator's
+7. **Output folder.** Keep all records in one folder outside the repository, for example under the operator's
    scratch space. Every command below writes into its own subfolder of `$OUT`, and `b1-report` reads them all.
    Raw records stay local and are never committed: they hold attempt and thread ids.
 

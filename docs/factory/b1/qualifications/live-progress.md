@@ -118,9 +118,10 @@ A probe that can see CPU time is a § 11 prerequisite for:
       "Output is still growing" (output and CPU, 9961 ms), then "Still using CPU" three times (9996, 9560,
       9248 ms). No unknown probe. Then "Ran npm", "Turn finished", "Attempt ended". Reply: 3 tests passed,
       the soak test took 100,054 ms. The home was removed afterwards.
-- **Not done (scoring prerequisites).** Fable's signature on the floor and method in the register amendment;
-  the three checks re-run with the helper running as the builder user (Q6, waits on Steering's builder-user
-  setup); the § 11 items.
+- **Since signed (2026-12-08).** The probe's method and its 0.10 s floor are signed values: Fable signed register
+  § 12 at 01:57 UTC (§ 12.1). The three checks re-run as the builder user are ruled met for B1 under D9 by the
+  existing checks run as the server's user (Fable 01:43 UTC § 4 row 2); the row returns if run-as is ever used.
+  See [the open-rows table](#the-open-rows--4).
 - **Done since.** The B1-20 report lists, per harness, unknown probes by cause and probes whose CPU reading was
   unknown by cause (`ba2952604f`). The Sol nit is closed. A second re-read unit test spoils the read while a
   baseline is held; the re-read then measures the delta instead of reporting `process_changed`.
@@ -303,7 +304,8 @@ trial ran in its own guarded pilot home through `driver.ts run … --display`, w
 the built web app. Each home was removed afterwards.
 
 - Node: v25.2.1. This is the pilot's server Node, read by `env -i PATH="$PILOT_PATH" node --version`. It is not the
-  26.13.1 that § 11 names for scored runs.
+  26.13.1 that § 11 names for scored runs. Records from 2026-12-07 21:55 UTC on read 26.13.1; see
+  [the Node versions](#node-versions-the-a-1-smoke-on-26131-and-the-final-code-basis-fable-0232-utc-2026-12-08).
 - Codex: CLI 0.173.0, model gpt-6-luna, settings `--disable hooks --disable plugins --disable apps --disable
   memories -c notify=[]`, with all 9 configured MCP servers off.
 - Claude: claude-haiku-5-5, settings `--settings <home>/claude-nohooks.json --strict-mcp-config`, with hooks off and
@@ -2171,8 +2173,9 @@ approved one code change under six conditions. Commit `559805d0ba`, on `0e59ca42
 - Tests: `factoryActivity.test.ts` 44/44; `apps/server` `src/factory/` 663 passed, 1 skipped; `apps/web`
   `src/factory/` 135/135; `scripts` qualification 196/196; `vp run typecheck` 44/44.
 
-**`559805d0ba` replaces `7fb2278eba` as the code basis** for scored runs (§ 12.10 condition 4). The merge commit
-that carries it on `factory/integration` goes to Fable once it exists.
+**`559805d0ba` replaced `7fb2278eba` as the code basis** for scored runs (§ 12.10 condition 4). It is merged at
+`0fefeefddf`. The final code basis is `10141f11e3`, one commit on top that changes only the report's bounds text
+([below](#node-versions-the-a-1-smoke-on-26131-and-the-final-code-basis-fable-0232-utc-2026-12-08)).
 
 ### The re-recorded R4 and R5 hashes (§ 4 row 6)
 
@@ -2279,10 +2282,99 @@ databases, scratch output only, Claude Code 2.1.337 and codex-cli 0.173.0.
 - As on `7fb2278eba`, this `run` trial does not enable the publish fixture, so the fixture tool's presence rests on
   the steering smokes there.
 - **D9 condition 3 stays closed** at `559805d0ba`.
-- **The Node version, for Fable.** Both trial records, here and on `7fb2278eba`, read Node `v26.13.1` for the pilot
-  server, from its own `PATH`. The driver's shell ran Node 25.2.1. Register § 12.3 and § 12.8 say every run so far
-  used 25.2.1; that sentence describes the driver's shell, not the pilot server. Fable rules on whether the A-1 and
-  A-2 smoke on 26.13.1 is owed.
+- **The Node version.** Both trial records, here and on `7fb2278eba`, read Node `v26.13.1` for the pilot server,
+  from its own `PATH`; the driver's shell ran Node 25.2.1. Fable ruled at 02:32 UTC, and the facts are in
+  [the next section](#node-versions-the-a-1-smoke-on-26131-and-the-final-code-basis-fable-0232-utc-2026-12-08).
+
+**Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## Node versions, the A-1 smoke on 26.13.1 and the final code basis (Fable 02:32 UTC; 2026-12-08)
+
+**Ruling.** Claude Fable 5.2, an AI model, ruled as Chris's single delegate on 2026-12-08 at 02:32 UTC, with no
+independent second reviewer and **no permission to score yet**. As relayed by the Factory PM, Fable read this file
+in full, confirmed that D9 condition 3 stays closed at `0fefeefddf`, ruled that **the A-2 smoke on 26.13.1 is
+satisfied** by the smokes on `7fb2278eba`, and asked for: the report's stale bounds text fixed as the final code
+commit; the A-1 smoke on 26.13.1 on that commit; the Node facts from this builder's records; and the register,
+this file and the checklist corrected.
+
+### The final code basis: `10141f11e3`
+
+- `scripts/factory/b1/qualification/b1Report.ts`: the six D5 and D3 rows of the report's bounds table said "in
+  force when Fable signs the merged amendment". They now say "in force under register § 12 (signed by Fable on
+  2026-12-08 at 01:57 UTC)". `b1Report.test.ts` checks the `test_run` row and that the old phrase is gone. Nothing
+  else changed.
+- Sol R1 (`gpt-6.2-sol`, medium): **CHANGES**, one finding marked blocker: the first wording, "in force since Fable
+  signed register § 12 (2026-12-08 01:57 UTC)", implied that § 12 took effect at the signature, while `SIGNOFF.md`
+  condition 2 puts it in force once `factory/integration` carries the blob with its receipt. Sol's exact
+  replacement wording was applied; no second round was run.
+- `driver.ts hashes` is unchanged byte for byte from the list recorded at `559805d0ba`.
+- Fable ruled that this change needs no smoke rerun. The smokes stand: 1, 2, 3, 5, 6 and 7 on `7fb2278eba`, and 4
+  on `559805d0ba`.
+
+### Tests, and the Node each ran under
+
+The vitest runs use the Node on the shell's `PATH`. In this builder's shell that is 25.2.1 unless a 26.13.1
+`PATH` is put first.
+
+| Suite                                                    | Node 25.2.1                                            | Node 26.13.1          |
+| -------------------------------------------------------- | ------------------------------------------------------ | --------------------- |
+| `scripts` `factory/b1/qualification/`                    | 196/196                                                | 196/196               |
+| `packages/shared` `factoryActivity.test.ts`              | 44/44                                                  | 44/44                 |
+| `apps/server` `src/factory/`                             | 663 passed, 1 skipped                                  | 663 passed, 1 skipped |
+| `packages/shared` `nodeSqliteClient.test.ts`             | 20/21: one failure, `checkpointer.on` of undefined     | **21/21**             |
+| `apps/server` `orchestration-v2/ProjectionStore.test.ts` | 46/47: one failure, `statement.stat` is not a function | **47/47**             |
+| `vp run typecheck`                                       | 44/44                                                  | not run               |
+
+The two failures under 25.2.1 are Node API gaps, not factory code: both files pass 68/68 under 26.13.1, the
+version in `package.json` `engines`.
+
+### The A-1 smoke on 26.13.1 (2026-12-08 02:42 UTC, unscored)
+
+One run on `10141f11e3` with a clean tree, in a disposable pilot home made by the pilot helper, scratch output
+only. Pilot server Node **v26.13.1**; driver shell Node **v25.2.1**; Claude Code 2.1.337, `claude-haiku-5-5`.
+
+| Step                 | Result                                                                                                                                                          |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One thread, one tool | Completed: one `command_execution` item (`echo a1-node26-ok`), plus T3's own workspace-preparation item; reply `a1-node26-ok`; 1 completed run                  |
+| SIGTERM restart      | The server exited after "shutdown reconciliation completed"; on restart, recovery stats all zero; a fresh read showed the thread `completed`, 1 run, 2 messages |
+| SIGKILL restart      | The server was gone at once; on restart, recovery stats all zero; a fresh read showed the thread `completed`, 1 run, 2 messages                                 |
+
+**A-1 passed.** The home was removed and the tree stayed clean. Three earlier attempts stopped on the smoke
+script's own faults before any restart was judged: it read the setup helper's output wrongly, it ran the helper
+under `set -u`, and it matched the server's command line too narrowly. They are kept in scratch and not counted.
+
+**A finding on the pilot helper.** `pilot_stop` signals the server only if its command line starts with a bare
+`node`. Under the vite-plus `node` shim, the server runs as an absolute Node path, so `pilot_stop` refuses ("PID …
+is not this home's server"). That is the line printed three times per trial in the smokes on `7fb2278eba` and
+`559805d0ba`. No pilot server was left running after those smokes. This is reported, not changed.
+
+### Node versions in this builder's records (Fable 02:32 UTC § 2.1)
+
+- **How the pilot server gets its Node.** The pilot helper puts the directory of whatever `node` the calling shell
+  finds onto the server's `PATH`. Under the vite-plus `node` shim, a server started under `env -i` gets 26.13.1,
+  the version in `package.json` `engines`. A shell that finds nvm's 25.2.1 first gives the server 25.2.1. The
+  A-1 smoke exported `PILOT_PATH` with the vite-plus directory in place of nvm's, so its driver shell stayed on
+  25.2.1 and its server ran 26.13.1; the checklist's preflight now does the same. The driver records the server's Node on every R4 and R5 trial; drill, race, steer, stop, fence and calibration
+  records have no Node field.
+- **26.13.1 under vite-plus** was installed on 2026-12-07 at 15:18:32 UTC. A separate nvm copy has existed since
+  2026-11-21.
+- **Last record reading 25.2.1:** 2026-12-06 20:22 UTC (`r4-lint-1`, Codex, an R3 display smoke).
+- **First record reading 26.13.1:** 2026-12-07 21:55:51 UTC (`r4-lint-1`, Claude, smoke 4 on `f52f3fd562`). Every
+  record since reads 26.13.1.
+- **Between them:** "not recorded". No R4 or R5 trial ran, and the other records carry no Node field.
+
+**Evidence the register relies on that ran with the pilot server on 25.2.1 and was not repeated on 26.13.1**:
+
+- the § 11 live runs of 2026-12-06 17:30–17:45 UTC, including the second Codex long-edit turn (151.8 s silent,
+  450 of 450 lines; closed 18:23 UTC) and the runs behind the long-edit validity parameters (signed 19:53 UTC);
+- the long-edit band check (Codex `gpt-6-luna` 450–459, Claude `claude-haiku-5-5` 750–900; 2026-12-06 19:11 UTC);
+- the R3 display smokes (2026-12-06, 16:38 to 20:22 UTC).
+
+The steering, drill, Stop and fence trials of 2026-12-06 20:53 UTC to 2026-12-07 07:02 UTC carry no Node field.
+26.13.1 was not yet installed under vite-plus then, so those pilot servers most likely ran 25.2.1. Trials from
+2026-12-07 15:18 to 21:55 UTC are not recorded either way. These facts cover this builder's scratch records only.
+Other builders' evidence is in their own records.
 
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).

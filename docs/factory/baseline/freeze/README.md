@@ -459,7 +459,8 @@ blob `bcaaa5fc8b89b4115c92365d83ee7f17d8632faa`, signed 2026-12-05 22:16 UTC, is
 
 - **Precedence.** § 1 to § 11 above are the A-11 text as signed and are not edited. Where § 12 states a value, a
   rule or a row's state, § 12 governs. Everything § 12 does not touch stands as written.
-- **Code basis.** Scored runs use code identical to `7fb2278eba`. Doc-only commits on top of it are allowed (§ 12.10).
+- **Code basis.** Scored runs use code identical to `10141f11e3`, the final code basis (Fable, 2026-12-08 02:32
+  UTC). Doc-only commits on top of it are allowed (§ 12.10).
 - **Signer.** Every ruling here is Fable's, an AI model acting as Chris's single delegate, with no independent second
   reviewer. The D9 acceptance in § 12.4 is Chris's own (2026-12-07 15:19:53 UTC).
 - **Names.** The pilot project is named only as **pilot project P1**. No real project name, local path, credential
@@ -636,7 +637,12 @@ listed; R9 has no event at the adapter call itself, so a route blocked without a
 ### 12.3 What a scored run records and reports
 
 - **Versions.** Claude Code **2.1.337** and codex-cli **0.173.0** (Fable, 2026-12-07 18:51 UTC), and the Node
-  version, on every run. Every run so far used Node 25.2.1; a run on 26.13.1 runs the A-1 and A-2 smoke first.
+  version, on every run. Each scored run records two Node versions, each labelled: the **pilot server's** (read by
+  the driver with the pilot's own `PATH`; 26.13.1, the version in `package.json` `engines`) and the **driver
+  shell's** (25.2.1). The pilot server's Node is recorded on every R4 and R5 trial record: 25.2.1 on 2026-12-06,
+  26.13.1 from 2026-12-07 21:55 UTC on, and not recorded on other record types. On 26.13.1, the A-2 smoke is
+  satisfied by the smokes on `7fb2278eba` (Fable, 2026-12-08 02:32 UTC), and the A-1 smoke (one thread, one tool
+  call, SIGTERM and SIGKILL restart) passed on `10141f11e3` (2026-12-08 02:42 UTC).
 - **Driver provenance.** Every record reads the commit and the uncommitted flag once, at trial start, before its
   pilot server starts (`afed3dadff`).
 - **Codex timing (06:57 and 07:08 UTC).** Codex reports `startedAt` and `completedAt` in whole seconds. A Codex
@@ -849,7 +855,7 @@ fixed (a timing sample ends at upstream's completion time, or reads "end time un
 | A-2 paths in § 7                                                                      | Trialled, unscored, except steer during compaction                                                                                |
 | Epoch-opening handshake                                                               | Closed (15:36 UTC) at `f8f355efaf`                                                                                                |
 | A-5 real-credential probes and the Codex sandbox read scope                           | Part one passed; part two not met, accepted by Chris (D9). Both `workspaceWrite` modes read a fabricated file outside the project |
-| Node version per run                                                                  | Recorded by the driver; 25.2.1 on every run so far. A run on 26.13.1 runs the A-1 and A-2 smoke first                             |
+| Node version per run                                                                  | Labelled per run: server 26.13.1, driver shell 25.2.1 (§ 12.3). On 26.13.1, A-2 met at `7fb2278eba`, A-1 passed at `10141f11e3`   |
 | 30 observations per class                                                             | Not required for scoring                                                                                                          |
 
 **§ 3.7 drills.** No work or publication under a hold: evaluable (17:09 UTC). Escalation to two distinct
@@ -875,8 +881,8 @@ These apply when permission to score is given.
 2. **The run stops** on a gate leak, a failed canary or precheck, a Claude Code or Codex version other than 2.1.337
    and 0.173.0, or a `ran_after_turn`, `item_mismatch` or null recipient.
 3. **No rerun replaces a record,** and nobody rewords a correction.
-4. **Code.** Scored runs use code identical to `7fb2278eba`. Doc-only commits on top are fine. A code change means
-   the affected smokes are rerun first.
+4. **Code.** Scored runs use code identical to `10141f11e3`, the final code basis. Doc-only commits on top are
+   fine. A code change means the affected smokes are rerun first.
 5. **Expect misses.** The end-of-turn corrections scored 0.80 and 0.82 against a threshold of 0.8, and the Codex
    stale Send scored 0.0 once. R6's "10 of 10" may well fail on the classifier's margin. That result is reported,
    not engineered away.
