@@ -40,6 +40,9 @@
     "../../scripts/lib/cli-test-files.ts",
     "../../scripts/lib/public-config.ts",
     "../../scripts/lib/tagged-source-version.ts",
-    "../../scripts/lib/third-party-licenses.ts"
+    "../../scripts/lib/third-party-licenses.ts",
+    "../../scripts/factory/baseline/replay/captures/worker/quiet-build.json",
+    "../../scripts/factory/baseline/replay/captures/worker/dead-worker.json",
+    "../../scripts/factory/baseline/replay/captures/worker/gui-interaction.json"
   ]
 }
