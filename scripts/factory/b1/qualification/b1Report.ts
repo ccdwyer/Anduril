@@ -257,28 +257,32 @@ export const BOUNDS: ReadonlyArray<{ readonly bound: string; readonly state: str
   {
     bound: "D5 `build_link`",
     state:
-      "180 / 600 s (unchanged); approved 17:09 UTC, in force when Fable signs the merged amendment",
+      "180 / 600 s (unchanged); approved 17:09 UTC, in force under register § 12 (signed by Fable on 2026-12-08 at 01:57 UTC)",
   },
   {
     bound: "D5 `test_run`",
-    state: "340 / 510 s; approved 17:09 UTC, in force when Fable signs the merged amendment",
+    state:
+      "340 / 510 s; approved 17:09 UTC, in force under register § 12 (signed by Fable on 2026-12-08 at 01:57 UTC)",
   },
   {
     bound: "D5 `lint`",
     state:
-      "60 / 120 s (unchanged); approved 17:09 UTC, in force when Fable signs the merged amendment",
+      "60 / 120 s (unchanged); approved 17:09 UTC, in force under register § 12 (signed by Fable on 2026-12-08 at 01:57 UTC)",
   },
   {
     bound: "D3 `build_link`",
-    state: "33 s; approved 17:09 UTC, in force when Fable signs the merged amendment",
+    state:
+      "33 s; approved 17:09 UTC, in force under register § 12 (signed by Fable on 2026-12-08 at 01:57 UTC)",
   },
   {
     bound: "D3 dependency install",
-    state: "394 s; approved 17:09 UTC, in force when Fable signs the merged amendment",
+    state:
+      "394 s; approved 17:09 UTC, in force under register § 12 (signed by Fable on 2026-12-08 at 01:57 UTC)",
   },
   {
     bound: "D3 simulator boot and app install",
-    state: "68 s; approved 17:09 UTC, in force when Fable signs the merged amendment",
+    state:
+      "68 s; approved 17:09 UTC, in force under register § 12 (signed by Fable on 2026-12-08 at 01:57 UTC)",
   },
   {
     bound: "D3 Claude compaction",

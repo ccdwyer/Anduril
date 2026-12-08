@@ -228,6 +228,11 @@ describe("B1-20 qualification report", () => {
       "## Claim-time fence check (Fable 17:00 UTC; a separate check, not the stale-turn drill)\n\n- claudeAgent: 1 trial, 1 held; codex: 1 trial, 1 held.",
     );
     assert.include(report, "## D5 and D3 bounds (pilot project P1)");
+    assert.include(
+      report,
+      "| D5 `test_run` | 340 / 510 s; approved 17:09 UTC, in force under register § 12 (signed by Fable on 2026-12-08 at 01:57 UTC) |",
+    );
+    assert.notInclude(report, "in force when Fable signs");
     assert.include(report, "| 30 observations per class | Not required for scoring;");
     assert.notMatch(report, /\/Users\/|\/private\/|~\//);
   });
