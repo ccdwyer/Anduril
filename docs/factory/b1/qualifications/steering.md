@@ -1097,9 +1097,8 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
           the Composer, not changed here. "Send again" is already withheld after `adapter_error`.
         - Known defect (Fable 00:21 UTC, verbatim): "A transient upstream failure on an in-turn steer
           ends Refused instead of being retried. The author sees the refusal."
-      - R4-2. Authorization checks again for a carried Send whose verdict is pending. Inside the
-        continuation's deadline (14 s from its first wait; a fresh one if it never waited), it waits
-        again, never past that deadline; at the deadline it goes as before.
+      - R4-2. Reverted by the R5 fix slice below (Fable 00:44 UTC): its wait at authorization could run
+        inline, in the Send or run-end call.
       - R4-3. Any failure after authorization, such as a record rolled back after upstream accepted it,
         goes through the counted retry, which settles it from upstream's receipt without a restart. The
         retry is scheduled before the failure is recorded, so a failure to record it still retries.
@@ -1113,9 +1112,9 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
         into such a first turn are bound to it. With no attempt row the epoch stays null, and a revision
         follow-up for it records `turn_ended` as before (recorded limit). 23:13 condition 7 stands: no
         scored run uses a database with a `starting` row at migration.
-      - R4-7. A terminal refusal clears the Stop marks of its undelivered Sends in the same transaction.
-      - Tests: "R4-2: a verdict pending at authorization is waited for, then the revision goes", "R4-2:
-        a verdict still pending at the deadline rides as before, never past it", "R4-3: a record rolled
+      - R4-7. A terminal refusal clears the Stop marks of its unsent hand-offs in the same transaction
+        (scoped to those hand-offs by the R5 fix slice).
+      - Tests: "R4-3: a record rolled
         back after upstream accepted it settles without a restart", "R4-4: a lift's finished wait ends a
         later owner's wait with it", "R4-5: the wait before an unconfirmed send is recorded when it
         settles", "R4-7: a rejected continuation leaves no Stop counting it in flight"
@@ -1123,6 +1122,79 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
         refusal" and "a steer's dispatch error reads steered when upstream accepted it"
         (`SteeringUpstreamDelivery.test.ts`); "migration 34 binds first turns recorded before it, only
         where the epoch is known" (`SteeringMigrations.test.ts`). Each fails when its fix is disabled.
+
+    - R5 fix slice (Fable 00:44 UTC), on top of `6551627fa1`; Sol round 5 findings R5-1 to R5-3 only:
+      - R5-1, a withdrawal after delivery and a pending confirmation (duplicate application). A Send that
+        reached the agent and is then withdrawn reads delivered whatever it was waiting for: a pending
+        confirmation (`needs_confirmation`), a re-route (`received`, `routed`, `blocked`) and any
+        `reroute_owed` are cancelled with the withdrawal. `confirm` refuses a withdrawn Send
+        (`wrong_state`). So a withdrawn correction is never sent again. Test: "R5-1: withdrawn after
+        delivery, a pending confirmation is cancelled".
+      - R5-2, the R4-2 inline wait, reverted. Authorization does not check verdicts again, so nothing
+        waits inline in a Send or run-end call. Not counted: recording it would need a new event in
+        `packages/contracts`, outside this slice. Test: "R5-2: a verdict pending only at authorization
+        rides pending; nothing waits inline".
+      - R5-3, a re-claimed hand-off's Stop mark (false in-flight status). A Stop's in-flight mark now
+        names the hand-off it took (`factory_steering_stop_in_flight.delivery_id`, migration 35). When
+        upstream never got, or rejected, a continuation, only the marks of its own hand-offs are
+        cleared; a newer hand-off of a re-claimed Send keeps its mark. A mark from before migration 35
+        names no hand-off; it is cleared only while the Send still has the continuation's hand-off and
+        has not been delivered. Test: "R5-3: clearing an unsent continuation's marks leaves a re-claimed
+        hand-off's mark". Each R5 fix fails its test when disabled.
+      - Item 4 (Fable 00:55 UTC, option b; 01:00 UTC rulings), a withdrawn `adapter_error` Send (false
+        delivery status). A hand-off that failed with `adapter_error` may still have reached the agent.
+        Withdrawn, it keeps `delivery_state = 'blocked'` and `blocked_reason = 'adapter_error'`; its
+        holds are withdrawn, so nothing is published, and `withdrawn_at`/`withdrawn_by` record the
+        withdrawal. It never reads `withdrawn`. `steer.withdrawn` carries `tooLate: true`, taken from
+        the state the withdrawal wrote by the same rule as `withdrawnTooLate` in `SteeringRpc.ts`
+        (withdrawn, yet not in the `withdrawn` state), so the two cannot disagree. No contract change.
+        - The rule needs a hand-off (`delivery_id` set): an `adapter_error` recorded before any
+          hand-off, when the harness's capabilities could not be read, and a Send never routed still
+          become `withdrawn` as before.
+        - Two labels, chosen from the Send's state (an internal `handOffUnknown` flag on the event
+          append, server only), both within the 160-character bound: delivered then withdrawn reads
+          "Correction withdrawn too late: the agent had already received it"; `adapter_error` then
+          withdrawn reads "Correction withdrawn: it may already have reached the agent. Check its work
+          before resending."
+        - A late receipt that moves such a Send from Blocked to delivered sends `steer.delivered` with
+          `withdrawnTooLate: true`, as for a Send withdrawn before its receipt.
+        - Tests: "Item 4: withdrawing a Send whose hand-off failed keeps it Blocked, too late", "Item 4:
+          a Send never handed off still becomes withdrawn" (`SteeringRouting.test.ts`); "labels a
+          withdrawal too late by whether the hand-off reached the agent"
+          (`SteeringCoordinatorAdapter.test.ts`). Each fails when its rule is disabled.
+      - Sol fix-slice round 1:
+        - F1 (duplicate application, from faad4a2e2a; Fable 01:00 UTC, option a). A resend accepted any
+          Send a Stop had marked in flight before checking its state, and a withdrawal leaves the mark,
+          so a delivered, withdrawn Send could be sent again. A resend of a withdrawn Send is now
+          refused (`resend_not_allowed`) before that exception. Test: "F1: a withdrawn Send is never
+          resent, even one a Stop caught in flight", for a delivered, an `adapter_error` and a
+          never-dispatched Send. It fails when the check is disabled.
+        - F2 (duplicate application; Fable 01:00 UTC, option b, ledger only). A database that ran
+          `6551627fa1` can hold Sends withdrawn after delivery still `received` with `reroute_owed`,
+          or `blocked` with `target_kept_changing`, which the sweep could dispatch. No backfill.
+          Condition: no smoke or scored run uses a database that `6551627fa1` ran against without this
+          fix slice. Before `6551627fa1` every withdrawal set `withdrawn`, so no older database has
+          such rows.
+        - F3 (R5-2 scope): the owner waited for verdicts whenever it was not a lift's, so a Send joining
+          between the start's check and the owner's own look could still make an inline start wait up
+          to 14 s. Only an owner started to wait now waits. No test: nothing can run between those two
+          reads in a test without a hook in the routing code.
+      - Known defects accepted for the record (Fable 00:44 UTC):
+        - R5-2's narrow gap: a Send that finishes routing between the verdict wait's last look and
+          authorization rides with its verdict pending, the same outcome as the accepted 14 s timeout.
+        - R5-4: a lift whose first scan finds no pending verdict has no shared deadline, so it can join a
+          later owner's own wait without shortening it.
+        - R5-5: on startup or a retry, a `starting` continuation can wait up to 14 s for verdicts before
+          it checks upstream's receipt.
+        - R5-6: if the attempt starts another turn while its continuation waits, `turnStarted` records
+          `rerouted` with `classification_wait_ms` null.
+        - The Q1 open-turn race (below).
+        - Item 4's residual (Fable 01:00 UTC, no new column): a Send moved back to `received` keeps its
+          earlier `delivery_id`; if its capabilities then cannot be read, a withdrawal reads too late
+          although that hand-off never left.
+        - Standing from before: the condition-4 re-claim duplicate (`duplicate_at`), the 22:26
+          `step_ended` window, the in-turn steer's transient failure ending Refused (00:21 wording), and
+          the R4-6 limit (first turns with no attempt row stay null).
 
     - A lift and waiting continuations (S4, Sol R2-4). The lift's order is now (Fable 23:01 UTC, R2-2):
       1. Apply the verdicts stored under freeze (`classifyPending`). The confirmation rule therefore runs

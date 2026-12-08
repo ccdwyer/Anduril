@@ -126,6 +126,8 @@ export class SteeringCoordinatorPort extends Context.Service<
       readonly attemptId: FactoryAttemptId | null;
       readonly sourceSeq: number;
       readonly payload: SteeringEventPayload;
+      /** `steer.withdrawn` of a hand-off that failed with adapter_error (Fable 01:00 UTC). */
+      readonly handOffUnknown?: true | undefined;
     }) => Effect.Effect<void, SteeringCoordinatorError>;
   }
 >()("t3/factory/steering/SteeringCoordinatorPort") {}

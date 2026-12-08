@@ -18,6 +18,7 @@ export const makeAppendSteeringEvent = Effect.gen(function* () {
     readonly stepId: FactoryStepId | null;
     readonly attemptId: FactoryAttemptId | null;
     readonly payload: SteeringEventPayload;
+    readonly handOffUnknown?: true | undefined;
   }) {
     const [row] = yield* sql<{ readonly last_source_seq: number }>`
       INSERT INTO factory_steering_emitters (request_id, last_source_seq)

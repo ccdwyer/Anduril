@@ -445,6 +445,43 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
     }),
   );
 
+  it.effect("labels a withdrawal too late by whether the hand-off reached the agent", () =>
+    Effect.gen(function* () {
+      const port = yield* SteeringCoordinatorPort;
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const before = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).length;
+      const withdrawn = {
+        type: "steer.withdrawn",
+        commandId: CommandId.make("command:withdrawn"),
+        tooLate: true,
+      } as const;
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId: null,
+        attemptId: null,
+        sourceSeq: 900,
+        payload: withdrawn,
+      });
+      // Fable 01:00 UTC: a failed hand-off may have reached the agent.
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId: null,
+        attemptId: null,
+        sourceSeq: 901,
+        payload: withdrawn,
+        handOffUnknown: true,
+      });
+      const labels = (yield* coordinator.readEvents({ requestId, afterSeq: 0 }))
+        .slice(before)
+        .map((event) => event.label);
+      assert.deepEqual(labels, [
+        "Correction withdrawn too late: the agent had already received it",
+        "Correction withdrawn: it may already have reached the agent. Check its work before resending.",
+      ]);
+      assert.isTrue(labels.every((label) => label.length <= 160));
+    }),
+  );
+
   it.effect("reports a lost revision race as stale", () =>
     Effect.gen(function* () {
       const port = yield* SteeringCoordinatorPort;

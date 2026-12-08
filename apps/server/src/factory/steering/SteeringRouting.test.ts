@@ -16,6 +16,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -4547,8 +4548,7 @@ it.effect("R4-3: a record rolled back after upstream accepted it settles without
   }).pipe(Effect.provide(waitingLayer(adapter, state)));
 });
 
-// Sol R4-2 (Fable 00:21 UTC): a Send stands pending in the gap between the wait's last look and
-// authorization. A hold taken back to pending stands in for one joining with its verdict pending.
+// Sol R4-2: a Send stands pending in the gap between the wait's last look and authorization. A hold taken back to pending stands in for one joining with its verdict pending.
 const pendingInTheGap = (state: FakeSteeringCoordinator.FakeCoordinatorState) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.sync(() => {
@@ -4558,52 +4558,102 @@ const pendingInTheGap = (state: FakeSteeringCoordinator.FakeCoordinatorState) =>
     }),
   );
 
-it.effect("R4-2: a verdict pending at authorization is waited for, then the revision goes", () => {
-  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+// Sol R5-1 (Fable 00:44 UTC): a stale verdict left it awaiting confirmation when its continuation
+// delivered it; a withdrawal then cancels that confirmation, so nothing is sent again.
+it.effect("R5-1: withdrawn after delivery, a pending confirmation is cancelled", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
   const state = activeState();
   return Effect.gen(function* () {
     const routing = yield* SteeringRouting.SteeringRouting;
-    yield* receive();
-    yield* routing.route(commandId);
-    yield* verdictLands(commandId, "ambiguous");
-    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
-    // Nothing pending when the run ends, so no wait starts; one is pending at authorization.
-    yield* pendingInTheGap(state);
-    const ending = yield* Effect.forkChild(endAttempt(state));
-    yield* TestClock.adjust(500);
-    assert.lengthOf(adapter.continued, 0);
-    yield* verdictLands(commandId, "material");
-    yield* TestClock.adjust(100);
-    yield* Fiber.join(ending);
-    assert.deepStrictEqual(headersOf(adapter), [
-      ["[Factory correction command:a · intent revision 1]"],
-    ]);
-    assert.deepStrictEqual(
-      (yield* continuations).map((row) => [row.outcome, row.classification_wait_ms]),
-      [["dispatched", 600]],
-    );
-  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+    const resolution = yield* SteeringResolution.SteeringResolution;
+    yield* startingThenCrash(state);
+    yield* setState("needs_confirmation");
+    yield* recoverThenRegister(adapter, state, true);
+    assert.strictEqual((yield* commandFacts)?.delivery_state, "needs_confirmation");
+    assert.isNotNull((yield* commandFacts)?.delivered_at);
+    const handedOff = adapter.delivered.length + adapter.continued.length;
+    yield* resolution.withdraw({ commandId, actor: SteeringAuthorId.make("pm:alice") });
+    assert.strictEqual((yield* commandFacts)?.delivery_state, "delivered");
+    const confirmed = yield* resolution
+      .confirm({
+        commandId,
+        actor: SteeringAuthorId.make("pm:alice"),
+        seenIntentRevision: FactoryIntentRevision.make(1),
+      })
+      .pipe(Effect.result);
+    assert.isTrue(Result.isFailure(confirmed));
+    yield* routing.routeToCurrent(commandId);
+    yield* routing.resumeContinuations();
+    // Nothing handed to the agent again.
+    assert.strictEqual(adapter.delivered.length + adapter.continued.length, handedOff);
+    assert.strictEqual((yield* commandFacts)?.delivery_state, "delivered");
+  }).pipe(Effect.provide(withResolutions(adapter, state)));
 });
 
-it.effect("R4-2: a verdict still pending at the deadline rides as before, never past it", () => {
-  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
-  const state = activeState();
-  return Effect.gen(function* () {
-    yield* continuedAndEnded(state);
-    // Its own wait began at 0; the verdict lands just before the deadline.
-    yield* TestClock.adjust(SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS - 1000);
-    yield* pendingInTheGap(state);
-    yield* verdictLands(commandId, "ambiguous");
-    yield* TestClock.adjust(500);
-    assert.lengthOf(adapter.continued, 0);
-    yield* TestClock.adjust(500);
-    assert.deepStrictEqual(headersOf(adapter), [[pendingHeader("command:a")]]);
-    assert.deepStrictEqual(
-      (yield* continuations).map((row) => [row.outcome, row.classification_wait_ms]),
-      [["dispatched", SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS]],
-    );
-  }).pipe(Effect.provide(waitingLayer(adapter, state)));
-});
+// Sol R5-3 (Fable 00:44 UTC): the Send was re-claimed and a Stop marked its newer hand-off in
+// flight; upstream never got the old continuation, and the newer hand-off keeps its mark.
+it.effect(
+  "R5-3: clearing an unsent continuation's marks leaves a re-claimed hand-off's mark",
+  () => {
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      continueAck: "die",
+    });
+    const state = { ...activeState(), pm: SteeringAuthorId.make("pm:alice") };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const stops = yield* SteeringStops.SteeringStops;
+      const sql = yield* SqlClient.SqlClient;
+      yield* startingThenCrash(state);
+      yield* setState("received");
+      yield* routing.route(commandId);
+      // The newer hand-off, handed to the agent (stands in for its routing on the next attempt).
+      yield* sql`
+      UPDATE factory_steering_commands
+      SET delivery_state = 'routed', blocked_reason = NULL, continued_from_epoch = NULL
+      WHERE command_id = ${commandId}
+    `.pipe(Effect.orDie);
+      assert.strictEqual((yield* stops.stop(stopOf("stop:1"))).state, "delivered");
+      const marks = sql<{ readonly delivery_id: string | null }>`
+      SELECT delivery_id FROM factory_steering_stop_in_flight
+    `.pipe(Effect.orDie);
+      assert.deepStrictEqual(yield* marks, [{ delivery_id: `${commandId}#3` }]);
+      adapter.sent = false;
+      yield* routing.resumeContinuations();
+      assert.deepStrictEqual(yield* marks, [{ delivery_id: `${commandId}#3` }]);
+    }).pipe(Effect.provide(withResolutions(adapter, state)));
+  },
+);
+
+// Fable 00:44 UTC (Sol R5-2): the R4-2 wait at authorization is reverted. A Send pending in the gap
+// rides with its verdict pending, and the run's end returns at once (known defect).
+it.effect(
+  "R5-2: a verdict pending only at authorization rides pending; nothing waits inline",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      yield* routing.route(commandId);
+      yield* verdictLands(commandId, "ambiguous");
+      yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+      yield* pendingInTheGap(state);
+      // Not forked: the run's end returns without advancing the clock.
+      yield* endAttempt(state);
+      assert.deepStrictEqual(headersOf(adapter), [[pendingHeader("command:a")]]);
+      assert.deepStrictEqual(
+        (yield* continuations).map((row) => [row.outcome, row.classification_wait_ms]),
+        [["dispatched", null]],
+      );
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
 
 // Sol R4-4: a lift that has spent its wait never waits on for an owner that began later.
 it.effect("R4-4: a lift's finished wait ends a later owner's wait with it", () => {
@@ -4810,4 +4860,127 @@ it.effect(
       assert.strictEqual(after?.delivery_state, "delivered");
     }).pipe(Effect.provide(withResolutions(adapter, state)));
   },
+);
+
+const withdrawnEvents = Effect.map(FakeSteeringCoordinator.events, (events) =>
+  events.filter((event) => event.type === "steer.withdrawn"),
+);
+
+// Fable 00:55 UTC (item 4, option b): a hand-off that failed may still have reached the agent.
+it.effect("Item 4: withdrawing a Send whose hand-off failed keeps it Blocked, too late", () => {
+  const adapter = fakeAdapter({
+    ack: "error",
+    capabilities: { sameTurn: true, nextTurn: false, waitsForTools: false },
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const resolution = yield* SteeringResolution.SteeringResolution;
+    yield* receive();
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "Blocked",
+      reason: "adapter_error",
+    });
+    assert.strictEqual(adapter.delivered.length, 1);
+    yield* resolution.withdraw({ commandId, actor: SteeringAuthorId.make("pm:alice") });
+    const facts = yield* commandFacts;
+    assert.strictEqual(facts?.delivery_state, "blocked");
+    assert.strictEqual(facts?.blocked_reason, "adapter_error");
+    assert.isNotNull(facts?.withdrawn_at);
+    // Nothing is published: its holds are withdrawn.
+    const holds = yield* holdOf();
+    assert.isAbove(holds.length, 0);
+    assert.isTrue(holds.every((hold) => hold.state === "withdrawn"));
+    assert.deepStrictEqual(yield* withdrawnEvents, [
+      { type: "steer.withdrawn", commandId, tooLate: true },
+    ]);
+    // Labelled as one that may have reached the agent (Fable 01:00 UTC).
+    assert.deepStrictEqual(yield* FakeSteeringCoordinator.handOffUnknownEvents, [
+      "steer.withdrawn",
+    ]);
+    // A late receipt: it reached the agent, and its withdrawal came too late.
+    yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "recorded" });
+    assert.strictEqual((yield* commandFacts)?.delivery_state, "delivered");
+    assert.isTrue(
+      (yield* FakeSteeringCoordinator.events).some(
+        (event) => event.type === "steer.delivered" && event.withdrawnTooLate === true,
+      ),
+    );
+  }).pipe(Effect.provide(withResolutions(adapter, state)));
+});
+
+// Sol R5 fix F1 (Fable 01:00 UTC, option a): a withdrawn Send is never resent, Stop mark or not.
+it.effect("F1: a withdrawn Send is never resent, even one a Stop caught in flight", () =>
+  Effect.gen(function* () {
+    const cases = [
+      ["delivered", fakeAdapter(), true],
+      [
+        "adapter_error",
+        fakeAdapter({
+          ack: "error",
+          capabilities: { sameTurn: true, nextTurn: false, waitsForTools: false },
+        }),
+        true,
+      ],
+      ["before dispatch", fakeAdapter(), false],
+    ] as const;
+    for (const [label, adapter, route] of cases) {
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const routing = yield* SteeringRouting.SteeringRouting;
+        const resolution = yield* SteeringResolution.SteeringResolution;
+        yield* receive();
+        if (route) yield* routing.route(commandId);
+        yield* resolution.withdraw({ commandId, actor: SteeringAuthorId.make("pm:alice") });
+        yield* sql`
+          INSERT INTO factory_steering_stops (
+            command_id, payload_json, request_id, attempt_id, state, received_at
+          ) VALUES ('stop:1', '{}', ${requestId}, ${attempt1}, 'received', '0')
+        `.pipe(Effect.orDie);
+        yield* sql`
+          INSERT INTO factory_steering_stop_in_flight (stop_command_id, command_id)
+          VALUES ('stop:1', ${commandId})
+        `.pipe(Effect.orDie);
+        const again = CommandId.make("command:again");
+        assert.deepStrictEqual(
+          yield* resendRefusal(makeSend({ commandId: again, resendOf: commandId })),
+          { reason: "resend_not_allowed", resentAs: undefined },
+          label,
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT 1 FROM factory_steering_commands WHERE command_id = ${again}`.pipe(
+            Effect.orDie,
+          ),
+          [],
+          label,
+        );
+      }).pipe(Effect.provide(withResolutions(adapter, activeState())));
+    }
+  }),
+);
+
+it.effect("Item 4: a Send never handed off still becomes withdrawn", () =>
+  Effect.gen(function* () {
+    // Blocked adapter_error before any hand-off (its capabilities unknown), and never routed.
+    for (const [adapter, route] of [
+      [fakeAdapter({ capabilities: "error" }), true],
+      [fakeAdapter(), false],
+    ] as const) {
+      yield* Effect.gen(function* () {
+        const routing = yield* SteeringRouting.SteeringRouting;
+        const resolution = yield* SteeringResolution.SteeringResolution;
+        yield* receive();
+        if (route) {
+          assert.deepStrictEqual(yield* routing.route(commandId), {
+            _tag: "Blocked",
+            reason: "adapter_error",
+          });
+        }
+        yield* resolution.withdraw({ commandId, actor: SteeringAuthorId.make("pm:alice") });
+        assert.strictEqual((yield* commandFacts)?.delivery_state, "withdrawn");
+        assert.deepStrictEqual(yield* withdrawnEvents, [{ type: "steer.withdrawn", commandId }]);
+        assert.strictEqual(adapter.delivered.length, 0);
+      }).pipe(Effect.provide(withResolutions(adapter, activeState())));
+    }
+  }),
 );

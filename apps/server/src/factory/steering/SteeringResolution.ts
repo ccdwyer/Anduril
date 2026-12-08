@@ -189,6 +189,8 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
         .withTransaction(
           Effect.gen(function* () {
             const command = yield* permitted(input);
+            // Sol R5-1 (Fable 00:44 UTC): a withdrawn Send is never confirmed, so never sent again.
+            if (command.withdrawn_at !== null) return yield* refuse(input.commandId, "wrong_state");
             if (command.delivery_state !== "needs_confirmation") {
               if (command.confirmed_at !== null) return { alreadyDone: true };
               return yield* refuse(input.commandId, "wrong_state");
@@ -261,9 +263,9 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
           if (command.delivery_state === "withdrawn" || command.withdrawn_at !== null) {
             return { alreadyDone: true, later: [] };
           }
-          // Fable 23:40 UTC (R3-4, option a): already delivered, so it keeps its state. The holds
-          // are still withdrawn, so nothing is published, and the withdrawal is recorded.
-          const tooLate = command.delivered_at !== null;
+          // Already delivered, it reads delivered (R3-4), any pending confirmation or re-route
+          // cancelled (R5-1); a failed adapter_error hand-off stays Blocked (item 4). Its holds are
+          // withdrawn either way, so nothing is published, and the withdrawal is recorded.
           if (["applied", "verified", "undeliverable"].includes(command.delivery_state)) {
             return yield* refuse(input.commandId, "wrong_state");
           }
@@ -276,13 +278,26 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
               UPDATE factory_steering_holds SET state = 'withdrawn'
               WHERE command_id = ${input.commandId} AND state = 'held'
             `;
-          yield* sql`
+          const [after] = yield* sql<{ readonly delivery_state: string }>`
               UPDATE factory_steering_commands
-              SET delivery_state = CASE WHEN delivered_at IS NULL THEN 'withdrawn'
-                                   ELSE delivery_state END,
+              SET delivery_state = CASE
+                    WHEN delivered_at IS NULL AND delivery_state = 'blocked'
+                      AND blocked_reason = 'adapter_error' AND delivery_id IS NOT NULL
+                      THEN delivery_state
+                    WHEN delivered_at IS NULL THEN 'withdrawn'
+                    WHEN delivery_state IN ('needs_confirmation', 'received', 'routed', 'blocked')
+                      THEN 'delivered'
+                    ELSE delivery_state END,
+                  blocked_reason = CASE
+                    WHEN delivered_at IS NOT NULL AND delivery_state = 'blocked' THEN NULL
+                    ELSE blocked_reason END,
+                  reroute_owed = CASE WHEN delivered_at IS NULL THEN reroute_owed ELSE NULL END,
                   withdrawn_by = ${input.actor}, withdrawn_at = ${now}
               WHERE command_id = ${input.commandId}
+              RETURNING delivery_state
             `;
+          // As SteeringRpc reads it: withdrawn, yet not in the withdrawn state.
+          const tooLate = after !== undefined && after.delivery_state !== "withdrawn";
           yield* recordTransition(sql, input.commandId, "withdraw", input.actor);
           yield* Effect.forEach(held, (hold) =>
             appendEvent({
@@ -301,6 +316,8 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
               commandId: input.commandId,
               ...(tooLate ? { tooLate: true } : {}),
             },
+            // Only item 4's failed hand-off stays Blocked once withdrawn.
+            ...(after?.delivery_state === "blocked" ? { handOffUnknown: true } : {}),
           });
           // A withdrawn earlier receipt no longer orders later material verdicts: let them apply.
           const later = yield* sql<{ readonly command_id: string }>`
