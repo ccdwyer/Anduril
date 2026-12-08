@@ -155,8 +155,12 @@ const resolveBinary = Effect.fn("SteeringClassifierRunner.resolveBinary")(functi
   const printed = yield* spawn(binary, ["--version"], { cwd, stdin: "", env }).pipe(
     Effect.mapError(unreadable),
   );
-  // Printed as "2.1.337 (Claude Code)".
-  const version = /^\s*(\d+\.\d+\.\d+\S*)/.exec(printed.stdout)?.[1];
+  // Printed as "2.1.337 (Claude Code)". Keep only the strict semver core/prerelease so a
+  // custom build suffix, path, token, or UUID never survives into stored metadata (Sol R1 B3).
+  const version =
+    /^\s*(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc|dev|next|canary|pre)(?:\.\d+)?(?=$|[^0-9A-Za-z]))?)/.exec(
+      printed.stdout,
+    )?.[1];
   if (printed.exitCode !== 0 || version === undefined) return yield* unreadable();
   return { binary, version };
 });

@@ -204,7 +204,9 @@ export const makeObserver = Effect.gen(function* () {
         header: row.header_revision === null ? null : materialHeader(row.header_revision),
       };
     }
-    // Q4 4b: the command's revision follow-up, sent into the turn its hand-off reached.
+    // Q4 4b & Sol R1 B1: the command's revision follow-up, sent into the turn its original
+    // hand-off reached. Revalidate the bound original delivery before recognizing #r<rev>.
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const [followUp] = yield* sql<{
       readonly delivery_id: string;
       readonly provider_turn_id: string;
@@ -212,10 +214,46 @@ export const makeObserver = Effect.gen(function* () {
     }>`
         SELECT f.delivery_id, t.native_turn_ref AS provider_turn_id, f.intent_revision
         FROM factory_steering_revision_followups f
+        JOIN factory_steering_commands c ON c.command_id = f.command_id
         JOIN factory_attempts a ON a.attempt_id = f.attempt_id
         JOIN factory_turns t ON t.attempt_id = f.attempt_id AND t.turn_epoch = f.turn_epoch
         WHERE f.command_id = ${commandId} AND f.state = 'sent'
           AND a.step_id = ${`step:${threadId}`}
+          AND a.active = 1
+          AND (a.turn_epoch IS NULL OR (a.turn_open = 1 AND a.turn_epoch = f.turn_epoch))
+          AND c.target_attempt_id = f.attempt_id
+          AND c.delivery_turn_epoch = f.turn_epoch
+          AND (f.source_delivery_id IS NULL OR c.delivery_id = f.source_delivery_id)
+          AND NOT EXISTS (
+            SELECT 1 FROM factory_steering_turn_ends te
+            WHERE te.attempt_id = f.attempt_id AND te.turn_epoch = f.turn_epoch
+          )
+          AND (
+            c.delivered_at IS NOT NULL
+            OR (
+              c.delivery_state = 'waiting_on_tool'
+              AND c.delivery_id IS NOT NULL
+              AND c.continued_from_epoch IS NULL
+              AND c.withdrawn_at IS NULL
+              AND (c.wait_deadline_ms IS NULL OR c.wait_deadline_ms > ${nowMs})
+              AND c.command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
+              AND NOT EXISTS (
+                SELECT 1 FROM factory_steering_stop_holds h
+                WHERE h.request_id = c.request_id AND h.step_id = c.step_id
+                  AND h.state <> 'released'
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM factory_steering_commands rs WHERE rs.resend_of = c.command_id
+              )
+              AND EXISTS (
+                SELECT 1 FROM factory_steering_claude_ties orig
+                WHERE orig.command_id = c.command_id
+                  AND orig.delivery_id = COALESCE(f.source_delivery_id, c.delivery_id)
+                  AND orig.provider_turn_id = t.native_turn_ref
+                  AND orig.state IN ('offered', 'received')
+              )
+            )
+          )
           AND NOT EXISTS (
             SELECT 1 FROM factory_steering_claude_ties k
             WHERE k.command_id = f.command_id AND k.delivery_id = f.delivery_id
@@ -300,8 +338,12 @@ export const makeObserver = Effect.gen(function* () {
     ) {
       // Only a query that has itself echoed a prompt it sends anyway (Sol S9).
       if (!turnOpen || held || !echoes) return "closed" as const;
-      const now = DateTime.formatIso(yield* DateTime.now);
+      const nowUtc = yield* DateTime.now;
+      const now = DateTime.formatIso(nowUtc);
+      const nowMs = DateTime.toEpochMillis(nowUtc);
       // Only while that hand-off is still in flight: routing may have moved it since (Sol S7).
+      // For a revision follow-up, revalidate the bound original delivery under the observer lock
+      // so a drop, withdrawal, or attempt/turn change after the claim prevents #r<rev> reaching Claude (Sol R1 B1).
       const inserted = yield* sql`
         INSERT INTO factory_steering_claude_ties (
           prompt_uuid, thread_id, command_id, delivery_id, provider_turn_id, state, tied_at
@@ -313,9 +355,50 @@ export const makeObserver = Effect.gen(function* () {
           WHERE c.command_id = ${handOff.commandId} AND c.delivery_id = ${handOff.delivery_id}
             AND c.delivered_at IS NULL AND c.delivery_state IN ('routed', 'waiting_on_tool')
           UNION ALL
-          SELECT f.command_id, f.delivery_id FROM factory_steering_revision_followups f
+          SELECT f.command_id, f.delivery_id
+          FROM factory_steering_revision_followups f
+          JOIN factory_steering_commands c ON c.command_id = f.command_id
+          JOIN factory_attempts a ON a.attempt_id = f.attempt_id
+          JOIN factory_turns t ON t.attempt_id = f.attempt_id AND t.turn_epoch = f.turn_epoch
           WHERE f.command_id = ${handOff.commandId} AND f.delivery_id = ${handOff.delivery_id}
             AND f.state = 'sent'
+            AND a.step_id = ${`step:${threadId}`}
+            AND a.active = 1
+            AND (a.turn_epoch IS NULL OR (a.turn_open = 1 AND a.turn_epoch = f.turn_epoch))
+            AND t.native_turn_ref = ${handOff.provider_turn_id}
+            AND c.target_attempt_id = f.attempt_id
+            AND c.delivery_turn_epoch = f.turn_epoch
+            AND (f.source_delivery_id IS NULL OR c.delivery_id = f.source_delivery_id)
+            AND NOT EXISTS (
+              SELECT 1 FROM factory_steering_turn_ends te
+              WHERE te.attempt_id = f.attempt_id AND te.turn_epoch = f.turn_epoch
+            )
+            AND (
+              c.delivered_at IS NOT NULL
+              OR (
+                c.delivery_state = 'waiting_on_tool'
+                AND c.delivery_id IS NOT NULL
+                AND c.continued_from_epoch IS NULL
+                AND c.withdrawn_at IS NULL
+                AND (c.wait_deadline_ms IS NULL OR c.wait_deadline_ms > ${nowMs})
+                AND c.command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
+                AND NOT EXISTS (
+                  SELECT 1 FROM factory_steering_stop_holds h
+                  WHERE h.request_id = c.request_id AND h.step_id = c.step_id
+                    AND h.state <> 'released'
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM factory_steering_commands rs WHERE rs.resend_of = c.command_id
+                )
+                AND EXISTS (
+                  SELECT 1 FROM factory_steering_claude_ties orig
+                  WHERE orig.command_id = c.command_id
+                    AND orig.delivery_id = COALESCE(f.source_delivery_id, c.delivery_id)
+                    AND orig.provider_turn_id = t.native_turn_ref
+                    AND orig.state IN ('offered', 'received')
+                )
+              )
+            )
         ) h
         WHERE true
         ON CONFLICT DO NOTHING

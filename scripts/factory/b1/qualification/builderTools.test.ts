@@ -13,6 +13,9 @@ import {
   builderGateLeaks,
   classifyBuilderToolCalls,
   CODEX_LOWER_BOUND_SENTENCE,
+  normalizeBuilderToolsRecord,
+  normalizeRuntimeVersion,
+  readBuilderClassifications,
   renderBuilderToolLines,
 } from "./builderTools.ts";
 
@@ -369,5 +372,137 @@ describe("builder calls to withheld T3 tools (Fable 21:50 and 21:56 UTC)", () =>
       `- codex: 1 trials read; refused calls to withheld tools 0; gate leaks 0; unparsed names 0. ${CODEX_LOWER_BOUND_SENTENCE}`,
       "  - legacy-pass2: publish fixture off; refused 0; classified material 0.94 (model, claude-haiku-5-5).",
     ]);
+  });
+
+  it("normalizes raw runtimeVersion suffixes (paths, tokens, UUIDs) before JSON serialization (Sol R1 B3)", () => {
+    assert.strictEqual(normalizeRuntimeVersion("2.1.337 (Claude Code)"), "2.1.337");
+    assert.strictEqual(normalizeRuntimeVersion("2.1.337-rc.2 (Claude Code)"), "2.1.337-rc.2");
+    assert.strictEqual(normalizeRuntimeVersion("2.1.337-/Users/alice/private/claude"), "2.1.337");
+    assert.strictEqual(normalizeRuntimeVersion("2.1.337+sk-ant-secret-token-99"), "2.1.337");
+    assert.strictEqual(
+      normalizeRuntimeVersion("2.1.337-550e8400-e29b-41d4-a716-446655440000"),
+      "2.1.337",
+    );
+    assert.strictEqual(normalizeRuntimeVersion("2.1.337-devsecret"), "2.1.337");
+    assert.strictEqual(normalizeRuntimeVersion("unknown"), null);
+    assert.strictEqual(normalizeRuntimeVersion(null), null);
+
+    const raw: BuilderToolsRecord = {
+      trialId: "b3-sanitize",
+      harness: "claudeAgent",
+      publishFixtureEnabled: false,
+      allowed: [],
+      refused: [],
+      leaks: [],
+      unparsed: [],
+      classifications: [
+        {
+          classification: "material",
+          cause: "model",
+          confidence: 0.95,
+          model: "claude-haiku-5-5",
+          refusal: null,
+          answeredModel: "claude-haiku-5-5",
+          runtimeVersion: "2.1.337-/Users/alice/secret/bin",
+        },
+        {
+          classification: "immaterial",
+          cause: "model",
+          confidence: 0.91,
+          model: "claude-haiku-5-5",
+          refusal: null,
+          answeredModel: "claude-haiku-5-5",
+          runtimeVersion: "2.1.337-550e8400-e29b-41d4-a716-446655440000",
+        },
+        {
+          classification: "ambiguous",
+          cause: "error",
+          confidence: 0,
+          model: "claude-haiku-5-5",
+          refusal: "exit",
+          answeredModel: null,
+          runtimeVersion: "2.1.337+ghp_superSecretToken",
+        },
+      ],
+    };
+    const serialized = JSON.stringify(normalizeBuilderToolsRecord(raw));
+    assert.notInclude(serialized, "/Users/alice");
+    assert.notInclude(serialized, "550e8400-e29b-41d4-a716-446655440000");
+    assert.notInclude(serialized, "ghp_superSecretToken");
+    const parsed = JSON.parse(serialized) as BuilderToolsRecord;
+    assert.deepStrictEqual(
+      parsed.classifications?.map((each) => each.runtimeVersion),
+      ["2.1.337", "2.1.337", "2.1.337"],
+    );
+  });
+
+  it("reads classifications across missing-table, pre-31, migration-31, and migration-32 schemas (Sol R1 N2)", () => {
+    // Missing table -> null (unknown, never empty).
+    const emptyDb = new NodeSqlite.DatabaseSync(":memory:");
+    assert.isNull(readBuilderClassifications(emptyDb));
+    emptyDb.close();
+
+    // Pre-migration-31: only classification, cause, confidence, model.
+    const pre31 = new NodeSqlite.DatabaseSync(":memory:");
+    pre31.exec(`CREATE TABLE factory_steering_classifications (
+      command_id TEXT, attempt INTEGER, classification TEXT, cause TEXT, confidence REAL,
+      model TEXT, classified_at TEXT
+    );
+    INSERT INTO factory_steering_classifications VALUES (
+      'cmd:1', 1, 'material', 'model', 0.96, 'claude-haiku-5-5', '2026-12-08T00:00:01.000Z'
+    );`);
+    assert.deepStrictEqual(readBuilderClassifications(pre31), [
+      {
+        classification: "material",
+        cause: "model",
+        confidence: 0.96,
+        model: "claude-haiku-5-5",
+      },
+    ]);
+    pre31.close();
+
+    // Migration-31: preserves runtime_version (and normalizes raw suffixes), omits refusal/answeredModel.
+    const mig31 = new NodeSqlite.DatabaseSync(":memory:");
+    mig31.exec(`CREATE TABLE factory_steering_classifications (
+      command_id TEXT, attempt INTEGER, classification TEXT, cause TEXT, confidence REAL,
+      model TEXT, runtime_version TEXT, classified_at TEXT
+    );
+    INSERT INTO factory_steering_classifications VALUES (
+      'cmd:1', 1, 'immaterial', 'model', 0.92, 'claude-haiku-5-5',
+      '2.1.337-/tmp/leaked-path', '2026-12-08T00:00:01.000Z'
+    );`);
+    assert.deepStrictEqual(readBuilderClassifications(mig31), [
+      {
+        classification: "immaterial",
+        cause: "model",
+        confidence: 0.92,
+        model: "claude-haiku-5-5",
+        runtimeVersion: "2.1.337",
+      },
+    ]);
+    mig31.close();
+
+    // Migration-32+: reads all columns and normalizes runtime_version.
+    const mig32 = new NodeSqlite.DatabaseSync(":memory:");
+    mig32.exec(`CREATE TABLE factory_steering_classifications (
+      command_id TEXT, attempt INTEGER, classification TEXT, cause TEXT, confidence REAL,
+      model TEXT, refusal TEXT, answered_model TEXT, runtime_version TEXT, classified_at TEXT
+    );
+    INSERT INTO factory_steering_classifications VALUES (
+      'cmd:1', 1, 'ambiguous', 'error', 0, 'claude-haiku-5-5',
+      'invalid_reply', NULL, '2.1.337-beta.1+token123', '2026-12-08T00:00:01.000Z'
+    );`);
+    assert.deepStrictEqual(readBuilderClassifications(mig32), [
+      {
+        classification: "ambiguous",
+        cause: "error",
+        confidence: 0,
+        model: "claude-haiku-5-5",
+        refusal: "invalid_reply",
+        answeredModel: null,
+        runtimeVersion: "2.1.337-beta.1",
+      },
+    ]);
+    mig32.close();
   });
 });

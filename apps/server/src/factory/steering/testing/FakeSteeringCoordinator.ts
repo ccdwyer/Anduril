@@ -106,7 +106,12 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
             : Effect.sync(() =>
                 state.turnEpoch === undefined ? 1 : (state.turnEpoch as number | null),
               ),
-        openToolWait: () => Effect.sync(() => state.toolWait ?? null),
+        openToolWait: (_attemptId, waitId) =>
+          Effect.sync(() =>
+            state.toolWait != null && (waitId === undefined || state.toolWait.waitId === waitId)
+              ? state.toolWait
+              : null,
+          ),
         attemptBinding: () => Effect.sync(() => state.attempt ?? null),
         fenceCurrent: () => Effect.sync(() => state.fenceCurrent ?? true),
         advanceIntentRevision: ({ requestId, expected, commandId }) =>

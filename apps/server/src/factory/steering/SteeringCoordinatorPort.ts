@@ -74,10 +74,14 @@ export class SteeringCoordinatorPort extends Context.Service<
       attemptId: FactoryAttemptId,
     ) => Effect.Effect<number | null, SteeringCoordinatorError>;
     /**
-     * The open tool wait the attempt's turn is in, from the activity projection; else null. The
-     * deadline is the class's frozen one (build_link, test_run, lint) and null for other classes.
+     * The open tool wait the attempt's turn is in, from the activity projection; else null. When
+     * `waitId` is given, returns that exact wait if it is still open, else null. The deadline is
+     * the class's frozen one (build_link, test_run, lint) and null for other classes.
      */
-    readonly openToolWait: (attemptId: FactoryAttemptId) => Effect.Effect<
+    readonly openToolWait: (
+      attemptId: FactoryAttemptId,
+      waitId?: string,
+    ) => Effect.Effect<
       {
         readonly waitId: string;
         readonly waitClass: string;

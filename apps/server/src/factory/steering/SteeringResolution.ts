@@ -298,6 +298,15 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
             `;
           // As SteeringRpc reads it: withdrawn, yet not in the withdrawn state.
           const tooLate = after !== undefined && after.delivery_state !== "withdrawn";
+          // Sol R1 B1: if the original steer was withdrawn unread, fail any pending revision
+          // follow-up bound to it so it cannot be accepted after withdrawal.
+          if (after?.delivery_state === "withdrawn") {
+            yield* sql`
+              UPDATE factory_steering_revision_followups
+              SET state = 'failed', failed_at = ${now}, failure = 'withdrawn'
+              WHERE command_id = ${input.commandId} AND state = 'sent'
+            `;
+          }
           yield* recordTransition(sql, input.commandId, "withdraw", input.actor);
           yield* Effect.forEach(held, (hold) =>
             appendEvent({

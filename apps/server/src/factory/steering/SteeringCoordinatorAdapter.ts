@@ -295,7 +295,7 @@ export const layer = Layer.effect(
       // Agreed with Live Progress: the attempt's tool and command waits from the projection; of
       // several, the latest deadline (no frozen deadline counts as latest), so it waits for all.
       openToolWait: Effect.fn("SteeringCoordinatorAdapter.openToolWait")(
-        function* (attemptId) {
+        function* (attemptId, waitId) {
           const [row] = yield* sql<{ readonly request_id: string }>`
             SELECT request_id FROM factory_attempts WHERE attempt_id = ${attemptId}
           `;
@@ -305,8 +305,10 @@ export const layer = Layer.effect(
           );
           const waits = Object.entries(projection.openWaits)
             .filter(
-              ([, wait]) =>
-                wait.attemptId === attemptId && !PERSON_WAIT_CLASSES.has(wait.waitClass),
+              ([id, wait]) =>
+                (waitId === undefined || id === waitId) &&
+                wait.attemptId === attemptId &&
+                !PERSON_WAIT_CLASSES.has(wait.waitClass),
             )
             .map(([waitId, wait]) => ({
               waitId,

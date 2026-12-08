@@ -861,6 +861,13 @@ const migration0035 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_steering_stop_in_flight ADD COLUMN delivery_id TEXT`;
 });
 
+const migration0036 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Sol R1 B1: bind each revision follow-up to the exact original hand-off it clarifies so the
+  // provider observer can revalidate that delivery before offering #r<rev>. Null on older rows.
+  yield* sql`ALTER TABLE factory_steering_revision_followups ADD COLUMN source_delivery_id TEXT`;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -897,6 +904,7 @@ const loader = Migrator.fromRecord({
   "33_SteeringContinuationClassificationWait": migration0033,
   "34_SteeringContinuationStartingSet": migration0034,
   "35_SteeringStopInFlightDelivery": migration0035,
+  "36_SteeringRevisionFollowUpSourceDelivery": migration0036,
 });
 
 const LATEST_STEERING_MIGRATION_ID = 35;

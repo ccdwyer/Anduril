@@ -586,6 +586,26 @@ const versionChecks: ReadonlyArray<{
     fake: {},
     attestation: { model: MODEL, runtimeVersion: "2.1.337" },
   },
+  {
+    name: "a standard prerelease version",
+    fake: { version: "2.1.337-beta.1 (Claude Code)\n" },
+    attestation: { model: MODEL, runtimeVersion: "2.1.337-beta.1" },
+  },
+  {
+    name: "a version with an attached path suffix (Sol R1 B3)",
+    fake: { version: "2.1.337-/Users/chris/private/claude (Claude Code)\n" },
+    attestation: { model: MODEL, runtimeVersion: "2.1.337" },
+  },
+  {
+    name: "a version with an attached token suffix (Sol R1 B3)",
+    fake: { version: "2.1.337+sk-ant-secret-token\n" },
+    attestation: { model: MODEL, runtimeVersion: "2.1.337" },
+  },
+  {
+    name: "a version with an attached UUID suffix (Sol R1 B3)",
+    fake: { version: "2.1.337-550e8400-e29b-41d4-a716-446655440000\n" },
+    attestation: { model: MODEL, runtimeVersion: "2.1.337" },
+  },
 ];
 
 it.effect.each(versionChecks)("the version check, given $name", (check) =>

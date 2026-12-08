@@ -4,6 +4,8 @@
  * A refused call is counted, never a failure; a withheld call that did not fail is a gate leak.
  * Names only: no arguments, results or ids are recorded. Local driver output; no trial is scored.
  */
+import type * as NodeSqlite from "node:sqlite";
+
 import { builderAllowedMcpTools } from "../../../../apps/server/src/factory/builder/BuilderIsolation.ts";
 import type { ContinuationWaitRead, DeliveryAnomalyRead } from "./races.ts";
 
@@ -91,6 +93,62 @@ export interface BuilderToolsRecord extends BuilderToolCalls {
   readonly deliveryAnomalies?: DeliveryAnomalyRead | null;
   /** Why the database could not be read; the calls are then unknown, never zero. */
   readonly error?: string;
+}
+
+const RUNTIME_VERSION_PATTERN =
+  /^\s*(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc|dev|next|canary|pre)(?:\.\d+)?(?=$|[^0-9A-Za-z]))?)/;
+
+/**
+ * Sol R1 B3: keep only the strict semver core (plus standard prerelease tag) so raw build
+ * suffixes, paths, tokens, or UUIDs attached to a runtime version never survive into JSON.
+ */
+export function normalizeRuntimeVersion(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  return RUNTIME_VERSION_PATTERN.exec(raw)?.[1] ?? null;
+}
+
+export function normalizeBuilderClassification(
+  record: BuilderClassificationRecord,
+): BuilderClassificationRecord {
+  if (!("runtimeVersion" in record)) return record;
+  return { ...record, runtimeVersion: normalizeRuntimeVersion(record.runtimeVersion) };
+}
+
+export function normalizeBuilderToolsRecord(record: BuilderToolsRecord): BuilderToolsRecord {
+  if (record.classifications === null) return record;
+  return {
+    ...record,
+    classifications: record.classifications.map(normalizeBuilderClassification),
+  };
+}
+
+/**
+ * Sol R1 N2 & B3: inspect the columns present on `factory_steering_classifications` so pre-31,
+ * migration-31 (preserving `runtime_version`), and migration-32+ databases all read cleanly and
+ * every `runtimeVersion` is normalized before serialization. Returns null when the table is absent.
+ */
+export function readBuilderClassifications(
+  db: NodeSqlite.DatabaseSync,
+): Array<BuilderClassificationRecord> | null {
+  const columns = new Set(
+    (
+      db.prepare("PRAGMA table_info(factory_steering_classifications)").all() as Array<{
+        readonly name: string;
+      }>
+    ).map((col) => col.name),
+  );
+  if (columns.size === 0) return null;
+  const select = ["classification", "cause", "confidence", "model"];
+  if (columns.has("refusal")) select.push("refusal");
+  if (columns.has("answered_model")) select.push("answered_model AS answeredModel");
+  if (columns.has("runtime_version")) select.push("runtime_version AS runtimeVersion");
+  const rows = db
+    .prepare(
+      `SELECT ${select.join(", ")} FROM factory_steering_classifications
+       ORDER BY classified_at, command_id, attempt`,
+    )
+    .all() as unknown as Array<BuilderClassificationRecord>;
+  return rows.map(normalizeBuilderClassification);
 }
 
 const TOOL_NAME = /^[A-Za-z0-9_-]+$/;

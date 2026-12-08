@@ -30,6 +30,7 @@ it.effect("migration 34 binds first turns recorded before it, only where the epo
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     // Back to the state migration 33 left.
+    yield* sql`ALTER TABLE factory_steering_revision_followups DROP COLUMN source_delivery_id`;
     yield* sql`ALTER TABLE factory_steering_stop_in_flight DROP COLUMN delivery_id`;
     yield* sql`ALTER TABLE factory_steering_turn_ends DROP COLUMN starting_deliveries_json`;
     yield* sql`ALTER TABLE factory_steering_turn_ends DROP COLUMN continuation_check_failures`;

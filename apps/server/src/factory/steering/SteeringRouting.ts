@@ -302,6 +302,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const headerBindingOf = yield* makeHeaderBindingOf;
   const classificationWaitMs = options.classificationWaitMs ?? 0;
   const waits = yield* FiberSet.make<boolean>();
+  const followUpFibers = yield* FiberSet.make<void>();
   const owners = new Map<string, ContinuationOwner>();
   // Sol R2-5: a wait spent on a continuation still pending (frozen, say), kept for its outcome.
   // Overlapping waits (its own and a lift's) count once.
@@ -413,6 +414,22 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             RETURNING command_id
           `;
           if (changed.length === 0) return false;
+          // Sol R1 B1: if an unread hand-off is blocked (e.g. tool_wait_deadline), fail any
+          // pending revision follow-up bound to it so it cannot be accepted after invalidation.
+          if (deliveryId !== null) {
+            yield* sql`
+              UPDATE factory_steering_revision_followups
+              SET state = 'failed', failed_at = ${DateTime.formatIso(DateTime.makeUnsafe(atMs))},
+                  failure = ${reason}
+              WHERE command_id = ${row.command_id}
+                AND (source_delivery_id IS NULL OR source_delivery_id = ${deliveryId})
+                AND state = 'sent'
+                AND EXISTS (
+                  SELECT 1 FROM factory_steering_commands c
+                  WHERE c.command_id = ${row.command_id} AND c.delivered_at IS NULL
+                )
+            `;
+          }
           yield* blockEvent(row, reason, atMs);
           return true;
         }),
@@ -552,12 +569,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           `;
           if (followUpDue !== undefined) {
             yield* sql.afterCommit(
-              followUpRevisions().pipe(
-                Effect.asVoid,
-                Effect.catchCause((cause) =>
-                  Effect.logError("Steering could not follow up a delivered revision", cause),
-                ),
-              ),
+              triggerFollowUp("Steering could not follow up a delivered revision"),
             );
           }
           return true;
@@ -861,12 +873,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             `;
             if (followUpDue !== undefined) {
               yield* sql.afterCommit(
-                followUpRevisions().pipe(
-                  Effect.asVoid,
-                  Effect.catchCause((cause) =>
-                    Effect.logError("Steering could not follow up a waiting revision", cause),
-                  ),
-                ),
+                triggerFollowUp("Steering could not follow up a waiting revision"),
               );
             }
             return "waiting" as const;
@@ -942,6 +949,15 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     return { recorded: yield* recordDelivered(commandId, deliveryId, level, observedAtMs) };
   });
 
+  const triggerFollowUp = (message: string) =>
+    FiberSet.run(
+      followUpFibers,
+      Effect.suspend(() => followUpRevisions()).pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) => Effect.logError(message, cause)),
+      ),
+    ).pipe(Effect.asVoid);
+
   /**
    * Q4 4b & Fable 14:27 UTC § 2: sends one revision follow-up into the exact active attempt and
    * open turn of a delivered or waiting_on_tool hand-off whose header omitted the revision.
@@ -1014,124 +1030,217 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     for (const row of due) {
       const attemptId = FactoryAttemptId.make(row.target_attempt_id);
       const deliveryId = revisionFollowUpId(row.command_id, row.intent_revision);
-      const delivered = row.delivered_at !== null;
-      // Only into the exact active attempt and open turn the hand-off targets (Fable 14:27 UTC § 2).
-      const step = yield* coordinator.stepTarget({
-        requestId: FactoryRequestId.make(row.request_id),
-        stepId: FactoryStepId.make(row.step_id),
-      });
-      const attemptActive = step._tag === "Active" && step.currentAttemptId === attemptId;
-      const open = attemptActive ? yield* coordinator.openTurnEpoch(attemptId) : null;
-      const [turnEndedRow] =
-        row.delivery_turn_epoch === null
-          ? []
-          : yield* store(sql<{ readonly turn_epoch: number }>`
-              SELECT turn_epoch FROM factory_steering_turn_ends
-              WHERE attempt_id = ${attemptId} AND turn_epoch = ${row.delivery_turn_epoch}
-            `);
-      const turnEpoch =
-        open !== null && open === row.delivery_turn_epoch && turnEndedRow === undefined
-          ? open
-          : null;
-      // While waiting_on_tool (not yet delivered), never dispatch or consume the follow-up slot
-      // once the attempt or turn is no longer active; a continuation carries the revision cleanly.
-      if (!delivered && turnEpoch === null) continue;
-      const claimAt = yield* DateTime.now;
-      const claimAtMs = DateTime.toEpochMillis(claimAt);
-      const claimIso = DateTime.formatIso(claimAt);
-      const claimed = yield* store(
-        delivered
-          ? sql`
-              INSERT INTO factory_steering_revision_followups (
-                command_id, delivery_id, intent_revision, attempt_id, turn_epoch, state, sent_at
-              )
-              SELECT ${row.command_id}, ${deliveryId}, ${row.intent_revision}, ${attemptId},
-                     ${row.delivery_turn_epoch}, 'sent', ${claimIso}
-              WHERE ${turnEpoch} IS NULL OR NOT EXISTS (
-                SELECT 1 FROM factory_steering_turn_ends te
-                WHERE te.attempt_id = ${attemptId} AND te.turn_epoch = ${turnEpoch}
-              )
-              ON CONFLICT DO NOTHING
-              RETURNING command_id
-            `
-          : sql`
-              INSERT INTO factory_steering_revision_followups (
-                command_id, delivery_id, intent_revision, attempt_id, turn_epoch, state, sent_at
-              )
-              SELECT c.command_id, ${deliveryId}, ${row.intent_revision}, ${attemptId},
-                     ${turnEpoch}, 'sent', ${claimIso}
-              FROM factory_steering_commands c
-              WHERE c.command_id = ${row.command_id}
-                AND c.delivery_id = ${row.delivery_id}
-                AND c.target_attempt_id = ${attemptId}
-                AND c.delivery_turn_epoch = ${turnEpoch}
-                AND c.continued_from_epoch IS NULL
-                AND c.withdrawn_at IS NULL
-                AND (c.revision_delivered IS NULL OR c.revision_delivered <> ${row.intent_revision})
-                AND NOT EXISTS (
-                  SELECT 1 FROM factory_steering_delivery_revisions d
-                  WHERE d.delivery_id = c.delivery_id
-                    AND d.command_id = c.command_id
-                    AND d.intent_revision = ${row.intent_revision}
-                )
-                AND (
-                  c.delivered_at IS NOT NULL
-                  OR (
-                    c.delivery_state = 'waiting_on_tool'
-                    AND (c.wait_deadline_ms IS NULL OR c.wait_deadline_ms > ${claimAtMs})
-                    AND c.command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
-                    AND NOT EXISTS (
-                      SELECT 1 FROM factory_steering_stop_holds h
-                      WHERE h.request_id = c.request_id AND h.step_id = c.step_id
-                        AND h.state <> 'released'
+      // Sol R1 B1, B2, N1: verify the live attempt, open turn, and open tool wait atomically
+      // inside the claim transaction (BEGIN IMMEDIATE), bind the follow-up to the original
+      // delivery_id, and clean up `sent` if dispatch is interrupted before the adapter responds.
+      yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const claim = yield* store(
+            sql.withTransaction(
+              Effect.gen(function* () {
+                const [live] = yield* sql<{
+                  readonly command_id: string;
+                  readonly request_id: string;
+                  readonly step_id: string;
+                  readonly target_attempt_id: string | null;
+                  readonly delivery_id: string | null;
+                  readonly delivery_state: string;
+                  readonly delivered_at: string | null;
+                  readonly delivery_turn_epoch: number | null;
+                  readonly continued_from_epoch: number | null;
+                  readonly withdrawn_at: string | null;
+                  readonly wait_id: string | null;
+                  readonly wait_deadline_ms: number | null;
+                  readonly revision_delivered: number | null;
+                }>`
+                  SELECT command_id, request_id, step_id, target_attempt_id, delivery_id,
+                         delivery_state, delivered_at, delivery_turn_epoch, continued_from_epoch,
+                         withdrawn_at, wait_id, wait_deadline_ms, revision_delivered
+                  FROM factory_steering_commands
+                  WHERE command_id = ${row.command_id}
+                `;
+                if (live === undefined || live.target_attempt_id !== row.target_attempt_id) {
+                  return null;
+                }
+                if (live.revision_delivered === row.intent_revision) return null;
+                const step = yield* coordinator.stepTarget({
+                  requestId: FactoryRequestId.make(live.request_id),
+                  stepId: FactoryStepId.make(live.step_id),
+                });
+                const attemptActive = step._tag === "Active" && step.currentAttemptId === attemptId;
+                const open = attemptActive ? yield* coordinator.openTurnEpoch(attemptId) : null;
+                const [turnEndedRow] =
+                  live.delivery_turn_epoch === null
+                    ? []
+                    : yield* sql<{ readonly turn_epoch: number }>`
+                        SELECT turn_epoch FROM factory_steering_turn_ends
+                        WHERE attempt_id = ${attemptId} AND turn_epoch = ${live.delivery_turn_epoch}
+                      `;
+                const turnEpoch =
+                  open !== null && open === live.delivery_turn_epoch && turnEndedRow === undefined
+                    ? open
+                    : null;
+                const liveDelivered = live.delivered_at !== null;
+                const claimAt = yield* DateTime.now;
+                const claimAtMs = DateTime.toEpochMillis(claimAt);
+                const claimIso = DateTime.formatIso(claimAt);
+                if (!liveDelivered) {
+                  // While waiting_on_tool (not yet delivered), never dispatch or consume the
+                  // follow-up slot once the attempt, turn, or recorded tool wait is no longer open;
+                  // a continuation carries the revision cleanly.
+                  if (
+                    turnEpoch === null ||
+                    live.delivery_state !== "waiting_on_tool" ||
+                    live.delivery_id === null ||
+                    live.delivery_id !== row.delivery_id ||
+                    live.continued_from_epoch !== null ||
+                    live.withdrawn_at !== null ||
+                    (live.wait_deadline_ms !== null && live.wait_deadline_ms <= claimAtMs)
+                  ) {
+                    return null;
+                  }
+                  const openWait = yield* coordinator.openToolWait(
+                    attemptId,
+                    live.wait_id ?? undefined,
+                  );
+                  if (openWait === null) return null;
+                  const claimed = yield* sql`
+                    INSERT INTO factory_steering_revision_followups (
+                      command_id, delivery_id, source_delivery_id, intent_revision, attempt_id,
+                      turn_epoch, state, sent_at
                     )
-                    AND NOT EXISTS (
-                      SELECT 1 FROM factory_steering_commands rs WHERE rs.resend_of = c.command_id
+                    SELECT c.command_id, ${deliveryId}, c.delivery_id, ${row.intent_revision},
+                           ${attemptId}, ${turnEpoch}, 'sent', ${claimIso}
+                    FROM factory_steering_commands c
+                    WHERE c.command_id = ${row.command_id}
+                      AND c.delivery_id = ${live.delivery_id}
+                      AND c.target_attempt_id = ${attemptId}
+                      AND c.delivery_turn_epoch = ${turnEpoch}
+                      AND c.delivered_at IS NULL
+                      AND c.delivery_state = 'waiting_on_tool'
+                      AND c.continued_from_epoch IS NULL
+                      AND c.withdrawn_at IS NULL
+                      AND (c.wait_deadline_ms IS NULL OR c.wait_deadline_ms > ${claimAtMs})
+                      AND (c.revision_delivered IS NULL OR c.revision_delivered <> ${row.intent_revision})
+                      AND NOT EXISTS (
+                        SELECT 1 FROM factory_steering_delivery_revisions d
+                        WHERE d.delivery_id = c.delivery_id
+                          AND d.command_id = c.command_id
+                          AND d.intent_revision = ${row.intent_revision}
+                      )
+                      AND c.command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
+                      AND NOT EXISTS (
+                        SELECT 1 FROM factory_steering_stop_holds h
+                        WHERE h.request_id = c.request_id AND h.step_id = c.step_id
+                          AND h.state <> 'released'
+                      )
+                      AND NOT EXISTS (
+                        SELECT 1 FROM factory_steering_commands rs WHERE rs.resend_of = c.command_id
+                      )
+                      AND NOT EXISTS (
+                        SELECT 1 FROM factory_steering_claude_ties k
+                        WHERE k.command_id = c.command_id AND k.delivery_id = c.delivery_id
+                          AND k.state IN ('queued', 'dropped', 'ended', 'ran')
+                      )
+                      AND NOT EXISTS (
+                        SELECT 1 FROM factory_steering_turn_ends te
+                        WHERE te.attempt_id = ${attemptId} AND te.turn_epoch = ${turnEpoch}
+                      )
+                    ON CONFLICT DO NOTHING
+                    RETURNING command_id
+                  `;
+                  return claimed.length === 0 ? null : { turnEpoch };
+                }
+                if (turnEpoch === null) {
+                  const claimed = yield* sql`
+                    INSERT INTO factory_steering_revision_followups (
+                      command_id, delivery_id, source_delivery_id, intent_revision, attempt_id,
+                      turn_epoch, state, sent_at, failed_at, failure
                     )
-                    AND NOT EXISTS (
-                      SELECT 1 FROM factory_steering_claude_ties k
-                      WHERE k.command_id = c.command_id AND k.delivery_id = c.delivery_id
-                        AND k.state IN ('queued', 'dropped', 'ended', 'ran')
+                    VALUES (
+                      ${row.command_id}, ${deliveryId}, ${live.delivery_id}, ${row.intent_revision},
+                      ${attemptId}, ${live.delivery_turn_epoch}, 'failed', ${claimIso}, ${claimIso},
+                      'turn_ended'
                     )
+                    ON CONFLICT DO NOTHING
+                    RETURNING command_id
+                  `;
+                  return claimed.length === 0 ? null : { turnEpoch: null };
+                }
+                const claimed = yield* sql`
+                  INSERT INTO factory_steering_revision_followups (
+                    command_id, delivery_id, source_delivery_id, intent_revision, attempt_id,
+                    turn_epoch, state, sent_at
                   )
-                )
-                AND NOT EXISTS (
-                  SELECT 1 FROM factory_steering_turn_ends te
-                  WHERE te.attempt_id = ${attemptId} AND te.turn_epoch = ${turnEpoch}
-                )
-              ON CONFLICT DO NOTHING
-              RETURNING command_id
-            `,
+                  SELECT c.command_id, ${deliveryId}, c.delivery_id, ${row.intent_revision},
+                         ${attemptId}, ${turnEpoch}, 'sent', ${claimIso}
+                  FROM factory_steering_commands c
+                  WHERE c.command_id = ${row.command_id}
+                    AND c.delivered_at IS NOT NULL
+                    AND c.target_attempt_id = ${attemptId}
+                    AND c.delivery_turn_epoch = ${turnEpoch}
+                    AND (c.revision_delivered IS NULL OR c.revision_delivered <> ${row.intent_revision})
+                    AND NOT EXISTS (
+                      SELECT 1 FROM factory_steering_turn_ends te
+                      WHERE te.attempt_id = ${attemptId} AND te.turn_epoch = ${turnEpoch}
+                    )
+                  ON CONFLICT DO NOTHING
+                  RETURNING command_id
+                `;
+                return claimed.length === 0 ? null : { turnEpoch };
+              }),
+            ),
+          );
+          if (claim === null) return;
+          sent += 1;
+          if (claim.turnEpoch === null) return;
+          let settled = false;
+          yield* restore(
+            adapter
+              .deliver({
+                requestId: FactoryRequestId.make(row.request_id),
+                stepId: FactoryStepId.make(row.step_id),
+                attemptId,
+                turnEpoch: claim.turnEpoch,
+                commandId: CommandId.make(row.command_id),
+                deliveryId,
+                content: revisionFollowUpText(row.command_id, row.intent_revision),
+              })
+              .pipe(
+                Effect.catchTags({
+                  SteeringDeliveryError: () => Effect.succeed({ _tag: "Error" } as const),
+                }),
+              ),
+          ).pipe(
+            Effect.flatMap((ack) => {
+              settled = true;
+              if (ack._tag === "Acknowledged") {
+                return Effect.flatMap(DateTime.now, (now) =>
+                  settleFollowUp(row.command_id, deliveryId, {
+                    deliveredAtMs: DateTime.toEpochMillis(now),
+                  }),
+                );
+              }
+              if (ack._tag !== "Pending") {
+                return settleFollowUp(row.command_id, deliveryId, {
+                  failure: ack._tag === "Error" ? "adapter_error" : "adapter_refused",
+                });
+              }
+              return Effect.void;
+            }),
+            Effect.onExit((exit) =>
+              !settled && !Exit.isSuccess(exit)
+                ? settleFollowUp(row.command_id, deliveryId, {
+                    failure: Exit.hasInterrupts(exit) ? "interrupted" : "adapter_error",
+                  }).pipe(
+                    Effect.orElseSucceed(() => false),
+                    Effect.asVoid,
+                  )
+                : Effect.void,
+            ),
+          );
+        }),
       );
-      if (claimed.length === 0) continue;
-      sent += 1;
-      if (turnEpoch === null) {
-        yield* settleFollowUp(row.command_id, deliveryId, { failure: "turn_ended" });
-        continue;
-      }
-      const ack = yield* adapter
-        .deliver({
-          requestId: FactoryRequestId.make(row.request_id),
-          stepId: FactoryStepId.make(row.step_id),
-          attemptId,
-          turnEpoch,
-          commandId: CommandId.make(row.command_id),
-          deliveryId,
-          content: revisionFollowUpText(row.command_id, row.intent_revision),
-        })
-        .pipe(
-          Effect.catchTags({
-            SteeringDeliveryError: () => Effect.succeed({ _tag: "Error" } as const),
-          }),
-        );
-      if (ack._tag === "Acknowledged") {
-        const deliveredAtMs = DateTime.toEpochMillis(yield* DateTime.now);
-        yield* settleFollowUp(row.command_id, deliveryId, { deliveredAtMs });
-      } else if (ack._tag !== "Pending") {
-        yield* settleFollowUp(row.command_id, deliveryId, {
-          failure: ack._tag === "Error" ? "adapter_error" : "adapter_refused",
-        });
-      }
     }
     return sent;
   });
@@ -1191,6 +1300,15 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       RETURNING delivery_id
     `;
     if (claimed === undefined) return null;
+    // Sol R1 B1: original unread hand-off was carried into a continuation, so any pending
+    // revision follow-up bound to that replaced delivery must fail.
+    yield* sql`
+      UPDATE factory_steering_revision_followups
+      SET state = 'failed', failed_at = ${DateTime.formatIso(now)}, failure = 'original_carried'
+      WHERE command_id = ${commandId}
+        AND (source_delivery_id IS NULL OR source_delivery_id = ${deliveryId})
+        AND state = 'sent'
+    `;
     const attemptId = FactoryAttemptId.make(row.target_attempt_id);
     yield* appendEvent({
       ...eventFor(row),
@@ -1281,6 +1399,15 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             RETURNING command_id
           `;
           if (changed.length === 0) return false;
+          // Sol R1 B1: original unread hand-off was reported late/dropped, so fail any pending
+          // revision follow-up bound to it.
+          yield* sql`
+            UPDATE factory_steering_revision_followups
+            SET state = 'failed', failed_at = ${DateTime.formatIso(now)}, failure = ${reason}
+            WHERE command_id = ${commandId}
+              AND (source_delivery_id IS NULL OR source_delivery_id = ${deliveryId})
+              AND state = 'sent'
+          `;
           yield* blockEvent(row, reason, DateTime.toEpochMillis(now));
           return true;
         }),

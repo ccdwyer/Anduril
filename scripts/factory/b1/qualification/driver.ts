@@ -16,12 +16,13 @@ import type { FactoryEvent } from "@t3tools/contracts";
 import { BUILDER_BASH_TIMEOUT_ENV } from "../../../../apps/server/src/factory/builder/BuilderIsolation.ts";
 
 import {
-  BUILDER_CLASSIFICATIONS_SQL,
   BUILDER_TOOL_CALLS_SQL,
   type BuilderToolCallRow,
   type BuilderToolsRecord,
   builderGateLeaks,
   classifyBuilderToolCalls,
+  normalizeBuilderToolsRecord,
+  readBuilderClassifications,
 } from "./builderTools.ts";
 import { type DisplayRecord, type DisplaySession, openDisplay } from "./display.ts";
 import {
@@ -539,20 +540,9 @@ function readBuilderTools(
   try {
     let classifications: BuilderToolsRecord["classifications"] = null;
     try {
-      classifications = db.prepare(BUILDER_CLASSIFICATIONS_SQL).all() as unknown as NonNullable<
-        BuilderToolsRecord["classifications"]
-      >;
+      classifications = readBuilderClassifications(db);
     } catch {
-      try {
-        classifications = db
-          .prepare(
-            `SELECT classification, cause, confidence, model FROM factory_steering_classifications
-             ORDER BY classified_at, command_id, attempt`,
-          )
-          .all() as unknown as NonNullable<BuilderToolsRecord["classifications"]>;
-      } catch {
-        // No steering tables: the classifications are unknown, never none.
-      }
+      // No steering tables: the classifications are unknown, never none.
     }
     // Fable 22:16 UTC condition 7 and 22:26 UTC § 4: absent when unread, never empty.
     let continuations: ContinuationWaitRead | undefined;
@@ -603,7 +593,7 @@ function writeBuilderTools(record: BuilderToolsRecord, outDir: string): BuilderT
   // Every attempt keeps its own file, as the run records do.
   for (let attempt = 1; ; attempt += 1) {
     const trialId = attempt === 1 ? record.trialId : `${record.trialId}.attempt-${attempt}`;
-    const written = { ...record, trialId };
+    const written = normalizeBuilderToolsRecord({ ...record, trialId });
     try {
       NodeFS.writeFileSync(
         NodePath.join(dir, `${trialId}.json`),

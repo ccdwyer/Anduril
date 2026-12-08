@@ -804,3 +804,137 @@ it.effect("confirms a turn only by its own prompt's echo, never a steer's", () =
     }),
   ),
 );
+
+it.effect(
+  "Sol R1 B1: accepts #r1 while waiting_on_tool only while the bound original delivery stays live on Claude",
+  () =>
+    withObserver((calls) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const session = yield* openScripted();
+        yield* proveOn(session);
+        // Original steer offered to Claude and sitting in waiting_on_tool (unread).
+        yield* session.offer(steer("steer-1", "command:a"));
+        yield* sql`
+          UPDATE factory_steering_commands
+          SET delivery_state = 'waiting_on_tool', wait_deadline_ms = 9999999999999
+          WHERE command_id = 'command:a'
+        `;
+        yield* sql`
+          INSERT INTO factory_steering_revision_followups (
+            command_id, delivery_id, source_delivery_id, intent_revision, attempt_id, turn_epoch,
+            state, sent_at
+          ) VALUES (
+            'command:a', 'command:a#r1', 'command:a#1', 1, 'attempt:1', 1, 'sent',
+            '2026-12-06T00:00:02.000Z'
+          )
+        `;
+        // Original tie is still 'offered' and command is still waiting_on_tool -> #r1 is accepted.
+        yield* session.offer(prompt("follow-up", revisionFollowUpText("command:a", 1)));
+        yield* session.emit(echo("steer-1", "follow-up"));
+        yield* session.emit(result);
+        assert.deepEqual(session.offered, ["own-0", "steer-1", "follow-up"]);
+        assert.deepEqual(yield* handedAtTurnEnd(calls), [
+          { receipt: "command:a#1", level: "accepted" },
+          { receipt: "command:a#r1", level: "accepted" },
+        ]);
+      }),
+    ),
+);
+
+it.effect(
+  "Sol R1 B1: rejects #r1 at provider offer when the original steer is invalidated after the follow-up claim",
+  () =>
+    Effect.gen(function* () {
+      const scenarios = [
+        "dropped_by_claude",
+        "withdrawn_unread",
+        "missing_original_tie",
+        "original_replaced",
+        "attempt_superseded",
+      ] as const;
+      for (const scenario of scenarios) {
+        yield* withObserver((calls) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const session = yield* openScripted();
+            yield* proveOn(session);
+            if (scenario !== "missing_original_tie") {
+              yield* session.offer(steer("steer-1", "command:a"));
+            }
+            yield* sql`
+              UPDATE factory_steering_commands
+              SET delivery_state = 'waiting_on_tool', wait_deadline_ms = 9999999999999
+              WHERE command_id = 'command:a'
+            `;
+            // Follow-up claimed and marked 'sent' while the original was waiting_on_tool.
+            yield* sql`
+              INSERT INTO factory_steering_revision_followups (
+                command_id, delivery_id, source_delivery_id, intent_revision, attempt_id,
+                turn_epoch, state, sent_at
+              ) VALUES (
+                'command:a', 'command:a#r1', 'command:a#1', 1, 'attempt:1', 1, 'sent',
+                '2026-12-06T00:00:02.000Z'
+              )
+            `;
+            // Now invalidate the original AFTER the follow-up claim, while the same turn stays open.
+            switch (scenario) {
+              case "dropped_by_claude":
+                yield* session.emit(
+                  frame({
+                    type: "command_lifecycle",
+                    command_uuid: "steer-1",
+                    state: "discarded",
+                  }),
+                );
+                break;
+              case "withdrawn_unread":
+                yield* sql`
+                  UPDATE factory_steering_commands
+                  SET delivery_state = 'withdrawn', withdrawn_at = '2026-12-06T00:00:03.000Z'
+                  WHERE command_id = 'command:a'
+                `;
+                break;
+              case "missing_original_tie":
+                // Original never tied to Claude at all.
+                break;
+              case "original_replaced":
+                yield* sql`
+                  UPDATE factory_steering_commands
+                  SET delivery_id = 'command:a#2'
+                  WHERE command_id = 'command:a'
+                `;
+                break;
+              case "attempt_superseded":
+                yield* sql`
+                  UPDATE factory_attempts SET active = 0, turn_open = 0
+                  WHERE attempt_id = 'attempt:1'
+                `;
+                break;
+            }
+            const refused = yield* Effect.flip(
+              session.offer(prompt("follow-up", revisionFollowUpText("command:a", 1))),
+            );
+            assert.strictEqual(refused._tag, "ClaudeAgentSdkQueryRunnerError", scenario);
+            assert.notInclude(session.offered, "follow-up", scenario);
+            const followUpTies = yield* sql`
+              SELECT 1 FROM factory_steering_claude_ties WHERE delivery_id = 'command:a#r1'
+            `;
+            assert.lengthOf(followUpTies, 0, scenario);
+            yield* session.emit(result);
+            const receipts = yield* handedAtTurnEnd(calls);
+            assert.isFalse(
+              receipts.some(
+                (entry) =>
+                  typeof entry === "object" &&
+                  entry !== null &&
+                  "receipt" in entry &&
+                  entry.receipt === "command:a#r1",
+              ),
+              scenario,
+            );
+          }),
+        );
+      }
+    }),
+);

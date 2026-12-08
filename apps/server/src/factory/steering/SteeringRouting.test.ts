@@ -3,9 +3,14 @@ import {
   CommandId,
   FactoryAttemptId,
   type FactoryControlMode,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryEventId,
   FactoryIntentRevision,
   FactoryRequestId,
+  FactoryRunId,
   FactoryStepId,
+  FactoryWaitId,
   RunId,
   SteeringAuthorId,
   type SteeringSend,
@@ -20,12 +25,16 @@ import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import * as FactoryControlLift from "./FactoryControlLift.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
+import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
 import * as SteeringDeliveryAdapter from "./SteeringDeliveryAdapter.ts";
+import * as SteeringIdentity from "./SteeringIdentity.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
 import * as SteeringResolution from "./SteeringResolution.ts";
 import * as SteeringRouting from "./SteeringRouting.ts";
@@ -5099,9 +5108,20 @@ it.effect(
 );
 
 it.effect(
-  "Fix 1: recordDelivered triggers followUpRevisions immediately without waiting for the 1 s sweep",
+  "Fix 1: recordDelivered triggers followUpRevisions immediately without blocking acknowledge or waiting for the 1 s sweep",
   () => {
-    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const started = Deferred.makeUnsafe<string>();
+    const release = Deferred.makeUnsafe<void>();
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      onDeliver: (input) =>
+        input.deliveryId.endsWith("#r1")
+          ? Deferred.succeed(started, input.deliveryId).pipe(
+              Effect.andThen(Deferred.await(release)),
+            )
+          : Effect.void,
+    });
     return Effect.gen(function* () {
       const routing = yield* SteeringRouting.SteeringRouting;
       yield* receive();
@@ -5115,11 +5135,13 @@ it.effect(
       assert.strictEqual(yield* routing.followUpRevisions(), 0);
       assert.lengthOf(adapter.delivered, 1);
 
-      // The steer's receipt lands: recordDelivered must dispatch #r1 immediately.
+      // Sol R1 N1: acknowledge returns immediately without waiting for #r1's adapter.deliver.
       assert.deepStrictEqual(
         yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" }),
         { recorded: true },
       );
+      assert.strictEqual(yield* Deferred.await(started), `${commandId}#r1`);
+      yield* Deferred.succeed(release, undefined);
       assert.lengthOf(adapter.delivered, 2);
       assert.deepStrictEqual(
         [
@@ -5347,5 +5369,334 @@ it.effect(
         ),
       ),
     );
+  },
+);
+
+it.effect(
+  "Sol R1 B1: binds follow-up to source_delivery_id and fails pending #r1 when the unread original is invalidated",
+  () =>
+    Effect.gen(function* () {
+      const scenarios = ["withdrawn", "dropped_carried", "expired"] as const;
+      for (const scenario of scenarios) {
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+        const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+          step: { _tag: "Active", currentAttemptId: attempt1 },
+          turnEpoch: 7,
+          toolWait: {
+            waitId: "tool:bash",
+            waitClass: "command",
+            label: "bash",
+            deadlineAtMs: nowMs + 60_000,
+          },
+          pm: SteeringAuthorId.make("pm:alice"),
+        };
+        yield* Effect.gen(function* () {
+          const routing = yield* SteeringRouting.SteeringRouting;
+          const resolution = yield* SteeringResolution.SteeringResolution;
+          const sql = yield* SqlClient.SqlClient;
+          yield* receive();
+          assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool", scenario);
+          yield* boundTo(1);
+          assert.strictEqual(yield* routing.followUpRevisions(), 1, scenario);
+          const [boundRow] = yield* sql<{
+            readonly source_delivery_id: string | null;
+            readonly state: string;
+          }>`
+            SELECT source_delivery_id, state FROM factory_steering_revision_followups
+            WHERE command_id = ${commandId}
+          `;
+          assert.deepStrictEqual(
+            boundRow,
+            { source_delivery_id: firstDelivery, state: "sent" },
+            scenario,
+          );
+
+          switch (scenario) {
+            case "withdrawn":
+              yield* resolution.withdraw({
+                commandId,
+                actor: SteeringAuthorId.make("pm:alice"),
+              });
+              assert.deepStrictEqual(
+                yield* followUpOf,
+                [{ delivery_id: `${commandId}#r1`, state: "failed", failure: "withdrawn" }],
+                scenario,
+              );
+              break;
+            case "dropped_carried":
+              yield* routing.observeLate({
+                commandId,
+                deliveryId: firstDelivery,
+                reason: "adapter_refused",
+              });
+              assert.deepStrictEqual(
+                yield* followUpOf,
+                [
+                  {
+                    delivery_id: `${commandId}#r1`,
+                    state: "failed",
+                    failure: "original_carried",
+                  },
+                ],
+                scenario,
+              );
+              break;
+            case "expired":
+              yield* TestClock.adjust(60_000);
+              assert.strictEqual(yield* routing.expireToolWaits(), 1, scenario);
+              assert.deepStrictEqual(
+                yield* followUpOf,
+                [
+                  {
+                    delivery_id: `${commandId}#r1`,
+                    state: "failed",
+                    failure: "tool_wait_deadline",
+                  },
+                ],
+                scenario,
+              );
+              break;
+          }
+        }).pipe(Effect.provide(withResolutions(adapter, state)));
+      }
+    }),
+);
+
+it.effect(
+  "Sol R1 B2: atomic claim rejects stale attempt, closed turn (without turn_ends), or closed tool wait on interleaving",
+  () =>
+    Effect.gen(function* () {
+      const scenarios = [
+        "superseded_between_select_and_claim",
+        "turn_closed_without_turn_end_row",
+        "tool_wait_closed_between_select_and_claim",
+        "tool_wait_replaced_with_different_wait_id",
+      ] as const;
+      for (const scenario of scenarios) {
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+        const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+          step: { _tag: "Active", currentAttemptId: attempt1 },
+          turnEpoch: 7,
+          toolWait: {
+            waitId: "tool:bash",
+            waitClass: "command",
+            label: "bash",
+            deadlineAtMs: nowMs + 60_000,
+          },
+        };
+        yield* Effect.gen(function* () {
+          const routing = yield* SteeringRouting.SteeringRouting;
+          yield* receive();
+          assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool", scenario);
+          yield* boundTo(1);
+          // Mutate live coordinator state AFTER the outer `due` SELECT, right as the atomic claim
+          // transaction begins — with NO factory_steering_turn_ends row written.
+          state.onStepTarget = Effect.sync(() => {
+            switch (scenario) {
+              case "superseded_between_select_and_claim":
+                state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+                break;
+              case "turn_closed_without_turn_end_row":
+                state.turnEpoch = null;
+                break;
+              case "tool_wait_closed_between_select_and_claim":
+                state.toolWait = null;
+                break;
+              case "tool_wait_replaced_with_different_wait_id":
+                state.toolWait = {
+                  waitId: "tool:other",
+                  waitClass: "command",
+                  label: "other",
+                  deadlineAtMs: nowMs + 60_000,
+                };
+                break;
+            }
+          });
+          assert.strictEqual(yield* routing.followUpRevisions(), 0, scenario);
+          assert.lengthOf(adapter.delivered, 1, scenario);
+          assert.deepStrictEqual(yield* followUpOf, [], scenario);
+        }).pipe(Effect.provide(testLayer(adapter, state)));
+      }
+    }),
+);
+
+it.effect(
+  "Sol R1 B2 (real FactoryCoordinator): rejects follow-up when registerAttempt supersedes or wait closes without turn_ends",
+  () => {
+    const runRealScenario = (scenario: "superseded" | "wait_closed" | "still_open") => {
+      const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+      const realLayer = Layer.mergeAll(
+        SteeringRouting.layerWith({
+          toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
+        }),
+        SteeringReceipts.layer,
+      ).pipe(
+        Layer.provideMerge(
+          Layer.succeed(
+            SteeringDeliveryAdapter.SteeringDeliveryAdapter,
+            SteeringDeliveryAdapter.SteeringDeliveryAdapter.of({
+              capabilities: () => Effect.succeed(claude),
+              deliver: (input) =>
+                Effect.sync(() => {
+                  adapter.delivered.push(input);
+                }).pipe(Effect.as({ _tag: "Pending" } as const)),
+              continueTurn: () => Effect.die("unused"),
+              continuationEnded: () => Effect.die("unused"),
+              continuationSent: () => Effect.die("unused"),
+            }),
+          ),
+        ),
+        Layer.provideMerge(FactoryDrainControl.layer),
+        Layer.provideMerge(SteeringCoordinatorAdapter.layer),
+        Layer.provideMerge(SteeringIdentity.layer),
+        Layer.provideMerge(FactoryCoordinator.layer),
+        Layer.provideMerge(Sqlite.layerMemory),
+      );
+      return Effect.gen(function* () {
+        const fc = yield* FactoryCoordinator.FactoryCoordinator;
+        const routing = yield* SteeringRouting.SteeringRouting;
+        const sql = yield* SqlClient.SqlClient;
+        yield* fc.registerAttempt({
+          requestId,
+          runId: FactoryRunId.make("run:1"),
+          stepId,
+          parentStepId: null,
+          attemptId: attempt1,
+          label: "Build",
+        });
+        const epoch = yield* fc.beginTurn(attempt1, "turn-1");
+        yield* fc.appendEvent({
+          eventId: FactoryEventId.make(`evt-open-${scenario}`),
+          requestId,
+          runId: null,
+          stepId,
+          attemptId: attempt1,
+          turnEpoch: null,
+          leaseFence: null,
+          emitterId: FactoryEmitterId.make("coordinator:test:request:1"),
+          emitterEpoch: FactoryEmitterEpoch.make(1),
+          sourceSeq: 1,
+          observedAt: 1_000,
+          replayed: false,
+          kind: "wait_opened",
+          label: "Running bash",
+          payload: {
+            type: "wait_opened",
+            waitId: FactoryWaitId.make("tool:bash"),
+            waitClass: "tool",
+            unblocker: "the tool",
+            warnMs: 1_000,
+            deadlineMs: 60_000,
+          },
+        });
+        yield* receive();
+        assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool", scenario);
+        yield* boundTo(1);
+        assert.strictEqual(epoch, 1, scenario);
+
+        if (scenario === "superseded") {
+          // Superseding the attempt clears active=0 and turn_open=0 in factory_attempts
+          // WITHOUT inserting any row into factory_steering_turn_ends!
+          yield* fc.registerAttempt({
+            requestId,
+            runId: FactoryRunId.make("run:2"),
+            stepId,
+            parentStepId: null,
+            attemptId: nextAttempt,
+            label: "Build retry",
+          });
+          const turnEnds = yield* sql`SELECT 1 FROM factory_steering_turn_ends`;
+          assert.lengthOf(turnEnds, 0, scenario);
+        } else if (scenario === "wait_closed") {
+          yield* fc.appendEvent({
+            eventId: FactoryEventId.make(`evt-close-${scenario}`),
+            requestId,
+            runId: null,
+            stepId,
+            attemptId: attempt1,
+            turnEpoch: null,
+            leaseFence: null,
+            emitterId: FactoryEmitterId.make("coordinator:test:request:1"),
+            emitterEpoch: FactoryEmitterEpoch.make(1),
+            sourceSeq: 2,
+            observedAt: 2_000,
+            replayed: false,
+            kind: "wait_closed",
+            label: "Running bash",
+            payload: {
+              type: "wait_closed",
+              waitId: FactoryWaitId.make("tool:bash"),
+              outcome: "completed",
+            },
+          });
+        }
+
+        const count = yield* routing.followUpRevisions();
+        if (scenario === "still_open") {
+          assert.strictEqual(count, 1, scenario);
+          assert.lengthOf(adapter.delivered, 2, scenario);
+          assert.deepStrictEqual(
+            yield* followUpOf,
+            [{ delivery_id: `${commandId}#r1`, state: "sent", failure: null }],
+            scenario,
+          );
+        } else {
+          assert.strictEqual(count, 0, scenario);
+          assert.lengthOf(adapter.delivered, 1, scenario);
+          assert.deepStrictEqual(yield* followUpOf, [], scenario);
+        }
+      }).pipe(Effect.provide(realLayer));
+    };
+    return Effect.gen(function* () {
+      yield* runRealScenario("superseded");
+      yield* runRealScenario("wait_closed");
+      yield* runRealScenario("still_open");
+    });
+  },
+);
+
+it.effect(
+  "Sol R1 N1: interrupting followUpRevisions mid-dispatch fails the claimed row instead of leaving it stuck in sent",
+  () => {
+    const delivering = Deferred.makeUnsafe<void>();
+    const neverFinish = Deferred.makeUnsafe<void>();
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      onDeliver: (input) =>
+        input.deliveryId.endsWith("#r1")
+          ? Deferred.succeed(delivering, undefined).pipe(
+              Effect.andThen(Deferred.await(neverFinish)),
+            )
+          : Effect.void,
+    });
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: 7,
+      toolWait: {
+        waitId: "tool:bash",
+        waitClass: "command",
+        label: "bash",
+        deadlineAtMs: 60_000,
+      },
+    };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool");
+      yield* boundTo(1);
+      const fiber = yield* Effect.forkChild(routing.followUpRevisions());
+      yield* Deferred.await(delivering);
+      // Claim is 'sent' while deliver is in flight; interrupting the fiber must settle it failed.
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "sent", failure: null },
+      ]);
+      yield* Fiber.interrupt(fiber);
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "failed", failure: "interrupted" },
+      ]);
+    }).pipe(Effect.provide(testLayer(adapter, state)));
   },
 );
