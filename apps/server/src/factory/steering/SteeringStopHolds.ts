@@ -70,8 +70,8 @@ const makeHoldStep = Effect.gen(function* () {
     `;
     // Handed to the agent, or queued in it, and not yet seen running.
     const inFlight = yield* sql<{ readonly command_id: string }>`
-      INSERT INTO factory_steering_stop_in_flight (stop_command_id, command_id)
-      SELECT ${command.commandId}, command_id FROM factory_steering_commands
+      INSERT INTO factory_steering_stop_in_flight (stop_command_id, command_id, delivery_id)
+      SELECT ${command.commandId}, command_id, delivery_id FROM factory_steering_commands
       WHERE request_id = ${command.requestId} AND step_id = ${command.stepId}
         AND target_attempt_id = ${attemptId}
         AND (delivery_state IN ('routed', 'waiting_on_tool')

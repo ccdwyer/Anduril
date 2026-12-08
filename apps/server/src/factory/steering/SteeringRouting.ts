@@ -249,8 +249,6 @@ const encodeRunIdsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Sc
 type ContinuationGate =
   | { readonly _tag: "None" }
   | { readonly _tag: "Waiting" }
-  // A carried Send's verdict is pending again at authorization, inside its deadline (Sol R4-2).
-  | { readonly _tag: "Rewait" }
   | { readonly _tag: "Start" | "Moved" | "Refuse"; readonly moved: ReadonlyArray<CommandRow> }
   // A `starting` continuation upstream holds: recorded from its run, never sent again (R3-1).
   | {
@@ -492,7 +490,10 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             `;
             yield* blockEvent(row, "tool_wait_deadline", DateTime.toEpochMillis(now));
           }
-          const [updated] = yield* sql<{ readonly delivery_state: SteeringDeliveryState }>`
+          const [updated] = yield* sql<{
+            readonly delivery_state: SteeringDeliveryState;
+            readonly withdrawn_at: string | null;
+          }>`
             UPDATE factory_steering_commands
             SET delivered_at = ${DateTime.formatIso(
               observedAtMs === undefined ? now : DateTime.makeUnsafe(observedAtMs),
@@ -507,7 +508,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               AND delivered_at IS NULL
               -- Seen after its Claude turn: shown, never counted delivered (Fable, 18:08 UTC).
               AND NOT (delivery_state = 'blocked' AND blocked_reason IN ${sql.in(AFTER_TURN)})
-            RETURNING delivery_state
+            RETURNING delivery_state, withdrawn_at
           `;
           if (updated === undefined || row.target_attempt_id === null) return false;
           yield* markDuplicate(commandId, now);
@@ -532,7 +533,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               attemptId: FactoryAttemptId.make(row.target_attempt_id),
               deliveryId,
               level,
-              ...(row.delivery_state === "withdrawn" ? { withdrawnTooLate: true } : {}),
+              // Also a failed hand-off withdrawn while Blocked (Fable 01:00 UTC, item 4).
+              ...(updated.withdrawn_at !== null ? { withdrawnTooLate: true } : {}),
             },
           });
           return true;
@@ -1379,20 +1381,28 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     return false;
   });
 
-  // A Stop marked these in flight, but they never reached the agent: unmarked, whatever their
-  // state now (Sol R3-3), and a Stop with none left in flight no longer waits on them.
+  // A Stop marked these hand-offs in flight, but they never reached the agent: unmarked, whatever
+  // their Send's state now (Sol R3-3), and a Stop with none left in flight no longer waits on them.
+  // Only these hand-offs' marks: a newer one of a re-claimed Send keeps its own (Sol R5-3). A mark
+  // from before migration 35 names no hand-off; it goes only while the Send still has this one.
   const unmarkUnsent = Effect.fn("SteeringRouting.unmarkUnsent")(function* (
-    commandIds: ReadonlyArray<string>,
+    deliveries: ReadonlyArray<{ readonly commandId: string; readonly deliveryId: string }>,
   ) {
-    if (commandIds.length === 0) return;
-    const unmarked = yield* sql<{ readonly stop_command_id: string }>`
-      DELETE FROM factory_steering_stop_in_flight
-      WHERE command_id IN (
-        SELECT command_id FROM factory_steering_commands
-        WHERE command_id IN ${sql.in(commandIds)} AND delivered_at IS NULL
-      )
-      RETURNING stop_command_id
-    `;
+    const unmarked: Array<{ readonly stop_command_id: string }> = [];
+    for (const { commandId, deliveryId } of deliveries) {
+      unmarked.push(
+        ...(yield* sql<{ readonly stop_command_id: string }>`
+          DELETE FROM factory_steering_stop_in_flight
+          WHERE command_id = ${commandId}
+            AND (delivery_id = ${deliveryId} OR (delivery_id IS NULL AND EXISTS (
+              SELECT 1 FROM factory_steering_commands
+              WHERE command_id = ${commandId} AND delivery_id = ${deliveryId}
+                AND delivered_at IS NULL
+            )))
+          RETURNING stop_command_id
+        `),
+      );
+    }
     for (const stop of new Set(unmarked.map((row) => row.stop_command_id))) {
       yield* sql`
         UPDATE factory_steering_stop_holds SET in_flight_until = NULL
@@ -1414,7 +1424,9 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     yield* store(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* unmarkUnsent(moved.map((row) => row.command_id));
+          yield* unmarkUnsent(
+            moved.map((row) => ({ commandId: row.command_id, deliveryId: row.delivery_id ?? "" })),
+          );
           for (const row of moved) {
             yield* block(row, "routed", row.delivery_id ?? "", "adapter_refused");
           }
@@ -1477,7 +1489,6 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       turnEpoch: number,
       liftThrough: number | undefined,
       waitedMs: number | null,
-      deadlineMs: number | null = null,
     ) {
       // Fable 23:13 UTC (R2-3, option B): before a `starting` one goes on, upstream says
       // whether it holds it. Only this continuation's owner sends it, and it awaits each send, so
@@ -1535,7 +1546,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                     `;
                     // A Stop took them as in flight; they never left, so the gate Blocks them
                     // step_stopped, as for a continuation not yet started (holdStep).
-                    yield* unmarkUnsent(unsent.map((delivery) => delivery.commandId));
+                    yield* unmarkUnsent(unsent);
                   }
                 }
                 yield* sql`
@@ -1596,15 +1607,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 );
                 return { _tag: "Moved", moved } as const;
               }
-              // Sol R4-2 (Fable 00:21 UTC): a Send that joined after the wait's last look, its
-              // verdict still pending, is waited for within the same deadline, never past it.
-              if (
-                classificationWaitMs > 0 &&
-                (deadlineMs === null || DateTime.toEpochMillis(yield* DateTime.now) < deadlineMs) &&
-                (yield* classifying(attemptId, turnEpoch))
-              ) {
-                return { _tag: "Rewait" } as const;
-              }
+              // Known defect (Fable 00:44 UTC, R5-2): a Send joining after the wait's last look rides
+              // with its verdict pending, not waited for here.
               // In one statement with the mode, so a freeze committed first keeps it pending for
               // the lift; one authorized first goes ahead, as a claimed effect does. Drain allows.
               const authorized = yield* sql`
@@ -1648,8 +1652,6 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         case "None":
         case "Waiting":
           return false;
-        case "Rewait":
-          return "rewait" as const;
         case "Moved":
           for (const row of gate.moved) yield* routeToCurrent(CommandId.make(row.command_id));
           return true;
@@ -1807,7 +1809,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     const body = Effect.fn("SteeringRouting.continuationOwner")(function* (
       owner: ContinuationOwner,
     ) {
-      if (waited === undefined) {
+      // Only the owner started to wait does: an inline start never waits (Sol R5 fix F3).
+      if (waitFirst) {
         const own = yield* awaitOwnVerdicts(owner, attemptId, turnEpoch);
         if (own !== null) owner.waits.push(own);
       }
@@ -1815,18 +1818,9 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       for (;;) {
         owner.again = false;
         const spent = [...(waitedBefore.get(key) ?? []), ...owner.waits];
-        const outcome = yield* dispatchContinuation(
-          attemptId,
-          turnEpoch,
-          owner.liftThrough,
-          waitedMsOf(spent),
-          owner.deadlineMs,
-        );
-        if (outcome === "rewait") {
-          const more = yield* awaitOwnVerdicts(owner, attemptId, turnEpoch);
-          if (more !== null) owner.waits.push(more);
-          owner.again = true;
-        } else if (outcome) {
+        if (
+          yield* dispatchContinuation(attemptId, turnEpoch, owner.liftThrough, waitedMsOf(spent))
+        ) {
           started = true;
         }
         const [left] = yield* sql<{ readonly continuation: string | null }>`

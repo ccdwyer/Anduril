@@ -218,8 +218,9 @@ const make = Effect.gen(function* () {
       readonly author: string;
       readonly delivery_state: string;
       readonly blocked_reason: string | null;
+      readonly withdrawn_at: string | null;
     }>`
-      SELECT request_id, author, delivery_state, blocked_reason
+      SELECT request_id, author, delivery_state, blocked_reason, withdrawn_at
       FROM factory_steering_commands
       WHERE command_id = ${oldCommandId}
     `;
@@ -236,6 +237,9 @@ const make = Effect.gen(function* () {
     if (resent !== undefined) {
       return yield* refuse("resend_exists", CommandId.make(resent.command_id));
     }
+    // Sol R5 fix F1 (Fable 01:00 UTC, option a): a withdrawn Send is never sent again, not even
+    // one a Stop caught in flight.
+    if (old.withdrawn_at !== null) return yield* refuse("resend_not_allowed");
     const caughtInFlight = yield* sql`
       SELECT 1 FROM factory_steering_stop_in_flight WHERE command_id = ${oldCommandId}
     `;

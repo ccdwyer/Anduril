@@ -63,7 +63,7 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
       yield* sql`
         CREATE TABLE IF NOT EXISTS fake_events (
           request_id TEXT NOT NULL, source_seq INTEGER NOT NULL, step_id TEXT, attempt_id TEXT,
-          payload_json TEXT NOT NULL,
+          payload_json TEXT NOT NULL, hand_off_unknown INTEGER,
           UNIQUE (request_id, source_seq)
         )
       `;
@@ -123,10 +123,21 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
             return FactoryIntentRevision.make(current + 1);
           }),
         activeRequests: () => Effect.sync(() => state.active ?? []),
-        appendSteeringEvent: ({ requestId, stepId, attemptId, sourceSeq, payload }) =>
+        appendSteeringEvent: ({
+          requestId,
+          stepId,
+          attemptId,
+          sourceSeq,
+          payload,
+          handOffUnknown,
+        }) =>
           sql`
-            INSERT INTO fake_events (request_id, source_seq, step_id, attempt_id, payload_json)
-            VALUES (${requestId}, ${sourceSeq}, ${stepId}, ${attemptId}, ${encodePayload(payload)})
+            INSERT INTO fake_events (
+              request_id, source_seq, step_id, attempt_id, payload_json, hand_off_unknown
+            ) VALUES (
+              ${requestId}, ${sourceSeq}, ${stepId}, ${attemptId}, ${encodePayload(payload)},
+              ${handOffUnknown === true ? 1 : null}
+            )
           `.pipe(Effect.asVoid, Effect.mapError(fail("appendSteeringEvent"))),
       });
     }),
@@ -139,6 +150,15 @@ export const events = Effect.gen(function* () {
     SELECT payload_json FROM fake_events ORDER BY rowid
   `;
   return rows.map((row) => decodePayload(row.payload_json));
+});
+
+/** The event types appended with `handOffUnknown`, in append order. */
+export const handOffUnknownEvents = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly payload_json: string }>`
+    SELECT payload_json FROM fake_events WHERE hand_off_unknown = 1 ORDER BY rowid
+  `;
+  return rows.map((row) => decodePayload(row.payload_json).type);
 });
 
 /** Event types with the attempt each was attributed to, in append order. */

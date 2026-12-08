@@ -854,6 +854,13 @@ const migration0034 = Effect.gen(function* () {
   `;
 });
 
+const migration0035 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Sol R5-3 (Fable 00:44 UTC): the hand-off a Stop took as in flight, so clearing the marks of a
+  // continuation upstream never held leaves a newer hand-off's mark. Null on older rows.
+  yield* sql`ALTER TABLE factory_steering_stop_in_flight ADD COLUMN delivery_id TEXT`;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -889,9 +896,10 @@ const loader = Migrator.fromRecord({
   "32_SteeringClassifierRefusal": migration0032,
   "33_SteeringContinuationClassificationWait": migration0033,
   "34_SteeringContinuationStartingSet": migration0034,
+  "35_SteeringStopInFlightDelivery": migration0035,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 34;
+const LATEST_STEERING_MIGRATION_ID = 35;
 
 const run = Migrator.make({});
 

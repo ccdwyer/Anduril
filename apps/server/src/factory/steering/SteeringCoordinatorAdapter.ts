@@ -76,7 +76,7 @@ const notAppliedLabel = (
 };
 
 /** What the PM reads in the activity rows; ids and states only, never the instruction text. */
-const labelOf = (payload: SteeringEventPayload): string => {
+const labelOf = (payload: SteeringEventPayload, handOffUnknown = false): string => {
   switch (payload.type) {
     case "steer.received":
       return "Correction received";
@@ -85,10 +85,12 @@ const labelOf = (payload: SteeringEventPayload): string => {
     case "steer.confirmed":
       return "Correction confirmed";
     case "steer.withdrawn":
-      // Fable 23:40 UTC (R3-4): after delivery it reads delivered, never withdrawn.
-      return payload.tooLate === true
-        ? "Correction withdrawn too late: the agent had already received it"
-        : "Correction withdrawn";
+      // Fable 23:40 UTC (R3-4): after delivery it reads delivered, never withdrawn. A failed
+      // hand-off may have reached the agent (Fable 01:00 UTC).
+      if (payload.tooLate !== true) return "Correction withdrawn";
+      return handOffUnknown
+        ? "Correction withdrawn: it may already have reached the agent. Check its work before resending."
+        : "Correction withdrawn too late: the agent had already received it";
     case "steer.escalated":
       // It only records and shows; nothing is resent (B1-13).
       return payload.reason === "stop_not_holding"
@@ -354,7 +356,7 @@ export const layer = Layer.effect(
         ),
       ),
       appendSteeringEvent: Effect.fn("SteeringCoordinatorAdapter.appendSteeringEvent")(
-        function* ({ requestId, stepId, attemptId, sourceSeq, payload }) {
+        function* ({ requestId, stepId, attemptId, sourceSeq, payload, handOffUnknown }) {
           const emitterId =
             `${FACTORY_COORDINATOR_EMITTER_PREFIX}steering:${requestId}` as FactoryEmitterId;
           yield* coordinator.appendEvent({
@@ -371,7 +373,7 @@ export const layer = Layer.effect(
             observedAt: yield* coordinator.now,
             replayed: false,
             kind: kindOf(payload.type),
-            label: bounded(labelOf(payload)),
+            label: bounded(labelOf(payload, handOffUnknown === true)),
             payload: yield* encodeSteering(payload).pipe(Effect.flatMap(decodeEnvelopePayload)),
           });
         },
