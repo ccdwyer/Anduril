@@ -147,3 +147,35 @@ Conditions, quoted word for word:
 **Citation note (condition 3):** The two citations in `README.md` blob `816772c7c732edabc6b64046a22e9304b257fc5e`
 to Fable's ruling of "2026-12-08 02:32 UTC" mean Fable's ruling headed 2026-12-08 02:31 UTC (T3 thread
 `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`, ordinal 170). The register is not edited again for this.
+
+## Milestone B1 amendment (§ 12), updated for code basis `1a9ad6596a`
+
+**Signed blob:** `61b32e56a2fbd6c706bf33f71811bdb0ae9342a0` (`docs/factory/baseline/freeze/README.md`, committed in
+`35a338a81832e622bfb0c7b34e0edb3867cf81bd`, superseding `816772c7c732edabc6b64046a22e9304b257fc5e` from 02:50 UTC
+and `1909a29fc439f5bd620bc132d314a536f708cd42` from 01:57 UTC; § 1 to § 11 untouched).
+
+**Signer:** Claude Fable 5.2, an AI model, as Chris's single delegated signer (technical lead and reviewer in one).
+There is no independent second review.
+
+**Ruling:** 2026-12-08 07:08 UTC, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00` (ordinal 183). Also signed in the
+same ruling: `docs/factory/b1/qualifications/live-progress.md` (`5bb65b6a19f39775a898cac5e8fd8ed4b13e0cb5`, whole
+file) and `docs/factory/b1/qualifications/composer.md` (`9acf572f64d06c473de7244caceef87279804a5a`, lines 510–997
+only). Accepts `1a9ad6596a` as the final code basis, superseding `10141f11e3`.
+
+Conditions, quoted word for word:
+
+1. "Citation. Where these files and the code comment in `BuilderIsolation.ts` cite my ruling as \"06:15 UTC\", they mean the ruling headed 06:14 UTC. The receipt says so. The code comment is not edited."
+2. "The two new rows in the § 12.9 defect table. They sit under a sentence crediting my 01:43 ruling. They are allowed by my 06:14 and 06:16 rulings instead, and the receipt says so."
+3. "\"Claude's 600 s default\". I sign this as meaning Claude Code's default maximum: 2 minutes unless the agent asks for more, 10 minutes at most. The agent asked for 20 minutes and was capped."
+4. "Behaviour 3 of the 20-minute limit. I sign \"the wait ends with the attempt\" as meaning that the wait closes when the tool call returns at the cut and the attempt ends when the agent then replies. That is what the first-pass records showed."
+
+**Receipt notes (conditions 1 and 2):**
+
+- Where `README.md` (`61b32e56a2…`), `live-progress.md` (`5bb65b6a19…`), `composer.md` (`9acf572f64…`), and the code
+  comment in `BuilderIsolation.ts` cite Fable's ruling as "06:15 UTC", they mean Fable's ruling headed 2026-12-08
+  06:14 UTC (T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`, ordinal 180). None of those files is edited for this.
+- The two newly added rows at the bottom of the § 12.7 Known defects table (the >20 min Claude Bash backgrounding
+  limit and the real-repository project/local hooks limit) are allowed by Fable's 2026-12-08 06:14 UTC and 06:16 UTC
+  rulings, not by the 01:43 UTC ruling cited in the table's intro line.
+- Signing this blob binds exact blob `61b32e56a2fbd6c706bf33f71811bdb0ae9342a0` only, does not grant permission to
+  score, and starts no scored run. Any further change to the register needs a new check and a new signature.
