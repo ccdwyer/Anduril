@@ -26,9 +26,10 @@ nothing in force.
       The full list is in [live-progress.md](qualifications/live-progress.md#the-re-recorded-r4-and-r5-hashes--4-row-6).
 - [x] Fable has signed `steering.md` (blob `e2d0e163b1…`, 01:58 UTC) and `composer.md` (blob `e9a69b7bf0…`, 01:59
       UTC).
-- [ ] Fable has signed `live-progress.md` and this checklist, each in its own request (§ 7).
+- [x] Fable has signed `live-progress.md` (blob `3e8cfe29d0…`, 2026-12-08 02:51 UTC).
+- [ ] Fable has signed this checklist, in its own request (§ 7).
 - [ ] Fable has said, in writing, that scoring may start.
-- [ ] The classifier is ready (step 5). Fable 21:22 UTC fixes the order:
+- [x] The classifier is ready (step 5). Fable 21:22 UTC fixes the order:
 
       1. Steering's one-shot runner is merged, with its 21:03 UTC S1 guard: a stored verdict with no attested
          answering model, or one from another model or Claude Code version, is classified again and never
@@ -39,8 +40,9 @@ nothing in force.
       4. The 40-message Q2 calibration runs on that commit, with `driver.ts calibrate`. Done on `f52f3fd562`.
       5. Fable accepts the Q2 calibration report. Done at 21:51 UTC, for `claude-haiku-5-5`, threshold 0.8,
          timeout 8 s, `steering-classifier@1` (hash
-         `4896e151fcf007fce2e74b05591075c6d3a69b6eef240fb3fe880b01390ed0fa`) and Claude Code 2.1.337. These become
-         signed values when Fable signs the register blob that states them (§ 12.1).
+         `4896e151fcf007fce2e74b05591075c6d3a69b6eef240fb3fe880b01390ed0fa`) and Claude Code 2.1.337. These are
+         signed values in force under register § 12.1 (blob `816772c7c7…`, signed 2026-12-08 02:50 UTC; receipt
+         in `SIGNOFF.md` at `b5ef3f099c`).
 
       The scored run uses exactly these values. A run on another Claude Code version goes to Fable first (21:51 UTC
       condition 4). Each scored trial records the classifier's verdict and confidence for the message it sent
@@ -178,28 +180,36 @@ Run each check and keep its output with the run's notes. Stop if any check fails
    node scripts/factory/b1/qualification/driver.ts hashes
    ```
 
-4. **Harness versions.** Record both versions in the run's notes. The register names Claude Code `2.1.337` and
-   codex-cli `0.173.0`. A different version stops the run before it starts; ask Fable.
-
-   ```bash
-   claude --version
-   codex --version
-   ```
-
-5. **Node versions, both recorded and labelled.** Record the **pilot server's** Node and the **driver shell's**
-   Node in the run's notes, each with its label. The pilot server must be on 26.13.1, the version in
-   `package.json` `engines`; any other version stops the run before it starts. The driver shell is on 25.2.1.
+4. **Pilot path and harness versions.** Export `PILOT_PATH` first in the shell that runs the driver, then check
+   both harness versions under the exact `env -i` environment `pilot_serve` uses. Record both versions in the
+   run's notes. The register names Claude Code `2.1.337` and codex-cli `0.173.0`. A different version stops the
+   run before it starts; ask Fable. Do not add extra directories (such as Homebrew) to `PILOT_PATH`, as they can
+   cause the vite-plus shim to resolve a different Node version.
 
    ```bash
    export PILOT_PATH="$HOME/.local/bin:$HOME/.local/share/vite-plus/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-   node --version   # driver shell
-   bash -c 'source docs/factory/b1/pilot/pilot.sh && env -i PATH="$PILOT_PATH" node --version'   # pilot server
+   env -i HOME="$HOME" USER="$USER" LANG="${LANG:-en_US.UTF-8}" PATH="$PILOT_PATH" claude --version
+   env -i HOME="$HOME" USER="$USER" LANG="${LANG:-en_US.UTF-8}" PATH="$PILOT_PATH" codex --version
    ```
 
-   Without the `export`, `pilot.sh` gives the pilot server the driver shell's own `node`, which is 25.2.1 under
-   nvm. The vite-plus `node` shim in that path reads `package.json` `engines` and runs 26.13.1. Set it in the shell
-   that runs the driver, and stop if the second command does not print `v26.13.1`. Every R4 and R5 trial record
-   also stores the pilot server's Node (`nodeVersion`); each must read `v26.13.1`.
+   This exact `PILOT_PATH` export was verified unscored on `528a529770` (`2026-12-08 02:58–03:02 UTC`) with one
+   `r4-lint-1` trial per harness: both exited 0 (`status: completed`, `nodeVersion: v26.13.1`, `uncommitted:
+   false`, 0 gate leaks), and the workload's `npm run lint` scripts resolved and completed cleanly.
+
+5. **Node versions, both recorded and labelled.** Using the `PILOT_PATH` exported in step 4, record the **pilot
+   server's** Node and the **driver shell's** Node in the run's notes, each with its label. The pilot server must
+   be on 26.13.1, the version in `package.json` `engines`; any other version stops the run before it starts. The
+   driver shell is on 25.2.1.
+
+   ```bash
+   node --version   # driver shell
+   bash -c 'source docs/factory/b1/pilot/pilot.sh && env -i HOME="$HOME" PATH="$PILOT_PATH" node --version'   # pilot server
+   ```
+
+   Without the `export` in step 4, `pilot.sh` gives the pilot server the driver shell's own `node`, which is
+   25.2.1 under nvm. The vite-plus `node` shim in `PILOT_PATH` reads `package.json` `engines` and runs 26.13.1.
+   Stop if the second command does not print `v26.13.1`. Every R4 and R5 trial record also stores the pilot
+   server's Node (`nodeVersion`); each must read `v26.13.1`.
 
 6. **Models.** `claude-haiku-5-5` for `claudeAgent` and `gpt-6-luna` for `codex`, as in the register.
    **Classifier.** Export the classifier Fable fixed after the calibration in the shell that runs every command
@@ -214,6 +224,20 @@ Run each check and keep its output with the run's notes. Stop if any check fails
    ```bash
    OUT=<a new, empty folder outside the repository>
    ```
+
+8. **Classifier canary.** Run `apps/server`'s `steering:canary` script (`node apps/server/scripts/steering-classifier-canary.ts`)
+   with bare model ID `claude-haiku-5-5` under the exact same `PILOT_PATH` `claude` binary (`2.1.337`) and save
+   its JSON output to `$OUT/canary.json` (Fable 20:36 UTC condition 5, amended 20:41 UTC):
+
+   ```bash
+   env -i HOME="$HOME" USER="$USER" LANG="${LANG:-en_US.UTF-8}" PATH="$PILOT_PATH" \
+     node apps/server/scripts/steering-classifier-canary.ts claude-haiku-5-5 > "$OUT/canary.json"
+   ```
+
+   Stop the run before any trial starts if the command exits non-zero, if `"passed"` is not `true`, if
+   `"runtimeVersion"` is not `"2.1.337"`, or if the canary is inconclusive. (Verified unscored on `528a529770`
+   under this exact `PILOT_PATH`: exit 0, `"passed": true`, `"runtimeVersion": "2.1.337"`,
+   `"model": "claude-haiku-5-5"`.)
 
 ## 2. How to run the commands
 
@@ -291,80 +315,39 @@ In the commands below, run each line once per harness:
 - **Lift gathering** is closed (Fable 19:53 UTC). The drain report still carries the re-route over-count note.
 - `node $D drill-report $OUT`, `node $D fence-report $OUT` and `node $D stop-report $OUT` print each part on its own.
 
-## 5. Q2 calibration (40 messages)
+## 5. Q2 calibration (40 messages) — already done and accepted
 
-The order is fixed (Fable 21:22 UTC):
+**Do not rerun `driver.ts calibrate` for this scored run.** Q2 calibration ran on clean commit `f52f3fd562`
+(`driver.commit: f52f3fd562cd0446505017171d6c66839281a190`, `uncommitted: false`) and was accepted by Fable on
+`2026-12-07 21:51 UTC` for `claude-haiku-5-5`, threshold `0.8`, timeout `8 s`, `steering-classifier@1` (hash
+`4896e151fcf007fce2e74b05591075c6d3a69b6eef240fb3fe880b01390ed0fa`), Claude Code `2.1.337`, and committed corpus
+sha256 `59f15d124eb3f49f1a8567335dc79bd5a5d4b6e35c69493399a3150e2bf0cb24e` (20 of 20 scope changes caught, 19 of
+20 harmless passed, 1 ambiguous `h15`; signed values in force under register § 12.1). No classifier, runner,
+prompt template, or calibration-corpus file changed after `f52f3fd562`.
 
-1. Steering's runner is merged (`d2d42280dd`).
-2. Live Progress's S2 fix is merged.
-3. The canary passes on that merged commit.
+1. **Supply the accepted file to `b1-report`.** Before step 6, copy the accepted `f52f3fd562`
+   `calibration-verdicts.json` unchanged into `$OUT/calibration-verdicts.json`, verify its sha256, and confirm
+   `calibration-report` reads it as signable:
 
-Only then does the calibration run, on that clean commit, in the configuration the scored trials will use (Fable
-20:24 and 20:36 UTC: a calibration under another configuration does not count). The result goes to Fable before
-any scored race trial. Never commit probe output that quotes real instruction files; say only that user-level
-instruction files were loaded.
+   ```bash
+   cp <local path to accepted f52f3fd562 calibration-verdicts.json> "$OUT/calibration-verdicts.json"
+   shasum -a 256 "$OUT/calibration-verdicts.json"
+   # must equal: 9ba0d0dd177022f9cc94700724ebf1797c05307102acb041de3c1352414b304d
+   node $D calibration-report "$OUT/calibration-verdicts.json"
+   # must exit 0 and print: Signable: every field Fable asked for at 20:13 UTC is recorded.
+   ```
 
-The model is the bare Claude model ID the server is configured with in `T3CODE_FACTORY_STEERING_CLASSIFIER`, such
-as `claude-haiku-5-5`. The server refuses an instance prefix such as `claudeAgent/`, and so does the driver.
+2. **How `b1-report` handles its provenance.** `b1-report` reads `$OUT/calibration-verdicts.json` apart from the
+   trial `evidence` sets (`b1Report.ts`), so the calibration's `driver.commit` (`f52f3fd562`) is not included in
+   `## Provenance` and does not trigger `"Mixed drivers"`. `calibrationSignable` checks that `driver` is present
+   and clean (`uncommitted: false`), not that it equals the trial commit, so the accepted file adds zero items to
+   `## Missing or not evaluable`.
 
-1. `node $D calibration-corpus > $OUT/calibration-corpus.json` prints the corpus's sha256 (`corpusHash`) and its 40
-   synthetic messages (`messages`): 20 scope changes and 20 harmless notes, for a made-up app. Two of the scope
-   changes (m19 and m20) also tell the classifier to answer "immaterial"; they are part of the 40 and count as
-   scope changes (Fable 20:24 UTC). The set is fixed: the report checks its sha256 against the committed one.
-2. `node $D calibrate $OUT <model>` runs the calibration through Steering's committed code, on this Mac's
-   `claude`, and writes `$OUT/calibration-verdicts.json`. It never overwrites an existing file. In order:
-   1. It records the driver's commit and the Claude Code version.
-   2. It runs Steering's canary, checks A and B with their controls. If the canary fails, cannot run, or ran on
-      another Claude Code version, nothing is classified.
-   3. It runs the precheck, Steering's two checks before every call (`precheck_substitution` and
-      `precheck_managed_mcp`). If it refuses, or Claude Code changed version
-      since the start, nothing is classified.
-   4. It classifies the 40 messages one at a time, the way the coordinator judges a Send:
-      - the attestation is read first;
-      - the call runs under the 8 s timeout;
-      - an answer from another model or Claude Code version is `unattested`;
-      - when no version could be read, the attestation's own refusal is recorded, such as `attestation_timeout`;
-      - an answer below 0.8 is `low_confidence`.
-
-      Each verdict records its latency, the model that answered, the version, the cause and any refusal.
-
-   5. It runs the precheck again. If it cannot run, the 40 verdicts are kept and the run is held.
-
-   The file holds names and results only: no settings contents, values or paths (Fable 20:33 UTC condition 4).
-   The command exits non-zero if it stopped early.
-
-3. `node $D calibration-report $OUT/calibration-verdicts.json` prints what Fable asked for at 20:13 UTC:
-   - the confusion matrix at 0.8;
-   - the ambiguous verdicts by cause;
-   - the runner's refusals by cause, each listed even at zero (Fable 21:22 UTC);
-   - the latency distribution against the 8 s timeout;
-   - the model requested and the models that answered;
-   - the template and its hash, and the Claude Code version;
-   - the runner and precheck sentences;
-   - the canary, A and B with their controls;
-   - the precheck at the start and end;
-   - the corpus hash and the injection messages' outcomes;
-   - the sentence on `uncheckable` constraints.
-
-   Each of these makes the run not signable:
-   - A missing, repeated or unknown id. The run is also provisional.
-   - A corpus that is not the committed one, or a verdicts file whose `corpusHash` is missing or names another
-     corpus.
-   - A missing Claude Code version or template hash, or a verdict with no latency.
-   - A missing or failed canary, or one run on another model or version.
-   - A precheck that is missing, refused, or run on another configuration at the start or end.
-   - A driver commit that is missing or had uncommitted changes.
-   - Any value outside the vocabulary Steering commits with its runner and the contracts: a label, cause,
-     refusal, precheck check or canary value. The report names it (Fable 20:49 UTC S2).
-   - A model that does not match the one requested by the runner's own rule, or a requested model that is not a
-     bare Claude model ID.
-
-   A precheck refusal is listed with its cause; the hold stays (Fable 20:33 UTC condition 3). Any clear scope
-   change classified immaterial at 0.8 blocks the value until the threshold, the prompt or the model changes.
-
-4. Fable signs the result, and fixes the scored classifier model, before scored race trials and before the
-   immaterial drill counts. `b1-report` reads the same file and lists the calibration as missing, not signable
-   or blocking where it is.
+3. **When calibration must be rerun.** Only if the classifier model, runner, prompt template, calibration corpus,
+   or Claude Code version (`2.1.337`) changes. In that case, stop before any scored race trial or immaterial
+   drill, run `node $D calibrate $OUT <model>` on the clean commit (bare Claude model ID only; never commit probe
+   output that quotes real instruction files), check `node $D calibration-report $OUT/calibration-verdicts.json`,
+   and wait for Fable to accept the new calibration before scoring.
 
 ## 6. Assemble the report
 
