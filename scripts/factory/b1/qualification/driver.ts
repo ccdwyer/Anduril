@@ -549,7 +549,7 @@ function readBuilderTools(
       // No continuation tables: the waits and refusals are unknown.
     }
     // Fable 23:13 and 23:40 UTC: counted per run; absent when unread, never zero.
-    let deliveryAnomalies: DeliveryAnomalyRead | undefined;
+    let deliveryAnomalies: DeliveryAnomalyRead | null | undefined;
     try {
       deliveryAnomalies = readDeliveryAnomalies(db);
     } catch {

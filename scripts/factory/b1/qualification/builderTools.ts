@@ -69,8 +69,11 @@ export interface BuilderToolsRecord extends BuilderToolCalls {
    * UTC § 4), read from the same database; absent when unread.
    */
   readonly continuations?: ContinuationWaitRead;
-  /** Withdrawals after delivery, condition-4 duplicates and unconfirmed continuations; absent when unread. */
-  readonly deliveryAnomalies?: DeliveryAnomalyRead;
+  /**
+   * Withdrawals after delivery, condition-4 duplicates and unconfirmed continuations; absent when
+   * unread, null when the server predates them.
+   */
+  readonly deliveryAnomalies?: DeliveryAnomalyRead | null;
   /** Why the database could not be read; the calls are then unknown, never zero. */
   readonly error?: string;
 }

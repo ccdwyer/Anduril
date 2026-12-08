@@ -1258,14 +1258,15 @@ export function stepEndedInWindow(
 /**
  * Per run, Steering's facts (`steering.md`, "Sol round 3"): Sends withdrawn after delivery (Fable
  * 23:40 UTC R3-4 condition 4), re-claimed Sends that reached the agent twice (23:13 UTC condition
- * 4) and continuations whose send could not be confirmed (R3-9). Null where the server has no column.
+ * 4) and continuations whose send could not be confirmed (R3-9). Null on a server before migration
+ * 34: an older one records a late withdrawal as withdrawn and misses some duplicates (Sol S1, S2).
  */
 export interface DeliveryAnomalyRead {
   readonly withdrawnAfterDelivery: {
     readonly commandIds: ReadonlyArray<string>;
     readonly events: number;
   };
-  readonly duplicates: ReadonlyArray<string> | null;
+  readonly duplicates: ReadonlyArray<string>;
   readonly unconfirmed: {
     readonly continuations: ReadonlyArray<{
       readonly attemptId: string;
@@ -1274,7 +1275,7 @@ export interface DeliveryAnomalyRead {
       readonly failures: number;
     }>;
     readonly events: number;
-  } | null;
+  };
 }
 
 const field = (name: string) => `json_extract(event_json, '$.payload.${name}')`;
@@ -1282,13 +1283,14 @@ const field = (name: string) => `json_extract(event_json, '$.payload.${name}')`;
 const eventCount = (db: NodeSqlite.DatabaseSync, where: string) =>
   (db.prepare(`SELECT COUNT(*) AS n FROM factory_events WHERE ${where}`).get() as { n: number }).n;
 
-export function readDeliveryAnomalies(db: NodeSqlite.DatabaseSync): DeliveryAnomalyRead {
+export function readDeliveryAnomalies(db: NodeSqlite.DatabaseSync): DeliveryAnomalyRead | null {
   const has = (table: string, column: string) =>
     (
       db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as Array<{ name: string }>
     ).some((each) => each.name === column);
   const ids = (sql: string) =>
     (db.prepare(sql).all() as Array<{ commandId: string }>).map((row) => row.commandId);
+  if (!has("factory_steering_turn_ends", "continuation_check_failures")) return null;
   return {
     withdrawnAfterDelivery: {
       commandIds: ids(`SELECT command_id AS commandId FROM factory_steering_commands
@@ -1300,26 +1302,20 @@ export function readDeliveryAnomalies(db: NodeSqlite.DatabaseSync): DeliveryAnom
           OR (${field("type")} = 'steer.delivered' AND ${field("withdrawnTooLate")} = 1)`,
       ),
     },
-    duplicates:
-      has("factory_steering_commands", "duplicate_at") &&
-      has("factory_steering_late_receipts", "command_id")
-        ? ids(`SELECT c.command_id AS commandId FROM factory_steering_commands c
-            WHERE c.duplicate_at IS NOT NULL AND EXISTS (SELECT 1
-              FROM factory_steering_late_receipts l WHERE l.command_id = c.command_id)
-            ORDER BY c.duplicate_at, c.command_id`)
-        : null,
-    unconfirmed: has("factory_steering_turn_ends", "continuation_check_failures")
-      ? {
-          continuations: db
-            .prepare(
-              `SELECT attempt_id AS attemptId, turn_epoch AS turnEpoch, continuation AS state,
-                continuation_check_failures AS failures FROM factory_steering_turn_ends
-              WHERE continuation_check_failures > 0 ORDER BY attempt_id, turn_epoch`,
-            )
-            .all() as unknown as NonNullable<DeliveryAnomalyRead["unconfirmed"]>["continuations"],
-          events: eventCount(db, `${field("type")} = 'steer.continuation_unconfirmed'`),
-        }
-      : null,
+    duplicates: ids(`SELECT c.command_id AS commandId FROM factory_steering_commands c
+      WHERE c.duplicate_at IS NOT NULL AND EXISTS (SELECT 1
+        FROM factory_steering_late_receipts l WHERE l.command_id = c.command_id)
+      ORDER BY c.duplicate_at, c.command_id`),
+    unconfirmed: {
+      continuations: db
+        .prepare(
+          `SELECT attempt_id AS attemptId, turn_epoch AS turnEpoch, continuation AS state,
+            continuation_check_failures AS failures FROM factory_steering_turn_ends
+          WHERE continuation_check_failures > 0 ORDER BY attempt_id, turn_epoch`,
+        )
+        .all() as unknown as NonNullable<DeliveryAnomalyRead["unconfirmed"]>["continuations"],
+      events: eventCount(db, `${field("type")} = 'steer.continuation_unconfirmed'`),
+    },
   };
 }
 
@@ -1330,24 +1326,19 @@ export function renderDeliveryAnomalyLines(
   trials: ReadonlyArray<{
     readonly trialId: string;
     readonly harness: string;
-    readonly deliveryAnomalies?: DeliveryAnomalyRead;
+    readonly deliveryAnomalies?: DeliveryAnomalyRead | null;
   }>,
 ): Array<string> {
   return trials.map(({ trialId, harness, deliveryAnomalies: read }) => {
     if (read === undefined) return `- ${trialId} (${harness}): not read.`;
+    if (read === null) return `- ${trialId} (${harness}): not recorded by this server.`;
     const withdrawn = read.withdrawnAfterDelivery;
     const events =
       withdrawn.events === withdrawn.commandIds.length
         ? ""
         : `, **${withdrawn.events} too-late events for ${withdrawn.commandIds.length} rows**`;
-    const duplicates =
-      read.duplicates === null
-        ? "not recorded by this server"
-        : `${read.duplicates.length === 0 ? "0" : `**${read.duplicates.length}**`}${named(read.duplicates)}`;
-    const unconfirmed =
-      read.unconfirmed === null
-        ? "not recorded by this server"
-        : `${read.unconfirmed.continuations.length}${named(read.unconfirmed.continuations.map((each) => `${each.attemptId} turn ${each.turnEpoch}: ${each.failures} failed checks, now ${each.state ?? "not recorded"}`))}, \`steer.continuation_unconfirmed\` events ${read.unconfirmed.events}`;
+    const duplicates = `${read.duplicates.length === 0 ? "0" : `**${read.duplicates.length}**`}${named(read.duplicates)}`;
+    const unconfirmed = `${read.unconfirmed.continuations.length}${named(read.unconfirmed.continuations.map((each) => `${each.attemptId} turn ${each.turnEpoch}: ${each.failures} failed checks, now ${each.state ?? "not recorded"}`))}, \`steer.continuation_unconfirmed\` events ${read.unconfirmed.events}`;
     return `- ${trialId} (${harness}): withdrawn after delivery ${withdrawn.commandIds.length}${named(withdrawn.commandIds)}${events}; condition-4 duplicates ${duplicates}; unconfirmed continuations ${unconfirmed}.`;
   });
 }
@@ -1357,7 +1348,7 @@ export function duplicatesForFable(
   trials: ReadonlyArray<{
     readonly trialId: string;
     readonly harness: string;
-    readonly deliveryAnomalies?: DeliveryAnomalyRead;
+    readonly deliveryAnomalies?: DeliveryAnomalyRead | null;
   }>,
 ): Array<string> {
   return trials.flatMap(({ trialId, harness, deliveryAnomalies }) =>
