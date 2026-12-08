@@ -1246,7 +1246,7 @@ describe("withdrawals after delivery, condition-4 duplicates, unconfirmed contin
     const db = new NodeSqlite.DatabaseSync(":memory:");
     // Sol S2: a server before migration 34 has `duplicate_at` and late receipts too.
     db.exec(`CREATE TABLE factory_steering_commands (command_id TEXT, delivery_state TEXT,
-        withdrawn_at TEXT, duplicate_at TEXT);
+        withdrawn_at TEXT, duplicate_at TEXT, blocked_reason TEXT);
       CREATE TABLE factory_steering_turn_ends (attempt_id TEXT, turn_epoch INTEGER,
         continuation TEXT ${current ? ", continuation_check_failures INTEGER NOT NULL DEFAULT 0" : ""});
       CREATE TABLE factory_steering_late_receipts (command_id TEXT);
@@ -1257,14 +1257,22 @@ describe("withdrawals after delivery, condition-4 duplicates, unconfirmed contin
         ('withdrawn', 'withdrawn', '2026-12-07T10:00:04.000Z'),
         ('kept', 'delivered', NULL),
         ('twice', 'delivered', NULL),
-        ('marked-only', 'delivered', NULL);`);
+        ('marked-only', 'delivered', NULL);
+      -- Fable 00:55 UTC: a withdrawn \`adapter_error\` Send keeps its state, with or without a
+      -- too-late flag; one never dispatched becomes withdrawn as before.
+      INSERT INTO factory_steering_commands (command_id, delivery_state, withdrawn_at, blocked_reason)
+        VALUES ('adapter-flagged', 'blocked', '2026-12-07T10:00:07.000Z', 'adapter_error'),
+        ('adapter-quiet', 'blocked', '2026-12-07T10:00:08.000Z', 'adapter_error'),
+        ('never-sent', 'withdrawn', '2026-12-07T10:00:09.000Z', NULL);`);
     db.exec(`INSERT INTO factory_events VALUES
         (json_object('payload', json_object('type', 'steer.withdrawn', 'commandId', 'too-late',
           'tooLate', json('true')))),
         (json_object('payload', json_object('type', 'steer.delivered', 'commandId', 'settled-after',
           'withdrawnTooLate', json('true')))),
         (json_object('payload', json_object('type', 'steer.withdrawn', 'commandId', 'withdrawn'))),
-        (json_object('payload', json_object('type', 'steer.delivered', 'commandId', 'kept')));`);
+        (json_object('payload', json_object('type', 'steer.delivered', 'commandId', 'kept'))),
+        (json_object('payload', json_object('type', 'steer.withdrawn', 'commandId', 'adapter-flagged',
+          'tooLate', json('true'))));`);
     db.exec(`UPDATE factory_steering_commands SET duplicate_at = '2026-12-07T10:00:06.000Z'
         WHERE command_id IN ('twice', 'marked-only');
       INSERT INTO factory_steering_late_receipts VALUES ('twice');`);
@@ -1281,7 +1289,9 @@ describe("withdrawals after delivery, condition-4 duplicates, unconfirmed contin
     const read = readDeliveryAnomalies(db);
     db.close();
     assert.deepStrictEqual(read, {
-      withdrawnAfterDelivery: { commandIds: ["too-late", "settled-after"], events: 2 },
+      withdrawnAfterDelivery: { commandIds: ["too-late", "settled-after"], withoutEvent: [] },
+      withdrawnAdapterError: ["adapter-flagged", "adapter-quiet"],
+      strayTooLateEvents: [],
       // Marked but with no late receipt: not a condition-4 duplicate.
       duplicates: ["twice"],
       unconfirmed: {
@@ -1295,6 +1305,7 @@ describe("withdrawals after delivery, condition-4 duplicates, unconfirmed contin
     const trials = [{ trialId: "race-1", harness: "codex", deliveryAnomalies: read }];
     assert.deepStrictEqual(renderDeliveryAnomalyLines(trials), [
       "- race-1 (codex): withdrawn after delivery 2 (too-late, settled-after); condition-4 duplicates **1** (twice); unconfirmed continuations 2 (a:1 turn 1: 3 failed checks, now starting, a:3 turn 2: 1 failed checks, now started), `steer.continuation_unconfirmed` events 1.",
+      "  - race-1: withdrawn after an `adapter_error`, so it may already have reached the agent, 2 (adapter-flagged, adapter-quiet) (Fable 00:55 UTC).",
     ]);
     assert.deepStrictEqual(duplicatesForFable(trials), [
       "**Condition-4 duplicate delivery** in trial race-1 (codex): Send twice was claimed again and reached the agent twice. It goes to Fable (Fable 23:13 UTC condition 4).",
@@ -1311,6 +1322,25 @@ describe("withdrawals after delivery, condition-4 duplicates, unconfirmed contin
         { trialId: "race-3", harness: "claudeAgent" },
       ]),
       ["- race-2 (claudeAgent): not recorded by this server.", "- race-3 (claudeAgent): not read."],
+    );
+  });
+
+  it("flags a withdrawal after delivery with no too-late event, and a too-late event counted nowhere", () => {
+    const db = steeringDb(true);
+    db.exec(`INSERT INTO factory_steering_commands (command_id, delivery_state, withdrawn_at)
+        VALUES ('silent', 'delivered', '2026-12-07T10:00:10.000Z');
+      INSERT INTO factory_events VALUES
+        (json_object('payload', json_object('type', 'steer.delivered', 'commandId', 'kept',
+          'withdrawnTooLate', json('true'))));`);
+    const read = readDeliveryAnomalies(db);
+    db.close();
+    assert.deepStrictEqual(read?.withdrawnAfterDelivery.withoutEvent, ["silent"]);
+    assert.deepStrictEqual(read?.strayTooLateEvents, ["kept"]);
+    assert.include(
+      renderDeliveryAnomalyLines([
+        { trialId: "race-1", harness: "codex", deliveryAnomalies: read },
+      ])[0],
+      "withdrawn after delivery 3 (too-late, settled-after, silent), **no too-late event for silent**, **too-late events for Sends in neither count: kept**;",
     );
   });
 });

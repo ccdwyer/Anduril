@@ -1262,10 +1262,15 @@ export function stepEndedInWindow(
  * 34: an older one records a late withdrawal as withdrawn and misses some duplicates (Sol S1, S2).
  */
 export interface DeliveryAnomalyRead {
+  /** Each Send withdrawn after delivery, and those of them with no too-late event. */
   readonly withdrawnAfterDelivery: {
     readonly commandIds: ReadonlyArray<string>;
-    readonly events: number;
+    readonly withoutEvent: ReadonlyArray<string>;
   };
+  /** Fable 00:55 UTC: a withdrawn `adapter_error` Send keeps its state; counted apart. */
+  readonly withdrawnAdapterError: ReadonlyArray<string>;
+  /** Too-late events whose Send is in neither list above. */
+  readonly strayTooLateEvents: ReadonlyArray<string>;
   readonly duplicates: ReadonlyArray<string>;
   readonly unconfirmed: {
     readonly continuations: ReadonlyArray<{
@@ -1280,6 +1285,8 @@ export interface DeliveryAnomalyRead {
 
 const field = (name: string) => `json_extract(event_json, '$.payload.${name}')`;
 
+const ADAPTER_ERROR = "delivery_state = 'blocked' AND blocked_reason = 'adapter_error'";
+
 const eventCount = (db: NodeSqlite.DatabaseSync, where: string) =>
   (db.prepare(`SELECT COUNT(*) AS n FROM factory_events WHERE ${where}`).get() as { n: number }).n;
 
@@ -1291,17 +1298,25 @@ export function readDeliveryAnomalies(db: NodeSqlite.DatabaseSync): DeliveryAnom
   const ids = (sql: string) =>
     (db.prepare(sql).all() as Array<{ commandId: string }>).map((row) => row.commandId);
   if (!has("factory_steering_turn_ends", "continuation_check_failures")) return null;
+  const afterDelivery = ids(`SELECT command_id AS commandId FROM factory_steering_commands
+    WHERE withdrawn_at IS NOT NULL AND delivery_state <> 'withdrawn' AND NOT (${ADAPTER_ERROR})
+    ORDER BY withdrawn_at, command_id`);
+  const adapterError = ids(`SELECT command_id AS commandId FROM factory_steering_commands
+    WHERE withdrawn_at IS NOT NULL AND ${ADAPTER_ERROR} ORDER BY withdrawn_at, command_id`);
+  // Matched Send by Send, so an `adapter_error` withdrawal with or without a too-late flag is no alarm.
+  const tooLate = new Set(
+    ids(`SELECT DISTINCT ${field("commandId")} AS commandId FROM factory_events
+      WHERE (${field("type")} = 'steer.withdrawn' AND ${field("tooLate")} = 1)
+        OR (${field("type")} = 'steer.delivered' AND ${field("withdrawnTooLate")} = 1)`),
+  );
+  const counted = new Set([...afterDelivery, ...adapterError]);
   return {
     withdrawnAfterDelivery: {
-      commandIds: ids(`SELECT command_id AS commandId FROM factory_steering_commands
-        WHERE withdrawn_at IS NOT NULL AND delivery_state <> 'withdrawn'
-        ORDER BY withdrawn_at, command_id`),
-      events: eventCount(
-        db,
-        `(${field("type")} = 'steer.withdrawn' AND ${field("tooLate")} = 1)
-          OR (${field("type")} = 'steer.delivered' AND ${field("withdrawnTooLate")} = 1)`,
-      ),
+      commandIds: afterDelivery,
+      withoutEvent: afterDelivery.filter((each) => !tooLate.has(each)),
     },
+    withdrawnAdapterError: adapterError,
+    strayTooLateEvents: [...tooLate].filter((each) => !counted.has(each)).toSorted(),
     duplicates: ids(`SELECT c.command_id AS commandId FROM factory_steering_commands c
       WHERE c.duplicate_at IS NOT NULL AND EXISTS (SELECT 1
         FROM factory_steering_late_receipts l WHERE l.command_id = c.command_id)
@@ -1329,17 +1344,17 @@ export function renderDeliveryAnomalyLines(
     readonly deliveryAnomalies?: DeliveryAnomalyRead | null;
   }>,
 ): Array<string> {
-  return trials.map(({ trialId, harness, deliveryAnomalies: read }) => {
-    if (read === undefined) return `- ${trialId} (${harness}): not read.`;
-    if (read === null) return `- ${trialId} (${harness}): not recorded by this server.`;
+  return trials.flatMap(({ trialId, harness, deliveryAnomalies: read }) => {
+    if (read === undefined) return [`- ${trialId} (${harness}): not read.`];
+    if (read === null) return [`- ${trialId} (${harness}): not recorded by this server.`];
     const withdrawn = read.withdrawnAfterDelivery;
-    const events =
-      withdrawn.events === withdrawn.commandIds.length
-        ? ""
-        : `, **${withdrawn.events} too-late events for ${withdrawn.commandIds.length} rows**`;
+    const events = `${withdrawn.withoutEvent.length === 0 ? "" : `, **no too-late event for ${withdrawn.withoutEvent.join(", ")}**`}${read.strayTooLateEvents.length === 0 ? "" : `, **too-late events for Sends in neither count: ${read.strayTooLateEvents.join(", ")}**`}`;
     const duplicates = `${read.duplicates.length === 0 ? "0" : `**${read.duplicates.length}**`}${named(read.duplicates)}`;
     const unconfirmed = `${read.unconfirmed.continuations.length}${named(read.unconfirmed.continuations.map((each) => `${each.attemptId} turn ${each.turnEpoch}: ${each.failures} failed checks, now ${each.state ?? "not recorded"}`))}, \`steer.continuation_unconfirmed\` events ${read.unconfirmed.events}`;
-    return `- ${trialId} (${harness}): withdrawn after delivery ${withdrawn.commandIds.length}${named(withdrawn.commandIds)}${events}; condition-4 duplicates ${duplicates}; unconfirmed continuations ${unconfirmed}.`;
+    return [
+      `- ${trialId} (${harness}): withdrawn after delivery ${withdrawn.commandIds.length}${named(withdrawn.commandIds)}${events}; condition-4 duplicates ${duplicates}; unconfirmed continuations ${unconfirmed}.`,
+      `  - ${trialId}: withdrawn after an \`adapter_error\`, so it may already have reached the agent, ${read.withdrawnAdapterError.length}${named(read.withdrawnAdapterError)} (Fable 00:55 UTC).`,
+    ];
   });
 }
 
