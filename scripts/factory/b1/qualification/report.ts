@@ -26,6 +26,8 @@ import type { AutoReroute } from "./reroutes.ts";
 
 /** One exported trial. Command keys are already replaced by per-trial ordinals. */
 export interface TrialRecord {
+  /** Unique trial id derived from the record filename when read from disk (Sol S2). */
+  readonly trialId?: string;
   /** Automatic `target_kept_changing` re-routes (Fable 15:40 UTC); null when unread. */
   readonly autoReroutes?: ReadonlyArray<AutoReroute> | null;
   /** The driver's commit and whether its files had changes, read at trial start; absent from older records. */
@@ -163,6 +165,7 @@ const countBy = (values: ReadonlyArray<string>) =>
   }, {});
 
 export interface TrialAnalysis {
+  readonly trialId: string | null;
   readonly fixtureId: string;
   readonly suite: "R4" | "R5";
   readonly shape: QualificationFixture["shape"];
@@ -176,9 +179,11 @@ export interface TrialAnalysis {
   readonly invalid: ReadonlyArray<string>;
   /** Fable 15:55 condition 2: registration to the attempt's first event. */
   readonly registrationGapMs: number | null;
-  /** Attempt duration on the coordinator clock (end - start). */
-  readonly durationMs: number;
-  /** Runner liveness handshake events observed during the trial (Fable 2026-12-08 06:15 UTC). */
+  /** Total trial duration across attempts on the coordinator clock; null when boundaries are missing. */
+  readonly durationMs: number | null;
+  /** Whether `durationMs` is bounded by a final `attempt.ended`, an observed lower bound, or unknown. */
+  readonly durationKind: "complete" | "lower_bound" | "unknown";
+  /** Runner liveness handshake events observed across the trial's attempts (Fable 2026-12-08 06:15 UTC). */
   readonly handshakes: number;
   /** R1: runner check-in intervals while the attempt ran. */
   readonly checkIns: {
@@ -264,7 +269,28 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
     })
     .map((event) => event.receivedAt)
     .filter((at) => at <= end);
-  const handshakes = events.filter(
+  const trialRequestId =
+    attemptEvents[0]?.requestId ??
+    events.find((event) => event.requestId !== null)?.requestId ??
+    null;
+  const trialEvents =
+    trialRequestId === null ? events : events.filter((event) => event.requestId === trialRequestId);
+  const trialStart = trialEvents[0]?.receivedAt ?? null;
+  const lastTrialEventAt = trialEvents.at(-1)?.receivedAt ?? null;
+  const lastTerminalEnd = trialEvents.filter(isAttemptEnded).at(-1)?.receivedAt ?? null;
+  const durationKind: TrialAnalysis["durationKind"] =
+    trialStart === null || lastTrialEventAt === null
+      ? "unknown"
+      : lastTerminalEnd !== null && lastTerminalEnd >= lastTrialEventAt
+        ? "complete"
+        : "lower_bound";
+  const durationMs =
+    durationKind === "unknown"
+      ? null
+      : durationKind === "complete"
+        ? Math.max(0, lastTerminalEnd! - trialStart!)
+        : Math.max(0, lastTrialEventAt! - trialStart!);
+  const handshakes = trialEvents.filter(
     (event) =>
       event.kind === "liveness" && isRunner(event) && payloadOf(event)["type"] === "handshake",
   ).length;
@@ -621,6 +647,7 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
     (longestSilenceMs === null || longestSilenceMs < LONG_EDIT_MIN_SILENCE_MS);
   const missed = (fixture.suite === "R4" && flagged !== true) || falseStalls.length > 0;
   return {
+    trialId: record.trialId ?? null,
     fixtureId: fixture.id,
     suite: fixture.suite,
     shape: fixture.shape,
@@ -635,7 +662,8 @@ export function analyzeTrial(fixture: QualificationFixture, record: TrialRecord)
       record.registeredAt === null || attemptEvents[0] === undefined
         ? null
         : attemptEvents[0].receivedAt - record.registeredAt,
-    durationMs: Math.max(0, end - start),
+    durationMs,
+    durationKind,
     handshakes,
     checkIns: {
       count: checkInTimes.length,
@@ -844,21 +872,35 @@ export function claudeTimeoutNote(): string {
   return `This build sets \`BASH_DEFAULT_TIMEOUT_MS\` and \`BASH_MAX_TIMEOUT_MS\` to \`1200000\` (1,200,000 ms) as factory constants in \`builderEnvironment\` (\`BuilderIsolation.ts\`) on builder sessions (not via \`--settings\`). With Claude's defaults (2 min per command unless the agent asks for more, at most 10 min), the tool would have ended every command still running at 10 min: ${cut.map((fixture) => `${fixture.id} (${fixture.holdSeconds} s)`).join(", ")}. Each would have closed its wait before its flag window or quiet phase ended.`;
 }
 
-/** Fable 2026-12-08 06:15 UTC condition 3: handshake count for every Claude trial longer than 600 s. */
+const trialLabel = (analysis: TrialAnalysis) =>
+  analysis.trialId !== null && analysis.trialId !== analysis.fixtureId
+    ? `${analysis.fixtureId} [${analysis.trialId}]`
+    : analysis.fixtureId;
+
+const handshakeCountText = (count: number) =>
+  `${count} ${count === 1 ? "handshake" : "handshakes"}`;
+
+/** Fable 2026-12-08 06:15 UTC condition 3: handshake count for every Claude trial longer than 600 s (and any incomplete/unknown span). */
 export function claudeLongTrialHandshakesLine(analyses: ReadonlyArray<TrialAnalysis>): string {
-  const long = analyses.filter(
+  const listed = analyses.filter(
     (analysis) =>
-      analysis.harness === "claudeAgent" && analysis.durationMs > CLAUDE_DEFAULT_BASH_MAX_MS,
+      analysis.harness === "claudeAgent" &&
+      (analysis.durationKind !== "complete" ||
+        (analysis.durationMs !== null && analysis.durationMs > CLAUDE_DEFAULT_BASH_MAX_MS)),
   );
+  const formatEntry = (analysis: TrialAnalysis) => {
+    const label = trialLabel(analysis);
+    const count = handshakeCountText(analysis.handshakes);
+    if (analysis.durationKind === "unknown" || analysis.durationMs === null) {
+      return `${label} (duration unknown, ${count})`;
+    }
+    if (analysis.durationKind === "lower_bound") {
+      return `${label} (≥ ${seconds(analysis.durationMs)}, observed lower bound, ${count})`;
+    }
+    return `${label} (${seconds(analysis.durationMs)}, ${count})`;
+  };
   return `Claude trials longer than 600 s (handshake count, Fable 2026-12-08 06:15 UTC): ${
-    long.length === 0
-      ? "none"
-      : long
-          .map(
-            (analysis) =>
-              `${analysis.fixtureId} (${seconds(analysis.durationMs)}, ${analysis.handshakes} ${analysis.handshakes === 1 ? "handshake" : "handshakes"})`,
-          )
-          .join(", ")
+    listed.length === 0 ? "none" : listed.map(formatEntry).join(", ")
   }.`;
 }
 
@@ -995,7 +1037,7 @@ export function renderReport(analyses: ReadonlyArray<TrialAnalysis>): string {
       "| ----- | ------ | ----- | ---- | -------- | ---------------- | ---------- | ---------------- | ------------ | --------------------- | --------------- |",
       ...mine.map(
         (analysis) =>
-          `| ${analysis.fixtureId}${analysis.invalid.length > 0 ? " (invalid)" : ""} | ${analysis.status} | ${analysis.model} | ${analysis.nodeVersion} | ${analysis.harnessSettings} | ${analysis.registrationGapMs === null ? "—" : `${analysis.registrationGapMs} ms`} | ${analysis.handshakes} | ${analysis.suite === "R4" ? `${seconds(analysis.flagLatencyMs)}${analysis.flagged === true ? "" : " (miss)"}` : "—"} | ${analysis.falseStalls.length} | ${analysis.probes.afterDeadline} of ${analysis.probes.expectedAfterDeadline} | ${seconds(analysis.longestSilenceMs)} |`,
+          `| ${trialLabel(analysis)}${analysis.invalid.length > 0 ? " (invalid)" : ""} | ${analysis.status} | ${analysis.model} | ${analysis.nodeVersion} | ${analysis.harnessSettings} | ${analysis.registrationGapMs === null ? "—" : `${analysis.registrationGapMs} ms`} | ${analysis.handshakes} | ${analysis.suite === "R4" ? `${seconds(analysis.flagLatencyMs)}${analysis.flagged === true ? "" : " (miss)"}` : "—"} | ${analysis.falseStalls.length} | ${analysis.probes.afterDeadline} of ${analysis.probes.expectedAfterDeadline} | ${seconds(analysis.longestSilenceMs)} |`,
       ),
       "",
     );

@@ -4824,9 +4824,10 @@ function runReportText(outDir: string) {
         const record = JSON.parse(
           NodeFS.readFileSync(NodePath.join(dir, name), "utf8"),
         ) as TrialRecord;
-        // A run record is named by its file, so a rerun's anomaly names that rerun (Sol S1).
-        stopRecords.push({ ...record, trialId: name.slice(0, -".json".length) });
-        return record;
+        // A run record is named by its file, so a rerun's anomaly and handshake count name that rerun (Sol S1/S2).
+        const withId = { ...record, trialId: name.slice(0, -".json".length) };
+        stopRecords.push(withId);
+        return withId;
       })
       .map((record) => {
         const fixture = qualificationFixtures(record.harness).find(

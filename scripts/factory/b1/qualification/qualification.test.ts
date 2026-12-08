@@ -1065,6 +1065,98 @@ describe("B1-20 report", () => {
     assert.include(claudeSection, "| r5-build-1 | completed | m | v25 | s | 2 ms | 1 |");
     assert.include(claudeSection, "| r4-build-link-1 | completed | m | v25 | s | 2 ms | 2 |");
   });
+
+  it("handles superseded attempts, missing boundaries, zero handshakes, and duplicate fixture trialIds (Sol S1/S2)", () => {
+    const claudeFixture = (id: string) =>
+      qualificationFixtures("claudeAgent").find((each) => each.id === id)!;
+
+    // Sol S1: first attempt superseded at 300 s, replacement attempt ends at 755 s with 2nd handshake.
+    seq = 0;
+    const superseded = analyzeTrial(claudeFixture("r4-build-link-1"), {
+      ...record(
+        merge(
+          opening(T0),
+          [buildOpened(T0 + 5_000)],
+          checkIns(T0 + 10_000, T0 + 300_000),
+          [attemptEnded(T0 + 300_000)],
+          [
+            ev(
+              "liveness",
+              T0 + 305_000,
+              { type: "handshake", clockOffsetMs: 0, clockUncertaintyMs: 0 },
+              { attemptId: "a2" },
+            ),
+          ],
+          checkIns(T0 + 315_000, T0 + 750_000),
+          [ev("action", T0 + 755_000, { itemKind: "attempt.ended" }, { attemptId: "a2" })],
+        ),
+      ),
+      trialId: "r4-build-link-1-run1",
+      harness: "claudeAgent",
+    });
+    assert.strictEqual(superseded.durationMs, 755_000);
+    assert.strictEqual(superseded.durationKind, "complete");
+    assert.strictEqual(superseded.handshakes, 2);
+
+    // Sol S1: incomplete span (no terminal attempt.ended) -> observed lower bound.
+    seq = 0;
+    const incomplete = analyzeTrial(claudeFixture("r4-build-link-1"), {
+      ...record(merge(opening(T0), [buildOpened(T0 + 5_000)], checkIns(T0 + 10_000, T0 + 650_000))),
+      trialId: "r4-build-link-1-run2",
+      harness: "claudeAgent",
+    });
+    assert.strictEqual(incomplete.durationMs, 650_000);
+    assert.strictEqual(incomplete.durationKind, "lower_bound");
+    assert.strictEqual(incomplete.handshakes, 1);
+
+    // Sol S1: missing boundaries (no events at all) -> unknown duration.
+    seq = 0;
+    const missingBounds = analyzeTrial(claudeFixture("r4-build-link-2"), {
+      ...record([]),
+      trialId: "r4-build-link-2-empty",
+      harness: "claudeAgent",
+    });
+    assert.isNull(missingBounds.durationMs);
+    assert.strictEqual(missingBounds.durationKind, "unknown");
+    assert.strictEqual(missingBounds.handshakes, 0);
+
+    // Sol S1: long trial with zero recorded handshakes (e.g., handshake dropped/unrecorded).
+    seq = 0;
+    const zeroHandshakes = analyzeTrial(claudeFixture("r4-build-link-3"), {
+      ...record(
+        merge([buildOpened(T0)], checkIns(T0 + 10_000, T0 + 700_000), [
+          buildClosed(T0 + 695_000),
+          attemptEnded(T0 + 700_000),
+        ]),
+      ),
+      trialId: "r4-build-link-3-zero",
+      harness: "claudeAgent",
+    });
+    assert.strictEqual(zeroHandshakes.durationMs, 700_000);
+    assert.strictEqual(zeroHandshakes.durationKind, "complete");
+    assert.strictEqual(zeroHandshakes.handshakes, 0);
+
+    const line = claudeLongTrialHandshakesLine([
+      superseded,
+      incomplete,
+      missingBounds,
+      zeroHandshakes,
+    ]);
+    assert.include(line, "r4-build-link-1 [r4-build-link-1-run1] (755.0 s, 2 handshakes)");
+    assert.include(
+      line,
+      "r4-build-link-1 [r4-build-link-1-run2] (≥ 650.0 s, observed lower bound, 1 handshake)",
+    );
+    assert.include(
+      line,
+      "r4-build-link-2 [r4-build-link-2-empty] (duration unknown, 0 handshakes)",
+    );
+    assert.include(line, "r4-build-link-3 [r4-build-link-3-zero] (700.0 s, 0 handshakes)");
+
+    const report = renderReport([superseded, incomplete]);
+    assert.include(report, "| r4-build-link-1 [r4-build-link-1-run1]");
+    assert.include(report, "| r4-build-link-1 [r4-build-link-1-run2]");
+  });
 });
 
 describe("B1-20 steering checks (Fable 16:53, 17:17, 17:24)", () => {

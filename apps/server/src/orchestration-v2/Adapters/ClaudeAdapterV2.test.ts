@@ -1708,7 +1708,7 @@ describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
               binaryPath: "claude",
               // D9 Condition 3 (Sol S3): none of these reach a builder.
               launchArgs:
-                "--mcp-config /tmp/user-mcp.json --setting-sources user --plugin-dir ./user-plugin --settings '{\"hooks\":{}}'",
+                '--mcp-config /tmp/user-mcp.json --setting-sources user --plugin-dir ./user-plugin --settings \'{"hooks":{},"env":{"SETTINGS_SENTINEL":"from-settings"}}\'',
             },
           },
           {},
@@ -1797,11 +1797,13 @@ describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
         assert.equal(stock?.options.extraArgs?.["setting-sources"], "user");
         assert.lengthOf(stock?.options.plugins ?? [], 1);
         assert.isDefined(stock?.options.settings);
+        assert.include(JSON.stringify(stock?.options.settings ?? {}), "SETTINGS_SENTINEL");
         for (const flag of ["mcp-config", "setting-sources", "strict-mcp-config", "plugin-dir"]) {
           assert.notProperty(builder?.options.extraArgs ?? {}, flag);
         }
         assert.isUndefined(builder?.options.plugins);
         assert.notInclude(JSON.stringify(builder?.options.settings ?? {}), "hooks");
+        assert.notInclude(JSON.stringify(builder?.options.settings ?? {}), "SETTINGS_SENTINEL");
       }),
     ).pipe(
       Effect.provide(
