@@ -683,9 +683,16 @@ export const foldFactoryEvents = (
   from: FactoryActivityProjection = emptyFactoryActivityProjection,
 ) => events.reduce(applyFactoryEvent, from);
 
+/** Who acts next, so a PM can tell at a glance whether to intervene (R17 / B1-5). */
+export type FactoryActivityNextActor = "builder" | "pm_or_operator" | "none";
+
 export interface FactoryActivityView {
   readonly state: FactoryActivityState;
-  /** Waiting on (name), or the label of what needs you or is blocked. */
+  /** Who should act next, derived purely from the PM-visible state (view-model only). */
+  readonly nextActor: FactoryActivityNextActor;
+  /** Whether the PM or operator should intervene now (view-model only). */
+  readonly interventionNeeded: boolean;
+  /** Waiting on (name), or the label of what needs you, is blocked, or was waited on when contact was lost. */
   readonly detail?: string;
   /** Since the wait opened, for waits. */
   readonly waitingForMs?: number;
@@ -709,16 +716,41 @@ export interface FactoryActivityView {
   readonly stopFailures?: ReadonlyArray<{ readonly commandId: string; readonly label: string }>;
 }
 
+function nextActorForState(state: FactoryActivityState): {
+  readonly nextActor: FactoryActivityNextActor;
+  readonly interventionNeeded: boolean;
+} {
+  switch (state) {
+    case "contact_lost":
+    case "appears_stuck":
+    case "needs_you":
+    case "blocked":
+      return { nextActor: "pm_or_operator", interventionNeeded: true };
+    case "working":
+    case "waiting_on":
+    case "waiting_unknown":
+    case "longer_than_usual":
+      return { nextActor: "builder", interventionNeeded: false };
+    case "idle":
+    case "paused":
+      return { nextActor: "none", interventionNeeded: false };
+  }
+}
+
 /** What the PM sees at coordinator time `now`. */
 export function factoryActivityViewAt(
   projection: FactoryActivityProjection,
   now: number,
 ): FactoryActivityView {
-  const state = activityStateAt(projection, now);
+  const raw = activityStateAt(projection, now);
   const mode = projection.controlMode;
   // Freeze never interrupts a running turn, so only a run with nothing open is paused by it.
-  const paused: FactoryActivityView =
-    mode === "freeze" && state.state === "idle" ? { ...state, state: "paused" } : state;
+  const state = mode === "freeze" && raw.state === "idle" ? "paused" : raw.state;
+  const paused: FactoryActivityView = {
+    ...raw,
+    state,
+    ...nextActorForState(state),
+  };
   const view: FactoryActivityView = mode === "open" ? paused : { ...paused, controlMode: mode };
   const corrections = Object.entries(projection.corrections)
     .sort(([, left], [, right]) => left.since - right.since)
@@ -735,7 +767,9 @@ export function factoryActivityViewAt(
   return stopFailures.length === 0 ? withCorrections : { ...withCorrections, stopFailures };
 }
 
-function activityStateAt(projection: FactoryActivityProjection, now: number): FactoryActivityView {
+type RawActivityView = Omit<FactoryActivityView, "nextActor" | "interventionNeeded">;
+
+function activityStateAt(projection: FactoryActivityProjection, now: number): RawActivityView {
   const last = projection.lastUseful;
   const at =
     last === null
@@ -758,21 +792,29 @@ function activityStateAt(projection: FactoryActivityProjection, now: number): Fa
         .map((item) => item.emitterId as string)
         .filter((emitterId) => !isCoordinatorEmitter(emitterId)),
     );
-    let lost = false;
+    const lostRunners = new Set<string>();
     let sinceCheckInMs: number | undefined;
     for (const emitterId of runners) {
       const contact = projection.contact[emitterId];
       if (contact === undefined) {
-        lost = true;
+        lostRunners.add(emitterId);
       } else if (now - contact.lastContactAt >= FACTORY_CONTACT_STALE_MS) {
-        lost = true;
+        lostRunners.add(emitterId);
         sinceCheckInMs = Math.max(sinceCheckInMs ?? 0, now - contact.lastContactAt);
       }
     }
-    if (lost) {
-      return sinceCheckInMs === undefined
-        ? { state: "contact_lost", ...lastAction }
-        : { state: "contact_lost", sinceCheckInMs, ...lastAction };
+    if (lostRunners.size > 0) {
+      // G2: preserve what the lost runner itself was waiting on; never attribute a healthy runner's wait (Sol R2).
+      const lostWait = waits.find((wait) => lostRunners.has(wait.emitterId));
+      const detail =
+        lostWait === undefined ? undefined : lostWait.unblocker || lostWait.label || undefined;
+      return {
+        state: "contact_lost",
+        ...(detail === undefined ? {} : { detail }),
+        ...(lostWait === undefined ? {} : { waitingForMs: Math.max(0, now - lostWait.openedAt) }),
+        ...(sinceCheckInMs === undefined ? {} : { sinceCheckInMs }),
+        ...lastAction,
+      };
     }
     const stuck = waits.find((wait) => {
       if (wait.deadlineMs === null || now - wait.openedAt < wait.deadlineMs) return false;
