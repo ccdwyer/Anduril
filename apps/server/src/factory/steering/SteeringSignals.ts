@@ -1,5 +1,6 @@
 import type {
   CommandId,
+  FactoryAttemptId,
   MessageId,
   ProviderDriverKind,
   SteeringDeliveryLevel,
@@ -113,13 +114,23 @@ export const makeObserve = Effect.gen(function* () {
   return (observation: SteerObservation) => record(receipts, observation);
 });
 
-const handTo = (routing: SteeringRouting["Service"], observation: Observed) =>
+type ClosingTurn = {
+  readonly attemptId: FactoryAttemptId;
+  readonly turnEpoch: number;
+};
+
+const handTo = (
+  routing: SteeringRouting["Service"],
+  observation: Observed,
+  closingTurn?: ClosingTurn,
+) =>
   observation.kind === "receipt"
     ? routing.acknowledge({
         commandId: observation.commandId,
         deliveryId: observation.deliveryId,
         level: observation.level,
         observedAtMs: observation.observedAtMs,
+        ...(closingTurn === undefined ? {} : { closingTurn }),
       })
     : routing.observeLate({
         commandId: observation.commandId,
@@ -134,10 +145,13 @@ const handTo = (routing: SteeringRouting["Service"], observation: Observed) =>
 export const pendingAcknowledger = Effect.gen(function* () {
   const receipts = yield* SteerReceipts;
   const routing = yield* SteeringRouting;
-  return Effect.fn("SteeringSignals.acknowledgePending")(function* (providerTurnId: string) {
+  return Effect.fn("SteeringSignals.acknowledgePending")(function* (
+    providerTurnId: string,
+    closingTurn?: ClosingTurn,
+  ) {
     for (const receipt of yield* Ref.get(receipts.pending)) {
       if (receipt.providerTurnId === providerTurnId) {
-        yield* handTo(routing, receipt);
+        yield* handTo(routing, receipt, closingTurn);
       }
     }
   });

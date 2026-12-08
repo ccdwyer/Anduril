@@ -88,7 +88,7 @@ export const layerTurnHooksOnRouting = Layer.effect(
             WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
           `;
           if (turn !== undefined) {
-            yield* acknowledgePending(turn.native_turn_ref);
+            yield* acknowledgePending(turn.native_turn_ref, { attemptId, turnEpoch });
             yield* actions.requestClose({
               attemptId,
               turnEpoch,

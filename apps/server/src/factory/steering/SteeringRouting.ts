@@ -126,6 +126,13 @@ export class SteeringRouting extends Context.Service<
       readonly level: SteeringDeliveryLevel;
       /** When the receipt was seen; the delivery time. Defaults to now. */
       readonly observedAtMs?: number | undefined;
+      /**
+       * Sol R3: set only by the turn-end hook draining receipts observed before `coordinator.endTurn`
+       * closed this exact turn, ahead of `routing.turnEnded`.
+       */
+      readonly closingTurn?:
+        | { readonly attemptId: FactoryAttemptId; readonly turnEpoch: number }
+        | undefined;
     }) => Effect.Effect<{ readonly recorded: boolean }, RoutingError>;
     /**
      * Claude (Fable Q8, 18:08 UTC): what the observer saw of a hand-off after its native turn
@@ -910,6 +917,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     commandId: string,
     deliveryId: string,
     outcome: { readonly deliveredAtMs: number } | { readonly failure: string },
+    closingTurn?: { readonly attemptId: FactoryAttemptId; readonly turnEpoch: number },
   ) =>
     store(
       sql.withTransaction(
@@ -984,10 +992,17 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             SELECT turn_epoch FROM factory_steering_turn_ends
             WHERE attempt_id = ${attemptId} AND turn_epoch = ${followUp.turn_epoch}
           `;
+          const latestEpoch =
+            openEpoch === null &&
+            closingTurn !== undefined &&
+            closingTurn.attemptId === attemptId &&
+            closingTurn.turnEpoch === followUp.turn_epoch
+              ? yield* coordinator.latestTurnEpoch(attemptId)
+              : null;
+          const drainingClosingTurn = latestEpoch === followUp.turn_epoch;
           if (
-            openEpoch === null ||
-            openEpoch !== followUp.turn_epoch ||
-            turnEndedRow !== undefined
+            turnEndedRow !== undefined ||
+            (!drainingClosingTurn && (openEpoch === null || openEpoch !== followUp.turn_epoch))
           ) {
             return yield* failStale("turn_ended");
           }
@@ -1056,10 +1071,12 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
 
   const acknowledge: SteeringRouting["Service"]["acknowledge"] = Effect.fn(
     "SteeringRouting.acknowledge",
-  )(function* ({ commandId, deliveryId, level, observedAtMs }) {
+  )(function* ({ commandId, deliveryId, level, observedAtMs, closingTurn }) {
     if (followUpRevisionOf(commandId, deliveryId) !== null) {
       const deliveredAtMs = observedAtMs ?? DateTime.toEpochMillis(yield* DateTime.now);
-      return { recorded: yield* settleFollowUp(commandId, deliveryId, { deliveredAtMs }) };
+      return {
+        recorded: yield* settleFollowUp(commandId, deliveryId, { deliveredAtMs }, closingTurn),
+      };
     }
     return { recorded: yield* recordDelivered(commandId, deliveryId, level, observedAtMs) };
   });

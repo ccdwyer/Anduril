@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
@@ -31,6 +32,8 @@ import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 
 import { FactoryTurnHooks } from "../FactoryTurnHooks.ts";
 import { SteeringDeliveryAdapter } from "./SteeringDeliveryAdapter.ts";
+import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
+import * as SteeringIdentity from "./SteeringIdentity.ts";
 import {
   factoryContinuationMessageId,
   factorySteerDelivery,
@@ -732,6 +735,7 @@ it.effect("applies the turn's receipt seen just before it ends ahead of that tur
         deliveryId: "command:a#1",
         level: "recorded",
         observedAtMs: 0,
+        closingTurn: { attemptId: base.attemptId, turnEpoch: epoch },
       },
       {
         close: { attemptId: base.attemptId, turnEpoch: epoch, nativeTurnRef: "provider-turn:live" },
@@ -1004,4 +1008,222 @@ it.effect("asks upstream's command receipts what it holds of a continuation", ()
     );
     assert.deepStrictEqual(asked, [1, 2, 3, 4, 1].map(messageOf));
   }),
+);
+
+it.effect(
+  "Sol R3 (real FactoryCoordinator): turn-end hook settles pending #r<rev> receipt after coordinator.endTurn while still rejecting post-turn and superseded receipts",
+  () => {
+    const runScenario = (
+      scenario:
+        | "normal_turn_end_codex"
+        | "normal_turn_end_claude"
+        | "late_after_turn_end"
+        | "superseded_before_turn_end",
+    ) => {
+      const capabilities =
+        scenario === "normal_turn_end_claude"
+          ? { sameTurn: true, nextTurn: true, waitsForTools: true }
+          : { sameTurn: true, nextTurn: true, waitsForTools: false };
+      const deliveryLevel =
+        scenario === "normal_turn_end_claude" ? ("accepted" as const) : ("recorded" as const);
+      const baseLayer = Layer.mergeAll(
+        SteeringRoutingModule.layerWith({
+          toolWaitBoundMs: SteeringRoutingModule.DEFAULT_TOOL_WAIT_BOUND_MS,
+        }),
+        SteeringReceipts.layer,
+      ).pipe(
+        Layer.provideMerge(
+          Layer.succeed(
+            SteeringDeliveryAdapter,
+            SteeringDeliveryAdapter.of({
+              capabilities: () => Effect.succeed(capabilities),
+              deliver: () => Effect.succeed({ _tag: "Pending" } as const),
+              continueTurn: () => Effect.die("unused"),
+              continuationEnded: () => Effect.die("unused"),
+              continuationSent: () => Effect.die("unused"),
+            }),
+          ),
+        ),
+        Layer.provideMerge(FactoryDrainControl.layer),
+        Layer.provideMerge(SteeringCoordinatorAdapter.layer),
+        Layer.provideMerge(SteeringIdentity.layer),
+        Layer.provideMerge(FactoryCoordinator.layer),
+        Layer.provideMerge(Sqlite.layerMemory),
+      );
+      const fullLayer = Layer.mergeAll(
+        SteeringSignals.layer,
+        SteeringRuntime.layerTurnHooksOnRouting,
+      ).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            SteeringSignals.layerReceipts,
+            Layer.succeed(SteeringActionScan.SteeringActionScan, {
+              scan: Effect.void,
+              requestClose: () => Effect.void,
+            }),
+          ),
+        ),
+        Layer.provideMerge(baseLayer),
+      );
+
+      return Effect.gen(function* () {
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+        const routing = yield* SteeringRouting;
+        const receiptsService = yield* SteeringReceipts.SteeringReceipts;
+        const signals = yield* SteeringSignals.FactorySteerSignals;
+        const hooks = yield* FactoryTurnHooks;
+        const sql = yield* SqlClient.SqlClient;
+
+        const commandId = CommandId.make(`cmd:sol-r3:${scenario}`);
+        const providerTurnId = `provider-turn:sol-r3:${scenario}`;
+        yield* coordinator.registerAttempt({
+          requestId: base.requestId,
+          runId: FactoryRunId.make("run:1"),
+          stepId: base.stepId,
+          parentStepId: null,
+          attemptId: base.attemptId,
+          label: "Build",
+        });
+        const turnEpoch = yield* coordinator.beginTurn(base.attemptId, providerTurnId);
+        yield* receiptsService.receive({
+          commandId,
+          author: SteeringAuthorId.make("pm:alice"),
+          requestId: base.requestId,
+          target: { stepId: base.stepId, seenAttemptId: base.attemptId },
+          expectedIntentRevision: FactoryIntentRevision.make(0),
+          kind: "steer",
+          content: "Apply correction once.",
+        });
+        assert.strictEqual((yield* routing.route(commandId))._tag, "Offered", scenario);
+        const deliveryId = `${commandId}#1`;
+        assert.strictEqual(
+          (yield* routing.acknowledge({
+            commandId,
+            deliveryId,
+            level: deliveryLevel,
+            observedAtMs: 1_000,
+          })).recorded,
+          true,
+          scenario,
+        );
+        // Bind revision 1 and dispatch #r1 into the live open turn.
+        yield* sql`
+          INSERT INTO factory_steering_revisions (
+            request_id, intent_revision, command_id, affected_step_ids_json, constraints_json,
+            created_at
+          ) VALUES (${base.requestId}, 1, ${commandId}, '[]', '[]', '2026-12-08T14:20:00.000Z')
+        `;
+        assert.strictEqual(yield* routing.followUpRevisions(), 1, scenario);
+        const followUpDeliveryId = `${commandId}#r1`;
+
+        const driver =
+          scenario === "normal_turn_end_claude"
+            ? ProviderDriverKind.make("claudeAgent")
+            : ProviderDriverKind.make("codex");
+        if (scenario === "normal_turn_end_codex" || scenario === "normal_turn_end_claude") {
+          // Receipt was observed before turn completion, still queued in SteerReceipts.pending
+          // because the background acknowledger has not drained it yet.
+          yield* signals.steerUpdated({
+            driver,
+            messageId: factorySteerMessageId({
+              providerTurnId,
+              deliveryId: followUpDeliveryId,
+            }),
+            status: "completed",
+            nativeReceipt: true,
+          });
+          // Exact FactoryIngestor ordering: coordinator.endTurn closes turn_open=0 BEFORE
+          // turnHooks.turnEnded drains pending receipts and calls routing.turnEnded.
+          const ended = {
+            attemptId: base.attemptId,
+            turnEpoch,
+            reason: "completed",
+          } as const;
+          yield* coordinator.endTurn(ended);
+          yield* hooks.turnEnded(ended);
+
+          const [fu] = yield* sql<{
+            readonly state: string;
+            readonly failure: string | null;
+          }>`
+            SELECT state, failure FROM factory_steering_revision_followups
+            WHERE command_id = ${commandId} AND delivery_id = ${followUpDeliveryId}
+          `;
+          assert.deepStrictEqual(fu, { state: "delivered", failure: null }, scenario);
+          const [rev] = yield* sql<{ readonly revision_delivered: number | null }>`
+            SELECT revision_delivered FROM factory_steering_commands
+            WHERE command_id = ${commandId}
+          `;
+          assert.deepStrictEqual(rev, { revision_delivered: 1 }, scenario);
+        } else if (scenario === "late_after_turn_end") {
+          // Turn closes with no pending receipt, then a late background receipt arrives.
+          const ended = {
+            attemptId: base.attemptId,
+            turnEpoch,
+            reason: "completed",
+          } as const;
+          yield* coordinator.endTurn(ended);
+          yield* hooks.turnEnded(ended);
+          assert.strictEqual(
+            (yield* routing.acknowledge({
+              commandId,
+              deliveryId: followUpDeliveryId,
+              level: deliveryLevel,
+              observedAtMs: 2_000,
+            })).recorded,
+            false,
+            scenario,
+          );
+          const [fu] = yield* sql<{ readonly state: string; readonly failure: string | null }>`
+            SELECT state, failure FROM factory_steering_revision_followups
+            WHERE command_id = ${commandId} AND delivery_id = ${followUpDeliveryId}
+          `;
+          assert.strictEqual(fu?.state, "failed", scenario);
+          const [rev] = yield* sql<{ readonly revision_delivered: number | null }>`
+            SELECT revision_delivered FROM factory_steering_commands
+            WHERE command_id = ${commandId}
+          `;
+          assert.deepStrictEqual(rev, { revision_delivered: null }, scenario);
+        } else {
+          // Attempt is superseded before turn-end drain: even if closingTurn is passed,
+          // attempt_superseded rejects the follow-up receipt.
+          yield* signals.steerUpdated({
+            driver,
+            messageId: factorySteerMessageId({
+              providerTurnId,
+              deliveryId: followUpDeliveryId,
+            }),
+            status: "completed",
+            nativeReceipt: true,
+          });
+          yield* coordinator.registerAttempt({
+            requestId: base.requestId,
+            runId: FactoryRunId.make("run:superseded"),
+            stepId: base.stepId,
+            parentStepId: null,
+            attemptId: FactoryAttemptId.make("attempt:superseded"),
+            label: "Build retry",
+          });
+          yield* hooks.turnEnded({ attemptId: base.attemptId, turnEpoch, reason: "completed" });
+          const [fu] = yield* sql<{ readonly state: string; readonly failure: string | null }>`
+            SELECT state, failure FROM factory_steering_revision_followups
+            WHERE command_id = ${commandId} AND delivery_id = ${followUpDeliveryId}
+          `;
+          assert.deepStrictEqual(fu, { state: "failed", failure: "attempt_superseded" }, scenario);
+          const [rev] = yield* sql<{ readonly revision_delivered: number | null }>`
+            SELECT revision_delivered FROM factory_steering_commands
+            WHERE command_id = ${commandId}
+          `;
+          assert.deepStrictEqual(rev, { revision_delivered: null }, scenario);
+        }
+      }).pipe(Effect.provide(fullLayer));
+    };
+
+    return Effect.gen(function* () {
+      yield* runScenario("normal_turn_end_codex");
+      yield* runScenario("normal_turn_end_claude");
+      yield* runScenario("late_after_turn_end");
+      yield* runScenario("superseded_before_turn_end");
+    });
+  },
 );
