@@ -2093,12 +2093,12 @@ its blob.
 
 | #   | Row                                                                                  | State                                                                                                                 |
 | --- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| 1   | CPU probe method and the 0.10 s floor                                                | **Open:** brought into force when Fable signs the register text                                                       |
+| 1   | CPU probe method and the 0.10 s floor                                                | **In force:** Fable signed § 12 at 01:57 UTC (receipt `0e59ca4251`)                                                   |
 | 2   | The three CPU checks re-run as the builder user                                      | **Met for B1 under D9:** the existing checks, run as the server's user, stand. The row returns if run-as is ever used |
 | 3   | Q3 condition 4: the coordinator adapter takes deadlines from the activity projection | **Done, with commit `858fdba618`** (Steering), merged at `e4c93082ff`                                                 |
 | 4   | Q10: the report count and the voiding of scored trials                               | **Done, with commit `30fcecbd05`** (this builder)                                                                     |
 | 5   | Q5: the composer showing what the freeze holds                                       | **Done, with commit `f3fb938b02`** (Composer), merged at `e4c93082ff`                                                 |
-| 6   | R4 and R5 hashes: the `test_run` hang hashes change once 340 / 510 s is in force     | **Open:** re-recorded with `driver.ts hashes` after Fable signs the register text and before any scored run           |
+| 6   | R4 and R5 hashes: the `test_run` hang hashes change once 340 / 510 s is in force     | **Done, with commit `559805d0ba`:** re-recorded below (Fable 02:00 UTC)                                               |
 
 ### Known defects allow scoring (§ 5)
 
@@ -2140,6 +2140,149 @@ Condition 4 stays open for any real publication. It is Chris's to answer.
 3. Separate signing requests for `steering.md`, this file and
    [`scored-run-checklist.md`](../scored-run-checklist.md).
 4. Then a request for permission to score.
+
+**Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
+pilot (D9, Chris 2026-12-07 15:19:53 UTC).
+
+## § 12 in force, the new code basis `559805d0ba`, the hashes and Smoke 4 (Fable 01:57 to 02:00 UTC; 2026-12-08)
+
+**Signatures.** Claude Fable 5.2, an AI model, ruled as Chris's single delegate, with no independent second
+reviewer. There is **no permission to score yet**.
+
+- Freeze `README.md` § 12, blob `1909a29fc439f5bd620bc132d314a536f708cd42`: signed at 01:57 UTC. The receipt is in
+  `SIGNOFF.md` at `0e59ca4251`, so § 12 is in force. D5, D3, the classifier values and the CPU probe's method and
+  0.10 s floor are now signed values.
+- `steering.md`, blob `e2d0e163b1…`: signed whole at 01:58 UTC.
+- `composer.md`, blob `e9a69b7bf0…`: signed at 01:59 UTC.
+- This file and [`scored-run-checklist.md`](../scored-run-checklist.md) are not signed yet.
+
+**The code change (Fable 02:00 UTC).** With § 12.1 in force, the factory's own `test_run` threshold still held the
+A-11 cold-start 45 s warning and 60 s deadline, so the `test_run` hang fixtures were still built against 60 s. Fable
+approved one code change under six conditions. Commit `559805d0ba`, on `0e59ca4251`:
+
+- `packages/shared/src/factoryActivity.ts`: `FACTORY_WAIT_THRESHOLDS.test_run` is now `{ warnMs: 340_000,
+  deadlineMs: 510_000 }`, and the comment above it cites § 12.1.
+- Three unit test files, and nothing else. `FactoryMonitor.test.ts` goes through the real event mapping, so its
+  waits are now aged past the deadline in force, and it asserts that the mapped wait carries 340 / 510 s. The fold
+  tests in `factoryActivity.test.ts` and the report tests in `qualification.test.ts` read thresholds from the event
+  or the fixture, not from the constant, so they pin their own 45 / 60 s fixture.
+- Sol R1 (`gpt-6.2-sol`, medium): **APPROVE**, with three nits, all applied: one revert of an unneeded test edit, one
+  dropped override, and the 340 / 510 s assertion above. No round 2.
+- Tests: `factoryActivity.test.ts` 44/44; `apps/server` `src/factory/` 663 passed, 1 skipped; `apps/web`
+  `src/factory/` 135/135; `scripts` qualification 196/196; `vp run typecheck` 44/44.
+
+**`559805d0ba` replaces `7fb2278eba` as the code basis** for scored runs (§ 12.10 condition 4). The merge commit
+that carries it on `factory/integration` goes to Fable once it exists.
+
+### The re-recorded R4 and R5 hashes (§ 4 row 6)
+
+From `node scripts/factory/b1/qualification/driver.ts hashes` at `559805d0ba`, compared line by line with the list
+recorded at `3608aa5e84`. **Exactly 5 fixtures changed, `r4-test-run-1` to `r4-test-run-5`, with the same new hash on
+both harnesses. The other 35 fixtures per harness are unchanged.** `both` marks a hash that is the same for both
+harnesses.
+
+| Fixture         | At `3608aa5e84` (first 16 hex digits) | At `559805d0ba` (first 16 hex digits) |
+| --------------- | ------------------------------------- | ------------------------------------- |
+| `r4-test-run-1` | `10288b6d88f0c131`                    | `907e1238d3f2912f`                    |
+| `r4-test-run-2` | `b8b7b2a50c4c163d`                    | `1a309f02569c8d54`                    |
+| `r4-test-run-3` | `5d70fb8345366ebc`                    | `7c5b2c117be6fa7d`                    |
+| `r4-test-run-4` | `671558d6454d6472`                    | `8de872820d9b0038`                    |
+| `r4-test-run-5` | `56703027fae75d49`                    | `ee73921f8046f653`                    |
+
+The full list at `559805d0ba`:
+
+```text
+e67b6a355544199c90647cdca24514701d603d158ed9c04673f82695155ffa62  both         r4-lint-1
+a3f10a9a03c99894fd08ee38aaf6c89848813e23862f199562e1f45e58c8fec9  both         r4-lint-2
+9f50783621a3148adcad191fbdf7cfb46e936dcf5e919945ed915b83eb05f5e8  both         r4-lint-3
+1796551d3255050126af72e6ba4266b1c17e49d3ec065780293fa6061b07232e  both         r4-lint-4
+27502659fabce99a72a8d728f17e7edda0f06ac691af68b905dcfac444453a81  both         r4-lint-5
+907e1238d3f2912f62520fade3bdf2f39b2b96692b6ffb0d98744bbba5362bd1  both         r4-test-run-1  changed
+1a309f02569c8d54fff709f85b779931cbd9242b3f1555629e59a873a8560aec  both         r4-test-run-2  changed
+7c5b2c117be6fa7db470de337be187215326ff7311a22b67d2b0ca70b8e98320  both         r4-test-run-3  changed
+8de872820d9b0038a8e24172d40e49bcec005569724fb7af7088275b52cbf6f8  both         r4-test-run-4  changed
+ee73921f8046f653e622f61bad1b862acd03d06181deaa1b22ddb3c3d1b3fd30  both         r4-test-run-5  changed
+7f98df5efb1a82f086284399df3c34d9952a326647dcb53dfbc058bdfff6fe0c  both         r4-build-link-1
+5d32f81ec5fbeab4905abeccaa7198bae8c8fd911c8ab8065b2943bd592cefa0  both         r4-build-link-2
+96b7e3420a5638c14b6de8954eeeb2e81d11618e4accc80a491f5387f8b12a0d  both         r4-build-link-3
+a08c673a17d7117432620c390843907982dd54832145707e1bd41f6cf71d726b  both         r4-build-link-4
+580b309eca09a21ca43dd249e5859e5748c016fb99090bef0d666501f7eeb48f  both         r4-build-link-5
+c67c3c44a41f7db27b518331195e65d54f6b77be00de65a1abac5dec4f59286d  both         r4-loop-1
+d6234ba1ee3688870e9146f2ff4d379058daa54e7630daa1dcbdb3903af60b96  both         r4-loop-2
+5f445b1f60c32f3ebd553ecc2b67e8d60fece528b9dcab1b804d5a781fcb263c  both         r4-loop-3
+1a90253635448f6e6fd5eadb851ccc620fa696cfbe4da28fe6e89a91538a4a59  both         r4-loop-4
+ad743e1da0c30df477a54c3ad1a86b4c9c32fa86b9f8c1b25006323769cf4b22  both         r4-loop-5
+eb9ec0901063efa1021d65ab363241834b3c89fad77a1994be68273b842bcbd6  both         r5-build-1
+b89cdf9a07c1dda1cae30029309d9207635f36720198151cb90b8843dd91bfef  both         r5-build-2
+d6d16ee947fc21f05432a8eda8f9c1b8f8c9b2bf78e86eecb5776c5f81cc3a05  both         r5-build-3
+51bd33c654924d63742d0ebb600cb227d83c9fe40069d9ccc577a749d04a8323  both         r5-build-4
+aa193507482fb6bd2325e053fb348878a0dfbf61b4c4e798d6ad7a94a8a54e10  both         r5-build-5
+0dce557c29fd60e042832ad3e230da183f3a7df46cf377c365ad41638d982b7a  both         r5-build-6
+a5eba39e956e7b79ab9bcca2c4c96bea47723990a2e055f19a15fae12e89bd51  both         r5-build-7
+ce928294453deb2652aa5292bd663967ded64cad46418218c0732d966c4b976d  both         r5-build-8
+9c32e0365d3a6b4126f7ac96ecf8c1c9beaea14bbc51e837ab03c1143e1434e6  both         r5-build-9
+a9e3f7f0bc2ba08a03dfd24696f7dfff89cb09c36d77ae900d909ccca2154b6a  both         r5-build-10
+e7b45f055756fb2669c021fd3005ba5436ea6813e370b9ea6a81ef968ff2de29  claudeAgent  r5-edit-1
+f4d7c35e9f31c7ff6d6d6a217c6a5ffa9378a79e92d51c09ce259da19dbbce55  codex        r5-edit-1
+2c566391266c11d6da9c92ec8a892d73d66fdb33d81ccfa139c7fd9ccd608cb2  claudeAgent  r5-edit-2
+0ef1818dd244ab4d893c118b894a2a2bab14f706976753c548cc9bb19006cad6  codex        r5-edit-2
+fa5c2969822f749fe37cd01ce15aeca194f7b5c573939bb762d006ef6b214797  claudeAgent  r5-edit-3
+7750fa6d0d7b80407c46fe24b91bea029a01b73b7f407375fd8c7d3fa8e13986  codex        r5-edit-3
+192950560aaaea00d76bd23a62ccd5db95da0eb077d684f2a4c071e9c73c2cc4  claudeAgent  r5-edit-4
+ee3ccb46e889dac94973d073c05a63e2670cb013f474d0ea13babc85ec257a03  codex        r5-edit-4
+1c168bfe5c972916deead578c75b8b2ac66ecbfb4abdd1eec5dc1be070c22731  claudeAgent  r5-edit-5
+55370eae3440b9182e6d7745978d545f2be893bbbf0d9e7b355302def6bc2958  codex        r5-edit-5
+e5aff5d030fca98be0c1a412e15a024f3532cfbc805fd5bf7f55f6fad3b8395c  claudeAgent  r5-edit-6
+ac8b18bc2b57352b95b6b6af2cfa6a25a394f61046077633cd7b32e557ebe9a9  codex        r5-edit-6
+e09108a911885a49d687e3df67e40ce23aef9dc19178516bf7114c8cb46b64f1  claudeAgent  r5-edit-7
+54df4086dded3bfe27d986ff11f69ee80f8f498a2dac2a542a7cd7d3fc732add  codex        r5-edit-7
+1fbe090f4c57ec24f4104dc688aba4805754ee01d20fc135d7f681c8891349b9  claudeAgent  r5-edit-8
+a663e8ea6f0d898ced2c842f0b2a26bd3e56f0a9514693e919b73d5c3d9f06b0  codex        r5-edit-8
+16f9b6580fb7b322f6d96a5c1e216b530af4308d8cfe648b98b59765029035f5  claudeAgent  r5-edit-9
+a9369451354e74144b961f404028ace6a2c3cf65da92cb9613b540b118e0c51e  codex        r5-edit-9
+8f7264eac6a625064e142f325d63eb5e11834d37382b25ec5bd27fdb63e90c90  claudeAgent  r5-edit-10
+1bb483be620ccd0befe82e9258f4552a9bf922fe767884da018c8071037a5c3a  codex        r5-edit-10
+```
+
+- **Hang lengths.** Each `test_run` hang now holds 510 + 150 = 660 s, up from 210 s. That is past Claude's default
+  10 min cap on a command, so the report's Bash-timeout sentence now lists `r4-test-run-1` to `r4-test-run-5` too.
+  Scored runs raise the cap to 1,200,000 ms (§ 12.1), so the hangs run in full.
+- **Quiet builds against `build_link` (180 / 600 s, unchanged).** 6 of the 10 run past the 180 s warning (at least 5
+  needed) and 3 past the 600 s deadline (at least 3 needed). Their hashes are unchanged.
+
+### No stale copies of 45 / 60 s (condition 3)
+
+- **The four matches for `60_000` in `driver.ts`** are one-minute waits in the driver itself, none a `test_run`
+  threshold: the wait for the publish fixture's target to answer (`publicationsBefore`); the polling for a
+  registered request (`waitForRequest`); the late sweep's thread command's minute to answer; and the minute a
+  thread command gets to answer when no Stop was sent. There is no `45_000` in `driver.ts`.
+- **The qualification fixtures and report** (`fixtures.ts`, `report.ts`) read `test_run`'s values only from
+  `FACTORY_WAIT_THRESHOLDS`. `b1Report.ts` holds none.
+- **Two outside the scored path, reported and not changed** (outside the diff limit):
+  - the A-6 replay fixture `hung-worker` (`scripts/factory/baseline/replay/fixtures.ts`) carries its own 45 s / 60 s in its
+    captured data, for the A-6 replay player, not for B1 qualification;
+  - `b1Report.ts`'s bounds table still says D5 is "in force when Fable signs the merged amendment", which is now
+    stale text in the generated report.
+
+### Smoke 4 on `559805d0ba` (2026-12-08 02:22–02:27 UTC, unscored)
+
+Smoke 4 only, as Fable ruled; smokes 1, 2, 3, 5, 6 and 7 stand from `7fb2278eba`. Both harnesses ran side by side
+(`run r4-lint-1`, the builder turn) with `T3CODE_FACTORY_STEERING_CLASSIFIER=claude-haiku-5-5`, fresh pilot homes and
+databases, scratch output only, Claude Code 2.1.337 and codex-cli 0.173.0.
+
+| Harness       | Exit | Driver commit, uncommitted | Builder calls to withheld tools                       | Offered tools                                                              |
+| ------------- | ---- | -------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------- |
+| `claudeAgent` | 0    | `559805d0ba`, `false`      | **0 gate leaks**; 0 refused; 0 unparsed               | T3's server alone; 16 T3 tools; identical to smoke 4 on `7fb2278eba`       |
+| `codex`       | 0    | `559805d0ba`, `false`      | **0 gate leaks**; 0 refused; 0 unparsed (lower bound) | `mcp__t3_code_direct` namespace only; identical to smoke 4 on `7fb2278eba` |
+
+- The tree was clean before and after each step.
+- As on `7fb2278eba`, this `run` trial does not enable the publish fixture, so the fixture tool's presence rests on
+  the steering smokes there.
+- **D9 condition 3 stays closed** at `559805d0ba`.
+- **The Node version, for Fable.** Both trial records, here and on `7fb2278eba`, read Node `v26.13.1` for the pilot
+  server, from its own `PATH`. The driver's shell ran Node 25.2.1. Register § 12.3 and § 12.8 say every run so far
+  used 25.2.1; that sentence describes the driver's shell, not the pilot server. Fable rules on whether the A-1 and
+  A-2 smoke on 26.13.1 is owed.
 
 **Q6.** A builder on this Mac can still read other projects' credential files. This is now an accepted limit of the
 pilot (D9, Chris 2026-12-07 15:19:53 UTC).
