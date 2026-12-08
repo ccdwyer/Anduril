@@ -338,7 +338,8 @@ Check `b1-report.md` before anyone reads it as a result:
       classification wait lengthens this window by up to 14 s. The author sees the refusal."). A null wait reads
       "not recorded", never zero (Fable 00:44 UTC, R5-6).
 - [ ] **Delivery counts per run.** Each trial's line gives its withdrawals after delivery, its condition-4
-      duplicates and its unconfirmed continuations with their failed checks (Fable 23:13 and 23:40 UTC). Each
+      duplicates and its unconfirmed continuations with their failed checks (Fable 23:13 and 23:40 UTC). A
+      separate line under it gives the withdrawn `adapter_error` Sends (Fable 00:55 UTC). Each
       condition-4 duplicate is in the missing list and goes to Fable. "Not recorded by this server" on the final
       candidate means the trial ran on the wrong server.
 - [ ] **Corrections below threshold.** A scored race correction classified below 0.8, immaterial or ambiguous is

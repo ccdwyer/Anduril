@@ -1916,6 +1916,20 @@ tool calls and continuation waits. The facts are Steering's (`steering.md`, "Sol
    zero, each with its failed checks and its state now, and the count of `steer.continuation_unconfirmed` events.
    There is one event per continuation.
 
+4. **Withdrawn `adapter_error` Sends (Fable 00:55 UTC).** Steering's fix slice keeps a withdrawn `adapter_error`
+   Send `blocked` with its reason, withdraws its holds and records the withdrawal, since it may already have
+   reached the agent. The report counts these on their own line under each run's withdrawals after delivery:
+   the rows with `withdrawn_at` set, `delivery_state = 'blocked'` and `blocked_reason = 'adapter_error'`. They
+   are left out of the withdrawals after delivery. Too-late events are matched Send by Send, so such a
+   withdrawal raises no alarm whether or not it carries a too-late flag. The line flags only a withdrawal after
+   delivery with no too-late event, or a too-late event for a Send in neither count.
+
+   On base `64d06fedfa` this is `cd3b28e9fe`. Sol (`gpt-6.2-sol`, medium) approved it in one round, with two nits.
+   S1: a late receipt can move a withdrawn `adapter_error` Send from blocked to delivered. If its delivery event
+   then carries no `withdrawnTooLate`, the report flags the missing event. The flag is accurate, so this is
+   passed to Steering's fix slice, which should set `withdrawnTooLate` on that delivery. S2: a test fixture row
+   repeats an existing case; declined.
+
 A server before migration 34 reads "not recorded by this server", never zero: it records a late withdrawal as
 withdrawn and leaves some duplicates unmarked. A database that could not be read
 reads "not read".
@@ -1941,9 +1955,12 @@ arrives, Fable decides whether this list allows scoring.
 
 **Still to come before the smokes.**
 
-- Steering's fix slice for R5-1 to R5-3.
-- The Composer's slice: the "Withdrawn too late" card, its locales, `composer.md`, and the new `adapter_error` text.
-- This slice.
+- Steering's fix slice for R5-1 to R5-3, with a fourth item added at 00:55 UTC: a withdrawn `adapter_error` Send
+  keeps its state.
+- The Composer's slice: the "Withdrawn too late" card, its locales, `composer.md`, and the new `adapter_error`
+  text. It is merged at `64d06fedfa`. A further Composer slice, the withdrawn `adapter_error` row, follows
+  Steering's fix.
+- This slice, merged at `3f7117472d`, and its `adapter_error` line (Fable 00:55 UTC).
 - The PM merges all three into one clean commit.
 - Live Progress runs the seven smokes once on that commit.
 

@@ -409,7 +409,9 @@ Each item below is in force when Fable signs the merged amendment.
 33. **Per-run delivery counts in the B1 report (Fable, 2026-12-07 23:13 and 23:40 UTC).** Each run's report counts
     (1) Sends withdrawn after delivery (R3-4 condition 4); (2) condition-4 duplicates, a Send claimed again that
     reached the agent twice, each listed for Fable; and (3) continuations whose send could not be confirmed, with
-    their failed checks (R3-9). A server before Steering's migration 34 reads "not recorded", never zero.
+    their failed checks (R3-9). A withdrawn `adapter_error` Send, which keeps its state since it may already
+    have reached the agent, is counted on its own line beside the withdrawals after delivery (Fable, 2026-12-08
+    00:55 UTC). A server before Steering's migration 34 reads "not recorded", never zero.
 34. **Known defects for the record (Fable, 2026-12-08 00:44 UTC).** These are accepted for the record, and none
     gives permission to score:
     - R5-4 and R5-5 (wait time);
@@ -435,8 +437,9 @@ Each closes by Fable's ruling. None is decided here.
 - [PENDING: Fable's signature on the amendment blob that states the calibration values (settled item 27).]
 - [PENDING: the seven smoke reruns, once, on one clean final candidate commit, with their rules (settled items 24
   and 32). The commit must merge three slices: Steering's R5-1 to R5-3 fix slice on Option A (settled items 28 and
-  34), the Composer's slice (the "Withdrawn too late" card and the `adapter_error` text), and Live Progress's
-  report counts (settled item 33). Option A's base `6551627fa1` is merged at `4486cdfbac`, and no smoke runs on it
+  34, with a fourth item, the `adapter_error` withdrawal, added at 00:55 UTC), the Composer's slices (the
+  "Withdrawn too late" card and the `adapter_error` text, merged at `64d06fedfa`, then the withdrawn
+  `adapter_error` row), and Live Progress's report counts (settled item 33). Option A's base `6551627fa1` is merged at `4486cdfbac`, and no smoke runs on it
   (Fable 00:44 UTC). The runs on `f52f3fd562` and `e84652e04b` do not count. The work-product check is closed
   (settled item 23).]
 - [PENDING: Fable's decision, on the smoke package, whether the known defects (settled item 34) allow scoring.]
