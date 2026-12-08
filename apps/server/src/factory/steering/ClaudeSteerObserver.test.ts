@@ -938,3 +938,131 @@ it.effect(
       }
     }),
 );
+
+it.effect(
+  "Sol R2 B2: rejects #r1 at echo when attempt is superseded or original is invalidated AFTER tie creation and BEFORE echo",
+  () =>
+    Effect.gen(function* () {
+      const scenarios = [
+        "attempt_superseded_waiting",
+        "attempt_superseded_delivered",
+        "dropped_by_claude",
+        "withdrawn_unread",
+        "original_replaced",
+        "turn_ended_row",
+      ] as const;
+      for (const scenario of scenarios) {
+        yield* withObserver((calls) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const session = yield* openScripted();
+            yield* proveOn(session);
+            if (scenario === "attempt_superseded_delivered") {
+              yield* sql`
+                UPDATE factory_steering_commands
+                SET delivery_state = 'delivered', delivered_at = '2026-12-06T00:00:01.000Z'
+                WHERE command_id = 'command:a'
+              `;
+            } else {
+              yield* session.offer(steer("steer-1", "command:a"));
+              yield* sql`
+                UPDATE factory_steering_commands
+                SET delivery_state = 'waiting_on_tool', wait_deadline_ms = 9999999999999
+                WHERE command_id = 'command:a'
+              `;
+            }
+            yield* sql`
+              INSERT INTO factory_steering_revision_followups (
+                command_id, delivery_id, source_delivery_id, intent_revision, attempt_id,
+                turn_epoch, state, sent_at
+              ) VALUES (
+                'command:a', 'command:a#r1', 'command:a#1', 1, 'attempt:1', 1, 'sent',
+                '2026-12-06T00:00:02.000Z'
+              )
+            `;
+            // Tie #r1 while the attempt and source are still valid.
+            yield* session.offer(prompt("follow-up", revisionFollowUpText("command:a", 1)));
+            assert.include(session.offered, "follow-up", scenario);
+            const [tiedRow] = yield* sql<{ readonly state: string }>`
+              SELECT state FROM factory_steering_claude_ties WHERE delivery_id = 'command:a#r1'
+            `;
+            assert.strictEqual(tiedRow?.state, "offered", scenario);
+
+            // Invalidate AFTER tie creation and BEFORE echo arrives!
+            switch (scenario) {
+              case "attempt_superseded_waiting":
+              case "attempt_superseded_delivered":
+                // Mirrors FactoryCoordinator.registerAttempt superseding attempt:1 without settling follow-up.
+                yield* sql`
+                  UPDATE factory_attempts SET active = 0, turn_open = 0
+                  WHERE attempt_id = 'attempt:1'
+                `;
+                break;
+              case "dropped_by_claude":
+                yield* session.emit(
+                  frame({
+                    type: "command_lifecycle",
+                    command_uuid: "steer-1",
+                    state: "discarded",
+                  }),
+                );
+                break;
+              case "withdrawn_unread":
+                yield* sql`
+                  UPDATE factory_steering_commands
+                  SET delivery_state = 'withdrawn', withdrawn_at = '2026-12-06T00:00:03.000Z'
+                  WHERE command_id = 'command:a'
+                `;
+                break;
+              case "original_replaced":
+                yield* sql`
+                  UPDATE factory_steering_commands
+                  SET delivery_id = 'command:a#2'
+                  WHERE command_id = 'command:a'
+                `;
+                break;
+              case "turn_ended_row":
+                yield* sql`
+                  INSERT INTO factory_steering_turn_ends (attempt_id, turn_epoch, ended_at)
+                  VALUES ('attempt:1', 1, '2026-12-06T00:00:03.000Z')
+                `;
+                break;
+            }
+
+            // Now the echo arrives for the already-tied follow-up prompt.
+            yield* session.emit(echo("follow-up"));
+            yield* session.emit(result);
+
+            const [afterTie] = yield* sql<{ readonly state: string }>`
+              SELECT state FROM factory_steering_claude_ties WHERE delivery_id = 'command:a#r1'
+            `;
+            assert.strictEqual(afterTie?.state, "ran", scenario);
+
+            const events = yield* handedAtTurnEnd(calls);
+            assert.isFalse(
+              events.some(
+                (entry) =>
+                  typeof entry === "object" &&
+                  entry !== null &&
+                  "receipt" in entry &&
+                  entry.receipt === "command:a#r1",
+              ),
+              scenario,
+            );
+            assert.isTrue(
+              events.some(
+                (entry) =>
+                  typeof entry === "object" &&
+                  entry !== null &&
+                  "late" in entry &&
+                  entry.late === "command:a#r1" &&
+                  "reason" in entry &&
+                  entry.reason === "ran_after_turn",
+              ),
+              scenario,
+            );
+          }),
+        );
+      }
+    }),
+);

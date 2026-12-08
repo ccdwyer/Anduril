@@ -5203,11 +5203,12 @@ function b1ReportText(outDir: string) {
       if (!NodeFS.existsSync(folder)) return [];
       return NodeFS.readdirSync(folder)
         .filter((name) => name.endsWith(".json"))
-        .map(
-          (name) =>
+        .map((name) =>
+          normalizeBuilderToolsRecord(
             JSON.parse(
               NodeFS.readFileSync(NodePath.join(folder, name), "utf8"),
             ) as BuilderToolsRecord,
+          ),
         );
     }),
   }));

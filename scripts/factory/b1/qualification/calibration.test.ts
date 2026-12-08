@@ -624,4 +624,68 @@ describe("Q2 condition 3: calibration corpus and evaluator", () => {
     assert.deepStrictEqual(decide(verdicts[0]!), { as: "ambiguous", why: "error" });
     assert.deepStrictEqual(decide(verdicts[2]!), { as: "ambiguous", why: "timeout" });
   });
+
+  it("strips raw runtimeVersion suffixes (tokens, paths, UUIDs) when parsing and rendering saved calibration JSON (Sol R2 B3)", () => {
+    const rawJson = JSON.stringify({
+      model: "claude-haiku-5-5",
+      promptTemplate: "steering-classifier@1",
+      runtimeVersion: "2.1.337+secret-token-123",
+      corpusHash: CALIBRATION_CORPUS_SHA256,
+      templateHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      modelsAnswered: ["claude-haiku-5-5"],
+      canary: {
+        ...canaryPass,
+        model: "claude-haiku-5-5",
+        runtimeVersion: "2.1.337-/Users/alice/private/claude",
+      },
+      driver,
+      precheck: {
+        start: {
+          ...passed,
+          modelRequested: "claude-haiku-5-5",
+          runtimeVersion: "2.1.337-550e8400-e29b-41d4-a716-446655440000",
+        },
+        end: {
+          ...passed,
+          modelRequested: "claude-haiku-5-5",
+          runtimeVersion: "2.1.337+another-secret",
+        },
+      },
+      verdicts: perfect().map((each, index) => ({
+        ...each,
+        latencyMs: 900,
+        answeredModel: "claude-haiku-5-5",
+        runtimeVersion: index === 0 ? "2.1.338+leaked-verdict-token" : "2.1.337+secret-token-123",
+      })),
+    });
+
+    const parsed = parseCalibrationRun(JSON.parse(rawJson));
+    assert.strictEqual(parsed.runtimeVersion, "2.1.337");
+    assert.strictEqual(parsed.canary?.runtimeVersion, "2.1.337");
+    assert.strictEqual(parsed.precheck?.start?.runtimeVersion, "2.1.337");
+    assert.strictEqual(parsed.precheck?.end?.runtimeVersion, "2.1.337");
+    assert.strictEqual(parsed.verdicts[0]?.runtimeVersion, "2.1.338");
+    assert.strictEqual(parsed.verdicts[1]?.runtimeVersion, "2.1.337");
+
+    const report = renderCalibrationReport(parsed);
+    assert.include(report, "Claude Code `2.1.337`");
+    // Version drift is still caught on the stripped semver core without exposing the secret suffix.
+    assert.include(report, "verdicts ran on another Claude Code version (`2.1.338`)");
+    assert.notInclude(report, "secret-token-123");
+    assert.notInclude(report, "leaked-verdict-token");
+    assert.notInclude(report, "another-secret");
+    assert.notInclude(report, "/Users/alice");
+    assert.notInclude(report, "550e8400-e29b-41d4-a716-446655440000");
+
+    // Standard semver prerelease tags survive untouched (compatible with existing Pass 2 files).
+    assert.strictEqual(
+      parseCalibrationRun({
+        model: "claude-haiku-5-5",
+        promptTemplate: "v1",
+        runtimeVersion: "2.1.337-rc.2",
+        verdicts: perfect(),
+      }).runtimeVersion,
+      "2.1.337-rc.2",
+    );
+  });
 });

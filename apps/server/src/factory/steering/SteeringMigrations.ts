@@ -868,7 +868,7 @@ const migration0036 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_steering_revision_followups ADD COLUMN source_delivery_id TEXT`;
 });
 
-const loader = Migrator.fromRecord({
+const STEERING_MIGRATIONS = {
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
   "3_SteeringResolution": migration0003,
@@ -905,9 +905,14 @@ const loader = Migrator.fromRecord({
   "34_SteeringContinuationStartingSet": migration0034,
   "35_SteeringStopInFlightDelivery": migration0035,
   "36_SteeringRevisionFollowUpSourceDelivery": migration0036,
-});
+};
 
-const LATEST_STEERING_MIGRATION_ID = 35;
+const loader = Migrator.fromRecord(STEERING_MIGRATIONS);
+
+// Derived from the registered migrations so adding a migration can never leave the ceiling stale.
+const LATEST_STEERING_MIGRATION_ID = Math.max(
+  ...Object.keys(STEERING_MIGRATIONS).map((key) => Number.parseInt(key, 10)),
+);
 
 const run = Migrator.make({});
 

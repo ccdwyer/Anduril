@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import {
   deliveredSteerOf,
+  followUpRevisionOf,
   providerSteerText,
   revisionFollowUpBody,
   steerHeader,
@@ -152,6 +153,13 @@ export const makeObserver = Effect.gen(function* () {
       UPDATE factory_steering_claude_ties SET state = ${to}
       WHERE prompt_uuid = ${uuid} AND state IN ${sql.in(from)}
       RETURNING prompt_uuid, command_id, delivery_id, provider_turn_id, state
+    `.pipe(Effect.map(([tie]) => tie));
+
+  const readOfferedTie = (uuid: string) =>
+    sql<Tie>`
+      SELECT prompt_uuid, command_id, delivery_id, provider_turn_id, state
+      FROM factory_steering_claude_ties
+      WHERE prompt_uuid = ${uuid} AND state = 'offered'
     `.pipe(Effect.map(([tie]) => tie));
 
   /** Moves this query's ties on, all at once. */
@@ -410,6 +418,69 @@ export const makeObserver = Effect.gen(function* () {
       return "tied" as const;
     });
 
+    // Sol R2 B2: revalidate a revision follow-up tie atomically on echo so an attempt
+    // supersession, withdrawal, drop, or source replacement after tie creation and before echo
+    // can never be reported as accepted.
+    const receiveFollowUp = Effect.fn("ClaudeSteerObserver.receiveFollowUp")(function* (
+      uuid: string,
+      offeredTie: Tie,
+    ) {
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const [received] = yield* sql<Tie>`
+        UPDATE factory_steering_claude_ties SET state = 'received'
+        WHERE prompt_uuid = ${uuid} AND state = 'offered'
+          AND EXISTS (
+            SELECT 1
+            FROM factory_steering_revision_followups f
+            JOIN factory_steering_commands c ON c.command_id = f.command_id
+            JOIN factory_attempts a ON a.attempt_id = f.attempt_id
+            JOIN factory_turns t ON t.attempt_id = f.attempt_id AND t.turn_epoch = f.turn_epoch
+            WHERE f.command_id = ${offeredTie.command_id}
+              AND f.delivery_id = ${offeredTie.delivery_id}
+              AND f.state = 'sent'
+              AND a.step_id = ${`step:${threadId}`}
+              AND a.active = 1
+              AND (a.turn_epoch IS NULL OR (a.turn_open = 1 AND a.turn_epoch = f.turn_epoch))
+              AND t.native_turn_ref = ${offeredTie.provider_turn_id}
+              AND c.target_attempt_id = f.attempt_id
+              AND c.delivery_turn_epoch = f.turn_epoch
+              AND (f.source_delivery_id IS NULL OR c.delivery_id = f.source_delivery_id)
+              AND NOT EXISTS (
+                SELECT 1 FROM factory_steering_turn_ends te
+                WHERE te.attempt_id = f.attempt_id AND te.turn_epoch = f.turn_epoch
+              )
+              AND (
+                c.delivered_at IS NOT NULL
+                OR (
+                  c.delivery_state = 'waiting_on_tool'
+                  AND c.delivery_id IS NOT NULL
+                  AND c.continued_from_epoch IS NULL
+                  AND c.withdrawn_at IS NULL
+                  AND (c.wait_deadline_ms IS NULL OR c.wait_deadline_ms > ${nowMs})
+                  AND c.command_id NOT IN (SELECT command_id FROM factory_steering_stop_in_flight)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM factory_steering_stop_holds h
+                    WHERE h.request_id = c.request_id AND h.step_id = c.step_id
+                      AND h.state <> 'released'
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM factory_steering_commands rs WHERE rs.resend_of = c.command_id
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM factory_steering_claude_ties orig
+                    WHERE orig.command_id = c.command_id
+                      AND orig.delivery_id = COALESCE(f.source_delivery_id, c.delivery_id)
+                      AND orig.provider_turn_id = t.native_turn_ref
+                      AND orig.state IN ('offered', 'received')
+                  )
+                )
+              )
+          )
+        RETURNING prompt_uuid, command_id, delivery_id, provider_turn_id, state
+      `;
+      return received;
+    });
+
     const offer: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["offer"] = Effect.fn(
       "ClaudeSteerObserver.offer",
     )(function* (message, onQueued) {
@@ -473,12 +544,26 @@ export const makeObserver = Effect.gen(function* () {
             waiting.delete(uuid);
             if (heldFor.delete(uuid)) heldStarted = true;
             if (uuid === turnPrompt) confirmed = true;
-            const received = tied.has(uuid)
-              ? yield* advance(uuid, ["offered"], "received")
-              : undefined;
-            if (received !== undefined) {
-              yield* report(received, { kind: "receipt" });
-              continue;
+            if (tied.has(uuid)) {
+              const offeredTie = yield* readOfferedTie(uuid);
+              if (offeredTie !== undefined) {
+                if (followUpRevisionOf(offeredTie.command_id, offeredTie.delivery_id) !== null) {
+                  const received = yield* receiveFollowUp(uuid, offeredTie);
+                  if (received !== undefined) {
+                    yield* report(received, { kind: "receipt" });
+                    continue;
+                  }
+                  // Invalidated after tie creation and before echo: reject rather than accept.
+                  const stale = yield* advance(uuid, ["offered"], "ran");
+                  if (stale !== undefined) yield* report(stale, { reason: "ran_after_turn" });
+                  continue;
+                }
+                const received = yield* advance(uuid, ["offered"], "received");
+                if (received !== undefined) {
+                  yield* report(received, { kind: "receipt" });
+                  continue;
+                }
+              }
             }
             // Seen running after its turn ended, here or in a later query (condition 1).
             const late = yield* advance(

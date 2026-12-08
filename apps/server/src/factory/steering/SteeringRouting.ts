@@ -903,7 +903,9 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       ),
     );
 
-  // Q4 4b: a revision follow-up's receipt delivers its revision; a late finding fails it.
+  // Q4 4b & Sol R2 B2: a revision follow-up's receipt delivers its revision only while its bound
+  // source delivery, active attempt, and open turn remain live at settlement; otherwise the
+  // follow-up fails and the revision is never marked delivered.
   const settleFollowUp = (
     commandId: string,
     deliveryId: string,
@@ -912,28 +914,141 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     store(
       sql.withTransaction(
         Effect.gen(function* () {
-          const now = DateTime.formatIso(yield* DateTime.now);
+          const nowUtc = yield* DateTime.now;
+          const now = DateTime.formatIso(nowUtc);
+          const nowMs = DateTime.toEpochMillis(nowUtc);
           const delivered = "deliveredAtMs" in outcome;
-          const [followUp] = yield* sql<{ readonly intent_revision: number }>`
+          if (!delivered) {
+            const [failed] = yield* sql<{ readonly intent_revision: number }>`
+              UPDATE factory_steering_revision_followups
+              SET state = 'failed',
+                  delivered_at = NULL,
+                  failed_at = ${now},
+                  failure = ${outcome.failure}
+              WHERE command_id = ${commandId} AND delivery_id = ${deliveryId} AND state = 'sent'
+              RETURNING intent_revision
+            `;
+            return failed !== undefined;
+          }
+          const [followUp] = yield* sql<{
+            readonly intent_revision: number;
+            readonly attempt_id: string;
+            readonly turn_epoch: number | null;
+            readonly source_delivery_id: string | null;
+          }>`
+            SELECT intent_revision, attempt_id, turn_epoch, source_delivery_id
+            FROM factory_steering_revision_followups
+            WHERE command_id = ${commandId} AND delivery_id = ${deliveryId} AND state = 'sent'
+          `;
+          if (followUp === undefined) return false;
+          const [live] = yield* sql<{
+            readonly request_id: string;
+            readonly step_id: string;
+            readonly target_attempt_id: string | null;
+            readonly delivery_id: string | null;
+            readonly delivery_state: string;
+            readonly delivered_at: string | null;
+            readonly delivery_turn_epoch: number | null;
+            readonly continued_from_epoch: number | null;
+            readonly withdrawn_at: string | null;
+            readonly wait_deadline_ms: number | null;
+          }>`
+            SELECT request_id, step_id, target_attempt_id, delivery_id, delivery_state,
+                   delivered_at, delivery_turn_epoch, continued_from_epoch, withdrawn_at,
+                   wait_deadline_ms
+            FROM factory_steering_commands
+            WHERE command_id = ${commandId}
+          `;
+          const failStale = (reason: string) =>
+            sql`
+              UPDATE factory_steering_revision_followups
+              SET state = 'failed',
+                  delivered_at = NULL,
+                  failed_at = ${now},
+                  failure = ${reason}
+              WHERE command_id = ${commandId} AND delivery_id = ${deliveryId} AND state = 'sent'
+            `.pipe(Effect.as(false));
+          if (live === undefined || followUp.turn_epoch === null) {
+            return yield* failStale("source_invalidated");
+          }
+          const attemptId = FactoryAttemptId.make(followUp.attempt_id);
+          const step = yield* coordinator.stepTarget({
+            requestId: FactoryRequestId.make(live.request_id),
+            stepId: FactoryStepId.make(live.step_id),
+          });
+          if (step._tag !== "Active" || step.currentAttemptId !== attemptId) {
+            return yield* failStale("attempt_superseded");
+          }
+          const openEpoch = yield* coordinator.openTurnEpoch(attemptId);
+          const [turnEndedRow] = yield* sql<{ readonly turn_epoch: number }>`
+            SELECT turn_epoch FROM factory_steering_turn_ends
+            WHERE attempt_id = ${attemptId} AND turn_epoch = ${followUp.turn_epoch}
+          `;
+          if (
+            openEpoch === null ||
+            openEpoch !== followUp.turn_epoch ||
+            turnEndedRow !== undefined
+          ) {
+            return yield* failStale("turn_ended");
+          }
+          if (
+            live.target_attempt_id !== followUp.attempt_id ||
+            live.delivery_turn_epoch !== followUp.turn_epoch ||
+            (followUp.source_delivery_id !== null &&
+              live.delivery_id !== followUp.source_delivery_id)
+          ) {
+            return yield* failStale("source_invalidated");
+          }
+          if (live.delivered_at === null) {
+            if (live.withdrawn_at !== null) {
+              return yield* failStale("withdrawn");
+            }
+            if (
+              live.delivery_state !== "waiting_on_tool" ||
+              live.delivery_id === null ||
+              live.continued_from_epoch !== null ||
+              (live.wait_deadline_ms !== null && live.wait_deadline_ms <= nowMs)
+            ) {
+              return yield* failStale("source_invalidated");
+            }
+            const sourceDeliveryId = followUp.source_delivery_id ?? live.delivery_id;
+            const [invalidated] = yield* sql<{ readonly invalid: number }>`
+              SELECT 1 AS invalid
+              WHERE ${commandId} IN (SELECT command_id FROM factory_steering_stop_in_flight)
+                 OR EXISTS (
+                   SELECT 1 FROM factory_steering_stop_holds h
+                   WHERE h.request_id = ${live.request_id} AND h.step_id = ${live.step_id}
+                     AND h.state <> 'released'
+                 )
+                 OR EXISTS (
+                   SELECT 1 FROM factory_steering_commands rs WHERE rs.resend_of = ${commandId}
+                 )
+                 OR EXISTS (
+                   SELECT 1 FROM factory_steering_claude_ties k
+                   WHERE k.command_id = ${commandId} AND k.delivery_id = ${sourceDeliveryId}
+                     AND k.state IN ('queued', 'dropped', 'ended', 'ran')
+                 )
+            `;
+            if (invalidated !== undefined) {
+              return yield* failStale("source_invalidated");
+            }
+          }
+          const [updated] = yield* sql<{ readonly intent_revision: number }>`
             UPDATE factory_steering_revision_followups
-            SET state = ${delivered ? "delivered" : "failed"},
-                delivered_at = ${
-                  delivered ? DateTime.formatIso(DateTime.makeUnsafe(outcome.deliveredAtMs)) : null
-                },
-                failed_at = ${delivered ? null : now},
-                failure = ${delivered ? null : outcome.failure}
+            SET state = 'delivered',
+                delivered_at = ${DateTime.formatIso(DateTime.makeUnsafe(outcome.deliveredAtMs))},
+                failed_at = NULL,
+                failure = NULL
             WHERE command_id = ${commandId} AND delivery_id = ${deliveryId} AND state = 'sent'
             RETURNING intent_revision
           `;
-          if (followUp === undefined) return false;
-          if (delivered) {
-            yield* markRevisionDelivered(
-              sql,
-              commandId,
-              followUp.intent_revision,
-              outcome.deliveredAtMs,
-            );
-          }
+          if (updated === undefined) return false;
+          yield* markRevisionDelivered(
+            sql,
+            commandId,
+            updated.intent_revision,
+            outcome.deliveredAtMs,
+          );
           return true;
         }),
       ),

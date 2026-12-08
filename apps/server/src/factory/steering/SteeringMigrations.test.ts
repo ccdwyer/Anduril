@@ -3,7 +3,11 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../../persistence/Sqlite.ts";
-import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
+import { hasPendingMigrations, runMigrations } from "../../persistence/Migrations.ts";
+import {
+  hasPendingFactorySteeringMigrations,
+  runFactorySteeringMigrations,
+} from "./SteeringMigrations.ts";
 
 const insertCommand = (sql: SqlClient.SqlClient, commandId: string, attemptId: string) => sql`
   INSERT INTO factory_steering_commands (
@@ -80,4 +84,42 @@ it.effect("migration 34 binds first turns recorded before it, only where the epo
       ],
     );
   }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+// Sol R2 B1: an existing DB already at steering migration 35 must detect migration 36 as pending
+// during normal startup (`runMigrations`) and add `source_delivery_id`.
+it.effect(
+  "Sol R2 B1: startup migration check detects and runs migration 36 on an existing migration-35 DB",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // Roll back steering migration 36 so the DB is in the exact state migration 35 left behind.
+      yield* sql`ALTER TABLE factory_steering_revision_followups DROP COLUMN source_delivery_id`;
+      yield* sql`DELETE FROM factory_steering_sql_migrations WHERE migration_id >= 36`;
+
+      const beforeCols = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(factory_steering_revision_followups)
+      `;
+      assert.isFalse(beforeCols.some((col) => col.name === "source_delivery_id"));
+      assert.isTrue(yield* hasPendingFactorySteeringMigrations());
+      assert.isTrue(yield* hasPendingMigrations());
+
+      // Normal startup path (Migrations.ts:447) runs pending steering migrations.
+      yield* runMigrations();
+
+      assert.isFalse(yield* hasPendingFactorySteeringMigrations());
+      assert.isFalse(yield* hasPendingMigrations());
+      const [latest] = yield* sql<{ readonly id: number | null }>`
+        SELECT MAX(migration_id) AS id FROM factory_steering_sql_migrations
+      `;
+      assert.strictEqual(latest?.id, 36);
+      const afterCols = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(factory_steering_revision_followups)
+      `;
+      assert.isTrue(afterCols.some((col) => col.name === "source_delivery_id"));
+
+      // Once upgraded, a read-only startup recheck takes no write lock.
+      yield* sql`PRAGMA query_only = ON`;
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
 );

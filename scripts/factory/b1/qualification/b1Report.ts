@@ -16,6 +16,7 @@ import {
   calibrationSignable,
   evaluateCalibration,
   configurationLines,
+  normalizeCalibrationRun,
   refusalLine,
 } from "./calibration.ts";
 import {
@@ -116,16 +117,17 @@ export interface B1ReportInput {
 
 /** Q2 condition 3 in brief (Fable 20:13 UTC); the full report is `driver.ts calibration-report`. */
 function calibrationLines(
-  run: CalibrationRun | null | "unreadable",
+  rawRun: CalibrationRun | null | "unreadable",
   missing: Array<string>,
 ): Array<string> {
   // Sol R1 S2: already listed among the unreadable record sets, so not listed again.
-  if (run === "unreadable")
+  if (rawRun === "unreadable")
     return ["- **Not evaluable:** `calibration-verdicts.json` could not be read; see below."];
-  if (run === null) {
+  if (rawRun === null) {
     missing.push("Q2 calibration: not run (no calibration-verdicts.json in the output folder)");
     return ["- Not run: no `calibration-verdicts.json` in the output folder."];
   }
+  const run = normalizeCalibrationRun(rawRun);
   const result = evaluateCalibration(run);
   const { signable, reasons } = calibrationSignable(
     run,

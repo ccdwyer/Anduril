@@ -18,6 +18,7 @@ import {
   type CalibrationRun,
   type PrecheckSnapshot,
   RUNNER_SENTENCE,
+  parseCalibrationRun,
 } from "./calibration.ts";
 import type { DrainTrialRecord } from "./drain.ts";
 import type { CompetingTrialRecord } from "./drills.ts";
@@ -635,5 +636,40 @@ describe("B1-20 qualification report", () => {
       "- Driver: `abcdef0123` with uncommitted driver changes (1), not recorded (2).",
     );
     assert.strictEqual(driverLine([]), "- Driver: no trials.");
+  });
+
+  it("strips raw runtimeVersion suffixes from saved calibration JSON before rendering the B1 report (Sol R2 B3)", () => {
+    const rawSaved: CalibrationRun = {
+      ...calibrated(),
+      runtimeVersion: "2.1.337+secret-token-123",
+      canary: {
+        ...calibrated().canary!,
+        runtimeVersion: "2.1.337-/Users/alice/private/claude",
+      },
+      precheck: {
+        start: {
+          ...passed,
+          runtimeVersion: "2.1.337-550e8400-e29b-41d4-a716-446655440000",
+        },
+        end: {
+          ...passed,
+          runtimeVersion: "2.1.337+end-secret-token",
+        },
+      },
+      verdicts: calibrated().verdicts.map((each) => ({
+        ...each,
+        runtimeVersion: "2.1.337+verdict-secret",
+      })),
+    };
+    const parsedFromJson = parseCalibrationRun(JSON.parse(JSON.stringify(rawSaved)));
+    for (const calibration of [parsedFromJson, rawSaved]) {
+      const report = renderB1Report({ ...full(), calibration });
+      assert.include(report, "Claude Code `2.1.337`");
+      assert.notInclude(report, "secret-token-123");
+      assert.notInclude(report, "end-secret-token");
+      assert.notInclude(report, "verdict-secret");
+      assert.notInclude(report, "/Users/alice");
+      assert.notInclude(report, "550e8400-e29b-41d4-a716-446655440000");
+    }
   });
 });

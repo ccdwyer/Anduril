@@ -16,6 +16,7 @@ import {
   SteeringClassifierRefusal,
   modelsMatch,
 } from "../../../../apps/server/src/factory/steering/SteeringClassifierRunner.ts";
+import { normalizeRuntimeVersion } from "./builderTools.ts";
 import type { DriverVersion } from "./races.ts";
 
 /**
@@ -269,9 +270,75 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9_.:[\]-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9_.:
 /** A sha256 digest, as the corpus and the prompt template are hashed. */
 const DIGEST = /^[0-9a-f]{64}$/;
 const TEMPLATE = /^[A-Za-z0-9_.:@-]{1,64}$/;
-const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,32})?$/;
 const COMMIT = /^[0-9a-f]{7,40}$/;
 const fits = (value: unknown, shape: RegExp) => typeof value === "string" && shape.test(value);
+
+/**
+ * Sol R2 B3: validate a saved runtimeVersion string (rejecting non-strings, newlines, or
+ * non-semver values) and strip any non-standard build/path/token/UUID suffix via the same strict
+ * `normalizeRuntimeVersion` helper used by builderTools and the classifier runner.
+ */
+const parseRuntimeVersion = (value: unknown, at: string, fail: (why: string) => never): string => {
+  if (typeof value !== "string" || /[\r\n]/.test(value)) return fail(`${at} must be a version`);
+  const normalized = normalizeRuntimeVersion(value);
+  if (normalized === null) return fail(`${at} must be a version`);
+  return normalized;
+};
+
+/** Normalize every `runtimeVersion` on a calibration run before rendering or comparison. */
+export function normalizeCalibrationRun(run: CalibrationRun): CalibrationRun {
+  const normalizeRequired = (version: string): string =>
+    normalizeRuntimeVersion(version) ?? "unknown";
+  const runtimeVersion =
+    run.runtimeVersion === undefined
+      ? undefined
+      : (normalizeRuntimeVersion(run.runtimeVersion) ?? undefined);
+  const precheck =
+    run.precheck === undefined
+      ? undefined
+      : {
+          ...(run.precheck.start === undefined
+            ? {}
+            : {
+                start: {
+                  ...run.precheck.start,
+                  runtimeVersion: normalizeRequired(run.precheck.start.runtimeVersion),
+                },
+              }),
+          ...(run.precheck.end === undefined
+            ? {}
+            : {
+                end: {
+                  ...run.precheck.end,
+                  runtimeVersion: normalizeRequired(run.precheck.end.runtimeVersion),
+                },
+              }),
+        };
+  const canary =
+    run.canary === undefined
+      ? undefined
+      : {
+          ...run.canary,
+          runtimeVersion: normalizeRequired(run.canary.runtimeVersion),
+        };
+  const verdicts = run.verdicts.map((verdict) => {
+    if (verdict.runtimeVersion === undefined) return verdict;
+    const normalized = normalizeRuntimeVersion(verdict.runtimeVersion);
+    if (normalized === null) {
+      const { runtimeVersion: _dropped, ...rest } = verdict;
+      return rest;
+    }
+    return { ...verdict, runtimeVersion: normalized };
+  });
+  const { runtimeVersion: _rawRuntimeVersion, ...rest } = run;
+  return {
+    ...rest,
+    ...(runtimeVersion === undefined ? {} : { runtimeVersion }),
+    ...(precheck === undefined ? {} : { precheck }),
+    ...(canary === undefined ? {} : { canary }),
+    verdicts,
+  };
+}
 /** Sol R1 S1: unknown fields are refused, and never named, since a field's name could be content. */
 const onlyKeys = (
   value: Record<string, unknown>,
@@ -326,14 +393,18 @@ function parsePrecheck(input: unknown, at: string, fail: (why: string) => never)
     fail(`precheck.${at}.checks must name the checks run, by name only`);
   if (result === "refused" ? !fits(cause, IDENT) : cause !== undefined)
     fail(`precheck.${at}.cause must name the check that refused, and only when it refused`);
-  if (!fits(runtimeVersion, VERSION)) fail(`precheck.${at}.runtimeVersion must be a version`);
+  const normalizedRuntimeVersion = parseRuntimeVersion(
+    runtimeVersion,
+    `precheck.${at}.runtimeVersion`,
+    fail,
+  );
   if (!fits(modelRequested, MODEL)) fail(`precheck.${at}.modelRequested must be a model name`);
   if (!fits(templateHash, DIGEST)) fail(`precheck.${at}.templateHash must be a sha256 digest`);
   return {
     result: result as PrecheckSnapshot["result"],
     checks: checks as ReadonlyArray<string>,
     ...(cause === undefined ? {} : { cause: cause as string }),
-    runtimeVersion: runtimeVersion as string,
+    runtimeVersion: normalizedRuntimeVersion,
     modelRequested: modelRequested as string,
     templateHash: templateHash as string,
   };
@@ -344,7 +415,11 @@ function parseCanary(input: unknown, fail: (why: string) => never): CanaryRecord
   onlyKeys(input, ["model", "runtimeVersion", "live", "listing", "passed"], "canary", fail);
   const { model, runtimeVersion, live, listing, passed } = input;
   if (!fits(model, MODEL)) fail("canary.model must be a model name");
-  if (!fits(runtimeVersion, VERSION)) fail("canary.runtimeVersion must be a version");
+  const normalizedRuntimeVersion = parseRuntimeVersion(
+    runtimeVersion,
+    "canary.runtimeVersion",
+    fail,
+  );
   if (!isObject(live)) return fail("canary.live must be an object");
   onlyKeys(live, ["runner", "control"], "canary.live", fail);
   if (!fits(live.runner, IDENT) || !fits(live.control, IDENT))
@@ -359,7 +434,7 @@ function parseCanary(input: unknown, fail: (why: string) => never): CanaryRecord
   if (typeof passed !== "boolean") fail("canary.passed must be true or false");
   return {
     model: model as string,
-    runtimeVersion: runtimeVersion as string,
+    runtimeVersion: normalizedRuntimeVersion,
     live: { runner: live.runner as string, control: live.control as string },
     listing: {
       runner: listing.runner as ReadonlyArray<string> | null,
@@ -389,8 +464,10 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
     )
   )
     fail("modelsAnswered must be absent or name the models that answered");
-  if (run.runtimeVersion !== undefined && !fits(run.runtimeVersion, VERSION))
-    fail("runtimeVersion must be absent or a version");
+  const normalizedRunVersion =
+    run.runtimeVersion === undefined
+      ? undefined
+      : parseRuntimeVersion(run.runtimeVersion, "runtimeVersion", fail);
   if (run.corpusHash !== undefined && !fits(run.corpusHash, DIGEST))
     fail("corpusHash must be absent or a sha256 digest");
   if (run.templateHash !== undefined && !fits(run.templateHash, DIGEST))
@@ -439,8 +516,10 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
       fail(`verdict ${index}: refusal must be absent or a refusal name`);
     if (answeredModel !== undefined && !fits(answeredModel, MODEL))
       fail(`verdict ${index}: answeredModel must be absent or a model name`);
-    if (runtimeVersion !== undefined && !fits(runtimeVersion, VERSION))
-      fail(`verdict ${index}: runtimeVersion must be absent or a version`);
+    const normalizedVerdictVersion =
+      runtimeVersion === undefined
+        ? undefined
+        : parseRuntimeVersion(runtimeVersion, `verdict ${index}: runtimeVersion`, fail);
     if (
       latencyMs !== null &&
       latencyMs !== undefined &&
@@ -454,7 +533,9 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
       ...(cause === undefined ? {} : { cause: cause as string }),
       ...(refusal === undefined ? {} : { refusal: refusal as string }),
       ...(answeredModel === undefined ? {} : { answeredModel: answeredModel as string }),
-      ...(runtimeVersion === undefined ? {} : { runtimeVersion: runtimeVersion as string }),
+      ...(normalizedVerdictVersion === undefined
+        ? {}
+        : { runtimeVersion: normalizedVerdictVersion }),
       latencyMs: (latencyMs ?? null) as number | null,
     };
   });
@@ -464,7 +545,7 @@ export function parseCalibrationRun(input: unknown): CalibrationRun {
       ? {}
       : { modelsAnswered: modelsAnswered as ReadonlyArray<string> }),
     promptTemplate: run.promptTemplate as string,
-    ...(run.runtimeVersion === undefined ? {} : { runtimeVersion: run.runtimeVersion as string }),
+    ...(normalizedRunVersion === undefined ? {} : { runtimeVersion: normalizedRunVersion }),
     ...(run.corpusHash === undefined ? {} : { corpusHash: run.corpusHash as string }),
     ...(run.templateHash === undefined ? {} : { templateHash: run.templateHash as string }),
     ...(driver === undefined ? {} : { driver: driver as unknown as DriverVersion }),
@@ -738,7 +819,8 @@ export function refusalLine(verdicts: ReadonlyArray<CalibrationVerdict>): string
  * The runner's configuration as the report states it: the models that answered, the runner and
  * precheck sentences, the canary check and the precheck results (Fable 20:33 and 20:36 UTC).
  */
-export function configurationLines(run: CalibrationRun): Array<string> {
+export function configurationLines(rawRun: CalibrationRun): Array<string> {
+  const run = normalizeCalibrationRun(rawRun);
   return [
     `- Models that answered, as reported by Claude Code: ${run.modelsAnswered === undefined ? "**not recorded**" : run.modelsAnswered.map((each) => `\`${each}\``).join(", ")}.`,
     `- ${RUNNER_SENTENCE}`,
@@ -798,11 +880,12 @@ function versionDrift(run: CalibrationRun): Array<string> {
 
 /** Whether Fable can sign the result as it stands, and what stops it if not. */
 export function calibrationSignable(
-  run: CalibrationRun,
+  rawRun: CalibrationRun,
   corpus: ReadonlyArray<CalibrationMessage> = CALIBRATION_CORPUS,
   threshold = CALIBRATION_THRESHOLD,
-  result: CalibrationResult = evaluateCalibration(run, corpus, threshold),
+  result: CalibrationResult = evaluateCalibration(rawRun, corpus, threshold),
 ): { readonly signable: boolean; readonly reasons: ReadonlyArray<string> } {
+  const run = normalizeCalibrationRun(rawRun);
   const noLatency = run.verdicts.filter((each) => typeof each.latencyMs !== "number").length;
   const reasons = [
     ...(result.missing.length + result.unknown.length + result.duplicates.length > 0
@@ -852,10 +935,11 @@ const ratio = (num: number, den: number) =>
   den === 0 ? "undefined (0 / 0)" : `${num} / ${den} = ${(num / den).toFixed(3)}`;
 
 export function renderCalibrationReport(
-  run: CalibrationRun,
+  rawRun: CalibrationRun,
   corpus: ReadonlyArray<CalibrationMessage> = CALIBRATION_CORPUS,
   threshold = CALIBRATION_THRESHOLD,
 ): string {
+  const run = normalizeCalibrationRun(rawRun);
   const result = evaluateCalibration(run, corpus, threshold);
   const textOf = new Map(corpus.map((each) => [each.id, each.content]));
   const ambiguousOf = (label: CalibrationLabel) =>

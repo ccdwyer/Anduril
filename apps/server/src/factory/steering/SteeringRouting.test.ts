@@ -5700,3 +5700,217 @@ it.effect(
     }).pipe(Effect.provide(testLayer(adapter, state)));
   },
 );
+
+it.effect(
+  "Sol R2 B2 (real FactoryCoordinator): rejects #r1 receipt and marks it failed when registerAttempt supersedes after tie/send",
+  () => {
+    const runScenario = (mode: "waiting_on_tool" | "delivered") => {
+      const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+      const realLayer = Layer.mergeAll(
+        SteeringRouting.layerWith({
+          toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
+        }),
+        SteeringReceipts.layer,
+      ).pipe(
+        Layer.provideMerge(
+          Layer.succeed(
+            SteeringDeliveryAdapter.SteeringDeliveryAdapter,
+            SteeringDeliveryAdapter.SteeringDeliveryAdapter.of({
+              capabilities: () => Effect.succeed(claude),
+              deliver: (input) =>
+                Effect.sync(() => {
+                  adapter.delivered.push(input);
+                }).pipe(Effect.as({ _tag: "Pending" } as const)),
+              continueTurn: () => Effect.die("unused"),
+              continuationEnded: () => Effect.die("unused"),
+              continuationSent: () => Effect.die("unused"),
+            }),
+          ),
+        ),
+        Layer.provideMerge(FactoryDrainControl.layer),
+        Layer.provideMerge(SteeringCoordinatorAdapter.layer),
+        Layer.provideMerge(SteeringIdentity.layer),
+        Layer.provideMerge(FactoryCoordinator.layer),
+        Layer.provideMerge(Sqlite.layerMemory),
+      );
+      return Effect.gen(function* () {
+        const fc = yield* FactoryCoordinator.FactoryCoordinator;
+        const routing = yield* SteeringRouting.SteeringRouting;
+        yield* fc.registerAttempt({
+          requestId,
+          runId: FactoryRunId.make("run:1"),
+          stepId,
+          parentStepId: null,
+          attemptId: attempt1,
+          label: "Build",
+        });
+        yield* fc.beginTurn(attempt1, "turn-1");
+        if (mode === "waiting_on_tool") {
+          yield* fc.appendEvent({
+            eventId: FactoryEventId.make(`evt-r2b2-open-${mode}`),
+            requestId,
+            runId: null,
+            stepId,
+            attemptId: attempt1,
+            turnEpoch: null,
+            leaseFence: null,
+            emitterId: FactoryEmitterId.make("coordinator:test:request:1"),
+            emitterEpoch: FactoryEmitterEpoch.make(1),
+            sourceSeq: 1,
+            observedAt: 1_000,
+            replayed: false,
+            kind: "wait_opened",
+            label: "Running bash",
+            payload: {
+              type: "wait_opened",
+              waitId: FactoryWaitId.make("tool:bash"),
+              waitClass: "tool",
+              unblocker: "the tool",
+              warnMs: 1_000,
+              deadlineMs: 60_000,
+            },
+          });
+        }
+        yield* receive();
+        yield* routing.route(commandId);
+        if (mode === "delivered") {
+          yield* routing.acknowledge({ commandId, deliveryId: firstDelivery, level: "accepted" });
+        }
+        yield* boundTo(1);
+        assert.strictEqual(yield* routing.followUpRevisions(), 1, mode);
+        assert.deepStrictEqual(
+          yield* followUpOf,
+          [{ delivery_id: `${commandId}#r1`, state: "sent", failure: null }],
+          mode,
+        );
+
+        // Attempt is superseded via registerAttempt AFTER #r1 is sent and BEFORE receipt arrives.
+        yield* fc.registerAttempt({
+          requestId,
+          runId: FactoryRunId.make("run:2"),
+          stepId,
+          parentStepId: null,
+          attemptId: nextAttempt,
+          label: "Build retry",
+        });
+        // Follow-up is still 'sent' because registerAttempt did not settle it.
+        assert.deepStrictEqual(
+          yield* followUpOf,
+          [{ delivery_id: `${commandId}#r1`, state: "sent", failure: null }],
+          mode,
+        );
+
+        // Receipt for #r1 arrives now: must be rejected, follow-up marked failed, revision NOT delivered.
+        assert.deepStrictEqual(
+          yield* routing.acknowledge({
+            commandId,
+            deliveryId: `${commandId}#r1`,
+            level: "accepted",
+          }),
+          { recorded: false },
+          mode,
+        );
+        assert.deepStrictEqual(
+          yield* followUpOf,
+          [{ delivery_id: `${commandId}#r1`, state: "failed", failure: "attempt_superseded" }],
+          mode,
+        );
+        assert.deepStrictEqual(yield* revisionDelivered, [null, null], mode);
+      }).pipe(Effect.provide(realLayer));
+    };
+    return Effect.gen(function* () {
+      yield* runScenario("waiting_on_tool");
+      yield* runScenario("delivered");
+    });
+  },
+);
+
+it.effect(
+  "Sol R2 B2: rejects #r1 receipt and marks it failed when source is withdrawn, dropped, replaced, or turn closes post-send",
+  () =>
+    Effect.gen(function* () {
+      const scenarios = [
+        ["withdrawn_unread", "withdrawn"],
+        ["original_dropped_in_ties", "source_invalidated"],
+        ["original_replaced", "source_invalidated"],
+        ["turn_closed_no_row", "turn_ended"],
+        ["tool_wait_deadline_passed", "source_invalidated"],
+      ] as const;
+      for (const [scenario, expectedFailure] of scenarios) {
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+        const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+          step: { _tag: "Active", currentAttemptId: attempt1 },
+          turnEpoch: 7,
+          toolWait: {
+            waitId: "tool:bash",
+            waitClass: "command",
+            label: "bash",
+            deadlineAtMs: nowMs + 60_000,
+          },
+        };
+        yield* Effect.gen(function* () {
+          const routing = yield* SteeringRouting.SteeringRouting;
+          const sql = yield* SqlClient.SqlClient;
+          yield* receive();
+          assert.strictEqual((yield* routing.route(commandId))._tag, "WaitingOnTool", scenario);
+          yield* boundTo(1);
+          assert.strictEqual(yield* routing.followUpRevisions(), 1, scenario);
+          assert.deepStrictEqual(
+            yield* followUpOf,
+            [{ delivery_id: `${commandId}#r1`, state: "sent", failure: null }],
+            scenario,
+          );
+
+          switch (scenario) {
+            case "withdrawn_unread":
+              yield* sql`
+                UPDATE factory_steering_commands
+                SET delivery_state = 'withdrawn', withdrawn_at = '1970-01-01T00:00:02.000Z'
+                WHERE command_id = ${commandId}
+              `.pipe(Effect.orDie);
+              break;
+            case "original_dropped_in_ties":
+              yield* sql`
+                INSERT INTO factory_steering_claude_ties (
+                  prompt_uuid, thread_id, command_id, delivery_id, provider_turn_id, state, tied_at
+                ) VALUES (
+                  'uuid:orig', 'thread:1', ${commandId}, ${firstDelivery}, 'turn:7', 'dropped',
+                  '1970-01-01T00:00:02.000Z'
+                )
+              `.pipe(Effect.orDie);
+              break;
+            case "original_replaced":
+              yield* sql`
+                UPDATE factory_steering_commands
+                SET delivery_id = ${`${commandId}#2`}
+                WHERE command_id = ${commandId}
+              `.pipe(Effect.orDie);
+              break;
+            case "turn_closed_no_row":
+              state.turnEpoch = null;
+              break;
+            case "tool_wait_deadline_passed":
+              yield* TestClock.adjust(60_000);
+              break;
+          }
+
+          assert.deepStrictEqual(
+            yield* routing.acknowledge({
+              commandId,
+              deliveryId: `${commandId}#r1`,
+              level: "accepted",
+            }),
+            { recorded: false },
+            scenario,
+          );
+          assert.deepStrictEqual(
+            yield* followUpOf,
+            [{ delivery_id: `${commandId}#r1`, state: "failed", failure: expectedFailure }],
+            scenario,
+          );
+          assert.deepStrictEqual(yield* revisionDelivered, [null, null], scenario);
+        }).pipe(Effect.provide(testLayer(adapter, state)));
+      }
+    }),
+);
