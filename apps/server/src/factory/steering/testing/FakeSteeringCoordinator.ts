@@ -33,6 +33,8 @@ export interface FakeCoordinatorState {
   } | null;
   /** Defaults to true. */
   fenceCurrent?: boolean;
+  /** Runs, once, when routing next reads the step's target (inside its transaction). */
+  onStepTarget?: Effect.Effect<void> | undefined;
   /** Requests with an active attempt; defaults to none. */
   active?: ReadonlyArray<{ requestId: FactoryRequestId; attemptId: FactoryAttemptId }>;
   /** B1-14: the attempt registered for each upstream run; defaults to none. */
@@ -81,7 +83,12 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
       return SteeringCoordinatorPort.SteeringCoordinatorPort.of({
         currentIntentRevision: (requestId) =>
           revisionOf(requestId).pipe(Effect.mapError(fail("currentIntentRevision"))),
-        stepTarget: ({ stepId }) => Effect.sync(() => state.steps?.[stepId] ?? state.step),
+        stepTarget: ({ stepId }) =>
+          Effect.suspend(() => {
+            const hook = state.onStepTarget;
+            state.onStepTarget = undefined;
+            return hook ?? Effect.void;
+          }).pipe(Effect.andThen(Effect.sync(() => state.steps?.[stepId] ?? state.step))),
         projectOwner: () => Effect.sync(() => state.owner ?? null),
         requestPm: () => Effect.sync(() => state.pm ?? null),
         attemptOfRun: (runId) => Effect.sync(() => state.runAttempts?.[runId] ?? null),

@@ -98,7 +98,7 @@ describe("Stop settlement report (Fable 05:14, 05:48 and 06:57 UTC)", () => {
     ]);
     assert.include(
       report,
-      "- Stops: 6 (interrupt_requested 5, turn_end 0, startup 1, no_open_turn 0, unsettled 0).",
+      "- Stops: 6 (interrupt_requested 5, turn_end 0, startup 1, no_open_turn 0, no_live_run 0, unsettled 0).",
     );
     assert.include(report, "- Failed Stops: 1.");
     assert.include(

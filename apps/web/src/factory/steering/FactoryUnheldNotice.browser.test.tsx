@@ -23,6 +23,7 @@ const snapshot = (lists: Partial<FactoryComposerSnapshot>): FactoryComposerSnaps
   controlReason: null,
   controlSetAtMs: null,
   liftIncomplete: null,
+  unconfirmedContinuations: null,
   targets: [],
   rootNotRunning: false,
   records: [],

@@ -118,7 +118,7 @@ const insertTurnEnd = (continuation: string) =>
     `,
   );
 
-it.effect("lifts in order: Sends, continuations, verdicts, then effects claimed again", () => {
+it.effect("lifts in order: verdicts, Sends, continuations, then effects claimed again", () => {
   const mocks = recording();
   return Effect.gen(function* () {
     // Nothing to lift: never frozen, or a change that was no lift.
@@ -133,10 +133,11 @@ it.effect("lifts in order: Sends, continuations, verdicts, then effects claimed 
       _tag: "Completed",
       report: { sends: 2, continuations: 1, pendingVerdicts: 3, effectsDispatched: 1 },
     });
+    // Fable 23:01 UTC (Sol R2-2): stored verdicts first, so confirmation runs before any start.
     assert.deepStrictEqual(mocks.calls, [
+      "verdicts",
       "sends",
       "continuations",
-      "verdicts",
       "effects",
       "dispatch effect:a",
     ]);
@@ -164,14 +165,7 @@ it.effect("a lift cut short stays owed, so the next try runs it again", () => {
     // Drain still admits new work: the lift is still owed after a later change, too.
     yield* setControl("open");
     assert.strictEqual(tagOf(yield* liftPending), "Completed");
-    assert.deepStrictEqual(mocks.calls, [
-      "sends",
-      "continuations",
-      "verdicts",
-      "sends",
-      "continuations",
-      "verdicts",
-    ]);
+    assert.deepStrictEqual(mocks.calls, ["verdicts", "verdicts", "sends", "continuations"]);
     assert.deepStrictEqual(yield* liftPending, notOwed);
   }).pipe(Effect.provide(layerWith(mocks, false)));
 });
@@ -187,15 +181,15 @@ it.effect("frozen again part way: nothing further starts, and the lift stays owe
     yield* setControl("open");
     assert.deepStrictEqual(yield* liftPending, {
       _tag: "Incomplete",
-      report: { sends: 2, continuations: 1, pendingVerdicts: 0, effectsDispatched: 0 },
+      report: { sends: 2, continuations: 1, pendingVerdicts: 3, effectsDispatched: 0 },
       left: { sends: 0, continuations: 0 },
     });
-    assert.deepStrictEqual(mocks.calls, ["sends", "continuations"]);
+    assert.deepStrictEqual(mocks.calls, ["verdicts", "sends", "continuations"]);
     // Frozen now: nothing runs until it lifts again, and then the first lift is owed too.
     assert.deepStrictEqual(yield* liftPending, notOwed);
     yield* setControl("open");
     assert.strictEqual(tagOf(yield* liftPending), "Completed");
-    assert.strictEqual(mocks.calls.length, 5);
+    assert.strictEqual(mocks.calls.length, 6);
     assert.deepStrictEqual(yield* liftPending, notOwed);
   }).pipe(Effect.provide(layerWith(mocks, false)));
 });
@@ -203,14 +197,37 @@ it.effect("frozen again part way: nothing further starts, and the lift stays owe
 it.effect("frozen again before effects: no effect is claimed again", () => {
   const freeze = once();
   const mocks = recording({
-    onStep: (step) => (step === "verdicts" ? freeze.take : Effect.void),
+    onStep: (step) => (step === "continuations" ? freeze.take : Effect.void),
   });
   return Effect.gen(function* () {
     yield* freeze.set(freezeNow);
     yield* setControl("freeze");
     yield* setControl("open");
     assert.strictEqual(tagOf(yield* liftPending), "Incomplete");
-    assert.deepStrictEqual(mocks.calls, ["sends", "continuations", "verdicts"]);
+    assert.deepStrictEqual(mocks.calls, ["verdicts", "sends", "continuations"]);
+  }).pipe(Effect.provide(layerWith(mocks)));
+});
+
+it.effect("frozen again after the verdicts: they stay applied, nothing starts, still owed", () => {
+  // Fable 23:01 UTC (R2-2 condition 3): between classifyPending and releaseFrozen.
+  const freeze = once();
+  const mocks = recording({
+    onStep: (step) => (step === "verdicts" ? freeze.take : Effect.void),
+  });
+  return Effect.gen(function* () {
+    const control = yield* FactoryDrainControl.FactoryDrainControl;
+    yield* freeze.set(freezeNow);
+    yield* setControl("freeze");
+    yield* setControl("open");
+    assert.deepStrictEqual(yield* liftPending, {
+      _tag: "Incomplete",
+      report: { sends: 0, continuations: 0, pendingVerdicts: 3, effectsDispatched: 0 },
+      left: { sends: 0, continuations: 0 },
+    });
+    assert.deepStrictEqual(mocks.calls, ["verdicts"]);
+    // Owed again once it lifts.
+    yield* setControl("open");
+    assert.isNotNull(yield* control.pendingLift);
   }).pipe(Effect.provide(layerWith(mocks)));
 });
 
@@ -221,7 +238,7 @@ it.effect("lifts started together run one after another, so the work goes once",
     yield* setControl("open");
     const outcomes = yield* Effect.all([liftPending, liftPending], { concurrency: 2 });
     assert.deepStrictEqual(outcomes.map(tagOf).toSorted(), ["Completed", "NotOwed"]);
-    assert.deepStrictEqual(mocks.calls, ["sends", "continuations", "verdicts"]);
+    assert.deepStrictEqual(mocks.calls, ["verdicts", "sends", "continuations"]);
   }).pipe(Effect.provide(layerWith(mocks, false)));
 });
 
@@ -287,16 +304,16 @@ it.effect("startup: an incomplete lift still recovers its continuations, after h
     yield* insertTurnEnd("pending");
     assert.strictEqual(tagOf(yield* recoverAtStartup), "Completed");
     assert.deepStrictEqual(mocks.calls, [
-      // The lift: held Sends first; its continuation did not start.
+      // The lift: stored verdicts, then held Sends; its continuation did not start.
+      "verdicts",
       "sends",
       "continuations",
-      "verdicts",
       // Recovery starts it.
       "continuations",
       // Checked again: nothing left, so the lift is done.
+      "verdicts",
       "sends",
       "continuations",
-      "verdicts",
     ]);
     assert.isNull(yield* control.pendingLift);
   }).pipe(Effect.provide(layerWith(mocks, false)));
@@ -311,7 +328,7 @@ it.effect("startup: a failed lift starts no continuation", () => {
     yield* setControl("freeze");
     yield* setControl("open");
     assert.isTrue((yield* Effect.exit(recoverAtStartup))._tag === "Failure");
-    assert.deepStrictEqual(mocks.calls, ["sends"]);
+    assert.deepStrictEqual(mocks.calls, ["verdicts", "sends"]);
     assert.isNotNull(yield* control.pendingLift);
   }).pipe(Effect.provide(layerWith(mocks, false)));
 });
@@ -336,9 +353,15 @@ it.effect("worker: a failed startup lift starts no continuation before the first
     yield* insertTurnEnd("pending");
     const worker = yield* Effect.forkChild(lift.recoverThenSweep);
     yield* TestClock.adjust("9 seconds");
-    assert.deepStrictEqual(mocks.calls, ["sends"]);
+    assert.deepStrictEqual(mocks.calls, ["verdicts", "sends"]);
     yield* TestClock.adjust("1 second");
-    assert.deepStrictEqual(mocks.calls, ["sends", "sends", "continuations", "verdicts"]);
+    assert.deepStrictEqual(mocks.calls, [
+      "verdicts",
+      "sends",
+      "verdicts",
+      "sends",
+      "continuations",
+    ]);
     yield* Fiber.interrupt(worker);
   }).pipe(Effect.provide(layerWith(mocks, false)));
 });
@@ -354,7 +377,7 @@ it.effect("startup: frozen again mid-lift, nothing new starts and the lift stays
     yield* setControl("freeze");
     yield* setControl("open");
     assert.strictEqual(tagOf(yield* recoverAtStartup), "Incomplete");
-    assert.deepStrictEqual(mocks.calls, ["sends"]);
+    assert.deepStrictEqual(mocks.calls, ["verdicts", "sends"]);
     yield* setControl("open");
     assert.isNotNull(yield* control.pendingLift);
   }).pipe(Effect.provide(layerWith(mocks, false)));

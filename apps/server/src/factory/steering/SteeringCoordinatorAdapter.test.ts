@@ -25,6 +25,9 @@ import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 import { SteeringCoordinatorPort } from "./SteeringCoordinatorPort.ts";
 
+const REVISION_NOT_DELIVERED =
+  "Correction not confirmed: it reached the agent, which may have acted on it, but the changed plan did not reach it. Check its work before resending.";
+
 const requestId = FactoryRequestId.make("thread-pm");
 const stepId = FactoryStepId.make("step:thread-child");
 const attempt1 = FactoryAttemptId.make("attempt-1");
@@ -410,6 +413,21 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
           readOnlySkipped: 0,
         },
       });
+      // Fable 22:19 and 22:24 UTC: stored whole, within the envelope's 160-character label bound.
+      yield* port.appendSteeringEvent({
+        requestId,
+        stepId,
+        attemptId: attempt2,
+        sourceSeq: 103 + causes.length,
+        payload: {
+          type: "steer.not_applied",
+          commandId,
+          deliveryId: "command:outcome#1",
+          cause: "revision_not_delivered",
+          actionId: null,
+          readOnlySkipped: 0,
+        },
+      });
       const events = (yield* coordinator.readEvents({ requestId, afterSeq: 0 })).slice(before);
       assert.deepEqual(
         events.map((event) => event.label),
@@ -420,8 +438,10 @@ it.layer(layer)("SteeringCoordinatorAdapter", (it) => {
           "Correction not followed: the agent's action broke one of its rules",
           "Correction outcome not determined: the factory could not see part of the run",
           "Correction outcome not determined: the correction was never classified",
+          REVISION_NOT_DELIVERED,
         ],
       );
+      assert.isAtMost(REVISION_NOT_DELIVERED.length, 160);
     }),
   );
 

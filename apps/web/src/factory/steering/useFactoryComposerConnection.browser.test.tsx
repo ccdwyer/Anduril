@@ -103,6 +103,7 @@ it("refetches the state while a freeze lift is unfinished", async () => {
     controlReason: null,
     controlSetAtMs: null,
     liftIncomplete,
+    unconfirmedContinuations: null,
     targets: [],
     receipts: [],
     unheldSends: [],

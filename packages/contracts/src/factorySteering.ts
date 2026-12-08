@@ -112,12 +112,14 @@ export type SteeringUndeliverableReason = typeof SteeringUndeliverableReason.Typ
  * How a Stop settled (Fable 03:51 and 04:05 UTC): upstream accepted its interrupt request (the
  * run may still be ending, never "stopped" until `stop.run_ended`), the turn's end while it
  * waited (or reported by the interrupt), startup after its try was lost, or no turn was open.
+ * `no_live_run` (Fable 22:38 UTC): the step's run had ended and its continuation had not started.
  */
 export const SteeringStopSettledBy = Schema.Literals([
   "interrupt_requested",
   "turn_end",
   "startup",
   "no_open_turn",
+  "no_live_run",
 ]);
 export type SteeringStopSettledBy = typeof SteeringStopSettledBy.Type;
 
@@ -428,6 +430,16 @@ export const SteeringEventPayload = Schema.Union([
     queuedAheadRunIds: Schema.Array(RunId),
   }),
   /**
+   * Fable 23:40 UTC (R3-1, R3-8): the factory could not confirm the continuation went upstream,
+   * and keeps asking. Recorded once, at the first failed check; its hand-offs stay continued.
+   */
+  Schema.Struct({
+    type: Schema.Literal("steer.continuation_unconfirmed"),
+    fromAttemptId: FactoryAttemptId,
+    fromTurnEpoch: NonNegativeInt,
+    commandIds: Schema.Array(CommandId),
+  }),
+  /**
    * B1-14 (Fable 15:39 UTC): the step's next attempt is that continuation. Never a retry,
    * reassignment or failure, so step clocks and failure streaks carry on through it.
    */
@@ -445,6 +457,8 @@ export const SteeringEventPayload = Schema.Union([
     attemptId: FactoryAttemptId,
     deliveryId: TrimmedNonEmptyString,
     level: SteeringDeliveryLevel,
+    /** Fable 23:13 and 23:40 UTC: it had been withdrawn, too late; it reached the agent. */
+    withdrawnTooLate: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("steer.waiting_on_tool"),
@@ -562,6 +576,8 @@ export const SteeringEventPayload = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("steer.withdrawn"),
     commandId: CommandId,
+    /** Fable 23:40 UTC (R3-4): it had already reached the agent; it stays delivered. */
+    tooLate: Schema.optional(Schema.Literal(true)),
   }),
   /**
    * A person escalated a Blocked command to the project owner (B1-13, Fable 06:16 UTC). It only

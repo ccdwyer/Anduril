@@ -536,6 +536,7 @@ const handlers: Record<string, (input: never) => unknown> = {
       controlReason: null,
       controlSetAtMs: null,
       liftIncomplete: null,
+      unconfirmedContinuations: null,
       targets: [],
       receipts: [],
       unheldSends: [],

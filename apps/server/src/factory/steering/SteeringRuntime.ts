@@ -3,6 +3,7 @@ import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -33,10 +34,24 @@ import * as SteeringStops from "./SteeringStops.ts";
 import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
 import * as SteeringUpstreamTurnControl from "./SteeringUpstreamTurnControl.ts";
 
-/** Routing on the real coordinator and harnesses. One reference, so every user shares it. */
-const layerRouting = SteeringRouting.layerWith({
-  toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
-}).pipe(
+/**
+ * Routing on the real coordinator and harnesses. One reference, so every user shares it. With a
+ * classifier configured, a continuation waits for its Sends' verdicts (Fable 22:16 UTC Option A);
+ * without one it starts at once, as before (condition 6).
+ */
+const layerRouting = Layer.unwrap(
+  SteeringClassifierModel.classifierSelectionConfig.pipe(
+    Effect.orElseSucceed(() => Option.none()),
+    Effect.map((selection) =>
+      SteeringRouting.layerWith({
+        toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
+        classificationWaitMs: Option.isSome(selection)
+          ? SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS
+          : 0,
+      }),
+    ),
+  ),
+).pipe(
   Layer.provideMerge(SteeringUpstreamDelivery.layer),
   // The Claude runner's own session state (one reference, so both sides share it).
   Layer.provideMerge(ClaudeSteerObserver.layerSessions),

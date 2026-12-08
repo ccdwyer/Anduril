@@ -22598,6 +22598,50 @@
   "ed47ca0a82d0e786": "En pausa: la factory está congelada",
   "3b189076e7bb6542": "Se muestra la última actualización recibida antes de que se cortara la conexión.",
   "b134f0b607456aad": "Actividad reciente",
+  "eb4338e823bacf4c": "Continuación sin confirmar",
+  "1f3abd9ae2170073": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [
+          ["continuations"],
+          " continuación espera: la fábrica no pudo confirmar si se envió"
+        ],
+        "many": [
+          ["continuations"],
+          " continuaciones esperan: la fábrica no pudo confirmar si se enviaron"
+        ],
+        "other": [
+          ["continuations"],
+          " continuaciones esperan: la fábrica no pudo confirmar si se enviaron"
+        ]
+      }
+    ]
+  ],
+  "23ef5d6af8a1ccfe": [
+    [
+      "failedChecks",
+      "plural",
+      {
+        "one": [
+          "Comprobado ",
+          ["failedChecks"],
+          " vez sin respuesta; la fábrica sigue preguntando"
+        ],
+        "many": [
+          "Comprobado ",
+          ["failedChecks"],
+          " veces sin respuesta; la fábrica sigue preguntando"
+        ],
+        "other": [
+          "Comprobado ",
+          ["failedChecks"],
+          " veces sin respuesta; la fábrica sigue preguntando"
+        ]
+      }
+    ]
+  ],
   "a34df6749fdd8b1d": "Levantamiento de la congelación",
   "ffe60b1a7836259e": "Levantamiento sin terminar; la fábrica sigue reintentándolo",
   "e9703a4f61817105": [
@@ -22677,6 +22721,7 @@
   "19add2c04e8809aa": "Tus correcciones",
   "84442e4f5cce55d9": ["En cola para ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Para ", ["label"], ": ", ["content"]],
+  "5a7b7b117f31986c": "Retirada demasiado tarde: el agente ya la había recibido",
   "8df8a6913be0286c": "Aún no retirada: la fábrica no confirmó la retirada, así que puede que todavía tenga esta corrección",
   "88ad74134e63a1ac": "Esto dejó que el paso detenido vuelva a ejecutarse",
   "495ca3609af7bcd3": "El paso se volvió a detener después de que escribieras esto, así que sigue detenido",
@@ -22861,6 +22906,7 @@
   "3ae5ebba38f7f410": "La Detención no se mantiene: la ejecución se reinició, o siguió en marcha, después de que la fábrica le pidiera detenerse",
   "5e5fba52e093711e": "La fábrica se reinició mientras esta Detención estaba en curso y la completó al arrancar",
   "c6e42c23b8f2c141": "El agente no tenía ningún turno abierto cuando llegó la Detención",
+  "e92c56b08a626736": "La ejecución del paso había terminado y su siguiente ejecución no había empezado cuando llegó la Detención",
   "07582bf25afd59b7": ["La fábrica ya le había pedido que se detuviera a las ", ["time"]],
   "29bd5aa83a919b81": [
     "Probablemente un mensaje enviado antes de la Detención reinició el paso; la fábrica le volvió a pedir que se detuviera a las ",

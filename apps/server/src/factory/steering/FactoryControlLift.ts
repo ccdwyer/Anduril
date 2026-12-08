@@ -114,11 +114,13 @@ const make = Effect.gen(function* () {
     }));
     // Frozen again part way: nothing further starts, and the lift stays owed.
     const frozenAgain = Effect.map(control.admitsNewWork, (admits) => !admits);
-    report.sends = yield* routing.releaseFrozen(throughSeq);
+    // Fable 23:01 UTC (Sol R2-2): verdicts stored under freeze apply first, so the confirmation
+    // rule runs before any continuation chooses the Sends it carries.
+    report.pendingVerdicts = yield* classification.classifyPending;
+    if (yield* frozenAgain) return yield* incomplete;
+    report.sends = yield* routing.releaseFrozen();
     if (yield* frozenAgain) return yield* incomplete;
     report.continuations = yield* routing.resumeContinuations(throughSeq);
-    if (yield* frozenAgain) return yield* incomplete;
-    report.pendingVerdicts = yield* classification.classifyPending;
     if (yield* frozenAgain) return yield* incomplete;
     if (Option.isSome(dispatcher)) {
       for (const released of yield* dispatcher.value.releaseFrozen()) {

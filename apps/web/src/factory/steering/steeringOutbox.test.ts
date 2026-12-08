@@ -57,6 +57,7 @@ const noStatus: SteeringCommandStatus = {
   blockedEscalation: null,
   duplicateAtMs: null,
   stoppedBy: null,
+  withdrawnTooLate: false,
 };
 
 const receipt = (overrides: Partial<SteeringReceipt> = {}): SteeringReceipt => ({

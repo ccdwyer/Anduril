@@ -22458,6 +22458,33 @@
   "ed47ca0a82d0e786": "Pausad: factoryn är fryst",
   "3b189076e7bb6542": "Visar den senaste uppdateringen som togs emot innan anslutningen bröts.",
   "b134f0b607456aad": "Senaste aktivitet",
+  "eb4338e823bacf4c": "Fortsättning inte bekräftad",
+  "1f3abd9ae2170073": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [
+          ["continuations"],
+          " fortsättning väntar: fabriken kunde inte bekräfta om den skickades"
+        ],
+        "other": [
+          ["continuations"],
+          " fortsättningar väntar: fabriken kunde inte bekräfta om de skickades"
+        ]
+      }
+    ]
+  ],
+  "23ef5d6af8a1ccfe": [
+    [
+      "failedChecks",
+      "plural",
+      {
+        "one": ["Kontrollerad ", ["failedChecks"], " gång utan svar; fabriken fortsätter fråga"],
+        "other": ["Kontrollerad ", ["failedChecks"], " gånger utan svar; fabriken fortsätter fråga"]
+      }
+    ]
+  ],
   "a34df6749fdd8b1d": "Hävning av frysningen",
   "ffe60b1a7836259e": "Hävningen är inte klar; fabriken fortsätter att försöka igen",
   "e9703a4f61817105": [
@@ -22537,6 +22564,7 @@
   "19add2c04e8809aa": "Dina korrigeringar",
   "84442e4f5cce55d9": ["Köad till ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Till ", ["label"], ": ", ["content"]],
+  "5a7b7b117f31986c": "Återkallad för sent: agenten hade redan tagit emot den",
   "8df8a6913be0286c": "Inte återkallad än: fabriken bekräftade inte återkallandet, så den kan fortfarande ha den här korrigeringen",
   "88ad74134e63a1ac": "Detta lät det stoppade steget köra igen",
   "495ca3609af7bcd3": "Steget stoppades igen efter att du skrev detta, så det är fortfarande stoppat",
@@ -22707,6 +22735,7 @@
   "3ae5ebba38f7f410": "Stoppet håller inte: körningen startade om, eller fortsatte, efter att fabriken bad den stoppa",
   "5e5fba52e093711e": "Fabriken startade om medan det här stoppet pågick och slutförde det när den startade",
   "c6e42c23b8f2c141": "Agenten hade ingen öppen omgång när stoppet kom",
+  "e92c56b08a626736": "Stegets körning hade avslutats och nästa körning hade inte startat när stoppet kom",
   "07582bf25afd59b7": ["Fabriken hade redan bett det att stoppa klockan ", ["time"]],
   "29bd5aa83a919b81": [
     "Ett meddelande som skickades före stoppet startade troligen om steget; fabriken bad det stoppa igen klockan ",

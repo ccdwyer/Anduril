@@ -803,6 +803,57 @@ const migration0032 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_steering_classifications ADD COLUMN answered_model TEXT`;
 });
 
+const migration0033 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable 22:16 UTC condition 7: how long the continuation waited for its Sends' verdicts, in
+  // ms; null when it did not wait.
+  yield* sql`ALTER TABLE factory_steering_continuations ADD COLUMN classification_wait_ms INTEGER`;
+});
+
+const migration0034 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Fable 23:01 UTC (Sol R2-3, option 3c): the hand-offs a continuation was authorized to carry,
+  // written with `starting`, so a replay carries exactly those.
+  yield* sql`ALTER TABLE factory_steering_turn_ends ADD COLUMN starting_deliveries_json TEXT`;
+  // Fable 23:13 UTC (option B, condition 5): times upstream could not say whether it holds one.
+  yield* sql`
+    ALTER TABLE factory_steering_turn_ends
+    ADD COLUMN continuation_check_failures INTEGER NOT NULL DEFAULT 0
+  `;
+  // Sol R3-2: the continuation's first turn, so a revision follow-up can go into it.
+  yield* sql`ALTER TABLE factory_steering_attempt_first_turns ADD COLUMN turn_epoch INTEGER`;
+  // Sol R4-6 (Fable 00:21 UTC): first turns recorded before this. The coordinator numbers an
+  // attempt's turns from 1, so a first turn is epoch 1 once the attempt has begun one; with no
+  // attempt row (a database without the factory's tables included), it stays null.
+  const [attempts] = yield* sql<{ readonly found: number }>`
+    SELECT COUNT(*) AS found FROM sqlite_master WHERE type = 'table' AND name = 'factory_attempts'
+  `;
+  if ((attempts?.found ?? 0) === 0) return;
+  yield* sql`
+    UPDATE factory_steering_attempt_first_turns SET turn_epoch = 1
+    WHERE turn_epoch IS NULL AND EXISTS (
+      SELECT 1 FROM factory_attempts a
+      WHERE a.attempt_id = factory_steering_attempt_first_turns.attempt_id AND a.turn_epoch >= 1
+    )
+  `;
+  // Hand-offs already settled into such a first turn are bound to it, as settleLinked now does.
+  yield* sql`
+    UPDATE factory_steering_commands
+    SET delivery_turn_epoch = (
+      SELECT f.turn_epoch FROM factory_steering_attempt_first_turns f
+      WHERE f.attempt_id = factory_steering_commands.target_attempt_id
+    )
+    WHERE EXISTS (
+      SELECT 1 FROM factory_steering_continuations k, json_each(k.deliveries_json) d
+      JOIN factory_steering_attempt_first_turns f ON f.attempt_id = k.linked_attempt_id
+      WHERE k.linked_attempt_id = factory_steering_commands.target_attempt_id
+        AND f.turn_epoch IS NOT NULL
+        AND json_extract(d.value, '$.commandId') = factory_steering_commands.command_id
+        AND json_extract(d.value, '$.deliveryId') = factory_steering_commands.delivery_id
+    )
+  `;
+});
+
 const loader = Migrator.fromRecord({
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -836,9 +887,11 @@ const loader = Migrator.fromRecord({
   "30_SteeringEscalationRecipient": migration0030,
   "31_SteeringClassifierRuntimeVersion": migration0031,
   "32_SteeringClassifierRefusal": migration0032,
+  "33_SteeringContinuationClassificationWait": migration0033,
+  "34_SteeringContinuationStartingSet": migration0034,
 });
 
-const LATEST_STEERING_MIGRATION_ID = 32;
+const LATEST_STEERING_MIGRATION_ID = 34;
 
 const run = Migrator.make({});
 

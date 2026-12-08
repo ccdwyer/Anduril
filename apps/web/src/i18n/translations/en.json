@@ -22307,6 +22307,37 @@
   "ed47ca0a82d0e786": "Paused: the factory is frozen",
   "3b189076e7bb6542": "Showing the last update received before the connection dropped.",
   "b134f0b607456aad": "Recent activity",
+  "eb4338e823bacf4c": "Continuation not confirmed",
+  "1f3abd9ae2170073": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [
+          ["continuations"],
+          " continuation waits: the factory could not confirm whether it was sent"
+        ],
+        "other": [
+          ["continuations"],
+          " continuations wait: the factory could not confirm whether they were sent"
+        ]
+      }
+    ]
+  ],
+  "23ef5d6af8a1ccfe": [
+    [
+      "failedChecks",
+      "plural",
+      {
+        "one": ["Checked ", ["failedChecks"], " time without an answer; the factory keeps asking"],
+        "other": [
+          "Checked ",
+          ["failedChecks"],
+          " times without an answer; the factory keeps asking"
+        ]
+      }
+    ]
+  ],
   "a34df6749fdd8b1d": "Freeze lift",
   "ffe60b1a7836259e": "Lift not finished; the factory keeps retrying",
   "e9703a4f61817105": [
@@ -22380,6 +22411,7 @@
   "19add2c04e8809aa": "Your corrections",
   "84442e4f5cce55d9": ["Queued for ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["To ", ["label"], ": ", ["content"]],
+  "5a7b7b117f31986c": "Withdrawn too late: the agent had already received it",
   "8df8a6913be0286c": "Not withdrawn yet: the factory did not confirm the withdrawal, so it may still have this correction",
   "88ad74134e63a1ac": "This let the stopped step run again",
   "495ca3609af7bcd3": "The step was stopped again after you wrote this, so it is still stopped",
@@ -22547,6 +22579,7 @@
   "3ae5ebba38f7f410": "Stop is not holding: the run restarted, or kept running, after the factory asked it to stop",
   "5e5fba52e093711e": "The factory restarted while this Stop was in progress and completed it as it started",
   "c6e42c23b8f2c141": "The agent had no turn open when the Stop arrived",
+  "e92c56b08a626736": "The step's run had ended and its next run had not started when the Stop arrived",
   "07582bf25afd59b7": ["The factory had already asked it to stop at ", ["time"]],
   "29bd5aa83a919b81": [
     "A message sent before the Stop likely restarted the step; the factory asked it to stop again at ",

@@ -361,6 +361,11 @@ function CommandList(
                 {duplicateText(props.formatServerTime(view.duplicateAtMs), gt)}
               </p>
             )}
+            {view.withdrawnTooLate ? (
+              <p className="text-muted-foreground" data-testid="factory-command-withdrawn-too-late">
+                {gt`Withdrawn too late: the agent had already received it`}
+              </p>
+            ) : null}
             {view.escalated === null ? null : (
               <EscalatedText
                 escalated={view.escalated}

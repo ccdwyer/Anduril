@@ -12,17 +12,26 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as FactoryControlLift from "./FactoryControlLift.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
+import * as SteeringClassification from "./SteeringClassification.ts";
+import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
 import * as SteeringDeliveryAdapter from "./SteeringDeliveryAdapter.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
+import * as SteeringResolution from "./SteeringResolution.ts";
 import * as SteeringRouting from "./SteeringRouting.ts";
 import * as SteeringStopHolds from "./SteeringStopHolds.ts";
+import * as SteeringStops from "./SteeringStops.ts";
+import * as SteeringTurnControl from "./SteeringTurnControl.ts";
+import * as FakeSteeringClassifierModel from "./testing/FakeSteeringClassifierModel.ts";
 import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
 
 const requestId = FactoryRequestId.make("request:1");
@@ -86,7 +95,17 @@ interface FakeAdapter {
   runEnded?: boolean;
   /** Runs while upstream is asked whether the continuation's run ended. */
   onContinuationEnded?: Effect.Effect<void>;
+  /**
+   * What upstream holds of a continuation: true holds it in run 2, false holds none. By default,
+   * what reached upstream for that turn: a dispatch, or a send the process died during.
+   */
+  sent?: boolean | "rejected" | "error";
+  /** The run each continuation that reached upstream is in, by `attemptId:turnEpoch`. */
+  received: Map<string, RunId>;
 }
+
+const continuationKey = (input: { readonly attemptId: string; readonly fromTurnEpoch: number }) =>
+  `${input.attemptId}:${input.fromTurnEpoch}`;
 
 const fakeAdapter = (overrides: Partial<FakeAdapter> = {}): FakeAdapter => ({
   capabilities: codex,
@@ -94,6 +113,7 @@ const fakeAdapter = (overrides: Partial<FakeAdapter> = {}): FakeAdapter => ({
   delivered: [],
   continueAck: { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] },
   continued: [],
+  received: new Map(),
   ...overrides,
 });
 
@@ -128,9 +148,13 @@ const testLayer = (
     turnEpoch: 7,
   },
   initialRevision = 0,
+  classificationWaitMs = 0,
 ) =>
   Layer.mergeAll(
-    SteeringRouting.layerWith({ toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS }),
+    SteeringRouting.layerWith({
+      toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
+      classificationWaitMs,
+    }),
     SteeringReceipts.layer,
   ).pipe(
     Layer.provideMerge(
@@ -158,15 +182,38 @@ const testLayer = (
             continueTurn: (input) =>
               Effect.gen(function* () {
                 adapter.continued.push(input);
-                if (adapter.onContinue !== undefined) return yield* adapter.onContinue(input);
-                if (adapter.continueAck === "error") return yield* fail("continueTurn");
-                if (adapter.continueAck === "die") return yield* Effect.die("process exited");
-                return adapter.continueAck;
+                const ack =
+                  adapter.onContinue === undefined
+                    ? adapter.continueAck
+                    : yield* adapter.onContinue(input);
+                if (ack === "error") return yield* fail("continueTurn");
+                if (ack === "die") {
+                  adapter.received.set(continuationKey(input), run2);
+                  return yield* Effect.die("process exited");
+                }
+                if (ack._tag === "Dispatched")
+                  adapter.received.set(continuationKey(input), ack.runId);
+                return ack;
               }),
             continuationEnded: () =>
               Effect.suspend(() => adapter.onContinuationEnded ?? Effect.void).pipe(
                 Effect.andThen(Effect.sync(() => adapter.runEnded ?? false)),
               ),
+            continuationSent: (input) => {
+              if (adapter.sent === "error") return fail("continuationSent");
+              if (adapter.sent === "rejected") return Effect.succeed({ _tag: "Rejected" } as const);
+              const runId =
+                adapter.sent === undefined
+                  ? adapter.received.get(continuationKey(input))
+                  : adapter.sent
+                    ? run2
+                    : undefined;
+              return Effect.succeed(
+                runId === undefined
+                  ? ({ _tag: "Absent" } as const)
+                  : ({ _tag: "Held", runId, queuedAheadRunIds: [] } as const),
+              );
+            },
           });
         }),
       ),
@@ -1760,16 +1807,16 @@ it.effect("resumes a continuation the process never finished starting, once per 
       continued: 0,
     });
     adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
+    // Upstream holds it (Fable 23:40 UTC, R3-1): recorded from its run, never sent again.
     assert.strictEqual(yield* routing.resumeContinuations(), 1);
-    assert.strictEqual(adapter.continued.length, 2);
-    assert.strictEqual(adapter.continued[1]?.fromTurnEpoch, 7);
-    assert.strictEqual(adapter.continued[1]?.deliveries[0]?.deliveryId, secondDelivery);
+    assert.strictEqual(adapter.continued.length, 1);
+    assert.strictEqual(adapter.continued[0]?.deliveries[0]?.deliveryId, secondDelivery);
     yield* registerNext;
     assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
     // Once started, nothing resumes it again: one record and one dispatch event per turn.
     assert.strictEqual(yield* routing.resumeContinuations(), 0);
     yield* endAttempt(state);
-    assert.strictEqual(adapter.continued.length, 2);
+    assert.strictEqual(adapter.continued.length, 1);
     assert.deepStrictEqual(
       yield* sql`SELECT attempt_id, turn_epoch, outcome FROM factory_steering_continuations`,
       [{ attempt_id: attempt1, turn_epoch: 7, outcome: "dispatched" }],
@@ -1830,6 +1877,7 @@ it.effect("recovers the receipt of a continuation started just before a crash", 
         if (started.has(key)) return { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
         started.add(key);
         // The turn started; the process exits before steering records the acknowledgment.
+        adapter.received.set(`${input.attemptId}:${input.fromTurnEpoch}`, run2);
         return yield* Effect.die("process exited");
       }),
   });
@@ -1843,6 +1891,7 @@ it.effect("recovers the receipt of a continuation started just before a crash", 
     assert.strictEqual((yield* commandState)?.delivery_state, "routed");
     assert.strictEqual(yield* routing.resumeContinuations(), 1);
     assert.strictEqual(started.size, 1);
+    assert.lengthOf(adapter.continued, 1);
     yield* registerNext;
     assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
   }).pipe(Effect.provide(testLayer(adapter, state)));
@@ -1870,7 +1919,11 @@ it.effect("keeps a fresh claim out of an earlier continuation's recovery", () =>
     });
     adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
     yield* routing.resumeContinuations();
-    assert.strictEqual(adapter.continued.length, 1);
+    // Upstream holds the first dispatch: never sent again, and never the fresh claim.
+    const sent = adapter.continued.map((input) =>
+      input.deliveries.map((delivery) => delivery.deliveryId),
+    );
+    assert.deepStrictEqual(sent, [[`${commandId}#2`]]);
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
 
@@ -1915,7 +1968,8 @@ it.effect("under freeze, steers into the open turn but starts no new turn", () =
     // which then starts once, carrying both.
     yield* setControl("open");
     assert.strictEqual(yield* routing.releaseFrozen(), 1);
-    assert.strictEqual(yield* routing.resumeContinuations(), 0);
+    // As the lift does: route the held Sends, then start the continuations owed (Sol R3-5).
+    assert.strictEqual(yield* routing.resumeContinuations(yield* liftSeq), 1);
     assert.deepStrictEqual(
       adapter.continued.map((input) => input.deliveries.map((delivery) => delivery.commandId)),
       [[commandId, CommandId.make("command:b")]],
@@ -2078,7 +2132,10 @@ const liftTwoHeld = (state?: FakeSteeringCoordinator.FakeCoordinatorState) =>
     assert.deepStrictEqual(yield* routing.route(commandB), { _tag: "Frozen" });
     if (state !== undefined) yield* endAttempt(state);
     yield* setControl("open");
-    return yield* routing.releaseFrozen();
+    // As the lift does: route the held Sends, then start the continuations owed (Sol R3-5).
+    const released = yield* routing.releaseFrozen();
+    yield* routing.resumeContinuations(yield* liftSeq);
+    return released;
   });
 
 it.effect("at a lift after the run ended, one continuation carries every held Send", () => {
@@ -2152,6 +2209,7 @@ it.effect(
       yield* endAttempt(state);
       assert.lengthOf(adapter.continued, 0);
       assert.strictEqual(yield* routing.releaseFrozen(), 2);
+      yield* routing.resumeContinuations(yield* liftSeq);
       assert.deepStrictEqual(continuedAs(adapter), [[attempt1, 7, [earlier, commandId, commandB]]]);
     }).pipe(Effect.provide(testLayer(adapter, state)));
   },
@@ -2182,9 +2240,12 @@ it.effect("a lift starts nothing once a newer lift is owed (Sol L4)", () => {
           }).pipe(Effect.provideService(SteeringRouting.SteeringRouting, routing), Effect.orDie)
         : Effect.void,
     );
-    assert.strictEqual(yield* routing.releaseFrozen(first), 1);
+    assert.strictEqual(yield* routing.releaseFrozen(), 1);
+    yield* routing.resumeContinuations(first);
     assert.lengthOf(adapter.continued, 0);
-    assert.strictEqual(yield* routing.releaseFrozen(yield* liftSeq), 1);
+    const newer = yield* liftSeq;
+    assert.strictEqual(yield* routing.releaseFrozen(), 1);
+    yield* routing.resumeContinuations(newer);
     assert.deepStrictEqual(continuedAs(adapter), [[attempt1, 7, [commandId, commandB]]]);
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
@@ -2201,13 +2262,10 @@ it.effect("starts one continuation per attempt and turn, also when its start is 
     adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
     assert.strictEqual(yield* routing.releaseFrozen(), 0);
     assert.lengthOf(adapter.continued, 1);
-    // Recovery replays the same continuation, for the same turn, once.
+    // Recovery records what upstream holds, once, and sends nothing again.
     assert.strictEqual(yield* routing.resumeContinuations(), 1);
     assert.strictEqual(yield* routing.resumeContinuations(), 0);
-    assert.deepStrictEqual(continuedAs(adapter), [
-      [attempt1, 7, [commandId, commandB]],
-      [attempt1, 7, [commandId, commandB]],
-    ]);
+    assert.deepStrictEqual(continuedAs(adapter), [[attempt1, 7, [commandId, commandB]]]);
     const recorded = yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
       sql`
         SELECT 1 FROM factory_steering_continuations
@@ -3175,3 +3233,1581 @@ it.effect("links the continuation when its run registered before the dispatch wa
     assert.strictEqual((yield* deliveryEvents).length, before);
   }).pipe(Effect.provide(testLayer(adapter, state)));
 });
+
+// Fable 22:16 UTC, Option A: with a classifier configured, a continuation waits for the verdicts
+// of the Sends it carries, at most CONTINUATION_CLASSIFICATION_WAIT_MS, before it starts.
+const waitingLayer = (adapter: FakeAdapter, state: FakeSteeringCoordinator.FakeCoordinatorState) =>
+  testLayer(adapter, state, 0, SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS);
+
+/** The Send's verdict lands as the classifier would leave it; a material one binds `revision`. */
+const verdictLands = (command: CommandId, verdict: "material" | "ambiguous", revision = 1) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.gen(function* () {
+      if (verdict === "material") {
+        yield* sql`
+          INSERT INTO factory_steering_revisions (
+            request_id, intent_revision, command_id, affected_step_ids_json, constraints_json,
+            created_at
+          ) VALUES (
+            ${requestId}, ${revision}, ${command}, '[]', '[]', '1970-01-01T00:00:00.000Z'
+          )
+        `;
+      }
+      yield* sql`
+        UPDATE factory_steering_holds
+        SET state = ${verdict === "material" ? "released" : "held"}, classification = ${verdict}
+        WHERE command_id = ${command}
+      `;
+    }).pipe(Effect.orDie),
+  );
+
+const holdOf = (command: CommandId = commandId) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql<{ readonly state: string; readonly classification: string }>`
+      SELECT state, classification FROM factory_steering_holds WHERE command_id = ${command}
+    `.pipe(Effect.orDie),
+  );
+
+const continuations = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql<{
+    readonly outcome: string;
+    readonly classification_wait_ms: number | null;
+    readonly queued_ahead_json: string;
+  }>`
+    SELECT outcome, classification_wait_ms, queued_ahead_json FROM factory_steering_continuations
+  `.pipe(Effect.orDie),
+);
+
+const turnEndContinuation = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql<{ readonly continuation: string | null }>`
+    SELECT continuation FROM factory_steering_turn_ends
+    WHERE attempt_id = ${attempt1} AND turn_epoch = 7
+  `.pipe(
+    Effect.orDie,
+    Effect.map(([row]) => row?.continuation ?? null),
+  ),
+);
+
+/** A steer the turn never read, carried to a continuation whose attempt's run has ended. */
+const continuedAndEnded = (state: FakeSteeringCoordinator.FakeCoordinatorState) =>
+  Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* endAttempt(state);
+  });
+
+const pendingHeader = (command: string) => `[Factory correction ${command} · revision pending]`;
+
+it.effect(
+  "Option A (a): the continuation waits for the verdict; its header names the revision",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    return Effect.gen(function* () {
+      yield* continuedAndEnded(state);
+      // Condition 4: while it waits, nothing is sent and the receipt does not read delivered.
+      yield* TestClock.adjust(2_000);
+      assert.deepStrictEqual(adapter.continued, []);
+      assert.strictEqual((yield* commandState)?.delivery_state, "routed");
+      yield* verdictLands(commandId, "material");
+      yield* TestClock.adjust(100);
+      assert.deepStrictEqual(
+        adapter.continued.map((input) => input.deliveries.map((delivery) => delivery.content)),
+        [
+          [
+            '[Factory correction command:a · intent revision 1]\nUse the new icon.\n\nWhen you act on this correction, first say "Acting on command:a at intent revision 1".',
+          ],
+        ],
+      );
+      // Condition 7: the wait is recorded with the continuation.
+      assert.deepStrictEqual(
+        (yield* continuations).map((row) => [row.outcome, row.classification_wait_ms]),
+        [["dispatched", 2_100]],
+      );
+      // The continuation's first turn delivers the steer and, with its header, the revision.
+      yield* registerNext;
+      assert.deepStrictEqual(yield* revisionDelivered, [1, nextTurnAtMs]);
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
+
+it.effect.each([{ verdict: "none" }, { verdict: "ambiguous" }] as const)(
+  "Option A (b): with $verdict, the continuation starts without a revision and the hold stays",
+  ({ verdict }) => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    return Effect.gen(function* () {
+      yield* continuedAndEnded(state);
+      if (verdict === "ambiguous") {
+        yield* TestClock.adjust(500);
+        yield* verdictLands(commandId, "ambiguous");
+        yield* TestClock.adjust(100);
+      } else {
+        yield* TestClock.adjust(SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS - 1);
+        assert.deepStrictEqual(adapter.continued, []);
+        yield* TestClock.adjust(1);
+      }
+      // Delayed, never dropped (condition 1).
+      assert.lengthOf(adapter.continued, 1);
+      assert.include(adapter.continued[0]?.deliveries[0]?.content, pendingHeader("command:a"));
+      assert.deepStrictEqual(yield* holdOf(), [
+        { state: "held", classification: verdict === "none" ? "pending" : "ambiguous" },
+      ]);
+      assert.deepStrictEqual(
+        (yield* continuations).map((row) => row.classification_wait_ms),
+        [verdict === "none" ? SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS : 600],
+      );
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
+
+/** The waiting layer with the Stop service, whose interrupts are recorded here. */
+const withStops = (
+  adapter: FakeAdapter,
+  state: FakeSteeringCoordinator.FakeCoordinatorState,
+  interrupted: Array<string>,
+) =>
+  SteeringStops.layer.pipe(
+    Layer.provideMerge(
+      Layer.succeed(
+        SteeringTurnControl.SteeringTurnControl,
+        SteeringTurnControl.SteeringTurnControl.of({
+          interrupt: ({ attemptId, turnEpoch }) =>
+            Effect.sync(() => void interrupted.push(`${attemptId}@${turnEpoch}`)),
+        }),
+      ),
+    ),
+    Layer.provideMerge(waitingLayer(adapter, state)),
+  );
+
+const stopOf = (id: string) => ({
+  commandId: CommandId.make(id),
+  requestId,
+  stepId,
+  actor: SteeringAuthorId.make("pm:alice"),
+});
+
+const stopRows = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql<{ readonly command_id: string; readonly state: string; readonly settled_by: string | null }>`
+    SELECT command_id, state, settled_by FROM factory_steering_stops ORDER BY command_id
+  `.pipe(Effect.orDie),
+);
+
+it.effect(
+  "Option A (c): a Stop sent during the wait holds the step; no continuation starts",
+  () => {
+    const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
+    const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+      step: { _tag: "Active", currentAttemptId: attempt1 },
+      turnEpoch: null,
+      latestTurnEpoch: 7,
+      pm: SteeringAuthorId.make("pm:alice"),
+    };
+    const interrupted: Array<string> = [];
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const stops = yield* SteeringStops.SteeringStops;
+      yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+      yield* receive();
+      yield* routing.route(commandId);
+      yield* endAttempt(state);
+      yield* TestClock.adjust(1_000);
+      // Fable 22:38 UTC (S1): the run has ended, yet the Stop is taken, through the Stop service.
+      assert.deepStrictEqual(yield* stops.stop(stopOf("stop:1")), {
+        state: "delivered",
+        duplicate: false,
+      });
+      // No live run: nothing to interrupt, and never an interrupt timing sample.
+      assert.deepStrictEqual(interrupted, []);
+      assert.deepStrictEqual(yield* stopRows, [
+        { command_id: "stop:1", state: "delivered", settled_by: "no_live_run" },
+      ]);
+      yield* verdictLands(commandId, "material");
+      yield* TestClock.adjust(100);
+      assert.deepStrictEqual(adapter.continued, []);
+      assert.strictEqual((yield* commandState)?.blocked_reason, "step_stopped");
+      assert.deepStrictEqual(
+        (yield* continuations).map((row) => [row.outcome, row.classification_wait_ms]),
+        [["stopped", 1_100]],
+      );
+    }).pipe(Effect.provide(withStops(adapter, state, interrupted)));
+  },
+);
+
+it.effect("R2-1: a Stop with no live run is received and held in one transaction", () => {
+  const adapter = fakeAdapter({ ack: { _tag: "Pending" } });
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    turnEpoch: null,
+    latestTurnEpoch: 7,
+    pm: SteeringAuthorId.make("pm:alice"),
+  };
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const stops = yield* SteeringStops.SteeringStops;
+    const sql = yield* SqlClient.SqlClient;
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* endAttempt(state);
+    // The hold cannot be written: the receipt must not commit without it, or a continuation
+    // could be authorized between them.
+    yield* sql`
+      CREATE TRIGGER no_hold BEFORE INSERT ON factory_steering_stop_holds
+      BEGIN SELECT RAISE(ABORT, 'hold refused'); END
+    `.pipe(Effect.orDie);
+    assert.isTrue((yield* Effect.exit(stops.stop(stopOf("stop:1"))))._tag === "Failure");
+    assert.deepStrictEqual(yield* stopRows, []);
+    yield* sql`DROP TRIGGER no_hold`.pipe(Effect.orDie);
+    assert.strictEqual((yield* stops.stop(stopOf("stop:1"))).state, "delivered");
+    yield* verdictLands(commandId, "material");
+    yield* TestClock.adjust(100);
+    assert.deepStrictEqual(adapter.continued, []);
+    assert.strictEqual((yield* commandState)?.blocked_reason, "step_stopped");
+  }).pipe(Effect.provide(withStops(adapter, state, [])));
+});
+
+it.effect("S1: a Stop is taken until the continuation's run registers, and refused after", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = { ...activeState(), pm: SteeringAuthorId.make("pm:alice") };
+  const interrupted: Array<string> = [];
+  return Effect.gen(function* () {
+    const stops = yield* SteeringStops.SteeringStops;
+    const refusal = (id: string) =>
+      stops.stop(stopOf(id)).pipe(
+        Effect.flip,
+        Effect.map((error) => (error._tag === "SteeringStopRefused" ? error.reason : error._tag)),
+      );
+    // An ended step with no continuation owed refuses a Stop, as before.
+    state.step = { _tag: "Ended", lastAttemptId: attempt1 };
+    assert.strictEqual(yield* refusal("stop:early"), "step_not_active");
+    state.step = { _tag: "Active", currentAttemptId: attempt1 };
+    yield* continuedAndEnded(state);
+    yield* verdictLands(commandId, "material");
+    yield* TestClock.adjust(100);
+    // Dispatched, its run not registered yet: still the window a Stop covers.
+    assert.lengthOf(adapter.continued, 1);
+    assert.strictEqual((yield* stops.stop(stopOf("stop:1"))).state, "delivered");
+    assert.deepStrictEqual(interrupted, []);
+    // Once the continuation's run is linked, an ended step has nothing owed: refused.
+    yield* registerNext;
+    assert.strictEqual(yield* refusal("stop:late"), "step_not_active");
+  }).pipe(Effect.provide(withStops(adapter, state, interrupted)));
+});
+
+it.effect(
+  "Option A (d): a freeze during the wait holds the continuation; a drain lets it go",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    return Effect.gen(function* () {
+      yield* continuedAndEnded(state);
+      yield* setControl("freeze");
+      yield* verdictLands(commandId, "material");
+      yield* TestClock.adjust(SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS);
+      assert.deepStrictEqual(adapter.continued, []);
+      // Left pending for the lift, as a freeze always leaves it.
+      assert.strictEqual(yield* turnEndContinuation, "pending");
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
+
+it.effect("Option A (d): under drain, the continuation starts once the verdict lands", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    yield* continuedAndEnded(state);
+    yield* setControl("drain");
+    yield* verdictLands(commandId, "material");
+    yield* TestClock.adjust(100);
+    assert.lengthOf(adapter.continued, 1);
+    assert.include(
+      adapter.continued[0]?.deliveries[0]?.content,
+      "[Factory correction command:a · intent revision 1]",
+    );
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+/** The waiting layer with the real classification and resolution services; every verdict material. */
+const withClassifier = (
+  adapter: FakeAdapter,
+  state: FakeSteeringCoordinator.FakeCoordinatorState,
+) =>
+  SteeringResolution.layerWith(SteeringResolution.DEFAULT_ESCALATION_DEADLINES).pipe(
+    Layer.provideMerge(SteeringClassification.layer),
+    Layer.provideMerge(
+      Layer.succeed(
+        SteeringClassifierModel.SteeringClassifierModel,
+        FakeSteeringClassifierModel.make(() =>
+          Effect.succeed({
+            classification: "material",
+            confidence: 0.95,
+            affectedStepIds: [],
+            constraints: [],
+          }),
+        ),
+      ),
+    ),
+    Layer.provideMerge(waitingLayer(adapter, state)),
+  );
+
+/** A steer, then a second Send received after its turn ended, both carried by one continuation. */
+const twoCarried = (
+  state: FakeSteeringCoordinator.FakeCoordinatorState,
+  second: SteeringSend,
+  beforeSecond: Effect.Effect<void> = Effect.void,
+) =>
+  Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    state.turnEpoch = null;
+    state.latestTurnEpoch = 7;
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* beforeSecond;
+    // Received after the turn ended, while its run is still finishing: it joins (Change A).
+    yield* receive(second);
+    yield* routing.route(second.commandId);
+    yield* endAttempt(state);
+  });
+
+const headersOf = (adapter: FakeAdapter) =>
+  adapter.continued.map((input) =>
+    input.deliveries.map((delivery) => delivery.content.split("\n")[0]),
+  );
+
+it.effect(
+  "Option A (e): a second correction sent against the first's revision rides in the one continuation",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    const second = CommandId.make("command:b");
+    return Effect.gen(function* () {
+      const classification = yield* SteeringClassification.SteeringClassification;
+      // The author of the second has seen the first's revision.
+      yield* twoCarried(
+        state,
+        makeSend({
+          commandId: second,
+          content: "Use the old icon.",
+          expectedIntentRevision: FactoryIntentRevision.make(1),
+        }),
+        Effect.orDie(Effect.asVoid(classification.classify(commandId))),
+      );
+      // The first verdict alone does not start it: the second is still being classified.
+      yield* TestClock.adjust(1_000);
+      assert.deepStrictEqual(adapter.continued, []);
+      yield* classification.classify(second);
+      yield* TestClock.adjust(100);
+      // One continuation; each header names its own command's revision, the second the latest.
+      assert.deepStrictEqual(headersOf(adapter), [
+        [
+          "[Factory correction command:a · intent revision 1]",
+          "[Factory correction command:b · intent revision 2]",
+        ],
+      ]);
+      assert.lengthOf(yield* continuations, 1);
+      // A Send after the run ended finds the step ended, as before Option A.
+      state.step = { _tag: "Ended", lastAttemptId: attempt1 };
+      const late = yield* receive(makeSend({ commandId: CommandId.make("command:late") }));
+      assert.strictEqual(late.receipt.undeliverableReason, "step_ended");
+    }).pipe(Effect.provide(withClassifier(adapter, state)));
+  },
+);
+
+it.effect(
+  "S2: a second material correction at the same revision waits for its author, then goes to the continuation's attempt",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    const second = CommandId.make("command:b");
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      const resolution = yield* SteeringResolution.SteeringResolution;
+      const sql = yield* SqlClient.SqlClient;
+      yield* twoCarried(state, makeSend({ commandId: second, content: "Use the old icon." }));
+      yield* classification.classify(commandId);
+      yield* classification.classify(second);
+      yield* TestClock.adjust(100);
+      // Ordered behind the first change: it never rides unconfirmed (Fable 22:38 UTC, S2).
+      assert.deepStrictEqual(headersOf(adapter), [
+        ["[Factory correction command:a · intent revision 1]"],
+      ]);
+      const stateOf = (id: CommandId) =>
+        sql<{ readonly delivery_state: string; readonly target_attempt_id: string | null }>`
+          SELECT delivery_state, target_attempt_id FROM factory_steering_commands
+          WHERE command_id = ${id}
+        `.pipe(Effect.orDie);
+      assert.strictEqual((yield* stateOf(second))[0]?.delivery_state, "needs_confirmation");
+      assert.isTrue(
+        (yield* FakeSteeringCoordinator.events).some(
+          (event) => event.type === "steer.needs_confirmation" && event.commandId === second,
+        ),
+      );
+      // The continuation's run begins; the author confirms and the Send is routed, as the RPC does.
+      state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+      state.turnEpoch = 1;
+      yield* registerNext;
+      yield* resolution.confirm({
+        commandId: second,
+        actor: SteeringAuthorId.make("pm:alice"),
+        seenIntentRevision: FactoryIntentRevision.make(1),
+      });
+      yield* routing.routeToCurrent(second);
+      assert.deepStrictEqual(yield* stateOf(second), [
+        { delivery_state: "routed", target_attempt_id: nextAttempt },
+      ]);
+      assert.strictEqual(adapter.delivered.at(-1)?.deliveryId.startsWith(`${second}#`), true);
+    }).pipe(Effect.provide(withClassifier(adapter, state)));
+  },
+);
+
+const revisionRows = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql`SELECT delivery_id FROM factory_steering_delivery_revisions`.pipe(Effect.orDie),
+);
+
+it.effect(
+  "S3: a trigger while the continuation is being sent starts nothing beside it and credits no revision",
+  () => {
+    const sending = Deferred.makeUnsafe<void>();
+    const release = Deferred.makeUnsafe<void>();
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      onContinue: () =>
+        Deferred.succeed(sending, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as({ _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] } as const),
+        ),
+    });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* continuedAndEnded(state);
+      // The wait runs out: it is sent with no revision, and upstream has not answered yet.
+      yield* TestClock.adjust(SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS);
+      yield* Deferred.await(sending);
+      assert.strictEqual(yield* turnEndContinuation, "starting");
+      // The verdict lands, and the sweep runs meanwhile: the owner is still sending it.
+      yield* verdictLands(commandId, "material");
+      assert.strictEqual(yield* routing.resumeContinuations(), 0);
+      yield* Deferred.succeed(release, undefined);
+      yield* TestClock.adjust(100);
+      assert.lengthOf(adapter.continued, 1);
+      assert.include(adapter.continued[0]?.deliveries[0]?.content, pendingHeader("command:a"));
+      assert.deepStrictEqual(yield* revisionRows, []);
+      // Its first turn delivers the steer, never the revision it did not carry. The usual path
+      // follows: the revision's follow-up goes into that turn while it is open (Sol R3-2).
+      state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+      state.turnEpoch = 1;
+      yield* registerNext;
+      assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
+      assert.strictEqual(yield* routing.followUpRevisions(), 1);
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "sent", failure: null },
+      ]);
+      assert.deepStrictEqual(
+        adapter.delivered.map((input) => [input.deliveryId, input.attemptId, input.turnEpoch]),
+        [
+          [`${commandId}#1`, attempt1, 7],
+          [`${commandId}#r1`, nextAttempt, 1],
+        ],
+      );
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
+
+it.effect(
+  "S3: recovery records a started continuation without the revision it never carried",
+  () => {
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      continueAck: "die",
+    });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* continuedAndEnded(state);
+      // Sent with no revision; the process exits before the dispatch is recorded.
+      yield* TestClock.adjust(SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS);
+      assert.lengthOf(adapter.continued, 1);
+      assert.strictEqual(yield* turnEndContinuation, "starting");
+      // The verdict lands before recovery finds upstream holds it (R3-1: never sent again).
+      yield* verdictLands(commandId, "material");
+      adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
+      assert.strictEqual(yield* routing.resumeContinuations(), 1);
+      assert.lengthOf(adapter.continued, 1);
+      assert.include(adapter.continued[0]?.deliveries[0]?.content, pendingHeader("command:a"));
+      assert.deepStrictEqual(yield* revisionRows, []);
+      state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+      state.turnEpoch = 1;
+      yield* registerNext;
+      assert.deepStrictEqual(yield* revisionDelivered, [null, null]);
+      // Sol R3-2: that turn is still open, so the revision's follow-up goes into it.
+      assert.strictEqual(yield* routing.followUpRevisions(), 1);
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "sent", failure: null },
+      ]);
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
+
+it.effect(
+  "S4: a lift waits for the verdict, then starts the continuation before it returns",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* setControl("freeze");
+      yield* continuedAndEnded(state);
+      yield* setControl("open");
+      const lift = yield* Effect.forkChild(routing.resumeContinuations(yield* liftSeq));
+      yield* TestClock.adjust(500);
+      assert.deepStrictEqual(adapter.continued, []);
+      yield* verdictLands(commandId, "material");
+      yield* TestClock.adjust(100);
+      // The lift reports it started, so it can complete (06:08 rules otherwise).
+      assert.strictEqual(yield* Fiber.join(lift), 1);
+      assert.deepStrictEqual(headersOf(adapter), [
+        ["[Factory correction command:a · intent revision 1]"],
+      ]);
+      assert.deepStrictEqual(
+        (yield* continuations).map((row) => [row.outcome, row.classification_wait_ms]),
+        [["dispatched", 600]],
+      );
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
+
+it.effect(
+  "R2-2: at a lift, two material verdicts stored under freeze apply first; the second waits for its author and is delivered once",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    const second = CommandId.make("command:b");
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const classification = yield* SteeringClassification.SteeringClassification;
+      const resolution = yield* SteeringResolution.SteeringResolution;
+      const lift = yield* FactoryControlLift.FactoryControlLift;
+      const sql = yield* SqlClient.SqlClient;
+      yield* twoCarried(state, makeSend({ commandId: second, content: "Use the old icon." }));
+      // Both verdicts are taken under freeze: stored, not applied.
+      yield* setControl("freeze");
+      yield* classification.classify(commandId);
+      yield* classification.classify(second);
+      yield* setControl("open");
+      // The lift's one shared wait covers a verdict still being applied.
+      const lifting = yield* Effect.forkChild(lift.liftPending);
+      yield* TestClock.adjust(SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS);
+      assert.strictEqual((yield* Fiber.join(lifting))._tag, "Completed");
+      // The first rides alone; the second was ordered behind it before anything started.
+      assert.deepStrictEqual(headersOf(adapter), [
+        ["[Factory correction command:a · intent revision 1]"],
+      ]);
+      const secondRow = sql<{
+        readonly delivery_state: string;
+        readonly delivered_at: string | null;
+      }>`
+        SELECT delivery_state, delivered_at FROM factory_steering_commands
+        WHERE command_id = ${second}
+      `.pipe(Effect.orDie);
+      assert.deepStrictEqual(yield* secondRow, [
+        { delivery_state: "needs_confirmation", delivered_at: null },
+      ]);
+      state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+      state.turnEpoch = 1;
+      yield* registerNext;
+      yield* resolution.confirm({
+        commandId: second,
+        actor: SteeringAuthorId.make("pm:alice"),
+        seenIntentRevision: FactoryIntentRevision.make(1),
+      });
+      yield* routing.routeToCurrent(second);
+      // Handed to the agent once, after confirmation.
+      const handedOff = [
+        ...adapter.delivered.map((input) => input.commandId),
+        ...adapter.continued.flatMap((input) => input.deliveries.map((d) => d.commandId)),
+      ].filter((id) => id === second);
+      assert.lengthOf(handedOff, 1);
+    }).pipe(
+      Effect.provide(
+        FactoryControlLift.layer.pipe(Layer.provideMerge(withClassifier(adapter, state))),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "R2-3: once a continuation is starting, a Send trying to join it leaves its set as it was",
+  () => {
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      continueAck: "die",
+    });
+    const state = activeState();
+    const late = CommandId.make("command:late");
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* receive();
+      yield* routing.route(commandId);
+      state.turnEpoch = null;
+      state.latestTurnEpoch = 7;
+      yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+      // Received while the run still went; routed only once the continuation is starting.
+      yield* receive(makeSend({ commandId: late, content: "And the footer." }));
+      yield* endAttempt(state);
+      yield* verdictLands(commandId, "material");
+      yield* TestClock.adjust(100);
+      assert.strictEqual(yield* turnEndContinuation, "starting");
+      yield* routing.route(late);
+      const lateRow = yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        sql<{ readonly delivery_state: string; readonly blocked_reason: string | null }>`
+        SELECT delivery_state, blocked_reason FROM factory_steering_commands
+        WHERE command_id = ${late}
+      `.pipe(Effect.orDie),
+      );
+      assert.deepStrictEqual(lateRow, [
+        { delivery_state: "blocked", blocked_reason: "target_kept_changing" },
+      ]);
+      // Recovery records exactly the set it was authorized with, and sends nothing again.
+      adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
+      yield* routing.resumeContinuations();
+      assert.deepStrictEqual(
+        adapter.continued.map((input) => input.deliveries.map((delivery) => delivery.commandId)),
+        [[commandId]],
+      );
+      const recorded = yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        sql<{ readonly deliveries_json: string }>`
+          SELECT deliveries_json FROM factory_steering_continuations
+        `.pipe(Effect.orDie),
+      );
+      assert.deepStrictEqual(
+        recorded.map((row) => row.deliveries_json.includes(commandId)),
+        [true],
+      );
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
+
+it.effect(
+  "R2-3: a Stop taken while a continuation is starting, then a crash: recovery settles every hand-off",
+  () => {
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      continueAck: "die",
+    });
+    const state = { ...activeState(), pm: SteeringAuthorId.make("pm:alice") };
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const stops = yield* SteeringStops.SteeringStops;
+      const sql = yield* SqlClient.SqlClient;
+      yield* continuedAndEnded(state);
+      yield* verdictLands(commandId, "material");
+      // Authorized and handed upstream; the process exits before the dispatch is recorded.
+      yield* TestClock.adjust(100);
+      assert.strictEqual(yield* turnEndContinuation, "starting");
+      // The Stop is taken in that window, and marks the hand-off in flight.
+      assert.strictEqual((yield* stops.stop(stopOf("stop:1"))).state, "delivered");
+      adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
+      assert.strictEqual(yield* routing.resumeContinuations(), 1);
+      // It was authorized before the Stop: upstream holds it, so the record carries it (02:47
+      // narrowed), and it is not sent again (R3-1).
+      assert.lengthOf(adapter.continued, 1);
+      assert.deepStrictEqual(
+        (yield* continuations).map((row) => row.outcome),
+        ["dispatched"],
+      );
+      state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+      state.turnEpoch = 1;
+      yield* registerNext;
+      // Its first turn took the hand-off: delivered, nothing left routed; the hold stays.
+      assert.strictEqual((yield* commandState)?.delivery_state, "delivered");
+      const routed = yield* sql`
+        SELECT 1 FROM factory_steering_commands WHERE delivery_state = 'routed'
+      `.pipe(Effect.orDie);
+      assert.lengthOf(routed, 0);
+      const holds = yield* sql<{ readonly state: string }>`
+        SELECT state FROM factory_steering_stop_holds
+      `.pipe(Effect.orDie);
+      assert.deepStrictEqual(holds, [{ state: "holding" }]);
+    }).pipe(Effect.provide(withStops(adapter, state, [])));
+  },
+);
+
+it.effect("Option A (f): with no classifier configured, the continuation starts at once", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    yield* continuedAndEnded(state);
+    // Its hold still waits for a verdict, yet nothing waits for it.
+    assert.deepStrictEqual(yield* holdOf(), [{ state: "held", classification: "pending" }]);
+    assert.lengthOf(adapter.continued, 1);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.classification_wait_ms),
+      [null],
+    );
+  }).pipe(Effect.provide(testLayer(adapter, state)));
+});
+
+it.effect("Option A: a run queued ahead during the wait is still recorded (Change B)", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [RunId.make("run:ahead")] },
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    yield* continuedAndEnded(state);
+    yield* verdictLands(commandId, "material");
+    yield* TestClock.adjust(100);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.queued_ahead_json),
+      ['["run:ahead"]'],
+    );
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+it.effect("Option A (g): a new revision's follow-up goes at once, not at the next sweep", () => {
+  const sent = Deferred.makeUnsafe<string>();
+  const adapter = fakeAdapter({
+    onDeliver: (input) =>
+      input.deliveryId.endsWith("#r1") ? Deferred.succeed(sent, input.deliveryId) : Effect.void,
+  });
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const classification = yield* SteeringClassification.SteeringClassification;
+    yield* receive();
+    // Delivered into the open turn before its verdict.
+    assert.deepStrictEqual(yield* routing.route(commandId), {
+      _tag: "Delivered",
+      level: "recorded",
+    });
+    yield* classification.classify(commandId);
+    // No sweep runs here: only the verdict's own trigger sends it.
+    assert.strictEqual(yield* Deferred.await(sent), `${commandId}#r1`);
+    assert.deepStrictEqual(yield* followUpOf, [
+      { delivery_id: `${commandId}#r1`, state: "delivered", failure: null },
+    ]);
+  }).pipe(
+    Effect.provide(
+      SteeringClassification.layer.pipe(
+        Layer.provideMerge(
+          Layer.succeed(
+            SteeringClassifierModel.SteeringClassifierModel,
+            FakeSteeringClassifierModel.make(() =>
+              Effect.succeed({
+                classification: "material",
+                confidence: 0.95,
+                affectedStepIds: [],
+                constraints: [],
+              }),
+            ),
+          ),
+        ),
+        Layer.provideMerge(testLayer(adapter)),
+      ),
+    ),
+  );
+});
+
+/** Stops and the author's resolutions together, for a continuation left `starting`. */
+const withResolutions = (
+  adapter: FakeAdapter,
+  state: FakeSteeringCoordinator.FakeCoordinatorState,
+) =>
+  SteeringResolution.layerWith(SteeringResolution.DEFAULT_ESCALATION_DEADLINES).pipe(
+    Layer.provideMerge(SteeringClassification.layer),
+    Layer.provideMerge(
+      Layer.succeed(
+        SteeringClassifierModel.SteeringClassifierModel,
+        FakeSteeringClassifierModel.make(() =>
+          Effect.succeed({
+            classification: "material",
+            confidence: 0.95,
+            affectedStepIds: [],
+            constraints: [],
+          }),
+        ),
+      ),
+    ),
+    Layer.provideMerge(withStops(adapter, state, [])),
+  );
+
+/** Authorized and handed upstream; the process exits before the dispatch is recorded. */
+const startingThenCrash = (state: FakeSteeringCoordinator.FakeCoordinatorState) =>
+  Effect.gen(function* () {
+    yield* continuedAndEnded(state);
+    yield* verdictLands(commandId, "material");
+    yield* TestClock.adjust(100);
+    assert.strictEqual(yield* turnEndContinuation, "starting");
+  });
+
+/** Recovery, with upstream answering `sent`; then the continuation's run registers. */
+const recoverThenRegister = (
+  adapter: FakeAdapter,
+  state: FakeSteeringCoordinator.FakeCoordinatorState,
+  sent: boolean,
+) =>
+  Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    adapter.sent = sent;
+    adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
+    const started = yield* routing.resumeContinuations();
+    if (sent) {
+      state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+      state.turnEpoch = 1;
+      yield* registerNext;
+    }
+    return started;
+  });
+
+const commandFacts = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql<{
+    readonly delivery_state: string;
+    readonly delivery_id: string | null;
+    readonly delivered_at: string | null;
+    readonly withdrawn_at: string | null;
+    readonly duplicate_at: string | null;
+    readonly blocked_reason: string | null;
+  }>`
+    SELECT delivery_state, delivery_id, delivered_at, withdrawn_at, duplicate_at, blocked_reason
+    FROM factory_steering_commands WHERE command_id = ${commandId}
+  `.pipe(
+    Effect.map(([row]) => row),
+    Effect.orDie,
+  ),
+);
+
+const lateReceipts = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql<{ readonly delivery_id: string }>`
+    SELECT delivery_id FROM factory_steering_late_receipts
+  `.pipe(Effect.orDie),
+);
+
+/** The hand-off a continuation carries: the steer's second, after the one into its turn. */
+const continuedDelivery = `${commandId}#2`;
+
+const deliveryIdsSent = (adapter: FakeAdapter) =>
+  adapter.continued.map((input) => input.deliveries.map((delivery) => delivery.deliveryId));
+
+it.effect("Option B: upstream holds it; a Stop taken while starting, its record settles it", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
+  const state = { ...activeState(), pm: SteeringAuthorId.make("pm:alice") };
+  return Effect.gen(function* () {
+    const stops = yield* SteeringStops.SteeringStops;
+    yield* startingThenCrash(state);
+    assert.strictEqual((yield* stops.stop(stopOf("stop:1"))).state, "delivered");
+    assert.strictEqual(yield* recoverThenRegister(adapter, state, true), 1);
+    // Upstream holds the one hand-off, under the id it was sent as: recorded, never sent again.
+    assert.deepStrictEqual(deliveryIdsSent(adapter), [[continuedDelivery]]);
+    const facts = yield* commandFacts;
+    assert.strictEqual(facts?.delivery_state, "delivered");
+    assert.isNotNull(facts?.delivered_at);
+  }).pipe(Effect.provide(withResolutions(adapter, state)));
+});
+
+it.effect("Option B: upstream never got it; a Stop taken while starting, nothing is sent", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
+  const state = { ...activeState(), pm: SteeringAuthorId.make("pm:alice") };
+  return Effect.gen(function* () {
+    const stops = yield* SteeringStops.SteeringStops;
+    yield* startingThenCrash(state);
+    assert.strictEqual((yield* stops.stop(stopOf("stop:1"))).state, "delivered");
+    yield* recoverThenRegister(adapter, state, false);
+    // Through the gate again: the step is stopped, so no second dispatch.
+    assert.lengthOf(adapter.continued, 1);
+    // It never left, so it is Blocked on the stopped step, not caught in flight.
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.outcome),
+      ["stopped"],
+    );
+    const facts = yield* commandFacts;
+    assert.strictEqual(facts?.delivery_state, "blocked");
+    assert.strictEqual(facts?.blocked_reason, "step_stopped");
+    assert.isNull(facts?.delivered_at);
+    const marked = yield* Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      sql`SELECT 1 FROM factory_steering_stop_in_flight`.pipe(Effect.orDie),
+    );
+    assert.lengthOf(marked, 0);
+    assert.lengthOf(yield* revisionRows, 0);
+  }).pipe(Effect.provide(withResolutions(adapter, state)));
+});
+
+it.effect(
+  "Option B: upstream holds it; a withdrawal while starting reads delivered, too late",
+  () => {
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      continueAck: "die",
+    });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const resolution = yield* SteeringResolution.SteeringResolution;
+      yield* startingThenCrash(state);
+      yield* resolution.withdraw({ commandId, actor: SteeringAuthorId.make("pm:alice") });
+      assert.strictEqual((yield* commandFacts)?.delivery_state, "withdrawn");
+      yield* recoverThenRegister(adapter, state, true);
+      assert.deepStrictEqual(deliveryIdsSent(adapter), [[continuedDelivery]]);
+      // Condition 3: it reached the agent, so it never reads withdrawn.
+      const facts = yield* commandFacts;
+      assert.strictEqual(facts?.delivery_state, "delivered");
+      assert.isNotNull(facts?.withdrawn_at);
+      assert.isNotNull(facts?.delivered_at);
+      assert.isTrue(
+        (yield* FakeSteeringCoordinator.events).some(
+          (event) =>
+            event.type === "steer.delivered" &&
+            event.commandId === commandId &&
+            event.withdrawnTooLate === true,
+        ),
+      );
+    }).pipe(Effect.provide(withResolutions(adapter, state)));
+  },
+);
+
+it.effect("Option B: upstream never got it; a withdrawal while starting stays withdrawn", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const resolution = yield* SteeringResolution.SteeringResolution;
+    yield* startingThenCrash(state);
+    yield* resolution.withdraw({ commandId, actor: SteeringAuthorId.make("pm:alice") });
+    yield* recoverThenRegister(adapter, state, false);
+    assert.lengthOf(adapter.continued, 1);
+    const facts = yield* commandFacts;
+    assert.strictEqual(facts?.delivery_state, "withdrawn");
+    assert.isNull(facts?.delivered_at);
+    assert.lengthOf(yield* revisionRows, 0);
+  }).pipe(Effect.provide(withResolutions(adapter, state)));
+});
+
+it.effect(
+  "Option B: upstream holds it; a re-claim while starting is applied twice and marked so",
+  () => {
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      continueAck: "die",
+    });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* startingThenCrash(state);
+      // Path 3: back to its author, confirmed, claimed again under a new hand-off.
+      yield* setState("received");
+      assert.deepStrictEqual(yield* routing.route(commandId), {
+        _tag: "Blocked",
+        reason: "target_kept_changing",
+      });
+      adapter.ack = { _tag: "Acknowledged", level: "recorded" };
+      yield* recoverThenRegister(adapter, state, true);
+      // Upstream holds the old hand-off; it reached the agent, kept as a late receipt.
+      assert.deepStrictEqual(deliveryIdsSent(adapter), [[continuedDelivery]]);
+      assert.deepStrictEqual(yield* lateReceipts, [{ delivery_id: continuedDelivery }]);
+      // Condition 4, a known defect: the new hand-off goes to the next attempt too.
+      const facts = yield* commandFacts;
+      assert.strictEqual(facts?.delivery_id, `${commandId}#4`);
+      assert.isNotNull(facts?.delivered_at);
+      assert.isNotNull(facts?.duplicate_at);
+    }).pipe(Effect.provide(withResolutions(adapter, state)));
+  },
+);
+
+it.effect("Option B: upstream never got it; a re-claim while starting is never sent twice", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* startingThenCrash(state);
+    yield* setState("received");
+    yield* routing.route(commandId);
+    yield* recoverThenRegister(adapter, state, false);
+    // Nothing reached upstream, and its unsent set is not sent now.
+    assert.lengthOf(adapter.continued, 1);
+    assert.lengthOf(yield* lateReceipts, 0);
+    assert.lengthOf(yield* revisionRows, 0);
+    // It stays Blocked where its author sees it, and may be sent again (not lost).
+    assert.deepStrictEqual(yield* commandFacts, {
+      delivery_state: "blocked",
+      delivery_id: `${commandId}#3`,
+      delivered_at: null,
+      withdrawn_at: null,
+      duplicate_at: null,
+      blocked_reason: "target_kept_changing",
+    });
+  }).pipe(Effect.provide(withResolutions(adapter, state)));
+});
+
+const unconfirmedEvents = Effect.map(FakeSteeringCoordinator.events, (events) =>
+  events.flatMap((event) =>
+    event.type === "steer.continuation_unconfirmed"
+      ? [[event.fromAttemptId, event.fromTurnEpoch, event.commandIds]]
+      : [],
+  ),
+);
+
+it.effect(
+  "Option B: upstream cannot answer; it stays starting, counted, and is asked again",
+  () => {
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      continueAck: "die",
+    });
+    const state = activeState();
+    const failures = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      sql<{ readonly continuation: string; readonly continuation_check_failures: number }>`
+      SELECT continuation, continuation_check_failures FROM factory_steering_turn_ends
+      WHERE attempt_id = ${attempt1} AND turn_epoch = 7
+    `.pipe(Effect.orDie),
+    );
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* startingThenCrash(state);
+      adapter.sent = "error";
+      adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
+      assert.strictEqual(yield* routing.resumeContinuations(), 0);
+      assert.deepStrictEqual(yield* failures, [
+        { continuation: "starting", continuation_check_failures: 1 },
+      ]);
+      assert.lengthOf(adapter.continued, 1);
+      // R3-8: shown from the first failure, once.
+      assert.deepStrictEqual(yield* unconfirmedEvents, [[attempt1, 7, [commandId]]]);
+      // Asked again by itself; still no answer, still nothing sent.
+      yield* TestClock.adjust(SteeringRouting.CONTINUATION_CHECK_RETRY);
+      assert.deepStrictEqual(yield* failures, [
+        { continuation: "starting", continuation_check_failures: 2 },
+      ]);
+      assert.lengthOf(adapter.continued, 1);
+      assert.lengthOf(yield* unconfirmedEvents, 1);
+      // Upstream answers: it holds it, so it is recorded from its run and not sent again.
+      adapter.sent = true;
+      yield* TestClock.adjust(SteeringRouting.CONTINUATION_CHECK_RETRY);
+      assert.deepStrictEqual(deliveryIdsSent(adapter), [[continuedDelivery]]);
+      assert.deepStrictEqual(
+        (yield* continuations).map((row) => row.outcome),
+        ["dispatched"],
+      );
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
+
+const turnEndFacts = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  sql<{ readonly continuation: string; readonly continuation_check_failures: number }>`
+    SELECT continuation, continuation_check_failures FROM factory_steering_turn_ends
+    WHERE attempt_id = ${attempt1} AND turn_epoch = 7
+  `.pipe(Effect.orDie),
+);
+
+// Fable 23:40 UTC, R3-1 test (i): the archived thread refuses any send, yet upstream holds it.
+it.effect("R3-1 (i): thread archived before recovery, message held: dispatched, not sent", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* startingThenCrash(state);
+    adapter.continueAck = { _tag: "Refused" };
+    assert.strictEqual(yield* routing.resumeContinuations(), 1);
+    assert.lengthOf(adapter.continued, 1);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.outcome),
+      ["dispatched"],
+    );
+    assert.strictEqual((yield* commandFacts)?.delivery_state, "routed");
+    assert.isNull((yield* commandFacts)?.blocked_reason);
+  }).pipe(Effect.provide(withResolutions(adapter, state)));
+});
+
+// R3-1 test (ii): never received, and the archived thread refuses the send: refused.
+it.effect("R3-1 (ii): thread archived, message never received: refused", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* startingThenCrash(state);
+    adapter.received.clear();
+    adapter.continueAck = { _tag: "Refused" };
+    assert.strictEqual(yield* routing.resumeContinuations(), 0);
+    // Through the gate again and sent, refused, then upstream says it holds none of it.
+    assert.lengthOf(adapter.continued, 2);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.outcome),
+      ["refused"],
+    );
+    assert.strictEqual((yield* commandFacts)?.blocked_reason, "adapter_refused");
+    assert.lengthOf(yield* unconfirmedEvents, 0);
+  }).pipe(Effect.provide(withResolutions(adapter, state)));
+});
+
+// R3-1: upstream's own receipt says rejected: refused, and nothing is sent again.
+it.effect("R3-1: upstream's receipt says rejected: refused without a send", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* startingThenCrash(state);
+    adapter.sent = "rejected";
+    assert.strictEqual(yield* routing.resumeContinuations(), 0);
+    assert.lengthOf(adapter.continued, 1);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.outcome),
+      ["refused"],
+    );
+    assert.strictEqual((yield* commandFacts)?.blocked_reason, "adapter_refused");
+  }).pipe(Effect.provide(withResolutions(adapter, state)));
+});
+
+// R3-1: a send that reads refused while upstream holds it records what upstream holds.
+it.effect("R3-1: a refused send upstream holds anyway is dispatched, not refused", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: { _tag: "Refused" },
+    sent: true,
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    yield* continuedAndEnded(state);
+    yield* verdictLands(commandId, "material");
+    yield* TestClock.adjust(100);
+    assert.lengthOf(adapter.continued, 1);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.outcome),
+      ["dispatched"],
+    );
+    assert.isNull((yield* commandFacts)?.blocked_reason);
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+// R3-1 test (iii): dispatched, but the run's projection could not be read back.
+it.effect("R3-1 (iii): a projection read error after a successful dispatch is not terminal", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "error",
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    // Upstream took it; its run cannot be read yet, so neither the send nor the check answers.
+    adapter.sent = "error";
+    yield* continuedAndEnded(state);
+    yield* verdictLands(commandId, "material");
+    yield* TestClock.adjust(100);
+    assert.lengthOf(adapter.continued, 1);
+    assert.deepStrictEqual(yield* turnEndFacts, [
+      { continuation: "starting", continuation_check_failures: 1 },
+    ]);
+    assert.lengthOf(yield* continuations, 0);
+    const facts = yield* commandFacts;
+    assert.strictEqual(facts?.delivery_state, "routed");
+    assert.isNull(facts?.blocked_reason);
+    // Condition 2: shown from the first failure, as neither delivered nor refused.
+    assert.deepStrictEqual(yield* unconfirmedEvents, [[attempt1, 7, [commandId]]]);
+    // Its run reads back: recorded from it, never sent again.
+    adapter.sent = true;
+    yield* TestClock.adjust(SteeringRouting.CONTINUATION_CHECK_RETRY);
+    assert.lengthOf(adapter.continued, 1);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.outcome),
+      ["dispatched"],
+    );
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+// R3-1 (b): a dispatch error upstream never saw is retried, counted, and sent again.
+it.effect("R3-1: a dispatch error upstream never saw is retried, not recorded as an error", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "error",
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    yield* continuedAndEnded(state);
+    yield* verdictLands(commandId, "material");
+    yield* TestClock.adjust(100);
+    assert.deepStrictEqual(yield* turnEndFacts, [
+      { continuation: "starting", continuation_check_failures: 1 },
+    ]);
+    yield* TestClock.adjust(SteeringRouting.CONTINUATION_CHECK_RETRY);
+    assert.lengthOf(adapter.continued, 2);
+    assert.deepStrictEqual(yield* turnEndFacts, [
+      { continuation: "starting", continuation_check_failures: 2 },
+    ]);
+    assert.lengthOf(yield* unconfirmedEvents, 1);
+    adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
+    yield* TestClock.adjust(SteeringRouting.CONTINUATION_CHECK_RETRY);
+    assert.lengthOf(adapter.continued, 3);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.outcome),
+      ["dispatched"],
+    );
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+// Sol R4-7 (Fable 00:21 UTC): a Stop marked it in flight, then upstream's receipt says rejected.
+it.effect("R4-7: a rejected continuation leaves no Stop counting it in flight", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "die",
+  });
+  const state = { ...activeState(), pm: SteeringAuthorId.make("pm:alice") };
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const stops = yield* SteeringStops.SteeringStops;
+    const sql = yield* SqlClient.SqlClient;
+    yield* startingThenCrash(state);
+    assert.strictEqual((yield* stops.stop(stopOf("stop:1"))).state, "delivered");
+    assert.lengthOf(
+      yield* sql`SELECT 1 FROM factory_steering_stop_in_flight`.pipe(Effect.orDie),
+      1,
+    );
+    adapter.sent = "rejected";
+    assert.strictEqual(yield* routing.resumeContinuations(), 0);
+    assert.strictEqual((yield* commandFacts)?.blocked_reason, "adapter_refused");
+    assert.lengthOf(
+      yield* sql`SELECT 1 FROM factory_steering_stop_in_flight`.pipe(Effect.orDie),
+      0,
+    );
+    assert.deepStrictEqual(
+      yield* sql`SELECT in_flight_until FROM factory_steering_stop_holds`.pipe(Effect.orDie),
+      [{ in_flight_until: null }],
+    );
+  }).pipe(Effect.provide(withResolutions(adapter, state)));
+});
+
+// Sol R4-3 (Fable 00:21 UTC): upstream accepted it, then recording it rolled back.
+it.effect("R4-3: a record rolled back after upstream accepted it settles without a restart", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE fail_record (x INTEGER)`.pipe(Effect.orDie);
+    yield* sql`INSERT INTO fail_record VALUES (1)`.pipe(Effect.orDie);
+    yield* sql`
+      CREATE TRIGGER fail_record BEFORE INSERT ON factory_steering_continuations
+      WHEN EXISTS (SELECT 1 FROM fail_record)
+      BEGIN SELECT RAISE(ABORT, 'record failed'); END
+    `.pipe(Effect.orDie);
+    yield* continuedAndEnded(state);
+    yield* verdictLands(commandId, "material");
+    yield* TestClock.adjust(100);
+    assert.lengthOf(adapter.continued, 1);
+    assert.lengthOf(yield* continuations, 0);
+    assert.deepStrictEqual(yield* turnEndFacts, [
+      { continuation: "starting", continuation_check_failures: 1 },
+    ]);
+    assert.deepStrictEqual(yield* unconfirmedEvents, [[attempt1, 7, [commandId]]]);
+    yield* sql`DELETE FROM fail_record`.pipe(Effect.orDie);
+    yield* TestClock.adjust(SteeringRouting.CONTINUATION_CHECK_RETRY);
+    // Settled from upstream's receipt, never sent again.
+    assert.lengthOf(adapter.continued, 1);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.outcome),
+      ["dispatched"],
+    );
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+// Sol R4-2 (Fable 00:21 UTC): a Send stands pending in the gap between the wait's last look and
+// authorization. A hold taken back to pending stands in for one joining with its verdict pending.
+const pendingInTheGap = (state: FakeSteeringCoordinator.FakeCoordinatorState) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.sync(() => {
+      state.onStepTarget = sql`
+        UPDATE factory_steering_holds SET classification = 'pending' WHERE command_id = ${commandId}
+      `.pipe(Effect.asVoid, Effect.orDie);
+    }),
+  );
+
+it.effect("R4-2: a verdict pending at authorization is waited for, then the revision goes", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* verdictLands(commandId, "ambiguous");
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    // Nothing pending when the run ends, so no wait starts; one is pending at authorization.
+    yield* pendingInTheGap(state);
+    const ending = yield* Effect.forkChild(endAttempt(state));
+    yield* TestClock.adjust(500);
+    assert.lengthOf(adapter.continued, 0);
+    yield* verdictLands(commandId, "material");
+    yield* TestClock.adjust(100);
+    yield* Fiber.join(ending);
+    assert.deepStrictEqual(headersOf(adapter), [
+      ["[Factory correction command:a · intent revision 1]"],
+    ]);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => [row.outcome, row.classification_wait_ms]),
+      [["dispatched", 600]],
+    );
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+it.effect("R4-2: a verdict still pending at the deadline rides as before, never past it", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    yield* continuedAndEnded(state);
+    // Its own wait began at 0; the verdict lands just before the deadline.
+    yield* TestClock.adjust(SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS - 1000);
+    yield* pendingInTheGap(state);
+    yield* verdictLands(commandId, "ambiguous");
+    yield* TestClock.adjust(500);
+    assert.lengthOf(adapter.continued, 0);
+    yield* TestClock.adjust(500);
+    assert.deepStrictEqual(headersOf(adapter), [[pendingHeader("command:a")]]);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => [row.outcome, row.classification_wait_ms]),
+      [["dispatched", SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS]],
+    );
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+// Sol R4-4: a lift that has spent its wait never waits on for an owner that began later.
+it.effect("R4-4: a lift's finished wait ends a later owner's wait with it", () => {
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    const sql = yield* SqlClient.SqlClient;
+    yield* setControl("freeze");
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* verdictLands(commandId, "ambiguous");
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* endAttempt(state);
+    yield* sql`UPDATE factory_steering_holds SET classification = 'pending'`.pipe(Effect.orDie);
+    yield* setControl("open");
+    const lift = yield* Effect.forkChild(routing.resumeContinuations(yield* liftSeq));
+    yield* TestClock.adjust(10_000);
+    // The sweep's owner starts its own wait at 10 s; alone it would wait until 24 s.
+    assert.strictEqual(yield* routing.resumeContinuations(), 0);
+    yield* TestClock.adjust(SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS - 10_000 + 200);
+    assert.deepStrictEqual(headersOf(adapter), [[pendingHeader("command:a")]]);
+    assert.strictEqual(yield* Fiber.join(lift), 1);
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+// Sol R4-5: a wait spent before a send upstream could not confirm still counts once it settles.
+it.effect("R4-5: the wait before an unconfirmed send is recorded when it settles", () => {
+  const adapter = fakeAdapter({
+    capabilities: claude,
+    ack: { _tag: "Pending" },
+    continueAck: "error",
+  });
+  const state = activeState();
+  return Effect.gen(function* () {
+    yield* continuedAndEnded(state);
+    yield* TestClock.adjust(SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS);
+    assert.lengthOf(adapter.continued, 1);
+    assert.strictEqual(yield* turnEndContinuation, "starting");
+    yield* verdictLands(commandId, "ambiguous");
+    adapter.continueAck = { _tag: "Dispatched", runId: run2, queuedAheadRunIds: [] };
+    yield* TestClock.adjust(SteeringRouting.CONTINUATION_CHECK_RETRY);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => [row.outcome, row.classification_wait_ms]),
+      [["dispatched", SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS]],
+    );
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+it.effect(
+  "R3-6: a lift's wait that began first is counted when the sweep's owner started later",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const sql = yield* SqlClient.SqlClient;
+      yield* setControl("freeze");
+      // Its verdict is in when the run ends, so no owner waits then.
+      yield* receive();
+      yield* routing.route(commandId);
+      yield* verdictLands(commandId, "ambiguous");
+      yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+      yield* endAttempt(state);
+      // Taken again before the lift (a stale verdict, say): the lift waits for it from 0.
+      yield* sql`UPDATE factory_steering_holds SET classification = 'pending'`.pipe(Effect.orDie);
+      yield* setControl("open");
+      const lift = yield* Effect.forkChild(routing.resumeContinuations(yield* liftSeq));
+      yield* TestClock.adjust(300);
+      // The sweep starts its own owner later; the lift owed keeps it from dispatching alone.
+      assert.strictEqual(yield* routing.resumeContinuations(), 0);
+      yield* TestClock.adjust(200);
+      yield* verdictLands(commandId, "material");
+      yield* TestClock.adjust(100);
+      assert.strictEqual(yield* Fiber.join(lift), 1);
+      // From the lift's start: its 600 ms, not only the sweep's 300.
+      assert.deepStrictEqual(
+        (yield* continuations).map((row) => [row.outcome, row.classification_wait_ms]),
+        [["dispatched", 600]],
+      );
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
+
+it.effect("R3-7: an interrupted start leaves no owner behind; the next lift starts it", () => {
+  const sending = Deferred.makeUnsafe<void>();
+  const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+  const state = activeState();
+  return Effect.gen(function* () {
+    const routing = yield* SteeringRouting.SteeringRouting;
+    yield* setControl("freeze");
+    yield* receive();
+    yield* routing.route(commandId);
+    yield* verdictLands(commandId, "ambiguous");
+    yield* routing.turnEnded({ attemptId: attempt1, turnEpoch: 7 });
+    yield* endAttempt(state);
+    yield* setControl("open");
+    adapter.onContinue = () => Effect.andThen(Deferred.succeed(sending, undefined), Effect.never);
+    const first = yield* Effect.forkChild(routing.resumeContinuations(yield* liftSeq));
+    yield* Deferred.await(sending);
+    yield* Fiber.interrupt(first);
+    // Upstream never got it, and no owner is left behind: the next lift starts it, and returns.
+    delete adapter.onContinue;
+    adapter.sent = false;
+    assert.strictEqual(yield* routing.resumeContinuations(yield* liftSeq), 1);
+    assert.lengthOf(adapter.continued, 2);
+    assert.deepStrictEqual(
+      (yield* continuations).map((row) => row.outcome),
+      ["dispatched"],
+    );
+  }).pipe(Effect.provide(waitingLayer(adapter, state)));
+});
+
+it.effect(
+  "R3-2: once the continuation's first turn has ended, the follow-up records turn_ended",
+  () => {
+    const adapter = fakeAdapter({ capabilities: claude, ack: { _tag: "Pending" } });
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      yield* continuedAndEnded(state);
+      // The wait runs out: sent with no revision.
+      yield* TestClock.adjust(SteeringRouting.CONTINUATION_CLASSIFICATION_WAIT_MS);
+      assert.lengthOf(adapter.continued, 1);
+      state.step = { _tag: "Active", currentAttemptId: nextAttempt };
+      state.turnEpoch = 1;
+      yield* registerNext;
+      // That turn ends before the verdict lands: its window has closed.
+      state.turnEpoch = null;
+      yield* routing.turnEnded({ attemptId: nextAttempt, turnEpoch: 1 });
+      yield* verdictLands(commandId, "material");
+      assert.strictEqual(yield* routing.followUpRevisions(), 1);
+      assert.deepStrictEqual(yield* followUpOf, [
+        { delivery_id: `${commandId}#r1`, state: "failed", failure: "turn_ended" },
+      ]);
+    }).pipe(Effect.provide(waitingLayer(adapter, state)));
+  },
+);
+
+it.effect(
+  "R3-3: a Stop, then a withdrawal, and upstream never got it: no in-flight mark is left",
+  () => {
+    const adapter = fakeAdapter({
+      capabilities: claude,
+      ack: { _tag: "Pending" },
+      continueAck: "die",
+    });
+    const state = { ...activeState(), pm: SteeringAuthorId.make("pm:alice") };
+    return Effect.gen(function* () {
+      const stops = yield* SteeringStops.SteeringStops;
+      const resolution = yield* SteeringResolution.SteeringResolution;
+      const sql = yield* SqlClient.SqlClient;
+      yield* startingThenCrash(state);
+      assert.strictEqual((yield* stops.stop(stopOf("stop:1"))).state, "delivered");
+      yield* resolution.withdraw({ commandId, actor: SteeringAuthorId.make("pm:alice") });
+      yield* recoverThenRegister(adapter, state, false);
+      assert.lengthOf(adapter.continued, 1);
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM factory_steering_stop_in_flight`.pipe(Effect.orDie),
+        0,
+      );
+      const [hold] = yield* sql<{ readonly in_flight_until: string | null }>`
+      SELECT in_flight_until FROM factory_steering_stop_holds
+    `.pipe(Effect.orDie);
+      assert.isNull(hold?.in_flight_until);
+      assert.strictEqual((yield* commandFacts)?.delivery_state, "withdrawn");
+    }).pipe(Effect.provide(withResolutions(adapter, state)));
+  },
+);
+
+it.effect(
+  "R3-4: a withdrawal after delivery keeps it delivered and still withdraws its holds",
+  () => {
+    const adapter = fakeAdapter();
+    const state = activeState();
+    return Effect.gen(function* () {
+      const routing = yield* SteeringRouting.SteeringRouting;
+      const resolution = yield* SteeringResolution.SteeringResolution;
+      const sql = yield* SqlClient.SqlClient;
+      yield* receive();
+      // Delivered into the open turn first; its verdict is still ambiguous.
+      assert.deepStrictEqual(yield* routing.route(commandId), {
+        _tag: "Delivered",
+        level: "recorded",
+      });
+      yield* verdictLands(commandId, "ambiguous");
+      yield* resolution.withdraw({ commandId, actor: SteeringAuthorId.make("pm:alice") });
+      const facts = yield* commandFacts;
+      assert.strictEqual(facts?.delivery_state, "delivered");
+      assert.isNotNull(facts?.withdrawn_at);
+      // Nothing is published: its hold is withdrawn.
+      assert.deepStrictEqual(yield* holdOf(), [
+        { state: "withdrawn", classification: "ambiguous" },
+      ]);
+      const withdrawn = (yield* FakeSteeringCoordinator.events).filter(
+        (event) => event.type === "steer.withdrawn",
+      );
+      assert.deepStrictEqual(withdrawn, [{ type: "steer.withdrawn", commandId, tooLate: true }]);
+      // A second withdrawal changes nothing.
+      yield* resolution.withdraw({ commandId, actor: SteeringAuthorId.make("pm:alice") });
+      const [after] = yield* sql<{ readonly delivery_state: string }>`
+      SELECT delivery_state FROM factory_steering_commands
+    `.pipe(Effect.orDie);
+      assert.strictEqual(after?.delivery_state, "delivered");
+    }).pipe(Effect.provide(withResolutions(adapter, state)));
+  },
+);

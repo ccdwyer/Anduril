@@ -24232,6 +24232,43 @@
   "ed47ca0a82d0e786": "Wstrzymano: factory jest zamrożona",
   "3b189076e7bb6542": "Wyświetlana jest ostatnia aktualizacja otrzymana przed utratą połączenia.",
   "b134f0b607456aad": "Ostatnia aktywność",
+  "eb4338e823bacf4c": "Kontynuacja niepotwierdzona",
+  "1f3abd9ae2170073": [
+    [
+      "continuations",
+      "plural",
+      {
+        "one": [
+          ["continuations"],
+          " kontynuacja czeka: fabryka nie mogła potwierdzić, czy została wysłana"
+        ],
+        "few": [
+          ["continuations"],
+          " kontynuacje czekają: fabryka nie mogła potwierdzić, czy zostały wysłane"
+        ],
+        "many": [
+          ["continuations"],
+          " kontynuacji czeka: fabryka nie mogła potwierdzić, czy zostały wysłane"
+        ],
+        "other": [
+          ["continuations"],
+          " kontynuacji czeka: fabryka nie mogła potwierdzić, czy zostały wysłane"
+        ]
+      }
+    ]
+  ],
+  "23ef5d6af8a1ccfe": [
+    [
+      "failedChecks",
+      "plural",
+      {
+        "one": ["Sprawdzono ", ["failedChecks"], " raz bez odpowiedzi; fabryka pyta dalej"],
+        "few": ["Sprawdzono ", ["failedChecks"], " razy bez odpowiedzi; fabryka pyta dalej"],
+        "many": ["Sprawdzono ", ["failedChecks"], " razy bez odpowiedzi; fabryka pyta dalej"],
+        "other": ["Sprawdzono ", ["failedChecks"], " razy bez odpowiedzi; fabryka pyta dalej"]
+      }
+    ]
+  ],
   "a34df6749fdd8b1d": "Zniesienie zamrożenia",
   "ffe60b1a7836259e": "Zniesienie niezakończone; fabryka ponawia próby",
   "e9703a4f61817105": [
@@ -24326,6 +24363,7 @@
   "19add2c04e8809aa": "Twoje korekty",
   "84442e4f5cce55d9": ["W kolejce dla ", ["label"], ": ", ["content"]],
   "b22b5b3a48c7447d": ["Do ", ["label"], ": ", ["content"]],
+  "5a7b7b117f31986c": "Wycofano za późno: agent już ją otrzymał",
   "8df8a6913be0286c": "Jeszcze nie wycofano: fabryka nie potwierdziła wycofania, więc może nadal mieć tę poprawkę",
   "88ad74134e63a1ac": "Dzięki temu zatrzymany krok może znowu działać",
   "495ca3609af7bcd3": "Krok zatrzymano ponownie po napisaniu tego, więc nadal jest zatrzymany",
@@ -24500,6 +24538,7 @@
   "3ae5ebba38f7f410": "Zatrzymanie nie działa: przebieg uruchomił się ponownie lub działał dalej po tym, jak fabryka poprosiła o zatrzymanie",
   "5e5fba52e093711e": "Fabryka uruchomiła się ponownie w trakcie tego zatrzymania i dokończyła je przy starcie",
   "c6e42c23b8f2c141": "Agent nie miał otwartej tury, gdy dotarło zatrzymanie",
+  "e92c56b08a626736": "Przebieg kroku się zakończył, a jego następny przebieg jeszcze się nie zaczął, gdy dotarło zatrzymanie",
   "07582bf25afd59b7": ["Fabryka już o ", ["time"], " poprosiła go o zatrzymanie"],
   "29bd5aa83a919b81": [
     "Wiadomość wysłana przed zatrzymaniem prawdopodobnie ponownie uruchomiła krok; fabryka znowu poprosiła o zatrzymanie o ",

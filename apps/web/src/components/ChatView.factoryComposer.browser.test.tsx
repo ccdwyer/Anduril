@@ -83,6 +83,7 @@ const factoryConnection = (
     controlReason: null,
     controlSetAtMs: null,
     liftIncomplete: null,
+    unconfirmedContinuations: null,
     targets: [
       {
         stepId: FactoryStepId.make("step:root"),
@@ -224,6 +225,7 @@ it("swaps the stock composer for the factory composer only while the request is 
       ...ended.snapshot,
       controlMode: "drain",
       liftIncomplete: { sends: 1, continuations: 0 },
+      unconfirmedContinuations: null,
     },
   });
   await expect

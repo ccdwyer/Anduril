@@ -65,6 +65,7 @@ const connection = (
     controlReason: null,
     controlSetAtMs: null,
     liftIncomplete: null,
+    unconfirmedContinuations: null,
     targets: [],
     rootNotRunning: false,
     records: [],
@@ -325,6 +326,7 @@ it("settles a parked Send from the server's record and offers Withdraw on its st
             blockedEscalation: null,
             duplicateAtMs: null,
             stoppedBy: null,
+            withdrawnTooLate: false,
           },
           confirmation: null,
         },
@@ -448,6 +450,7 @@ const stepStoppedRecord = (sent: SteeringSend) => ({
     blockedEscalation: null,
     duplicateAtMs: null,
     stoppedBy: null,
+    withdrawnTooLate: false,
   },
   confirmation: null,
 });

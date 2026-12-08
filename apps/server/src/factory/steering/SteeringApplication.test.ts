@@ -331,6 +331,26 @@ it.effect(
     }).pipe(Effect.provide(testLayer)),
 );
 
+// Fable 22:24 UTC condition 2: the close judges only a hand-off that reached the agent, so
+// `revision_not_delivered` always means the correction itself was delivered.
+it.effect("never closes a hand-off that has not reached the agent as revision_not_delivered", () =>
+  Effect.gen(function* () {
+    const application = yield* SteeringApplication.SteeringApplication;
+    const sql = yield* SqlClient.SqlClient;
+    yield* delivered();
+    yield* sql`
+      UPDATE factory_steering_commands SET delivery_state = 'routed', delivered_at = NULL
+      WHERE command_id = ${commandId}
+    `;
+    yield* material(1);
+    assert.strictEqual(
+      yield* application.closeWindow({ attemptId: attempt1, closedAtMs: CLOSED }),
+      0,
+    );
+    assert.deepStrictEqual(yield* steerEvents, []);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("reads a revision that arrived only after the window closed as never delivered", () =>
   Effect.gen(function* () {
     const application = yield* SteeringApplication.SteeringApplication;
