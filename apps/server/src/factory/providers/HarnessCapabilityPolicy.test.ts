@@ -1,0 +1,268 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  type HarnessCapabilityProfile,
+  NonNegativeInt,
+  Sha256Hex,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import { HarnessCapabilityPolicyPort } from "../e/ports/HarnessCapabilityPolicyPort.ts";
+import * as HarnessCapabilityPolicy from "./HarnessCapabilityPolicy.ts";
+import { runProviderQualMigrations } from "./ProviderQualMigrations.ts";
+
+const DIGEST_A = Sha256Hex.make("a".repeat(64));
+const DIGEST_B = Sha256Hex.make("b".repeat(64));
+
+const makeProfile = (
+  overrides: Partial<HarnessCapabilityProfile> = {},
+): HarnessCapabilityProfile => ({
+  family: "anthropic_claude_code",
+  harnessName: TrimmedNonEmptyString.make("Claude Code"),
+  os: "macos",
+  track: "interactive",
+  supportedRoles: ["refiner", "builder", "reviewer", "verifier", "planner"],
+  nativeSteering: "verified",
+  safeFallback: true,
+  interruption: "verified",
+  evidenceAccess: true,
+  recovery: true,
+  modelId: TrimmedNonEmptyString.make("claude-sonnet-4-6"),
+  unsupportedNotes: [],
+  qualifiedAtMs: NonNegativeInt.make(1_700_000_000_000),
+  evidenceDigestSha256: DIGEST_A,
+  ...overrides,
+});
+
+const makeSqlitePolicyLayer = () => {
+  const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+  return HarnessCapabilityPolicy.layer.pipe(Layer.provideMerge(sqlite));
+};
+
+describe("HarnessCapabilityPolicy", () => {
+  it.effect(
+    "returns untested rows for all unexecuted (family, os) pairs and rejects untested eligibility",
+    () =>
+      Effect.gen(function* () {
+        yield* runProviderQualMigrations();
+        const policy = yield* HarnessCapabilityPolicyPort;
+
+        const rows = yield* policy.listMatrixRows();
+        assert.strictEqual(
+          rows.length,
+          HarnessCapabilityPolicy.ALL_PROVIDER_FAMILIES.length *
+            HarnessCapabilityPolicy.ALL_WORKER_OSES.length,
+        );
+        for (const row of rows) {
+          assert.strictEqual(row.status, "untested");
+          assert.isNull(row.profile);
+          assert.strictEqual(
+            row.harnessName,
+            HarnessCapabilityPolicy.DEFAULT_HARNESS_NAME_BY_FAMILY[row.family],
+          );
+        }
+
+        const untestedExit = yield* Effect.exit(
+          policy.assertEligibleForRole({
+            family: "anthropic_claude_code",
+            os: "macos",
+            role: "builder",
+            interactiveRequired: true,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(untestedExit));
+      }).pipe(Effect.provide(makeSqlitePolicyLayer())),
+  );
+
+  it.effect(
+    "hard-refuses noninteractive harnesses for interactive builder role while allowing reviewer/verifier roles",
+    () =>
+      Effect.gen(function* () {
+        yield* runProviderQualMigrations();
+        const policy = yield* HarnessCapabilityPolicyPort;
+
+        const noninteractiveProfile = makeProfile({
+          family: "meta_muse_code",
+          harnessName: TrimmedNonEmptyString.make("Muse Code"),
+          os: "linux",
+          track: "noninteractive",
+          supportedRoles: ["reviewer", "verifier", "planner"],
+          nativeSteering: "unsupported",
+          interruption: "bounded_wait_only",
+          unsupportedNotes: ["Native mid-turn steering unsupported."],
+          evidenceDigestSha256: DIGEST_B,
+        });
+
+        const row = yield* policy.recordQualificationResult(noninteractiveProfile, {
+          enabledForDeployment: true,
+          updatedAtMs: 1_700_000_010_000,
+        });
+        assert.strictEqual(row.status, "partial");
+        assert.strictEqual(row.profile?.track, "noninteractive");
+
+        // Even if someone erroneously included "builder" in supportedRoles on a noninteractive track,
+        // the policy MUST STILL hard-refuse interactive builder with `noninteractive_builder_forbidden`.
+        const badRolesProfile = makeProfile({
+          family: "xai_grok_build",
+          harnessName: TrimmedNonEmptyString.make("Grok Build"),
+          os: "linux",
+          track: "noninteractive",
+          supportedRoles: ["builder", "reviewer"],
+          nativeSteering: "unsupported",
+          interruption: "bounded_wait_only",
+          unsupportedNotes: ["Track 1 failed."],
+        });
+        yield* policy.recordQualificationResult(badRolesProfile, { enabledForDeployment: true });
+
+        const refusedMuse = yield* Effect.result(
+          policy.assertEligibleForRole({
+            family: "meta_muse_code",
+            os: "linux",
+            role: "builder",
+            interactiveRequired: true,
+          }),
+        );
+        assert.strictEqual(refusedMuse._tag, "Failure");
+        if (refusedMuse._tag === "Failure") {
+          assert.strictEqual(refusedMuse.failure.reason, "noninteractive_builder_forbidden");
+        }
+
+        const refusedGrok = yield* Effect.result(
+          policy.assertEligibleForRole({
+            family: "xai_grok_build",
+            os: "linux",
+            role: "builder",
+            interactiveRequired: true,
+          }),
+        );
+        assert.strictEqual(refusedGrok._tag, "Failure");
+        if (refusedGrok._tag === "Failure") {
+          assert.strictEqual(refusedGrok.failure.reason, "noninteractive_builder_forbidden");
+        }
+
+        // Reviewer role on the same noninteractive harness succeeds.
+        const allowedReviewer = yield* policy.assertEligibleForRole({
+          family: "meta_muse_code",
+          os: "linux",
+          role: "reviewer",
+          interactiveRequired: false,
+        });
+        assert.isTrue(allowedReviewer.eligible);
+        assert.strictEqual(allowedReviewer.track, "noninteractive");
+
+        // Untested macOS row for meta_muse_code MUST still read `untested`.
+        const macRow = yield* policy.getHarnessProfile({
+          family: "meta_muse_code",
+          os: "macos",
+        });
+        assert.isTrue(Option.isSome(macRow));
+        if (Option.isSome(macRow)) {
+          assert.strictEqual(macRow.value.status, "untested");
+          assert.isNull(macRow.value.profile);
+        }
+      }).pipe(Effect.provide(makeSqlitePolicyLayer())),
+  );
+
+  it.effect(
+    "enforces deployment provider enable/disable flags and classifies qualified/partial/failed statuses",
+    () =>
+      Effect.gen(function* () {
+        yield* runProviderQualMigrations();
+        const policy = yield* HarnessCapabilityPolicyPort;
+
+        const qualifiedProfile = makeProfile({
+          family: "google_gemini",
+          harnessName: TrimmedNonEmptyString.make("Gemini (Antigravity / ACP)"),
+          os: "macos",
+          modelId: TrimmedNonEmptyString.make("gemini-2.5-pro"),
+        });
+        assert.strictEqual(
+          HarnessCapabilityPolicy.classifyProfileStatus(qualifiedProfile),
+          "qualified",
+        );
+
+        const failedProfile = makeProfile({
+          family: "openai_codex",
+          harnessName: TrimmedNonEmptyString.make("Codex"),
+          os: "windows",
+          recovery: false,
+          unsupportedNotes: ["Recovery check failed."],
+        });
+        assert.strictEqual(HarnessCapabilityPolicy.classifyProfileStatus(failedProfile), "failed");
+
+        yield* policy.recordQualificationResult(qualifiedProfile, { enabledForDeployment: true });
+        yield* policy.recordQualificationResult(failedProfile, { enabledForDeployment: true });
+
+        // Qualified & enabled -> eligible for interactive builder.
+        const ok = yield* policy.assertEligibleForRole({
+          family: "google_gemini",
+          os: "macos",
+          role: "builder",
+          interactiveRequired: true,
+        });
+        assert.isTrue(ok.eligible);
+        assert.strictEqual(ok.track, "interactive");
+
+        // Disabling deployment flag blocks eligibility immediately.
+        const disabledRows = yield* policy.setDeploymentProviderEnabled({
+          family: "google_gemini",
+          os: "macos",
+          enabled: false,
+          updatedAtMs: 1_700_000_020_000,
+        });
+        assert.strictEqual(disabledRows.length, 1);
+        assert.strictEqual(disabledRows[0]?.enabledForDeployment, false);
+
+        const disabledResult = yield* Effect.result(
+          policy.assertEligibleForRole({
+            family: "google_gemini",
+            os: "macos",
+            role: "builder",
+            interactiveRequired: true,
+          }),
+        );
+        assert.strictEqual(disabledResult._tag, "Failure");
+        if (disabledResult._tag === "Failure") {
+          assert.strictEqual(disabledResult.failure.reason, "provider_disabled");
+        }
+
+        // Failed qualification row cannot accept any role even when enabled.
+        const failedResult = yield* Effect.result(
+          policy.assertEligibleForRole({
+            family: "openai_codex",
+            os: "windows",
+            role: "reviewer",
+            interactiveRequired: false,
+          }),
+        );
+        assert.strictEqual(failedResult._tag, "Failure");
+        if (failedResult._tag === "Failure") {
+          assert.strictEqual(failedResult.failure.reason, "unsupported_role");
+        }
+
+        // Family-wide enable toggle re-enables all OS rows for google_gemini.
+        const reEnabled = yield* policy.setDeploymentProviderEnabled({
+          family: "google_gemini",
+          enabled: true,
+        });
+        assert.strictEqual(reEnabled.length, 3);
+        assert.isTrue(reEnabled.every((row) => row.enabledForDeployment));
+
+        const enabledOnlyRows = yield* policy.listMatrixRows({
+          family: "google_gemini",
+          enabledOnly: true,
+        });
+        assert.strictEqual(enabledOnlyRows.length, 3);
+      }).pipe(
+        Effect.provide(
+          HarnessCapabilityPolicy.makeLayer({ defaultEnabledForUntested: false }).pipe(
+            Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+          ),
+        ),
+      ),
+  );
+});
