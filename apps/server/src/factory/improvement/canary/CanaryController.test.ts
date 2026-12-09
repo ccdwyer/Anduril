@@ -1,0 +1,623 @@
+import {
+  AuthOrchestrationReadScope,
+  FactoryRunId,
+  FailureClusterId,
+  ProjectId,
+  type ProposalId,
+  type Sha256Hex,
+  SteeringAuthorId,
+  TrustedActionId,
+  TrimmedNonEmptyString,
+  WorkflowDefId,
+  type WorkflowDefinitionV1,
+  WorkflowNodeId,
+} from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import { layerWith as draftStoreLayerWith } from "../../authoring/drafts/DraftStore.ts";
+import { runAuthoringMigrations } from "../../authoring/registry/AuthoringMigrations.ts";
+import {
+  PublishController,
+  layer as publishControllerLayer,
+} from "../../authoring/registry/PublishController.ts";
+import { layerWith as trustedActionRegistryLayerWith } from "../../authoring/registry/TrustedActionRegistry.ts";
+import { layerWith as definitionStoreLayerWith } from "../../authoring/registry/WorkflowDefinitionStore.ts";
+import { layerWith as promptTemplateStoreLayerWith } from "../../authoring/templates/PromptTemplateStore.ts";
+import { makeFakeAuthoringAcl, makeFakeWorkflowValidator } from "../../d/fakes/FakeDPorts.ts";
+import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
+import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
+import { makeFakeAuditLogPort, makeFakeOrgRolePolicyPort } from "../../e/fakes/FakeEPorts.ts";
+import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { makeFakeFPorts } from "../../f/fakes/FakeFPorts.ts";
+import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
+import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
+import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
+import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { runEvaluationMigrations } from "../evaluation/EvaluationMigrations.ts";
+import {
+  type MatchedCaseOutcome,
+  makeDatasetCaseEvaluator,
+  makeLayer as makeOfflineEvaluatorLayer,
+} from "../evaluation/OfflineEvaluator.ts";
+import {
+  layer as canaryControllerLayer,
+  layerWith as canaryControllerLayerWith,
+} from "./CanaryController.ts";
+
+const PROJECT_MAIN = ProjectId.make("proj-canary-main");
+const PROJECT_CANARY = ProjectId.make("proj-canary-pilot");
+const PROJECT_CONTROL = ProjectId.make("proj-canary-control");
+const OWNER = SteeringAuthorId.make("owner-1");
+const PM = SteeringAuthorId.make("pm-1");
+const WF_ID = WorkflowDefId.make("wf-verify");
+const ACTION_CHECK = TrustedActionId.make("run-checks");
+const SHA_ACTION = "c".repeat(64) as Sha256Hex;
+const SHA_V1 = "1".repeat(64) as Sha256Hex;
+const SHA_V2 = "2".repeat(64) as Sha256Hex;
+
+const OWNER_SESSION = { subject: "sub-owner-1", scopes: [AuthOrchestrationReadScope] };
+
+const makeWorkflowDef = (
+  projectId: ProjectId,
+  version: number,
+  label: string,
+): WorkflowDefinitionV1 => ({
+  schemaVersion: 1,
+  workflowId: WF_ID,
+  version,
+  projectId,
+  name: label,
+  entryNodeId: WorkflowNodeId.make("n-build"),
+  pinnedTemplates: { verifier: 1 },
+  nodes: [
+    {
+      nodeId: WorkflowNodeId.make("n-build"),
+      kind: "step",
+      label,
+      templateId: "verifier",
+    },
+    {
+      nodeId: WorkflowNodeId.make("n-check"),
+      kind: "trusted_action",
+      label: "Run Checks",
+      trustedAction: {
+        actionId: ACTION_CHECK,
+        version: 1,
+        contentSha256: SHA_ACTION,
+        displayLabel: "Run Checks",
+        editable: false,
+      },
+    },
+  ],
+  edges: [
+    {
+      edgeId: "e-1",
+      fromNodeId: WorkflowNodeId.make("n-build"),
+      toNodeId: WorkflowNodeId.make("n-check"),
+    },
+  ],
+  layout: {
+    [WorkflowNodeId.make("n-build")]: { x: 0, y: 0 },
+    [WorkflowNodeId.make("n-check")]: { x: 200, y: 0 },
+  },
+});
+
+const makePassingCases = (): ReadonlyArray<MatchedCaseOutcome> => [
+  {
+    caseId: "run-eval-1",
+    baselinePassed: false,
+    candidatePassed: true,
+    groundTruthPassed: true,
+    baselineCostUsd: 1.0,
+    candidateCostUsd: 0.85,
+  },
+  {
+    caseId: "run-eval-2",
+    baselinePassed: false,
+    candidatePassed: true,
+    groundTruthPassed: true,
+    baselineCostUsd: 1.1,
+    candidateCostUsd: 0.9,
+  },
+  {
+    caseId: "run-eval-3",
+    baselinePassed: true,
+    candidatePassed: true,
+    groundTruthPassed: true,
+    baselineCostUsd: 0.9,
+    candidateCostUsd: 0.85,
+  },
+  {
+    caseId: "run-eval-4",
+    baselinePassed: false,
+    candidatePassed: false,
+    groundTruthPassed: false,
+    baselineCostUsd: 0.7,
+    candidateCostUsd: 0.7,
+  },
+  {
+    caseId: "run-eval-5",
+    baselinePassed: true,
+    candidatePassed: true,
+    groundTruthPassed: true,
+    baselineCostUsd: 0.8,
+    candidateCostUsd: 0.8,
+  },
+];
+
+describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
+  it.effect(
+    "enforces owner approval and canary_project split membership, isolates non-canary projects, and auto-rolls back on 1st false pass with PromptTemplateStore",
+    () => {
+      let clock = 1_700_000_000_000;
+      const now = () => (clock += 1_000);
+      const casesByProposal = new Map<ProposalId, ReadonlyArray<MatchedCaseOutcome>>();
+      const fakes = makeFakeFPorts();
+      const orgPolicy = makeFakeOrgRolePolicyPort();
+      orgPolicy.setActorRoles(PROJECT_MAIN, OWNER, ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_MAIN, PM, ["pm"]);
+      const auditLog = makeFakeAuditLogPort();
+
+      const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+      const baseLayer = Layer.mergeAll(
+        sqlLayer,
+        Layer.succeed(DataSplitPort, fakes.dataSplit),
+        Layer.succeed(ProposalStorePort, fakes.proposalStore),
+        orgPolicy.layer,
+        auditLog.layer,
+      );
+      const evalLayer = Layer.provideMerge(
+        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        baseLayer,
+      );
+      const canaryLayer = Layer.provideMerge(canaryControllerLayer, evalLayer);
+      const fullLayer = Layer.provideMerge(promptTemplateStoreLayerWith({ now }), canaryLayer);
+
+      return Effect.gen(function* () {
+        yield* runAuthoringMigrations();
+        yield* runEvaluationMigrations();
+
+        const dataSplit = yield* DataSplitPort;
+        const proposalStore = yield* ProposalStorePort;
+        const evaluator = yield* OfflineEvalPort;
+        const canary = yield* CanaryVersionOverridePort;
+        const templateStore = yield* PromptTemplateStorePort;
+        const audit = yield* AuditLogPort;
+
+        // Seed immutable v1 and candidate v2 prompt templates on canary project, and v1 on control project.
+        const canaryV1 = yield* templateStore.createVersion({
+          projectId: PROJECT_CANARY,
+          templateId: "verifier",
+          body: "Verifier v1 baseline: {{input}}",
+          authorId: OWNER,
+        });
+        const canaryV2 = yield* templateStore.createVersion({
+          projectId: PROJECT_CANARY,
+          templateId: "verifier",
+          body: "Verifier v2 candidate: {{input}}",
+          authorId: OWNER,
+        });
+        const controlV1 = yield* templateStore.createVersion({
+          projectId: PROJECT_CONTROL,
+          templateId: "verifier",
+          body: "Control v1 baseline: {{input}}",
+          authorId: OWNER,
+        });
+        assert.strictEqual(canaryV1.version, 1);
+        assert.strictEqual(canaryV2.version, 2);
+        assert.strictEqual(controlV1.version, 1);
+
+        const split = yield* dataSplit.createDisjointSplit({
+          projectId: PROJECT_MAIN,
+          proposalFormationRunIds: [FactoryRunId.make("run-form-1")],
+          heldOutEvalRunIds: [
+            FactoryRunId.make("run-eval-1"),
+            FactoryRunId.make("run-eval-2"),
+            FactoryRunId.make("run-eval-3"),
+            FactoryRunId.make("run-eval-4"),
+            FactoryRunId.make("run-eval-5"),
+          ],
+          canaryProjectIds: [PROJECT_CANARY],
+          nowMs: 1_000,
+        });
+
+        const proposal = yield* proposalStore.createProposal({
+          projectId: PROJECT_MAIN,
+          clusterId: FailureClusterId.make("cluster:verifier-timeout"),
+          splitManifestId: split.splitManifestId,
+          targetKind: "prompt_template",
+          targetRef: "verifier",
+          candidatePatchJson: { templateVersion: 2 },
+          sourceRunIds: [FactoryRunId.make("run-form-1")],
+          requestedScope: "single_project",
+          createdBy: OWNER,
+          nowMs: 2_000,
+        });
+
+        casesByProposal.set(proposal.proposalId, makePassingCases());
+        const evalReport = yield* evaluator.evaluateProposal({
+          proposalId: proposal.proposalId,
+          nowMs: 3_000,
+        });
+        assert.strictEqual(evalReport.verdict, "pass");
+
+        // Starting canary BEFORE owner approval MUST fail with owner_decision_required.
+        const unapprovedErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: proposal.proposalId,
+            canaryProjectId: PROJECT_CANARY,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("verifier"),
+              previousVersion: canaryV1.version,
+              previousContentSha256: canaryV1.contentSha256,
+            },
+            candidateVersion: canaryV2.version,
+            candidateContentSha256: canaryV2.contentSha256,
+            actorId: OWNER,
+            nowMs: 3_500,
+          }),
+        );
+        assert.strictEqual(unapprovedErr.reason, "owner_decision_required");
+
+        // Owner approves single_project scope.
+        yield* canary.recordOwnerDecision({
+          projectId: PROJECT_MAIN,
+          proposalId: proposal.proposalId,
+          evalId: evalReport.evalId,
+          ownerId: OWNER,
+          decision: "approve",
+          allowedScope: "single_project",
+          rationale: "Approved for single-project canary pilot",
+          nowMs: 4_000,
+        });
+
+        // Targeting a project NOT in canary_project split MUST fail with canary_project_not_in_split.
+        const wrongProjectErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: proposal.proposalId,
+            canaryProjectId: PROJECT_CONTROL,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("verifier"),
+              previousVersion: canaryV1.version,
+              previousContentSha256: canaryV1.contentSha256,
+            },
+            candidateVersion: canaryV2.version,
+            candidateContentSha256: canaryV2.contentSha256,
+            actorId: OWNER,
+            nowMs: 4_500,
+          }),
+        );
+        assert.strictEqual(wrongProjectErr.reason, "canary_project_not_in_split");
+
+        // Start single-project canary on PROJECT_CANARY.
+        const rollout = yield* canary.startCanary({
+          projectId: PROJECT_MAIN,
+          proposalId: proposal.proposalId,
+          canaryProjectId: PROJECT_CANARY,
+          rollbackPointer: {
+            targetKind: "prompt_template",
+            targetRef: TrimmedNonEmptyString.make("verifier"),
+            previousVersion: canaryV1.version,
+            previousContentSha256: canaryV1.contentSha256,
+          },
+          candidateVersion: canaryV2.version,
+          candidateContentSha256: canaryV2.contentSha256,
+          actorId: OWNER,
+          nowMs: 5_000,
+        });
+        assert.strictEqual(rollout.status, "active");
+
+        // Canary project sees active override -> v2; control project sees Option.none() -> stays v1.
+        const activeOverride = yield* canary.resolveOverride(
+          PROJECT_CANARY,
+          "prompt_template",
+          "verifier",
+        );
+        assert.isTrue(Option.isSome(activeOverride));
+        assert.strictEqual(Option.getOrThrow(activeOverride).status, "active");
+        assert.strictEqual(Option.getOrThrow(activeOverride).version, 2);
+
+        const controlOverride = yield* canary.resolveOverride(
+          PROJECT_CONTROL,
+          "prompt_template",
+          "verifier",
+        );
+        assert.isTrue(Option.isNone(controlOverride));
+
+        // Live D-2 PromptTemplateStore routes canary project to v2, control project to v1.
+        const activeCanaryTemplate = yield* templateStore.getLatestVersion(
+          PROJECT_CANARY,
+          "verifier",
+        );
+        assert.strictEqual(Option.getOrThrow(activeCanaryTemplate).version, 2);
+        const controlTemplate = yield* templateStore.getLatestVersion(PROJECT_CONTROL, "verifier");
+        assert.strictEqual(Option.getOrThrow(controlTemplate).version, 1);
+
+        // Clean run keeps canary active.
+        const afterCleanRun = yield* canary.recordCanaryVerdict({
+          rolloutId: rollout.rolloutId,
+          runId: FactoryRunId.make("run-canary-1"),
+          isFalsePass: false,
+          isFalseFailure: false,
+          costUsd: 0.75,
+          failureSignatureRecurred: false,
+          nowMs: 6_000,
+        });
+        assert.strictEqual(afterCleanRun.status, "active");
+        assert.strictEqual(afterCleanRun.runCount, 1);
+        assert.strictEqual(afterCleanRun.falsePassCount, 0);
+
+        // VERY FIRST FALSE PASS immediately triggers automatic rollback!
+        const afterFalsePass = yield* canary.recordCanaryVerdict({
+          rolloutId: rollout.rolloutId,
+          runId: FactoryRunId.make("run-canary-2"),
+          isFalsePass: true,
+          isFalseFailure: false,
+          costUsd: 0.8,
+          failureSignatureRecurred: true,
+          nowMs: 7_000,
+        });
+        assert.strictEqual(afterFalsePass.status, "auto_rolled_back");
+        assert.strictEqual(afterFalsePass.runCount, 2);
+        assert.strictEqual(afterFalsePass.falsePassCount, 1);
+        assert.strictEqual(afterFalsePass.endedAtMs, 7_000);
+
+        // resolveOverride now returns status: "rolled_back" pointing straight back to v1!
+        const rolledBackOverride = yield* canary.resolveOverride(
+          PROJECT_CANARY,
+          "prompt_template",
+          "verifier",
+        );
+        assert.isTrue(Option.isSome(rolledBackOverride));
+        assert.strictEqual(Option.getOrThrow(rolledBackOverride).status, "rolled_back");
+        assert.strictEqual(Option.getOrThrow(rolledBackOverride).version, 1);
+        assert.strictEqual(
+          Option.getOrThrow(rolledBackOverride).contentSha256,
+          canaryV1.contentSha256,
+        );
+
+        // Live D-2 PromptTemplateStore instantaneously routes PROJECT_CANARY back to v1 even though v2 row remains immutable!
+        const revertedCanaryTemplate = yield* templateStore.getLatestVersion(
+          PROJECT_CANARY,
+          "verifier",
+        );
+        assert.strictEqual(Option.getOrThrow(revertedCanaryTemplate).version, 1);
+        assert.strictEqual(
+          Option.getOrThrow(revertedCanaryTemplate).contentSha256,
+          canaryV1.contentSha256,
+        );
+
+        // Further verdicts on closed rollout are rejected with canary_already_closed.
+        const closedErr = yield* Effect.flip(
+          canary.recordCanaryVerdict({
+            rolloutId: rollout.rolloutId,
+            runId: FactoryRunId.make("run-canary-3"),
+            isFalsePass: false,
+            nowMs: 8_000,
+          }),
+        );
+        assert.strictEqual(closedErr.reason, "canary_already_closed");
+
+        // Audit log recorded the automatic rollback event.
+        const rollbackAudit = yield* audit.query({
+          projectId: PROJECT_CANARY,
+          entityId: rollout.rolloutId,
+        });
+        assert.isTrue(
+          rollbackAudit.some((event) => event.summary.includes("Automatic canary rollback")),
+        );
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "supports manual owner rollback and integrates live with D-9 PublishController.resolveEffectiveVersion",
+    () => {
+      let clock = 1_700_000_000_000;
+      const now = () => (clock += 1_000);
+      const casesByProposal = new Map<ProposalId, ReadonlyArray<MatchedCaseOutcome>>();
+      const fakes = makeFakeFPorts();
+      const orgPolicy = makeFakeOrgRolePolicyPort();
+      orgPolicy.setActorRoles(PROJECT_MAIN, OWNER, ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_MAIN, PM, ["pm"]);
+      const auditLog = makeFakeAuditLogPort();
+
+      const acl = makeFakeAuthoringAcl();
+      acl.registerActor({
+        subject: OWNER_SESSION.subject,
+        actorId: OWNER,
+        rolesByProject: {
+          [PROJECT_CANARY]: ["owner"],
+          [PROJECT_CONTROL]: ["owner"],
+        },
+      });
+      const validator = makeFakeWorkflowValidator();
+
+      const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+      const baseLayer = Layer.mergeAll(
+        sqlLayer,
+        Layer.succeed(DataSplitPort, fakes.dataSplit),
+        Layer.succeed(ProposalStorePort, fakes.proposalStore),
+        orgPolicy.layer,
+        auditLog.layer,
+        acl.layer,
+        validator.layer,
+      );
+      const evalLayer = Layer.provideMerge(
+        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        baseLayer,
+      );
+      const canaryLayer = Layer.provideMerge(canaryControllerLayer, evalLayer);
+      const draftsLayer = Layer.provideMerge(draftStoreLayerWith({ now }), canaryLayer);
+      const defsLayer = Layer.provideMerge(definitionStoreLayerWith({ now }), draftsLayer);
+      const actionsLayer = Layer.provideMerge(trustedActionRegistryLayerWith({ now }), defsLayer);
+      const fullLayer = Layer.provideMerge(publishControllerLayer, actionsLayer);
+
+      return Effect.gen(function* () {
+        yield* runAuthoringMigrations();
+        yield* runEvaluationMigrations();
+
+        const dataSplit = yield* DataSplitPort;
+        const proposalStore = yield* ProposalStorePort;
+        const evaluator = yield* OfflineEvalPort;
+        const canary = yield* CanaryVersionOverridePort;
+        const actions = yield* TrustedActionRegistryPort;
+        const publish = yield* PublishController;
+
+        // Register trusted action and publish v1 & v2 workflow on PROJECT_CANARY, and v1 on PROJECT_CONTROL.
+        yield* actions.register({
+          actionId: ACTION_CHECK,
+          version: 1,
+          scriptRelPath: "scripts/trusted/runChecks.ts",
+          contentSha256: SHA_ACTION,
+          displayLabel: "Run Checks",
+        });
+
+        const draftCanaryV1 = yield* publish.saveDraft(
+          {
+            projectId: PROJECT_CANARY,
+            expectedBaseVersion: 0,
+            definition: makeWorkflowDef(PROJECT_CANARY, 1, "Baseline Workflow v1"),
+          },
+          OWNER_SESSION,
+        );
+        const publishedCanaryV1 = yield* publish.publishDraft(
+          {
+            projectId: PROJECT_CANARY,
+            draftId: draftCanaryV1.draftId,
+            expectedBaseVersion: 0,
+          },
+          OWNER_SESSION,
+        );
+
+        const draftCanaryV2 = yield* publish.saveDraft(
+          {
+            projectId: PROJECT_CANARY,
+            expectedBaseVersion: 1,
+            definition: makeWorkflowDef(PROJECT_CANARY, 2, "Candidate Workflow v2"),
+          },
+          OWNER_SESSION,
+        );
+        const publishedCanaryV2 = yield* publish.publishDraft(
+          {
+            projectId: PROJECT_CANARY,
+            draftId: draftCanaryV2.draftId,
+            expectedBaseVersion: 1,
+          },
+          OWNER_SESSION,
+        );
+
+        const draftControlV1 = yield* publish.saveDraft(
+          {
+            projectId: PROJECT_CONTROL,
+            expectedBaseVersion: 0,
+            definition: makeWorkflowDef(PROJECT_CONTROL, 1, "Control Workflow v1"),
+          },
+          OWNER_SESSION,
+        );
+        yield* publish.publishDraft(
+          {
+            projectId: PROJECT_CONTROL,
+            draftId: draftControlV1.draftId,
+            expectedBaseVersion: 0,
+          },
+          OWNER_SESSION,
+        );
+
+        const split = yield* dataSplit.createDisjointSplit({
+          projectId: PROJECT_MAIN,
+          proposalFormationRunIds: [FactoryRunId.make("run-form-wf-1")],
+          heldOutEvalRunIds: [
+            FactoryRunId.make("run-eval-1"),
+            FactoryRunId.make("run-eval-2"),
+            FactoryRunId.make("run-eval-3"),
+            FactoryRunId.make("run-eval-4"),
+            FactoryRunId.make("run-eval-5"),
+          ],
+          canaryProjectIds: [PROJECT_CANARY],
+          nowMs: 1_000,
+        });
+
+        const proposal = yield* proposalStore.createProposal({
+          projectId: PROJECT_MAIN,
+          clusterId: FailureClusterId.make("cluster:workflow-default"),
+          splitManifestId: split.splitManifestId,
+          targetKind: "workflow_default",
+          targetRef: WF_ID,
+          candidatePatchJson: { workflowVersion: 2 },
+          sourceRunIds: [FactoryRunId.make("run-form-wf-1")],
+          requestedScope: "single_project",
+          createdBy: OWNER,
+          nowMs: 2_000,
+        });
+
+        casesByProposal.set(proposal.proposalId, makePassingCases());
+        const evalReport = yield* evaluator.evaluateProposal({
+          proposalId: proposal.proposalId,
+          nowMs: 3_000,
+        });
+        yield* canary.recordOwnerDecision({
+          projectId: PROJECT_MAIN,
+          proposalId: proposal.proposalId,
+          evalId: evalReport.evalId,
+          ownerId: OWNER,
+          decision: "approve",
+          allowedScope: "single_project",
+          rationale: "Approve workflow canary",
+          nowMs: 4_000,
+        });
+
+        const rollout = yield* canary.startCanary({
+          projectId: PROJECT_MAIN,
+          proposalId: proposal.proposalId,
+          canaryProjectId: PROJECT_CANARY,
+          rollbackPointer: {
+            targetKind: "workflow_default",
+            targetRef: TrimmedNonEmptyString.make(WF_ID),
+            previousVersion: publishedCanaryV1.definition.version,
+            previousContentSha256: SHA_V1,
+          },
+          candidateVersion: publishedCanaryV2.definition.version,
+          candidateContentSha256: SHA_V2,
+          actorId: OWNER,
+          nowMs: 5_000,
+        });
+
+        // While active, PublishController resolves v2 for PROJECT_CANARY and v1 for PROJECT_CONTROL.
+        const activeCanaryWf = yield* publish.resolveEffectiveVersion(PROJECT_CANARY, WF_ID);
+        assert.strictEqual(Option.getOrThrow(activeCanaryWf).definition.version, 2);
+        const controlWf = yield* publish.resolveEffectiveVersion(PROJECT_CONTROL, WF_ID);
+        assert.strictEqual(Option.getOrThrow(controlWf).definition.version, 1);
+
+        // PM cannot manually roll back canary.
+        const pmRollbackErr = yield* Effect.flip(
+          canary.rollback(rollout.rolloutId, "PM attempt", PM, 5_500),
+        );
+        assert.strictEqual(pmRollbackErr.reason, "not_permitted");
+
+        // Owner triggers manual rollback -> status becomes manual_rolled_back and PublishController instantly reverts to v1!
+        const rolledBack = yield* canary.rollback(
+          rollout.rolloutId,
+          "Owner observed latency drift",
+          OWNER,
+          6_000,
+        );
+        assert.strictEqual(rolledBack.status, "manual_rolled_back");
+        assert.strictEqual(rolledBack.rollbackReason, "Owner observed latency drift");
+        assert.strictEqual(rolledBack.endedAtMs, 6_000);
+
+        const revertedCanaryWf = yield* publish.resolveEffectiveVersion(PROJECT_CANARY, WF_ID);
+        assert.strictEqual(Option.getOrThrow(revertedCanaryWf).definition.version, 1);
+        assert.isDefined(canaryControllerLayerWith);
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+});

@@ -1,0 +1,666 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 digests for rollout IDs and audit payloads.
+import * as NodeCrypto from "node:crypto";
+
+import {
+  CanaryRolloutId,
+  type CanaryRolloutState,
+  type CanaryRolloutStatus,
+  FactoryImprovementError,
+  ProjectId,
+  type ProposalId,
+  type ProposalTargetKind,
+  RollbackPointer,
+  type Sha256Hex,
+  SteeringAuthorId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
+import {
+  type CanaryOverrideResolution,
+  CanaryVersionOverridePort,
+  type RecordCanaryVerdictInput,
+  type StartCanaryInput,
+} from "../../f/ports/CanaryVersionOverridePort.ts";
+import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
+import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
+import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { makeOwnerReviewGateService } from "./OwnerReviewGate.ts";
+
+const isFactoryImprovementError = Schema.is(FactoryImprovementError);
+
+const encodeRollbackPointerJson = Schema.encodeSync(Schema.fromJsonString(RollbackPointer));
+const decodeRollbackPointerJson = Schema.decodeSync(Schema.fromJsonString(RollbackPointer));
+
+const SHA256_RE = /^[a-f0-9]{64}$/;
+
+const sha256Hex = (input: string): Sha256Hex =>
+  NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
+
+const SYSTEM_ROLLBACK_ACTOR = SteeringAuthorId.make("system:canary-auto-rollback");
+
+export interface CanaryControllerOptions {
+  readonly now?: () => number;
+}
+
+interface CanaryRolloutRow {
+  readonly rollout_id: string;
+  readonly project_id: string;
+  readonly proposal_id: string;
+  readonly canary_project_id: string;
+  readonly target_kind: ProposalTargetKind;
+  readonly target_ref: string;
+  readonly candidate_version: number;
+  readonly candidate_content_sha256: string;
+  readonly status: CanaryRolloutStatus;
+  readonly rollback_pointer_json: string;
+  readonly false_pass_count: number;
+  readonly run_count: number;
+  readonly rollback_reason: string | null;
+  readonly started_at_ms: number;
+  readonly ended_at_ms: number | null;
+}
+
+const mapStoreError =
+  (operation: string, projectId?: ProjectId) =>
+  (cause: unknown): FactoryImprovementError => {
+    if (isFactoryImprovementError(cause)) return cause;
+    return new FactoryImprovementError({
+      reason: "store",
+      message: `${operation} failed: ${String(cause)}`,
+      ...(projectId !== undefined ? { projectId } : {}),
+    });
+  };
+
+const parseRollbackPointerOrFail = (
+  raw: string,
+  rolloutId: string,
+): Effect.Effect<RollbackPointer, FactoryImprovementError> =>
+  Effect.try({
+    try: () => decodeRollbackPointerJson(raw),
+    catch: (cause) =>
+      new FactoryImprovementError({
+        reason: "store",
+        message: `Failed to decode rollbackPointer for rollout ${rolloutId}: ${String(cause)}`,
+      }),
+  });
+
+const serializeRollbackPointerOrFail = (
+  pointer: RollbackPointer,
+  projectId: ProjectId,
+): Effect.Effect<string, FactoryImprovementError> =>
+  Effect.try({
+    try: () => encodeRollbackPointerJson(pointer),
+    catch: (cause) =>
+      new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId,
+        message: `Invalid rollbackPointer payload: ${String(cause)}`,
+      }),
+  });
+
+const rowToRolloutState = Effect.fn("CanaryController.rowToRolloutState")(function* (
+  row: CanaryRolloutRow,
+) {
+  const rollbackPointer = yield* parseRollbackPointerOrFail(
+    row.rollback_pointer_json,
+    row.rollout_id,
+  );
+  return {
+    rolloutId: CanaryRolloutId.make(row.rollout_id),
+    proposalId: row.proposal_id as ProposalId,
+    canaryProjectId: ProjectId.make(row.canary_project_id),
+    status: row.status,
+    rollbackPointer,
+    candidateVersion: row.candidate_version,
+    candidateContentSha256: row.candidate_content_sha256 as Sha256Hex,
+    falsePassCount: row.false_pass_count,
+    runCount: row.run_count,
+    rollbackReason: row.rollback_reason,
+    startedAtMs: row.started_at_ms,
+    endedAtMs: row.ended_at_ms,
+  } satisfies CanaryRolloutState;
+});
+
+const make = Effect.fn("CanaryController.make")(function* (options: CanaryControllerOptions = {}) {
+  const sql = yield* SqlClient.SqlClient;
+  const proposalStore = yield* ProposalStorePort;
+  const dataSplit = yield* DataSplitPort;
+  const offlineEval = yield* OfflineEvalPort;
+  const constructedOrgPolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+
+  const ownerGate = yield* makeOwnerReviewGateService(options);
+
+  let rolloutSeq = 0;
+
+  const currentTimeMs = (override?: number): Effect.Effect<number> =>
+    override !== undefined
+      ? Effect.succeed(override)
+      : options.now !== undefined
+        ? Effect.sync(options.now)
+        : Clock.currentTimeMillis;
+
+  const appendAuditEvent = Effect.fn("CanaryController.appendAuditEvent")(function* (event: {
+    readonly actorId: SteeringAuthorId;
+    readonly projectId: ProjectId;
+    readonly category: "authoring" | "effect";
+    readonly entityId: string;
+    readonly summary: string;
+    readonly payloadDigestInput: string;
+    readonly createdAtMs: number;
+  }) {
+    const auditLogOpt = Option.orElse(
+      yield* Effect.serviceOption(AuditLogPort),
+      () => constructedAuditLog,
+    );
+    if (Option.isNone(auditLogOpt)) return;
+    yield* auditLogOpt.value
+      .append({
+        actorId: event.actorId,
+        projectId: event.projectId,
+        category: event.category,
+        entityId: event.entityId,
+        summary: event.summary,
+        payloadSha256: sha256Hex(event.payloadDigestInput),
+        createdAtMs: event.createdAtMs,
+      })
+      .pipe(Effect.ignore);
+  });
+
+  const assertCanManualRollback = Effect.fn("CanaryController.assertCanManualRollback")(function* (
+    projectId: ProjectId,
+    actorId: SteeringAuthorId | undefined,
+  ) {
+    if (actorId === undefined) return;
+    const orgPolicyOpt = Option.orElse(
+      yield* Effect.serviceOption(OrgRolePolicyPort),
+      () => constructedOrgPolicy,
+    );
+    if (Option.isNone(orgPolicyOpt)) return;
+
+    const ownerCheck = yield* orgPolicyOpt.value
+      .authorize({
+        actorId,
+        projectId,
+        action: "approve",
+      })
+      .pipe(
+        Effect.mapError(
+          (err) =>
+            new FactoryImprovementError({
+              reason: err.reason === "store" ? "store" : "not_permitted",
+              projectId,
+              message: `Rollback authorization failed: ${err.message}`,
+            }),
+        ),
+      );
+    if (ownerCheck.allowed && ownerCheck.matchedRoles.includes("owner")) {
+      return;
+    }
+
+    // Also allow workflow publishers invoking D-9 PublishController.rollbackVersion cascade.
+    const publishCheck = yield* orgPolicyOpt.value
+      .authorize({
+        actorId,
+        projectId,
+        action: "publish_workflow",
+      })
+      .pipe(
+        Effect.mapError(
+          (err) =>
+            new FactoryImprovementError({
+              reason: err.reason === "store" ? "store" : "not_permitted",
+              projectId,
+              message: `Rollback authorization failed: ${err.message}`,
+            }),
+        ),
+      );
+    if (publishCheck.allowed) {
+      return;
+    }
+
+    return yield* new FactoryImprovementError({
+      reason: "not_permitted",
+      projectId,
+      message: `Actor ${actorId} is not permitted to roll back canary on project ${projectId}.`,
+    });
+  });
+
+  const resolveOverride: CanaryVersionOverridePort["Service"]["resolveOverride"] = Effect.fn(
+    "CanaryController.resolveOverride",
+  )(function* (projectId, targetKind, targetRef) {
+    const rows = yield* sql<CanaryRolloutRow>`
+      SELECT
+        rollout_id, project_id, proposal_id, canary_project_id, target_kind, target_ref,
+        candidate_version, candidate_content_sha256, status, rollback_pointer_json,
+        false_pass_count, run_count, rollback_reason, started_at_ms, ended_at_ms
+      FROM factory_canary_rollouts
+      WHERE canary_project_id = ${projectId}
+        AND target_kind = ${targetKind}
+        AND target_ref = ${targetRef}
+      ORDER BY started_at_ms DESC, rowid DESC
+      LIMIT 1
+    `.pipe(Effect.mapError(mapStoreError("Resolve canary version override", projectId)));
+
+    const row = rows[0];
+    if (row === undefined) {
+      return Option.none();
+    }
+
+    const rollbackPointer = yield* parseRollbackPointerOrFail(
+      row.rollback_pointer_json,
+      row.rollout_id,
+    );
+
+    if (row.status === "auto_rolled_back" || row.status === "manual_rolled_back") {
+      return Option.some<CanaryOverrideResolution>({
+        rolloutId: CanaryRolloutId.make(row.rollout_id),
+        proposalId: row.proposal_id as ProposalId,
+        canaryProjectId: ProjectId.make(row.canary_project_id),
+        targetKind: row.target_kind,
+        targetRef: row.target_ref,
+        status: "rolled_back",
+        version: rollbackPointer.previousVersion,
+        contentSha256: rollbackPointer.previousContentSha256,
+      });
+    }
+
+    return Option.some<CanaryOverrideResolution>({
+      rolloutId: CanaryRolloutId.make(row.rollout_id),
+      proposalId: row.proposal_id as ProposalId,
+      canaryProjectId: ProjectId.make(row.canary_project_id),
+      targetKind: row.target_kind,
+      targetRef: row.target_ref,
+      status: "active",
+      version: row.candidate_version,
+      contentSha256: row.candidate_content_sha256 as Sha256Hex,
+    });
+  });
+
+  const startCanary: CanaryVersionOverridePort["Service"]["startCanary"] = Effect.fn(
+    "CanaryController.startCanary",
+  )(function* (input: StartCanaryInput) {
+    const startedAtMs = yield* currentTimeMs(input.nowMs);
+
+    if (!Number.isSafeInteger(input.candidateVersion) || input.candidateVersion < 1) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId: input.projectId,
+        message: `candidateVersion must be a positive integer; received ${input.candidateVersion}.`,
+      });
+    }
+    if (!SHA256_RE.test(input.candidateContentSha256)) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId: input.projectId,
+        message: "candidateContentSha256 must be a 64-character lowercase SHA-256 hex digest.",
+      });
+    }
+    if (
+      !Number.isSafeInteger(input.rollbackPointer.previousVersion) ||
+      input.rollbackPointer.previousVersion < 1 ||
+      !SHA256_RE.test(input.rollbackPointer.previousContentSha256)
+    ) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId: input.projectId,
+        message:
+          "rollbackPointer must include a positive previousVersion and valid SHA-256 digest.",
+      });
+    }
+
+    const proposalOpt = yield* proposalStore.getProposal(input.proposalId);
+    if (Option.isNone(proposalOpt) || proposalOpt.value.projectId !== input.projectId) {
+      return yield* new FactoryImprovementError({
+        reason: "not_found",
+        projectId: input.projectId,
+        message: `Proposal ${input.proposalId} not found in project ${input.projectId}.`,
+      });
+    }
+    const proposal = proposalOpt.value;
+
+    // F-8: Refuse promotion without an explicit owner approval decision.
+    const ownerDecisionOpt = yield* ownerGate.getOwnerDecision(input.proposalId);
+    if (Option.isNone(ownerDecisionOpt) || ownerDecisionOpt.value.decision !== "approve") {
+      return yield* new FactoryImprovementError({
+        reason: "owner_decision_required",
+        projectId: input.projectId,
+        message: `Proposal ${input.proposalId} cannot start a canary without an explicit owner approval decision.`,
+      });
+    }
+    const ownerDecision = ownerDecisionOpt.value;
+
+    // Re-verify F-7 offline evaluation passed.
+    const evalReportOpt = yield* offlineEval.getReport(ownerDecision.evalId);
+    if (Option.isNone(evalReportOpt) || evalReportOpt.value.verdict !== "pass") {
+      return yield* new FactoryImprovementError({
+        reason: "eval_not_passed",
+        projectId: input.projectId,
+        message: `Proposal ${input.proposalId} does not have a passing offline evaluation (${ownerDecision.evalId}).`,
+      });
+    }
+
+    // F-5 / F-9: Canary project MUST belong strictly to `canary_project` in the proposal's split.
+    yield* dataSplit
+      .assertEntityInRole(
+        proposal.splitManifestId,
+        "project",
+        input.canaryProjectId,
+        "canary_project",
+      )
+      .pipe(
+        Effect.mapError(
+          () =>
+            new FactoryImprovementError({
+              reason: "canary_project_not_in_split",
+              projectId: input.projectId,
+              message: `Canary project ${input.canaryProjectId} is not assigned to canary_project in split ${proposal.splitManifestId}.`,
+            }),
+        ),
+      );
+
+    const rollbackPointerJson = yield* serializeRollbackPointerOrFail(
+      input.rollbackPointer,
+      input.projectId,
+    );
+
+    rolloutSeq += 1;
+    const rolloutId = CanaryRolloutId.make(
+      `canary:${sha256Hex(
+        `${input.proposalId}:${input.canaryProjectId}:${startedAtMs}:${rolloutSeq}:${NodeCrypto.randomUUID()}`,
+      ).slice(0, 16)}`,
+    );
+
+    yield* sql`
+      INSERT INTO factory_canary_rollouts (
+        rollout_id, project_id, proposal_id, canary_project_id, target_kind, target_ref,
+        candidate_version, candidate_content_sha256, status, rollback_pointer_json,
+        false_pass_count, run_count, rollback_reason, started_at_ms, ended_at_ms
+      ) VALUES (
+        ${rolloutId}, ${input.projectId}, ${input.proposalId}, ${input.canaryProjectId},
+        ${input.rollbackPointer.targetKind}, ${input.rollbackPointer.targetRef},
+        ${input.candidateVersion}, ${input.candidateContentSha256}, 'active',
+        ${rollbackPointerJson}, 0, 0, NULL, ${startedAtMs}, NULL
+      )
+    `.pipe(Effect.mapError(mapStoreError("Start canary rollout", input.projectId)));
+
+    yield* appendAuditEvent({
+      actorId: input.actorId,
+      projectId: input.canaryProjectId,
+      category: "authoring",
+      entityId: rolloutId,
+      summary: `Started single-project canary ${rolloutId} for ${input.rollbackPointer.targetKind}:${input.rollbackPointer.targetRef} v${input.candidateVersion} (rollback pointer v${input.rollbackPointer.previousVersion})`,
+      payloadDigestInput: `${rolloutId}|${input.proposalId}|${input.canaryProjectId}|${input.candidateVersion}|${rollbackPointerJson}`,
+      createdAtMs: startedAtMs,
+    });
+
+    return {
+      rolloutId,
+      proposalId: input.proposalId,
+      canaryProjectId: input.canaryProjectId,
+      status: "active",
+      rollbackPointer: input.rollbackPointer,
+      candidateVersion: input.candidateVersion,
+      candidateContentSha256: input.candidateContentSha256,
+      falsePassCount: 0,
+      runCount: 0,
+      rollbackReason: null,
+      startedAtMs,
+      endedAtMs: null,
+    } satisfies CanaryRolloutState;
+  });
+
+  const recordCanaryVerdict: CanaryVersionOverridePort["Service"]["recordCanaryVerdict"] =
+    Effect.fn("CanaryController.recordCanaryVerdict")(function* (input: RecordCanaryVerdictInput) {
+      const recordedAtMs = yield* currentTimeMs(input.nowMs);
+      const costUsd = input.costUsd ?? 0;
+      if (!Number.isFinite(costUsd) || costUsd < 0) {
+        return yield* new FactoryImprovementError({
+          reason: "invalid_input",
+          message: `Canary verdict costUsd must be a non-negative finite number; received ${costUsd}.`,
+        });
+      }
+
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<CanaryRolloutRow>`
+              SELECT
+                rollout_id, project_id, proposal_id, canary_project_id, target_kind, target_ref,
+                candidate_version, candidate_content_sha256, status, rollback_pointer_json,
+                false_pass_count, run_count, rollback_reason, started_at_ms, ended_at_ms
+              FROM factory_canary_rollouts
+              WHERE rollout_id = ${input.rolloutId}
+              LIMIT 1
+            `;
+            const currentRow = rows[0];
+            if (currentRow === undefined) {
+              return yield* new FactoryImprovementError({
+                reason: "not_found",
+                message: `Canary rollout ${input.rolloutId} not found.`,
+              });
+            }
+            if (currentRow.status !== "active") {
+              return yield* new FactoryImprovementError({
+                reason: "canary_already_closed",
+                projectId: ProjectId.make(currentRow.canary_project_id),
+                message: `Canary rollout ${input.rolloutId} is already ${currentRow.status}.`,
+              });
+            }
+
+            const isFalsePassInt = input.isFalsePass ? 1 : 0;
+            const isFalseFailureInt = input.isFalseFailure ? 1 : 0;
+            const recurredInt = input.failureSignatureRecurred ? 1 : 0;
+
+            yield* sql`
+              INSERT INTO factory_canary_verdicts (
+                rollout_id, run_id, is_false_pass, is_false_failure,
+                cost_usd, failure_signature_recurred, recorded_at_ms
+              ) VALUES (
+                ${input.rolloutId}, ${input.runId}, ${isFalsePassInt}, ${isFalseFailureInt},
+                ${costUsd}, ${recurredInt}, ${recordedAtMs}
+              )
+            `;
+
+            const nextRunCount = currentRow.run_count + 1;
+            const nextFalsePassCount = currentRow.false_pass_count + isFalsePassInt;
+            const currentState = yield* rowToRolloutState(currentRow);
+
+            // Non-negotiable F-9 invariant: automatic rollback on the VERY FIRST false pass.
+            if (nextFalsePassCount >= 1) {
+              const autoReason = `Automatic rollback triggered by false pass on run ${input.runId}.`;
+              yield* sql`
+                UPDATE factory_canary_rollouts
+                SET status = 'auto_rolled_back',
+                    false_pass_count = ${nextFalsePassCount},
+                    run_count = ${nextRunCount},
+                    rollback_reason = ${autoReason},
+                    ended_at_ms = ${recordedAtMs}
+                WHERE rollout_id = ${input.rolloutId}
+              `;
+              return {
+                autoRolledBack: true as const,
+                state: {
+                  ...currentState,
+                  status: "auto_rolled_back",
+                  falsePassCount: nextFalsePassCount,
+                  runCount: nextRunCount,
+                  rollbackReason: autoReason,
+                  endedAtMs: recordedAtMs,
+                } satisfies CanaryRolloutState,
+              };
+            }
+
+            yield* sql`
+              UPDATE factory_canary_rollouts
+              SET false_pass_count = ${nextFalsePassCount},
+                  run_count = ${nextRunCount}
+              WHERE rollout_id = ${input.rolloutId}
+            `;
+
+            return {
+              autoRolledBack: false as const,
+              state: {
+                ...currentState,
+                falsePassCount: nextFalsePassCount,
+                runCount: nextRunCount,
+              } satisfies CanaryRolloutState,
+            };
+          }),
+        )
+        .pipe(Effect.mapError(mapStoreError("Record canary verdict")));
+
+      if (result.autoRolledBack) {
+        yield* appendAuditEvent({
+          actorId: SYSTEM_ROLLBACK_ACTOR,
+          projectId: result.state.canaryProjectId,
+          category: "effect",
+          entityId: result.state.rolloutId,
+          summary: `Automatic canary rollback on first false pass (run ${input.runId}); restored ${result.state.rollbackPointer.targetKind}:${result.state.rollbackPointer.targetRef} v${result.state.rollbackPointer.previousVersion}`,
+          payloadDigestInput: `${result.state.rolloutId}|auto_rolled_back|${input.runId}|${result.state.rollbackPointer.previousVersion}|${result.state.rollbackPointer.previousContentSha256}`,
+          createdAtMs: recordedAtMs,
+        });
+      }
+
+      return result.state;
+    });
+
+  const rollback: CanaryVersionOverridePort["Service"]["rollback"] = Effect.fn(
+    "CanaryController.rollback",
+  )(function* (rolloutId, reason, actorId, nowMsOverride) {
+    const endedAtMs = yield* currentTimeMs(nowMsOverride);
+    const trimmedReason = reason.trim();
+    if (trimmedReason.length === 0) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        message: "Rollback reason must be non-empty.",
+      });
+    }
+
+    const existingRows = yield* sql<CanaryRolloutRow>`
+      SELECT
+        rollout_id, project_id, proposal_id, canary_project_id, target_kind, target_ref,
+        candidate_version, candidate_content_sha256, status, rollback_pointer_json,
+        false_pass_count, run_count, rollback_reason, started_at_ms, ended_at_ms
+      FROM factory_canary_rollouts
+      WHERE rollout_id = ${rolloutId}
+      LIMIT 1
+    `.pipe(Effect.mapError(mapStoreError("Load canary rollout for manual rollback")));
+
+    const existingRow = existingRows[0];
+    if (existingRow === undefined) {
+      return yield* new FactoryImprovementError({
+        reason: "not_found",
+        message: `Canary rollout ${rolloutId} not found.`,
+      });
+    }
+
+    yield* assertCanManualRollback(ProjectId.make(existingRow.project_id), actorId);
+
+    const updatedState = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<CanaryRolloutRow>`
+            SELECT
+              rollout_id, project_id, proposal_id, canary_project_id, target_kind, target_ref,
+              candidate_version, candidate_content_sha256, status, rollback_pointer_json,
+              false_pass_count, run_count, rollback_reason, started_at_ms, ended_at_ms
+            FROM factory_canary_rollouts
+            WHERE rollout_id = ${rolloutId}
+            LIMIT 1
+          `;
+          const currentRow = rows[0];
+          if (currentRow === undefined) {
+            return yield* new FactoryImprovementError({
+              reason: "not_found",
+              message: `Canary rollout ${rolloutId} not found.`,
+            });
+          }
+          if (currentRow.status !== "active") {
+            return yield* new FactoryImprovementError({
+              reason: "canary_already_closed",
+              projectId: ProjectId.make(currentRow.canary_project_id),
+              message: `Canary rollout ${rolloutId} is already ${currentRow.status}.`,
+            });
+          }
+
+          yield* sql`
+            UPDATE factory_canary_rollouts
+            SET status = 'manual_rolled_back',
+                rollback_reason = ${trimmedReason},
+                ended_at_ms = ${endedAtMs}
+            WHERE rollout_id = ${rolloutId}
+          `;
+
+          const currentState = yield* rowToRolloutState(currentRow);
+          return {
+            ...currentState,
+            status: "manual_rolled_back",
+            rollbackReason: trimmedReason,
+            endedAtMs,
+          } satisfies CanaryRolloutState;
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("Manual canary rollback")));
+
+    yield* appendAuditEvent({
+      actorId: actorId ?? SteeringAuthorId.make("owner:manual-rollback"),
+      projectId: updatedState.canaryProjectId,
+      category: "authoring",
+      entityId: updatedState.rolloutId,
+      summary: `Manual canary rollback (${trimmedReason}); restored ${updatedState.rollbackPointer.targetKind}:${updatedState.rollbackPointer.targetRef} v${updatedState.rollbackPointer.previousVersion}`,
+      payloadDigestInput: `${updatedState.rolloutId}|manual_rolled_back|${trimmedReason}|${updatedState.rollbackPointer.previousVersion}|${updatedState.rollbackPointer.previousContentSha256}`,
+      createdAtMs: endedAtMs,
+    });
+
+    return updatedState;
+  });
+
+  const getRollout: CanaryVersionOverridePort["Service"]["getRollout"] = Effect.fn(
+    "CanaryController.getRollout",
+  )(function* (rolloutId) {
+    const rows = yield* sql<CanaryRolloutRow>`
+      SELECT
+        rollout_id, project_id, proposal_id, canary_project_id, target_kind, target_ref,
+        candidate_version, candidate_content_sha256, status, rollback_pointer_json,
+        false_pass_count, run_count, rollback_reason, started_at_ms, ended_at_ms
+      FROM factory_canary_rollouts
+      WHERE rollout_id = ${rolloutId}
+      LIMIT 1
+    `.pipe(Effect.mapError(mapStoreError("Get canary rollout")));
+
+    if (rows[0] === undefined) return Option.none();
+    return Option.some(yield* rowToRolloutState(rows[0]));
+  });
+
+  return CanaryVersionOverridePort.of({
+    resolveOverride,
+    recordOwnerDecision: ownerGate.recordOwnerDecision,
+    getOwnerDecision: ownerGate.getOwnerDecision,
+    startCanary,
+    recordCanaryVerdict,
+    rollback,
+    getRollout,
+  });
+});
+
+export const layerWith = (
+  options?: CanaryControllerOptions,
+): Layer.Layer<
+  CanaryVersionOverridePort,
+  never,
+  SqlClient.SqlClient | ProposalStorePort | DataSplitPort | OfflineEvalPort
+> => Layer.effect(CanaryVersionOverridePort, make(options));
+
+export const layer: Layer.Layer<
+  CanaryVersionOverridePort,
+  never,
+  SqlClient.SqlClient | ProposalStorePort | DataSplitPort | OfflineEvalPort
+> = layerWith();
