@@ -979,11 +979,84 @@ Condition 4 stays open for any real publication. It is Chris's to answer.
    each read in full. All three are required before scoring; the checklist is the document the runs follow.
 4. Then a request for permission to score.
 
-### 12.13 Signature
+### 12.13 B1 Automated Qualification Exit Record (Fable, 2026-12-09 00:34 UTC)
+
+**Standing: B1 not passed.** Fable's `2026-12-09 00:34 UTC` ruling closes B1's automated qualification portion on the
+provenance, accepted exceptions, and stated limits below, subject to Fable signing this register blob and the
+corresponding exit entry in [SIGNOFF.md](SIGNOFF.md). **B1 is not passed until Chris runs the R17 walkthrough and
+Fable grades it.** D9 condition 4 (a pilot-scoped publication credential) stays open with Chris, permission to score
+is spent, and all four scored folders (`scored-pass-1`, `scored-pass-2`, `scored-pass-3-scope-a`,
+`scored-pass-4-claude-scope-a`) stay intact and uncommitted.
+
+**Attribution.** Claude Fable 5.2, an AI model, as Chris's single delegated signer (technical lead and reviewer in
+one). There is no independent second review. Ruling dated `2026-12-09 00:34 UTC`, T3 thread
+`6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. Chris delegated this final judgement call on `2026-12-07 18:13 UTC` and can
+overturn it.
+
+**Commit provenance and carry-over disclosure.**
+
+| Scope                        | Scored commit / code basis                                                                | Recorded result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Carry-over / provenance                     |
+| ---------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| R1–R5 (both harnesses)       | `18a8674008`                                                                              | `20/20` R4, `20/20` R5 valid on both harnesses, `0` false stalls; R1 `10.1 s`, R2 `0` lost, R3 `551` Claude p95 `20 ms` / `481` Codex p95 `24 ms`, `0` misses (Pass 2 + approved attempt-2/3 reruns)                                                                                                                                                                                                                                                                                                                                                                   | Carried over to `9fab36be4b` / `79fd5ed430` |
+| Codex Scope A (`51` trials)  | `10cdd83e10`                                                                              | R6 `10/10`, R7 `0`; R8 / R9 / R10 / N6 on `102` eligible samples: `0.01 s` / `0.01 s` / `0.22 s` / `2.87 s`; all 9 § 3.7 drills including `drain` `2/2` and unconfigured hold drills; Fence `3/3`, Stop `2/2`, `0` gate leaks; `continuation` `0/1` (accepted exception below)                                                                                                                                                                                                                                                                                         | Carried over to `9fab36be4b` / `79fd5ed430` |
+| Claude Scope A (`51` trials) | `79fd5ed430` (`79fd5ed430aeca72bc5ce211581074f00fccdb71`, code identical to `9fab36be4b`) | `51/51` clean, `0` watcher triggers across `149` polls, `0` reruns, `0` gate leaks, `0` follow-ups; R6 `10/10`, R7 `0`; R8 / R9 / R10 / N6 on `102` eligible samples: `0.01 s` / `0.01 s` / `10.10 s` / `3.00 s`; Fence `3/3`, Stop `2/2`, 8 of 9 § 3.7 drills met; `deliveryPaths`: `direct 22`, `single_message_with_revision 10`, `single_message_no_revision 77`, `fallback_tool_returned 26` across 15 `steer` trials, `fallback_bound_expired 0`; report `b1-report-claude-scope-a.md` sha256 `e8b57e62cc8688e15379b32339c397b142e07906dc95f8d48b4b5e2fec78a6a5` | Scored directly on `79fd5ed430`             |
+| Q2 calibration               | `f52f3fd562`                                                                              | `9ba0d0dd17…`, `40` verdicts, `TP=20/FN=0/FP=0/TN=19`, `ambiguous=[h15]`; fresh canary `1c9d286a5f…` passed                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Reused from `f52f3fd562`                    |
+
+Both carry-overs (`18a8674008` R1–R5 and `10cdd83e10` Codex Scope A) are **Fable's judgments from reading diffs, not
+reruns** (migration 37 runs on every server and Codex's claim writes `direct` into `delivery_path`, with neither
+changing what Codex routes or delivers).
+
+**Accepted exceptions (Fable, `2026-12-09 00:34 UTC`).**
+
+| Exception                          | Result      | Detail                                                                                                                                                                                     |
+| ---------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Two competing Sends, Claude        | 1 of 2 held | In drill-competing-c91a67df the factory delivered the first correction once and held the second for confirmation. The agent never acted on the first; the record says not_applied/ignored. |
+| B1-14 continuation, both harnesses | 0 of 1 each | The same conversation continued, the token was written once and cited. The classifier scored the correction 0.70 against the 0.8 threshold, so the application verdict is not_determined.  |
+
+Across the two scored passes, Claude competing Sends is 2 of 4. That is a real rate of an agent ignoring a delivered
+correction, not noise.
+
+What the exceptions mean in use: after a correction to a builder, the operator must read the application verdict.
+`not_applied` or `not_determined` means the correction has to be confirmed or sent again; it cannot be assumed applied.
+
+**Stated limits on record.**
+
+- **Unreviewed `9fab36be4b` source diff:** `9fab36be4b` (`636` changed lines in `SteeringRouting.ts`) had **no review
+  beyond the builder's own tests and Fable's one reading** (no Sol review per Chris's `2026-12-08 19:40:02 UTC`
+  instruction; Fable is not an independent reviewer).
+- **Tool return before classification settles:** `fallback_tool_returned` was exercised 26× across 15 Claude `steer`
+  trials (R10 p95 `10.10 s`, max `12.02 s`).
+- **Server restart during the 8 s in-memory hold:** no startup recovery exists; a restart leaves the Send unoffered
+  until `tool_wait_deadline` blocks it or the turn ends.
+- **Stop during the 8 s hold:** blocks the Send as `step_stopped` (accepted by Fable because the Send had not reached
+  the agent).
+- **Classifier 0.8 margin:** small side-task corrections sit on the classifier's 0.8 margin.
+- **D9 / B1-16:** "part one passed; part two not met, accepted by Chris on 2026-12-07" — a builder on this Mac can
+  still read other projects' credential files (Chris `2026-12-07 15:19:53 UTC`); D9 condition 4 (pilot-scoped
+  publication credential) stays open with Chris; real publication was not exercised (loopback fixture only);
+  outbound-effect R10 bound stays held and unsampled.
+- **Q9 single principal:** every operate session acted as one principal (`environment-owner`); separation between real
+  people was not exercised (tested at identity lookup via `SteeringTwoPrincipals.test.ts`).
+- **Hold and drain drill coverage:** hold drills (`abandoned_hold`, `abandoned_hold_late`, `publication_hold`) passed
+  only with the classifier unset; Drain part 2 was not evaluable live (covered by
+  `SteeringDrainHoldPersistence.test.ts`); the `received`-at-lift shape is covered by unit test and accepted unscored
+  trials.
+- **Claude Bash 20-minute cap:** Claude Bash commands past 20 min (>1,200,000 ms) are backgrounded by Claude Code
+  (Option 1 owed for B2).
+- **Real-repository project/local hooks:** `.claude/settings.json` and `.claude/settings.local.json` load in Claude
+  builders as Chris's user (Fable ruling owed before running on a real repository).
+- **Exit-0-wrapped failing commands:** a failing command that the agent wraps to exit 0 is not recorded as failed.
+- **R10 coverage:** R10 was not exercised during an in-flight outbound effect or a simulator/device tool.
+- **Applied scope:** Applied proves acknowledgement only (constraints are uncheckable in B1).
+- **Preserved prior runs:** prior scored and diagnostic runs remain intact and uncommitted (`scored-pass-1`,
+  `scored-pass-2`, `scored-pass-3-scope-a`, `scored-pass-4-claude-scope-a`, and 24 unscored Claude diagnostics
+  including 1-min start load `31.64` on the 16-trial A/B control).
+
+### 12.14 Signature
 
 This file never carries its own signature. Fable's signature, with any condition on it, is recorded only in the
 receipt in [SIGNOFF.md](SIGNOFF.md), against this file's exact blob.
 
-| Role                                      | Signer                                                                          | Covers                                    | State        |
-| ----------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------- | ------------ |
-| Technical lead and reviewer, B1 amendment | Claude Fable 5.2, an AI model, Chris's delegate; no independent second reviewer | § 12, and the values it brings into force | **Unsigned** |
+| Role                                      | Signer                                                                          | Covers                                                                                              | State        |
+| ----------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------ |
+| Technical lead and reviewer, B1 amendment | Claude Fable 5.2, an AI model, Chris's delegate; no independent second reviewer | § 12 (including § 12.13 B1 automated qualification exit record) and the values it brings into force | **Unsigned** |
