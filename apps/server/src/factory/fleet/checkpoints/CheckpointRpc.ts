@@ -116,19 +116,28 @@ const make = Effect.gen(function* () {
           ),
         );
 
-      if (!allowedByRequest) {
-        const firstProjectId = list[0]?.projectId;
-        const allowedByProject =
-          firstProjectId !== undefined
-            ? yield* canReadProject(principal.actorId, firstProjectId)
-            : false;
-        if (!allowedByProject) {
-          return yield* new FactoryCheckpointError({
-            reason: "not_permitted",
-            message: `Actor ${principal.actorId} is not permitted to list checkpoints for request ${input.requestId}.`,
-          });
+      // Filter every checkpoint row individually by project access (never trust list[0] for all rows).
+      const allowedByProjectCache = new Map<ProjectId, boolean>();
+      const visibleCheckpoints = [];
+      for (const checkpoint of list) {
+        let projectAllowed = allowedByProjectCache.get(checkpoint.projectId);
+        if (projectAllowed === undefined) {
+          projectAllowed = yield* canReadProject(principal.actorId, checkpoint.projectId);
+          allowedByProjectCache.set(checkpoint.projectId, projectAllowed);
+        }
+        if (projectAllowed) {
+          visibleCheckpoints.push(checkpoint);
         }
       }
+
+      if (!allowedByRequest && visibleCheckpoints.length === 0) {
+        return yield* new FactoryCheckpointError({
+          reason: "not_permitted",
+          message: `Actor ${principal.actorId} is not permitted to list checkpoints for request ${input.requestId}.`,
+        });
+      }
+
+      return { checkpoints: visibleCheckpoints };
     }
 
     return { checkpoints: [...list] };

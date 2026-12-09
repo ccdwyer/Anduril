@@ -14,6 +14,7 @@ import {
   type SchedulerQueueState,
   type SlotPoolKind,
   type WorkerDescriptor,
+  type WorkerIsolationMode,
 } from "@t3tools/contracts";
 import { FACTORY_COORDINATOR_EMITTER_PREFIX } from "@t3tools/shared/factoryActivity";
 import * as Clock from "effect/Clock";
@@ -74,13 +75,19 @@ const storeError = (cause: unknown): SchedulerPortError =>
     message: `Fleet scheduler store operation failed: ${String(cause)}`,
   });
 
+const isSchedulerPortError = Schema.is(SchedulerPortError);
+
 const workerMatchesRequirements = (
   worker: WorkerDescriptor,
   projectId: ProjectId,
   requiredCapabilities: ReadonlyArray<WorkerCapability>,
+  requiredIsolationMode?: WorkerIsolationMode,
 ): boolean => {
   if (worker.status !== "active") return false;
   if (worker.allowedProjectIds !== null && !worker.allowedProjectIds.includes(projectId)) {
+    return false;
+  }
+  if (requiredIsolationMode !== undefined && worker.isolationMode !== requiredIsolationMode) {
     return false;
   }
   return requiredCapabilities.every((cap) => worker.capabilities.includes(cap));
@@ -211,282 +218,374 @@ const make = Effect.gen(function* () {
       allWorkers.map((worker) => [worker.workerId, worker]),
     );
 
-    // Zero forced fallback: ONLY active workers matching project allowlist and ALL required capabilities qualify.
+    // Zero forced fallback: ONLY active workers matching project allowlist, isolation mode, and ALL required capabilities qualify.
     let matchingWorkers = allWorkers.filter((worker) =>
-      workerMatchesRequirements(worker, input.projectId, input.requiredCapabilities),
+      workerMatchesRequirements(
+        worker,
+        input.projectId,
+        input.requiredCapabilities,
+        input.requiredIsolationMode,
+      ),
     );
     const harnessPolicy = Option.orElse(
       yield* Effect.serviceOption(HarnessCapabilityPolicyPort),
       () => constructedHarnessPolicy,
     );
-    if (Option.isSome(harnessPolicy) && input.harnessFamily !== undefined) {
-      const role = input.agentRole ?? "builder";
-      const interactiveRequired = input.requiredPool === "interactive";
-      const harnessFamily = input.harnessFamily;
-      const eligibleWorkers: Array<WorkerDescriptor> = [];
-      for (const worker of matchingWorkers) {
-        const check = yield* harnessPolicy.value
-          .assertEligibleForRole({
-            family: harnessFamily,
-            os: worker.os,
-            role,
-            interactiveRequired,
-            ...(input.harnessName === undefined ? {} : { harnessName: input.harnessName }),
-          })
-          .pipe(
-            Effect.map((result) => ({ _tag: "Ok" as const, result })),
-            Effect.catch((error) => Effect.succeed({ _tag: "Err" as const, error })),
-          );
-        if (check._tag === "Ok" && check.result.eligible) {
-          eligibleWorkers.push(worker);
-        } else if (
-          check._tag === "Err" &&
-          check.error.reason === "noninteractive_builder_forbidden"
-        ) {
-          return yield* new SchedulerPortError({
-            reason: "capability_mismatch",
-            message: check.error.message,
-          });
-        }
+    if (Option.isSome(harnessPolicy)) {
+      if (
+        input.harnessFamily === undefined &&
+        (input.agentRole !== undefined || input.harnessName !== undefined)
+      ) {
+        return yield* new SchedulerPortError({
+          reason: "invalid_input",
+          message:
+            "harnessFamily is required when agentRole or harnessName is supplied while HarnessCapabilityPolicyPort is active.",
+        });
       }
-      matchingWorkers = eligibleWorkers;
+      if (input.harnessFamily !== undefined) {
+        const role = input.agentRole ?? "builder";
+        const interactiveRequired = input.requiredPool === "interactive";
+        const harnessFamily = input.harnessFamily;
+        const eligibleWorkers: Array<WorkerDescriptor> = [];
+        for (const worker of matchingWorkers) {
+          const check = yield* harnessPolicy.value
+            .assertEligibleForRole({
+              family: harnessFamily,
+              os: worker.os,
+              role,
+              interactiveRequired,
+              ...(input.harnessName === undefined ? {} : { harnessName: input.harnessName }),
+            })
+            .pipe(
+              Effect.map((result) => ({ _tag: "Ok" as const, result })),
+              Effect.catch((error) => Effect.succeed({ _tag: "Err" as const, error })),
+            );
+          if (check._tag === "Ok" && check.result.eligible) {
+            eligibleWorkers.push(worker);
+          } else if (
+            check._tag === "Err" &&
+            check.error.reason === "noninteractive_builder_forbidden"
+          ) {
+            return yield* new SchedulerPortError({
+              reason: "capability_mismatch",
+              message: check.error.message,
+            });
+          }
+        }
+        matchingWorkers = eligibleWorkers;
+      }
     }
     const matchingWorkerIds = matchingWorkers.map((worker) => worker.workerId);
     const matchingWorkerIdSet = new Set<WorkerId>(matchingWorkerIds);
 
-    // Determine sticky vs explicit preferred worker.
-    const storedAffinityOpt = yield* affinity.getPreferredWorker(input.requestId);
-    const storedPreferredWorkerId = Option.isSome(storedAffinityOpt)
-      ? storedAffinityOpt.value.preferredWorkerId
-      : null;
-    const explicitPreferred =
-      input.preferredWorkerId !== undefined && input.preferredWorkerId !== null
-        ? input.preferredWorkerId
-        : null;
-    const preferredWorkerId = explicitPreferred ?? storedPreferredWorkerId;
-
-    // Check existing queue row (tracks grace window elapsed time and open coordinator waitId).
-    const [existingQueueRow] = yield* sql<QueueRow>`
-      SELECT request_id, project_id, required_pool, required_capabilities_json,
-             waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
-      FROM factory_scheduler_queue
-      WHERE request_id = ${input.requestId}
-    `.pipe(Effect.mapError(storeError));
-
-    let chosenSlotOpt: Option.Option<SlotRecord> = Option.none();
-    let reassignmentReason: AffinityReassignmentReason | null = null;
-    let reassignmentMessage: string | null = null;
-    let movedFromWorkerId: WorkerId | null = null;
-    let waitingForPreferredWithinGrace = false;
-
-    if (preferredWorkerId !== null) {
-      // 1. Try preferred worker first if it still qualifies.
-      if (matchingWorkerIdSet.has(preferredWorkerId)) {
-        chosenSlotOpt = yield* slotPools.claimFirstAvailableSlot({
-          candidateWorkerIds: [preferredWorkerId],
-          requiredPool: input.requiredPool,
-          requestId: input.requestId,
-          runId: input.runId,
-          stepId: input.stepId,
-          projectId: input.projectId,
-          assignedAtMs: atMs,
-        });
-
-        // If an explicit preferredWorkerId overrode a different sticky worker and succeeded, record operator_override.
-        if (
-          Option.isSome(chosenSlotOpt) &&
-          explicitPreferred !== null &&
-          storedPreferredWorkerId !== null &&
-          explicitPreferred !== storedPreferredWorkerId
-        ) {
-          const decision = affinity.evaluateReassignment({
-            preferredWorkerId: storedPreferredWorkerId,
-            preferredWorker: workersById.get(storedPreferredWorkerId),
-            targetWorkerId: explicitPreferred,
-            projectId: input.projectId,
-            requiredCapabilities: input.requiredCapabilities,
-            explicitReason: "operator_override",
-          });
-          reassignmentReason = decision.reason;
-          reassignmentMessage = decision.message;
-          movedFromWorkerId = storedPreferredWorkerId;
+    // Execute idempotency check, slot claim, queue update, and placement recording atomically in ONE transaction.
+    type TxOutcome =
+      | {
+          readonly _tag: "Assigned";
+          readonly slot: SlotRecord;
+          readonly workerId: WorkerId;
+          readonly reassignmentReason: AffinityReassignmentReason | null;
+          readonly reassignmentMessage: string | null;
+          readonly closedWaitId: FactoryWaitId | null;
         }
-      }
+      | {
+          readonly _tag: "Queued";
+          readonly queueState: SchedulerQueueState;
+          readonly waitId: FactoryWaitId;
+          readonly shouldEmitWaitOpened: boolean;
+        };
 
-      // 2. Preferred worker had no available matching slot -> check grace window before moving if still healthy.
-      if (Option.isNone(chosenSlotOpt)) {
-        const preferredIsHealthyAndCapable = matchingWorkerIdSet.has(preferredWorkerId);
-        const graceWindowMs = input.graceWindowMs ?? 0;
-        const elapsedMs =
-          existingQueueRow === undefined ? 0 : Math.max(0, atMs - existingQueueRow.enqueued_at_ms);
-
-        if (preferredIsHealthyAndCapable && graceWindowMs > 0 && elapsedMs < graceWindowMs) {
-          waitingForPreferredWithinGrace = true;
-        } else {
-          const alternateWorkerIds = matchingWorkerIds.filter((id) => id !== preferredWorkerId);
-          const alternateOpt = yield* slotPools.claimFirstAvailableSlot({
-            candidateWorkerIds: alternateWorkerIds,
-            requiredPool: input.requiredPool,
-            requestId: input.requestId,
-            runId: input.runId,
-            stepId: input.stepId,
-            projectId: input.projectId,
-            assignedAtMs: atMs,
-          });
-          if (Option.isSome(alternateOpt)) {
-            chosenSlotOpt = alternateOpt;
-            const decision = affinity.evaluateReassignment({
-              preferredWorkerId,
-              preferredWorker: workersById.get(preferredWorkerId),
-              targetWorkerId: alternateOpt.value.workerId,
-              projectId: input.projectId,
-              requiredCapabilities: input.requiredCapabilities,
-            });
-            reassignmentReason = decision.reason;
-            reassignmentMessage = decision.message;
-            movedFromWorkerId = preferredWorkerId;
+    const txOutcome: TxOutcome = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          // Idempotent per (requestId, runId, stepId): return existing occupied slot without claiming a second slot.
+          const existingForRunStep = yield* slotPools.findActiveSlotForRunStep(
+            input.runId,
+            input.stepId,
+            input.requestId,
+          );
+          if (
+            Option.isSome(existingForRunStep) &&
+            existingForRunStep.value.poolKind === input.requiredPool &&
+            existingForRunStep.value.occupiedByProjectId === input.projectId
+          ) {
+            return {
+              _tag: "Assigned" as const,
+              slot: existingForRunStep.value,
+              workerId: existingForRunStep.value.workerId,
+              reassignmentReason: null,
+              reassignmentMessage: null,
+              closedWaitId: null,
+            };
           }
-        }
-      }
-    } else {
-      // No preferred worker yet -> claim first available matching slot in requiredPool.
-      chosenSlotOpt = yield* slotPools.claimFirstAvailableSlot({
-        candidateWorkerIds: matchingWorkerIds,
-        requiredPool: input.requiredPool,
-        requestId: input.requestId,
-        runId: input.runId,
-        stepId: input.stepId,
-        projectId: input.projectId,
-        assignedAtMs: atMs,
-      });
-    }
 
-    // No slot claimed -> persist queue wait and emit `scheduler_slot` wait_opened.
-    if (Option.isNone(chosenSlotOpt)) {
-      const matchingPoolSlots = (yield* slotPools.listSlots({
-        poolKind: input.requiredPool,
-      })).filter((slot) => matchingWorkerIdSet.has(slot.workerId));
-      const totalMatchingSlots = matchingPoolSlots.length;
-      const occupiedCount = matchingPoolSlots.filter(
-        (slot) => slot.occupiedByRequestId !== null,
-      ).length;
+          // Determine sticky vs explicit preferred worker.
+          const storedAffinityOpt = yield* affinity.getPreferredWorker(input.requestId);
+          const storedPreferredWorkerId = Option.isSome(storedAffinityOpt)
+            ? storedAffinityOpt.value.preferredWorkerId
+            : null;
+          const explicitPreferred =
+            input.preferredWorkerId !== undefined && input.preferredWorkerId !== null
+              ? input.preferredWorkerId
+              : null;
+          const preferredWorkerId = explicitPreferred ?? storedPreferredWorkerId;
 
-      const waitingReason = buildSchedulerWaitingReason({
-        requiredPool: input.requiredPool,
-        requiredCapabilities: input.requiredCapabilities,
-        occupiedCount,
-        totalMatchingSlots,
-        waitingForPreferredWorkerId: waitingForPreferredWithinGrace ? preferredWorkerId : null,
-      });
+          // Check existing queue row (tracks grace window elapsed time and open coordinator waitId).
+          const [existingQueueRow] = yield* sql<QueueRow>`
+            SELECT request_id, project_id, required_pool, required_capabilities_json,
+                   waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
+            FROM factory_scheduler_queue
+            WHERE request_id = ${input.requestId}
+          `.pipe(Effect.mapError(storeError));
 
-      const enqueuedAtMs = existingQueueRow?.enqueued_at_ms ?? atMs;
-      const waitId =
-        existingQueueRow?.wait_id !== undefined && existingQueueRow.wait_id !== null
-          ? FactoryWaitId.make(existingQueueRow.wait_id)
-          : FactoryWaitId.make(`scheduler:wait:${input.requestId}:${enqueuedAtMs}`);
+          let chosenSlotOpt: Option.Option<SlotRecord> = Option.none();
+          let reassignmentReason: AffinityReassignmentReason | null = null;
+          let reassignmentMessage: string | null = null;
+          let movedFromWorkerId: WorkerId | null = null;
+          let waitingForPreferredWithinGrace = false;
 
-      const capabilitiesJson = encodeCapabilitiesJson([...input.requiredCapabilities]);
-      yield* sql`
-        INSERT INTO factory_scheduler_queue (
-          request_id, project_id, required_pool, required_capabilities_json,
-          waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
-        ) VALUES (
-          ${input.requestId},
-          ${input.projectId},
-          ${input.requiredPool},
-          ${capabilitiesJson},
-          ${waitingReason},
-          ${occupiedCount},
-          ${totalMatchingSlots},
-          ${enqueuedAtMs},
-          ${waitId}
-        )
-        ON CONFLICT (request_id) DO UPDATE SET
-          project_id = excluded.project_id,
-          required_pool = excluded.required_pool,
-          required_capabilities_json = excluded.required_capabilities_json,
-          waiting_reason = excluded.waiting_reason,
-          occupied_count = excluded.occupied_count,
-          total_matching_slots = excluded.total_matching_slots
-      `.pipe(Effect.mapError(storeError));
+          if (preferredWorkerId !== null) {
+            // 1. Try preferred worker first if it still qualifies.
+            if (matchingWorkerIdSet.has(preferredWorkerId)) {
+              chosenSlotOpt = yield* slotPools.claimFirstAvailableSlot({
+                candidateWorkerIds: [preferredWorkerId],
+                requiredPool: input.requiredPool,
+                requestId: input.requestId,
+                runId: input.runId,
+                stepId: input.stepId,
+                projectId: input.projectId,
+                assignedAtMs: atMs,
+              });
 
-      // Emit `wait_opened` when newly queued or when the waiting reason changed meaningfully.
-      if (existingQueueRow === undefined || existingQueueRow.waiting_reason !== waitingReason) {
+              if (
+                Option.isSome(chosenSlotOpt) &&
+                explicitPreferred !== null &&
+                storedPreferredWorkerId !== null &&
+                explicitPreferred !== storedPreferredWorkerId
+              ) {
+                const decision = affinity.evaluateReassignment({
+                  preferredWorkerId: storedPreferredWorkerId,
+                  preferredWorker: workersById.get(storedPreferredWorkerId),
+                  targetWorkerId: explicitPreferred,
+                  projectId: input.projectId,
+                  requiredCapabilities: input.requiredCapabilities,
+                  explicitReason: "operator_override",
+                });
+                reassignmentReason = decision.reason;
+                reassignmentMessage = decision.message;
+                movedFromWorkerId = storedPreferredWorkerId;
+              }
+            }
+
+            // 2. Preferred worker had no available matching slot -> check grace window before moving if still healthy.
+            if (Option.isNone(chosenSlotOpt)) {
+              const preferredIsHealthyAndCapable = matchingWorkerIdSet.has(preferredWorkerId);
+              const graceWindowMs = input.graceWindowMs ?? 0;
+              const elapsedMs =
+                existingQueueRow === undefined
+                  ? 0
+                  : Math.max(0, atMs - existingQueueRow.enqueued_at_ms);
+
+              if (preferredIsHealthyAndCapable && graceWindowMs > 0 && elapsedMs < graceWindowMs) {
+                waitingForPreferredWithinGrace = true;
+              } else {
+                const alternateWorkerIds = matchingWorkerIds.filter(
+                  (id) => id !== preferredWorkerId,
+                );
+                const alternateOpt = yield* slotPools.claimFirstAvailableSlot({
+                  candidateWorkerIds: alternateWorkerIds,
+                  requiredPool: input.requiredPool,
+                  requestId: input.requestId,
+                  runId: input.runId,
+                  stepId: input.stepId,
+                  projectId: input.projectId,
+                  assignedAtMs: atMs,
+                });
+                if (Option.isSome(alternateOpt)) {
+                  chosenSlotOpt = alternateOpt;
+                  const decision = affinity.evaluateReassignment({
+                    preferredWorkerId,
+                    preferredWorker: workersById.get(preferredWorkerId),
+                    targetWorkerId: alternateOpt.value.workerId,
+                    projectId: input.projectId,
+                    requiredCapabilities: input.requiredCapabilities,
+                  });
+                  reassignmentReason = decision.reason;
+                  reassignmentMessage = decision.message;
+                  movedFromWorkerId = preferredWorkerId;
+                }
+              }
+            }
+          } else {
+            // No preferred worker yet -> claim first available matching slot in requiredPool.
+            chosenSlotOpt = yield* slotPools.claimFirstAvailableSlot({
+              candidateWorkerIds: matchingWorkerIds,
+              requiredPool: input.requiredPool,
+              requestId: input.requestId,
+              runId: input.runId,
+              stepId: input.stepId,
+              projectId: input.projectId,
+              assignedAtMs: atMs,
+            });
+          }
+
+          // No slot claimed -> persist queue wait.
+          if (Option.isNone(chosenSlotOpt)) {
+            const matchingPoolSlots = (yield* slotPools.listSlots({
+              poolKind: input.requiredPool,
+            })).filter((slot) => matchingWorkerIdSet.has(slot.workerId));
+            const totalMatchingSlots = matchingPoolSlots.length;
+            const occupiedCount = matchingPoolSlots.filter(
+              (slot) => slot.occupiedByRequestId !== null,
+            ).length;
+
+            const waitingReason = buildSchedulerWaitingReason({
+              requiredPool: input.requiredPool,
+              requiredCapabilities: input.requiredCapabilities,
+              occupiedCount,
+              totalMatchingSlots,
+              waitingForPreferredWorkerId: waitingForPreferredWithinGrace
+                ? preferredWorkerId
+                : null,
+            });
+
+            const enqueuedAtMs = existingQueueRow?.enqueued_at_ms ?? atMs;
+            const waitId =
+              existingQueueRow?.wait_id !== undefined && existingQueueRow.wait_id !== null
+                ? FactoryWaitId.make(existingQueueRow.wait_id)
+                : FactoryWaitId.make(`scheduler:wait:${input.requestId}:${enqueuedAtMs}`);
+
+            const capabilitiesJson = encodeCapabilitiesJson([...input.requiredCapabilities]);
+            yield* sql`
+              INSERT INTO factory_scheduler_queue (
+                request_id, project_id, required_pool, required_capabilities_json,
+                waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
+              ) VALUES (
+                ${input.requestId},
+                ${input.projectId},
+                ${input.requiredPool},
+                ${capabilitiesJson},
+                ${waitingReason},
+                ${occupiedCount},
+                ${totalMatchingSlots},
+                ${enqueuedAtMs},
+                ${waitId}
+              )
+              ON CONFLICT (request_id) DO UPDATE SET
+                project_id = excluded.project_id,
+                required_pool = excluded.required_pool,
+                required_capabilities_json = excluded.required_capabilities_json,
+                waiting_reason = excluded.waiting_reason,
+                occupied_count = excluded.occupied_count,
+                total_matching_slots = excluded.total_matching_slots
+            `.pipe(Effect.mapError(storeError));
+
+            const queueState: SchedulerQueueState = {
+              requestId: input.requestId,
+              projectId: input.projectId,
+              requiredPool: input.requiredPool,
+              requiredCapabilities: [...input.requiredCapabilities],
+              waitingReason,
+              occupiedCount,
+              totalMatchingSlots,
+              enqueuedAtMs,
+            };
+            return {
+              _tag: "Queued" as const,
+              queueState,
+              waitId,
+              shouldEmitWaitOpened:
+                existingQueueRow === undefined || existingQueueRow.waiting_reason !== waitingReason,
+            };
+          }
+
+          // Slot claimed -> remove any queue wait & record placement atomically in the same transaction.
+          const assignedSlot = chosenSlotOpt.value;
+          let closedWaitId: FactoryWaitId | null = null;
+          if (existingQueueRow !== undefined) {
+            yield* sql`
+              DELETE FROM factory_scheduler_queue WHERE request_id = ${input.requestId}
+            `.pipe(Effect.mapError(storeError));
+            if (existingQueueRow.wait_id !== null) {
+              closedWaitId = FactoryWaitId.make(existingQueueRow.wait_id);
+            }
+          }
+
+          yield* affinity.recordPlacement({
+            requestId: input.requestId,
+            projectId: input.projectId,
+            workerId: assignedSlot.workerId,
+            slotId: assignedSlot.slotId,
+            poolKind: assignedSlot.poolKind,
+            fromWorkerId: movedFromWorkerId,
+            reassignmentReason,
+            reasonText: reassignmentMessage,
+            recordedAtMs: atMs,
+          });
+
+          return {
+            _tag: "Assigned" as const,
+            slot: assignedSlot,
+            workerId: assignedSlot.workerId,
+            reassignmentReason,
+            reassignmentMessage,
+            closedWaitId,
+          };
+        }),
+      )
+      .pipe(
+        Effect.catchIf(
+          (err): err is Exclude<typeof err, SchedulerPortError> => !isSchedulerPortError(err),
+          (cause) => Effect.fail(storeError(cause)),
+        ),
+      );
+
+    if (txOutcome._tag === "Queued") {
+      if (txOutcome.shouldEmitWaitOpened) {
         yield* emitCoordinatorEvent({
           requestId: input.requestId,
           runId: input.runId,
           stepId: input.stepId,
           observedAt: atMs,
           kind: "wait_opened",
-          label: waitingReason,
+          label: txOutcome.queueState.waitingReason,
           payload: {
             type: "wait_opened",
-            waitId,
+            waitId: txOutcome.waitId,
             waitClass: "scheduler_slot",
-            unblocker: boundedLabel(waitingReason),
+            unblocker: boundedLabel(txOutcome.queueState.waitingReason),
             warnMs: SCHEDULER_WAIT_WARN_MS,
             deadlineMs: null,
           },
         });
       }
+      return { _tag: "Queued", queueState: txOutcome.queueState } satisfies RequestSlotResult;
+    }
 
-      const queueState: SchedulerQueueState = {
+    if (txOutcome.closedWaitId !== null) {
+      yield* emitCoordinatorEvent({
         requestId: input.requestId,
-        projectId: input.projectId,
-        requiredPool: input.requiredPool,
-        requiredCapabilities: [...input.requiredCapabilities],
-        waitingReason,
-        occupiedCount,
-        totalMatchingSlots,
-        enqueuedAtMs,
-      };
-      return { _tag: "Queued", queueState } satisfies RequestSlotResult;
+        runId: input.runId,
+        stepId: input.stepId,
+        observedAt: atMs,
+        kind: "wait_closed",
+        label: `Assigned ${txOutcome.slot.poolKind} slot on ${txOutcome.slot.workerId}`,
+        payload: {
+          type: "wait_closed",
+          waitId: txOutcome.closedWaitId,
+          outcome: "completed",
+        },
+      });
     }
 
-    // Slot claimed -> remove any queue wait, record placement & affinity, emit coordinator events.
-    const assignedSlot = chosenSlotOpt.value;
-    if (existingQueueRow !== undefined) {
-      yield* sql`
-        DELETE FROM factory_scheduler_queue WHERE request_id = ${input.requestId}
-      `.pipe(Effect.mapError(storeError));
-
-      if (existingQueueRow.wait_id !== null) {
-        yield* emitCoordinatorEvent({
-          requestId: input.requestId,
-          runId: input.runId,
-          stepId: input.stepId,
-          observedAt: atMs,
-          kind: "wait_closed",
-          label: `Assigned ${assignedSlot.poolKind} slot on ${assignedSlot.workerId}`,
-          payload: {
-            type: "wait_closed",
-            waitId: FactoryWaitId.make(existingQueueRow.wait_id),
-            outcome: "completed",
-          },
-        });
-      }
-    }
-
-    yield* affinity.recordPlacement({
-      requestId: input.requestId,
-      projectId: input.projectId,
-      workerId: assignedSlot.workerId,
-      slotId: assignedSlot.slotId,
-      poolKind: assignedSlot.poolKind,
-      fromWorkerId: movedFromWorkerId,
-      reassignmentReason,
-      reasonText: reassignmentMessage,
-      recordedAtMs: atMs,
-    });
-
-    if (reassignmentReason !== null && reassignmentMessage !== null) {
+    if (txOutcome.reassignmentReason !== null && txOutcome.reassignmentMessage !== null) {
       yield* emitCoordinatorEvent({
         requestId: input.requestId,
         runId: input.runId,
         stepId: input.stepId,
         observedAt: atMs,
         kind: "action",
-        label: reassignmentMessage,
+        label: txOutcome.reassignmentMessage,
         payload: {
           type: "action",
           itemKind: TrimmedNonEmptyString.make("host_reassignment"),
@@ -496,18 +595,18 @@ const make = Effect.gen(function* () {
 
     return {
       _tag: "Assigned",
-      slot: assignedSlot,
-      workerId: assignedSlot.workerId,
-      reassignmentReason,
-      reassignmentMessage,
+      slot: txOutcome.slot,
+      workerId: txOutcome.workerId,
+      reassignmentReason: txOutcome.reassignmentReason,
+      reassignmentMessage: txOutcome.reassignmentMessage,
     } satisfies RequestSlotResult;
   });
 
   const releaseSlot: SchedulerPort["Service"]["releaseSlot"] = Effect.fn(
     "FleetScheduler.releaseSlot",
-  )(function* (slotId, nowMs) {
+  )(function* (slotId, expectedRunIdOrNowMs, nowMs) {
     yield* syncAllWorkers();
-    return yield* slotPools.releaseSlot(slotId, nowMs);
+    return yield* slotPools.releaseSlot(slotId, expectedRunIdOrNowMs, nowMs);
   });
 
   const transferSlot: SchedulerPort["Service"]["transferSlot"] = Effect.fn(

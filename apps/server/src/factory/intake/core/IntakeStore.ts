@@ -29,11 +29,13 @@ import {
   type IntakeOutboxStatus,
   type WebhookReceiptRecord,
 } from "../../c2/ports/IntakeStorePort.ts";
+import { MAX_INTAKE_IDENTIFIER_LENGTH, redactIdentifier } from "../redaction/PayloadRedactor.ts";
 
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 const DEFAULT_WORKFLOW_NAME = "factory.intake.triage";
 const DEFAULT_WORKFLOW_VERSION = 1;
 const DEFAULT_STALE_CLAIM_TIMEOUT_MS = 60_000;
+const DEFAULT_MAX_OUTBOX_ATTEMPTS = 5;
 
 const jsonValueSchema = Schema.fromJsonString(Schema.Json);
 const encodeJsonValue = Schema.encodeSync(jsonValueSchema);
@@ -41,6 +43,7 @@ const decodeJsonValue = Schema.decodeSync(jsonValueSchema);
 
 const workItemIdsJsonSchema = Schema.fromJsonString(Schema.Array(WorkItemId));
 const encodeWorkItemIdsJson = Schema.encodeSync(workItemIdsJsonSchema);
+const decodeWorkItemIdsJson = Schema.decodeSync(workItemIdsJsonSchema);
 const isIntakeStoreError = Schema.is(IntakeStoreError);
 
 export interface IntakeStoreOptions {
@@ -53,6 +56,8 @@ export interface IntakeStoreOptions {
    * (enables crash-after-claim / crash-after-start-before-ack recovery).
    */
   readonly staleClaimTimeoutMs?: number;
+  /** Maximum dispatch attempts before an outbox row is dead-lettered as `'failed'` (default: 5). */
+  readonly maxOutboxAttempts?: number;
 }
 
 interface WorkItemRow {
@@ -280,6 +285,10 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
     0,
     options.staleClaimTimeoutMs ?? DEFAULT_STALE_CLAIM_TIMEOUT_MS,
   );
+  const maxOutboxAttempts = Math.max(
+    1,
+    Math.trunc(options.maxOutboxAttempts ?? DEFAULT_MAX_OUTBOX_ATTEMPTS),
+  );
 
   const currentTimeMs = (override?: number): Effect.Effect<number> =>
     override !== undefined
@@ -317,8 +326,66 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
           let createdCount = 0;
           let deduplicatedCount = 0;
 
-          for (const item of input.items) {
-            const existingRows = yield* sql<WorkItemRow>`
+          for (const rawItem of input.items) {
+            // S2-15: Redact & length-cap identifier fields before persistence.
+            const incidentRedacted = redactIdentifier(
+              rawItem.incidentKey,
+              MAX_INTAKE_IDENTIFIER_LENGTH,
+            );
+            const occurrenceRedacted = redactIdentifier(
+              rawItem.occurrenceKey,
+              MAX_INTAKE_IDENTIFIER_LENGTH,
+            );
+            const vendorEventRedacted =
+              rawItem.externalPayloadRef.vendorEventId === null
+                ? null
+                : redactIdentifier(
+                    rawItem.externalPayloadRef.vendorEventId,
+                    MAX_INTAKE_IDENTIFIER_LENGTH,
+                  );
+
+            const sanitizedIncidentKey =
+              incidentRedacted.text || rawItem.incidentKey.slice(0, MAX_INTAKE_IDENTIFIER_LENGTH);
+            const sanitizedOccurrenceKey =
+              occurrenceRedacted.text ||
+              rawItem.occurrenceKey.slice(0, MAX_INTAKE_IDENTIFIER_LENGTH);
+            const sanitizedVendorEventId =
+              vendorEventRedacted === null || vendorEventRedacted.text.length === 0
+                ? null
+                : TrimmedNonEmptyString.make(vendorEventRedacted.text);
+
+            const extraRedactions =
+              incidentRedacted.count + occurrenceRedacted.count + (vendorEventRedacted?.count ?? 0);
+
+            const segments = rawItem.idempotencyKey.split("/");
+            const installationId = decodeURIComponent(segments[0] ?? "inst-local");
+            const sanitizedIdempotencyKey =
+              sanitizedIncidentKey === rawItem.incidentKey &&
+              sanitizedOccurrenceKey === rawItem.occurrenceKey
+                ? rawItem.idempotencyKey
+                : formatIntakeIdempotencyKey({
+                    installationId: TrimmedNonEmptyString.make(installationId),
+                    projectId: rawItem.projectId,
+                    source: TrimmedNonEmptyString.make(rawItem.source),
+                    incidentKey: TrimmedNonEmptyString.make(sanitizedIncidentKey),
+                    occurrenceKey: TrimmedNonEmptyString.make(sanitizedOccurrenceKey),
+                    trigger: rawItem.trigger,
+                  });
+
+            const item: IntakeBatchItemInput = {
+              ...rawItem,
+              incidentKey: sanitizedIncidentKey,
+              occurrenceKey: sanitizedOccurrenceKey,
+              idempotencyKey: sanitizedIdempotencyKey,
+              externalPayloadRef: {
+                digestSha256: rawItem.externalPayloadRef.digestSha256,
+                redactedFieldCount: rawItem.externalPayloadRef.redactedFieldCount + extraRedactions,
+                vendorEventId: sanitizedVendorEventId,
+              },
+            };
+
+            // S2-24: Include trigger_kind in the work-item dedup lookup.
+            let existingRows = yield* sql<WorkItemRow>`
               SELECT
                 work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
                 idempotency_key, redacted_summary, source_record_url, payload_digest_sha256,
@@ -330,9 +397,47 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
                 AND source = ${item.source}
                 AND incident_key = ${item.incidentKey}
                 AND occurrence_key = ${item.occurrenceKey}
+                AND trigger_kind = ${item.trigger}
               ) OR idempotency_key = ${item.idempotencyKey}
               LIMIT 1
             `;
+
+            // S2-13: Coalesce Sentry event webhooks (`initial:issue:<incidentKey>`) with Sentry poll
+            // items (`initial:<firstSeenIso>`) in either arrival order into a single work item.
+            if (existingRows[0] === undefined && item.trigger === "first_seen") {
+              const issueFallbackOccurrenceKey = `initial:issue:${item.incidentKey}`;
+              if (item.occurrenceKey === issueFallbackOccurrenceKey) {
+                existingRows = yield* sql<WorkItemRow>`
+                  SELECT
+                    work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
+                    idempotency_key, redacted_summary, source_record_url, payload_digest_sha256,
+                    redacted_field_count, vendor_event_id, severity, first_seen_at_ms, last_seen_at_ms,
+                    occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms
+                  FROM factory_work_items
+                  WHERE project_id = ${item.projectId}
+                    AND source = ${item.source}
+                    AND incident_key = ${item.incidentKey}
+                    AND trigger_kind = 'first_seen'
+                  ORDER BY created_at_ms ASC
+                  LIMIT 1
+                `;
+              } else {
+                existingRows = yield* sql<WorkItemRow>`
+                  SELECT
+                    work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
+                    idempotency_key, redacted_summary, source_record_url, payload_digest_sha256,
+                    redacted_field_count, vendor_event_id, severity, first_seen_at_ms, last_seen_at_ms,
+                    occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms
+                  FROM factory_work_items
+                  WHERE project_id = ${item.projectId}
+                    AND source = ${item.source}
+                    AND incident_key = ${item.incidentKey}
+                    AND occurrence_key = ${issueFallbackOccurrenceKey}
+                    AND trigger_kind = 'first_seen'
+                  LIMIT 1
+                `;
+              }
+            }
             const existing = existingRows[0];
 
             if (existing !== undefined) {
@@ -463,6 +568,17 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
             WHERE project_id = ${input.projectId} AND plugin_name = ${pluginName}
           `;
           const existingCursor = existingCursorRows[0];
+          // S2-20: CAS cursor check under concurrent polls.
+          if (
+            input.advanceCursor === true &&
+            input.expectedCursorToken !== undefined &&
+            (existingCursor?.cursor_token ?? null) !== input.expectedCursorToken
+          ) {
+            return yield* new IntakeStoreError({
+              reason: "conflict",
+              message: `Cursor token for (${input.projectId}, ${pluginName}) changed concurrently.`,
+            });
+          }
           const nextCursorToken =
             input.advanceCursor === true
               ? (input.nextCursorToken ?? null)
@@ -532,14 +648,29 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
     return yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          // S2-20: Dead-letter stale claimed rows that have exhausted maxOutboxAttempts.
+          yield* sql`
+            UPDATE factory_intake_outbox
+            SET
+              status = 'failed',
+              updated_at_ms = ${nowMs}
+            WHERE status = 'claimed'
+              AND claimed_at_ms IS NOT NULL
+              AND claimed_at_ms <= ${reclaimCutoffMs}
+              AND attempts >= ${maxOutboxAttempts}
+          `;
+
           const candidates = yield* sql<OutboxDbRow>`
             SELECT
               outbox_id, work_item_id, project_id, idempotency_key, workflow_name,
               workflow_version, payload_json, status, attempts, claimed_at_ms,
               dispatched_run_id, created_at_ms, updated_at_ms
             FROM factory_intake_outbox
-            WHERE status = 'pending'
-               OR (status = 'claimed' AND claimed_at_ms IS NOT NULL AND claimed_at_ms <= ${reclaimCutoffMs})
+            WHERE (
+              status = 'pending'
+              OR (status = 'claimed' AND claimed_at_ms IS NOT NULL AND claimed_at_ms <= ${reclaimCutoffMs})
+            )
+              AND attempts < ${maxOutboxAttempts}
             ORDER BY created_at_ms ASC, outbox_id ASC
             LIMIT ${limit}
           `;
@@ -597,14 +728,37 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
             });
           }
 
-          yield* sql`
-            UPDATE factory_intake_outbox
-            SET
-              status = 'dispatched',
-              dispatched_run_id = ${input.workflowRunId},
-              updated_at_ms = ${nowMs}
-            WHERE outbox_id = ${input.outboxId}
-          `;
+          // S2-20: CAS guard — only transition rows that are currently `'claimed'` (and match claimed_at_ms if provided).
+          const updated =
+            input.expectedClaimedAtMs !== undefined && input.expectedClaimedAtMs !== null
+              ? yield* sql<{ readonly outbox_id: string }>`
+                  UPDATE factory_intake_outbox
+                  SET
+                    status = 'dispatched',
+                    dispatched_run_id = ${input.workflowRunId},
+                    updated_at_ms = ${nowMs}
+                  WHERE outbox_id = ${input.outboxId}
+                    AND status = 'claimed'
+                    AND claimed_at_ms = ${input.expectedClaimedAtMs}
+                  RETURNING outbox_id
+                `
+              : yield* sql<{ readonly outbox_id: string }>`
+                  UPDATE factory_intake_outbox
+                  SET
+                    status = 'dispatched',
+                    dispatched_run_id = ${input.workflowRunId},
+                    updated_at_ms = ${nowMs}
+                  WHERE outbox_id = ${input.outboxId}
+                    AND status = 'claimed'
+                  RETURNING outbox_id
+                `;
+
+          if (updated.length === 0) {
+            return yield* new IntakeStoreError({
+              reason: "conflict",
+              message: `Intake outbox row "${input.outboxId}" is not in expected claimed state (status=${existing.status}, claimed_at_ms=${existing.claimed_at_ms}).`,
+            });
+          }
 
           if (input.requestId !== undefined && input.requestId !== null) {
             yield* sql`
@@ -634,6 +788,69 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
         }),
       )
       .pipe(Effect.mapError(mapStoreError("Mark outbox dispatched")));
+  });
+
+  const markOutboxFailed: NonNullable<IntakeStorePort["Service"]["markOutboxFailed"]> = Effect.fn(
+    "IntakeStore.markOutboxFailed",
+  )(function* (input) {
+    const nowMs = yield* currentTimeMs(input.nowMs);
+
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<OutboxDbRow>`
+            SELECT
+              outbox_id, work_item_id, project_id, idempotency_key, workflow_name,
+              workflow_version, payload_json, status, attempts, claimed_at_ms,
+              dispatched_run_id, created_at_ms, updated_at_ms
+            FROM factory_intake_outbox
+            WHERE outbox_id = ${input.outboxId}
+          `;
+          const existing = rows[0];
+          if (existing === undefined) {
+            return yield* new IntakeStoreError({
+              reason: "not_found",
+              message: `Intake outbox row "${input.outboxId}" not found.`,
+            });
+          }
+
+          const nextStatus: IntakeOutboxStatus =
+            existing.attempts >= maxOutboxAttempts ? "failed" : "claimed";
+
+          if (nextStatus === "failed") {
+            const updated =
+              input.expectedClaimedAtMs !== undefined && input.expectedClaimedAtMs !== null
+                ? yield* sql<{ readonly outbox_id: string }>`
+                    UPDATE factory_intake_outbox
+                    SET status = 'failed', updated_at_ms = ${nowMs}
+                    WHERE outbox_id = ${input.outboxId}
+                      AND status = 'claimed'
+                      AND claimed_at_ms = ${input.expectedClaimedAtMs}
+                    RETURNING outbox_id
+                  `
+                : yield* sql<{ readonly outbox_id: string }>`
+                    UPDATE factory_intake_outbox
+                    SET status = 'failed', updated_at_ms = ${nowMs}
+                    WHERE outbox_id = ${input.outboxId}
+                      AND status = 'claimed'
+                    RETURNING outbox_id
+                  `;
+            if (updated.length === 0) {
+              return yield* new IntakeStoreError({
+                reason: "conflict",
+                message: `Intake outbox row "${input.outboxId}" could not be marked failed (concurrent update).`,
+              });
+            }
+          }
+
+          return outboxOfRow({
+            ...existing,
+            status: nextStatus,
+            updated_at_ms: nowMs,
+          });
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("Mark outbox failed")));
   });
 
   const getCursor: IntakeStorePort["Service"]["getCursor"] = Effect.fn("IntakeStore.getCursor")(
@@ -823,16 +1040,61 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
     } satisfies WebhookReceiptRecord;
   });
 
+  const findWebhookReceiptByDeliveryId: NonNullable<
+    IntakeStorePort["Service"]["findWebhookReceiptByDeliveryId"]
+  > = Effect.fn("IntakeStore.findWebhookReceiptByDeliveryId")(
+    function* (projectId, pluginName, deliveryId) {
+      const trimmedPlugin = pluginName.trim();
+      const trimmedDelivery = deliveryId.trim();
+      if (trimmedPlugin.length === 0 || trimmedDelivery.length === 0) {
+        return Option.none();
+      }
+      const rows = yield* sql<{
+        readonly receipt_id: string;
+        readonly project_id: string;
+        readonly plugin_name: string;
+        readonly delivery_id: string | null;
+        readonly payload_sha256: string;
+        readonly verified: number;
+        readonly work_item_ids_json: string;
+        readonly received_at_ms: number;
+      }>`
+      SELECT
+        receipt_id, project_id, plugin_name, delivery_id, payload_sha256,
+        verified, work_item_ids_json, received_at_ms
+      FROM factory_intake_webhook_receipts
+      WHERE project_id = ${projectId}
+        AND plugin_name = ${trimmedPlugin}
+        AND delivery_id = ${trimmedDelivery}
+      LIMIT 1
+    `.pipe(Effect.mapError(mapStoreError("Lookup webhook receipt by deliveryId")));
+      const row = rows[0];
+      if (row === undefined) return Option.none();
+      return Option.some({
+        receiptId: row.receipt_id,
+        projectId: ProjectId.make(row.project_id),
+        pluginName: row.plugin_name,
+        deliveryId: row.delivery_id,
+        payloadSha256: row.payload_sha256,
+        verified: row.verified === 1,
+        workItemIds: [...decodeWorkItemIdsJson(row.work_item_ids_json)],
+        receivedAtMs: row.received_at_ms,
+      } satisfies WebhookReceiptRecord);
+    },
+  );
+
   return IntakeStorePort.of({
     ingestBatchAtomic,
     claimPendingOutbox,
     markOutboxDispatched,
+    markOutboxFailed,
     getCursor,
     listCursors,
     recordRateLimitBackoff,
     listWorkItems,
     getWorkItem,
     recordWebhookReceipt,
+    findWebhookReceiptByDeliveryId,
   });
 });
 

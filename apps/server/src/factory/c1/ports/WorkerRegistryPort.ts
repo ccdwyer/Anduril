@@ -145,6 +145,10 @@ export class WorkerRegistryPort extends Context.Service<
     readonly authenticateWorkerToken: (
       workerId: WorkerId,
       bearerToken: string,
+      options?: {
+        readonly requiredKind?: "enrollment" | "short_lived";
+        readonly projectId?: ProjectId;
+      },
     ) => Effect.Effect<WorkerDescriptor, WorkerRegistryError>;
   }
 >()("t3/factory/c1/ports/WorkerRegistryPort") {}

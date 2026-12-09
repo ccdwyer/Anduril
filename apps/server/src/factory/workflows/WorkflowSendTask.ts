@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Collision-free UUIDs for durable detached task and edge identifiers across restarts.
+import * as NodeCrypto from "node:crypto";
+
 import {
   DetachedTaskId,
   FactoryRunId,
@@ -10,6 +13,7 @@ import {
   type SlotId,
   type WorkflowBudget,
   type WorkflowCompositionNodeStatus,
+  type WorkflowPin,
   type WorkflowSendTaskSpec,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -69,15 +73,28 @@ export interface HandleParentCancelledResult {
   readonly releasedSlotIds: ReadonlyArray<SlotId>;
 }
 
+const DEFAULT_MAX_DETACHED_DEPTH = 8;
+
+export interface WorkflowSendTaskInput extends WorkflowSendTaskSpec {
+  readonly depth?: number;
+  readonly ancestors?: ReadonlyArray<WorkflowPin>;
+}
+
+export interface WorkflowSendTaskOptions {
+  readonly maxDepth?: number;
+  readonly allowedWorkflows?: ReadonlyArray<WorkflowPin>;
+}
+
 /**
- * C2-10 detached `Send Task` primitive (`UNIQUE(dedup_key)` idempotency, independent budgets,
- * and `independent` vs `cancel_with_parent` cancellation policies).
+ * C2-10 detached `Send Task` primitive (project/parent-scoped `UNIQUE(project_id, parent_run_id, dedup_key)`
+ * idempotency, atomic independent budgets, depth/cycle limits, and `independent` vs `cancel_with_parent`
+ * cancellation policies).
  */
 export class WorkflowSendTask extends Context.Service<
   WorkflowSendTask,
   {
     readonly sendTask: (
-      spec: WorkflowSendTaskSpec,
+      spec: WorkflowSendTaskInput,
     ) => Effect.Effect<WorkflowSendTaskResult, FactoryWorkflowCompError>;
     readonly recordBudgetUsage: (
       runId: FactoryRunId,
@@ -205,14 +222,95 @@ const budgetRecordOfRow = (row: BudgetRow): DetachedBudgetRecord => ({
 
 const encodeUnknownJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const make = Effect.gen(function* () {
+const makeWith = Effect.fn("WorkflowSendTask.makeWith")(function* (
+  options: WorkflowSendTaskOptions = {},
+) {
   const sql = yield* SqlClient.SqlClient;
   const starter = yield* WorkflowStarterPort;
   const resources = yield* WorkflowResourceManager;
 
-  let seq = 0;
+  const maxDepth = Math.max(1, Math.trunc(options.maxDepth ?? DEFAULT_MAX_DETACHED_DEPTH));
+  const allowedPins =
+    options.allowedWorkflows !== undefined
+      ? new Set(options.allowedWorkflows.map((pin) => `${pin.workflowName}@v${pin.version}`))
+      : null;
 
-  const findExistingByDedupKey = (dedupKey: string) =>
+  const inspectAncestry = Effect.fn("WorkflowSendTask.inspectAncestry")(function* (
+    spec: WorkflowSendTaskInput,
+  ) {
+    const ancestorKeys = new Set<string>(
+      (spec.ancestors ?? []).map((pin) => `${pin.workflowName}@v${pin.version}`),
+    );
+    let cursorRunId: FactoryRunId | null = spec.parentRunId;
+    const visitedRuns = new Set<string>();
+    let walkedDepth = 0;
+
+    while (cursorRunId !== null && !visitedRuns.has(cursorRunId) && walkedDepth <= maxDepth + 2) {
+      visitedRuns.add(cursorRunId);
+
+      const statusOpt = yield* starter
+        .getRunStatus(cursorRunId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(statusOpt)) {
+        ancestorKeys.add(`${statusOpt.value.workflowName}@v${statusOpt.value.version}`);
+      }
+
+      const taskParentRows = yield* sql<{
+        readonly parent_run_id: string;
+        readonly target_workflow_name: string;
+        readonly target_version: number;
+      }>`
+        SELECT parent_run_id, target_workflow_name, target_version
+        FROM factory_workflow_detached_tasks
+        WHERE child_run_id = ${cursorRunId}
+        LIMIT 1
+      `.pipe(
+        Effect.mapError((cause) => storeError("Failed walking detached task ancestry", cause)),
+      );
+
+      if (taskParentRows[0] !== undefined) {
+        ancestorKeys.add(
+          `${taskParentRows[0].target_workflow_name}@v${taskParentRows[0].target_version}`,
+        );
+        walkedDepth += 1;
+        cursorRunId = FactoryRunId.make(taskParentRows[0].parent_run_id);
+        continue;
+      }
+
+      const callParentRows = yield* sql<{
+        readonly parent_run_id: string;
+        readonly child_workflow_name: string;
+        readonly child_version: number;
+      }>`
+        SELECT parent_run_id, child_workflow_name, child_version
+        FROM factory_workflow_calls
+        WHERE child_run_id = ${cursorRunId}
+        LIMIT 1
+      `.pipe(Effect.mapError((cause) => storeError("Failed walking call ancestry", cause)));
+
+      if (callParentRows[0] !== undefined) {
+        ancestorKeys.add(
+          `${callParentRows[0].child_workflow_name}@v${callParentRows[0].child_version}`,
+        );
+        walkedDepth += 1;
+        cursorRunId = FactoryRunId.make(callParentRows[0].parent_run_id);
+        continue;
+      }
+
+      cursorRunId = null;
+    }
+
+    return {
+      depth: Math.max(spec.depth ?? 0, walkedDepth),
+      ancestorKeys,
+    };
+  });
+
+  const findExistingByScopedDedupKey = (
+    projectId: ProjectId,
+    parentRunId: FactoryRunId,
+    dedupKey: string,
+  ) =>
     sql<{
       readonly task_id: string;
       readonly edge_id: string;
@@ -220,7 +318,9 @@ const make = Effect.gen(function* () {
     }>`
       SELECT task_id, edge_id, child_run_id
       FROM factory_workflow_detached_tasks
-      WHERE dedup_key = ${dedupKey}
+      WHERE project_id = ${projectId}
+        AND parent_run_id = ${parentRunId}
+        AND dedup_key = ${dedupKey}
     `.pipe(
       Effect.map(([row]) => row),
       Effect.mapError((cause) => storeError("Failed to look up detached task by dedup_key", cause)),
@@ -241,8 +341,35 @@ const make = Effect.gen(function* () {
         });
       }
 
-      // Fast-path dedup check: resending the same dedupKey returns existing childRunId and starts NOTHING.
-      const existingBeforeStart = yield* findExistingByDedupKey(spec.dedupKey);
+      const targetPinKey = `${spec.target.workflowName}@v${spec.target.version}`;
+      if (allowedPins !== null && !allowedPins.has(targetPinKey)) {
+        return yield* new FactoryWorkflowCompError({
+          reason: "not_found",
+          message: `Detached target workflow contract "${targetPinKey}" is not registered.`,
+        });
+      }
+
+      // S2-22: Enforce depth limit and ancestor cycle detection before starting any detached task.
+      const { depth, ancestorKeys } = yield* inspectAncestry(spec);
+      if (ancestorKeys.has(targetPinKey)) {
+        return yield* new FactoryWorkflowCompError({
+          reason: "invalid_input",
+          message: `Workflow composition cycle detected: "${targetPinKey}" is already an active ancestor of run "${spec.parentRunId}".`,
+        });
+      }
+      if (depth >= maxDepth) {
+        return yield* new FactoryWorkflowCompError({
+          reason: "invalid_input",
+          message: `Workflow composition max depth (${maxDepth}) exceeded at "${targetPinKey}" (current depth: ${depth}).`,
+        });
+      }
+
+      // Fast-path scoped dedup check: resending the same (projectId, parentRunId, dedupKey) returns existing childRunId and starts NOTHING.
+      const existingBeforeStart = yield* findExistingByScopedDedupKey(
+        spec.projectId,
+        spec.parentRunId,
+        spec.dedupKey,
+      );
       if (existingBeforeStart !== undefined) {
         return {
           taskId: DetachedTaskId.make(existingBeforeStart.task_id),
@@ -251,21 +378,6 @@ const make = Effect.gen(function* () {
           deduplicated: true,
         } satisfies WorkflowSendTaskResult;
       }
-
-      const startedAtMs = yield* Clock.currentTimeMillis;
-      const started = yield* starter
-        .startWorkflow({
-          workflowName: spec.target.workflowName,
-          version: spec.target.version,
-          idempotencyKey: spec.dedupKey,
-          input: spec.input,
-          parentRunId: spec.parentRunId,
-          projectId: spec.projectId,
-        })
-        .pipe(Effect.mapError(mapStarterError));
-
-      const taskId = DetachedTaskId.make(`detached-task:${++seq}`);
-      const edgeId = WorkflowEdgeId.make(`send-edge:${seq}`);
 
       const encodedInputJson = yield* encodeUnknownJsonString(spec.input).pipe(
         Effect.mapError(
@@ -277,8 +389,14 @@ const make = Effect.gen(function* () {
         ),
       );
 
-      // Commit detached task + independent budget atomically, honoring UNIQUE(dedup_key) on concurrent races.
-      const persisted = yield* sql
+      const startedAtMs = yield* Clock.currentTimeMillis;
+      const taskId = DetachedTaskId.make(`detached-task:${NodeCrypto.randomUUID()}`);
+      const edgeId = WorkflowEdgeId.make(`send-edge:${NodeCrypto.randomUUID()}`);
+      const preallocatedChildRunId = FactoryRunId.make(`detached-run:${NodeCrypto.randomUUID()}`);
+
+      // S2-10 & S2-21: Reserve detached task + budget rows atomically FIRST under UNIQUE(project_id, parent_run_id, dedup_key)
+      // so a failed insert NEVER orphans a started child run.
+      const reservation = yield* sql
         .withTransaction(
           Effect.gen(function* () {
             const inserted = yield* sql<{ readonly task_id: string }>`
@@ -289,11 +407,11 @@ const make = Effect.gen(function* () {
                 started_at_ms, ended_at_ms
               ) VALUES (
                 ${taskId}, ${edgeId}, ${spec.parentRunId}, ${spec.parentStepId}, ${spec.projectId},
-                ${spec.correlationId}, ${spec.dedupKey}, ${started.runId},
-                ${spec.target.workflowName}, ${started.version}, ${encodedInputJson},
-                ${spec.cancellationPolicy}, 'running', NULL, ${startedAtMs}, NULL
+                ${spec.correlationId}, ${spec.dedupKey}, ${preallocatedChildRunId},
+                ${spec.target.workflowName}, ${spec.target.version}, ${encodedInputJson},
+                ${spec.cancellationPolicy}, 'pending', NULL, ${startedAtMs}, NULL
               )
-              ON CONFLICT (dedup_key) DO NOTHING
+              ON CONFLICT (project_id, parent_run_id, dedup_key) DO NOTHING
               RETURNING task_id
             `;
 
@@ -305,14 +423,19 @@ const make = Effect.gen(function* () {
               }>`
                 SELECT task_id, edge_id, child_run_id
                 FROM factory_workflow_detached_tasks
-                WHERE dedup_key = ${spec.dedupKey}
+                WHERE project_id = ${spec.projectId}
+                  AND parent_run_id = ${spec.parentRunId}
+                  AND dedup_key = ${spec.dedupKey}
               `;
               return {
-                taskId: DetachedTaskId.make(raced!.task_id),
-                edgeId: WorkflowEdgeId.make(raced!.edge_id),
-                childRunId: FactoryRunId.make(raced!.child_run_id),
-                deduplicated: true,
-              } satisfies WorkflowSendTaskResult;
+                _tag: "Existing" as const,
+                result: {
+                  taskId: DetachedTaskId.make(raced!.task_id),
+                  edgeId: WorkflowEdgeId.make(raced!.edge_id),
+                  childRunId: FactoryRunId.make(raced!.child_run_id),
+                  deduplicated: true,
+                } satisfies WorkflowSendTaskResult,
+              };
             }
 
             yield* sql`
@@ -320,25 +443,82 @@ const make = Effect.gen(function* () {
                 run_id, task_id, project_id, max_turns, max_duration_ms, max_cost_usd,
                 turns_used, duration_ms_used, cost_usd_used, exceeded_reason, updated_at_ms
               ) VALUES (
-                ${started.runId}, ${taskId}, ${spec.projectId},
+                ${preallocatedChildRunId}, ${taskId}, ${spec.projectId},
                 ${spec.budget.maxTurns ?? null}, ${spec.budget.maxDurationMs ?? null},
                 ${spec.budget.maxCostUsd ?? null}, 0, 0, 0, NULL, ${startedAtMs}
               )
             `;
 
-            return {
-              taskId,
-              edgeId,
-              childRunId: started.runId,
-              deduplicated: started.deduplicated,
-            } satisfies WorkflowSendTaskResult;
+            return { _tag: "Reserved" as const };
           }),
         )
         .pipe(
-          Effect.mapError((cause) => storeError("Failed to persist detached Send Task", cause)),
+          Effect.mapError((cause) => storeError("Failed to reserve detached Send Task", cause)),
         );
 
-      return persisted;
+      if (reservation._tag === "Existing") {
+        return reservation.result;
+      }
+
+      const scopedStarterKey = `${encodeURIComponent(spec.projectId)}/${encodeURIComponent(spec.parentRunId)}/${encodeURIComponent(spec.dedupKey)}`;
+      const started = yield* starter
+        .startWorkflow({
+          runId: preallocatedChildRunId,
+          workflowName: spec.target.workflowName,
+          version: spec.target.version,
+          idempotencyKey: scopedStarterKey,
+          input: spec.input,
+          parentRunId: spec.parentRunId,
+          projectId: spec.projectId,
+        })
+        .pipe(
+          Effect.mapError(mapStarterError),
+          Effect.tapError((err) =>
+            sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  yield* sql`
+                    DELETE FROM factory_workflow_budgets WHERE task_id = ${taskId}
+                  `;
+                  yield* sql`
+                    DELETE FROM factory_workflow_detached_tasks WHERE task_id = ${taskId}
+                  `;
+                }),
+              )
+              .pipe(Effect.ignore, Effect.as(err)),
+          ),
+        );
+
+      const actualChildRunId = started.runId;
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
+              UPDATE factory_workflow_detached_tasks
+              SET child_run_id = ${actualChildRunId},
+                  target_version = ${started.version},
+                  status = 'running'
+              WHERE task_id = ${taskId} AND status = 'pending'
+            `;
+            if (actualChildRunId !== preallocatedChildRunId) {
+              yield* sql`
+                UPDATE factory_workflow_budgets
+                SET run_id = ${actualChildRunId}
+                WHERE task_id = ${taskId}
+              `;
+            }
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) => storeError("Failed finalizing detached Send Task", cause)),
+        );
+
+      return {
+        taskId,
+        edgeId,
+        childRunId: actualChildRunId,
+        deduplicated: started.deduplicated,
+      } satisfies WorkflowSendTaskResult;
     },
   );
 
@@ -373,45 +553,65 @@ const make = Effect.gen(function* () {
     }
 
     const nowMs = yield* Clock.currentTimeMillis;
-    const [row] = yield* sql<BudgetRow>`
-      SELECT run_id, task_id, project_id, max_turns, max_duration_ms, max_cost_usd,
-             turns_used, duration_ms_used, cost_usd_used, exceeded_reason, updated_at_ms
-      FROM factory_workflow_budgets
-      WHERE run_id = ${runId}
-    `.pipe(Effect.mapError((cause) => storeError("Failed to read detached task budget", cause)));
+    const deltaTurns = delta.turns ?? 0;
+    const deltaDurationMs = delta.durationMs ?? 0;
+    const deltaCostUsd = delta.costUsd ?? 0;
+    const isCompError = Schema.is(FactoryWorkflowCompError);
 
-    if (row === undefined) {
-      return yield* new FactoryWorkflowCompError({
-        reason: "not_found",
-        message: `No detached task budget found for run "${runId}".`,
-      });
-    }
+    // S2-21: Atomic SQL increment inside a transaction so concurrent reports NEVER lose updates.
+    const updatedRow = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [row] = yield* sql<BudgetRow>`
+            UPDATE factory_workflow_budgets
+            SET turns_used = turns_used + ${deltaTurns},
+                duration_ms_used = duration_ms_used + ${deltaDurationMs},
+                cost_usd_used = cost_usd_used + ${deltaCostUsd},
+                updated_at_ms = ${nowMs}
+            WHERE run_id = ${runId}
+            RETURNING run_id, task_id, project_id, max_turns, max_duration_ms, max_cost_usd,
+                      turns_used, duration_ms_used, cost_usd_used, exceeded_reason, updated_at_ms
+          `;
 
-    const nextTurns = row.turns_used + (delta.turns ?? 0);
-    const nextDurationMs = row.duration_ms_used + (delta.durationMs ?? 0);
-    const nextCostUsd = row.cost_usd_used + (delta.costUsd ?? 0);
+          if (row === undefined) {
+            return yield* new FactoryWorkflowCompError({
+              reason: "not_found",
+              message: `No detached task budget found for run "${runId}".`,
+            });
+          }
 
-    let exceeded: BudgetExceededReason | null = row.exceeded_reason;
-    if (exceeded === null) {
-      if (row.max_turns !== null && nextTurns > row.max_turns) {
-        exceeded = "max_turns";
-      } else if (row.max_duration_ms !== null && nextDurationMs > row.max_duration_ms) {
-        exceeded = "max_duration_ms";
-      } else if (row.max_cost_usd !== null && nextCostUsd > row.max_cost_usd) {
-        exceeded = "max_cost_usd";
-      }
-    }
+          let exceeded: BudgetExceededReason | null = row.exceeded_reason;
+          if (exceeded === null) {
+            if (row.max_turns !== null && row.turns_used > row.max_turns) {
+              exceeded = "max_turns";
+            } else if (row.max_duration_ms !== null && row.duration_ms_used > row.max_duration_ms) {
+              exceeded = "max_duration_ms";
+            } else if (row.max_cost_usd !== null && row.cost_usd_used > row.max_cost_usd) {
+              exceeded = "max_cost_usd";
+            }
+            if (exceeded !== null) {
+              yield* sql`
+                UPDATE factory_workflow_budgets
+                SET exceeded_reason = ${exceeded}, updated_at_ms = ${nowMs}
+                WHERE run_id = ${runId} AND exceeded_reason IS NULL
+              `;
+            }
+          }
 
-    yield* sql`
-      UPDATE factory_workflow_budgets
-      SET turns_used = ${nextTurns},
-          duration_ms_used = ${nextDurationMs},
-          cost_usd_used = ${nextCostUsd},
-          exceeded_reason = ${exceeded},
-          updated_at_ms = ${nowMs}
-      WHERE run_id = ${runId}
-    `.pipe(Effect.mapError((cause) => storeError("Failed to update detached task budget", cause)));
+          return {
+            ...row,
+            exceeded_reason: exceeded,
+          } satisfies BudgetRow;
+        }),
+      )
+      .pipe(
+        Effect.catchIf(
+          (err): err is Exclude<typeof err, FactoryWorkflowCompError> => !isCompError(err),
+          (cause) => Effect.fail(storeError("Failed to update detached task budget", cause)),
+        ),
+      );
 
+    const exceeded = updatedRow.exceeded_reason;
     if (exceeded !== null) {
       const reasonText = `Detached task budget exceeded (${exceeded}).`;
       const nextStatus: WorkflowCompositionNodeStatus =
@@ -431,17 +631,7 @@ const make = Effect.gen(function* () {
       });
     }
 
-    return {
-      runId: FactoryRunId.make(row.run_id),
-      taskId: DetachedTaskId.make(row.task_id),
-      projectId: row.project_id as ProjectId,
-      budget: budgetFromColumns(row),
-      turnsUsed: nextTurns,
-      durationMsUsed: nextDurationMs,
-      costUsdUsed: nextCostUsd,
-      exceededReason: null,
-      updatedAtMs: nowMs,
-    };
+    return budgetRecordOfRow(updatedRow);
   });
 
   const getBudget: WorkflowSendTask["Service"]["getBudget"] = Effect.fn(
@@ -540,4 +730,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(WorkflowSendTask, make);
+export const layer = Layer.effect(WorkflowSendTask, makeWith());
+export const layerWith = (options: WorkflowSendTaskOptions) =>
+  Layer.effect(WorkflowSendTask, makeWith(options));

@@ -203,12 +203,12 @@ describe("Milestone C2 Wave 2 real-SQLite E2E integration", () => {
         const intakeLedger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
           SELECT migration_id, name FROM factory_intake_sql_migrations ORDER BY migration_id ASC
         `;
-        assert.strictEqual(intakeLedger.length, 4);
+        assert.strictEqual(intakeLedger.length, 5);
 
         const workflowLedger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
           SELECT migration_id, name FROM factory_workflow_sql_migrations ORDER BY migration_id ASC
         `;
-        assert.strictEqual(workflowLedger.length, 1);
+        assert.strictEqual(workflowLedger.length, 2);
 
         const tables = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master

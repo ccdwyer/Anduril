@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 IDs for replay-stable workflow Call edges across restarts.
+import * as NodeCrypto from "node:crypto";
+
 import {
   FactoryRunId,
   FactoryWorkflowCompError,
@@ -48,23 +51,32 @@ export interface WorkflowCallRecord {
   readonly endedAtMs: number | null;
 }
 
+const DEFAULT_MAX_COMPOSITION_DEPTH = 8;
+
+export interface WorkflowCallInput extends WorkflowCallSpec {
+  readonly depth?: number;
+  readonly ancestors?: ReadonlyArray<WorkflowPin>;
+}
+
 export interface WorkflowCallOptions {
   readonly contracts?: ReadonlyArray<ChildWorkflowSchemaContract>;
+  readonly maxDepth?: number;
+  readonly requireRegisteredContract?: boolean;
 }
 
 /**
  * C2-9 version-pinned synchronous child `Call` primitive with typed schema validation,
- * pre-call slot handoff, immediate cancel/timeout propagation, and SQLite edge persistence.
+ * pre-call slot handoff, immediate cancel/timeout propagation, depth/cycle limits, and SQLite edge persistence.
  */
 export class WorkflowCall extends Context.Service<
   WorkflowCall,
   {
     readonly registerContract: (contract: ChildWorkflowSchemaContract) => Effect.Effect<void>;
     readonly callChild: (
-      spec: WorkflowCallSpec,
+      spec: WorkflowCallInput,
     ) => Effect.Effect<WorkflowCallResult, FactoryWorkflowCompError>;
     readonly callTyped: <I, O>(
-      spec: WorkflowCallSpec,
+      spec: WorkflowCallInput,
       schemas: {
         readonly inputSchema: Schema.Top & { readonly Type: I };
         readonly outputSchema: Schema.Top & { readonly Type: O };
@@ -127,7 +139,11 @@ const storeError = (message: string, cause: unknown): FactoryWorkflowCompError =
 
 const contractKey = (pin: WorkflowPin): string => `${pin.workflowName}@v${pin.version}`;
 
+const sha256Prefix = (value: string, length = 24): string =>
+  NodeCrypto.createHash("sha256").update(value, "utf8").digest("hex").slice(0, length);
+
 const encodeUnknownJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeUnknownJsonString = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 
 const decodeWithSchema = <A>(
   schema: Schema.Top & { readonly Type: A },
@@ -151,7 +167,8 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
   const starter = yield* WorkflowStarterPort;
   const resources = yield* WorkflowResourceManager;
 
-  let edgeSeq = 0;
+  const maxDepth = Math.max(1, Math.trunc(options.maxDepth ?? DEFAULT_MAX_COMPOSITION_DEPTH));
+  const requireRegisteredContract = options.requireRegisteredContract ?? false;
   const contractsByKey = new Map<string, ChildWorkflowSchemaContract>();
   const registeredVersionsByName = new Map<string, Set<number>>();
 
@@ -172,8 +189,80 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
     addContract(contract);
   });
 
+  const inspectAncestry = Effect.fn("WorkflowCall.inspectAncestry")(function* (
+    spec: WorkflowCallInput,
+  ) {
+    const ancestorKeys = new Set<string>((spec.ancestors ?? []).map((pin) => contractKey(pin)));
+    let computedDepth = spec.depth ?? 0;
+    let cursorRunId: FactoryRunId | null = spec.parentRunId;
+    const visitedRuns = new Set<string>();
+    let walkedDepth = 0;
+
+    while (cursorRunId !== null && !visitedRuns.has(cursorRunId) && walkedDepth <= maxDepth + 2) {
+      visitedRuns.add(cursorRunId);
+
+      // Check starter metadata for the current run (catches depth-1 self-calls from root runs).
+      const statusOpt = yield* starter
+        .getRunStatus(cursorRunId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(statusOpt)) {
+        ancestorKeys.add(`${statusOpt.value.workflowName}@v${statusOpt.value.version}`);
+      }
+
+      const callParentRows = yield* sql<{
+        readonly parent_run_id: string;
+        readonly child_workflow_name: string;
+        readonly child_version: number;
+      }>`
+        SELECT parent_run_id, child_workflow_name, child_version
+        FROM factory_workflow_calls
+        WHERE child_run_id = ${cursorRunId}
+        LIMIT 1
+      `.pipe(Effect.mapError((cause) => storeError("Failed walking call ancestry", cause)));
+
+      if (callParentRows[0] !== undefined) {
+        ancestorKeys.add(
+          `${callParentRows[0].child_workflow_name}@v${callParentRows[0].child_version}`,
+        );
+        walkedDepth += 1;
+        cursorRunId = FactoryRunId.make(callParentRows[0].parent_run_id);
+        continue;
+      }
+
+      const taskParentRows = yield* sql<{
+        readonly parent_run_id: string;
+        readonly target_workflow_name: string;
+        readonly target_version: number;
+      }>`
+        SELECT parent_run_id, target_workflow_name, target_version
+        FROM factory_workflow_detached_tasks
+        WHERE child_run_id = ${cursorRunId}
+        LIMIT 1
+      `.pipe(
+        Effect.mapError((cause) => storeError("Failed walking detached task ancestry", cause)),
+      );
+
+      if (taskParentRows[0] !== undefined) {
+        ancestorKeys.add(
+          `${taskParentRows[0].target_workflow_name}@v${taskParentRows[0].target_version}`,
+        );
+        walkedDepth += 1;
+        cursorRunId = FactoryRunId.make(taskParentRows[0].parent_run_id);
+        continue;
+      }
+
+      cursorRunId = null;
+    }
+
+    computedDepth = Math.max(computedDepth, walkedDepth);
+    return {
+      depth: computedDepth,
+      ancestorKeys,
+    };
+  });
+
   const executeCall = Effect.fn("WorkflowCall.executeCall")(function* (
-    spec: WorkflowCallSpec,
+    spec: WorkflowCallInput,
     explicitSchemas?: {
       readonly inputSchema: Schema.Top;
       readonly outputSchema: Schema.Top;
@@ -186,6 +275,22 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
       });
     }
 
+    // S2-22: Enforce depth limit and ancestor cycle detection before any side effects.
+    const { depth, ancestorKeys } = yield* inspectAncestry(spec);
+    const targetPinKey = contractKey(spec.child);
+    if (ancestorKeys.has(targetPinKey)) {
+      return yield* new FactoryWorkflowCompError({
+        reason: "invalid_input",
+        message: `Workflow composition cycle detected: "${targetPinKey}" is already an active ancestor of run "${spec.parentRunId}".`,
+      });
+    }
+    if (depth >= maxDepth) {
+      return yield* new FactoryWorkflowCompError({
+        reason: "invalid_input",
+        message: `Workflow composition max depth (${maxDepth}) exceeded at "${targetPinKey}" (current depth: ${depth}).`,
+      });
+    }
+
     // Enforce exact version pin against registered contracts so a Call never floats to latest.
     const knownVersions = registeredVersionsByName.get(spec.child.workflowName);
     if (knownVersions !== undefined && !knownVersions.has(spec.child.version)) {
@@ -194,8 +299,18 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
         message: `Child workflow "${spec.child.workflowName}" is pinned to v${spec.child.version}, which is not registered (available: ${[...knownVersions].sort((a, b) => a - b).join(", ")}).`,
       });
     }
+    if (
+      (requireRegisteredContract || registeredVersionsByName.size > 0) &&
+      explicitSchemas === undefined &&
+      !contractsByKey.has(targetPinKey)
+    ) {
+      return yield* new FactoryWorkflowCompError({
+        reason: "not_found",
+        message: `Child workflow contract "${targetPinKey}" is not registered.`,
+      });
+    }
 
-    const registeredContract = contractsByKey.get(contractKey(spec.child));
+    const registeredContract = contractsByKey.get(targetPinKey);
     const inputSchema = explicitSchemas?.inputSchema ?? registeredContract?.inputSchema;
     const outputSchema = explicitSchemas?.outputSchema ?? registeredContract?.outputSchema;
 
@@ -203,27 +318,54 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
       yield* decodeWithSchema(
         inputSchema as Schema.Top & { readonly Type: unknown },
         spec.input,
-        `input for ${contractKey(spec.child)}`,
+        `input for ${targetPinKey}`,
       );
     }
 
+    // S2-10: Deterministic replay-stable logical key, edge ID, and pre-allocated childRunId (no process-local counters).
+    const idempotencyKey = `${encodeURIComponent(spec.parentRunId)}/${encodeURIComponent(spec.parentStepId)}/${encodeURIComponent(targetPinKey)}`;
+    const existingRows = yield* sql<CallRow & { readonly output_json: string | null }>`
+      SELECT edge_id, parent_run_id, parent_step_id, project_id, child_run_id,
+             child_workflow_name, child_version, idempotency_key, output_json, timeout_ms,
+             slot_handoff, slot_id, slot_transferred, status, error_message,
+             started_at_ms, ended_at_ms
+      FROM factory_workflow_calls
+      WHERE idempotency_key = ${idempotencyKey}
+      LIMIT 1
+    `.pipe(
+      Effect.mapError((cause) =>
+        storeError("Failed looking up existing workflow call edge", cause),
+      ),
+    );
+
+    const existingEdge = existingRows[0];
+    if (existingEdge !== undefined && existingEdge.status === "completed") {
+      const decodedOutput: Schema.Json =
+        existingEdge.output_json === null
+          ? null
+          : yield* decodeUnknownJsonString(existingEdge.output_json).pipe(
+              Effect.orElseSucceed(() => null as Schema.Json),
+            );
+      return {
+        edgeId: WorkflowEdgeId.make(existingEdge.edge_id),
+        childRunId: FactoryRunId.make(existingEdge.child_run_id),
+        version: existingEdge.child_version,
+        output: decodedOutput,
+        slotTransferred: existingEdge.slot_transferred === 1,
+        status: existingEdge.status,
+      } satisfies WorkflowCallResult;
+    }
+
     const startedAtMs = yield* Clock.currentTimeMillis;
-    const edgeId = WorkflowEdgeId.make(`call-edge:${++edgeSeq}`);
-    const pendingChildRunId = FactoryRunId.make(`call-pending:${edgeId}`);
-    const idempotencyKey = `${spec.parentRunId}/${spec.parentStepId}/${spec.child.workflowName}@v${spec.child.version}/${edgeId}`;
-
-    // Perform pre-call slot release or atomic transfer BEFORE invoking the child so single-slot parents never deadlock.
-    const handoff = yield* resources.prepareSlotHandoff({
-      edgeId,
-      parentRunId: spec.parentRunId,
-      childRunId: pendingChildRunId,
-      childStepId: spec.parentStepId,
-      projectId: spec.projectId,
-      slotHandoff: spec.slotHandoff,
-      slotId: spec.slotId,
-    });
-
-    const slotTransferred = handoff.slotTransferred;
+    const digest = sha256Prefix(idempotencyKey);
+    const edgeId =
+      existingEdge !== undefined
+        ? WorkflowEdgeId.make(existingEdge.edge_id)
+        : WorkflowEdgeId.make(`call-edge:${digest}`);
+    const preallocatedChildRunId =
+      existingEdge !== undefined
+        ? FactoryRunId.make(existingEdge.child_run_id)
+        : FactoryRunId.make(`child-run:${digest}`);
 
     const encodedInputJson = yield* encodeUnknownJsonString(spec.input).pipe(
       Effect.mapError(
@@ -235,23 +377,37 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
       ),
     );
 
-    yield* sql`
-      INSERT INTO factory_workflow_calls (
-        edge_id, parent_run_id, parent_step_id, project_id, child_run_id,
-        child_workflow_name, child_version, idempotency_key, input_json,
-        output_json, timeout_ms, slot_handoff, slot_id, slot_transferred,
-        status, error_message, started_at_ms, ended_at_ms
-      ) VALUES (
-        ${edgeId}, ${spec.parentRunId}, ${spec.parentStepId}, ${spec.projectId},
-        ${pendingChildRunId}, ${spec.child.workflowName}, ${spec.child.version},
-        ${idempotencyKey}, ${encodedInputJson}, NULL, ${spec.timeoutMs},
-        ${spec.slotHandoff}, ${spec.slotId}, ${slotTransferred ? 1 : 0},
-        'running', NULL, ${startedAtMs}, NULL
-      )
-    `.pipe(Effect.mapError((cause) => storeError("Failed to insert workflow call edge", cause)));
+    // S2-10 & S2-11: Insert the Call edge with the real pre-allocated childRunId BEFORE slot handoff.
+    if (existingEdge === undefined) {
+      yield* sql`
+        INSERT INTO factory_workflow_calls (
+          edge_id, parent_run_id, parent_step_id, project_id, child_run_id,
+          child_workflow_name, child_version, idempotency_key, input_json,
+          output_json, timeout_ms, slot_handoff, slot_id, slot_transferred,
+          status, error_message, started_at_ms, ended_at_ms
+        ) VALUES (
+          ${edgeId}, ${spec.parentRunId}, ${spec.parentStepId}, ${spec.projectId},
+          ${preallocatedChildRunId}, ${spec.child.workflowName}, ${spec.child.version},
+          ${idempotencyKey}, ${encodedInputJson}, NULL, ${spec.timeoutMs},
+          ${spec.slotHandoff}, ${spec.slotId}, 0,
+          'running', NULL, ${startedAtMs}, NULL
+        )
+      `.pipe(Effect.mapError((cause) => storeError("Failed to insert workflow call edge", cause)));
+    } else {
+      yield* sql`
+        UPDATE factory_workflow_calls
+        SET status = 'running', error_message = NULL, ended_at_ms = NULL
+        WHERE edge_id = ${edgeId}
+      `.pipe(
+        Effect.mapError((cause) =>
+          storeError("Failed resetting retried workflow call edge", cause),
+        ),
+      );
+    }
 
-    let resolvedChildRunId: FactoryRunId = pendingChildRunId;
+    let resolvedChildRunId: FactoryRunId = preallocatedChildRunId;
 
+    // S2-11: Guard terminal updates with `AND status IN ('pending', 'running')` so cancelled edges are never overwritten.
     const persistTerminal = Effect.fn("WorkflowCall.persistTerminal")(function* (
       status: WorkflowCompositionNodeStatus,
       outputJson: string | null,
@@ -266,21 +422,45 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
             error_message = ${errorMessage},
             ended_at_ms = COALESCE(ended_at_ms, ${endedAtMs})
         WHERE edge_id = ${edgeId}
+          AND status IN ('pending', 'running')
       `.pipe(Effect.ignore);
     });
 
     const cleanupChildResources = Effect.gen(function* () {
       yield* resources.releaseRunResources(resolvedChildRunId, "call_finished").pipe(Effect.ignore);
-      if (resolvedChildRunId !== pendingChildRunId) {
+      if (resolvedChildRunId !== preallocatedChildRunId) {
         yield* resources
-          .releaseRunResources(pendingChildRunId, "call_finished")
+          .releaseRunResources(preallocatedChildRunId, "call_finished")
           .pipe(Effect.ignore);
       }
     });
 
+    // S2-10: Perform slot handoff INSIDE the Effect.ensuring(cleanupChildResources) scope so no slot ever leaks.
     return yield* Effect.gen(function* () {
+      const handoff = yield* resources.prepareSlotHandoff({
+        edgeId,
+        parentRunId: spec.parentRunId,
+        childRunId: preallocatedChildRunId,
+        childStepId: spec.parentStepId,
+        projectId: spec.projectId,
+        slotHandoff: spec.slotHandoff,
+        slotId: spec.slotId,
+      });
+      const slotTransferred = handoff.slotTransferred;
+
+      if (slotTransferred) {
+        yield* sql`
+          UPDATE factory_workflow_calls
+          SET slot_transferred = 1
+          WHERE edge_id = ${edgeId}
+        `.pipe(
+          Effect.mapError((cause) => storeError("Failed updating slot_transferred flag", cause)),
+        );
+      }
+
       const invokedOption = yield* starter
         .invokeChildWorkflow({
+          childRunId: preallocatedChildRunId,
           parentRunId: spec.parentRunId,
           parentStepId: spec.parentStepId,
           projectId: spec.projectId,
@@ -299,17 +479,19 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
         yield* persistTerminal(
           "timed_out",
           null,
-          `Child workflow ${contractKey(spec.child)} timed out after ${spec.timeoutMs} ms.`,
+          `Child workflow ${targetPinKey} timed out after ${spec.timeoutMs} ms.`,
         );
         return yield* new FactoryWorkflowCompError({
           reason: "timeout",
-          message: `Child workflow ${contractKey(spec.child)} timed out after ${spec.timeoutMs} ms.`,
+          message: `Child workflow ${targetPinKey} timed out after ${spec.timeoutMs} ms.`,
         });
       }
 
       const invoked = invokedOption.value;
-      resolvedChildRunId = invoked.runId;
-      yield* resources.bindChildRunAliases(pendingChildRunId, invoked.runId);
+      if (invoked.runId !== preallocatedChildRunId) {
+        resolvedChildRunId = invoked.runId;
+        yield* resources.bindChildRunAliases(preallocatedChildRunId, invoked.runId);
+      }
 
       if (invoked.version !== spec.child.version) {
         yield* starter.cancelRun(invoked.runId, "version_mismatch").pipe(Effect.ignore);
@@ -329,7 +511,7 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
         validatedOutput = (yield* decodeWithSchema(
           outputSchema as Schema.Top & { readonly Type: Schema.Json },
           invoked.output,
-          `output for ${contractKey(spec.child)}`,
+          `output for ${targetPinKey}`,
         ).pipe(
           Effect.tapError((err) => persistTerminal("failed", null, err.message)),
         )) as Schema.Json;
@@ -366,7 +548,7 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
           yield* persistTerminal(
             "cancelled",
             null,
-            `Child workflow ${contractKey(spec.child)} cancelled by parent interruption.`,
+            `Child workflow ${targetPinKey} cancelled by parent interruption.`,
           );
         }),
       ),
@@ -381,7 +563,7 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
   );
 
   const callTyped: WorkflowCall["Service"]["callTyped"] = <I, O>(
-    spec: WorkflowCallSpec,
+    spec: WorkflowCallInput,
     schemas: {
       readonly inputSchema: Schema.Top & { readonly Type: I };
       readonly outputSchema: Schema.Top & { readonly Type: O };

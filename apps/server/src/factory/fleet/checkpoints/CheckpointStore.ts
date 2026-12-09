@@ -50,6 +50,7 @@ interface CheckpointRow {
   readonly step_id: string;
   readonly attempt_id: string;
   readonly source_worker_id: string;
+  readonly lease_fence?: number | null;
   readonly source_commit: string;
   readonly dependency_lock_hash: string;
   readonly uncommitted_diff_sha256: string;
@@ -144,8 +145,14 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
       // 1. Refuse revoked source worker before scanning or persisting any bytes.
       yield* ensureWorkerNotRevoked(input.sourceWorkerId, "save", input.checkpointId);
 
-      // 2. Enforce active lease fence when LeasePort is mounted.
-      if (Option.isSome(leasePortOpt)) {
+      // 2. Enforce active lease fence AND derive/verify project, request, run from the active lease row.
+      let authoritativeProjectId = input.projectId;
+      let authoritativeRequestId = input.requestId;
+      let authoritativeRunId = input.runId;
+      let authoritativeAttemptId = input.attemptId;
+
+      const verifySaveLease = Effect.gen(function* () {
+        if (Option.isNone(leasePortOpt)) return;
         const fenceCheck = yield* leasePortOpt.value
           .verifyActiveFence({
             stepId: input.stepId,
@@ -164,14 +171,62 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
               `Lease fence ${input.leaseFence} rejected for checkpoint save on step ${input.stepId}.`,
           });
         }
-      }
+
+        const activeLeaseOpt = yield* leasePortOpt.value
+          .getActiveLease(input.stepId)
+          .pipe(Effect.mapError(storeError(input.checkpointId)));
+        if (Option.isNone(activeLeaseOpt)) {
+          return yield* new CheckpointPortError({
+            reason: "stale_fence",
+            ...(input.checkpointId === undefined ? {} : { checkpointId: input.checkpointId }),
+            message: `No active lease found for step ${input.stepId} during checkpoint save.`,
+          });
+        }
+        const activeLease = activeLeaseOpt.value;
+        if (
+          activeLease.workerId !== input.sourceWorkerId ||
+          activeLease.fenceToken !== input.leaseFence
+        ) {
+          return yield* new CheckpointPortError({
+            reason: "stale_fence",
+            ...(input.checkpointId === undefined ? {} : { checkpointId: input.checkpointId }),
+            message: `Active lease on step ${input.stepId} is not held by worker ${input.sourceWorkerId} with fence ${input.leaseFence}.`,
+          });
+        }
+        if (
+          input.projectId !== activeLease.projectId ||
+          input.requestId !== activeLease.requestId ||
+          input.runId !== activeLease.runId
+        ) {
+          return yield* new CheckpointPortError({
+            reason: "not_permitted",
+            ...(input.checkpointId === undefined ? {} : { checkpointId: input.checkpointId }),
+            message: `Checkpoint scope (project=${input.projectId}, request=${input.requestId}, run=${input.runId}) does not match active lease ${activeLease.leaseId} (project=${activeLease.projectId}, request=${activeLease.requestId}, run=${activeLease.runId}).`,
+          });
+        }
+        authoritativeProjectId = activeLease.projectId;
+        authoritativeRequestId = activeLease.requestId;
+        authoritativeRunId = activeLease.runId;
+        authoritativeAttemptId = activeLease.attemptId;
+      });
+
+      yield* verifySaveLease;
 
       // 3. Mandatory secret scan BEFORE any bytes are persisted to disk or SQLite.
       yield* scanner.assertSecretFree(
         {
           sourceCommit: input.sourceCommit,
+          dependencyLockHash: input.dependencyLockHash,
           turnSummary: input.turnSummary,
           openWaits: input.openWaits,
+          extraManifestFields: [
+            authoritativeProjectId,
+            authoritativeRequestId,
+            authoritativeRunId,
+            input.stepId,
+            authoritativeAttemptId,
+            input.sourceWorkerId,
+          ],
           uncommittedDiffBytes: input.uncommittedDiffBytes,
         },
         input.checkpointId,
@@ -187,11 +242,11 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
         try: () =>
           decodeCheckpointManifest({
             checkpointId,
-            projectId: input.projectId,
-            requestId: input.requestId,
-            runId: input.runId,
+            projectId: authoritativeProjectId,
+            requestId: authoritativeRequestId,
+            runId: authoritativeRunId,
             stepId: input.stepId,
-            attemptId: input.attemptId,
+            attemptId: authoritativeAttemptId,
             sourceWorkerId: input.sourceWorkerId,
             sourceCommit: input.sourceCommit,
             dependencyLockHash: input.dependencyLockHash,
@@ -230,34 +285,48 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
         () => fs.remove(tempPath, { force: true }).pipe(Effect.ignore),
       );
 
-      // 6. Persist manifest row in `factory_checkpoints`.
+      // 6. Re-verify active fence and persist manifest row + lease_fence atomically in SQLite.
       const openWaitsJson = encodeOpenWaitsJson(manifest.openWaits);
-      yield* sql`
-        INSERT INTO factory_checkpoints (
-          checkpoint_id, project_id, request_id, run_id, step_id, attempt_id,
-          source_worker_id, source_commit, dependency_lock_hash, uncommitted_diff_sha256,
-          uncommitted_diff_bytes, intent_revision, turn_summary, open_waits_json,
-          secret_scan_passed, diff_rel_path, created_at_ms
-        ) VALUES (
-          ${manifest.checkpointId},
-          ${manifest.projectId},
-          ${manifest.requestId},
-          ${manifest.runId},
-          ${manifest.stepId},
-          ${manifest.attemptId},
-          ${manifest.sourceWorkerId},
-          ${manifest.sourceCommit},
-          ${manifest.dependencyLockHash},
-          ${manifest.uncommittedDiffSha256},
-          ${manifest.uncommittedDiffBytes},
-          ${manifest.intentRevision},
-          ${manifest.turnSummary},
-          ${openWaitsJson},
-          1,
-          ${diffRelPath},
-          ${manifest.createdAtMs}
+      const isCheckpointError = Schema.is(CheckpointPortError);
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* verifySaveLease;
+            yield* sql`
+              INSERT INTO factory_checkpoints (
+                checkpoint_id, project_id, request_id, run_id, step_id, attempt_id,
+                source_worker_id, lease_fence, source_commit, dependency_lock_hash, uncommitted_diff_sha256,
+                uncommitted_diff_bytes, intent_revision, turn_summary, open_waits_json,
+                secret_scan_passed, diff_rel_path, created_at_ms
+              ) VALUES (
+                ${manifest.checkpointId},
+                ${manifest.projectId},
+                ${manifest.requestId},
+                ${manifest.runId},
+                ${manifest.stepId},
+                ${manifest.attemptId},
+                ${manifest.sourceWorkerId},
+                ${input.leaseFence},
+                ${manifest.sourceCommit},
+                ${manifest.dependencyLockHash},
+                ${manifest.uncommittedDiffSha256},
+                ${manifest.uncommittedDiffBytes},
+                ${manifest.intentRevision},
+                ${manifest.turnSummary},
+                ${openWaitsJson},
+                1,
+                ${diffRelPath},
+                ${manifest.createdAtMs}
+              )
+            `;
+          }),
         )
-      `.pipe(Effect.mapError(storeError(checkpointId)));
+        .pipe(
+          Effect.catchIf(
+            (err): err is Exclude<typeof err, CheckpointPortError> => !isCheckpointError(err),
+            (cause) => Effect.fail(storeError(checkpointId)(cause)),
+          ),
+        );
 
       return manifest;
     },
@@ -351,20 +420,52 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
 
     const { manifest, diffBytes } = yield* readDiffBundle(input.checkpointId);
 
-    // If LeasePort is present and the target worker holds an active lease on this step, verify the fence matches.
+    // Require an active lease held by targetWorkerId on manifest.stepId with matching project & fenceToken.
     if (Option.isSome(leasePortOpt)) {
+      const fenceCheck = yield* leasePortOpt.value
+        .verifyActiveFence({
+          stepId: manifest.stepId,
+          fenceToken: input.leaseFence,
+          workerId: input.targetWorkerId,
+        })
+        .pipe(Effect.mapError(storeError(input.checkpointId)));
+
+      if (!fenceCheck.valid) {
+        return yield* new CheckpointPortError({
+          reason: fenceCheck.reason === "worker_revoked" ? "worker_revoked" : "stale_fence",
+          checkpointId: input.checkpointId,
+          message:
+            fenceCheck.message ??
+            `Active lease required for worker ${input.targetWorkerId} with fence ${input.leaseFence} to restore checkpoint ${input.checkpointId}.`,
+        });
+      }
+
       const activeLeaseOpt = yield* leasePortOpt.value
         .getActiveLease(manifest.stepId)
         .pipe(Effect.mapError(storeError(input.checkpointId)));
+      if (Option.isNone(activeLeaseOpt)) {
+        return yield* new CheckpointPortError({
+          reason: "stale_fence",
+          checkpointId: input.checkpointId,
+          message: `No active lease exists for step ${manifest.stepId} to restore checkpoint ${input.checkpointId}.`,
+        });
+      }
+      const activeLease = activeLeaseOpt.value;
       if (
-        Option.isSome(activeLeaseOpt) &&
-        activeLeaseOpt.value.workerId === input.targetWorkerId &&
-        activeLeaseOpt.value.fenceToken !== input.leaseFence
+        activeLease.workerId !== input.targetWorkerId ||
+        activeLease.fenceToken !== input.leaseFence
       ) {
         return yield* new CheckpointPortError({
           reason: "stale_fence",
           checkpointId: input.checkpointId,
-          message: `Stale lease fence ${input.leaseFence} for target worker ${input.targetWorkerId} on step ${manifest.stepId}.`,
+          message: `Stale lease fence ${input.leaseFence} or non-owner worker ${input.targetWorkerId} for step ${manifest.stepId}.`,
+        });
+      }
+      if (activeLease.projectId !== manifest.projectId) {
+        return yield* new CheckpointPortError({
+          reason: "not_permitted",
+          checkpointId: input.checkpointId,
+          message: `Active lease project ${activeLease.projectId} does not match checkpoint project ${manifest.projectId}.`,
         });
       }
     }

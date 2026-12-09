@@ -18,7 +18,10 @@ describe("WorkflowCompositionMigrations", () => {
         assert.isTrue(yield* hasPendingWorkflowCompositionMigrations());
 
         const applied = yield* runWorkflowCompositionMigrations();
-        assert.deepStrictEqual(applied, [[1, "FactoryWorkflowComposition"]]);
+        assert.deepStrictEqual(applied, [
+          [1, "FactoryWorkflowComposition"],
+          [2, "FactoryWorkflowDurability"],
+        ]);
         assert.isFalse(yield* hasPendingWorkflowCompositionMigrations());
 
         const tables = yield* sql<{ readonly name: string }>`

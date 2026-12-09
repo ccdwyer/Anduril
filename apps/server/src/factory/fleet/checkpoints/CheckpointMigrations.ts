@@ -70,8 +70,17 @@ const migration0001 = Effect.gen(function* () {
   `;
 });
 
+const migration0002 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    ALTER TABLE factory_checkpoints
+    ADD COLUMN lease_fence INTEGER CHECK (lease_fence IS NULL OR lease_fence > 0)
+  `;
+});
+
 const CHECKPOINT_MIGRATIONS = {
   "1_Checkpoints": migration0001,
+  "2_CheckpointLeaseFence": migration0002,
 };
 
 const loader = Migrator.fromRecord(CHECKPOINT_MIGRATIONS);

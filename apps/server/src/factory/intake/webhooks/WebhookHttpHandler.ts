@@ -17,7 +17,11 @@ import {
 } from "../../c2/ports/C2Gateways.ts";
 import { IntakePluginRegistryPort } from "../../c2/ports/IntakePluginRegistryPort.ts";
 import { IntakeStorePort, type IntakeBatchItemInput } from "../../c2/ports/IntakeStorePort.ts";
-import type { ResolveIntakeSecretsInput } from "../core/IntakePollerScheduler.ts";
+import {
+  ALLOWED_INTAKE_SECRET_ENV_PREFIX,
+  isAllowedIntakeSecretEnvRef,
+  type ResolveIntakeSecretsInput,
+} from "../core/IntakePollerScheduler.ts";
 import { PayloadRedactor } from "../redaction/PayloadRedactor.ts";
 import { SignatureVerifier, lookupHeaderCaseInsensitive } from "./SignatureVerifier.ts";
 
@@ -35,7 +39,11 @@ const defaultResolveSecrets = Effect.fn("WebhookHttpHandler.defaultResolveSecret
 ): Effect.fn.Return<Readonly<Record<string, string>>> {
   const resolved: Record<string, string> = {};
   for (const [secretName, envRef] of Object.entries(input.secretBindings)) {
-    const valueOpt = yield* Config.String(envRef).pipe(
+    const trimmedRef = envRef.trim();
+    if (!isAllowedIntakeSecretEnvRef(trimmedRef)) {
+      continue;
+    }
+    const valueOpt = yield* Config.String(trimmedRef).pipe(
       Config.option,
       Effect.orElseSucceed(() => Option.none<string>()),
     );
@@ -112,6 +120,20 @@ const make = Effect.fn("WebhookHttpHandler.make")(function* (
       }
     }
 
+    // S2-14: When using default env secret resolution, reject bindings referencing env vars outside FACTORY_INTAKE_*.
+    if (options.resolveSecrets === undefined) {
+      for (const [secretName, envRef] of Object.entries(secretBindings)) {
+        if (!isAllowedIntakeSecretEnvRef(envRef)) {
+          return {
+            _tag: "Error",
+            status: 403,
+            code: "disallowed_secret_ref",
+            message: `Secret binding "${secretName}" references disallowed env var "${envRef}"; references must match ${ALLOWED_INTAKE_SECRET_ENV_PREFIX}*.`,
+          };
+        }
+      }
+    }
+
     const secrets = yield* resolveSecrets({
       projectId: input.projectId,
       pluginName,
@@ -159,6 +181,38 @@ const make = Effect.fn("WebhookHttpHandler.make")(function* (
         code: "webhook_not_supported",
         message: `Intake plugin "${pluginName}" does not implement parseWebhook().`,
       };
+    }
+
+    // S2-23: Deduplicate verified deliveries by real delivery ID BEFORE ingesting so replayed
+    // deliveries leave work-item occurrence_count unchanged.
+    const deliveryId =
+      lookupHeaderCaseInsensitive(input.headers, "x-webhook-delivery-id") ??
+      lookupHeaderCaseInsensitive(input.headers, "x-github-delivery") ??
+      lookupHeaderCaseInsensitive(input.headers, "request-id") ??
+      lookupHeaderCaseInsensitive(input.headers, "x-request-id") ??
+      null;
+
+    if (
+      deliveryId !== null &&
+      deliveryId.trim().length > 0 &&
+      store.findWebhookReceiptByDeliveryId !== undefined
+    ) {
+      const existingReceiptOpt = yield* store
+        .findWebhookReceiptByDeliveryId(input.projectId, pluginName, deliveryId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(existingReceiptOpt)) {
+        return {
+          _tag: "Json",
+          status: 202,
+          body: {
+            accepted: true,
+            replayedDelivery: true,
+            createdCount: 0,
+            deduplicatedCount: existingReceiptOpt.value.workItemIds.length,
+            workItemIds: [...existingReceiptOpt.value.workItemIds],
+          },
+        };
+      }
     }
 
     const parsedEvents = yield* Effect.tryPromise({
@@ -229,13 +283,6 @@ const make = Effect.fn("WebhookHttpHandler.make")(function* (
         message: ingested.message,
       };
     }
-
-    const deliveryId =
-      lookupHeaderCaseInsensitive(input.headers, "x-webhook-delivery-id") ??
-      lookupHeaderCaseInsensitive(input.headers, "x-github-delivery") ??
-      lookupHeaderCaseInsensitive(input.headers, "sentry-hook-resource") ??
-      lookupHeaderCaseInsensitive(input.headers, "x-request-id") ??
-      null;
 
     yield* store
       .recordWebhookReceipt({

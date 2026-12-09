@@ -11,6 +11,7 @@ RESOLUTION="${FACTORY_XVFB_RESOLUTION:-1440x900x24}"
 STATE_DIR="${FACTORY_STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/software-factory/linux-web}"
 PROFILE_DIR="${STATE_DIR}/browser-profile"
 PID_FILE="${STATE_DIR}/xvfb.pid"
+XAUTH_FILE="${STATE_DIR}/Xauthority"
 CHROMIUM_BIN="${FACTORY_CHROMIUM_BIN:-}"
 ACTION="start"
 DRY_RUN=0
@@ -51,6 +52,7 @@ while [[ $# -gt 0 ]]; do
       STATE_DIR="$2"
       PROFILE_DIR="${STATE_DIR}/browser-profile"
       PID_FILE="${STATE_DIR}/xvfb.pid"
+      XAUTH_FILE="${STATE_DIR}/Xauthority"
       shift 2
       ;;
     --chromium-bin)
@@ -113,7 +115,8 @@ if [[ "${ACTION}" == "teardown" ]]; then
     rm -f "${PID_FILE}"
   fi
   rm -rf "${PROFILE_DIR}" "${STATE_DIR}/tmp"
-  printf '{"ok":true,"action":"teardown","display":%s,"profileWiped":true,"capabilities":%s}\n' \
+  rm -f "${XAUTH_FILE}"
+  printf '{"ok":true,"action":"teardown","display":%s,"profileWiped":true,"xauthWiped":true,"capabilities":%s}\n' \
     "\"${DISPLAY_NUM}\"" "${WEB_ONLY_CAPABILITIES_JSON}"
   exit 0
 fi
@@ -130,7 +133,7 @@ if [[ -n "${FOUND_CHROMIUM}" ]]; then
 fi
 
 if [[ "${ACTION}" == "check" || "${DRY_RUN}" -eq 1 ]]; then
-  printf '{"ok":%s,"display":%s,"resolution":%s,"xvfbAvailable":%s,"chromiumAvailable":%s,"chromiumBin":%s,"profileDir":%s,"capabilities":%s}\n' \
+  printf '{"ok":%s,"display":%s,"resolution":%s,"xvfbAvailable":%s,"chromiumAvailable":%s,"chromiumBin":%s,"profileDir":%s,"xauthFile":%s,"capabilities":%s}\n' \
     "$([[ "${HAS_XVFB}" -eq 1 && "${HAS_CHROMIUM}" -eq 1 ]] && echo "true" || echo "false")" \
     "\"${DISPLAY_NUM}\"" \
     "\"${RESOLUTION}\"" \
@@ -138,6 +141,7 @@ if [[ "${ACTION}" == "check" || "${DRY_RUN}" -eq 1 ]]; then
     "$([[ "${HAS_CHROMIUM}" -eq 1 ]] && echo "true" || echo "false")" \
     "$([[ -n "${FOUND_CHROMIUM}" ]] && echo "\"${FOUND_CHROMIUM}\"" || echo "null")" \
     "\"${PROFILE_DIR}\"" \
+    "\"${XAUTH_FILE}\"" \
     "${WEB_ONLY_CAPABILITIES_JSON}"
   exit 0
 fi
@@ -155,19 +159,46 @@ fi
 mkdir -p "${STATE_DIR}" "${PROFILE_DIR}" "${STATE_DIR}/tmp"
 chmod 700 "${STATE_DIR}" "${PROFILE_DIR}" "${STATE_DIR}/tmp"
 
+generate_xauth_cookie() {
+  if command -v mcookie >/dev/null 2>&1; then
+    mcookie
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 16
+  else
+    od -An -tx1 -N16 /dev/urandom | tr -d ' \n'
+  fi
+}
+
+prepare_xauthority() {
+  rm -f "${XAUTH_FILE}"
+  umask 077
+  : > "${XAUTH_FILE}"
+  chmod 0600 "${XAUTH_FILE}"
+  local cookie
+  cookie="$(generate_xauth_cookie)"
+  if command -v xauth >/dev/null 2>&1; then
+    xauth -f "${XAUTH_FILE}" add "${DISPLAY_NUM}" MIT-MAGIC-COOKIE-1 "${cookie}" >/dev/null 2>&1
+  else
+    printf '%s\n' "${cookie}" > "${XAUTH_FILE}"
+  fi
+  chmod 0600 "${XAUTH_FILE}"
+}
+
 # Start Xvfb only if not already running for this PID file.
 if [[ -f "${PID_FILE}" ]] && kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then
   XVFB_PID="$(cat "${PID_FILE}")"
 else
-  Xvfb "${DISPLAY_NUM}" -screen 0 "${RESOLUTION}" -nolisten tcp >/dev/null 2>&1 &
+  prepare_xauthority
+  Xvfb "${DISPLAY_NUM}" -auth "${XAUTH_FILE}" -screen 0 "${RESOLUTION}" -nolisten tcp >/dev/null 2>&1 &
   XVFB_PID=$!
   printf '%s\n' "${XVFB_PID}" > "${PID_FILE}"
 fi
 
-printf '{"ok":true,"action":"start","display":%s,"resolution":%s,"xvfbPid":%s,"chromiumBin":%s,"profileDir":%s,"capabilities":%s}\n' \
+printf '{"ok":true,"action":"start","display":%s,"resolution":%s,"xvfbPid":%s,"chromiumBin":%s,"profileDir":%s,"xauthFile":%s,"capabilities":%s}\n' \
   "\"${DISPLAY_NUM}\"" \
   "\"${RESOLUTION}\"" \
   "${XVFB_PID}" \
   "\"${FOUND_CHROMIUM}\"" \
   "\"${PROFILE_DIR}\"" \
+  "\"${XAUTH_FILE}\"" \
   "${WEB_ONLY_CAPABILITIES_JSON}"

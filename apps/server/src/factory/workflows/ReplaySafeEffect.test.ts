@@ -93,7 +93,7 @@ describe("ReplaySafeEffect (C2-12)", () => {
         logicalEffectName: "preview_publish",
         attemptIntentRevision: intentRevision,
       });
-      assert.strictEqual(expectedParentKey, "run:parent-1:step:composed:preview_publish:0");
+      assert.strictEqual(expectedParentKey, "run%3Aparent-1:step%3Acomposed:preview_publish:0");
 
       const runComposedWorkflowEffects = Effect.gen(function* () {
         const replay = yield* ReplaySafeEffect.ReplaySafeEffect;

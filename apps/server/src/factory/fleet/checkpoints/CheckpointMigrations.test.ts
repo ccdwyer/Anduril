@@ -16,7 +16,10 @@ describe("CheckpointMigrations", () => {
       assert.isTrue(yield* hasPendingCheckpointMigrations());
 
       const applied = yield* runCheckpointMigrations();
-      assert.deepStrictEqual(applied, [[1, "Checkpoints"]]);
+      assert.deepStrictEqual(applied, [
+        [1, "Checkpoints"],
+        [2, "CheckpointLeaseFence"],
+      ]);
       assert.isFalse(yield* hasPendingCheckpointMigrations());
 
       const tables = yield* sql<{ readonly name: string }>`

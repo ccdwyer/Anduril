@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import {
   SignatureVerifier,
   computeHmacSha256,
+  computeTimestampedHmacSha256,
   constantTimeEqualUtf8,
   layer,
   lookupHeaderCaseInsensitive,
@@ -73,8 +74,8 @@ describe("C2-6 SignatureVerifier", () => {
       Effect.gen(function* () {
         const verifier = yield* SignatureVerifier;
         const adapter = makeHmacAdapter(true);
-        const validSig = `sha256=${computeHmacSha256(RAW_BODY, SECRET, "hex")}`;
         const freshTsSeconds = String(Math.floor(NOW_MS / 1_000) - 10);
+        const validSig = `sha256=${computeTimestampedHmacSha256(freshTsSeconds, RAW_BODY, SECRET, "hex")}`;
 
         // 1. Valid signature + fresh timestamp -> verified.
         const ok = yield* verifier.verify({

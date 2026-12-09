@@ -64,10 +64,14 @@ function makeFakeAdapter(overrides: {
 
 describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () => {
   it("formats deterministic per-project slugs and OS usernames", () => {
-    assert.strictEqual(sanitizeProjectSlug("Project / Beta!"), "project-beta");
-    assert.strictEqual(sanitizeProjectSlug("   "), "project");
-    assert.strictEqual(formatProjectOsUser(PROJECT_ALPHA), "factory-proj-project-alpha");
-    assert.strictEqual(formatProjectOsUser(PROJECT_BETA), "factory-proj-project-beta");
+    const betaSlug = sanitizeProjectSlug("Project / Beta!");
+    assert.match(betaSlug, /^project-be-[0-9a-f]{8}$/);
+    assert.strictEqual(sanitizeProjectSlug("Project / Beta!"), betaSlug);
+    assert.match(sanitizeProjectSlug("   "), /^project-[0-9a-f]{8}$/);
+    const alphaSlug = sanitizeProjectSlug(PROJECT_ALPHA);
+    const projectBetaSlug = sanitizeProjectSlug(PROJECT_BETA);
+    assert.strictEqual(formatProjectOsUser(PROJECT_ALPHA), `factory-proj-${alphaSlug}`);
+    assert.strictEqual(formatProjectOsUser(PROJECT_BETA), `factory-proj-${projectBetaSlug}`);
   });
 
   it("scrubs credential environment variables while keeping safe runtime variables", () => {
@@ -179,13 +183,18 @@ describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () 
 
           const headless = yield* probe.prepareProjectBoundary(PROJECT_ALPHA, "headless");
           assert.strictEqual(headless.isolationMode, "os_user_and_exclusive_slot");
-          assert.strictEqual(headless.osUser, "factory-proj-project-alpha");
+          assert.strictEqual(headless.osUser, formatProjectOsUser(PROJECT_ALPHA));
           assert.strictEqual(NodeFS.statSync(headless.workspaceDir).mode & 0o777, 0o700);
           assert.isTrue(headless.scrubbedEnvKeys.includes("GITHUB_TOKEN"));
           assert.isTrue(headless.scrubbedEnvKeys.includes("CUSTOM_PROJECT_SECRET"));
 
           // Seed stale interactive browser profile & temp state before preparing interactive slot.
-          const interactiveDir = NodePath.join(rootDir, "projects", "project-alpha", "interactive");
+          const interactiveDir = NodePath.join(
+            rootDir,
+            "projects",
+            sanitizeProjectSlug(PROJECT_ALPHA),
+            "interactive",
+          );
           NodeFS.mkdirSync(NodePath.join(interactiveDir, "browser-profile"), { recursive: true });
           NodeFS.writeFileSync(
             NodePath.join(interactiveDir, "browser-profile", "cookies.sqlite"),

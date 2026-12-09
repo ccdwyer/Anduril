@@ -32,9 +32,13 @@ const allowedProjectsJsonSchema = Schema.fromJsonString(Schema.Array(ProjectId))
 const decodeAllowedProjectsJson = Schema.decodeSync(allowedProjectsJsonSchema);
 const isLeasePortError = Schema.is(LeasePortError);
 
+export const MAX_LEASE_TTL_MS = 300_000;
+
 export interface LeaseStoreOptions {
   /** Optional clock override for deterministic tests. */
   readonly now?: () => number;
+  /** Maximum allowed lease TTL/extension in milliseconds (defaults to `MAX_LEASE_TTL_MS`). */
+  readonly maxLeaseTtlMs?: number;
 }
 
 interface LeaseRow {
@@ -116,23 +120,29 @@ const mapLeaseStoreError =
 const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions = {}) {
   const sql = yield* SqlClient.SqlClient;
   const constructedRegistry = yield* Effect.serviceOption(WorkerRegistryPort);
+  const maxLeaseTtlMs =
+    options.maxLeaseTtlMs !== undefined &&
+    Number.isFinite(options.maxLeaseTtlMs) &&
+    options.maxLeaseTtlMs > 0
+      ? Math.trunc(options.maxLeaseTtlMs)
+      : MAX_LEASE_TTL_MS;
+
+  const serverTimeMs = (): Effect.Effect<number> =>
+    options.now !== undefined ? Effect.sync(options.now) : Clock.currentTimeMillis;
 
   const currentTimeMs = (override?: number): Effect.Effect<number> =>
-    override !== undefined
-      ? Effect.succeed(override)
-      : options.now !== undefined
-        ? Effect.sync(options.now)
-        : Clock.currentTimeMillis;
+    override !== undefined ? Effect.succeed(override) : serverTimeMs();
 
   const lookupWorkerState = Effect.fn("LeaseStore.lookupWorkerState")(function* (
     workerId: WorkerId,
   ) {
     // Check SQLite directly so status checks participate in the same BEGIN IMMEDIATE snapshot.
+    // Never swallow database errors: fail closed so unreadable worker state cannot obtain a lease.
     const dbRows = yield* sql<WorkerStatusRow>`
         SELECT status, allowed_project_ids_json
         FROM factory_fleet_workers
         WHERE worker_id = ${workerId}
-      `.pipe(Effect.orElseSucceed((): ReadonlyArray<WorkerStatusRow> => []));
+      `;
 
     if (dbRows[0] !== undefined) {
       return {
@@ -149,9 +159,7 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
       () => constructedRegistry,
     );
     if (Option.isSome(registryOpt)) {
-      const workerOpt = yield* registryOpt.value
-        .getWorker(workerId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const workerOpt = yield* registryOpt.value.getWorker(workerId);
       if (Option.isSome(workerOpt)) {
         return {
           status: workerOpt.value.status,
@@ -172,26 +180,38 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
         });
       }
       const atMs = yield* currentTimeMs(input.nowMs);
-      const expiresAtMs = atMs + Math.trunc(input.ttlMs);
+      const clampedTtlMs = Math.min(Math.trunc(input.ttlMs), maxLeaseTtlMs);
+      const expiresAtMs = atMs + clampedTtlMs;
 
       return yield* sql
         .withTransaction(
           Effect.gen(function* () {
             const workerState = yield* lookupWorkerState(input.workerId);
-            if (workerState?.status === "revoked") {
+            if (workerState === null) {
+              return yield* new LeasePortError({
+                reason: "not_found",
+                message: `Worker ${input.workerId} is not registered and cannot acquire a lease.`,
+              });
+            }
+            if (workerState.status === "revoked") {
               return yield* new LeasePortError({
                 reason: "worker_revoked",
                 message: `Revoked worker ${input.workerId} cannot acquire a lease.`,
               });
             }
-            if (workerState?.status === "draining") {
+            if (workerState.status === "draining") {
               return yield* new LeasePortError({
                 reason: "worker_draining",
                 message: `Draining worker ${input.workerId} cannot acquire new leases.`,
               });
             }
+            if (workerState.status !== "active") {
+              return yield* new LeasePortError({
+                reason: "invalid_input",
+                message: `Worker ${input.workerId} has status "${workerState.status}" and cannot acquire a lease.`,
+              });
+            }
             if (
-              workerState !== null &&
               workerState.allowedProjectIds !== null &&
               !workerState.allowedProjectIds.includes(input.projectId)
             ) {
@@ -225,11 +245,25 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
                 `;
             }
 
+            // Reconcile fence monotonicity with coordinator attempts when factory_attempts exists.
+            const attemptsTable = yield* sql<{ readonly name: string }>`
+              SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_attempts'
+            `;
+            let coordMaxFence = 0;
+            if (attemptsTable.length > 0) {
+              const coordRows = yield* sql<{ readonly max_fence: number | null }>`
+                SELECT MAX(lease_fence) AS max_fence
+                FROM factory_attempts
+                WHERE request_id = ${input.requestId} AND step_id = ${input.stepId}
+              `;
+              coordMaxFence = coordRows[0]?.max_fence ?? 0;
+            }
+            const floorNextFence = coordMaxFence + 1;
             const fenceRows = yield* sql<{ readonly last_fence_token: number }>`
                 INSERT INTO factory_fleet_lease_fences (step_id, last_fence_token, updated_at_ms)
-                VALUES (${input.stepId}, 1, ${atMs})
+                VALUES (${input.stepId}, ${floorNextFence}, ${atMs})
                 ON CONFLICT(step_id) DO UPDATE SET
-                  last_fence_token = last_fence_token + 1,
+                  last_fence_token = MAX(last_fence_token + 1, ${floorNextFence}),
                   updated_at_ms = excluded.updated_at_ms
                 RETURNING last_fence_token
               `;
@@ -282,8 +316,10 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
         message: `Lease extendTtlMs must be positive (got ${input.extendTtlMs}).`,
       });
     }
-    const atMs = yield* currentTimeMs(input.nowMs);
-    const nextExpiresAtMs = atMs + Math.trunc(input.extendTtlMs);
+    // Always evaluate lease expiry against server clock (Effect Clock / configured clock), never caller input.nowMs.
+    const atMs = yield* serverTimeMs();
+    const clampedExtendTtlMs = Math.min(Math.trunc(input.extendTtlMs), maxLeaseTtlMs);
+    const nextExpiresAtMs = atMs + clampedExtendTtlMs;
 
     return yield* sql
       .withTransaction(
@@ -382,21 +418,35 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
 
             if (
               existing.worker_id !== input.workerId ||
-              existing.fence_token !== input.fenceToken
+              existing.fence_token !== input.fenceToken ||
+              existing.active !== 1 ||
+              existing.revoked_at_ms !== null ||
+              existing.released_at_ms !== null
             ) {
               return yield* new LeasePortError({
                 reason: "stale_fence",
                 leaseId: input.leaseId,
-                message: `Stale fence or wrong worker releasing lease ${input.leaseId}.`,
+                message: `Stale fence, wrong worker, or inactive lease releasing ${input.leaseId}.`,
               });
             }
 
-            const releasedAtMs = existing.released_at_ms ?? atMs;
-            yield* sql`
+            const releasedAtMs = atMs;
+            const updatedRows = yield* sql<{ readonly lease_id: string }>`
                 UPDATE factory_fleet_leases
                 SET released_at_ms = ${releasedAtMs}, active = 0
                 WHERE lease_id = ${input.leaseId}
+                  AND active = 1
+                  AND revoked_at_ms IS NULL
+                  AND released_at_ms IS NULL
+                RETURNING lease_id
               `;
+            if (updatedRows.length === 0) {
+              return yield* new LeasePortError({
+                reason: "stale_fence",
+                leaseId: input.leaseId,
+                message: `Lease ${input.leaseId} is no longer active.`,
+              });
+            }
 
             return leaseOfRow({
               ...existing,
@@ -459,7 +509,9 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
     const atMs = yield* currentTimeMs(input.nowMs);
 
     if (input.workerId !== undefined) {
-      const callerState = yield* lookupWorkerState(input.workerId);
+      const callerState = yield* lookupWorkerState(input.workerId).pipe(
+        Effect.mapError(mapLeaseStoreError("Verify caller worker state")),
+      );
       if (callerState?.status === "revoked") {
         const result: LeaseFenceVerificationResult = {
           valid: false,
@@ -522,7 +574,9 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
       } as const;
     }
 
-    const ownerState = yield* lookupWorkerState(WorkerId.make(active.worker_id));
+    const ownerState = yield* lookupWorkerState(WorkerId.make(active.worker_id)).pipe(
+      Effect.mapError(mapLeaseStoreError("Verify lease owner state")),
+    );
     if (ownerState?.status === "revoked") {
       return {
         valid: false,

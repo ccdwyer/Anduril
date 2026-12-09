@@ -26,6 +26,7 @@ export class WorkflowStarterError extends Schema.TaggedError<WorkflowStarterErro
 ) {}
 
 export interface StartWorkflowInput {
+  readonly runId?: FactoryRunId;
   readonly workflowName: string;
   readonly version?: number;
   readonly idempotencyKey: string;
@@ -41,6 +42,7 @@ export interface StartWorkflowResult {
 }
 
 export interface InvokeChildWorkflowInput {
+  readonly childRunId?: FactoryRunId;
   readonly parentRunId: FactoryRunId;
   readonly parentStepId: FactoryStepId;
   readonly projectId: ProjectId;

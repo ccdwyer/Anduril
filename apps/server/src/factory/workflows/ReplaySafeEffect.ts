@@ -29,10 +29,9 @@ export interface CompositeEffectKeyParts {
 }
 
 /**
- * Deterministic C2-12 composite effect key:
- * `${runId}:${stepId}:${logicalEffectName}:${attemptIntentRevision}`.
- * Guarantees every side effect across parent, child `Call`, and detached `Send Task` maps to
- * exactly one claim key in B1 `OutboundDispatcher` (`factory_steering_effects`).
+ * Deterministic C2-12 composite effect key with percent-encoded segments so `:` inside
+ * runIds, stepIds, or logical effect names can never collide across boundaries:
+ * `${encodeURIComponent(runId)}:${encodeURIComponent(stepId)}:${encodeURIComponent(logicalEffectName)}:${attemptIntentRevision}`.
  */
 export const buildCompositeEffectKey = (parts: CompositeEffectKeyParts): SteeringEffectKey => {
   const logical = parts.logicalEffectName.trim();
@@ -40,7 +39,7 @@ export const buildCompositeEffectKey = (parts: CompositeEffectKeyParts): Steerin
     throw new Error("logicalEffectName must be a non-empty string.");
   }
   return SteeringEffectKey.make(
-    `${parts.runId}:${parts.stepId}:${logical}:${parts.attemptIntentRevision}`,
+    `${encodeURIComponent(parts.runId)}:${encodeURIComponent(parts.stepId)}:${encodeURIComponent(logical)}:${parts.attemptIntentRevision}`,
   );
 };
 
@@ -70,7 +69,7 @@ export type ReplaySafeEffectOutcome =
   | {
       readonly _tag: "Dispatched";
       readonly effectKey: SteeringEffectKey;
-      readonly newClaimsCreated: 1;
+      readonly newClaimsCreated: 0 | 1;
       readonly dispatchOutcome: OutboundDispatchOutcome;
     }
   | {
@@ -169,6 +168,26 @@ const make = Effect.gen(function* () {
 
     switch (claimOutcome._tag) {
       case "Duplicate": {
+        // S2-26: If a previous crash occurred after claiming but BEFORE dispatching, re-dispatch now
+        // so the effect is delivered exactly once with 0 new claims created.
+        if (claimOutcome.state === "claimed") {
+          const dispatchOutcome = yield* dispatcher.dispatch(effectKey).pipe(
+            Effect.mapError(
+              (err) =>
+                new ReplaySafeEffectError({
+                  reason: "dispatcher",
+                  effectKey,
+                  message: `OutboundDispatcher.dispatch recovery failed for ${effectKey}: ${err.message}`,
+                }),
+            ),
+          );
+          return {
+            _tag: "Dispatched" as const,
+            effectKey,
+            newClaimsCreated: 0 as const,
+            dispatchOutcome,
+          };
+        }
         const existingOpt = yield* dispatcher.getEffect(effectKey).pipe(
           Effect.mapError(
             (err) =>
@@ -239,7 +258,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-    const prefixes = runIds.map((id) => `${id}:`);
+    const prefixes = runIds.map((id) => `${encodeURIComponent(id)}:`);
     const matched =
       prefixes.length === 0
         ? rows

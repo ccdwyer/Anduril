@@ -7,7 +7,6 @@ import {
   FactoryRunId,
   FactoryStepId,
   LeaseId,
-  NonNegativeInt,
   PositiveInt,
   ProjectId,
   Sha256Hex,
@@ -39,20 +38,18 @@ const WorkerCheckInBody = Schema.Struct({
   clockUncertaintyMs: Schema.optional(Schema.NullOr(Schema.Number)),
   reportedCapabilities: Schema.optional(Schema.Array(WorkerCapability)),
   healthNote: Schema.optional(Schema.NullOr(Schema.String)),
-  checkedInAtMs: Schema.optional(NonNegativeInt),
 });
 
 const WorkerLeaseHeartbeatBody = Schema.Struct({
   leaseId: LeaseId,
   fenceToken: FactoryLeaseFence,
   extendTtlMs: PositiveInt,
-  nowMs: Schema.optional(NonNegativeInt),
 });
 
 const PutCheckpointBundleBody = Schema.Struct({
-  projectId: ProjectId,
-  requestId: FactoryRequestId,
-  runId: FactoryRunId,
+  projectId: Schema.optional(ProjectId),
+  requestId: Schema.optional(FactoryRequestId),
+  runId: Schema.optional(FactoryRunId),
   stepId: FactoryStepId,
   attemptId: FactoryAttemptId,
   sourceCommit: TrimmedNonEmptyString,
@@ -62,7 +59,6 @@ const PutCheckpointBundleBody = Schema.Struct({
   intentRevision: FactoryIntentRevision,
   turnSummary: Schema.String.check(Schema.isMaxLength(4_096)),
   openWaits: Schema.optional(Schema.Array(CheckpointOpenWait)),
-  createdAtMs: Schema.optional(NonNegativeInt),
 });
 
 const decodeCheckInBody = Schema.decodeUnknownEffect(WorkerCheckInBody);
@@ -185,6 +181,7 @@ const make = Effect.gen(function* () {
       const { bearerToken } = yield* auth.authenticateWorker(
         input.workerId,
         input.authorizationHeader,
+        { requiredKind: "enrollment" },
       );
       const body = yield* decodeCheckInBody(input.body).pipe(
         Effect.mapError(
@@ -207,7 +204,6 @@ const make = Effect.gen(function* () {
           ? {}
           : { reportedCapabilities: body.reportedCapabilities }),
         ...(body.healthNote === undefined ? {} : { healthNote: body.healthNote }),
-        ...(body.checkedInAtMs === undefined ? {} : { checkedInAtMs: body.checkedInAtMs }),
       });
       return {
         _tag: "Json" as const,
@@ -226,7 +222,7 @@ const make = Effect.gen(function* () {
     "WorkerHttpHandler.workerLeaseHeartbeat",
   )(function* (input) {
     return yield* Effect.gen(function* () {
-      yield* auth.authenticateWorker(input.workerId, input.authorizationHeader);
+      const { worker } = yield* auth.authenticateWorker(input.workerId, input.authorizationHeader);
       const body = yield* decodeLeaseHeartbeatBody(input.body).pipe(
         Effect.mapError(
           (cause) =>
@@ -237,12 +233,16 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const workerLeases = yield* leases.listLeases({ workerId: input.workerId });
+      const targetLease = workerLeases.find((candidate) => candidate.leaseId === body.leaseId);
+      if (targetLease !== undefined) {
+        yield* auth.requireProjectAllowed(worker, targetLease.projectId);
+      }
       const lease = yield* leases.renew({
         leaseId: body.leaseId,
         workerId: input.workerId,
         fenceToken: body.fenceToken,
         extendTtlMs: body.extendTtlMs,
-        ...(body.nowMs === undefined ? {} : { nowMs: body.nowMs }),
       });
       return {
         _tag: "Json" as const,
@@ -312,13 +312,24 @@ const make = Effect.gen(function* () {
         ),
       );
 
-      yield* auth.requireProjectAllowed(worker, body.projectId);
-      const leaseFence = yield* auth.verifyActiveLeaseFence({
+      const activeLease = yield* auth.verifyActiveLeaseForStep({
         workerId,
         stepId: body.stepId,
         attemptId: body.attemptId,
         leaseFenceHeader: input.leaseFenceHeader,
       });
+      yield* auth.requireProjectAllowed(worker, activeLease.projectId);
+      if (
+        (body.projectId !== undefined && body.projectId !== activeLease.projectId) ||
+        (body.requestId !== undefined && body.requestId !== activeLease.requestId) ||
+        (body.runId !== undefined && body.runId !== activeLease.runId)
+      ) {
+        return yield* new WorkerAuthHttpError({
+          status: 403,
+          code: "project_not_allowed",
+          message: `Checkpoint metadata does not match active lease ${activeLease.leaseId} scope.`,
+        });
+      }
 
       let uncommittedDiffBytes: Uint8Array;
       if (body.uncommittedDiffBase64 !== undefined) {
@@ -331,20 +342,19 @@ const make = Effect.gen(function* () {
 
       const checkpoint = yield* checkpoints.save({
         checkpointId: input.checkpointId,
-        projectId: body.projectId,
-        requestId: body.requestId,
-        runId: body.runId,
-        stepId: body.stepId,
-        attemptId: body.attemptId,
+        projectId: activeLease.projectId,
+        requestId: activeLease.requestId,
+        runId: activeLease.runId,
+        stepId: activeLease.stepId,
+        attemptId: activeLease.attemptId,
         sourceWorkerId: workerId,
-        leaseFence,
+        leaseFence: activeLease.fenceToken,
         sourceCommit: body.sourceCommit,
         dependencyLockHash: body.dependencyLockHash,
         uncommittedDiffBytes,
         intentRevision: body.intentRevision,
         turnSummary: body.turnSummary,
         openWaits: body.openWaits ?? [],
-        ...(body.createdAtMs === undefined ? {} : { createdAtMs: body.createdAtMs }),
       });
 
       return {

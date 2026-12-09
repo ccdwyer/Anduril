@@ -408,16 +408,16 @@ export const deriveSentryKeys = (
   }
 
   const fallbackNowMs = options?.fallbackNowMs ?? 0;
-  const firstSeen = parseIsoTimestamp(issue.firstSeen) ??
-    parseIsoTimestamp(issue.first_seen) ??
-    parseIsoTimestamp(issue.lastSeen) ??
-    parseIsoTimestamp(issue.last_seen) ?? {
+  // S2-13: Never derive occurrence keys from moving lastSeen or fallbackNowMs.
+  const explicitFirstSeen =
+    parseIsoTimestamp(issue.firstSeen) ?? parseIsoTimestamp(issue.first_seen);
+  const lastSeen = parseIsoTimestamp(issue.lastSeen) ??
+    parseIsoTimestamp(issue.last_seen) ??
+    explicitFirstSeen ?? {
       iso: formatUtcIso(fallbackNowMs),
       ms: fallbackNowMs,
     };
-
-  const lastSeen =
-    parseIsoTimestamp(issue.lastSeen) ?? parseIsoTimestamp(issue.last_seen) ?? firstSeen;
+  const firstSeenMs = explicitFirstSeen?.ms ?? lastSeen.ms;
 
   const regressedTimestamp =
     parseIsoTimestamp(issue.regressedAt) ??
@@ -441,24 +441,31 @@ export const deriveSentryKeys = (
     (normalizedAction !== null && REGRESSION_ACTIONS.has(normalizedAction));
 
   if (isRegression) {
+    // Use explicit regression boundary if present; otherwise anchor stably on the issue ID (never lastSeen).
     const boundary =
-      regressedTimestamp?.iso ?? substatusEpochTs?.iso ?? substatusEpochString ?? lastSeen.iso;
+      regressedTimestamp?.iso ??
+      substatusEpochTs?.iso ??
+      substatusEpochString ??
+      `issue:${incidentKey}`;
     const boundaryMs = regressedTimestamp?.ms ?? substatusEpochTs?.ms ?? lastSeen.ms;
     return {
       incidentKey,
       occurrenceKey: `regressed:${boundary}`,
       trigger: "reopened",
-      firstSeenAtMs: firstSeen.ms,
+      firstSeenAtMs: firstSeenMs,
       observedAtMs: Math.max(boundaryMs, lastSeen.ms),
     };
   }
 
   return {
     incidentKey,
-    occurrenceKey: `initial:${firstSeen.iso}`,
+    occurrenceKey:
+      explicitFirstSeen !== null
+        ? `initial:${explicitFirstSeen.iso}`
+        : `initial:issue:${incidentKey}`,
     trigger: "first_seen",
-    firstSeenAtMs: firstSeen.ms,
-    observedAtMs: Math.max(firstSeen.ms, lastSeen.ms),
+    firstSeenAtMs: firstSeenMs,
+    observedAtMs: Math.max(firstSeenMs, lastSeen.ms),
   };
 };
 
@@ -506,6 +513,28 @@ const normalizeSentryIssue = (
     vendorEventId: options.vendorEventId,
     rawPayload: options.rawPayload,
   };
+};
+
+const parseValidatedHttpsBaseUrl = (rawBaseUrl: string): URL => {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawBaseUrl);
+  } catch {
+    throw new Error(`Invalid Sentry apiBaseUrl "${rawBaseUrl}".`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`Sentry apiBaseUrl must use https:// (got "${parsed.protocol}").`);
+  }
+  return parsed;
+};
+
+const isSameOriginHttpsUrl = (candidateUrl: string, expectedOrigin: string): boolean => {
+  try {
+    const parsed = new URL(candidateUrl);
+    return parsed.protocol === "https:" && parsed.origin === expectedOrigin;
+  } catch {
+    return false;
+  }
 };
 
 const buildInitialPollUrl = (
@@ -584,6 +613,7 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
 
       const fetchImpl = context.fetch ?? defaultFetch ?? globalThis.fetch;
       const apiBaseUrl = readNonEmptyString(context.config.apiBaseUrl) ?? defaultApiBaseUrl;
+      const validatedBase = parseValidatedHttpsBaseUrl(apiBaseUrl);
       const organizationSlug =
         readNonEmptyString(context.config.organizationSlug) ?? defaultOrgSlug;
       const projectSlug =
@@ -596,8 +626,13 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
       const limit = Math.max(1, Math.min(100, Math.min(configuredLimit, context.maxItems)));
 
       const cursor = parseSentryCursor(context.cursorToken);
+      // S2-14: Only follow cursor.nextUrl if it is HTTPS and shares the exact origin of apiBaseUrl.
+      const safeCursorNextUrl =
+        cursor.nextUrl !== null && isSameOriginHttpsUrl(cursor.nextUrl, validatedBase.origin)
+          ? cursor.nextUrl
+          : null;
       const requestUrl =
-        cursor.nextUrl ??
+        safeCursorNextUrl ??
         buildInitialPollUrl(
           apiBaseUrl,
           organizationSlug,
@@ -659,11 +694,18 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
       }
 
       const nextLink = parseSentryLinkHeader(response.headers.get("link"));
-      const hasMore = nextLink !== null && nextLink.hasResults;
+      // S2-14: Reject cross-origin or non-HTTPS Link next-page URLs before storing or following.
+      const safeNextLink =
+        nextLink !== null &&
+        nextLink.hasResults &&
+        isSameOriginHttpsUrl(nextLink.url, validatedBase.origin)
+          ? nextLink
+          : null;
+      const hasMore = safeNextLink !== null;
       const nextCursor: SentryCursorState = hasMore
         ? {
-            nextUrl: nextLink.url,
-            nextCursor: nextLink.cursor,
+            nextUrl: safeNextLink.url,
+            nextCursor: safeNextLink.cursor,
             watermarkLastSeen: cursor.watermarkLastSeen,
             pendingWatermarkLastSeen: pageMaxLastSeen,
           }
@@ -713,13 +755,14 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
       if (event !== undefined && typeof event === "object") {
         const issueId = readNonEmptyString(event.issue_id);
         if (issueId === null) return [];
+        // S2-13: Omit firstSeen on event webhooks so occurrenceKey anchors stably on `initial:issue:<issueId>`
+        // and coalesces with other event webhooks and Sentry poll items into a single work item.
         const syntheticIssue: SentryIssuePayload = {
           id: issueId,
           title: event.title,
           level: event.level,
           status: "unresolved",
           permalink: event.web_url,
-          firstSeen: event.datetime ?? event.timestamp,
           lastSeen: event.datetime ?? event.timestamp,
         };
         const normalized = normalizeSentryIssue(syntheticIssue, {

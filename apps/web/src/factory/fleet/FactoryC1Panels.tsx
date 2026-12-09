@@ -121,7 +121,11 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
   };
 
   const handleEnrollWorker = async (input: FactoryFleetEnrollWorkerInput) => {
-    await enrollFleetWorker(registry, environmentId, input).finally(refreshFleet);
+    const result = await enrollFleetWorker(registry, environmentId, input).finally(refreshFleet);
+    if (result._tag === "Success") {
+      return result.value;
+    }
+    throw new Error("Failed to enroll worker.");
   };
 
   const handleUpdateLabels = async (input: FactoryFleetUpdateLabelsInput) => {

@@ -116,6 +116,10 @@ export class WorkerAuthMiddleware extends Context.Service<
     readonly authenticateWorker: (
       workerId: WorkerId,
       authorizationHeader: string | null,
+      options?: {
+        readonly requiredKind?: "enrollment" | "short_lived";
+        readonly projectId?: ProjectId;
+      },
     ) => Effect.Effect<
       { readonly worker: WorkerDescriptor; readonly bearerToken: string },
       WorkerAuthHttpError
@@ -136,6 +140,12 @@ export class WorkerAuthMiddleware extends Context.Service<
       readonly attemptId?: FactoryAttemptId;
       readonly leaseFenceHeader: string | null;
     }) => Effect.Effect<FactoryLeaseFence, WorkerAuthHttpError>;
+    readonly verifyActiveLeaseForStep: (input: {
+      readonly workerId: WorkerId;
+      readonly stepId: FactoryStepId;
+      readonly attemptId?: FactoryAttemptId;
+      readonly leaseFenceHeader: string | null;
+    }) => Effect.Effect<LeaseRecord, WorkerAuthHttpError>;
   }
 >()("t3/factory/fleet/registry/WorkerAuthMiddleware") {}
 
@@ -145,7 +155,7 @@ const make = Effect.gen(function* () {
 
   const authenticateWorker: WorkerAuthMiddleware["Service"]["authenticateWorker"] = Effect.fn(
     "WorkerAuthMiddleware.authenticateWorker",
-  )(function* (workerId, authorizationHeader) {
+  )(function* (workerId, authorizationHeader, options) {
     const bearerToken = extractBearerToken(authorizationHeader);
     if (bearerToken === null) {
       return yield* new WorkerAuthHttpError({
@@ -155,7 +165,7 @@ const make = Effect.gen(function* () {
       });
     }
     const worker = yield* registry
-      .authenticateWorkerToken(workerId, bearerToken)
+      .authenticateWorkerToken(workerId, bearerToken, options)
       .pipe(Effect.mapError(mapRegistryAuthError));
     return { worker, bearerToken };
   });
@@ -204,17 +214,21 @@ const make = Effect.gen(function* () {
       switch (parsed.kind) {
         case "lease_and_fence":
           matched = activeLeases.find(
-            (lease) => lease.leaseId === parsed.leaseId && lease.fenceToken === parsed.fenceToken,
+            (lease) =>
+              lease.stepId === input.stepId &&
+              lease.leaseId === parsed.leaseId &&
+              lease.fenceToken === parsed.fenceToken,
           );
           break;
         case "fence_only":
-          matched =
-            activeLeases.find(
-              (lease) => lease.stepId === input.stepId && lease.fenceToken === parsed.fenceToken,
-            ) ?? activeLeases.find((lease) => lease.fenceToken === parsed.fenceToken);
+          matched = activeLeases.find(
+            (lease) => lease.stepId === input.stepId && lease.fenceToken === parsed.fenceToken,
+          );
           break;
         case "lease_id_only":
-          matched = activeLeases.find((lease) => lease.leaseId === parsed.leaseId);
+          matched = activeLeases.find(
+            (lease) => lease.stepId === input.stepId && lease.leaseId === parsed.leaseId,
+          );
           break;
       }
 
@@ -309,11 +323,46 @@ const make = Effect.gen(function* () {
       return fenceToken;
     });
 
+  const verifyActiveLeaseForStep: WorkerAuthMiddleware["Service"]["verifyActiveLeaseForStep"] =
+    Effect.fn("WorkerAuthMiddleware.verifyActiveLeaseForStep")(function* (input) {
+      const fenceToken = yield* verifyActiveLeaseFence(input);
+      const activeLeases = yield* leases
+        .listLeases({
+          workerId: input.workerId,
+          activeOnly: true,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new WorkerAuthHttpError({
+                status: 500,
+                code: "lease_store_error",
+                message: error.message,
+              }),
+          ),
+        );
+      const activeLease = activeLeases.find(
+        (lease) =>
+          lease.stepId === input.stepId &&
+          lease.fenceToken === fenceToken &&
+          (input.attemptId === undefined || lease.attemptId === input.attemptId),
+      );
+      if (activeLease === undefined) {
+        return yield* new WorkerAuthHttpError({
+          status: 409,
+          code: "stale_fence",
+          message: `No active lease found for worker ${input.workerId} on step ${input.stepId} with fence ${fenceToken}.`,
+        });
+      }
+      return activeLease;
+    });
+
   return WorkerAuthMiddleware.of({
     authenticateWorker,
     requireProjectAllowed,
     verifyActiveLeaseToken,
     verifyActiveLeaseFence,
+    verifyActiveLeaseForStep,
   });
 });
 

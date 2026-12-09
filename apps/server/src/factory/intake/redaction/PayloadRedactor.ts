@@ -41,6 +41,8 @@ export interface RedactedPayloadResult {
   readonly redactedCategories: ReadonlyArray<RedactionCategory>;
 }
 
+export const MAX_INTAKE_IDENTIFIER_LENGTH = 256;
+
 const DEFAULT_MAX_SUMMARY_LENGTH = 2_048;
 const DEFAULT_MAX_STACK_FRAMES = 8;
 const DEFAULT_MAX_STACK_FRAME_CHARS = 240;
@@ -128,6 +130,11 @@ const TEXT_REDACTION_RULES: ReadonlyArray<TextRedactionRule> = [
   },
   {
     category: "api_token",
+    regex: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+    replace: () => "[REDACTED_TOKEN]",
+  },
+  {
+    category: "api_token",
     regex:
       /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|expo_[A-Za-z0-9_-]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|sntry[su]_[A-Za-z0-9._+/=-]{20,}|bugsnag_[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/_-]{20,})\b/gi,
     replace: () => "[REDACTED_TOKEN]",
@@ -135,8 +142,17 @@ const TEXT_REDACTION_RULES: ReadonlyArray<TextRedactionRule> = [
   {
     category: "secret_assignment",
     regex:
-      /\b((?:API_KEY|APIKEY|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET_KEY|CLIENT_SECRET|PRIVATE_KEY|SIGNING_SECRET|WEBHOOK_SECRET|PASSWORD|PASSWD|EXPO_TOKEN|GITHUB_TOKEN|GH_TOKEN|STRIPE_SECRET_KEY|SLACK_BOT_TOKEN|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|NPM_TOKEN|SENTRY_AUTH_TOKEN|SENTRY_CLIENT_SECRET|SENTRY_KEY|SENTRY_SECRET|BUGSNAG_AUTH_TOKEN|BUGSNAG_API_KEY|BUGSNAG_WEBHOOK_SECRET|SESSION_ID|COOKIE))\s*([:=])\s*['"]?(?!\[REDACTED)[^\s"',;&)\]}]{4,}['"]?/gi,
-    replace: (_match, key = "SECRET", sep = "=") => `${key}${sep}[REDACTED_SECRET]`,
+      /"([^"\r\n]*(?:password|passwd|pwd|secret|token|api_?key|apikey|private_?key|access_?key|credential|session_?id|cookie))"\s*:\s*"(?!\[REDACTED)[^"\r\n]+"/gi,
+    replace: (_match, key = "secret") => `"${key}":"[REDACTED_SECRET]"`,
+  },
+  {
+    category: "secret_assignment",
+    regex:
+      /(?:^|[\s,+;({[])([A-Za-z0-9_.-]*(?:API_KEY|APIKEY|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET_KEY|ACCESS_KEY|AUTH_KEY|SIGNING_KEY|CLIENT_SECRET|PRIVATE_KEY|SIGNING_SECRET|WEBHOOK_SECRET|PASSWORD|PASSWD|PGPASSWORD|SECRET|TOKEN|CREDENTIAL|SESSION_ID|COOKIE)|pwd)\s*([:=])\s*['"]?(?!\[REDACTED)[^\s"',;&)\]}]{4,}['"]?/gim,
+    replace: (match, key = "SECRET", sep = "=") => {
+      const leading = /^[\s,+;({[]/.test(match) ? match[0] : "";
+      return `${leading}${key}${sep}[REDACTED_SECRET]`;
+    },
   },
   {
     category: "email",
@@ -455,8 +471,38 @@ export const computePayloadDigestSha256 = (payload: unknown): string => {
 };
 
 /**
+ * Redacts any secrets/PII from an intake identifier field (`incidentKey`, `occurrenceKey`,
+ * `vendorEventId`) and caps its length to `maxLength` (default 256).
+ */
+export const redactIdentifier = (
+  value: string,
+  maxLength = MAX_INTAKE_IDENTIFIER_LENGTH,
+): {
+  readonly text: string;
+  readonly count: number;
+  readonly categories: ReadonlyArray<RedactionCategory>;
+} => {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return { text: "", count: 0, categories: [] };
+  const categories = new Set<RedactionCategory>();
+  const redacted = redactText(
+    trimmed,
+    DEFAULT_MAX_STACK_FRAMES,
+    DEFAULT_MAX_STACK_FRAME_CHARS,
+    categories,
+  );
+  const capped =
+    redacted.text.length > maxLength ? redacted.text.slice(0, maxLength) : redacted.text;
+  return {
+    text: capped.trim(),
+    count: redacted.count,
+    categories: [...categories],
+  };
+};
+
+/**
  * Pure C2-8 payload redactor.
- * Scrubs emails, bearer/API/vendor tokens, cookies, auth headers, query secrets, IPv4/IPv6
+ * Scrubs emails, bearer/API/vendor tokens, JWTs, cookies, auth headers, query secrets, IPv4/IPv6
  * addresses, and oversized stack frames before persistence, returning only `redactedSummary`,
  * sanitized `sourceRecordUrl`, and `externalPayloadRef` (never raw vendor JSON).
  */
@@ -506,15 +552,26 @@ export const redactPayload = (input: RedactPayloadInput): RedactedPayloadResult 
       : summaryRedacted.text;
 
   const trimmedVendorEventId = input.vendorEventId?.trim() ?? "";
+  let redactedVendorEventId: string | null = null;
+  let vendorEventIdRedactions = 0;
+  if (trimmedVendorEventId.length > 0) {
+    const vendorRedacted = redactIdentifier(trimmedVendorEventId);
+    vendorEventIdRedactions = vendorRedacted.count;
+    for (const cat of vendorRedacted.categories) {
+      categories.add(cat);
+    }
+    redactedVendorEventId =
+      vendorRedacted.text.length > 0 ? TrimmedNonEmptyString.make(vendorRedacted.text) : null;
+  }
 
   return {
     redactedSummary: clampedSummary,
     sourceRecordUrl: redactedUrl,
     externalPayloadRef: {
       digestSha256: computePayloadDigestSha256(input.rawPayload),
-      redactedFieldCount: summaryRedacted.count + urlRedactions + rawPayloadRedactions,
-      vendorEventId:
-        trimmedVendorEventId.length > 0 ? TrimmedNonEmptyString.make(trimmedVendorEventId) : null,
+      redactedFieldCount:
+        summaryRedacted.count + urlRedactions + rawPayloadRedactions + vendorEventIdRedactions,
+      vendorEventId: redactedVendorEventId,
     },
     redactedCategories: [...categories],
   };

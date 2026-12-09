@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 verification for checkpoint bundle integrity tests.
+import * as NodeCrypto from "node:crypto";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   FactoryAttemptId,
@@ -9,6 +12,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  NonNegativeInt,
   ProjectId,
   SlotId,
   TrimmedNonEmptyString,
@@ -30,6 +34,7 @@ import { LeasePort } from "../../c1/ports/LeasePort.ts";
 import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
 import { runCheckpointMigrations } from "./CheckpointMigrations.ts";
 import * as CheckpointRestorer from "./CheckpointRestorer.ts";
+import * as CheckpointSecretScanner from "./CheckpointSecretScanner.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
 
 const PROJECT_ALPHA = ProjectId.make("proj:alpha");
@@ -195,12 +200,33 @@ describe("CheckpointRestorer (cross-host git repo restore)", () => {
             });
             assert.strictEqual(manifest.secretScanPassed, true);
 
+            // Hand off the lease from worker-a to worker-b (fence increments to 2) before restoring.
+            yield* leases.release({
+              leaseId: leaseA.leaseId,
+              workerId: workerA.worker.workerId,
+              fenceToken: leaseA.fenceToken,
+            });
+            const leaseB = yield* leases.acquire({
+              workerId: workerB.worker.workerId,
+              projectId: PROJECT_ALPHA,
+              requestId: REQ_1,
+              runId: RUN_1,
+              stepId: STEP_1,
+              attemptId: ATT_1,
+              slotId: SlotId.make("worker-b:headless:1"),
+              poolKind: "headless",
+              emitterId: FactoryEmitterId.make("emitter:worker-b"),
+              emitterEpoch: EPOCH_1,
+              ttlMs: 60_000,
+            });
+            assert.strictEqual(leaseB.fenceToken, FactoryLeaseFence.make(2));
+
             // Restore onto worker-b!
             const restored = yield* checkpoints.restoreToWorkspace({
               checkpointId: manifest.checkpointId,
               targetWorkerId: workerB.worker.workerId,
               targetWorkspacePath: workerBRepo,
-              leaseFence: FactoryLeaseFence.make(2),
+              leaseFence: leaseB.fenceToken,
               restoredAtMs: 1_700_000_050_000,
             });
 
@@ -263,6 +289,115 @@ describe("CheckpointRestorer (cross-host git repo restore)", () => {
             assert.strictEqual(revokedErr.reason, "worker_revoked");
           }).pipe(Effect.provide(fullLayer));
         }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "S2-08: captures untracked files via temporary GIT_INDEX_FILE without mutating real .git/index and validates corrupt bundles before destructive reset",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const restorer = yield* CheckpointRestorer.CheckpointRestorer;
+
+          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-c1-s208-" });
+          const originDir = path.join(rootDir, "origin.git");
+          const sourceRepo = path.join(rootDir, "source");
+          const targetRepo = path.join(rootDir, "target");
+
+          yield* fs.makeDirectory(originDir, { recursive: true });
+          yield* runGit(originDir, ["init", "--bare"]);
+          yield* fs.makeDirectory(sourceRepo, { recursive: true });
+          yield* runGit(sourceRepo, ["init"]);
+          yield* runGit(sourceRepo, ["config", "user.email", "s208@example.test"]);
+          yield* runGit(sourceRepo, ["config", "user.name", "S208"]);
+          yield* fs.writeFileString(
+            path.join(sourceRepo, "pnpm-lock.yaml"),
+            "lockfileVersion: '9.0'\n",
+          );
+          yield* fs.writeFileString(path.join(sourceRepo, "index.ts"), "export const v = 1;\n");
+          yield* runGit(sourceRepo, ["add", "."]);
+          yield* runGit(sourceRepo, ["commit", "-m", "initial"]);
+          yield* runGit(sourceRepo, ["remote", "add", "origin", originDir]);
+          yield* runGit(sourceRepo, ["push", "origin", "HEAD"]);
+          yield* runGit(rootDir, ["clone", originDir, targetRepo]);
+
+          // Create a brand-new UNTRACKED file in sourceRepo.
+          const untrackedContent = "export const createdByAgent = 'preserved-across-handoff';\n";
+          yield* fs.writeFileString(path.join(sourceRepo, "new-feature.ts"), untrackedContent);
+
+          const indexBefore = yield* fs.readFile(path.join(sourceRepo, ".git", "index"));
+          const captured = yield* restorer.captureWorkspaceState(sourceRepo);
+          const indexAfter = yield* fs.readFile(path.join(sourceRepo, ".git", "index"));
+
+          // Real .git/index must be byte-for-byte untouched!
+          assert.deepStrictEqual(indexAfter, indexBefore);
+          const diffText = new TextDecoder().decode(captured.uncommittedDiffBytes);
+          assert.include(diffText, "new-feature.ts");
+          assert.include(diffText, "preserved-across-handoff");
+
+          // Restore onto targetRepo -> untracked file is materialized cleanly!
+          const manifest = {
+            checkpointId: FactoryCheckpointId.make("ckpt:s208-untracked"),
+            projectId: PROJECT_ALPHA,
+            requestId: REQ_1,
+            runId: RUN_1,
+            stepId: STEP_1,
+            attemptId: ATT_1,
+            sourceWorkerId: WorkerId.make("worker-a"),
+            sourceCommit: captured.sourceCommit,
+            dependencyLockHash: captured.dependencyLockHash,
+            uncommittedDiffSha256: NodeCrypto.createHash("sha256")
+              .update(captured.uncommittedDiffBytes)
+              .digest("hex"),
+            uncommittedDiffBytes: captured.uncommittedDiffBytes.byteLength,
+            intentRevision: REV_1,
+            turnSummary: "Added new-feature.ts",
+            openWaits: [],
+            secretScanPassed: true as const,
+            createdAtMs: NonNegativeInt.make(1_700_000_000_000),
+          };
+          yield* restorer.restoreWorkspace({
+            manifest,
+            diffBytes: captured.uncommittedDiffBytes,
+            targetWorkspacePath: targetRepo,
+          });
+          assert.strictEqual(
+            yield* fs.readFileString(path.join(targetRepo, "new-feature.ts")),
+            untrackedContent,
+          );
+
+          // Place precious local state in targetRepo and pass a CORRUPT diff bundle.
+          // restoreWorkspace MUST reject BEFORE running `git checkout --force` / `git clean -fd`!
+          const sentinelPath = path.join(targetRepo, "precious-uncommitted.txt");
+          yield* fs.writeFileString(sentinelPath, "must-survive-corrupt-restore");
+          const corruptBytes = new TextEncoder().encode("not a valid git patch at all\n");
+          const corruptManifest = {
+            ...manifest,
+            uncommittedDiffSha256: NodeCrypto.createHash("sha256")
+              .update(corruptBytes)
+              .digest("hex"),
+            uncommittedDiffBytes: corruptBytes.byteLength,
+          };
+          const corruptErr = yield* Effect.flip(
+            restorer.restoreWorkspace({
+              manifest: corruptManifest,
+              diffBytes: corruptBytes,
+              targetWorkspacePath: targetRepo,
+            }),
+          );
+          assert.strictEqual(corruptErr.reason, "invalid_manifest");
+          assert.isTrue(yield* fs.exists(sentinelPath));
+          assert.strictEqual(
+            yield* fs.readFileString(sentinelPath),
+            "must-survive-corrupt-restore",
+          );
+        }).pipe(
+          Effect.provide(
+            CheckpointRestorer.layer.pipe(Layer.provide(CheckpointSecretScanner.layer)),
+          ),
+        ),
       ).pipe(Effect.provide(NodeServices.layer)),
   );
 });

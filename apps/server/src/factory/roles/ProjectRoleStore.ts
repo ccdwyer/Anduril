@@ -22,14 +22,25 @@ import {
   ProjectRolePort,
   type ProjectRoleSession,
 } from "../c1/ports/ProjectRolePort.ts";
+import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
 import type { FactoryControlRole } from "../steering/FactoryDrainControl.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 
 const isProjectRoleError = Schema.is(ProjectRoleError);
 
+export interface BootstrapInitialOwnerInput {
+  readonly subject: string;
+  readonly actorId?: SteeringAuthorId;
+  readonly displayName?: string;
+  readonly projectId?: ProjectId;
+  readonly updatedAtMs?: number;
+}
+
 export interface ProjectRoleStoreOptions {
   /** Optional clock override for deterministic tests. */
   readonly now?: () => number;
+  /** Optional initial owner to bootstrap when zero principals exist on startup. */
+  readonly initialOwner?: BootstrapInitialOwnerInput;
 }
 
 export interface RegisterPrincipalInput {
@@ -147,6 +158,9 @@ export class ProjectRoleStore extends Context.Service<
     readonly registerPrincipal: (
       input: RegisterPrincipalInput,
     ) => Effect.Effect<ProjectPrincipal, ProjectRoleError>;
+    readonly bootstrapInitialOwner: (
+      input: BootstrapInitialOwnerInput,
+    ) => Effect.Effect<ProjectPrincipal, ProjectRoleError>;
     readonly refreshCache: () => Effect.Effect<void, ProjectRoleError>;
     readonly resolvePrincipalSync: (session: ProjectRoleSession) => ProjectPrincipal | null;
     readonly resolveProjectOwnerSync: (requestId: FactoryRequestId) => SteeringAuthorId | null;
@@ -157,6 +171,12 @@ export class ProjectRoleStore extends Context.Service<
 
 const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleStoreOptions = {}) {
   const sql = yield* SqlClient.SqlClient;
+  const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+
+  const resolveOrgRolePolicy = () =>
+    Effect.serviceOption(OrgRolePolicyPort).pipe(
+      Effect.map((current) => Option.orElse(current, () => constructedOrgRolePolicy)),
+    );
 
   // Synchronized in-memory read-through cache backing synchronous SteeringIdentity lookups.
   const principalsByActor = new Map<string, CachedPrincipal>();
@@ -200,7 +220,6 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
     }
     principalsByActor.set(principal.actorId, principal);
     subjectToActor.set(principal.subject, principal.actorId);
-    subjectToActor.set(principal.actorId, principal.actorId);
   };
 
   const setCachedMembershipRole = (
@@ -271,17 +290,9 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
   // Hydrate cache on startup if migrations have already been applied.
   yield* refreshCache().pipe(Effect.ignore);
 
-  const loadPrincipalFromDb = Effect.fn("ProjectRoleStore.loadPrincipalFromDb")(function* (
-    subjectOrActorId: string,
+  const hydratePrincipalRow = Effect.fn("ProjectRoleStore.hydratePrincipalRow")(function* (
+    row: PrincipalRow | undefined,
   ) {
-    const principalRows = yield* sql<PrincipalRow>`
-        SELECT actor_id, subject, display_name, global_operator, updated_at_ms
-        FROM factory_project_principals
-        WHERE subject = ${subjectOrActorId} OR actor_id = ${subjectOrActorId}
-        LIMIT 1
-      `.pipe(Effect.mapError(mapRoleStoreError("Load principal")));
-
-    const row = principalRows[0];
     if (row === undefined) return Option.none<ProjectPrincipal>();
 
     const actorId = SteeringAuthorId.make(row.actor_id);
@@ -309,6 +320,100 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
 
     return Option.some(buildPrincipalFromCache(actorId));
   });
+
+  const loadPrincipalBySubjectFromDb = Effect.fn("ProjectRoleStore.loadPrincipalBySubjectFromDb")(
+    function* (subject: string) {
+      const principalRows = yield* sql<PrincipalRow>`
+        SELECT actor_id, subject, display_name, global_operator, updated_at_ms
+        FROM factory_project_principals
+        WHERE subject = ${subject}
+      `.pipe(Effect.mapError(mapRoleStoreError("Load principal by subject")));
+      return yield* hydratePrincipalRow(principalRows[0]);
+    },
+  );
+
+  const loadPrincipalByActorIdFromDb = Effect.fn("ProjectRoleStore.loadPrincipalByActorIdFromDb")(
+    function* (actorId: SteeringAuthorId) {
+      const principalRows = yield* sql<PrincipalRow>`
+        SELECT actor_id, subject, display_name, global_operator, updated_at_ms
+        FROM factory_project_principals
+        WHERE actor_id = ${actorId}
+      `.pipe(Effect.mapError(mapRoleStoreError("Load principal by actor_id")));
+      return yield* hydratePrincipalRow(principalRows[0]);
+    },
+  );
+
+  const bootstrapInitialOwner: ProjectRoleStore["Service"]["bootstrapInitialOwner"] = Effect.fn(
+    "ProjectRoleStore.bootstrapInitialOwner",
+  )(function* (input) {
+    const subject = input.subject.trim();
+    if (subject.length === 0) {
+      return yield* new ProjectRoleError({
+        reason: "invalid_input",
+        message: "Initial owner subject must be non-empty.",
+      });
+    }
+    if (subject === MCP_CLIENT_SUBJECT) {
+      return yield* new ProjectRoleError({
+        reason: "not_permitted",
+        message: "MCP client subject cannot be bootstrapped as an owner.",
+      });
+    }
+    const actorId = input.actorId ?? SteeringAuthorId.make(subject);
+    const displayName = TrimmedNonEmptyString.make(input.displayName?.trim() || actorId);
+    const updatedAtMs = yield* currentTimeMs(input.updatedAtMs);
+
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const countRows = yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM factory_project_principals
+          `;
+          if ((countRows[0]?.count ?? 0) > 0) {
+            return yield* new ProjectRoleError({
+              reason: "not_permitted",
+              message:
+                "Initial owner bootstrap is only permitted when zero principals exist in the store.",
+            });
+          }
+
+          yield* sql`
+            INSERT INTO factory_project_principals (
+              actor_id, subject, display_name, global_operator, updated_at_ms
+            ) VALUES (
+              ${actorId}, ${subject}, ${displayName}, 1, ${updatedAtMs}
+            )
+          `;
+
+          if (input.projectId !== undefined) {
+            yield* sql`
+              INSERT INTO factory_project_memberships (
+                project_id, actor_id, role, updated_at_ms
+              ) VALUES (
+                ${input.projectId}, ${actorId}, ${"owner"}, ${updatedAtMs}
+              )
+            `;
+          }
+        }),
+      )
+      .pipe(Effect.mapError(mapRoleStoreError("Bootstrap initial owner")));
+
+    // Mutate in-memory cache ONLY AFTER transaction commits.
+    setCachedPrincipal({
+      actorId,
+      subject,
+      displayName,
+      globalOperator: true,
+    });
+    if (input.projectId !== undefined) {
+      setCachedMembershipRole(input.projectId, actorId, "owner", updatedAtMs);
+    }
+    return buildPrincipalFromCache(actorId);
+  });
+
+  if (options.initialOwner !== undefined) {
+    yield* bootstrapInitialOwner(options.initialOwner).pipe(Effect.ignore);
+  }
 
   const registerPrincipal: ProjectRoleStore["Service"]["registerPrincipal"] = Effect.fn(
     "ProjectRoleStore.registerPrincipal",
@@ -355,15 +460,39 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
     "ProjectRoleStore.resolveActor",
   )(function* (session) {
     if (session.subject === MCP_CLIENT_SUBJECT) return Option.none();
-    return yield* loadPrincipalFromDb(session.subject);
+    return yield* loadPrincipalBySubjectFromDb(session.subject);
   });
 
   const canAccessProject: ProjectRolePort["Service"]["canAccessProject"] = Effect.fn(
     "ProjectRoleStore.canAccessProject",
   )(function* (check) {
-    const principalOpt = yield* loadPrincipalFromDb(check.actorId);
+    const principalOpt = yield* loadPrincipalByActorIdFromDb(check.actorId);
     if (Option.isNone(principalOpt)) return false;
     const principal = principalOpt.value;
+
+    const orgPolicyOpt = yield* resolveOrgRolePolicy();
+    if (Option.isSome(orgPolicyOpt)) {
+      if (principal.globalOperator) {
+        return true;
+      }
+      const decision = yield* orgPolicyOpt.value
+        .authorize({
+          actorId: check.actorId,
+          projectId: check.projectId,
+          action: check.action,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new ProjectRoleError({
+                reason: "store",
+                message: `Org role policy authorization failed: ${error.message}`,
+              }),
+          ),
+        );
+      return decision.allowed;
+    }
+
     const roles = principal.rolesByProject[check.projectId] ?? [];
     return roleAllowsAction(roles, principal.globalOperator, check.action);
   });
@@ -401,7 +530,7 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
   const listVisibleRequestIds: ProjectRolePort["Service"]["listVisibleRequestIds"] = Effect.fn(
     "ProjectRoleStore.listVisibleRequestIds",
   )(function* (actorId, candidateRequestIds) {
-    const principalOpt = yield* loadPrincipalFromDb(actorId);
+    const principalOpt = yield* loadPrincipalByActorIdFromDb(actorId);
     if (Option.isNone(principalOpt)) return [];
     const principal = principalOpt.value;
 
@@ -421,6 +550,40 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
     const candidates =
       candidateRequestIds ?? rows.map((row) => FactoryRequestId.make(row.request_id));
 
+    const orgPolicyOpt = yield* resolveOrgRolePolicy();
+    if (Option.isSome(orgPolicyOpt) && !principal.globalOperator) {
+      const allowedByProject = new Map<ProjectId, boolean>();
+      const visible: Array<FactoryRequestId> = [];
+      for (const requestId of candidates) {
+        const projectId = mapping.get(requestId);
+        if (projectId === undefined) continue;
+        let allowed = allowedByProject.get(projectId);
+        if (allowed === undefined) {
+          const decision = yield* orgPolicyOpt.value
+            .authorize({
+              actorId,
+              projectId,
+              action: "read_request",
+            })
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new ProjectRoleError({
+                    reason: "store",
+                    message: `Org role policy authorization failed: ${error.message}`,
+                  }),
+              ),
+            );
+          allowed = decision.allowed;
+          allowedByProject.set(projectId, allowed);
+        }
+        if (allowed) {
+          visible.push(requestId);
+        }
+      }
+      return visible;
+    }
+
     return candidates.filter((requestId) => {
       const projectId = mapping.get(requestId);
       if (projectId === undefined) return false;
@@ -435,13 +598,26 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
     const boundAtMs = yield* currentTimeMs();
     yield* sql
       .withTransaction(
-        sql`
-          INSERT INTO factory_request_project_map (request_id, project_id, bound_at_ms)
-          VALUES (${requestId}, ${projectId}, ${boundAtMs})
-          ON CONFLICT(request_id) DO UPDATE SET
-            project_id = excluded.project_id,
-            bound_at_ms = excluded.bound_at_ms
-        `,
+        Effect.gen(function* () {
+          const existing = yield* sql<RequestProjectRow>`
+            SELECT request_id, project_id
+            FROM factory_request_project_map
+            WHERE request_id = ${requestId}
+          `;
+          if (existing[0] !== undefined) {
+            if (existing[0].project_id === projectId) {
+              return;
+            }
+            return yield* new ProjectRoleError({
+              reason: "not_permitted",
+              message: `Request ${requestId} is already bound to project ${existing[0].project_id} and cannot be moved to ${projectId}.`,
+            });
+          }
+          yield* sql`
+            INSERT INTO factory_request_project_map (request_id, project_id, bound_at_ms)
+            VALUES (${requestId}, ${projectId}, ${boundAtMs})
+          `;
+        }),
       )
       .pipe(Effect.mapError(mapRoleStoreError("Bind request to project")));
     requestToProject.set(requestId, projectId);
@@ -524,7 +700,7 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
     function* (input) {
       const updatedAtMs = yield* currentTimeMs(input.updatedAtMs);
 
-      return yield* sql
+      const committed = yield* sql
         .withTransaction(
           Effect.gen(function* () {
             const existingPrincipals = yield* sql<PrincipalRow>`
@@ -567,38 +743,46 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
                 ORDER BY role ASC
               `;
 
-            setCachedPrincipal({
-              actorId: input.actorId,
+            const roles = memberRows.map((r) => r.role);
+            return {
               subject,
               displayName,
               globalOperator,
-            });
-            let projectMap = membershipsByProject.get(input.projectId);
-            if (projectMap === undefined) {
-              projectMap = new Map();
-              membershipsByProject.set(input.projectId, projectMap);
-            }
-            const roles = memberRows.map((r) => r.role);
-            projectMap.set(input.actorId, { roles: [...roles], updatedAtMs });
-
-            const entry: ProjectMemberEntry = {
-              actorId: input.actorId,
-              displayName,
-              projectId: input.projectId,
               roles,
-              updatedAtMs,
             };
-            return entry;
           }),
         )
         .pipe(Effect.mapError(mapRoleStoreError("Set project role")));
+
+      // Mutate in-memory cache ONLY AFTER sql.withTransaction has committed.
+      setCachedPrincipal({
+        actorId: input.actorId,
+        subject: committed.subject,
+        displayName: committed.displayName,
+        globalOperator: committed.globalOperator,
+      });
+      let projectMap = membershipsByProject.get(input.projectId);
+      if (projectMap === undefined) {
+        projectMap = new Map();
+        membershipsByProject.set(input.projectId, projectMap);
+      }
+      projectMap.set(input.actorId, { roles: [...committed.roles], updatedAtMs });
+
+      const entry: ProjectMemberEntry = {
+        actorId: input.actorId,
+        displayName: committed.displayName,
+        projectId: input.projectId,
+        roles: committed.roles,
+        updatedAtMs,
+      };
+      return entry;
     },
   );
 
   const revokeRole: ProjectRolePort["Service"]["revokeRole"] = Effect.fn(
     "ProjectRoleStore.revokeRole",
   )(function* (input) {
-    return yield* sql
+    const committed = yield* sql
       .withTransaction(
         Effect.gen(function* () {
           const beforeRows = yield* sql<MembershipRow>`
@@ -608,7 +792,11 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
               ORDER BY role ASC
             `;
           if (beforeRows.length === 0) {
-            return { revoked: false, remainingRoles: [] as ReadonlyArray<FactoryProjectRole> };
+            return {
+              revoked: false,
+              remainingRoles: [] as ReadonlyArray<FactoryProjectRole>,
+              maxUpdated: null as number | null,
+            };
           }
 
           if (input.role === undefined) {
@@ -632,27 +820,35 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
               ORDER BY role ASC
             `;
           const remainingRoles = afterRows.map((r) => r.role);
-
-          const projectMap = membershipsByProject.get(input.projectId);
-          if (projectMap !== undefined) {
-            if (remainingRoles.length === 0) {
-              projectMap.delete(input.actorId);
-            } else {
-              const maxUpdated = Math.max(...afterRows.map((r) => r.updated_at_ms));
-              projectMap.set(input.actorId, {
-                roles: [...remainingRoles],
-                updatedAtMs: maxUpdated,
-              });
-            }
-          }
+          const maxUpdated =
+            afterRows.length === 0 ? null : Math.max(...afterRows.map((r) => r.updated_at_ms));
 
           return {
             revoked: afterRows.length < beforeRows.length,
             remainingRoles,
+            maxUpdated,
           };
         }),
       )
       .pipe(Effect.mapError(mapRoleStoreError("Revoke project role")));
+
+    // Mutate in-memory cache ONLY AFTER sql.withTransaction has committed.
+    const projectMap = membershipsByProject.get(input.projectId);
+    if (projectMap !== undefined) {
+      if (committed.remainingRoles.length === 0) {
+        projectMap.delete(input.actorId);
+      } else if (committed.maxUpdated !== null) {
+        projectMap.set(input.actorId, {
+          roles: [...committed.remainingRoles],
+          updatedAtMs: committed.maxUpdated,
+        });
+      }
+    }
+
+    return {
+      revoked: committed.revoked,
+      remainingRoles: committed.remainingRoles,
+    };
   });
 
   // Synchronous read-through cache lookups for Wave 0 `SteeringIdentity.layerFromProjectRoles`.
@@ -661,9 +857,6 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
     const actorId = subjectToActor.get(session.subject);
     if (actorId !== undefined) {
       return buildPrincipalFromCache(actorId);
-    }
-    if (principalsByActor.has(session.subject)) {
-      return buildPrincipalFromCache(SteeringAuthorId.make(session.subject));
     }
     return null;
   };
@@ -716,6 +909,7 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
     setRole,
     revokeRole,
     registerPrincipal,
+    bootstrapInitialOwner,
     refreshCache,
     resolvePrincipalSync,
     resolveProjectOwnerSync,

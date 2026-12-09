@@ -104,6 +104,10 @@ export class SlotPoolManager extends Context.Service<
     ) => Effect.Effect<Option.Option<SlotRecord>, SchedulerPortError>;
     readonly releaseSlot: (
       slotId: SlotId,
+      expectedRunIdOrNowMs?:
+        | FactoryRunId
+        | number
+        | { readonly expectedRunId?: FactoryRunId; readonly nowMs?: number },
       nowMs?: number,
     ) => Effect.Effect<SlotRecord, SchedulerPortError>;
     readonly transferSlot: (
@@ -114,6 +118,11 @@ export class SlotPoolManager extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<SlotRecord>, SchedulerPortError>;
     readonly findActiveSlotForRequest: (
       requestId: FactoryRequestId,
+    ) => Effect.Effect<Option.Option<SlotRecord>, SchedulerPortError>;
+    readonly findActiveSlotForRunStep: (
+      runId: FactoryRunId,
+      stepId: FactoryStepId,
+      requestId?: FactoryRequestId,
     ) => Effect.Effect<Option.Option<SlotRecord>, SchedulerPortError>;
     readonly getPoolOccupancy: (filter?: {
       readonly workerIds?: ReadonlyArray<WorkerId>;
@@ -274,7 +283,60 @@ const make = Effect.gen(function* () {
 
   const releaseSlot: SlotPoolManager["Service"]["releaseSlot"] = Effect.fn(
     "SlotPoolManager.releaseSlot",
-  )(function* (slotId) {
+  )(function* (slotId, expectedRunIdOrNowMs) {
+    const expectedRunId: FactoryRunId | undefined =
+      typeof expectedRunIdOrNowMs === "string"
+        ? expectedRunIdOrNowMs
+        : typeof expectedRunIdOrNowMs === "object" && expectedRunIdOrNowMs !== null
+          ? expectedRunIdOrNowMs.expectedRunId
+          : undefined;
+
+    if (expectedRunId !== undefined) {
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [released] = yield* sql<SlotRow>`
+              UPDATE factory_scheduler_slots
+              SET occupied_by_request_id = NULL,
+                  occupied_by_run_id = NULL,
+                  occupied_by_step_id = NULL,
+                  occupied_by_project_id = NULL,
+                  assigned_at_ms = NULL
+              WHERE slot_id = ${slotId}
+                AND occupied_by_run_id = ${expectedRunId}
+              RETURNING slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+                        occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+            `;
+            if (released !== undefined) {
+              return slotOfRow(released);
+            }
+            const [existing] = yield* sql<{ readonly occupied_by_run_id: string | null }>`
+              SELECT occupied_by_run_id
+              FROM factory_scheduler_slots
+              WHERE slot_id = ${slotId}
+            `;
+            if (existing === undefined) {
+              return yield* new SchedulerPortError({
+                reason: "not_found",
+                slotId,
+                message: `Slot ${slotId} not found.`,
+              });
+            }
+            return yield* new SchedulerPortError({
+              reason: "invalid_input",
+              slotId,
+              message: `Slot ${slotId} is not owned by run ${expectedRunId} (current owner: ${existing.occupied_by_run_id ?? "none"}).`,
+            });
+          }),
+        )
+        .pipe(
+          Effect.catchIf(
+            (err): err is Exclude<typeof err, SchedulerPortError> => !isSchedulerPortError(err),
+            (cause) => Effect.fail(storeError(slotId)(cause)),
+          ),
+        );
+    }
+
     const [released] = yield* sql<SlotRow>`
       UPDATE factory_scheduler_slots
       SET occupied_by_request_id = NULL,
@@ -402,6 +464,32 @@ const make = Effect.gen(function* () {
       return Option.fromNullishOr(row === undefined ? null : slotOfRow(row));
     });
 
+  const findActiveSlotForRunStep: SlotPoolManager["Service"]["findActiveSlotForRunStep"] =
+    Effect.fn("SlotPoolManager.findActiveSlotForRunStep")(function* (runId, stepId, requestId) {
+      const [row] =
+        requestId !== undefined
+          ? yield* sql<SlotRow>`
+              SELECT slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+                     occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+              FROM factory_scheduler_slots
+              WHERE occupied_by_request_id = ${requestId}
+                AND occupied_by_run_id = ${runId}
+                AND occupied_by_step_id = ${stepId}
+              ORDER BY assigned_at_ms ASC, slot_id ASC
+              LIMIT 1
+            `
+          : yield* sql<SlotRow>`
+              SELECT slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+                     occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+              FROM factory_scheduler_slots
+              WHERE occupied_by_run_id = ${runId}
+                AND occupied_by_step_id = ${stepId}
+              ORDER BY assigned_at_ms ASC, slot_id ASC
+              LIMIT 1
+            `;
+      return Option.fromNullishOr(row === undefined ? null : slotOfRow(row));
+    }, Effect.mapError(storeError()));
+
   const getPoolOccupancy: SlotPoolManager["Service"]["getPoolOccupancy"] = Effect.fn(
     "SlotPoolManager.getPoolOccupancy",
   )(function* (filter) {
@@ -471,6 +559,7 @@ const make = Effect.gen(function* () {
     transferSlot,
     listSlots,
     findActiveSlotForRequest,
+    findActiveSlotForRunStep,
     getPoolOccupancy,
   });
 });

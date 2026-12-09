@@ -88,12 +88,28 @@ export class IntakePollerScheduler extends Context.Service<
   }
 >()("t3/factory/intake/core/IntakePollerScheduler") {}
 
+/** Allowed environment variable prefix for intake plugin secret bindings (S2-14). */
+export const ALLOWED_INTAKE_SECRET_ENV_PREFIX = "FACTORY_INTAKE_";
+
+const ALLOWED_INTAKE_SECRET_ENV_RE = /^FACTORY_INTAKE_[A-Z0-9_]+$/;
+
+/** Validates that a secret environment variable reference belongs strictly to the `FACTORY_INTAKE_*` namespace. */
+export const isAllowedIntakeSecretEnvRef = (envRef: string): boolean =>
+  ALLOWED_INTAKE_SECRET_ENV_RE.test(envRef.trim());
+
 const defaultResolveSecrets = Effect.fn("IntakePollerScheduler.defaultResolveSecrets")(function* (
   input: ResolveIntakeSecretsInput,
-): Effect.fn.Return<Readonly<Record<string, string>>> {
+): Effect.fn.Return<Readonly<Record<string, string>>, IntakePollerError> {
   const resolved: Record<string, string> = {};
   for (const [secretName, envRef] of Object.entries(input.secretBindings)) {
-    const valueOpt = yield* Config.String(envRef).pipe(
+    const trimmedRef = envRef.trim();
+    if (!isAllowedIntakeSecretEnvRef(trimmedRef)) {
+      return yield* new IntakePollerError({
+        reason: "poll_failed",
+        message: `Secret binding "${secretName}" references disallowed env var "${envRef}"; references must match ${ALLOWED_INTAKE_SECRET_ENV_PREFIX}*.`,
+      });
+    }
+    const valueOpt = yield* Config.String(trimmedRef).pipe(
       Config.option,
       Effect.orElseSucceed(() => Option.none<string>()),
     );
@@ -305,6 +321,7 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
         pluginName,
         items: batchItems,
         nextCursorToken: page.nextCursorToken,
+        expectedCursorToken: existingCursor?.cursorToken ?? null,
         advanceCursor: true,
         enabled: true,
         nowMs,
@@ -398,15 +415,27 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
       }
     }
 
+    // S2-20: Isolate per-target failures so one failing plugin/project never stops remaining targets.
     const results: Array<PollPluginOnceResult> = [];
     for (const target of targets) {
-      results.push(
-        yield* pollOnce({
-          projectId: target.projectId,
-          pluginName: target.pluginName,
-          nowMs,
-        }),
+      const outcome = yield* pollOnce({
+        projectId: target.projectId,
+        pluginName: target.pluginName,
+        nowMs,
+      }).pipe(
+        Effect.map((result) => ({ ok: true as const, result })),
+        Effect.catch((error) =>
+          Effect.logWarning("factory.intake.poller.target-failed", {
+            projectId: target.projectId,
+            pluginName: target.pluginName,
+            reason: error.reason,
+            message: error.message,
+          }).pipe(Effect.as({ ok: false as const })),
+        ),
       );
+      if (outcome.ok) {
+        results.push(outcome.result);
+      }
     }
     return results;
   });

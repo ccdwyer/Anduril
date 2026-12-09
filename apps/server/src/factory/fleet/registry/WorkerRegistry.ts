@@ -13,6 +13,7 @@ import {
   type WorkerStatus,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -35,6 +36,7 @@ export const WORKER_REVOCATION_AUDIT_NOTE =
   "Worker revoked immediately: future check-ins, leases, credential minting, and artifact/checkpoint reads are denied. Bytes already downloaded to the host prior to revocation cannot be cryptographically recalled; workspace teardown/wipe directive has been recorded.";
 
 const DEFAULT_SHORT_LIVED_TTL_MS = 300_000;
+const DEFAULT_ENROLLMENT_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
 const TOKEN_VERSION_PREFIX = "fwt1";
 
 const labelsJsonSchema = Schema.fromJsonString(Schema.Record(Schema.String, TrimmedNonEmptyString));
@@ -68,6 +70,8 @@ export interface WorkerRegistryOptions {
   readonly signingSecret?: string;
   /** Optional key identifier embedded in signed tokens. */
   readonly keyId?: string;
+  /** Optional enrollment credential TTL in ms (defaults to 30 days). */
+  readonly enrollmentTtlMs?: number;
   /** Optional clock override for deterministic tests. */
   readonly now?: () => number;
 }
@@ -235,18 +239,31 @@ const mapStoreError =
 
 const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistryOptions = {}) {
   const sql = yield* SqlClient.SqlClient;
-  const explicitSecret = options.signingSecret;
-  const signingSecret = explicitSecret ?? NodeCrypto.randomBytes(32).toString("hex");
+  const envSecretOpt = yield* Config.String("FACTORY_WORKER_SIGNING_SECRET").pipe(
+    Config.option,
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
+  const configuredSecret =
+    options.signingSecret ?? (Option.isSome(envSecretOpt) ? envSecretOpt.value.trim() : undefined);
+  const signingSecret =
+    configuredSecret !== undefined && configuredSecret.length > 0
+      ? configuredSecret
+      : NodeCrypto.randomBytes(32).toString("hex");
   const keyId = TrimmedNonEmptyString.make(
     options.keyId ?? `wk:${sha256Hex(signingSecret).slice(0, 12)}`,
   );
+  const enrollmentTtlMs =
+    options.enrollmentTtlMs !== undefined &&
+    Number.isFinite(options.enrollmentTtlMs) &&
+    options.enrollmentTtlMs > 0
+      ? Math.trunc(options.enrollmentTtlMs)
+      : DEFAULT_ENROLLMENT_TTL_MS;
+
+  const serverTimeMs = (): Effect.Effect<number> =>
+    options.now !== undefined ? Effect.sync(options.now) : Clock.currentTimeMillis;
 
   const currentTimeMs = (override?: number): Effect.Effect<number> =>
-    override !== undefined
-      ? Effect.succeed(override)
-      : options.now !== undefined
-        ? Effect.sync(options.now)
-        : Clock.currentTimeMillis;
+    override !== undefined ? Effect.succeed(override) : serverTimeMs();
 
   const selectWorkerRow = (workerId: WorkerId) =>
     sql<WorkerRow>`
@@ -262,6 +279,10 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
     workerId: WorkerId,
     bearerToken: string,
     atMs: number,
+    scope?: {
+      readonly requiredKind?: "enrollment" | "short_lived";
+      readonly projectId?: ProjectId;
+    },
   ) {
     const trimmedToken = bearerToken.trim();
     const row = yield* selectWorkerRow(workerId).pipe(
@@ -296,16 +317,28 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
         message: `Malformed or mismatched bearer token for worker ${workerId}.`,
       });
     }
-    // Verify HMAC signature whenever an explicit secret is configured or the token was signed by this key.
-    if (explicitSecret !== undefined || parsed.payload.kid === keyId) {
-      const expectedSig = hmacBase64Url(signingSecret, parsed.signingInput);
-      if (!timingSafeEqualString(parsed.signature, expectedSig)) {
-        return yield* new WorkerRegistryError({
-          reason: "invalid_token",
-          workerId,
-          message: `Invalid bearer token signature for worker ${workerId}.`,
-        });
-      }
+    // Always verify signing key ID and HMAC-SHA256 signature (no unsigned fallback).
+    if (parsed.payload.kid !== keyId) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId,
+        message: `Unknown signing key ID "${parsed.payload.kid}" for worker ${workerId}.`,
+      });
+    }
+    const expectedSig = hmacBase64Url(signingSecret, parsed.signingInput);
+    if (!timingSafeEqualString(parsed.signature, expectedSig)) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId,
+        message: `Invalid bearer token signature for worker ${workerId}.`,
+      });
+    }
+    if (parsed.payload.exp !== undefined && parsed.payload.exp <= atMs) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId,
+        message: `Bearer token for worker ${workerId} has expired.`,
+      });
     }
     const tokenHash = sha256Hex(trimmedToken);
     const creds = yield* sql<CredentialRow>`
@@ -328,6 +361,20 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
         message: `Invalid or revoked bearer token for worker ${workerId}.`,
       });
     }
+    if (cred.kind !== parsed.payload.kind) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId,
+        message: `Credential kind mismatch for worker ${workerId}.`,
+      });
+    }
+    if ((cred.project_id ?? undefined) !== parsed.payload.pid) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId,
+        message: `Credential project scope mismatch for worker ${workerId}.`,
+      });
+    }
     if (cred.expires_at_ms !== null && cred.expires_at_ms <= atMs) {
       return yield* new WorkerRegistryError({
         reason: "invalid_token",
@@ -335,7 +382,48 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
         message: `Credential ${cred.credential_id} for worker ${workerId} has expired.`,
       });
     }
-    return descriptorOfRow(row);
+    if (scope?.requiredKind !== undefined && cred.kind !== scope.requiredKind) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId,
+        message: `Credential ${cred.credential_id} of kind "${cred.kind}" cannot be used where "${scope.requiredKind}" is required.`,
+      });
+    }
+    if (cred.kind === "short_lived") {
+      if (cred.project_id === null) {
+        return yield* new WorkerRegistryError({
+          reason: "invalid_token",
+          workerId,
+          message: `Short-lived credential ${cred.credential_id} is missing project scope.`,
+        });
+      }
+      if (scope?.projectId !== undefined && cred.project_id !== scope.projectId) {
+        return yield* new WorkerRegistryError({
+          reason: "invalid_token",
+          workerId,
+          message: `Short-lived credential ${cred.credential_id} is scoped to project ${cred.project_id}, not ${scope.projectId}.`,
+        });
+      }
+    }
+    const descriptor = descriptorOfRow(row);
+    if (cred.kind === "short_lived" && cred.project_id !== null) {
+      const scopedProjectId = ProjectId.make(cred.project_id);
+      if (
+        descriptor.allowedProjectIds !== null &&
+        !descriptor.allowedProjectIds.includes(scopedProjectId)
+      ) {
+        return yield* new WorkerRegistryError({
+          reason: "invalid_token",
+          workerId,
+          message: `Worker ${workerId} is no longer permitted to access project ${scopedProjectId}.`,
+        });
+      }
+      return {
+        ...descriptor,
+        allowedProjectIds: [scopedProjectId],
+      };
+    }
+    return descriptor;
   });
 
   const enroll: WorkerRegistryPort["Service"]["enroll"] = Effect.fn("WorkerRegistry.enroll")(
@@ -365,6 +453,7 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
       const capabilities = [...input.capabilities];
 
       const credentialId = WorkerCredentialId.make(`wcred:${NodeCrypto.randomUUID()}`);
+      const enrollmentExpiresAtMs = enrolledAtMs + enrollmentTtlMs;
       const enrollmentToken = signWorkerToken(
         {
           wid: workerId,
@@ -372,6 +461,7 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
           kind: "enrollment",
           kid: keyId,
           iat: enrolledAtMs,
+          exp: enrollmentExpiresAtMs,
           nonce: TrimmedNonEmptyString.make(NodeCrypto.randomBytes(16).toString("hex")),
         },
         signingSecret,
@@ -413,7 +503,7 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
                   issued_at_ms, expires_at_ms, revoked_at_ms
                 ) VALUES (
                   ${credentialId}, ${workerId}, ${"enrollment"}, ${null}, ${tokenHash},
-                  ${enrolledAtMs}, ${null}, ${null}
+                  ${enrolledAtMs}, ${enrollmentExpiresAtMs}, ${null}
                 )
               `;
 
@@ -442,20 +532,19 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
 
   const checkIn: WorkerRegistryPort["Service"]["checkIn"] = Effect.fn("WorkerRegistry.checkIn")(
     function* (input) {
-      const checkedInAtMs = yield* currentTimeMs(input.checkedInAtMs);
+      // Always use server clock for check-in timestamps and serverTimeMs (never trust worker clock).
+      const checkedInAtMs = yield* serverTimeMs();
       const authenticated = yield* verifyCredentialInDb(
         input.workerId,
         input.bearerToken,
         checkedInAtMs,
+        { requiredKind: "enrollment" },
       );
 
       return yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            const nextCapabilities =
-              input.reportedCapabilities !== undefined
-                ? [...input.reportedCapabilities]
-                : authenticated.capabilities;
+            // Operator-set capabilities are authoritative; worker check-ins cannot overwrite them.
             const nextClockOffset =
               input.clockOffsetMs !== undefined ? input.clockOffsetMs : authenticated.clockOffsetMs;
             const nextClockUncertainty =
@@ -466,7 +555,6 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
             yield* sql`
                 UPDATE factory_fleet_workers
                 SET
-                  capabilities_json = ${encodeCapabilitiesJson(nextCapabilities)},
                   last_check_in_at_ms = ${checkedInAtMs},
                   clock_offset_ms = ${nextClockOffset},
                   clock_uncertainty_ms = ${nextClockUncertainty},
@@ -490,7 +578,6 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
                 ? descriptorOfRow(updatedRow)
                 : {
                     ...authenticated,
-                    capabilities: nextCapabilities,
                     lastCheckInAtMs: checkedInAtMs,
                     clockOffsetMs: nextClockOffset,
                     clockUncertaintyMs: nextClockUncertainty,
@@ -665,14 +752,22 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
             });
           }
 
-          yield* sql`
+          const updatedRows = yield* sql<{ readonly worker_id: string }>`
               UPDATE factory_fleet_revocations
               SET
                 wipe_confirmed_at_ms = ${wipedAtMs},
                 wipe_verified_clean = ${input.verifiedClean ? 1 : 0},
                 wipe_note = ${input.note ?? null}
               WHERE worker_id = ${input.workerId}
+              RETURNING worker_id
             `;
+          if (updatedRows.length === 0) {
+            return yield* new WorkerRegistryError({
+              reason: "not_found",
+              workerId: input.workerId,
+              message: `No revocation record found for worker ${input.workerId}.`,
+            });
+          }
 
           const record: WorkerWorkspaceWipeRecord = {
             workerId: input.workerId,
@@ -805,9 +900,9 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
     });
 
   const authenticateWorkerToken: WorkerRegistryPort["Service"]["authenticateWorkerToken"] =
-    Effect.fn("WorkerRegistry.authenticateWorkerToken")(function* (workerId, bearerToken) {
-      const atMs = yield* currentTimeMs();
-      return yield* verifyCredentialInDb(workerId, bearerToken, atMs);
+    Effect.fn("WorkerRegistry.authenticateWorkerToken")(function* (workerId, bearerToken, scope) {
+      const atMs = yield* serverTimeMs();
+      return yield* verifyCredentialInDb(workerId, bearerToken, atMs, scope);
     });
 
   return WorkerRegistryPort.of({
