@@ -15,6 +15,7 @@ it.effect("runs fleet migrations cleanly and stays idempotent under query_only",
     assert.deepStrictEqual(applied, [
       [1, "FleetWorkers"],
       [2, "FleetLeases"],
+      [3, "WindowsWorkerOs"],
     ]);
     assert.isFalse(yield* hasPendingFleetMigrations());
 
@@ -45,6 +46,19 @@ it.effect(
         )
       `;
 
+      // Widened OS CHECK accepts windows workers in Milestone E.
+      yield* sql`
+        INSERT INTO factory_fleet_workers (
+          worker_id, host_name, os, labels_json, allowed_project_ids_json,
+          capabilities_json, interactive_slots_total, headless_slots_total,
+          status, isolation_mode, enrolled_at_ms
+        ) VALUES (
+          'worker:win-1', 'win-01', 'windows', '{"pool":"windows"}', NULL,
+          '["os.windows","browser.playwright"]', 1, 2,
+          'active', 'os_user_and_exclusive_slot', 1000
+        )
+      `;
+
       // Invalid OS rejected by CHECK constraint.
       const badOsExit = yield* Effect.exit(sql`
         INSERT INTO factory_fleet_workers (
@@ -52,7 +66,7 @@ it.effect(
           capabilities_json, interactive_slots_total, headless_slots_total,
           status, isolation_mode, enrolled_at_ms
         ) VALUES (
-          'worker:bad-os', 'win-01', 'windows', '{}', NULL,
+          'worker:bad-os', 'bsd-01', 'freebsd', '{}', NULL,
           '[]', 1, 1, 'active', 'os_user_and_exclusive_slot', 1000
         )
       `);
@@ -110,4 +124,92 @@ it.effect(
         ],
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("3_WindowsWorkerOs preserves existing macos/linux workers when upgrading from v2", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE factory_fleet_sql_migrations (
+        migration_id integer primary key not null,
+        created_at datetime not null default current_timestamp,
+        name VARCHAR(255) NOT NULL
+      )
+    `;
+    yield* sql`
+      CREATE TABLE factory_fleet_workers (
+        worker_id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(worker_id)) > 0),
+        host_name TEXT NOT NULL CHECK (length(trim(host_name)) > 0),
+        os TEXT NOT NULL CHECK (os IN ('macos', 'linux')),
+        labels_json TEXT NOT NULL CHECK (
+          json_valid(labels_json)
+          AND json_type(labels_json) = 'object'
+        ),
+        allowed_project_ids_json TEXT CHECK (
+          allowed_project_ids_json IS NULL
+          OR (
+            json_valid(allowed_project_ids_json)
+            AND json_type(allowed_project_ids_json) = 'array'
+          )
+        ),
+        capabilities_json TEXT NOT NULL CHECK (
+          json_valid(capabilities_json)
+          AND json_type(capabilities_json) = 'array'
+        ),
+        interactive_slots_total INTEGER NOT NULL CHECK (interactive_slots_total >= 0),
+        headless_slots_total INTEGER NOT NULL CHECK (headless_slots_total >= 0),
+        status TEXT NOT NULL CHECK (status IN ('active', 'draining', 'revoked', 'offline')),
+        isolation_mode TEXT NOT NULL CHECK (
+          isolation_mode IN ('os_user_and_exclusive_slot', 'one_worker_per_project')
+        ),
+        enrolled_at_ms INTEGER NOT NULL CHECK (enrolled_at_ms >= 0),
+        last_check_in_at_ms INTEGER,
+        clock_offset_ms REAL,
+        clock_uncertainty_ms REAL,
+        drain_reason TEXT,
+        health_note TEXT
+      ) WITHOUT ROWID
+    `;
+    yield* sql`
+      INSERT INTO factory_fleet_sql_migrations (migration_id, name)
+      VALUES (1, 'FleetWorkers'), (2, 'FleetLeases')
+    `;
+    yield* sql`
+      INSERT INTO factory_fleet_workers (
+        worker_id, host_name, os, labels_json, allowed_project_ids_json,
+        capabilities_json, interactive_slots_total, headless_slots_total,
+        status, isolation_mode, enrolled_at_ms
+      ) VALUES (
+        'worker:legacy-mac', 'mac-legacy', 'macos', '{"tier":"legacy"}', NULL,
+        '["os.macos"]', 1, 1, 'active', 'os_user_and_exclusive_slot', 1000
+      )
+    `;
+
+    assert.isTrue(yield* hasPendingFleetMigrations());
+    const applied = yield* runFleetMigrations();
+    assert.deepStrictEqual(applied, [[3, "WindowsWorkerOs"]]);
+    assert.isFalse(yield* hasPendingFleetMigrations());
+
+    yield* sql`
+      INSERT INTO factory_fleet_workers (
+        worker_id, host_name, os, labels_json, allowed_project_ids_json,
+        capabilities_json, interactive_slots_total, headless_slots_total,
+        status, isolation_mode, enrolled_at_ms
+      ) VALUES (
+        'worker:new-win', 'win-01', 'windows', '{"tier":"e"}', NULL,
+        '["os.windows","browser.playwright"]', 1, 2, 'active', 'os_user_and_exclusive_slot', 2000
+      )
+    `;
+
+    const rows = yield* sql<{ readonly worker_id: string; readonly os: string }>`
+      SELECT worker_id, os FROM factory_fleet_workers ORDER BY worker_id ASC
+    `;
+    assert.deepStrictEqual(
+      rows.map((r) => [r.worker_id, r.os]),
+      [
+        ["worker:legacy-mac", "macos"],
+        ["worker:new-win", "windows"],
+      ],
+    );
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

@@ -57,6 +57,7 @@ it.effect("runs evidence migrations cleanly and stays idempotent under query_onl
     assert.deepStrictEqual(applied, [
       [1, "FactoryEvidenceArtifacts"],
       [2, "FactoryEvidenceVerdicts"],
+      [3, "AndroidCriteriaPlatform"],
     ]);
     assert.isFalse(yield* hasPendingFactoryEvidenceMigrations());
 
@@ -119,5 +120,99 @@ it.effect(
       )
     `);
       assert.isTrue(Exit.isFailure(badVerdictExit));
+
+      // Widened platform CHECK accepts web, ios, and android while rejecting unknown platforms.
+      for (const [idx, platform] of (["web", "ios", "android"] as const).entries()) {
+        yield* sql`
+          INSERT INTO factory_evidence_criteria (
+            criterion_id, request_id, intent_revision, platform, title,
+            expectation_text, text_sha256, scope_step_ids_json, created_at_ms
+          ) VALUES (
+            ${`crit:plat-${idx}`}, 'req:1', 1, ${platform}, ${`Title ${platform}`},
+            'Expectation', ${"b".repeat(64)}, '["step:1"]', 1000
+          )
+        `;
+      }
+      const badPlatformExit = yield* Effect.exit(sql`
+        INSERT INTO factory_evidence_criteria (
+          criterion_id, request_id, intent_revision, platform, title,
+          expectation_text, text_sha256, scope_step_ids_json, created_at_ms
+        ) VALUES (
+          'crit:bad-plat', 'req:1', 1, 'desktop', 'Invalid',
+          'Expectation', ${"c".repeat(64)}, '["step:1"]', 1000
+        )
+      `);
+      assert.isTrue(Exit.isFailure(badPlatformExit));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("3_AndroidCriteriaPlatform preserves existing web/ios rows when upgrading from v2", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // Simulate a pre-E database already at migration v2 with an existing web criterion row.
+    yield* sql`
+      CREATE TABLE factory_evidence_sql_migrations (
+        migration_id integer primary key not null,
+        created_at datetime not null default current_timestamp,
+        name VARCHAR(255) NOT NULL
+      )
+    `;
+    yield* sql`
+      CREATE TABLE factory_evidence_criteria (
+        criterion_id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(criterion_id)) > 0),
+        request_id TEXT NOT NULL CHECK (length(trim(request_id)) > 0),
+        intent_revision INTEGER NOT NULL CHECK (intent_revision >= 0),
+        platform TEXT NOT NULL CHECK (platform IN ('web', 'ios')),
+        title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+        expectation_text TEXT NOT NULL CHECK (length(trim(expectation_text)) > 0),
+        text_sha256 TEXT NOT NULL CHECK (length(text_sha256) = 64),
+        scope_step_ids_json TEXT NOT NULL CHECK (
+          length(trim(scope_step_ids_json)) > 0
+          AND json_valid(scope_step_ids_json)
+          AND json_type(scope_step_ids_json) = 'array'
+          AND json_array_length(scope_step_ids_json) > 0
+        ),
+        created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0)
+      ) WITHOUT ROWID
+    `;
+    yield* sql`
+      INSERT INTO factory_evidence_sql_migrations (migration_id, name)
+      VALUES (1, 'FactoryEvidenceArtifacts'), (2, 'FactoryEvidenceVerdicts')
+    `;
+    yield* sql`
+      INSERT INTO factory_evidence_criteria (
+        criterion_id, request_id, intent_revision, platform, title,
+        expectation_text, text_sha256, scope_step_ids_json, created_at_ms
+      ) VALUES (
+        'crit:legacy-web', 'req:legacy', 1, 'web', 'Legacy web criterion',
+        'Renders cleanly', ${"d".repeat(64)}, '["step:1"]', 1000
+      )
+    `;
+
+    assert.isTrue(yield* hasPendingFactoryEvidenceMigrations());
+    const applied = yield* runFactoryEvidenceMigrations();
+    assert.deepStrictEqual(applied, [[3, "AndroidCriteriaPlatform"]]);
+    assert.isFalse(yield* hasPendingFactoryEvidenceMigrations());
+
+    yield* sql`
+      INSERT INTO factory_evidence_criteria (
+        criterion_id, request_id, intent_revision, platform, title,
+        expectation_text, text_sha256, scope_step_ids_json, created_at_ms
+      ) VALUES (
+        'crit:new-android', 'req:legacy', 1, 'android', 'Android criterion',
+        'Launches APK', ${"e".repeat(64)}, '["step:2"]', 2000
+      )
+    `;
+
+    const rows = yield* sql<{ readonly criterion_id: string; readonly platform: string }>`
+      SELECT criterion_id, platform FROM factory_evidence_criteria ORDER BY criterion_id ASC
+    `;
+    assert.deepStrictEqual(
+      rows.map((r) => [r.criterion_id, r.platform]),
+      [
+        ["crit:legacy-web", "web"],
+        ["crit:new-android", "android"],
+      ],
+    );
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

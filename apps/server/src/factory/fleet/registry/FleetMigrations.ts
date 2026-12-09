@@ -144,9 +144,68 @@ const migration0002 = Effect.gen(function* () {
   `;
 });
 
+const migration0003 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_fleet_workers_v3 (
+      worker_id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(worker_id)) > 0),
+      host_name TEXT NOT NULL CHECK (length(trim(host_name)) > 0),
+      os TEXT NOT NULL CHECK (os IN ('macos', 'linux', 'windows')),
+      labels_json TEXT NOT NULL CHECK (
+        json_valid(labels_json)
+        AND json_type(labels_json) = 'object'
+      ),
+      allowed_project_ids_json TEXT CHECK (
+        allowed_project_ids_json IS NULL
+        OR (
+          json_valid(allowed_project_ids_json)
+          AND json_type(allowed_project_ids_json) = 'array'
+        )
+      ),
+      capabilities_json TEXT NOT NULL CHECK (
+        json_valid(capabilities_json)
+        AND json_type(capabilities_json) = 'array'
+      ),
+      interactive_slots_total INTEGER NOT NULL CHECK (interactive_slots_total >= 0),
+      headless_slots_total INTEGER NOT NULL CHECK (headless_slots_total >= 0),
+      status TEXT NOT NULL CHECK (status IN ('active', 'draining', 'revoked', 'offline')),
+      isolation_mode TEXT NOT NULL CHECK (
+        isolation_mode IN ('os_user_and_exclusive_slot', 'one_worker_per_project')
+      ),
+      enrolled_at_ms INTEGER NOT NULL CHECK (enrolled_at_ms >= 0),
+      last_check_in_at_ms INTEGER,
+      clock_offset_ms REAL,
+      clock_uncertainty_ms REAL,
+      drain_reason TEXT,
+      health_note TEXT
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    INSERT INTO factory_fleet_workers_v3 (
+      worker_id, host_name, os, labels_json, allowed_project_ids_json,
+      capabilities_json, interactive_slots_total, headless_slots_total,
+      status, isolation_mode, enrolled_at_ms, last_check_in_at_ms,
+      clock_offset_ms, clock_uncertainty_ms, drain_reason, health_note
+    )
+    SELECT
+      worker_id, host_name, os, labels_json, allowed_project_ids_json,
+      capabilities_json, interactive_slots_total, headless_slots_total,
+      status, isolation_mode, enrolled_at_ms, last_check_in_at_ms,
+      clock_offset_ms, clock_uncertainty_ms, drain_reason, health_note
+    FROM factory_fleet_workers
+  `;
+  yield* sql`DROP TABLE factory_fleet_workers`;
+  yield* sql`ALTER TABLE factory_fleet_workers_v3 RENAME TO factory_fleet_workers`;
+  yield* sql`
+    CREATE INDEX factory_fleet_workers_by_status_os
+    ON factory_fleet_workers (status, os)
+  `;
+});
+
 const FLEET_MIGRATIONS = {
   "1_FleetWorkers": migration0001,
   "2_FleetLeases": migration0002,
+  "3_WindowsWorkerOs": migration0003,
 };
 
 const loader = Migrator.fromRecord(FLEET_MIGRATIONS);

@@ -122,9 +122,48 @@ const migration0002 = Effect.gen(function* () {
   `;
 });
 
+const migration0003 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_evidence_criteria_v3 (
+      criterion_id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(criterion_id)) > 0),
+      request_id TEXT NOT NULL CHECK (length(trim(request_id)) > 0),
+      intent_revision INTEGER NOT NULL CHECK (intent_revision >= 0),
+      platform TEXT NOT NULL CHECK (platform IN ('web', 'ios', 'android')),
+      title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+      expectation_text TEXT NOT NULL CHECK (length(trim(expectation_text)) > 0),
+      text_sha256 TEXT NOT NULL CHECK (length(text_sha256) = 64),
+      scope_step_ids_json TEXT NOT NULL CHECK (
+        length(trim(scope_step_ids_json)) > 0
+        AND json_valid(scope_step_ids_json)
+        AND json_type(scope_step_ids_json) = 'array'
+        AND json_array_length(scope_step_ids_json) > 0
+      ),
+      created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    INSERT INTO factory_evidence_criteria_v3 (
+      criterion_id, request_id, intent_revision, platform, title,
+      expectation_text, text_sha256, scope_step_ids_json, created_at_ms
+    )
+    SELECT
+      criterion_id, request_id, intent_revision, platform, title,
+      expectation_text, text_sha256, scope_step_ids_json, created_at_ms
+    FROM factory_evidence_criteria
+  `;
+  yield* sql`DROP TABLE factory_evidence_criteria`;
+  yield* sql`ALTER TABLE factory_evidence_criteria_v3 RENAME TO factory_evidence_criteria`;
+  yield* sql`
+    CREATE INDEX factory_evidence_criteria_by_request
+    ON factory_evidence_criteria (request_id, intent_revision)
+  `;
+});
+
 const EVIDENCE_MIGRATIONS = {
   "1_FactoryEvidenceArtifacts": migration0001,
   "2_FactoryEvidenceVerdicts": migration0002,
+  "3_AndroidCriteriaPlatform": migration0003,
 };
 
 const loader = Migrator.fromRecord(EVIDENCE_MIGRATIONS);
