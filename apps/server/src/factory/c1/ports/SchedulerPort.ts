@@ -13,6 +13,7 @@ import type {
   SlotPoolKind,
   WorkerCapability,
   WorkerId,
+  WorkerIsolationMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -55,6 +56,8 @@ export interface RequestSlotInput {
   readonly projectId: ProjectId;
   readonly requiredPool: SlotPoolKind;
   readonly requiredCapabilities: ReadonlyArray<WorkerCapability>;
+  /** Optional N10 isolation mode requirement enforced strictly by the scheduler. */
+  readonly requiredIsolationMode?: WorkerIsolationMode;
   readonly preferredWorkerId?: WorkerId | null;
   readonly graceWindowMs?: number;
   readonly nowMs?: number;
@@ -119,6 +122,10 @@ export class SchedulerPort extends Context.Service<
     ) => Effect.Effect<RequestSlotResult, SchedulerPortError>;
     readonly releaseSlot: (
       slotId: SlotId,
+      expectedRunIdOrNowMs?:
+        | FactoryRunId
+        | number
+        | { readonly expectedRunId?: FactoryRunId; readonly nowMs?: number },
       nowMs?: number,
     ) => Effect.Effect<SlotRecord, SchedulerPortError>;
     readonly transferSlot: (

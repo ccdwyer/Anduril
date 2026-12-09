@@ -3,6 +3,7 @@ import {
   TrimmedNonEmptyString,
   type FactoryFleetDrainWorkerInput,
   type FactoryFleetEnrollWorkerInput,
+  type FactoryFleetEnrollWorkerResult,
   type FactoryFleetRevokeWorkerInput,
   type FactoryFleetUpdateLabelsInput,
   type WorkerCapability,
@@ -18,7 +19,9 @@ export interface WorkerAdminDrawerProps {
   /** Operator-only gate derived from server-side `ProjectPrincipal`. */
   readonly canManageFleet: boolean;
   readonly defaultOpen?: boolean;
-  readonly onEnrollWorker?: (input: FactoryFleetEnrollWorkerInput) => void | Promise<void>;
+  readonly onEnrollWorker?: (
+    input: FactoryFleetEnrollWorkerInput,
+  ) => void | FactoryFleetEnrollWorkerResult | Promise<void | FactoryFleetEnrollWorkerResult>;
   readonly onUpdateLabels?: (input: FactoryFleetUpdateLabelsInput) => void | Promise<void>;
   readonly onDrainWorker?: (input: FactoryFleetDrainWorkerInput) => void | Promise<void>;
   readonly onRevokeWorker?: (input: FactoryFleetRevokeWorkerInput) => void | Promise<void>;
@@ -81,6 +84,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
   const [reasonByWorker, setReasonByWorker] = useState<Readonly<Record<string, string>>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [issuedEnrollment, setIssuedEnrollment] = useState<FactoryFleetEnrollWorkerResult | null>(
+    null,
+  );
+  const [copiedToken, setCopiedToken] = useState(false);
 
   const handleOsChange = (nextOs: WorkerOs) => {
     setOs(nextOs);
@@ -111,9 +118,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       return;
     }
     setErrorMessage(null);
+    setCopiedToken(false);
     setBusyKey("enroll");
     try {
-      await onEnrollWorker({
+      const enrolled = await onEnrollWorker({
         hostName: TrimmedNonEmptyString.make(trimmedHost),
         os,
         capabilities,
@@ -121,9 +129,22 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
         headlessSlotsTotal: NonNegativeInt.make(Math.max(0, Number(headlessSlots) || 0)),
         isolationMode,
       });
+      if (enrolled !== undefined && enrolled.enrollmentToken) {
+        setIssuedEnrollment(enrolled);
+      }
       setHostName("");
     } finally {
       setBusyKey(null);
+    }
+  };
+
+  const handleCopyEnrollmentToken = async () => {
+    if (issuedEnrollment === null) return;
+    try {
+      await navigator.clipboard?.writeText(issuedEnrollment.enrollmentToken);
+      setCopiedToken(true);
+    } catch {
+      setCopiedToken(false);
     }
   };
 
@@ -325,6 +346,50 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                 >
                   {busyKey === "enroll" ? gt`Enrolling…` : gt`Enroll worker`}
                 </button>
+
+                {issuedEnrollment !== null ? (
+                  <div
+                    data-testid="enroll-token-banner"
+                    className="space-y-1.5 rounded-md border border-primary/40 bg-primary/5 p-2 text-2xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-foreground">
+                        {gt`One-time enrollment token for`}{" "}
+                        <span className="font-mono">{issuedEnrollment.worker.workerId}</span>
+                      </strong>
+                      <button
+                        type="button"
+                        data-testid="enroll-token-dismiss-button"
+                        onClick={() => {
+                          setIssuedEnrollment(null);
+                          setCopiedToken(false);
+                        }}
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        {gt`Dismiss`}
+                      </button>
+                    </div>
+                    <p className="text-muted-foreground">
+                      {gt`Copy this token now. Only its SHA-256 digest is stored on the server and it will not be shown again.`}
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <code
+                        data-testid="enroll-token-value"
+                        className="flex-1 overflow-x-auto rounded border border-border bg-background px-2 py-1 font-mono text-2xs text-foreground"
+                      >
+                        {issuedEnrollment.enrollmentToken}
+                      </code>
+                      <button
+                        type="button"
+                        data-testid="enroll-token-copy-button"
+                        onClick={() => void handleCopyEnrollmentToken()}
+                        className="rounded border border-border bg-background px-2 py-1 font-medium text-foreground hover:bg-muted"
+                      >
+                        {copiedToken ? gt`Copied` : gt`Copy token`}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
 
               {workers.length > 0 ? (

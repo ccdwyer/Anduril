@@ -51,6 +51,18 @@ export const computeHmacSha256 = (
   encoding: "hex" | "base64" = "hex",
 ): string => NodeCrypto.createHmac("sha256", secret).update(rawBody).digest(encoding);
 
+/** Computes HMAC-SHA256 over `timestamp + "." + rawBody` for timestamp-bound replay protection (S2-23). */
+export const computeTimestampedHmacSha256 = (
+  timestamp: string,
+  rawBody: Uint8Array,
+  secret: string,
+  encoding: "hex" | "base64" = "hex",
+): string =>
+  NodeCrypto.createHmac("sha256", secret)
+    .update(`${timestamp.trim()}.`, "utf8")
+    .update(rawBody)
+    .digest(encoding);
+
 const parseWebhookTimestampMs = (raw: string): number | null => {
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
@@ -138,6 +150,7 @@ export const verifyWebhookSignature = Effect.fn("SignatureVerifier.verifyWebhook
       };
     }
 
+    let verifiedTimestampRaw: string | null = null;
     if (scheme.timestampHeaderName !== undefined && scheme.timestampHeaderName.trim().length > 0) {
       const timestampHeader = lookupHeaderCaseInsensitive(
         request.headers,
@@ -169,6 +182,7 @@ export const verifyWebhookSignature = Effect.fn("SignatureVerifier.verifyWebhook
           message: `Webhook timestamp outside allowed ${maxAgeSeconds}s replay window.`,
         };
       }
+      verifiedTimestampRaw = timestampHeader.trim();
     }
 
     const secret = request.secrets[scheme.secretName];
@@ -193,7 +207,11 @@ export const verifyWebhookSignature = Effect.fn("SignatureVerifier.verifyWebhook
       };
     }
 
-    const expectedDigest = computeHmacSha256(request.rawBody, secret, encoding);
+    // S2-23: When a timestamp header is configured, bind the HMAC to `timestamp + "." + rawBody`.
+    const expectedDigest =
+      verifiedTimestampRaw !== null
+        ? computeTimestampedHmacSha256(verifiedTimestampRaw, request.rawBody, secret, encoding)
+        : computeHmacSha256(request.rawBody, secret, encoding);
     const providedDigest = provided.slice(prefix.length);
     const normalizedProvided = encoding === "hex" ? providedDigest.toLowerCase() : providedDigest;
     const normalizedExpected = encoding === "hex" ? expectedDigest.toLowerCase() : expectedDigest;

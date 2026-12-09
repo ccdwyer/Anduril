@@ -503,7 +503,7 @@ export const makeFakeWorkflowStarter = (options?: {
 
       const nowMs = clock.now();
       const version = input.version ?? 1;
-      const runId = FactoryRunId.make(`run-${++seq}`);
+      const runId = input.runId ?? FactoryRunId.make(`run-${++seq}`);
       runsById.set(runId, {
         runId,
         workflowName: input.workflowName,
@@ -532,7 +532,7 @@ export const makeFakeWorkflowStarter = (options?: {
 
       const handler = versions?.get(input.child.version);
       const startedAtMs = clock.now();
-      const runId = FactoryRunId.make(`run-child-${++seq}`);
+      const runId = input.childRunId ?? FactoryRunId.make(`run-child-${++seq}`);
       const output: Schema.Json =
         handler !== undefined ? handler.execute(input) : { echoedInput: input.input };
       const endedAtMs = clock.now();

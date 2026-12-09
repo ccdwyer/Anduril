@@ -151,8 +151,104 @@ const migration0001 = Effect.gen(function* () {
   `;
 });
 
+const migration0002 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  // Rebuild factory_workflow_detached_tasks so dedup_key is scoped to (project_id, parent_run_id, dedup_key)
+  // instead of globally unique across projects and parents (S2-21).
+  yield* sql`
+    CREATE TABLE factory_workflow_detached_tasks_v2 (
+      task_id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(task_id)) > 0),
+      edge_id TEXT NOT NULL UNIQUE CHECK (length(trim(edge_id)) > 0),
+      parent_run_id TEXT NOT NULL CHECK (length(trim(parent_run_id)) > 0),
+      parent_step_id TEXT NOT NULL CHECK (length(trim(parent_step_id)) > 0),
+      project_id TEXT NOT NULL CHECK (length(trim(project_id)) > 0),
+      parent_correlation_id TEXT NOT NULL CHECK (length(trim(parent_correlation_id)) > 0),
+      dedup_key TEXT NOT NULL CHECK (length(trim(dedup_key)) > 0),
+      child_run_id TEXT NOT NULL UNIQUE CHECK (length(trim(child_run_id)) > 0),
+      target_workflow_name TEXT NOT NULL CHECK (length(trim(target_workflow_name)) > 0),
+      target_version INTEGER NOT NULL CHECK (target_version >= 1),
+      input_json TEXT NOT NULL CHECK (json_valid(input_json)),
+      cancellation_policy TEXT NOT NULL CHECK (
+        cancellation_policy IN ('independent', 'cancel_with_parent')
+      ),
+      status TEXT NOT NULL CHECK (
+        status IN ('pending', 'running', 'completed', 'failed', 'cancelled', 'timed_out')
+      ),
+      error_message TEXT,
+      started_at_ms INTEGER NOT NULL CHECK (started_at_ms >= 0),
+      ended_at_ms INTEGER CHECK (ended_at_ms IS NULL OR ended_at_ms >= 0),
+      UNIQUE (project_id, parent_run_id, dedup_key)
+    ) WITHOUT ROWID
+  `;
+
+  yield* sql`
+    INSERT INTO factory_workflow_detached_tasks_v2 (
+      task_id, edge_id, parent_run_id, parent_step_id, project_id,
+      parent_correlation_id, dedup_key, child_run_id, target_workflow_name,
+      target_version, input_json, cancellation_policy, status, error_message,
+      started_at_ms, ended_at_ms
+    )
+    SELECT
+      task_id, edge_id, parent_run_id, parent_step_id, project_id,
+      parent_correlation_id, dedup_key, child_run_id, target_workflow_name,
+      target_version, input_json, cancellation_policy, status, error_message,
+      started_at_ms, ended_at_ms
+    FROM factory_workflow_detached_tasks
+  `;
+
+  yield* sql`DROP TABLE factory_workflow_detached_tasks`;
+  yield* sql`ALTER TABLE factory_workflow_detached_tasks_v2 RENAME TO factory_workflow_detached_tasks`;
+
+  yield* sql`
+    CREATE INDEX factory_workflow_detached_tasks_by_parent
+    ON factory_workflow_detached_tasks (parent_run_id, started_at_ms)
+  `;
+
+  yield* sql`
+    CREATE INDEX factory_workflow_detached_tasks_by_project
+    ON factory_workflow_detached_tasks (project_id)
+  `;
+
+  yield* sql`
+    CREATE INDEX factory_workflow_detached_tasks_by_correlation
+    ON factory_workflow_detached_tasks (parent_correlation_id)
+  `;
+
+  // Durable workflow starter deduplication and run ledger surviving process restarts (S2-12).
+  yield* sql`
+    CREATE TABLE factory_workflow_starter_runs (
+      run_id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(run_id)) > 0),
+      workflow_name TEXT NOT NULL CHECK (length(trim(workflow_name)) > 0),
+      version INTEGER NOT NULL CHECK (version >= 1),
+      idempotency_key TEXT NOT NULL CHECK (length(trim(idempotency_key)) > 0),
+      project_id TEXT,
+      parent_run_id TEXT,
+      status TEXT NOT NULL CHECK (
+        status IN ('pending', 'running', 'completed', 'failed', 'cancelled', 'timed_out')
+      ),
+      output_json TEXT CHECK (output_json IS NULL OR json_valid(output_json)),
+      error_message TEXT,
+      started_at_ms INTEGER NOT NULL CHECK (started_at_ms >= 0),
+      ended_at_ms INTEGER CHECK (ended_at_ms IS NULL OR ended_at_ms >= 0),
+      UNIQUE (workflow_name, idempotency_key)
+    ) WITHOUT ROWID
+  `;
+
+  yield* sql`
+    CREATE INDEX factory_workflow_starter_runs_by_project
+    ON factory_workflow_starter_runs (project_id)
+  `;
+
+  yield* sql`
+    CREATE INDEX factory_workflow_starter_runs_by_parent
+    ON factory_workflow_starter_runs (parent_run_id)
+  `;
+});
+
 const WORKFLOW_COMPOSITION_MIGRATIONS = {
   "1_FactoryWorkflowComposition": migration0001,
+  "2_FactoryWorkflowDurability": migration0002,
 };
 
 const loader = Migrator.fromRecord(WORKFLOW_COMPOSITION_MIGRATIONS);

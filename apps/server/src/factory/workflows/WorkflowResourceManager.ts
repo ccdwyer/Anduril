@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Collision-free UUIDs for durable slot transfer records across restarts.
+import * as NodeCrypto from "node:crypto";
+
 import {
   FactoryWorkflowCompError,
   type FactoryRequestId,
@@ -92,6 +95,7 @@ export class WorkflowResourceManager extends Context.Service<
     readonly inspectActiveResources: (
       runId?: FactoryRunId,
     ) => Effect.Effect<ActiveWorkflowResourcesSnapshot, FactoryWorkflowCompError>;
+    readonly reconcileStaleSlotTransfers: () => Effect.Effect<number, FactoryWorkflowCompError>;
   }
 >()("t3/factory/workflows/WorkflowResourceManager") {}
 
@@ -106,7 +110,6 @@ const make = Effect.gen(function* () {
   const schedulerOpt = yield* Effect.serviceOption(SchedulerPort);
   const leasePortOpt = yield* Effect.serviceOption(LeasePort);
 
-  let transferSeq = 0;
   const slotsByRun = new Map<FactoryRunId, Set<SlotId>>();
   const leasesByRun = new Map<FactoryRunId, Map<LeaseId, LeaseRecord>>();
   const holdsByRun = new Map<FactoryRunId, Map<string, TrackedWorkflowHold>>();
@@ -244,7 +247,7 @@ const make = Effect.gen(function* () {
     }
 
     const nowMs = yield* Clock.currentTimeMillis;
-    const transferId = `slot-xfer:${++transferSeq}:${input.edgeId}`;
+    const transferId = `slot-xfer:${NodeCrypto.randomUUID()}`;
 
     if (Option.isNone(schedulerOpt)) {
       return yield* new FactoryWorkflowCompError({
@@ -256,7 +259,8 @@ const make = Effect.gen(function* () {
     const scheduler = schedulerOpt.value;
 
     if (input.slotHandoff === "release_before_call") {
-      const released = yield* scheduler.releaseSlot(input.slotId, nowMs).pipe(
+      // CAS release: only release the slot if currently owned by parentRunId.
+      const released = yield* scheduler.releaseSlot(input.slotId, input.parentRunId, nowMs).pipe(
         Effect.mapError(
           (err) =>
             new FactoryWorkflowCompError({
@@ -418,15 +422,16 @@ const make = Effect.gen(function* () {
           .listSlots({ occupiedOnly: true })
           .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<SlotRecord>));
         const match = currentSlots.find((s) => s.slotId === slotId);
-        // Only release if currently unoccupied or still owned by one of targetRunIds (never steal a slot already transferred to another run).
+        // Only release if currently owned by one of targetRunIds using atomic CAS (never steal a slot reclaimed by another run).
         if (
-          match !== undefined &&
-          match.occupiedByRunId !== null &&
+          match === undefined ||
+          match.occupiedByRunId === null ||
           !targetRunIds.has(match.occupiedByRunId)
         ) {
           continue;
         }
-        yield* schedulerOpt.value.releaseSlot(slotId, nowMs).pipe(
+        const ownerRunId = match.occupiedByRunId;
+        yield* schedulerOpt.value.releaseSlot(slotId, ownerRunId, nowMs).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               releasedSlotSet.add(slotId);
@@ -538,6 +543,56 @@ const make = Effect.gen(function* () {
       };
     });
 
+  const reconcileStaleSlotTransfers: WorkflowResourceManager["Service"]["reconcileStaleSlotTransfers"] =
+    Effect.fn("WorkflowResourceManager.reconcileStaleSlotTransfers")(function* () {
+      if (Option.isNone(sqlOpt)) return 0;
+      const sql = sqlOpt.value;
+      const tableCheck = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_workflow_slot_transfers'
+      `.pipe(Effect.mapError((cause) => storeError("Failed checking slot transfers table", cause)));
+      if (tableCheck.length === 0) return 0;
+
+      const openTransfers = yield* sql<{
+        readonly transfer_id: string;
+        readonly slot_id: string;
+        readonly to_run_id: string | null;
+      }>`
+        SELECT transfer_id, slot_id, to_run_id
+        FROM factory_workflow_slot_transfers
+        WHERE state = 'transferred'
+      `.pipe(Effect.mapError((cause) => storeError("Failed listing transferred slots", cause)));
+      if (openTransfers.length === 0) return 0;
+
+      const occupiedSlots = Option.isSome(schedulerOpt)
+        ? yield* schedulerOpt.value
+            .listSlots({ occupiedOnly: true })
+            .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<SlotRecord>))
+        : [];
+      const ownerBySlot = new Map<string, string | null>(
+        occupiedSlots.map((slot) => [slot.slotId, slot.occupiedByRunId]),
+      );
+
+      const nowMs = yield* Clock.currentTimeMillis;
+      let reconciled = 0;
+      for (const row of openTransfers) {
+        const currentOwner = ownerBySlot.get(row.slot_id) ?? null;
+        if (row.to_run_id === null || currentOwner !== row.to_run_id) {
+          yield* sql`
+            UPDATE factory_workflow_slot_transfers
+            SET state = 'released', released_at_ms = COALESCE(released_at_ms, ${nowMs})
+            WHERE transfer_id = ${row.transfer_id} AND state = 'transferred'
+          `.pipe(
+            Effect.mapError((cause) => storeError("Failed reconciling stale transfer", cause)),
+          );
+          reconciled += 1;
+        }
+      }
+      return reconciled;
+    });
+
+  // Startup reconciliation for any transferred slots orphaned across restarts.
+  yield* reconcileStaleSlotTransfers().pipe(Effect.ignore);
+
   return WorkflowResourceManager.of({
     registerSlot,
     registerLease,
@@ -547,6 +602,7 @@ const make = Effect.gen(function* () {
     releaseRunResources,
     withGuaranteedCleanup,
     inspectActiveResources,
+    reconcileStaleSlotTransfers,
   });
 });
 

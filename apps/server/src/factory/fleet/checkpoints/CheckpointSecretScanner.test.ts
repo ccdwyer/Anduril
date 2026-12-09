@@ -169,6 +169,114 @@ describe("CheckpointSecretScanner", () => {
             }),
             expectedRule: "high_entropy_secret",
           },
+          // S2-06 regression table: every bypass sample identified in Slice 2 review.
+          {
+            label: "S2-06 suffix-matched DB_PASSWORD",
+            secret: "Tr0ub4dorAnd3Long!",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes("+DB_PASSWORD=Tr0ub4dorAnd3Long!\n"),
+            }),
+            expectedRule: "secret_key_assignment",
+          },
+          {
+            label: "S2-06 suffix-matched STRIPE_WEBHOOK_SECRET",
+            secret: "wsec_live_9876543210abcdef",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes("+STRIPE_WEBHOOK_SECRET=wsec_live_9876543210abcdef\n"),
+            }),
+            expectedRule: "secret_key_assignment",
+          },
+          {
+            label: "S2-06 PGPASSWORD",
+            secret: "p0stgr3s_pr0d_pw@99!",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes("+PGPASSWORD=p0stgr3s_pr0d_pw@99!\n"),
+            }),
+            expectedRule: "secret_key_assignment",
+          },
+          {
+            label: "S2-06 JSON password property",
+            secret: "s3cr3tJsonP@ssw0rd!",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes('+{ "password": "s3cr3tJsonP@ssw0rd!" }\n'),
+            }),
+            expectedRule: "json_secret_field",
+          },
+          {
+            label: "S2-06 40-char hex secret under secret-named key (no hex exemption)",
+            secret: "0123456789abcdef0123456789abcdef01234567",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes("+MY_SECRET=0123456789abcdef0123456789abcdef01234567\n"),
+            }),
+            expectedRule: "secret_key_assignment",
+          },
+          {
+            label: "S2-06 bare JWT token",
+            secret:
+              "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes(
+                "+const tok = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';\n",
+              ),
+            }),
+            expectedRule: "jwt_token",
+          },
+          {
+            label: "S2-06 generic credential URL (https://user:pass@host)",
+            secret: "s3cretPass",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes(
+                "+const endpoint = 'https://admin:s3cretPass@internal.example.test/api';\n",
+              ),
+            }),
+            expectedRule: "credential_url",
+          },
+          {
+            label: "S2-06 .envrc diff path",
+            secret: ".envrc",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes(
+                "diff --git a/.envrc b/.envrc\n+++ b/.envrc\n+export FOO=bar\n",
+              ),
+            }),
+            expectedRule: "dotenv_file_path",
+          },
+          {
+            label: "S2-06 config/prod.env diff path",
+            secret: "prod.env",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes(
+                "diff --git a/config/prod.env b/config/prod.env\n+++ b/config/prod.env\n+FOO=bar\n",
+              ),
+            }),
+            expectedRule: "dotenv_file_path",
+          },
+          {
+            label: 'S2-06 quoted "b/.env" diff path',
+            secret: ".env",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes('diff --git "a/.env" "b/.env"\n+++ "b/.env"\n+FOO=bar\n'),
+            }),
+            expectedRule: "dotenv_file_path",
+          },
+          {
+            label: "S2-06 secret smuggled in extraManifestFields",
+            secret: "ghp_1234567890abcdefghij1234567890abcd",
+            input: cleanInput({
+              extraManifestFields: ["waitId:ghp_1234567890abcdefghij1234567890abcd"],
+            }),
+            expectedRule: "github_token",
+          },
+          {
+            label: "S2-06 untracked binary hunk refused",
+            secret: "GIT binary patch",
+            input: cleanInput({
+              uncommittedDiffBytes: bytes(
+                "diff --git a/creds.bin b/creds.bin\nnew file mode 100644\n--- /dev/null\n+++ b/creds.bin\nBinary files /dev/null and b/creds.bin differ\n",
+              ),
+            }),
+            expectedRule: "untracked_binary_hunk",
+          },
         ];
 
         for (const testCase of cases) {

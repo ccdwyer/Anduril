@@ -130,6 +130,7 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
         layerLeaseStore,
         SteeringIdentity.layer,
         layerProjectRoles,
+        layerScheduler,
       ),
     ),
   );

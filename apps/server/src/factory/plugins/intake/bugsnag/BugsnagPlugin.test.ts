@@ -223,13 +223,13 @@ describe("C2-4 & C2-7 Bugsnag Intake Plugin", () => {
           assert.strictEqual(accepted256.status, 202);
         }
 
-        // Valid legacy sha1= HMAC over the same incident -> 202 accepted and converges onto the SAME 1 work item.
+        // Legacy sha1= HMAC is strictly rejected (S2-23: SHA-256 only).
         const signedSha1 = signBugsnagWebhookFixture(
           BUGSNAG_OVERLAP_WEBHOOK,
           BUGSNAG_FIXTURE_WEBHOOK_SECRET,
           "sha1",
         );
-        const acceptedSha1 = yield* env.webhookGateway.service.handleWebhook({
+        const rejectedSha1 = yield* env.webhookGateway.service.handleWebhook({
           pluginName: BUGSNAG_PLUGIN_NAME,
           projectId: PROJECT_ID,
           headers: {
@@ -239,10 +239,13 @@ describe("C2-4 & C2-7 Bugsnag Intake Plugin", () => {
           rawBody: signedSha1.rawBody,
           receivedAtMs: BASE_NOW_MS + 2_000,
         });
-        assert.strictEqual(acceptedSha1._tag, "Json");
+        assert.strictEqual(rejectedSha1._tag, "Error");
+        if (rejectedSha1._tag === "Error") {
+          assert.strictEqual(rejectedSha1.status, 403);
+        }
         assert.strictEqual(env.store.state.workItemsById.size, 1);
         const [item] = yield* env.store.service.listWorkItems({ projectId: PROJECT_ID });
-        assert.strictEqual(item!.occurrenceCount, 2);
+        assert.strictEqual(item!.occurrenceCount, 1);
       }),
   );
 

@@ -101,4 +101,39 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       reason: "Scheduled OS update",
     });
   });
+
+  it("displays the one-time enrollment token with copy and dismiss actions after enrolling a worker (S2-25)", async () => {
+    const onEnrollWorker = vi.fn().mockResolvedValue({
+      worker: {
+        ...sampleWorker,
+        workerId: WorkerId.make("linux-web-09"),
+        hostName: TrimmedNonEmptyString.make("linux-web-09.local"),
+        os: "linux" as const,
+      },
+      enrollmentToken: "enr_v1.kid_test.secret_one_time_token_value",
+      credentialId: "cred-linux-web-09",
+    });
+
+    await using screen = await render(
+      <WorkerAdminDrawer
+        workers={[sampleWorker]}
+        canManageFleet
+        defaultOpen
+        onEnrollWorker={onEnrollWorker}
+      />,
+    );
+
+    await userEvent.selectOptions(screen.getByTestId("enroll-os-select"), "linux");
+    await userEvent.fill(screen.getByTestId("enroll-hostname-input"), "linux-web-09.local");
+    await userEvent.click(screen.getByTestId("enroll-submit-button"));
+
+    await expect.element(screen.getByTestId("enroll-token-banner")).toBeVisible();
+    expect(screen.getByTestId("enroll-token-value").element().textContent).toBe(
+      "enr_v1.kid_test.secret_one_time_token_value",
+    );
+    await expect.element(screen.getByTestId("enroll-token-copy-button")).toBeVisible();
+
+    await userEvent.click(screen.getByTestId("enroll-token-dismiss-button"));
+    expect(screen.container.querySelector('[data-testid="enroll-token-banner"]')).toBeNull();
+  });
 });

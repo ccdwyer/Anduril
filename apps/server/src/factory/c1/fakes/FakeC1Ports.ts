@@ -1079,7 +1079,7 @@ export function makeFakeScheduler(options: {
         };
       }),
 
-    releaseSlot: (slotId) =>
+    releaseSlot: (slotId, expectedRunIdOrNowMs) =>
       Effect.try({
         try: () => {
           syncSlotsFromRegistry();
@@ -1089,6 +1089,19 @@ export function makeFakeScheduler(options: {
               reason: "not_found",
               slotId,
               message: `Slot ${slotId} not found.`,
+            });
+          }
+          const expectedRunId =
+            typeof expectedRunIdOrNowMs === "string"
+              ? expectedRunIdOrNowMs
+              : typeof expectedRunIdOrNowMs === "object" && expectedRunIdOrNowMs !== null
+                ? expectedRunIdOrNowMs.expectedRunId
+                : undefined;
+          if (expectedRunId !== undefined && existing.occupiedByRunId !== expectedRunId) {
+            throw new SchedulerPortError({
+              reason: "invalid_input",
+              slotId,
+              message: `Slot ${slotId} is not owned by run ${expectedRunId}.`,
             });
           }
           const released: SlotRecord = {

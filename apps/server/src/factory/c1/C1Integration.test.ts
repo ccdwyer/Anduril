@@ -521,8 +521,8 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
               });
             }
 
-            // Register attempt1 in FactoryCoordinator matching lease1's fence.
-            let coordFence1 = yield* coordinator.registerAttempt({
+            // Register attempt1 in FactoryCoordinator cleanly (no fence-increment loop needed after S2-02).
+            const coordFence1 = yield* coordinator.registerAttempt({
               attemptId: attempt1,
               requestId,
               runId,
@@ -530,16 +530,7 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
               parentStepId: null,
               label: "iOS build on mac-1",
             });
-            while (coordFence1 < lease1.fenceToken) {
-              coordFence1 = yield* coordinator.registerAttempt({
-                attemptId: attempt1,
-                requestId,
-                runId,
-                stepId,
-                parentStepId: null,
-                label: "iOS build on mac-1",
-              });
-            }
+            assert.strictEqual(coordFence1, lease1.fenceToken);
             yield* coordinator.bindEmitter({ attemptId: attempt1, emitterId: emitter1 });
             const handshake1 = yield* coordinator.openEmitterEpoch(emitter1, (emitterEpoch) => ({
               eventId: FactoryEventId.make(`hs:mac1:${emitterEpoch}`),

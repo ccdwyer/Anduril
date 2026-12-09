@@ -246,7 +246,8 @@ describe("C2-6 WebhookHttpHandler & Poll/Webhook Convergence", () => {
                 "Checkout crash for alice@example.com with ghp_1234567890abcdefghij1234567890abcd",
             }),
           );
-          const validSig = `sha256=${SignatureVerifier.computeHmacSha256(validPayloadBytes, WEBHOOK_SECRET, "hex")}`;
+          const validTimestamp = String(Math.floor(nowMs / 1_000));
+          const validSig = `sha256=${SignatureVerifier.computeTimestampedHmacSha256(validTimestamp, validPayloadBytes, WEBHOOK_SECRET, "hex")}`;
           const acceptedRes = yield* Effect.promise(() =>
             webHandler.handler(
               new Request(url, {
@@ -254,7 +255,7 @@ describe("C2-6 WebhookHttpHandler & Poll/Webhook Convergence", () => {
                 headers: {
                   "content-type": "application/json",
                   "x-converge-signature": validSig,
-                  "x-converge-timestamp": String(Math.floor(nowMs / 1_000)),
+                  "x-converge-timestamp": validTimestamp,
                   "x-webhook-delivery-id": "deliv-500",
                 },
                 body: validPayloadBytes,

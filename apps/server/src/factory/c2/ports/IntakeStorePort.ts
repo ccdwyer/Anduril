@@ -46,6 +46,8 @@ export interface IngestBatchAtomicInput {
   readonly items: ReadonlyArray<IntakeBatchItemInput>;
   /** When `advanceCursor` is true, updates `factory_intake_cursors.cursor_token` in the same tx. */
   readonly nextCursorToken?: string | null;
+  /** Optional CAS expected current cursor token; fails with `conflict` if another poller updated it. */
+  readonly expectedCursorToken?: string | null;
   readonly advanceCursor?: boolean;
   readonly enabled?: boolean;
   readonly nowMs?: number;
@@ -86,6 +88,14 @@ export interface MarkOutboxDispatchedInput {
   readonly outboxId: IntakeOutboxId;
   readonly workflowRunId: FactoryRunId;
   readonly requestId?: FactoryRequestId | null;
+  /** Optional CAS expected `claimed_at_ms` from the active claim. */
+  readonly expectedClaimedAtMs?: number | null;
+  readonly nowMs?: number;
+}
+
+export interface MarkOutboxFailedInput {
+  readonly outboxId: IntakeOutboxId;
+  readonly expectedClaimedAtMs?: number | null;
   readonly nowMs?: number;
 }
 
@@ -147,6 +157,9 @@ export class IntakeStorePort extends Context.Service<
     readonly markOutboxDispatched: (
       input: MarkOutboxDispatchedInput,
     ) => Effect.Effect<IntakeOutboxRow, IntakeStoreError>;
+    readonly markOutboxFailed?: (
+      input: MarkOutboxFailedInput,
+    ) => Effect.Effect<IntakeOutboxRow, IntakeStoreError>;
     readonly getCursor: (
       projectId: ProjectId,
       pluginName: string,
@@ -166,5 +179,10 @@ export class IntakeStorePort extends Context.Service<
     readonly recordWebhookReceipt: (
       input: RecordWebhookReceiptInput,
     ) => Effect.Effect<WebhookReceiptRecord, IntakeStoreError>;
+    readonly findWebhookReceiptByDeliveryId?: (
+      projectId: ProjectId,
+      pluginName: string,
+      deliveryId: string,
+    ) => Effect.Effect<Option.Option<WebhookReceiptRecord>, IntakeStoreError>;
   }
 >()("t3/factory/c2/ports/IntakeStorePort") {}

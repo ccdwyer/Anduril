@@ -176,16 +176,30 @@ describe("CheckpointStore", () => {
         const patchPath = path.join(checkpointsDir, `${expectedDiffSha}.patch`);
         assert.isTrue(yield* fs.exists(patchPath));
 
-        // 3. Save second checkpoint under RUN_2 to test listByRequest filtering.
+        // 3. Save second checkpoint under RUN_2 with a matching RUN_2 lease to test listByRequest filtering.
+        const step2 = FactoryStepId.make("step:ckpt-2");
+        const lease2 = yield* leases.acquire({
+          workerId: w1.worker.workerId,
+          projectId: PROJECT_ALPHA,
+          requestId: REQ_1,
+          runId: RUN_2,
+          stepId: step2,
+          attemptId: ATT_1,
+          slotId: SlotId.make("mac-ckpt-01:headless:1"),
+          poolKind: "headless",
+          emitterId: EMITTER_A,
+          emitterEpoch: EPOCH_1,
+          ttlMs: 60_000,
+        });
         yield* checkpoints.save({
           checkpointId: FactoryCheckpointId.make("ckpt:clean-2"),
           projectId: PROJECT_ALPHA,
           requestId: REQ_1,
           runId: RUN_2,
-          stepId: STEP_1,
+          stepId: step2,
           attemptId: ATT_1,
           sourceWorkerId: w1.worker.workerId,
-          leaseFence: lease.fenceToken,
+          leaseFence: lease2.fenceToken,
           sourceCommit: "044f59fdb96833eac8fc96041bf280eaefc4b2a5",
           dependencyLockHash: lockHash,
           uncommittedDiffBytes: new Uint8Array(),

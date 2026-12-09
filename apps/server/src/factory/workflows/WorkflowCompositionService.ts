@@ -236,8 +236,12 @@ const makeWorkflowCompositionRpc = Effect.gen(function* () {
         message: "MCP client sessions are not permitted to invoke workflow composition RPCs.",
       });
     }
+    // Fail closed when ProjectRolePort is absent.
     if (Option.isNone(rolesOpt)) {
-      return null;
+      return yield* new FactoryWorkflowCompError({
+        reason: "not_permitted",
+        message: "ProjectRolePort is required to authorize workflow composition RPCs.",
+      });
     }
     const principalOpt = yield* rolesOpt.value.resolveActor(session).pipe(
       Effect.mapError(
@@ -262,25 +266,132 @@ const makeWorkflowCompositionRpc = Effect.gen(function* () {
   ) {
     if (Option.isNone(sqlOpt)) return [] as ReadonlyArray<ProjectId>;
     const sql = sqlOpt.value;
-    const rows = yield* sql<{ readonly project_id: string }>`
-      SELECT DISTINCT project_id FROM (
-        SELECT project_id FROM factory_workflow_calls WHERE parent_run_id = ${runId} OR child_run_id = ${runId}
-        UNION
-        SELECT project_id FROM factory_workflow_detached_tasks WHERE parent_run_id = ${runId} OR child_run_id = ${runId}
-      )
-    `.pipe(
-      Effect.mapError((cause) => storeError("Failed to look up project for workflow run", cause)),
+    const existingTables = new Set(
+      (yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table'
+        `.pipe(
+        Effect.mapError((cause) =>
+          storeError("Failed inspecting SQLite tables for run project lookup", cause),
+        ),
+      )).map((row) => row.name),
     );
-    return rows.map((row) => row.project_id as ProjectId);
+
+    const projectSet = new Set<ProjectId>();
+    const addRows = (rows: ReadonlyArray<{ readonly project_id: string | null }>) => {
+      for (const row of rows) {
+        if (row.project_id !== null && row.project_id.trim().length > 0) {
+          projectSet.add(row.project_id as ProjectId);
+        }
+      }
+    };
+
+    if (existingTables.has("factory_workflow_calls")) {
+      addRows(
+        yield* sql<{ readonly project_id: string }>`
+          SELECT DISTINCT project_id
+          FROM factory_workflow_calls
+          WHERE parent_run_id = ${runId} OR child_run_id = ${runId}
+        `.pipe(
+          Effect.mapError((cause) => storeError("Failed querying workflow calls project", cause)),
+        ),
+      );
+    }
+    if (existingTables.has("factory_workflow_detached_tasks")) {
+      addRows(
+        yield* sql<{ readonly project_id: string }>`
+          SELECT DISTINCT project_id
+          FROM factory_workflow_detached_tasks
+          WHERE parent_run_id = ${runId} OR child_run_id = ${runId}
+        `.pipe(
+          Effect.mapError((cause) => storeError("Failed querying detached tasks project", cause)),
+        ),
+      );
+    }
+    if (existingTables.has("factory_workflow_starter_runs")) {
+      addRows(
+        yield* sql<{ readonly project_id: string | null }>`
+          SELECT DISTINCT project_id
+          FROM factory_workflow_starter_runs
+          WHERE run_id = ${runId} AND project_id IS NOT NULL
+        `.pipe(
+          Effect.mapError((cause) => storeError("Failed querying starter runs project", cause)),
+        ),
+      );
+    }
+    if (existingTables.has("factory_work_items")) {
+      addRows(
+        yield* sql<{ readonly project_id: string }>`
+          SELECT DISTINCT project_id
+          FROM factory_work_items
+          WHERE workflow_run_id = ${runId}
+        `.pipe(
+          Effect.mapError((cause) =>
+            storeError("Failed querying intake work items project", cause),
+          ),
+        ),
+      );
+    }
+    if (existingTables.has("factory_fleet_leases")) {
+      addRows(
+        yield* sql<{ readonly project_id: string }>`
+          SELECT DISTINCT project_id
+          FROM factory_fleet_leases
+          WHERE run_id = ${runId}
+        `.pipe(
+          Effect.mapError((cause) => storeError("Failed querying fleet leases project", cause)),
+        ),
+      );
+    }
+    if (existingTables.has("factory_scheduler_slots")) {
+      addRows(
+        yield* sql<{ readonly project_id: string | null }>`
+          SELECT DISTINCT occupied_by_project_id AS project_id
+          FROM factory_scheduler_slots
+          WHERE occupied_by_run_id = ${runId} AND occupied_by_project_id IS NOT NULL
+        `.pipe(
+          Effect.mapError((cause) => storeError("Failed querying scheduler slots project", cause)),
+        ),
+      );
+    }
+    if (
+      existingTables.has("factory_attempts") &&
+      existingTables.has("factory_request_project_map")
+    ) {
+      addRows(
+        yield* sql<{ readonly project_id: string }>`
+          SELECT DISTINCT m.project_id
+          FROM factory_attempts a
+          INNER JOIN factory_request_project_map m ON m.request_id = a.request_id
+          WHERE a.run_id = ${runId}
+        `.pipe(
+          Effect.mapError((cause) => storeError("Failed querying request project map", cause)),
+        ),
+      );
+    }
+
+    return [...projectSet];
   });
 
   const ensureProjectsAuthorized = Effect.fn("WorkflowCompositionRpc.ensureProjectsAuthorized")(
     function* (session: C2RpcSession, runId: FactoryRunId, action: "read_request" | "steer") {
       const principal = yield* resolvePrincipal(session);
-      if (principal === null || principal.globalOperator || Option.isNone(rolesOpt)) {
+      if (principal.globalOperator) {
         return;
       }
+      if (Option.isNone(rolesOpt)) {
+        return yield* new FactoryWorkflowCompError({
+          reason: "not_permitted",
+          message: "ProjectRolePort is required to authorize workflow composition operations.",
+        });
+      }
       const projectIds = yield* findProjectIdsForRun(runId);
+      // Fail closed when the run's project cannot be resolved from authoritative tables.
+      if (projectIds.length === 0) {
+        return yield* new FactoryWorkflowCompError({
+          reason: "not_permitted",
+          message: `Actor ${principal.actorId} is not permitted to perform ${action} on run ${runId} (project could not be resolved).`,
+        });
+      }
       for (const projectId of projectIds) {
         const allowed = yield* rolesOpt.value
           .canAccessProject({

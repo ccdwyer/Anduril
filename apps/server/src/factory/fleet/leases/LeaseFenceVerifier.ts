@@ -2,6 +2,7 @@ import type { WorkerId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   LeaseFenceVerifierPort,
@@ -29,9 +30,69 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
 ) {
   const leases = yield* LeasePort;
   const workers = yield* WorkerRegistryPort;
+  const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+
+  const resolveSql = () =>
+    Effect.serviceOption(SqlClient.SqlClient).pipe(
+      Effect.map((current) => Option.orElse(current, () => constructedSql)),
+    );
 
   const nowMsOpt = (): number | undefined =>
     options.now !== undefined ? options.now() : undefined;
+
+  const isLocalOnlyCoordinatorAttempt = Effect.fn(
+    "LeaseFenceVerifier.isLocalOnlyCoordinatorAttempt",
+  )(function* (input: {
+    readonly requestId: string;
+    readonly stepId: string;
+    readonly attemptId: string;
+    readonly leaseFence: number;
+    readonly emitterId: string;
+  }): Effect.fn.Return<boolean> {
+    const sqlOpt = yield* resolveSql();
+    if (Option.isNone(sqlOpt)) return false;
+    const sql = sqlOpt.value;
+
+    // Only allow local-only coordinator reconciliation when NO C1 lease has EVER been issued for this step.
+    const leaseTable = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_fleet_leases'
+      `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly name: string }>));
+    if (leaseTable.length > 0) {
+      const leaseRows = yield* sql<{ readonly lease_id: string }>`
+          SELECT lease_id FROM factory_fleet_leases WHERE step_id = ${input.stepId} LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly lease_id: string }>));
+      if (leaseRows.length > 0) {
+        return false;
+      }
+    }
+
+    const attemptsTable = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_attempts'
+      `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly name: string }>));
+    if (attemptsTable.length === 0) return false;
+
+    const rows = yield* sql<{
+      readonly attempt_id: string;
+      readonly emitter_id: string | null;
+    }>`
+        SELECT attempt_id, emitter_id
+        FROM factory_attempts
+        WHERE attempt_id = ${input.attemptId}
+          AND request_id = ${input.requestId}
+          AND step_id = ${input.stepId}
+          AND lease_fence = ${input.leaseFence}
+          AND active = 1
+        LIMIT 1
+      `.pipe(
+      Effect.orElseSucceed(
+        () =>
+          [] as ReadonlyArray<{ readonly attempt_id: string; readonly emitter_id: string | null }>,
+      ),
+    );
+    const match = rows[0];
+    if (match === undefined) return false;
+    return match.emitter_id === null || match.emitter_id === input.emitterId;
+  });
 
   const checkWorkerNotRevoked = (
     workerId: WorkerId,
@@ -80,7 +141,21 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
         ),
       );
 
-    if (!fenceCheck.valid) return fenceCheck;
+    if (!fenceCheck.valid) {
+      if (
+        fenceCheck.reason === "not_found" &&
+        (yield* isLocalOnlyCoordinatorAttempt({
+          requestId: input.requestId,
+          stepId: input.stepId,
+          attemptId: input.attemptId,
+          leaseFence: input.leaseFence,
+          emitterId: input.emitterId,
+        }))
+      ) {
+        return { valid: true } as const;
+      }
+      return fenceCheck;
+    }
 
     const activeOpt = yield* leases
       .getActiveLease(input.stepId)
@@ -116,34 +191,50 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
 
   const verifyWorkerAccessForArtifact: LeaseFenceVerifierPort["Service"]["verifyWorkerAccessForArtifact"] =
     Effect.fn("LeaseFenceVerifier.verifyWorkerAccessForArtifact")(function* (input) {
-      if (input.workerId !== undefined && input.workerId !== null) {
-        const workerOpt = yield* workers.getWorker(input.workerId).pipe(
-          Effect.map((opt) => ({ ok: true as const, opt })),
-          Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+      // Fail closed: both workerId and leaseFence are mandatory on the artifact verification path.
+      if (input.workerId === undefined || input.workerId === null) {
+        return failClosed(
+          "not_found",
+          "workerId is required to verify worker access for verification artifacts.",
         );
-        if (!workerOpt.ok) {
-          return failClosed("stale_fence", workerOpt.error.message);
-        }
-        if (Option.isSome(workerOpt.opt)) {
-          const worker = workerOpt.opt.value;
-          if (worker.status === "revoked") {
-            return failClosed(
-              "worker_revoked",
-              `Revoked worker ${input.workerId} cannot upload verification artifacts.`,
-            );
-          }
-          if (
-            input.projectId !== undefined &&
-            input.projectId !== null &&
-            worker.allowedProjectIds !== null &&
-            !worker.allowedProjectIds.includes(input.projectId)
-          ) {
-            return failClosed(
-              "project_mismatch",
-              `Worker ${input.workerId} is not allowed to access project ${input.projectId}.`,
-            );
-          }
-        }
+      }
+      if (input.leaseFence === undefined || input.leaseFence === null) {
+        return failClosed(
+          "stale_fence",
+          "leaseFence is required to verify worker access for verification artifacts.",
+        );
+      }
+
+      const workerOpt = yield* workers.getWorker(input.workerId).pipe(
+        Effect.map((opt) => ({ ok: true as const, opt })),
+        Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+      );
+      if (!workerOpt.ok) {
+        return failClosed("stale_fence", workerOpt.error.message);
+      }
+      if (Option.isNone(workerOpt.opt)) {
+        return failClosed(
+          "not_found",
+          `Worker ${input.workerId} is not registered and cannot upload verification artifacts.`,
+        );
+      }
+      const worker = workerOpt.opt.value;
+      if (worker.status === "revoked") {
+        return failClosed(
+          "worker_revoked",
+          `Revoked worker ${input.workerId} cannot upload verification artifacts.`,
+        );
+      }
+      if (
+        input.projectId !== undefined &&
+        input.projectId !== null &&
+        worker.allowedProjectIds !== null &&
+        !worker.allowedProjectIds.includes(input.projectId)
+      ) {
+        return failClosed(
+          "project_mismatch",
+          `Worker ${input.workerId} is not allowed to access project ${input.projectId}.`,
+        );
       }
 
       const nowMs = nowMsOpt();
@@ -155,22 +246,15 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
         return failClosed("stale_fence", activeOpt.error.message);
       }
       if (Option.isNone(activeOpt.opt)) {
-        if (input.leaseFence !== undefined && input.leaseFence !== null) {
-          return yield* leases
-            .verifyActiveFence({
-              stepId: input.stepId,
-              attemptId: input.attemptId,
-              fenceToken: input.leaseFence,
-              ...(input.workerId === undefined || input.workerId === null
-                ? {}
-                : { workerId: input.workerId }),
-              ...(nowMs === undefined ? {} : { nowMs }),
-            })
-            .pipe(
-              Effect.catch((error) => Effect.succeed(failClosed("stale_fence", error.message))),
-            );
-        }
-        return failClosed("not_found", `No active lease for step ${input.stepId}.`);
+        return yield* leases
+          .verifyActiveFence({
+            stepId: input.stepId,
+            attemptId: input.attemptId,
+            fenceToken: input.leaseFence,
+            workerId: input.workerId,
+            ...(nowMs === undefined ? {} : { nowMs }),
+          })
+          .pipe(Effect.catch((error) => Effect.succeed(failClosed("stale_fence", error.message))));
       }
 
       const active = activeOpt.opt.value;
@@ -198,10 +282,8 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
         .verifyActiveFence({
           stepId: input.stepId,
           attemptId: input.attemptId,
-          fenceToken: input.leaseFence ?? active.fenceToken,
-          ...(input.workerId === undefined || input.workerId === null
-            ? {}
-            : { workerId: input.workerId }),
+          fenceToken: input.leaseFence,
+          workerId: input.workerId,
           ...(nowMs === undefined ? {} : { nowMs }),
         })
         .pipe(

@@ -107,6 +107,15 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
         );
 
       if (!startedResult.ok) {
+        if (store.markOutboxFailed !== undefined) {
+          yield* store
+            .markOutboxFailed({
+              outboxId: row.outboxId,
+              expectedClaimedAtMs: row.claimedAtMs,
+              nowMs,
+            })
+            .pipe(Effect.ignore);
+        }
         failures.push({
           outboxId: row.outboxId,
           idempotencyKey: row.idempotencyKey,
@@ -121,6 +130,7 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
         .markOutboxDispatched({
           outboxId: row.outboxId,
           workflowRunId: startedResult.started.runId,
+          expectedClaimedAtMs: row.claimedAtMs,
           nowMs: ackNowMs,
         })
         .pipe(

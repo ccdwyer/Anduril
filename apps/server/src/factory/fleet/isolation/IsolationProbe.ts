@@ -1,5 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs local OS user and interactive slot probe commands.
 import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Collision-free SHA-256 project slug suffixes.
+import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Creates and inspects 0700 project boundary directories and wipes interactive slot state.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -32,22 +34,26 @@ const isIsolationProbeError = Schema.is(IsolationProbeError);
 /** Credential and secret environment variables scrubbed from every prepared project boundary. */
 export const DEFAULT_SCRUBBED_ENV_KEYS: ReadonlyArray<string> = [
   "ANTHROPIC_API_KEY",
+  "API_KEY",
   "AWS_ACCESS_KEY_ID",
   "AWS_SECRET_ACCESS_KEY",
   "AWS_SESSION_TOKEN",
   "BUGSNAG_AUTH_TOKEN",
+  "DATABASE_URL",
   "EXPO_TOKEN",
   "FACTORY_WORKER_TOKEN",
   "GH_TOKEN",
   "GITHUB_TOKEN",
+  "GOOGLE_APPLICATION_CREDENTIALS",
   "NPM_TOKEN",
   "OPENAI_API_KEY",
+  "PGPASSWORD",
   "SENTRY_AUTH_TOKEN",
   "SSH_AUTH_SOCK",
 ];
 
 const SENSITIVE_ENV_NAME_PATTERN =
-  /(?:_TOKEN|_SECRET|_PASSWORD|_API_KEY|_ACCESS_KEY|_PRIVATE_KEY|^AUTH_|^CREDENTIAL)/i;
+  /(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL|AUTH|DATABASE_URL|CONNECTION_STRING|CONN_STR|PGPASS|COOKIE)/i;
 
 const PRIVATE_DIR_MODE = 0o700;
 
@@ -79,15 +85,24 @@ export interface IsolationProbeOptions {
   readonly hostOs?: WorkerOs;
 }
 
-/** Converts a ProjectId into a safe lowercase slug for OS usernames and directory names. */
+/**
+ * Converts a ProjectId into a collision-free lowercase slug with a SHA-256 hash suffix of the
+ * full `projectId`, guaranteeing distinct OS usernames and directories even for identical prefixes.
+ */
 export function sanitizeProjectSlug(projectId: string): string {
+  const hashSuffix = NodeCrypto.createHash("sha256")
+    .update(projectId, "utf8")
+    .digest("hex")
+    .slice(0, 8);
   const normalized = projectId
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 24);
-  return normalized.length > 0 ? normalized : "project";
+    .slice(0, 10)
+    .replace(/-+$/g, "");
+  const prefix = normalized.length > 0 ? normalized : "project";
+  return `${prefix}-${hashSuffix}`;
 }
 
 /** Returns the deterministic per-project headless OS username (`factory-proj-<slug>`). */
@@ -219,6 +234,7 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
     NodePath.join(NodeOS.tmpdir(), "factory-c1-isolation");
   const now = options?.now ?? (() => DateTime.toEpochMillis(DateTime.nowUnsafe()));
   const cachedProbeByOs = new Map<WorkerOs, HostIsolationProbeResult>();
+  const preparedInteractiveDirs = new Set<string>();
 
   const probeHostSync = (os: WorkerOs): HostIsolationProbeResult => {
     const details: Array<string> = [`target_os=${os}`];
@@ -335,6 +351,9 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
             }
 
             adapter.ensureDir0700(workspaceDir);
+            if (poolKind === "interactive") {
+              preparedInteractiveDirs.add(workspaceDir);
+            }
             const mode = adapter.readMode(workspaceDir);
             if (mode !== PRIVATE_DIR_MODE) {
               throw new IsolationProbeError({
@@ -380,18 +399,57 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
           }
           const probe = resolveActiveProbe();
           const slotDir = NodePath.join(rootDir, "slots", sanitizeSlotSlug(slotId));
-          const browserProfileDir = NodePath.join(slotDir, "browser-profile");
-          const tempDir = NodePath.join(slotDir, "tmp");
+          const targetDirs = new Set<string>([slotDir, ...preparedInteractiveDirs]);
 
-          adapter.removePath(browserProfileDir);
-          const wipedBrowserProfile = !adapter.pathExists(browserProfileDir);
+          // Also discover any persisted interactive project boundaries under `<rootDir>/projects/*/interactive`.
+          const projectsRoot = NodePath.join(rootDir, "projects");
+          try {
+            if (NodeFS.existsSync(projectsRoot)) {
+              for (const entry of NodeFS.readdirSync(projectsRoot, { withFileTypes: true })) {
+                if (!entry.isDirectory()) continue;
+                const interactiveDir = NodePath.join(projectsRoot, entry.name, "interactive");
+                if (adapter.pathExists(interactiveDir)) {
+                  targetDirs.add(interactiveDir);
+                }
+              }
+            }
+          } catch {
+            // Best-effort discovery; tracked preparedInteractiveDirs are always wiped.
+          }
 
-          const wipedSimulatorData = adapter.eraseSimulatorData(probe.os, slotDir);
+          let wipedBrowserProfile = true;
+          let wipedSimulatorData = true;
+          let wipedTempDir = true;
+
+          for (const dir of targetDirs) {
+            const browserProfileDir = NodePath.join(dir, "browser-profile");
+            const tempDir = NodePath.join(dir, "tmp");
+
+            adapter.removePath(browserProfileDir);
+            if (adapter.pathExists(browserProfileDir)) {
+              wipedBrowserProfile = false;
+            }
+
+            if (!adapter.eraseSimulatorData(probe.os, dir)) {
+              wipedSimulatorData = false;
+            }
+
+            adapter.removePath(tempDir);
+            if (adapter.pathExists(tempDir)) {
+              wipedTempDir = false;
+            }
+
+            // Remove the interactive project boundary directory itself when wiping prepared project state.
+            if (dir !== slotDir) {
+              adapter.removePath(dir);
+              if (adapter.pathExists(dir)) {
+                wipedTempDir = false;
+              }
+            }
+          }
+          preparedInteractiveDirs.clear();
+
           const wipedClipboard = adapter.clearClipboard(probe.os);
-
-          adapter.removePath(tempDir);
-          const wipedTempDir = !adapter.pathExists(tempDir);
-
           const clean = wipedBrowserProfile && wipedSimulatorData && wipedClipboard && wipedTempDir;
 
           if (!clean) {

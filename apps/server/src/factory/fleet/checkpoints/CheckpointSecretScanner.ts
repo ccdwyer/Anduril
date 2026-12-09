@@ -5,7 +5,13 @@ import * as Layer from "effect/Layer";
 
 import { CheckpointPortError } from "../../c1/ports/CheckpointPort.ts";
 
-export type SecretScanSurface = "turn_summary" | "open_wait" | "source_commit" | "diff";
+export type SecretScanSurface =
+  | "turn_summary"
+  | "open_wait"
+  | "source_commit"
+  | "dependency_lock_hash"
+  | "manifest_field"
+  | "diff";
 
 export interface SecretScanFinding {
   readonly rule: string;
@@ -21,8 +27,15 @@ export interface SecretScanResult {
 
 export interface ScanCheckpointPayloadInput {
   readonly sourceCommit: string;
+  readonly dependencyLockHash?: string;
   readonly turnSummary: string;
-  readonly openWaits: ReadonlyArray<Pick<CheckpointOpenWait, "unblocker">>;
+  readonly openWaits: ReadonlyArray<
+    Pick<CheckpointOpenWait, "unblocker"> & {
+      readonly waitId?: string;
+      readonly waitClass?: string;
+    }
+  >;
+  readonly extraManifestFields?: ReadonlyArray<string>;
   readonly uncommittedDiffBytes: Uint8Array;
 }
 
@@ -80,40 +93,84 @@ const TOKEN_AND_SECRET_RULES: ReadonlyArray<PatternRule> = [
     detail: "Bearer token credential detected",
   },
   {
+    name: "jwt_token",
+    regex: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/,
+    detail: "JSON Web Token (JWT) detected",
+  },
+  {
     name: "npm_auth_token",
     regex: /_authToken\s*=\s*[^\s"'$]{8,}/,
     detail: "npm registry _authToken detected",
   },
   {
     name: "credential_url",
-    regex:
-      /\b(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^/\s:@]+:[^/\s@]{6,}@/i,
-    detail: "Connection URL with embedded password detected",
+    regex: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]{3,}@/i,
+    detail: "URL with embedded user:password credentials detected",
   },
   {
     name: "secret_key_assignment",
     regex:
-      /\b(?:API_KEY|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET_KEY|CLIENT_SECRET|PRIVATE_KEY|SIGNING_SECRET|WEBHOOK_SECRET|PASSWORD|PASSWD|EXPO_TOKEN|GITHUB_TOKEN|GH_TOKEN|STRIPE_SECRET_KEY|SLACK_BOT_TOKEN|AWS_SECRET_ACCESS_KEY|NPM_TOKEN|SENTRY_AUTH_TOKEN|BUGSNAG_AUTH_TOKEN)\s*[:=]\s*['"]?(?!\$\{|\$[A-Z_]|process\.env\.|REDACTED|CHANGEME|YOUR_|EXAMPLE|PLACEHOLDER|<)[A-Za-z0-9._~+/=-]{8,}['"]?/i,
-    detail: "Known secret environment or config key assignment detected",
+      /(?:^|[\s,+;({[])["']?[A-Za-z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL|CLIENT_SECRET|SIGNING_KEY|WEBHOOK_SECRET|AUTH_KEY|PGPASSWORD)["']?\s*[:=]\s*["']?(?!\$\{|\$[A-Z_]|process\.env\.|REDACTED|CHANGEME|YOUR_|EXAMPLE|PLACEHOLDER|<|\[REDACTED)[^\s"',;)\]}`]{6,}["']?/im,
+    detail: "Secret environment or config key assignment detected",
+  },
+  {
+    name: "json_secret_field",
+    regex:
+      /"[^"\r\n]*(?:password|passwd|secret|token|api_?key|private_?key|access_?key|credential|auth_?key)"\s*:\s*"(?!\$\{|\$[A-Z_]|process\.env\.|REDACTED|CHANGEME|YOUR_|EXAMPLE|PLACEHOLDER|<|\[REDACTED)[^"\r\n]{6,}"/i,
+    detail: "JSON secret property value detected",
   },
 ];
 
-// Matches `.env` files (and `.env.local`, `.env.production`, etc.) in diff headers while permitting `.env.example`, `.env.sample`, `.env.template`, `.env.dist`.
-const DOTENV_DIFF_PATH_RE =
-  /^(?:\+\+\+|---|diff --git)\s+[^\n]*(?:^|\/)\.env(?:\.([A-Za-z0-9_.-]+))?(?:\s|$)/gm;
-const SAFE_DOTENV_SUFFIXES = new Set(["example", "sample", "template", "dist", "defaults"]);
+// Matches any `*.env*` or `.envrc` path in diff headers (including quoted paths like `"b/.env"`),
+// permitting only explicit safe template filenames (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`, `.env.defaults`).
+const DIFF_HEADER_LINE_RE = /^(?:diff --git|---|\+\+\+)\s+(.+)$/gm;
+const SAFE_DOTENV_BASENAMES = new Set([
+  ".env.example",
+  ".env.sample",
+  ".env.template",
+  ".env.dist",
+  ".env.defaults",
+]);
 
-// Matches private key or credential artifact files in diff headers.
+const isForbiddenEnvPath = (rawPath: string): boolean => {
+  const unquoted = rawPath.trim().replace(/^"+|"+$/g, "");
+  const normalized = unquoted.replace(/^[ab]\//, "");
+  const baseName = normalized.split("/").pop()?.toLowerCase() ?? "";
+  if (baseName.length === 0 || baseName === "/dev/null") return false;
+  if (SAFE_DOTENV_BASENAMES.has(baseName)) return false;
+  return (
+    baseName === ".env" ||
+    baseName === ".envrc" ||
+    baseName.startsWith(".env.") ||
+    baseName.endsWith(".env") ||
+    /\.env(?:\.|$)/i.test(baseName)
+  );
+};
+
+// Matches private key or credential artifact files in diff headers (including quoted paths).
 const SECRET_FILE_DIFF_PATH_RE =
-  /^(?:\+\+\+|---|diff --git)\s+[^\n]*(?:\/(?:id_rsa|id_ed25519|id_dsa|\.netrc|\.pypirc)|\.[a-z0-9_-]*\.(?:pem|p12|pfx|p8|jks|keystore)|\/[^/\s]+\.(?:pem|p12|pfx|p8|jks|keystore))(?:\s|$)/gim;
+  /^(?:\+\+\+|---|diff --git)\s+[^\n]*(?:\/(?:id_rsa|id_ed25519|id_dsa|\.netrc|\.pypirc)|\.[a-z0-9_-]*\.(?:pem|p12|pfx|p8|jks|keystore)|\/[^/\s"]+\.(?:pem|p12|pfx|p8|jks|keystore))["']?(?:\s|$)/gim;
 
-// High-entropy token detector scoped to secret-like identifiers to avoid false positives on git SHAs / lockfile hashes.
+// High-entropy token detector scoped to secret-like identifiers (no hex exemption for secret-named keys).
 const SECRET_ASSIGNMENT_ENTROPY_RE =
-  /\b([A-Za-z0-9_.-]*(?:secret|token|apikey|api_key|passwd|password|credential|private_key|auth)[A-Za-z0-9_.-]*)\s*[:=]\s*['"]?([A-Za-z0-9._~+/=-]{20,})['"]?/gi;
+  /["']?([A-Za-z0-9_.-]*(?:secret|token|apikey|api_key|passwd|password|credential|private_key|auth)[A-Za-z0-9_.-]*)["']?\s*[:=]\s*['"]?([^\s"',;)\]}`]{16,})['"]?/gi;
 
-const HEX_ONLY_RE = /^[a-f0-9]{40,64}$/i;
 const PLACEHOLDER_RE =
-  /^(?:placeholder|example|dummy|sample|test[_-]?only|redacted|changeme|xxxx)/i;
+  /^(?:placeholder|example|dummy|sample|test[_-]?only|redacted|changeme|your_|xxxx|\[redacted|\$\{|\$[A-Z_]|process\.env\.|<)/i;
+
+const hasUntrackedBinaryHunk = (diffText: string): boolean => {
+  const sections = diffText.split(/^diff --git /m);
+  for (const section of sections) {
+    if (section.length === 0) continue;
+    const isNewFile = /^new file mode /m.test(section) || /^---\s+\/dev\/null/m.test(section);
+    const isBinary =
+      /^GIT binary patch\b/m.test(section) || /^Binary files \/dev\/null and /m.test(section);
+    if (isNewFile && isBinary) {
+      return true;
+    }
+  }
+  return false;
+};
 
 const shannonEntropy = (value: string): number => {
   if (value.length === 0) return 0;
@@ -147,20 +204,25 @@ const scanSurfaceText = (
   }
 
   if (surface === "diff") {
-    DOTENV_DIFF_PATH_RE.lastIndex = 0;
+    DIFF_HEADER_LINE_RE.lastIndex = 0;
+    let foundDotenv = false;
     for (
-      let match = DOTENV_DIFF_PATH_RE.exec(text);
-      match !== null;
-      match = DOTENV_DIFF_PATH_RE.exec(text)
+      let match = DIFF_HEADER_LINE_RE.exec(text);
+      match !== null && !foundDotenv;
+      match = DIFF_HEADER_LINE_RE.exec(text)
     ) {
-      const suffix = match[1]?.toLowerCase();
-      if (suffix === undefined || !SAFE_DOTENV_SUFFIXES.has(suffix)) {
-        findings.push({
-          rule: "dotenv_file_path",
-          surface: "diff",
-          detail: `Diff touches sensitive dotenv file (.env${suffix ? `.${suffix}` : ""})`,
-        });
-        break;
+      const rest = match[1] ?? "";
+      const pathTokens = rest.match(/"[^"]+"|\S+/g) ?? [];
+      for (const token of pathTokens) {
+        if (isForbiddenEnvPath(token)) {
+          findings.push({
+            rule: "dotenv_file_path",
+            surface: "diff",
+            detail: "Diff touches sensitive environment file (*.env* / .envrc)",
+          });
+          foundDotenv = true;
+          break;
+        }
       }
     }
 
@@ -170,6 +232,14 @@ const scanSurfaceText = (
         rule: "secret_key_file_path",
         surface: "diff",
         detail: "Diff touches a private key or credential file",
+      });
+    }
+
+    if (hasUntrackedBinaryHunk(text)) {
+      findings.push({
+        rule: "untracked_binary_hunk",
+        surface: "diff",
+        detail: "Diff contains a binary hunk from an untracked file",
       });
     }
   }
@@ -183,9 +253,7 @@ const scanSurfaceText = (
     const keyName = match[1] ?? "secret";
     const candidate = match[2] ?? "";
     if (PLACEHOLDER_RE.test(candidate)) continue;
-    // Skip pure 40/64-char hex commit/sha256 hashes unless already caught by explicit secret assignment rules.
-    if (HEX_ONLY_RE.test(candidate)) continue;
-    if (shannonEntropy(candidate) >= 3.8) {
+    if (shannonEntropy(candidate) >= 3.5) {
       findings.push({
         rule: "high_entropy_secret",
         surface,
@@ -203,9 +271,21 @@ const scanSurfaceText = (
 export const scanCheckpointPayload = (input: ScanCheckpointPayloadInput): SecretScanResult => {
   const findings: Array<SecretScanFinding> = [];
   scanSurfaceText(input.sourceCommit, "source_commit", findings);
+  if (input.dependencyLockHash !== undefined) {
+    scanSurfaceText(input.dependencyLockHash, "dependency_lock_hash", findings);
+  }
   scanSurfaceText(input.turnSummary, "turn_summary", findings);
   for (const wait of input.openWaits) {
     scanSurfaceText(wait.unblocker, "open_wait", findings);
+    if (wait.waitId !== undefined) {
+      scanSurfaceText(wait.waitId, "open_wait", findings);
+    }
+    if (wait.waitClass !== undefined) {
+      scanSurfaceText(wait.waitClass, "open_wait", findings);
+    }
+  }
+  for (const extra of input.extraManifestFields ?? []) {
+    scanSurfaceText(extra, "manifest_field", findings);
   }
   const diffText = new TextDecoder().decode(input.uncommittedDiffBytes);
   scanSurfaceText(diffText, "diff", findings);

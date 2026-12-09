@@ -248,8 +248,8 @@ const mapBugsnagSeverity = (raw: unknown): IntakeSdkSeverity => {
 };
 
 /**
- * Verifies Bugsnag `Bugsnag-Integrity` header (`sha256=<hex>` or `sha1=<hex>`) over raw request
- * bytes before JSON parsing or store writes.
+ * Verifies Bugsnag `Bugsnag-Integrity` header (SHA-256 only: `sha256=<64-hex>`) over raw request
+ * bytes before JSON parsing or store writes. Rejects deprecated `sha1=` signatures (S2-23).
  */
 export const verifyBugsnagIntegrityHeader = (
   request: Pick<IntakeWebhookRequest, "headers" | "rawBody" | "secrets">,
@@ -272,7 +272,7 @@ export const verifyBugsnagIntegrityHeader = (
     };
   }
 
-  const match = /^(sha256|sha1)=([0-9a-f]+)$/i.exec(headerValue.trim());
+  const match = /^sha256=([0-9a-f]+)$/i.exec(headerValue.trim());
   if (match === null) {
     return {
       verified: false,
@@ -281,10 +281,8 @@ export const verifyBugsnagIntegrityHeader = (
     };
   }
 
-  const algorithm = match[1]!.toLowerCase() as "sha256" | "sha1";
-  const providedHex = match[2]!;
-  const expectedLength = algorithm === "sha256" ? 64 : 40;
-  if (providedHex.length !== expectedLength) {
+  const providedHex = match[1]!;
+  if (providedHex.length !== 64) {
     return {
       verified: false,
       status: 403,
@@ -292,9 +290,7 @@ export const verifyBugsnagIntegrityHeader = (
     };
   }
 
-  const expectedHex = NodeCrypto.createHmac(algorithm, secret)
-    .update(request.rawBody)
-    .digest("hex");
+  const expectedHex = NodeCrypto.createHmac("sha256", secret).update(request.rawBody).digest("hex");
   if (!constantTimeEqualHex(providedHex, expectedHex)) {
     return {
       verified: false,
@@ -336,22 +332,19 @@ export const deriveBugsnagKeys = (
   }
 
   const fallbackNowMs = options?.fallbackNowMs ?? 0;
-  const firstSeen = parseIsoTimestamp(error.first_seen) ??
-    parseIsoTimestamp(error.firstSeen) ??
-    parseIsoTimestamp(error.last_seen) ??
-    parseIsoTimestamp(error.lastSeen) ??
-    parseIsoTimestamp(error.updated_at) ??
-    parseIsoTimestamp(error.updatedAt) ?? {
-      iso: formatUtcIso(fallbackNowMs),
-      ms: fallbackNowMs,
-    };
+  // S2-13: Never derive occurrence keys from moving last_seen, updated_at, or fallbackNowMs.
+  const explicitFirstSeen =
+    parseIsoTimestamp(error.first_seen) ?? parseIsoTimestamp(error.firstSeen);
 
-  const lastSeen =
-    parseIsoTimestamp(error.last_seen) ??
+  const lastSeen = parseIsoTimestamp(error.last_seen) ??
     parseIsoTimestamp(error.lastSeen) ??
     parseIsoTimestamp(error.updated_at) ??
     parseIsoTimestamp(error.updatedAt) ??
-    firstSeen;
+    explicitFirstSeen ?? {
+      iso: formatUtcIso(fallbackNowMs),
+      ms: fallbackNowMs,
+    };
+  const firstSeenMs = explicitFirstSeen?.ms ?? lastSeen.ms;
 
   const explicitReopen =
     parseIsoTimestamp(error.reopened_at) ??
@@ -363,22 +356,26 @@ export const deriveBugsnagKeys = (
 
   const isReopenTrigger = normalizedTrigger !== null && REOPEN_TRIGGERS.has(normalizedTrigger);
   if (explicitReopen !== null || isReopenTrigger) {
-    const reopenEpoch = explicitReopen ?? lastSeen;
+    const reopenBoundary = explicitReopen !== null ? explicitReopen.iso : `error:${incidentKey}`;
+    const reopenMs = explicitReopen?.ms ?? lastSeen.ms;
     return {
       incidentKey,
-      occurrenceKey: `reopen:${reopenEpoch.iso}`,
+      occurrenceKey: `reopen:${reopenBoundary}`,
       trigger: "reopened",
-      firstSeenAtMs: firstSeen.ms,
-      observedAtMs: Math.max(reopenEpoch.ms, lastSeen.ms),
+      firstSeenAtMs: firstSeenMs,
+      observedAtMs: Math.max(reopenMs, lastSeen.ms),
     };
   }
 
   return {
     incidentKey,
-    occurrenceKey: `initial:${firstSeen.iso}`,
+    occurrenceKey:
+      explicitFirstSeen !== null
+        ? `initial:${explicitFirstSeen.iso}`
+        : `initial:error:${incidentKey}`,
     trigger: "first_seen",
-    firstSeenAtMs: firstSeen.ms,
-    observedAtMs: Math.max(firstSeen.ms, lastSeen.ms),
+    firstSeenAtMs: firstSeenMs,
+    observedAtMs: Math.max(firstSeenMs, lastSeen.ms),
   };
 };
 
@@ -423,6 +420,28 @@ const normalizeBugsnagError = (
     vendorEventId: options.vendorEventId,
     rawPayload: options.rawPayload,
   };
+};
+
+const parseValidatedHttpsBaseUrl = (rawBaseUrl: string): URL => {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawBaseUrl);
+  } catch {
+    throw new Error(`Invalid Bugsnag apiBaseUrl "${rawBaseUrl}".`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`Bugsnag apiBaseUrl must use https:// (got "${parsed.protocol}").`);
+  }
+  return parsed;
+};
+
+const isSameOriginHttpsUrl = (candidateUrl: string, expectedOrigin: string): boolean => {
+  try {
+    const parsed = new URL(candidateUrl);
+    return parsed.protocol === "https:" && parsed.origin === expectedOrigin;
+  } catch {
+    return false;
+  }
 };
 
 const buildInitialPollUrl = (
@@ -511,6 +530,7 @@ export const createBugsnagIntakePlugin = (
 
       const fetchImpl = context.fetch ?? defaultFetch ?? globalThis.fetch;
       const apiBaseUrl = readNonEmptyString(context.config.apiBaseUrl) ?? defaultApiBaseUrl;
+      const validatedBase = parseValidatedHttpsBaseUrl(apiBaseUrl);
       const bugsnagProjectId =
         readNonEmptyString(context.config.bugsnagProjectId) ?? context.projectId;
       const configuredPerPage =
@@ -521,8 +541,13 @@ export const createBugsnagIntakePlugin = (
 
       const cursor = parseBugsnagCursor(context.cursorToken);
       const releaseStages = resolveReleaseStages(context.config);
+      // S2-14: Only follow cursor.nextUrl if HTTPS and same origin as apiBaseUrl.
+      const safeCursorNextUrl =
+        cursor.nextUrl !== null && isSameOriginHttpsUrl(cursor.nextUrl, validatedBase.origin)
+          ? cursor.nextUrl
+          : null;
       const requestUrl =
-        cursor.nextUrl ??
+        safeCursorNextUrl ??
         buildInitialPollUrl(
           apiBaseUrl,
           bugsnagProjectId,
@@ -583,7 +608,12 @@ export const createBugsnagIntakePlugin = (
         }
       }
 
-      const nextUrl = parseBugsnagLinkHeader(response.headers.get("link"));
+      const rawNextUrl = parseBugsnagLinkHeader(response.headers.get("link"));
+      // S2-14: Reject cross-origin or non-HTTPS Link next-page URLs before storing or following.
+      const nextUrl =
+        rawNextUrl !== null && isSameOriginHttpsUrl(rawNextUrl, validatedBase.origin)
+          ? rawNextUrl
+          : null;
       const nextCursor: BugsnagCursorState =
         nextUrl !== null
           ? {

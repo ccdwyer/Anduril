@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Mandatory default filesystem wipe and post-wipe existence check on revocation.
+import * as NodeFS from "node:fs";
+
 import {
   type CheckpointManifest,
   type CheckpointOpenWait,
@@ -24,6 +27,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
@@ -359,7 +363,7 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
 
   const now = options?.now ?? (() => DateTime.toEpochMillis(DateTime.nowUnsafe()));
   const checkInIntervalMs = options?.checkInIntervalMs ?? DEFAULT_WORKER_CHECKIN_INTERVAL_MS;
-  const measureRoundTripMs = options?.measureRoundTripMs ?? (() => 8);
+  const customMeasureRoundTripMs = options?.measureRoundTripMs;
 
   let worker: WorkerDescriptor | null = null;
   let bearerToken: string | null = null;
@@ -415,10 +419,27 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
     }
     activeInteractiveSlots.clear();
 
+    const defaultWipeWorkspace = (workspaceDir: string): boolean => {
+      try {
+        NodeFS.rmSync(workspaceDir, { recursive: true, force: true });
+        return !NodeFS.existsSync(workspaceDir);
+      } catch {
+        return false;
+      }
+    };
+
+    const wipeWorkspace = options?.onWipeWorkspace ?? defaultWipeWorkspace;
     for (const workspaceDir of trackedWorkspaces.keys()) {
-      if (options?.onWipeWorkspace) {
-        const wiped = options.onWipeWorkspace(workspaceDir);
-        if (!wiped) allClean = false;
+      let wiped = yield* Effect.try({
+        try: () => wipeWorkspace(workspaceDir),
+        catch: () => false as const,
+      }).pipe(Effect.orElseSucceed(() => false));
+      // Post-wipe verification: if the path still exists on disk when using default FS wipe, never claim clean.
+      if (wiped && options?.onWipeWorkspace === undefined && NodeFS.existsSync(workspaceDir)) {
+        wiped = false;
+      }
+      if (!wiped) {
+        allClean = false;
       }
     }
     trackedWorkspaces.clear();
@@ -502,7 +523,6 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
       Effect.gen(function* () {
         const enrolled = yield* requireEnrolled();
         const t0 = now();
-        const rttMs = Math.max(0, measureRoundTripMs());
         const reportedCapabilities = normalizeWorkerCapabilities(
           enrolled.worker.os,
           baseCapabilities,
@@ -517,7 +537,6 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
             clockUncertaintyMs,
             reportedCapabilities,
             healthNote: formatHealthNote(health),
-            checkedInAtMs: t0 + Math.floor(rttMs / 2),
           })
           .pipe(
             Effect.map((value) => ({ _tag: "Ok" as const, value })),
@@ -542,6 +561,11 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
         }
 
         const result = attempt.value;
+        const measuredT1 = now();
+        const rttMs =
+          customMeasureRoundTripMs !== undefined
+            ? Math.max(0, customMeasureRoundTripMs())
+            : Math.max(0, measuredT1 - t0);
         const t1 = t0 + rttMs;
         const midpointMs = t0 + rttMs / 2;
         clockOffsetMs = Math.round(result.serverTimeMs - midpointMs);
@@ -720,6 +744,22 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
             return yield* new WorkerAgentError({
               reason: "lease_not_held",
               message: `Cannot restore checkpoint: lease ${input.leaseId} is not held.`,
+            });
+          }
+          const manifestOpt = yield* checkpoints
+            .get(input.checkpointId)
+            .pipe(Effect.mapError(mapCheckpointError));
+          if (Option.isNone(manifestOpt)) {
+            return yield* new WorkerAgentError({
+              reason: "checkpoint_error",
+              message: `Checkpoint ${input.checkpointId} not found.`,
+            });
+          }
+          const manifest = manifestOpt.value;
+          if (manifest.projectId !== lease.projectId || manifest.stepId !== lease.stepId) {
+            return yield* new WorkerAgentError({
+              reason: "checkpoint_error",
+              message: `Checkpoint ${input.checkpointId} (project=${manifest.projectId}, step=${manifest.stepId}) does not match lease ${lease.leaseId} (project=${lease.projectId}, step=${lease.stepId}).`,
             });
           }
           const workspacePath =
