@@ -1023,6 +1023,44 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         );
         assert.strictEqual(forgedCandShaErr.reason, "invalid_input");
 
+        // 3b. Unstored candidate at latest + 1 with arbitrary client hash is rejected.
+        const forgedUnstoredCandShaErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: tplProposal.proposalId,
+            canaryProjectId: PROJECT_CANARY,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("verifier"),
+              previousVersion: tplCand.version,
+              previousContentSha256: tplCand.contentSha256,
+            },
+            candidateVersion: tplCand.version + 1,
+            candidateContentSha256: SHA_V2,
+            actorId: OWNER,
+          }),
+        );
+        assert.strictEqual(forgedUnstoredCandShaErr.reason, "invalid_input");
+
+        // 3c. Built-in v1 rollback with forged previousContentSha256 is rejected.
+        const forgedBuiltInV1Err = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: tplProposal.proposalId,
+            canaryProjectId: PROJECT_CANARY,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("verifier"),
+              previousVersion: 1,
+              previousContentSha256: SHA_V1,
+            },
+            candidateVersion: tplPrev.version,
+            candidateContentSha256: tplPrev.contentSha256,
+            actorId: OWNER,
+          }),
+        );
+        assert.strictEqual(forgedBuiltInV1Err.reason, "invalid_input");
+
         // 4. Workflow target with forged previousContentSha256 is also rejected.
         yield* actions.register({
           actionId: ACTION_CHECK,
@@ -1089,7 +1127,8 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         );
         assert.strictEqual(forgedWfErr.reason, "invalid_input");
 
-        // Matching real published workflow SHA-256 and next version v2 succeeds!
+        // Matching real published workflow SHA-256 and server-derived proposal digest succeeds!
+        assert.isDefined(wfProposal.sanitizationDigestSha256);
         const okWf = yield* canary.startCanary({
           projectId: PROJECT_MAIN,
           proposalId: wfProposal.proposalId,
@@ -1101,7 +1140,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
             previousContentSha256: wfV1.canonicalSha256,
           },
           candidateVersion: 2,
-          candidateContentSha256: SHA_V2,
+          candidateContentSha256: wfProposal.sanitizationDigestSha256,
           actorId: OWNER,
         });
         assert.strictEqual(okWf.status, "active");

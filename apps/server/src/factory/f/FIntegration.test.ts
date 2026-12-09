@@ -1,6 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 digests for rollback pointers and artifacts in integration tests.
-import * as NodeCrypto from "node:crypto";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -12,7 +9,7 @@ import {
   NonNegativeInt,
   ProjectId,
   RunOutcomeId,
-  Sha256Hex,
+  type Sha256Hex,
   SteeringAuthorId,
   SteeringDecisionId,
   ThreadId,
@@ -49,7 +46,11 @@ import * as AuditLogStore from "../ops/audit/AuditLogStore.ts";
 import { deleteDecisionCascade } from "../ops/retention/CascadingDeleter.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import * as OrgRolePolicyEngine from "../org/policies/OrgRolePolicyEngine.ts";
-import { resolveScopedMemoryContext } from "../steering/templates/promptTemplates.ts";
+import {
+  contentHash as promptTemplateContentHash,
+  getRegisteredTemplate,
+  resolveScopedMemoryContext,
+} from "../steering/templates/promptTemplates.ts";
 import { hasPendingFMigrations, runFMigrations } from "./FMigrations.ts";
 import * as FRuntime from "./FRuntime.ts";
 import { CanaryVersionOverridePort } from "./ports/CanaryVersionOverridePort.ts";
@@ -60,9 +61,6 @@ import { FailureMiningPort } from "./ports/FailureMiningPort.ts";
 import { OfflineEvalPort } from "./ports/OfflineEvalPort.ts";
 import { OutcomeReportPort } from "./ports/OutcomeReportPort.ts";
 import { ProposalStorePort } from "./ports/ProposalStorePort.ts";
-
-const sha256 = (value: string): Sha256Hex =>
-  Sha256Hex.make(NodeCrypto.createHash("sha256").update(value, "utf8").digest("hex"));
 
 const assertFailureReason = <A, E extends { readonly reason: string }>(
   exit: Exit.Exit<A, E>,
@@ -1168,7 +1166,9 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
         );
         assert.strictEqual(decisionRes.ownerDecision.decision, "approve");
 
-        // 11/13: startCanary
+        // 11/13: startCanary (uses real built-in "builder@1" SHA-256 and server-derived proposal digest)
+        const builtInBuilderV1 = getRegisteredTemplate("builder@1");
+        assert.isDefined(builtInBuilderV1);
         const canaryRes = yield* fRpc.startCanary(
           {
             projectId: PROJECT_ALPHA,
@@ -1178,10 +1178,9 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
               targetKind: "prompt_template",
               targetRef: TrimmedNonEmptyString.make("builder"),
               previousVersion: 1,
-              previousContentSha256: sha256("rpc-v1"),
+              previousContentSha256: promptTemplateContentHash(builtInBuilderV1) as Sha256Hex,
             },
             candidateVersion: 2,
-            candidateContentSha256: sha256("rpc-v2"),
           },
           ownerSession,
         );

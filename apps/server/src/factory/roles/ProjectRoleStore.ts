@@ -412,7 +412,14 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
   });
 
   if (options.initialOwner !== undefined) {
-    yield* bootstrapInitialOwner(options.initialOwner).pipe(Effect.ignore);
+    yield* bootstrapInitialOwner(options.initialOwner).pipe(
+      Effect.catch((err) =>
+        Effect.logWarning("factory.roles.initial-owner-bootstrap-skipped", {
+          reason: err.reason,
+          message: err.message,
+        }),
+      ),
+    );
   }
 
   const registerPrincipal: ProjectRoleStore["Service"]["registerPrincipal"] = Effect.fn(

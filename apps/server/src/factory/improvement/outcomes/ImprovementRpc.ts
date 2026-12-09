@@ -397,11 +397,13 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
         });
       }
 
-      // R6 (S4-05 residual): Bind candidateContentSha256 server-side when D-store holds the candidate version.
-      let resolvedCandidateSha256: Sha256Hex =
-        input.candidateContentSha256 ??
+      // R6 (S4-05 residual): Always derive candidateContentSha256 server-side — never prefer an
+      // unverified client-supplied hash over the stored D-store digest or server proposal digest.
+      const serverProposalSha256: Sha256Hex =
         proposal.sanitizationDigestSha256 ??
         sha256Hex(serializeJsonDeterministic(proposal.candidatePatchJson));
+      let resolvedCandidateSha256: Sha256Hex = serverProposalSha256;
+      let matchedStoredCandidate = false;
 
       if (proposal.targetKind === "prompt_template") {
         const promptStoreOpt = Option.orElse(
@@ -438,6 +440,7 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
               });
             }
             resolvedCandidateSha256 = storedCandOpt.value.contentSha256;
+            matchedStoredCandidate = true;
           }
         }
       } else if (proposal.targetKind === "workflow_default") {
@@ -467,8 +470,22 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
               });
             }
             resolvedCandidateSha256 = storedCandOpt.value.canonicalSha256;
+            matchedStoredCandidate = true;
           }
         }
+      }
+
+      if (
+        !matchedStoredCandidate &&
+        input.candidateContentSha256 !== undefined &&
+        input.candidateContentSha256 !== serverProposalSha256
+      ) {
+        return yield* new FactoryImprovementError({
+          reason: "invalid_input",
+          projectId: input.projectId,
+          message:
+            "candidateContentSha256 does not match the server-derived proposal digest for the unstored candidate version.",
+        });
       }
 
       const rollout = yield* canaryOverride.startCanary({

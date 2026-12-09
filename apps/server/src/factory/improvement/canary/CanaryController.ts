@@ -35,6 +35,8 @@ import {
 import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
 import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
 import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { contentHash, getRegisteredTemplate } from "../../steering/templates/promptTemplates.ts";
+import { registerB2PromptTemplates } from "../../verification/templates/b2Templates.ts";
 import { makeOwnerReviewGateService } from "./OwnerReviewGate.ts";
 
 const isFactoryImprovementError = Schema.is(FactoryImprovementError);
@@ -47,6 +49,36 @@ const SHA256_RE = /^[a-f0-9]{64}$/;
 
 const sha256Hex = (input: string): Sha256Hex =>
   NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
+
+const serializeJsonDeterministic = (value: unknown): string => {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => serializeJsonDeterministic(item)).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).toSorted();
+  return `{${keys
+    .map((key) => `${JSON.stringify(key)}:${serializeJsonDeterministic(record[key])}`)
+    .join(",")}}`;
+};
+
+const expectedProposalCandidateSha256 = (proposal: {
+  readonly sanitizationDigestSha256?: Sha256Hex | null | undefined;
+  readonly candidatePatchJson: unknown;
+}): Sha256Hex =>
+  proposal.sanitizationDigestSha256 ??
+  sha256Hex(serializeJsonDeterministic(proposal.candidatePatchJson));
+
+const resolveBuiltInTemplateV1Sha256 = (templateId: string): Sha256Hex | null => {
+  registerB2PromptTemplates();
+  const builtIn = getRegisteredTemplate(`${templateId}@1`);
+  if (builtIn === undefined) {
+    return null;
+  }
+  return contentHash(builtIn) as Sha256Hex;
+};
 
 const SYSTEM_ROLLBACK_ACTOR = SteeringAuthorId.make("system:canary-auto-rollback");
 
@@ -570,6 +602,8 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
           );
         }
 
+        const expectedProposalSha = expectedProposalCandidateSha256(proposal);
+
         if (versions.length === 0) {
           if (input.rollbackPointer.previousVersion !== 1) {
             return yield* new FactoryImprovementError({
@@ -578,11 +612,29 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
               message: `No custom prompt template versions exist for "${templateId}"; rollbackPointer.previousVersion must be built-in v1 (received v${input.rollbackPointer.previousVersion}).`,
             });
           }
+          const builtInV1Sha = resolveBuiltInTemplateV1Sha256(templateId);
+          if (
+            builtInV1Sha === null ||
+            input.rollbackPointer.previousContentSha256 !== builtInV1Sha
+          ) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `rollbackPointer.previousContentSha256 does not match built-in prompt template "${templateId}" v1.`,
+            });
+          }
           if (input.candidateVersion !== 2) {
             return yield* new FactoryImprovementError({
               reason: "invalid_input",
               projectId: input.projectId,
               message: `No custom prompt template versions exist for "${templateId}"; candidateVersion must be v2 (received v${input.candidateVersion}).`,
+            });
+          }
+          if (input.candidateContentSha256 !== expectedProposalSha) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `candidateContentSha256 does not match server-derived proposal digest for unstored candidate v2 of "${templateId}".`,
             });
           }
         } else {
@@ -601,7 +653,19 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
                 message: `rollbackPointer.previousContentSha256 does not match stored prompt template "${templateId}" v${prevRecord.version}.`,
               });
             }
-          } else if (input.rollbackPointer.previousVersion !== 1 || sorted[0]!.version !== 2) {
+          } else if (input.rollbackPointer.previousVersion === 1 && sorted[0]!.version === 2) {
+            const builtInV1Sha = resolveBuiltInTemplateV1Sha256(templateId);
+            if (
+              builtInV1Sha === null ||
+              input.rollbackPointer.previousContentSha256 !== builtInV1Sha
+            ) {
+              return yield* new FactoryImprovementError({
+                reason: "invalid_input",
+                projectId: input.projectId,
+                message: `rollbackPointer.previousContentSha256 does not match built-in prompt template "${templateId}" v1.`,
+              });
+            }
+          } else {
             return yield* new FactoryImprovementError({
               reason: "invalid_input",
               projectId: input.projectId,
@@ -637,6 +701,13 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
                 reason: "invalid_input",
                 projectId: input.projectId,
                 message: `candidateVersion v${input.candidateVersion} must match stored version or next version v${latest.version + 1} for prompt template "${templateId}".`,
+              });
+            }
+            if (input.candidateContentSha256 !== expectedProposalSha) {
+              return yield* new FactoryImprovementError({
+                reason: "invalid_input",
+                projectId: input.projectId,
+                message: `candidateContentSha256 does not match server-derived proposal digest for unstored candidate v${input.candidateVersion} of "${templateId}".`,
               });
             }
           }
@@ -746,6 +817,14 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
               reason: "invalid_input",
               projectId: input.projectId,
               message: `candidateVersion v${input.candidateVersion} must match stored version or next version v${active.definition.version + 1} for workflow "${workflowId}".`,
+            });
+          }
+          const expectedProposalSha = expectedProposalCandidateSha256(proposal);
+          if (input.candidateContentSha256 !== expectedProposalSha) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `candidateContentSha256 does not match server-derived proposal digest for unstored candidate v${input.candidateVersion} of workflow "${workflowId}".`,
             });
           }
         }

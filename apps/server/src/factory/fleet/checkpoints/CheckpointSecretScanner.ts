@@ -115,10 +115,14 @@ const TOKEN_AND_SECRET_RULES: ReadonlyArray<PatternRule> = [
   },
 ];
 
-// R3: Structured secret key assignment scanner that distinguishes real `.env`/quoted secret
+// R3: Structured secret key assignment scanner that distinguishes real `.env`/YAML/quoted secret
 // literals from ordinary TypeScript declarations, type annotations, calls, and property accesses.
+// Non-secret metadata keys (e.g. `tokenKind`, `tokenType`, `secretName`) are excluded explicitly.
+const NON_SECRET_METADATA_KEY_RE =
+  /(?:token|secret|password|passwd|key|credential)(?:kind|type|format|name|ref|id|length|len|policy|header|prefix|suffix|field|column|ttl|ms|expiry|expires|count|index|mode|scope|status|state)$/i;
+
 const SECRET_ASSIGNMENT_SCAN_RE =
-  /(?:^|[\s,+;({[])(?:(const|let|var|readonly|public|private|protected|type|interface)\s+)?(["']?)([A-Za-z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL|CLIENT_SECRET|SIGNING_KEY|WEBHOOK_SECRET|AUTH_KEY|PGPASSWORD)[A-Za-z0-9_.-]*)\2\s*([:=])\s*(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s"',;)\]}`(<]{6,}))/gim;
+  /(?:^|[\s,+;({[])(?:(const|let|var|readonly|public|private|protected|type|interface)\s+)?(["']?)([A-Za-z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL|CLIENT_SECRET|SIGNING_KEY|WEBHOOK_SECRET|AUTH_KEY|PGPASSWORD)[A-Za-z0-9_.-]*)\2\s*([:=])\s*(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s"',;)\]}`]{6,}))/gim;
 
 const TS_OR_CODE_KEYWORDS = new Set([
   "string",
@@ -147,33 +151,107 @@ const TS_OR_CODE_KEYWORDS = new Set([
   "class",
   "return",
   "yield",
+  "yield*",
 ]);
 
-const DOTTED_CODE_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/;
-const PLAIN_CODE_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+// Matches TypeScript/JS member/optional-chain/indexed/non-null expressions such as:
+// `config.apiKey`, `Schema.String`, `opts?.token`, `session.token!`, `params["password"]`, `tokens[0]`.
+const TS_MEMBER_OR_INDEX_EXPR_RE =
+  /^[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\??\.[A-Za-z_$][A-Za-z0-9_$]*)|(?:\??\[[^\r\n\]]+\]))+!?$/;
+// Matches function/method calls such as `generateSecret()`, `resolveIt(x)`, `Schema.optional(...)`.
+const TS_CALL_EXPR_RE =
+  /^[A-Za-z_$][A-Za-z0-9_$]*(?:\??\.[A-Za-z_$][A-Za-z0-9_$]*)*(?:<[^>\r\n]+>)?\([^)\r\n]*\)!?$/;
+// Matches short camelCase / PascalCase identifiers (type names or variable references, NOT long lowercase passphrases).
+const TS_SHORT_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]{0,19}$/;
 
 const isLikelyCodeExpression = (
   value: string,
   separator: string,
   declKeyword: string | undefined,
   keyName: string,
-  nextChar: string,
+  lineAfterValue: string,
 ): boolean => {
-  if (TS_OR_CODE_KEYWORDS.has(value.toLowerCase())) return true;
-  if (nextChar === "(" || nextChar === "<" || nextChar === "?") return true;
-  if (DOTTED_CODE_IDENTIFIER_RE.test(value)) return true;
-  if (declKeyword !== undefined) return true;
+  // Bare `.env`-style assignments (`KEY=value` with no declaration keyword and no dotted key)
+  // are ALWAYS treated as real secret assignments — NEVER skipped as code expressions.
+  if (separator === "=" && declKeyword === undefined && !keyName.includes(".")) {
+    return false;
+  }
+
+  const trimmed = value.trim();
+  const lower = trimmed.toLowerCase();
+  if (TS_OR_CODE_KEYWORDS.has(lower)) return true;
+
+  // `yield* resolveIt()` / `await fetchToken()`
+  if (
+    (lower === "yield*" || lower === "await" || lower === "yield") &&
+    /^\s+[A-Za-z_$]/.test(lineAfterValue)
+  ) {
+    return true;
+  }
+
+  // Function call (`generateSecret()`, `resolveIt()`) or generic/optional call.
+  // Note: because the unquoted token stops at `)`, `generateSecret()` may split as
+  // `trimmed = "generateSecret("` + `lineAfterValue = ");"`.
+  if (TS_CALL_EXPR_RE.test(trimmed)) return true;
+  if (
+    /^[A-Za-z_$][A-Za-z0-9_$]*(?:\??\.[A-Za-z_$][A-Za-z0-9_$]*)*(?:<[^>\r\n]+>)?\([^)\r\n]*$/.test(
+      trimmed,
+    ) &&
+    lineAfterValue.includes(")")
+  ) {
+    return true;
+  }
+  if (
+    /^[A-Za-z_$][A-Za-z0-9_$]*(?:\??\.[A-Za-z_$][A-Za-z0-9_$]*)*$/.test(trimmed) &&
+    lineAfterValue.startsWith("(")
+  ) {
+    return true;
+  }
+
+  // Member access / optional chaining / indexed access / non-null assertion
+  // (only on `:` or declaration/dotted-target lines; never bare `KEY=a.b.c`!).
+  if (TS_MEMBER_OR_INDEX_EXPR_RE.test(trimmed)) {
+    // Reject three-segment JWT/token-like dotted values with digits/high entropy even after a keyword.
+    const segments = trimmed.split(".");
+    if (segments.length >= 3 && segments.every((seg) => seg.length >= 8)) {
+      return false;
+    }
+    return true;
+  }
+
+  // Indexed property/array access split at quote or `]` (`params["password"]`, `tokens[0]`).
+  if (
+    /^[A-Za-z_$][A-Za-z0-9_$]*(?:\??\.[A-Za-z_$][A-Za-z0-9_$]*)*\??\[[^\r\n\]]*$/.test(trimmed) &&
+    lineAfterValue.includes("]")
+  ) {
+    return true;
+  }
+
+  // Trailing non-null assertion on plain identifier (`token!`).
+  if (/^[A-Za-z_$][A-Za-z0-9_$]*!$/.test(trimmed)) return true;
+
   if (separator === ":") {
-    // Unquoted `key: value` in TS/JS object literals & type annotations is code when the value is a
-    // plain identifier (e.g. `accessToken: TokenType` or `apiKey: myKey`), whereas YAML secrets
-    // typically include digits/punctuation or high entropy.
-    if (PLAIN_CODE_IDENTIFIER_RE.test(value) && !/\d/.test(value)) {
+    // Unquoted `key: value` in TS/JS object literals & type annotations: skip short camelCase/PascalCase
+    // identifiers without digits (e.g., `accessToken: TokenType`, `apiKey: myKey`), but FLAG long
+    // lowercase passphrases such as `password: correcthorsebatterystaple` (>= 16 chars all-lower).
+    if (
+      TS_SHORT_IDENTIFIER_RE.test(trimmed) &&
+      !/\d/.test(trimmed) &&
+      !(trimmed.length >= 16 && /^[a-z]+$/.test(trimmed))
+    ) {
       return true;
     }
   }
-  if (separator === "=" && keyName.includes(".") && PLAIN_CODE_IDENTIFIER_RE.test(value)) {
+
+  if (
+    separator === "=" &&
+    keyName.includes(".") &&
+    TS_SHORT_IDENTIFIER_RE.test(trimmed) &&
+    !/\d/.test(trimmed)
+  ) {
     return true;
   }
+
   return false;
 };
 
@@ -209,7 +287,7 @@ const SECRET_FILE_DIFF_PATH_RE =
 
 // High-entropy token detector scoped to secret-like identifiers (no hex exemption for secret-named keys).
 const SECRET_ASSIGNMENT_ENTROPY_RE =
-  /(?:^|[\s,+;({[])(?:(const|let|var|readonly|public|private|protected|type|interface)\s+)?(["']?)([A-Za-z0-9_.-]*(?:secret|token|apikey|api_key|passwd|password|credential|private_key|auth)[A-Za-z0-9_.-]*)\2\s*([:=])\s*(?:"([^"\r\n]{16,})"|'([^'\r\n]{16,})'|([^\s"',;)\]}`(<]{16,}))/gim;
+  /(?:^|[\s,+;({[])(?:(const|let|var|readonly|public|private|protected|type|interface)\s+)?(["']?)([A-Za-z0-9_.-]*(?:secret|token|apikey|api_key|passwd|password|credential|private_key|auth)[A-Za-z0-9_.-]*)\2\s*([:=])\s*(?:"([^"\r\n]{16,})"|'([^'\r\n]{16,})'|([^\s"',;)\]}`]{16,}))/gim;
 
 const PLACEHOLDER_RE =
   /^(?:placeholder|example|dummy|sample|test[_-]?only|redacted|changeme|your_|xxxx|\[redacted|\$\{|\$[A-Z_]|process\.env\.|<)/i;
@@ -312,12 +390,18 @@ const scanSurfaceText = (
     const quotedVal = match[5] ?? match[6];
     const unquotedVal = match[7];
     const candidate = quotedVal ?? unquotedVal ?? "";
+    if (NON_SECRET_METADATA_KEY_RE.test(keyName)) continue;
     if (candidate.length < 6 || PLACEHOLDER_RE.test(candidate)) continue;
     if (quotedVal !== undefined) {
       if (TS_OR_CODE_KEYWORDS.has(candidate.toLowerCase())) continue;
     } else {
-      const nextChar = text[match.index + match[0].length] ?? "";
-      if (isLikelyCodeExpression(candidate, separator, declKeyword, keyName, nextChar)) {
+      const restOfLine = text.slice(
+        match.index + match[0].length,
+        text.indexOf("\n", match.index + match[0].length) === -1
+          ? text.length
+          : text.indexOf("\n", match.index + match[0].length),
+      );
+      if (isLikelyCodeExpression(candidate, separator, declKeyword, keyName, restOfLine)) {
         continue;
       }
     }
@@ -341,10 +425,16 @@ const scanSurfaceText = (
     const quotedVal = match[5] ?? match[6];
     const unquotedVal = match[7];
     const candidate = quotedVal ?? unquotedVal ?? "";
+    if (NON_SECRET_METADATA_KEY_RE.test(keyName)) continue;
     if (PLACEHOLDER_RE.test(candidate)) continue;
     if (quotedVal === undefined) {
-      const nextChar = text[match.index + match[0].length] ?? "";
-      if (isLikelyCodeExpression(candidate, separator, declKeyword, keyName, nextChar)) {
+      const restOfLine = text.slice(
+        match.index + match[0].length,
+        text.indexOf("\n", match.index + match[0].length) === -1
+          ? text.length
+          : text.indexOf("\n", match.index + match[0].length),
+      );
+      if (isLikelyCodeExpression(candidate, separator, declKeyword, keyName, restOfLine)) {
         continue;
       }
     }

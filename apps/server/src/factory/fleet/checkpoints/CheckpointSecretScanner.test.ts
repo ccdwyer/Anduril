@@ -312,6 +312,13 @@ describe("CheckpointSecretScanner", () => {
           { label: "Function call assignment", line: "+  const secret = generateSecret();" },
           { label: "Config property reference", line: "+  apiKey: config.apiKey," },
           { label: "Response pagination token", line: "+  nextPageToken: response.next," },
+          { label: "Optional-chained token reference", line: "+  token: opts?.token," },
+          { label: "Indexed password param", line: '+  password: params["password"],' },
+          { label: "Non-null asserted token", line: "+  authToken: session.token!," },
+          { label: "Array-indexed secret", line: "+  secret: tokens[0]," },
+          { label: "Yielded resolver call", line: "+  token: yield* resolveIt()," },
+          { label: "Non-secret tokenKind metadata", line: '+  tokenKind: "enrollment",' },
+          { label: "Non-secret tokenType constant", line: '+  const tokenType = "Bearer";' },
         ];
 
         for (const sample of cleanCodeSamples) {
@@ -347,6 +354,30 @@ describe("CheckpointSecretScanner", () => {
           {
             label: "40-char hex MY_SECRET",
             diff: "+MY_SECRET=0123456789abcdef0123456789abcdef01234567\n",
+          },
+          {
+            label: "Dotted API_TOKEN env value",
+            diff: "+API_TOKEN=abcdefgh.ijklmnop.qrstuvwx\n",
+          },
+          {
+            label: "Three-segment SESSION_SECRET env value",
+            diff: "+SESSION_SECRET=aBcDeFgH12.iJkLmNoP34.qRsTuVwX56\n",
+          },
+          {
+            label: "Letters-only YAML passphrase",
+            diff: "+password: correcthorsebatterystaple\n",
+          },
+          {
+            label: "Env secret containing parenthesis",
+            diff: "+SECRET_KEY=abcdefgh(ijkl\n",
+          },
+          {
+            label: "Env secret containing angle bracket",
+            diff: "+API_KEY=Ab3Cd5Ef7Gh9Ij1Kl3Mn5Op<\n",
+          },
+          {
+            label: "Private class field unquoted secret",
+            diff: "+private TOKEN=a8K2mN9pQ4rS7tU1vW3xY5z\n",
           },
           {
             label: "Bare JWT",
