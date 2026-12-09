@@ -1,0 +1,636 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Constant-time HMAC verification for Bugsnag-Integrity webhook signatures.
+import * as NodeCrypto from "node:crypto";
+
+import {
+  defineIntakePlugin,
+  type IntakeNormalizedEvent,
+  type IntakePluginDefinition,
+  type IntakePollContext,
+  type IntakePollPage,
+  type IntakeRateLimitHint,
+  type IntakeSdkSeverity,
+  type IntakeSdkTriggerKind,
+  type IntakeWebhookRequest,
+  type IntakeWebhookVerifyResult,
+} from "@t3tools/factory-intake-sdk";
+import * as DateTime from "effect/DateTime";
+
+export const BUGSNAG_PLUGIN_NAME = "factory.intake.bugsnag";
+export const BUGSNAG_SOURCE_NAME = "bugsnag";
+export const BUGSNAG_DEFAULT_API_BASE_URL = "https://api.bugsnag.com";
+const DEFAULT_RATE_LIMIT_RETRY_AFTER_MS = 60_000;
+const PROACTIVE_RATE_LIMIT_RETRY_AFTER_MS = 30_000;
+const MIN_RATE_LIMIT_RETRY_AFTER_MS = 1_000;
+
+export interface BugsnagPluginOptions {
+  readonly apiBaseUrl?: string;
+  readonly fetch?: typeof globalThis.fetch;
+}
+
+export interface BugsnagCursorState {
+  readonly nextUrl: string | null;
+  readonly watermarkUpdatedAt: string | null;
+  readonly pendingWatermarkUpdatedAt: string | null;
+}
+
+export interface BugsnagErrorPayload {
+  readonly id?: unknown;
+  readonly error_class?: unknown;
+  readonly errorClass?: unknown;
+  readonly message?: unknown;
+  readonly context?: unknown;
+  readonly severity?: unknown;
+  readonly status?: unknown;
+  readonly url?: unknown;
+  readonly html_url?: unknown;
+  readonly first_seen?: unknown;
+  readonly firstSeen?: unknown;
+  readonly last_seen?: unknown;
+  readonly lastSeen?: unknown;
+  readonly updated_at?: unknown;
+  readonly updatedAt?: unknown;
+  readonly reopened_at?: unknown;
+  readonly reopenedAt?: unknown;
+  readonly regressed_at?: unknown;
+  readonly regressedAt?: unknown;
+  readonly unignored_at?: unknown;
+  readonly unignoredAt?: unknown;
+  readonly events?: unknown;
+  readonly release_stages?: unknown;
+  readonly release_stage?: unknown;
+  readonly [key: string]: unknown;
+}
+
+export interface BugsnagWebhookPayload {
+  readonly trigger?: {
+    readonly type?: unknown;
+    readonly message?: unknown;
+  };
+  readonly error?: BugsnagErrorPayload;
+  readonly project?: {
+    readonly id?: unknown;
+    readonly name?: unknown;
+    readonly url?: unknown;
+  };
+  readonly delivery_id?: unknown;
+  readonly [key: string]: unknown;
+}
+
+export interface BugsnagDerivedKeys {
+  readonly incidentKey: string;
+  readonly occurrenceKey: string;
+  readonly trigger: Extract<IntakeSdkTriggerKind, "first_seen" | "reopened">;
+  readonly firstSeenAtMs: number;
+  readonly observedAtMs: number;
+}
+
+const NON_ACTIONABLE_STATUSES = new Set(["fixed", "resolved", "ignored", "snoozed"]);
+const NON_ACTIONABLE_TRIGGERS = new Set(["fixed", "resolved", "ignored", "snoozed", "comment"]);
+const REOPEN_TRIGGERS = new Set(["reopened", "regressed"]);
+
+const readNonEmptyString = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const formatUtcIso = (ms: number): string => DateTime.formatIso(DateTime.makeUnsafe(ms));
+
+const parseIsoTimestamp = (
+  value: unknown,
+): { readonly iso: string; readonly ms: number } | null => {
+  const raw = readNonEmptyString(value);
+  if (raw === null) return null;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  return { iso: formatUtcIso(ms), ms };
+};
+
+const maxIsoTimestamp = (left: string | null, right: string | null): string | null => {
+  if (left === null) return right;
+  if (right === null) return left;
+  return Date.parse(right) > Date.parse(left) ? right : left;
+};
+
+const lookupHeaderCaseInsensitive = (
+  headers: Readonly<Record<string, string | undefined>>,
+  name: string,
+): string | undefined => {
+  const needle = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === needle) return value;
+  }
+  return undefined;
+};
+
+const constantTimeEqualHex = (left: string, right: string): boolean => {
+  const leftBuf = Buffer.from(left.toLowerCase(), "utf8");
+  const rightBuf = Buffer.from(right.toLowerCase(), "utf8");
+  if (leftBuf.byteLength !== rightBuf.byteLength) return false;
+  return NodeCrypto.timingSafeEqual(leftBuf, rightBuf);
+};
+
+/** Parses durable JSON cursor token persisted by `IntakeStorePort`. */
+export const parseBugsnagCursor = (cursorToken: string | null): BugsnagCursorState => {
+  if (cursorToken === null || cursorToken.trim().length === 0) {
+    return { nextUrl: null, watermarkUpdatedAt: null, pendingWatermarkUpdatedAt: null };
+  }
+  try {
+    const parsed = JSON.parse(cursorToken) as Record<string, unknown>;
+    return {
+      nextUrl: readNonEmptyString(parsed.nextUrl),
+      watermarkUpdatedAt: parseIsoTimestamp(parsed.watermarkUpdatedAt)?.iso ?? null,
+      pendingWatermarkUpdatedAt: parseIsoTimestamp(parsed.pendingWatermarkUpdatedAt)?.iso ?? null,
+    };
+  } catch {
+    return { nextUrl: null, watermarkUpdatedAt: null, pendingWatermarkUpdatedAt: null };
+  }
+};
+
+/** Encodes durable cursor state into a compact JSON string. */
+export const encodeBugsnagCursor = (state: BugsnagCursorState): string =>
+  JSON.stringify({
+    nextUrl: state.nextUrl,
+    watermarkUpdatedAt: state.watermarkUpdatedAt,
+    pendingWatermarkUpdatedAt: state.pendingWatermarkUpdatedAt,
+  });
+
+/** Parses RFC 5988 `Link: <...>; rel="next"` header returned by Bugsnag Data Access API. */
+export const parseBugsnagLinkHeader = (headerValue: string | null): string | null => {
+  if (headerValue === null || headerValue.trim().length === 0) return null;
+  for (const segment of headerValue.split(",")) {
+    const trimmed = segment.trim();
+    const match = /^<([^>]+)>(.*)$/.exec(trimmed);
+    if (match === null) continue;
+    const url = match[1]?.trim();
+    const params = match[2] ?? "";
+    if (url !== undefined && url.length > 0 && /;\s*rel="?next"?(?:\s*;|$)/i.test(params)) {
+      return url;
+    }
+  }
+  return null;
+};
+
+const parseRetryAfterMs = (headerValue: string | null, nowMs: number): number | null => {
+  if (headerValue === null) return null;
+  const trimmed = headerValue.trim();
+  if (trimmed.length === 0) return null;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.max(MIN_RATE_LIMIT_RETRY_AFTER_MS, Math.ceil(seconds * 1_000));
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.max(MIN_RATE_LIMIT_RETRY_AFTER_MS, dateMs - nowMs);
+  }
+  return null;
+};
+
+const parseRateLimitHint = (
+  headers: Headers,
+  status: number,
+  nowMs: number,
+): IntakeRateLimitHint | undefined => {
+  const remainingHeader = headers.get("x-ratelimit-remaining");
+  const remainingParsed =
+    remainingHeader !== null && remainingHeader.trim().length > 0 ? Number(remainingHeader) : NaN;
+  const remaining =
+    Number.isFinite(remainingParsed) && remainingParsed >= 0
+      ? Math.floor(remainingParsed)
+      : undefined;
+
+  const retryAfterMs = parseRetryAfterMs(headers.get("retry-after"), nowMs);
+  const resetHeader = headers.get("x-ratelimit-reset");
+  const resetParsed =
+    resetHeader !== null && resetHeader.trim().length > 0 ? Number(resetHeader) : NaN;
+  const resetDelayMs =
+    Number.isFinite(resetParsed) && resetParsed > 0
+      ? Math.max(
+          MIN_RATE_LIMIT_RETRY_AFTER_MS,
+          resetParsed > 1_000_000_000_000 ? resetParsed - nowMs : resetParsed * 1_000 - nowMs,
+        )
+      : null;
+
+  if (status === 429) {
+    return {
+      retryAfterMs: retryAfterMs ?? resetDelayMs ?? DEFAULT_RATE_LIMIT_RETRY_AFTER_MS,
+      remaining: 0,
+    };
+  }
+  if (remaining === 0) {
+    return {
+      retryAfterMs: retryAfterMs ?? resetDelayMs ?? PROACTIVE_RATE_LIMIT_RETRY_AFTER_MS,
+      remaining: 0,
+    };
+  }
+  return undefined;
+};
+
+const mapBugsnagSeverity = (raw: unknown): IntakeSdkSeverity => {
+  const normalized = readNonEmptyString(raw)?.toLowerCase();
+  switch (normalized) {
+    case "critical":
+    case "fatal":
+      return "critical";
+    case "error":
+    case "high":
+      return "high";
+    case "warning":
+    case "medium":
+      return "medium";
+    case "low":
+      return "low";
+    case "info":
+      return "info";
+    default:
+      return "high";
+  }
+};
+
+/**
+ * Verifies Bugsnag `Bugsnag-Integrity` header (`sha256=<hex>` or `sha1=<hex>`) over raw request
+ * bytes before JSON parsing or store writes.
+ */
+export const verifyBugsnagIntegrityHeader = (
+  request: Pick<IntakeWebhookRequest, "headers" | "rawBody" | "secrets">,
+): IntakeWebhookVerifyResult => {
+  const secret = readNonEmptyString(request.secrets.BUGSNAG_WEBHOOK_SECRET);
+  if (secret === null) {
+    return {
+      verified: false,
+      status: 403,
+      reason: "missing_webhook_secret",
+    };
+  }
+
+  const headerValue = lookupHeaderCaseInsensitive(request.headers, "bugsnag-integrity");
+  if (headerValue === undefined || headerValue.trim().length === 0) {
+    return {
+      verified: false,
+      status: 401,
+      reason: "missing_signature",
+    };
+  }
+
+  const match = /^(sha256|sha1)=([0-9a-f]+)$/i.exec(headerValue.trim());
+  if (match === null) {
+    return {
+      verified: false,
+      status: 403,
+      reason: "invalid_signature_format",
+    };
+  }
+
+  const algorithm = match[1]!.toLowerCase() as "sha256" | "sha1";
+  const providedHex = match[2]!;
+  const expectedLength = algorithm === "sha256" ? 64 : 40;
+  if (providedHex.length !== expectedLength) {
+    return {
+      verified: false,
+      status: 403,
+      reason: "invalid_signature_length",
+    };
+  }
+
+  const expectedHex = NodeCrypto.createHmac(algorithm, secret)
+    .update(request.rawBody)
+    .digest("hex");
+  if (!constantTimeEqualHex(providedHex, expectedHex)) {
+    return {
+      verified: false,
+      status: 403,
+      reason: "invalid_signature",
+    };
+  }
+
+  return { verified: true };
+};
+
+/**
+ * Deterministic vendor-sovereign key derivation for Bugsnag errors (`C2-4`).
+ * Returns `null` for non-actionable terminal close/resolve/ignore events so out-of-order closes
+ * never create phantom work items.
+ */
+export const deriveBugsnagKeys = (
+  error: BugsnagErrorPayload,
+  options?: {
+    readonly triggerType?: string | null;
+    readonly fallbackNowMs: number;
+  },
+): BugsnagDerivedKeys | null => {
+  const incidentKey = readNonEmptyString(error.id);
+  if (incidentKey === null) return null;
+
+  const normalizedTrigger = readNonEmptyString(options?.triggerType)?.toLowerCase() ?? null;
+  const normalizedStatus = readNonEmptyString(error.status)?.toLowerCase() ?? null;
+
+  if (normalizedTrigger !== null && NON_ACTIONABLE_TRIGGERS.has(normalizedTrigger)) {
+    return null;
+  }
+  if (
+    normalizedStatus !== null &&
+    NON_ACTIONABLE_STATUSES.has(normalizedStatus) &&
+    (normalizedTrigger === null || !REOPEN_TRIGGERS.has(normalizedTrigger))
+  ) {
+    return null;
+  }
+
+  const fallbackNowMs = options?.fallbackNowMs ?? 0;
+  const firstSeen = parseIsoTimestamp(error.first_seen) ??
+    parseIsoTimestamp(error.firstSeen) ??
+    parseIsoTimestamp(error.last_seen) ??
+    parseIsoTimestamp(error.lastSeen) ??
+    parseIsoTimestamp(error.updated_at) ??
+    parseIsoTimestamp(error.updatedAt) ?? {
+      iso: formatUtcIso(fallbackNowMs),
+      ms: fallbackNowMs,
+    };
+
+  const lastSeen =
+    parseIsoTimestamp(error.last_seen) ??
+    parseIsoTimestamp(error.lastSeen) ??
+    parseIsoTimestamp(error.updated_at) ??
+    parseIsoTimestamp(error.updatedAt) ??
+    firstSeen;
+
+  const explicitReopen =
+    parseIsoTimestamp(error.reopened_at) ??
+    parseIsoTimestamp(error.reopenedAt) ??
+    parseIsoTimestamp(error.regressed_at) ??
+    parseIsoTimestamp(error.regressedAt) ??
+    parseIsoTimestamp(error.unignored_at) ??
+    parseIsoTimestamp(error.unignoredAt);
+
+  const isReopenTrigger = normalizedTrigger !== null && REOPEN_TRIGGERS.has(normalizedTrigger);
+  if (explicitReopen !== null || isReopenTrigger) {
+    const reopenEpoch = explicitReopen ?? lastSeen;
+    return {
+      incidentKey,
+      occurrenceKey: `reopen:${reopenEpoch.iso}`,
+      trigger: "reopened",
+      firstSeenAtMs: firstSeen.ms,
+      observedAtMs: Math.max(reopenEpoch.ms, lastSeen.ms),
+    };
+  }
+
+  return {
+    incidentKey,
+    occurrenceKey: `initial:${firstSeen.iso}`,
+    trigger: "first_seen",
+    firstSeenAtMs: firstSeen.ms,
+    observedAtMs: Math.max(firstSeen.ms, lastSeen.ms),
+  };
+};
+
+const buildBugsnagSummary = (error: BugsnagErrorPayload, incidentKey: string): string => {
+  const errorClass = readNonEmptyString(error.error_class) ?? readNonEmptyString(error.errorClass);
+  const message = readNonEmptyString(error.message);
+  const context = readNonEmptyString(error.context);
+
+  const head =
+    errorClass !== null && message !== null
+      ? `${errorClass}: ${message}`
+      : (errorClass ?? message ?? `Bugsnag error ${incidentKey}`);
+  return (context !== null ? `${head} (${context})` : head).slice(0, 2_048);
+};
+
+const normalizeBugsnagError = (
+  error: BugsnagErrorPayload,
+  options: {
+    readonly triggerType?: string | null;
+    readonly fallbackNowMs: number;
+    readonly vendorEventId: string | null;
+    readonly rawPayload: Readonly<Record<string, unknown>>;
+  },
+): IntakeNormalizedEvent | null => {
+  const derived = deriveBugsnagKeys(error, {
+    ...(options.triggerType === undefined ? {} : { triggerType: options.triggerType }),
+    fallbackNowMs: options.fallbackNowMs,
+  });
+  if (derived === null) return null;
+
+  const sourceRecordUrl = readNonEmptyString(error.html_url) ?? readNonEmptyString(error.url);
+  return {
+    source: BUGSNAG_SOURCE_NAME,
+    incidentKey: derived.incidentKey,
+    occurrenceKey: derived.occurrenceKey,
+    trigger: derived.trigger,
+    summary: buildBugsnagSummary(error, derived.incidentKey),
+    sourceRecordUrl,
+    severity: mapBugsnagSeverity(error.severity),
+    observedAtMs: derived.observedAtMs,
+    firstSeenAtMs: derived.firstSeenAtMs,
+    vendorEventId: options.vendorEventId,
+    rawPayload: options.rawPayload,
+  };
+};
+
+const buildInitialPollUrl = (
+  apiBaseUrl: string,
+  bugsnagProjectId: string,
+  perPage: number,
+  watermarkUpdatedAt: string | null,
+  releaseStages: ReadonlyArray<string>,
+): string => {
+  const base = apiBaseUrl.replace(/\/+$/, "");
+  const url = new URL(`${base}/projects/${encodeURIComponent(bugsnagProjectId)}/errors`);
+  url.searchParams.set("sort", "last_seen");
+  url.searchParams.set("direction", "desc");
+  url.searchParams.set("per_page", String(perPage));
+  if (watermarkUpdatedAt !== null) {
+    url.searchParams.set("filters[event.since][][type]", "eq");
+    url.searchParams.set("filters[event.since][][value]", watermarkUpdatedAt);
+  }
+  for (const stage of releaseStages) {
+    url.searchParams.append("filters[app.release_stage][][type]", "eq");
+    url.searchParams.append("filters[app.release_stage][][value]", stage);
+  }
+  return url.toString();
+};
+
+const resolveReleaseStages = (config: Readonly<Record<string, unknown>>): ReadonlyArray<string> => {
+  const raw = config.releaseStages;
+  if (!Array.isArray(raw)) return [];
+  const stages: Array<string> = [];
+  for (const item of raw) {
+    const str = readNonEmptyString(item);
+    if (str !== null) stages.push(str);
+  }
+  return stages;
+};
+
+/**
+ * Creates a Bugsnag pull + signed webhook intake plugin built via `@t3tools/factory-intake-sdk`.
+ * Exported as a factory for Wave 2 `C2Runtime.ts` wiring and deterministic test injection.
+ */
+export const createBugsnagIntakePlugin = (
+  options?: BugsnagPluginOptions,
+): IntakePluginDefinition => {
+  const defaultApiBaseUrl = options?.apiBaseUrl ?? BUGSNAG_DEFAULT_API_BASE_URL;
+  const defaultFetch = options?.fetch;
+
+  return defineIntakePlugin({
+    manifest: {
+      name: BUGSNAG_PLUGIN_NAME,
+      version: "1.0.0",
+      kind: "intake",
+      capabilities: ["intake.poll", "intake.webhook"],
+      secretNames: ["BUGSNAG_AUTH_TOKEN", "BUGSNAG_WEBHOOK_SECRET"],
+      configSchema: {
+        bugsnagProjectId: "string",
+        apiBaseUrl: "string",
+        releaseStages: "array",
+        perPage: "number",
+      },
+    },
+    keyDerivation: {
+      incidentKeyField: "error.id",
+      incidentKeyRule: "Stable Bugsnag Error ID (error.id) within the configured Bugsnag project.",
+      occurrenceKeyRule:
+        "Deterministic Bugsnag lifecycle epoch: 'reopen:<reopened_at_iso>' when Bugsnag reports a reopen/regression timestamp (reopened_at, regressed_at, unignored_at, or trigger.type === 'reopened'), else 'initial:<first_seen_iso>'. Timestamps are normalized to UTC ISO-8601 so poll and webhook payloads converge.",
+      triggerRules: {
+        first_seen: "Emitted for open Bugsnag errors without a reopen/regression epoch.",
+        reopened: "Emitted when Bugsnag reports a reopened/regressed error epoch.",
+        manual: "Not emitted by automated Bugsnag poll or webhook deliveries.",
+      },
+      outOfOrderNotes:
+        "Stale close/resolve/ignore/snooze events arriving after a reopen are ignored as non-actionable. A reopen arriving before a delayed close deterministically anchors on (error.id, reopen:<reopened_at_iso>) so neither order creates phantom duplicates.",
+    },
+    signatureScheme: {
+      kind: "custom_verifier",
+      secretName: "BUGSNAG_WEBHOOK_SECRET",
+      description:
+        "Verifies Bugsnag-Integrity HMAC header (sha256=<hex> or sha1=<hex>) over exact raw request bytes via constant-time comparison.",
+    },
+
+    poll: async (context: IntakePollContext): Promise<IntakePollPage> => {
+      const authToken = readNonEmptyString(context.secrets.BUGSNAG_AUTH_TOKEN);
+      if (authToken === null) {
+        throw new Error("Missing required BUGSNAG_AUTH_TOKEN secret for Bugsnag polling.");
+      }
+
+      const fetchImpl = context.fetch ?? defaultFetch ?? globalThis.fetch;
+      const apiBaseUrl = readNonEmptyString(context.config.apiBaseUrl) ?? defaultApiBaseUrl;
+      const bugsnagProjectId =
+        readNonEmptyString(context.config.bugsnagProjectId) ?? context.projectId;
+      const configuredPerPage =
+        typeof context.config.perPage === "number" && Number.isFinite(context.config.perPage)
+          ? Math.floor(context.config.perPage)
+          : context.maxItems;
+      const perPage = Math.max(1, Math.min(100, Math.min(configuredPerPage, context.maxItems)));
+
+      const cursor = parseBugsnagCursor(context.cursorToken);
+      const releaseStages = resolveReleaseStages(context.config);
+      const requestUrl =
+        cursor.nextUrl ??
+        buildInitialPollUrl(
+          apiBaseUrl,
+          bugsnagProjectId,
+          perPage,
+          cursor.watermarkUpdatedAt,
+          releaseStages,
+        );
+
+      const response = await fetchImpl(requestUrl, {
+        method: "GET",
+        headers: {
+          Authorization: `token ${authToken}`,
+          Accept: "application/json",
+          "X-Version": "2",
+        },
+      });
+
+      const rateLimit = parseRateLimitHint(response.headers, response.status, context.nowMs);
+      if (response.status === 429) {
+        return {
+          events: [],
+          nextCursorToken: context.cursorToken,
+          hasMore: true,
+          ...(rateLimit === undefined ? {} : { rateLimit }),
+        };
+      }
+
+      if (!response.ok) {
+        throw new Error(`Bugsnag API poll failed with HTTP ${response.status}.`);
+      }
+
+      const body = (await response.json()) as unknown;
+      if (!Array.isArray(body)) {
+        throw new Error("Bugsnag API poll returned a non-array payload.");
+      }
+
+      const events: Array<IntakeNormalizedEvent> = [];
+      let pageMaxUpdatedAt = cursor.pendingWatermarkUpdatedAt;
+
+      for (const entry of body) {
+        if (entry === null || typeof entry !== "object") continue;
+        const errorRecord = entry as BugsnagErrorPayload;
+        const entryUpdatedAt =
+          parseIsoTimestamp(errorRecord.updated_at)?.iso ??
+          parseIsoTimestamp(errorRecord.updatedAt)?.iso ??
+          parseIsoTimestamp(errorRecord.last_seen)?.iso ??
+          parseIsoTimestamp(errorRecord.lastSeen)?.iso ??
+          null;
+        pageMaxUpdatedAt = maxIsoTimestamp(pageMaxUpdatedAt, entryUpdatedAt);
+
+        const normalized = normalizeBugsnagError(errorRecord, {
+          fallbackNowMs: context.nowMs,
+          vendorEventId: readNonEmptyString(errorRecord.id),
+          rawPayload: errorRecord,
+        });
+        if (normalized !== null) {
+          events.push(normalized);
+        }
+      }
+
+      const nextUrl = parseBugsnagLinkHeader(response.headers.get("link"));
+      const nextCursor: BugsnagCursorState =
+        nextUrl !== null
+          ? {
+              nextUrl,
+              watermarkUpdatedAt: cursor.watermarkUpdatedAt,
+              pendingWatermarkUpdatedAt: pageMaxUpdatedAt,
+            }
+          : {
+              nextUrl: null,
+              watermarkUpdatedAt: maxIsoTimestamp(cursor.watermarkUpdatedAt, pageMaxUpdatedAt),
+              pendingWatermarkUpdatedAt: null,
+            };
+
+      return {
+        events,
+        nextCursorToken: encodeBugsnagCursor(nextCursor),
+        hasMore: nextUrl !== null,
+        ...(rateLimit === undefined ? {} : { rateLimit }),
+      };
+    },
+
+    verifyWebhook: (request: IntakeWebhookRequest): IntakeWebhookVerifyResult =>
+      verifyBugsnagIntegrityHeader(request),
+
+    parseWebhook: (request: IntakeWebhookRequest): ReadonlyArray<IntakeNormalizedEvent> => {
+      const decoded = new TextDecoder().decode(request.rawBody);
+      const payload = JSON.parse(decoded) as BugsnagWebhookPayload;
+      if (payload === null || typeof payload !== "object" || payload.error === undefined) {
+        return [];
+      }
+
+      const triggerType = readNonEmptyString(payload.trigger?.type);
+      const deliveryId =
+        lookupHeaderCaseInsensitive(request.headers, "x-webhook-delivery-id") ??
+        readNonEmptyString(payload.delivery_id) ??
+        readNonEmptyString(payload.error.id);
+
+      const normalized = normalizeBugsnagError(payload.error, {
+        triggerType,
+        fallbackNowMs: request.receivedAtMs,
+        vendorEventId: deliveryId,
+        rawPayload: payload,
+      });
+      return normalized === null ? [] : [normalized];
+    },
+  });
+};
+
+/** Default Bugsnag intake plugin instance ready for Wave 2 registration. */
+export const BugsnagIntakePlugin: IntakePluginDefinition = createBugsnagIntakePlugin();
