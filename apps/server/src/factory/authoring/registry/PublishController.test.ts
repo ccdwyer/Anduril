@@ -1,0 +1,311 @@
+import {
+  AuthOrchestrationReadScope,
+  ProjectId,
+  type Sha256Hex,
+  SteeringAuthorId,
+  TrustedActionId,
+  WorkflowDefId,
+  type WorkflowDefinitionV1,
+  WorkflowDraftId,
+  WorkflowNodeId,
+} from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { makeFakeAuthoringAcl, makeFakeWorkflowValidator } from "../../d/fakes/FakeDPorts.ts";
+import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
+import { layerWith as draftStoreLayerWith } from "../drafts/DraftStore.ts";
+import { runAuthoringMigrations } from "./AuthoringMigrations.ts";
+import {
+  PublishController,
+  actorPermissionsFromAccess,
+  layer as publishControllerLayer,
+} from "./PublishController.ts";
+import { layerWith as trustedActionRegistryLayerWith } from "./TrustedActionRegistry.ts";
+import { layerWith as definitionStoreLayerWith } from "./WorkflowDefinitionStore.ts";
+
+const PROJECT_A = ProjectId.make("proj-alpha");
+const WF_ID = WorkflowDefId.make("wf-deploy");
+const ACTION_SIGN = TrustedActionId.make("sign-release");
+const VALID_SHA = "a".repeat(64) as Sha256Hex;
+const WRONG_SHA = "b".repeat(64) as Sha256Hex;
+
+const PM_SESSION = { subject: "sub-pm", scopes: [AuthOrchestrationReadScope] };
+const ADMIN_SESSION = { subject: "sub-admin", scopes: [AuthOrchestrationReadScope] };
+const OWNER_SESSION = { subject: "sub-owner", scopes: [AuthOrchestrationReadScope] };
+
+const makeBaseDef = (overrides?: Partial<WorkflowDefinitionV1>): WorkflowDefinitionV1 => ({
+  schemaVersion: 1,
+  workflowId: WF_ID,
+  version: 1,
+  projectId: PROJECT_A,
+  name: "Deploy Pipeline",
+  entryNodeId: WorkflowNodeId.make("n-step"),
+  pinnedTemplates: { builder: 1 },
+  nodes: [
+    {
+      nodeId: WorkflowNodeId.make("n-step"),
+      kind: "step",
+      label: "Build",
+      templateId: "builder",
+    },
+    {
+      nodeId: WorkflowNodeId.make("n-gate"),
+      kind: "approval_gate",
+      label: "Prod Gate",
+      approvalGate: {
+        gateId: "gate-prod",
+        requiredRole: "owner",
+        promptTitle: "Approve prod deploy",
+        removableOnlyWithPermission: "remove_approval_gate",
+      },
+    },
+    {
+      nodeId: WorkflowNodeId.make("n-trusted"),
+      kind: "trusted_action",
+      label: "Sign Release",
+      trustedAction: {
+        actionId: ACTION_SIGN,
+        version: 1,
+        contentSha256: VALID_SHA,
+        displayLabel: "Sign Release",
+        editable: false,
+      },
+    },
+  ],
+  edges: [
+    {
+      edgeId: "e-1",
+      fromNodeId: WorkflowNodeId.make("n-step"),
+      toNodeId: WorkflowNodeId.make("n-gate"),
+    },
+    {
+      edgeId: "e-2",
+      fromNodeId: WorkflowNodeId.make("n-gate"),
+      toNodeId: WorkflowNodeId.make("n-trusted"),
+    },
+  ],
+  layout: {
+    [WorkflowNodeId.make("n-step")]: { x: 0, y: 0 },
+    [WorkflowNodeId.make("n-gate")]: { x: 200, y: 0 },
+    [WorkflowNodeId.make("n-trusted")]: { x: 400, y: 0 },
+  },
+  ...overrides,
+});
+
+const makeTestLayer = () => {
+  let clock = 1_700_000_000_000;
+  const now = () => (clock += 1_000);
+  const acl = makeFakeAuthoringAcl();
+  acl.registerActor({
+    subject: PM_SESSION.subject,
+    actorId: SteeringAuthorId.make("pm-1"),
+    rolesByProject: { [PROJECT_A]: ["pm"] },
+  });
+  acl.registerActor({
+    subject: ADMIN_SESSION.subject,
+    actorId: SteeringAuthorId.make("admin-1"),
+    rolesByProject: { [PROJECT_A]: ["workflow_admin"] },
+  });
+  acl.registerActor({
+    subject: OWNER_SESSION.subject,
+    actorId: SteeringAuthorId.make("owner-1"),
+    rolesByProject: { [PROJECT_A]: ["owner"] },
+  });
+
+  const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+  const drafts = Layer.provideMerge(draftStoreLayerWith({ now }), sqlLayer);
+  const defs = Layer.provideMerge(definitionStoreLayerWith({ now }), drafts);
+  const trusted = Layer.provideMerge(trustedActionRegistryLayerWith({ now }), defs);
+  const baseDeps = Layer.mergeAll(trusted, acl.layer, makeFakeWorkflowValidator().layer);
+  return Layer.provideMerge(publishControllerLayer, baseDeps);
+};
+
+describe("PublishController", () => {
+  it.effect(
+    "coordinates ACL, trusted-action verification, validator checks, approval-gate removal guard, publish, and rollback",
+    () =>
+      Effect.gen(function* () {
+        yield* runAuthoringMigrations();
+        const registry = yield* TrustedActionRegistryPort;
+        const controller = yield* PublishController;
+
+        yield* registry.register({
+          actionId: ACTION_SIGN,
+          version: 1,
+          scriptRelPath: "scripts/trusted/signRelease.ts",
+          contentSha256: VALID_SHA,
+          displayLabel: "Sign Release",
+        });
+
+        // PM is refused on saveDraft
+        const pmErr = yield* Effect.flip(
+          controller.saveDraft(
+            {
+              projectId: PROJECT_A,
+              draftId: WorkflowDraftId.make("draft-pm"),
+              expectedBaseVersion: 0,
+              definition: makeBaseDef(),
+            },
+            PM_SESSION,
+          ),
+        );
+        assert.strictEqual(pmErr.reason, "authoring_forbidden");
+
+        // Admin saves and publishes v1 cleanly
+        const d1 = yield* controller.saveDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: WorkflowDraftId.make("draft-1"),
+            expectedBaseVersion: 0,
+            definition: makeBaseDef(),
+          },
+          ADMIN_SESSION,
+        );
+        const v1 = yield* controller.publishDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: d1.draftId,
+            expectedBaseVersion: 0,
+          },
+          ADMIN_SESSION,
+        );
+        assert.strictEqual(v1.definition.version, 1);
+
+        // Workflow admin CANNOT save or publish a draft that removes or weakens an approval_gate
+        const withoutGate = makeBaseDef({
+          nodes: makeBaseDef().nodes.filter((n) => n.nodeId !== WorkflowNodeId.make("n-gate")),
+          edges: [
+            {
+              edgeId: "e-bypass",
+              fromNodeId: WorkflowNodeId.make("n-step"),
+              toNodeId: WorkflowNodeId.make("n-trusted"),
+            },
+          ],
+        });
+        const adminGateErr = yield* Effect.flip(
+          controller.saveDraft(
+            {
+              projectId: PROJECT_A,
+              draftId: WorkflowDraftId.make("draft-nogate"),
+              expectedBaseVersion: 1,
+              definition: withoutGate,
+            },
+            ADMIN_SESSION,
+          ),
+        );
+        assert.strictEqual(adminGateErr.reason, "approval_gate_removal_forbidden");
+
+        // Trusted action hash mismatch is refused at publish time
+        const badHashDef = makeBaseDef({
+          nodes: makeBaseDef().nodes.map((n) =>
+            n.kind === "trusted_action"
+              ? { ...n, trustedAction: { ...n.trustedAction, contentSha256: WRONG_SHA } }
+              : n,
+          ),
+        });
+        const dBadHash = yield* controller.saveDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: WorkflowDraftId.make("draft-bad-hash"),
+            expectedBaseVersion: 1,
+            definition: badHashDef,
+          },
+          ADMIN_SESSION,
+        );
+        const hashErr = yield* Effect.flip(
+          controller.publishDraft(
+            {
+              projectId: PROJECT_A,
+              draftId: dBadHash.draftId,
+              expectedBaseVersion: 1,
+            },
+            ADMIN_SESSION,
+          ),
+        );
+        assert.strictEqual(hashErr.reason, "trusted_action_mismatch");
+
+        // Static validation errors (unreachable node) are refused at publish time
+        const unreachableDef = makeBaseDef({
+          nodes: [
+            ...makeBaseDef().nodes,
+            {
+              nodeId: WorkflowNodeId.make("n-orphan"),
+              kind: "step",
+              label: "Orphan",
+            },
+          ],
+        });
+        const dOrphan = yield* controller.saveDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: WorkflowDraftId.make("draft-orphan"),
+            expectedBaseVersion: 1,
+            definition: unreachableDef,
+          },
+          ADMIN_SESSION,
+        );
+        const valErr = yield* Effect.flip(
+          controller.publishDraft(
+            {
+              projectId: PROJECT_A,
+              draftId: dOrphan.draftId,
+              expectedBaseVersion: 1,
+            },
+            ADMIN_SESSION,
+          ),
+        );
+        assert.strictEqual(valErr.reason, "validation_failed");
+        assert.isTrue(
+          valErr.validation?.issues.some((i) => i.code === "unreachable_node") ?? false,
+        );
+
+        // Owner CAN remove the approval gate and publish v2, then rollback to v1
+        const dOwner = yield* controller.saveDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: WorkflowDraftId.make("draft-owner-v2"),
+            expectedBaseVersion: 1,
+            definition: withoutGate,
+          },
+          OWNER_SESSION,
+        );
+        const v2 = yield* controller.publishDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: dOwner.draftId,
+            expectedBaseVersion: 1,
+          },
+          OWNER_SESSION,
+        );
+        assert.strictEqual(v2.definition.version, 2);
+
+        const rb = yield* controller.rollbackVersion(
+          {
+            projectId: PROJECT_A,
+            workflowId: WF_ID,
+            targetVersion: 1,
+            reason: "Restore gate v1",
+          },
+          ADMIN_SESSION,
+        );
+        assert.strictEqual(rb.previousVersion, 2);
+        assert.strictEqual(rb.active.definition.version, 1);
+
+        assert.deepStrictEqual(
+          actorPermissionsFromAccess({
+            actorId: SteeringAuthorId.make("owner-1"),
+            roles: ["owner"],
+            canViewEditor: true,
+            canAuthorWorkflow: true,
+            canPublishWorkflow: true,
+            canRemoveApprovalGate: true,
+            canEditPromptTemplates: true,
+          }),
+          ["author_workflow", "publish_workflow", "remove_approval_gate", "edit_prompt_templates"],
+        );
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+});
