@@ -47,6 +47,11 @@ const SYSTEM_ROLLBACK_ACTOR = SteeringAuthorId.make("system:canary-auto-rollback
 
 export interface CanaryControllerOptions {
   readonly now?: () => number;
+  /**
+   * Opt-in test escape hatch allowing canary/rollback authority checks when `OrgRolePolicyPort`
+   * is absent. Production MUST fail closed (`false` / omitted; see S4-23).
+   */
+  readonly allowMissingRolePolicyForTests?: boolean;
 }
 
 interface CanaryRolloutRow {
@@ -67,10 +72,34 @@ interface CanaryRolloutRow {
   readonly ended_at_ms: number | null;
 }
 
+const isSqliteUniqueViolation = (cause: unknown): boolean => {
+  let current: unknown = cause;
+  for (let depth = 0; depth < 6 && current !== undefined && current !== null; depth += 1) {
+    const text = String(current);
+    if (text.includes("UNIQUE constraint failed") || text.includes("SQLITE_CONSTRAINT_UNIQUE")) {
+      return true;
+    }
+    if (typeof current === "object") {
+      const rec = current as { readonly cause?: unknown; readonly reason?: unknown };
+      current = rec.cause ?? rec.reason;
+    } else {
+      break;
+    }
+  }
+  return false;
+};
+
 const mapStoreError =
   (operation: string, projectId?: ProjectId) =>
   (cause: unknown): FactoryImprovementError => {
     if (isFactoryImprovementError(cause)) return cause;
+    if (isSqliteUniqueViolation(cause)) {
+      return new FactoryImprovementError({
+        reason: "invalid_input",
+        message: `${operation} rejected: an active canary rollout already exists for this target.`,
+        ...(projectId !== undefined ? { projectId } : {}),
+      });
+    }
     return new FactoryImprovementError({
       reason: "store",
       message: `${operation} failed: ${String(cause)}`,
@@ -174,22 +203,93 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
       .pipe(Effect.ignore);
   });
 
+  const assertHasOwnerOrOperatorRole = Effect.fn("CanaryController.assertHasOwnerOrOperatorRole")(
+    function* (projectId: ProjectId, actorId: SteeringAuthorId, actionLabel: string) {
+      if (actorId.trim().length === 0) {
+        return yield* new FactoryImprovementError({
+          reason: "not_permitted",
+          projectId,
+          message: `Non-empty actorId is required to ${actionLabel}.`,
+        });
+      }
+      const orgPolicyOpt = Option.orElse(
+        yield* Effect.serviceOption(OrgRolePolicyPort),
+        () => constructedOrgPolicy,
+      );
+      if (Option.isNone(orgPolicyOpt)) {
+        if (options.allowMissingRolePolicyForTests === true) {
+          return;
+        }
+        return yield* new FactoryImprovementError({
+          reason: "not_permitted",
+          projectId,
+          message: `No OrgRolePolicyPort available to authorize ${actionLabel} for actor ${actorId} on project ${projectId}.`,
+        });
+      }
+
+      const roleCheck = yield* orgPolicyOpt.value
+        .authorize({
+          actorId,
+          projectId,
+          action: "read_request",
+        })
+        .pipe(
+          Effect.mapError(
+            (err) =>
+              new FactoryImprovementError({
+                reason: err.reason === "store" ? "store" : "not_permitted",
+                projectId,
+                message: `Authorization check failed for ${actionLabel}: ${err.message}`,
+              }),
+          ),
+        );
+      if (
+        roleCheck.allowed &&
+        (roleCheck.matchedRoles.includes("owner") || roleCheck.matchedRoles.includes("operator"))
+      ) {
+        return;
+      }
+
+      return yield* new FactoryImprovementError({
+        reason: "not_permitted",
+        projectId,
+        message: `Actor ${actorId} must hold owner or operator role on project ${projectId} to ${actionLabel}.`,
+      });
+    },
+  );
+
   const assertCanManualRollback = Effect.fn("CanaryController.assertCanManualRollback")(function* (
     projectId: ProjectId,
     actorId: SteeringAuthorId | undefined,
   ) {
-    if (actorId === undefined) return;
+    // S4-17: actorId is mandatory for manual rollback; never skip authorization.
+    if (actorId === undefined || actorId.trim().length === 0) {
+      return yield* new FactoryImprovementError({
+        reason: "not_permitted",
+        projectId,
+        message: `Explicit actorId is required to roll back canary on project ${projectId}.`,
+      });
+    }
     const orgPolicyOpt = Option.orElse(
       yield* Effect.serviceOption(OrgRolePolicyPort),
       () => constructedOrgPolicy,
     );
-    if (Option.isNone(orgPolicyOpt)) return;
+    if (Option.isNone(orgPolicyOpt)) {
+      if (options.allowMissingRolePolicyForTests === true) {
+        return;
+      }
+      return yield* new FactoryImprovementError({
+        reason: "not_permitted",
+        projectId,
+        message: `No OrgRolePolicyPort available to authorize manual rollback for actor ${actorId} on project ${projectId}.`,
+      });
+    }
 
-    const ownerCheck = yield* orgPolicyOpt.value
+    const roleCheck = yield* orgPolicyOpt.value
       .authorize({
         actorId,
         projectId,
-        action: "approve",
+        action: "read_request",
       })
       .pipe(
         Effect.mapError(
@@ -201,7 +301,10 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
             }),
         ),
       );
-    if (ownerCheck.allowed && ownerCheck.matchedRoles.includes("owner")) {
+    if (
+      roleCheck.allowed &&
+      (roleCheck.matchedRoles.includes("owner") || roleCheck.matchedRoles.includes("operator"))
+    ) {
       return;
     }
 
@@ -326,6 +429,18 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
     }
     const proposal = proposalOpt.value;
 
+    // S4-05: Bind canary target strictly to the approved proposal's targetKind & targetRef.
+    if (
+      input.rollbackPointer.targetKind !== proposal.targetKind ||
+      input.rollbackPointer.targetRef.trim() !== proposal.targetRef.trim()
+    ) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId: input.projectId,
+        message: `Canary rollbackPointer (${input.rollbackPointer.targetKind}:${input.rollbackPointer.targetRef}) does not match proposal target (${proposal.targetKind}:${proposal.targetRef}).`,
+      });
+    }
+
     // F-8: Refuse promotion without an explicit owner approval decision.
     const ownerDecisionOpt = yield* ownerGate.getOwnerDecision(input.proposalId);
     if (Option.isNone(ownerDecisionOpt) || ownerDecisionOpt.value.decision !== "approve") {
@@ -337,13 +452,45 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
     }
     const ownerDecision = ownerDecisionOpt.value;
 
-    // Re-verify F-7 offline evaluation passed.
+    // S4-05: Enforce ownerDecision.allowedScope & dual-project owner/operator authority.
+    if (
+      ownerDecision.allowedScope === "single_project" &&
+      input.canaryProjectId !== proposal.projectId
+    ) {
+      return yield* new FactoryImprovementError({
+        reason: "not_permitted",
+        projectId: input.projectId,
+        message: `Owner decision scope is single_project (${proposal.projectId}); cannot start canary on project ${input.canaryProjectId}.`,
+      });
+    }
+    yield* assertHasOwnerOrOperatorRole(proposal.projectId, input.actorId, "start canary rollout");
+    if (input.canaryProjectId !== proposal.projectId) {
+      yield* assertHasOwnerOrOperatorRole(
+        input.canaryProjectId,
+        input.actorId,
+        "start canary rollout on target project",
+      );
+    }
+
+    // S4-17: Re-verify F-7 offline evaluation passed AND that ownerDecision.evalId is the LATEST eval!
     const evalReportOpt = yield* offlineEval.getReport(ownerDecision.evalId);
     if (Option.isNone(evalReportOpt) || evalReportOpt.value.verdict !== "pass") {
       return yield* new FactoryImprovementError({
         reason: "eval_not_passed",
         projectId: input.projectId,
         message: `Proposal ${input.proposalId} does not have a passing offline evaluation (${ownerDecision.evalId}).`,
+      });
+    }
+    const latestEvalOpt = yield* offlineEval.getLatestReportForProposal(proposal.proposalId);
+    if (
+      Option.isNone(latestEvalOpt) ||
+      latestEvalOpt.value.evalId !== ownerDecision.evalId ||
+      latestEvalOpt.value.verdict !== "pass"
+    ) {
+      return yield* new FactoryImprovementError({
+        reason: "eval_not_passed",
+        projectId: input.projectId,
+        message: `Approved offline evaluation ${ownerDecision.evalId} is superseded by latest evaluation ${Option.isSome(latestEvalOpt) ? `${latestEvalOpt.value.evalId} (${latestEvalOpt.value.verdict})` : "none"}.`,
       });
     }
 
@@ -385,7 +532,7 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
         false_pass_count, run_count, rollback_reason, started_at_ms, ended_at_ms
       ) VALUES (
         ${rolloutId}, ${input.projectId}, ${input.proposalId}, ${input.canaryProjectId},
-        ${input.rollbackPointer.targetKind}, ${input.rollbackPointer.targetRef},
+        ${proposal.targetKind}, ${proposal.targetRef},
         ${input.candidateVersion}, ${input.candidateContentSha256}, 'active',
         ${rollbackPointerJson}, 0, 0, NULL, ${startedAtMs}, NULL
       )

@@ -56,6 +56,7 @@ export interface IssueMediaGrantInput {
 export interface ValidateAndConsumeGrantInput {
   readonly grantId: MediaGrantId;
   readonly accessToken: string;
+  readonly expectedViewerId?: SteeringAuthorId;
   readonly nowMs?: number;
 }
 
@@ -64,6 +65,7 @@ export interface RevokeViewerInput {
   readonly viewerId: SteeringAuthorId;
   readonly runId?: FactoryRunId;
   readonly actorId: SteeringAuthorId;
+  readonly actorRoles?: ReadonlyArray<FactoryProjectRole>;
   readonly reason?: string;
   readonly nowMs?: number;
 }

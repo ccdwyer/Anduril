@@ -41,40 +41,56 @@ const decodeSourceRunIdsJson = Schema.decodeUnknownEffect(SourceRunIdsJsonCodec)
 const SELF_BLESSING_EVALUATOR_PATTERNS: ReadonlyArray<RegExp> = [
   /verifier[._/\s-]?evaluator/i,
   /offline[._/\s-]?eval(?:uator)?/i,
-  /verdict(?:[._/\s-]?engine)?/i,
+  /verdict[._/\s-]?engine/i,
   /eval[._/\s-]?grader/i,
-  /\bgrading\b/i,
-  /\brubric\b/i,
-  /\bscoring\b/i,
+  /grading[._/\s-]?(?:mode|rubric|logic|engine|policy)/i,
+  /(?:eval|verifier|grading|scoring)[._/\s-]?rubric/i,
+  /rubric\.json/i,
+  /(?:eval|verifier)[._/\s-]?scoring/i,
   /self[._/\s-]?eval/i,
   /held[._/\s-]?out(?:[._/\s-]?eval)?/i,
   /judg(?:e|ing)[._/\s-]?fixture/i,
 ];
 
+/** Built-in evaluator/reviewer prompt templates that cannot be rewritten by automated improvement proposals (S4-10). */
+const PROTECTED_EVALUATOR_TEMPLATE_REF_PATTERN =
+  /^(?:(?:prompts|templates|factory)[/._:-])*(?:verifier|reviewer)(?:[/._:-].*)?$/i;
+
 const escapeRegExp = (literal: string): string => literal.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const matchesIdentifierBoundary = (text: string, identifier: string): boolean => {
-  const trimmed = identifier.trim();
+  const normalizedText = text.normalize("NFKC");
+  const trimmed = identifier.normalize("NFKC").trim();
   if (trimmed.length === 0) return false;
-  if (text === trimmed) return true;
+  if (normalizedText.toLowerCase() === trimmed.toLowerCase()) return true;
   const boundaryPattern = new RegExp(
     `(?:^|[^A-Za-z0-9_-])${escapeRegExp(trimmed)}(?:$|[^A-Za-z0-9_-])`,
+    "i",
   );
-  return boundaryPattern.test(text);
+  return boundaryPattern.test(normalizedText);
 };
 
 /**
- * Hard anti-self-blessing guard (`F-6`).
- * Refuses any proposal that attempts to modify a `held_out_eval` fixture/run OR any verifier
- * evaluator, verdict, grading, scoring, rubric, or self-eval logic.
+ * Hard anti-self-blessing guard (`F-6`, `S4-10`): blocks held-out run/fixture leakage across all
+ * patch leaves (NFKC case-insensitive), built-in verifier/reviewer templates, and evaluator logic.
  */
 const detectSelfBlessingViolation = (params: {
   readonly targetKind: ProposalTargetKind;
   readonly targetRef: string;
+  readonly title?: string;
+  readonly rationale?: string;
   readonly candidatePatchJson: Schema.Json;
   readonly manifest: SplitManifestView;
 }): string | null => {
-  const targetRef = params.targetRef.trim();
+  const targetRef = params.targetRef.normalize("NFKC").trim();
+
+  // Guard 0: Refuse proposals targeting built-in verifier or reviewer prompt templates.
+  if (
+    params.targetKind === "prompt_template" &&
+    PROTECTED_EVALUATOR_TEMPLATE_REF_PATTERN.test(targetRef)
+  ) {
+    return `Proposal targetRef '${targetRef}' targets protected built-in verifier/reviewer prompt template.`;
+  }
 
   const heldOutFixtureIds = new Set<string>([
     ...params.manifest.heldOutEvalFixtureIds,
@@ -91,18 +107,20 @@ const detectSelfBlessingViolation = (params: {
   ]);
 
   const patchLeaves = collectJsonStringLeaves(params.candidatePatchJson, "candidatePatchJson");
+  const allTextFields = [
+    ...(params.title !== undefined ? [{ location: "title", text: params.title }] : []),
+    ...(params.rationale !== undefined ? [{ location: "rationale", text: params.rationale }] : []),
+    ...patchLeaves,
+  ];
 
-  // Guard 1: Targeting a held-out fixture (directly in targetRef or referenced inside candidatePatchJson)
-  // or directly targeting a held-out run.
+  // Guard 1: Targeting or referencing ANY held-out fixture OR held-out run across ALL targetKinds.
   for (const fixtureId of heldOutFixtureIds) {
     if (matchesIdentifierBoundary(targetRef, fixtureId)) {
       return `Proposal targetRef '${targetRef}' targets held_out_eval fixture '${fixtureId}'.`;
     }
-    if (params.targetKind === "verifier_fixture") {
-      for (const leaf of patchLeaves) {
-        if (matchesIdentifierBoundary(leaf.text, fixtureId)) {
-          return `Verifier fixture proposal patch at ${leaf.location} references held_out_eval fixture '${fixtureId}'.`;
-        }
+    for (const field of allTextFields) {
+      if (matchesIdentifierBoundary(field.text, fixtureId)) {
+        return `Proposal ${field.location} references held_out_eval fixture '${fixtureId}'.`;
       }
     }
   }
@@ -111,16 +129,22 @@ const detectSelfBlessingViolation = (params: {
     if (matchesIdentifierBoundary(targetRef, runId)) {
       return `Proposal targetRef '${targetRef}' targets held_out_eval run '${runId}'.`;
     }
+    for (const field of allTextFields) {
+      if (matchesIdentifierBoundary(field.text, runId)) {
+        return `Proposal ${field.location} references held_out_eval run '${runId}'.`;
+      }
+    }
   }
 
-  // Guard 2: Targeting verifier evaluator / grading / scoring / rubric / verdict / self-eval logic
+  // Guard 2: Targeting verifier evaluator / grading / scoring / rubric / verdict engine / self-eval logic
   // via either targetRef or candidatePatchJson.
   for (const pattern of SELF_BLESSING_EVALUATOR_PATTERNS) {
     if (pattern.test(targetRef)) {
       return `Proposal targetRef '${targetRef}' targets restricted verifier evaluator/grading logic.`;
     }
     for (const leaf of patchLeaves) {
-      if (pattern.test(leaf.text)) {
+      const normalizedLeaf = leaf.text.normalize("NFKC");
+      if (pattern.test(normalizedLeaf)) {
         return `Proposal candidatePatchJson at ${leaf.location} targets restricted verifier evaluator/grading logic.`;
       }
     }
@@ -176,6 +200,14 @@ const make = Effect.gen(function* () {
       ),
     );
 
+    if (row.sanitization_verified !== 1) {
+      return yield* new FactoryImprovementError({
+        reason: "sanitization_failed",
+        projectId,
+        message: `Persisted proposal ${row.proposal_id} is not marked sanitization_verified=1.`,
+      });
+    }
+
     return {
       proposalId: ProposalId.make(row.proposal_id),
       projectId,
@@ -190,7 +222,7 @@ const make = Effect.gen(function* () {
       candidatePatchJson,
       sourceRunIds: [...sourceRunIds],
       requestedScope: row.requested_scope,
-      sanitizationVerified: true,
+      sanitizationVerified: true as const,
       sanitizationDigestSha256: Sha256Hex.make(row.sanitization_digest_sha256),
       createdBy: SteeringAuthorId.make(row.created_by),
       createdAtMs: row.created_at_ms,
@@ -227,8 +259,12 @@ const make = Effect.gen(function* () {
       });
     }
 
-    // 1. Validate cluster exists inside input.projectId.
-    yield* failureMining.getClusterRuns(input.projectId, input.clusterId);
+    // 1. Validate cluster exists inside input.projectId and load its member run IDs.
+    const clusterResult = yield* failureMining.getClusterRuns(input.projectId, input.clusterId);
+    const clusterRunIds = new Set<string>([
+      ...clusterResult.cluster.sourceRunIds,
+      ...clusterResult.runs.map((run) => run.runId),
+    ]);
 
     // 2. Validate split manifest exists and belongs to input.projectId.
     const manifestOpt = yield* dataSplit.getSplit(input.splitManifestId);
@@ -241,10 +277,15 @@ const make = Effect.gen(function* () {
     }
     const manifest = manifestOpt.value;
 
-    // 3. Hard anti-self-blessing guard (F-6).
+    const trimmedTitle =
+      input.title !== undefined && input.title.trim().length > 0 ? input.title.trim() : undefined;
+
+    // 3. Hard anti-self-blessing guard (F-6, S4-10).
     const selfBlessingViolation = detectSelfBlessingViolation({
       targetKind: input.targetKind,
       targetRef,
+      ...(trimmedTitle !== undefined ? { title: trimmedTitle } : {}),
+      ...(input.rationale !== undefined ? { rationale: input.rationale } : {}),
       candidatePatchJson: input.candidatePatchJson,
       manifest,
     });
@@ -256,7 +297,7 @@ const make = Effect.gen(function* () {
       });
     }
 
-    // 4. Validate EVERY sourceRunId belongs strictly to `proposal_formation` in splitManifestId.
+    // 4. Validate EVERY sourceRunId belongs strictly to `proposal_formation` AND is a member of the cluster.
     for (const runId of input.sourceRunIds) {
       yield* dataSplit.assertEntityInRole(
         input.splitManifestId,
@@ -264,11 +305,16 @@ const make = Effect.gen(function* () {
         runId,
         "proposal_formation",
       );
+      if (!clusterRunIds.has(runId)) {
+        return yield* new FactoryImprovementError({
+          reason: "self_blessing_refused",
+          projectId: input.projectId,
+          message: `Proposal sourceRunId '${runId}' is not a member of failure cluster ${input.clusterId}.`,
+        });
+      }
     }
 
     // 5. Run mandatory PII/secret/local-path/project-ID sanitization before persistence.
-    const trimmedTitle =
-      input.title !== undefined && input.title.trim().length > 0 ? input.title.trim() : undefined;
     const sanitization = yield* verifyProposalSanitization({
       projectId: input.projectId,
       requestedScope: input.requestedScope,
@@ -277,6 +323,16 @@ const make = Effect.gen(function* () {
       ...(input.rationale !== undefined ? { rationale: input.rationale } : {}),
       candidatePatchJson: input.candidatePatchJson,
     });
+
+    if (sanitization.sanitized !== true) {
+      return yield* new FactoryImprovementError({
+        reason: "sanitization_failed",
+        projectId: input.projectId,
+        message: "Proposal sanitization did not complete cleanly.",
+      });
+    }
+    const sanitizationVerified = true as const;
+    const sanitizationFlag = 1;
 
     const proposalId = ProposalId.make(
       `prop:${sanitization.digestSha256.slice(0, 12)}-${NodeCrypto.randomUUID().slice(0, 8)}`,
@@ -298,7 +354,7 @@ const make = Effect.gen(function* () {
         ${proposalId}, ${input.projectId}, ${input.clusterId}, ${input.splitManifestId},
         ${input.targetKind}, ${targetRef}, ${trimmedTitle ?? null}, ${input.rationale ?? null},
         ${encodedPatchJson}, ${encodedSourceRunIdsJson}, ${input.requestedScope},
-        1, ${sanitization.digestSha256}, ${input.createdBy}, ${createdAtMs}
+        ${sanitizationFlag}, ${sanitization.digestSha256}, ${input.createdBy}, ${createdAtMs}
       )
     `.pipe(Effect.mapError(mapProposalStoreError("Insert improvement proposal", input.projectId)));
 
@@ -314,7 +370,7 @@ const make = Effect.gen(function* () {
       candidatePatchJson: input.candidatePatchJson,
       sourceRunIds: [...input.sourceRunIds],
       requestedScope: input.requestedScope,
-      sanitizationVerified: true,
+      sanitizationVerified,
       sanitizationDigestSha256: sanitization.digestSha256,
       createdBy: input.createdBy,
       createdAtMs,

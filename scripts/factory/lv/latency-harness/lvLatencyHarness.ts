@@ -1,18 +1,31 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Executes real in-process loopback TCP HTTP direct and two-hop HMAC-authenticated relay trials for § 3.8 LV-2 latency evidence.
+// @effect-diagnostics nodeBuiltinImport:off -- Drives REAL LiveViewingSessionManager, LiveViewingRelayService, and LiveViewingHttpHandler over loopback HTTP for § 3.8 LV-2 latency evidence.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodePerfHooks from "node:perf_hooks";
+import * as NodeURL from "node:url";
 
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  CaptureSourceId,
+  FACTORY_LIVE_VIEWING_HTTP_PREFIX,
+  FactoryLiveViewingError,
+  FactoryRunId,
   LIVE_VIEWING_TRIAL_TARGET_P95_MS,
+  type LiveViewingFrameMeta,
   type LiveViewingLatencySample,
   type LiveViewingNetworkPath,
   LiveViewingPathMeasurement,
+  ProjectId,
+  SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
-import * as Duration from "effect/Duration";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { HttpServerRequest } from "effect/http";
 
 export const DEFAULT_LV2_INCLUDED_SAMPLES_PER_PATH = 100 as const;
 export const DEFAULT_LV2_INTENTIONAL_DISCONNECT_TRIALS_PER_PATH = 3 as const;
@@ -28,60 +41,6 @@ const decodeClockSyncJson = Schema.decodeUnknownSync(
   Schema.fromJsonString(ClockSyncResponseSchema),
 );
 const encodeClockSyncJson = Schema.encodeSync(Schema.fromJsonString(ClockSyncResponseSchema));
-
-const ViewerDeliverRequestSchema = Schema.Struct({
-  trialIndex: Schema.Number,
-  networkPath: Schema.Literals(["local", "relayed"]),
-  traceId: Schema.String,
-  visibleActionAtMs: Schema.Number,
-  payloadSha256: Schema.String,
-  payloadBase64: Schema.String,
-  relayHopCount: Schema.Number,
-  relayId: Schema.NullOr(Schema.String),
-});
-
-const ViewerDeliverReceiptSchema = Schema.Struct({
-  displayedFrameAtMs: Schema.Number,
-  verifiedBytes: Schema.Number,
-  relayHopCount: Schema.Number,
-  relayId: Schema.NullOr(Schema.String),
-});
-type ViewerDeliverReceipt = typeof ViewerDeliverReceiptSchema.Type;
-
-const RelayEnvelopePayloadSchema = Schema.Struct({
-  envelopeSeq: Schema.Number,
-  relayId: Schema.String,
-  trialIndex: Schema.Number,
-  traceId: Schema.String,
-  visibleActionAtMs: Schema.Number,
-  payloadSha256: Schema.String,
-  payloadBase64: Schema.String,
-});
-type RelayEnvelopePayload = typeof RelayEnvelopePayloadSchema.Type;
-
-const SignedRelayEnvelopeSchema = Schema.Struct({
-  payload: RelayEnvelopePayloadSchema,
-  hmacSha256: Schema.String,
-});
-type SignedRelayEnvelope = typeof SignedRelayEnvelopeSchema.Type;
-
-const encodeViewerDeliverRequest = Schema.encodeSync(
-  Schema.fromJsonString(ViewerDeliverRequestSchema),
-);
-const decodeViewerDeliverRequest = Schema.decodeUnknownSync(
-  Schema.fromJsonString(ViewerDeliverRequestSchema),
-);
-const encodeViewerDeliverReceipt = Schema.encodeSync(
-  Schema.fromJsonString(ViewerDeliverReceiptSchema),
-);
-const decodeViewerDeliverReceipt = Schema.decodeUnknownSync(
-  Schema.fromJsonString(ViewerDeliverReceiptSchema),
-);
-const encodeRelayPayload = Schema.encodeSync(Schema.fromJsonString(RelayEnvelopePayloadSchema));
-const encodeSignedEnvelope = Schema.encodeSync(Schema.fromJsonString(SignedRelayEnvelopeSchema));
-const decodeSignedEnvelope = Schema.decodeUnknownSync(
-  Schema.fromJsonString(SignedRelayEnvelopeSchema),
-);
 
 export interface LvClockSyncMeasurement {
   readonly networkPath: LiveViewingNetworkPath;
@@ -111,6 +70,8 @@ export interface LvLatencyHarnessReport {
   readonly certificationStatus: "LOCAL_ONLY";
   readonly externalTrialsStatus: "PENDING_EXTERNAL";
   readonly releaseGateClaimed: false;
+  readonly usesProductionServices: true;
+  readonly intentionalDisconnectsExecuted: number;
   readonly targetP95Ms: number;
   readonly local: LiveViewingPathMeasurement;
   readonly relayed: LiveViewingPathMeasurement;
@@ -142,23 +103,12 @@ export const computeNearestRankP95 = (values: ReadonlyArray<number>): number => 
   return round3(sorted[Math.min(sorted.length - 1, rank - 1)] ?? 0);
 };
 
-const signEnvelope = (payload: RelayEnvelopePayload, secret: string): SignedRelayEnvelope => {
-  const canonical = encodeRelayPayload(payload);
-  const hmacSha256 = NodeCrypto.createHmac("sha256", secret)
-    .update(canonical, "utf8")
-    .digest("hex");
-  return { payload, hmacSha256 };
-};
-
-const verifyEnvelope = (envelope: SignedRelayEnvelope, secret: string): boolean => {
-  if (!/^[0-9a-f]{64}$/i.test(envelope.hmacSha256)) return false;
-  const canonical = encodeRelayPayload(envelope.payload);
-  const expected = NodeCrypto.createHmac("sha256", secret).update(canonical, "utf8").digest("hex");
-  const expectedBuf = Buffer.from(expected, "hex");
-  const actualBuf = Buffer.from(envelope.hmacSha256, "hex");
-  return (
-    expectedBuf.length === actualBuf.length && NodeCrypto.timingSafeEqual(expectedBuf, actualBuf)
+const importServerModule = async <T>(segments: ReadonlyArray<string>): Promise<T> => {
+  const relativeSpecifier = ["..", "..", "..", "..", "apps", "server", "src", ...segments].join(
+    "/",
   );
+  const resolvedPath = NodeURL.fileURLToPath(new URL(relativeSpecifier, import.meta.url));
+  return (await import(/* @vite-ignore */ resolvedPath)) as T;
 };
 
 const readBody = (req: NodeHttp.IncomingMessage): Promise<string> =>
@@ -175,16 +125,20 @@ const httpRequestLoopback = (
   urlString: string,
   method: "GET" | "POST",
   agent: NodeHttp.Agent,
-  jsonBody?: string,
+  options?: {
+    readonly jsonBody?: string;
+    readonly extraHeaders?: Readonly<Record<string, string>>;
+  },
 ): Promise<{ readonly statusCode: number; readonly body: string }> =>
   new Promise((resolve, reject) => {
     const parsed = new URL(urlString);
     const headers: Record<string, string | number> = {
       connection: "keep-alive",
+      ...options?.extraHeaders,
     };
-    if (jsonBody !== undefined) {
+    if (options?.jsonBody !== undefined) {
       headers["content-type"] = "application/json";
-      headers["content-length"] = Buffer.byteLength(jsonBody, "utf8");
+      headers["content-length"] = Buffer.byteLength(options.jsonBody, "utf8");
     }
     const req = NodeHttp.request(
       {
@@ -209,9 +163,43 @@ const httpRequestLoopback = (
       },
     );
     req.on("error", reject);
-    if (jsonBody !== undefined) {
-      req.write(jsonBody);
+    if (options?.jsonBody !== undefined) {
+      req.write(options.jsonBody);
     }
+    req.end();
+  });
+
+/**
+ * Executes a real aborted TCP connection against the live HTTP server for § 3.8 intentional
+ * disconnect trials (S4-07: never a skipped `continue` loop index!).
+ */
+const executeRealIntentionalDisconnect = (
+  urlString: string,
+  extraHeaders?: Readonly<Record<string, string>>,
+): Promise<boolean> =>
+  new Promise((resolve) => {
+    const parsed = new URL(urlString);
+    const req = NodeHttp.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: "GET",
+        headers: {
+          connection: "close",
+          ...extraHeaders,
+        },
+      },
+      (res) => {
+        // Immediately destroy the socket on first response headers/data to simulate an abrupt client disconnect.
+        res.destroy();
+        req.destroy();
+        resolve(true);
+      },
+    );
+    req.on("error", () => {
+      resolve(true);
+    });
     req.end();
   });
 
@@ -287,6 +275,26 @@ const computeIntentionalDisconnectIndices = (
   return indices;
 };
 
+/** Builds a valid JPEG-magic-byte payload buffer of `size` bytes with unique per-frame entropy. */
+const makeJpegPayload = (size: number, frameSeq: number): Uint8Array => {
+  const effectiveSize = Math.max(16, size);
+  const buf = new Uint8Array(effectiveSize);
+  // JPEG SOI + APP0 magic bytes (0xFF 0xD8 0xFF 0xE0)
+  buf[0] = 0xff;
+  buf[1] = 0xd8;
+  buf[2] = 0xff;
+  buf[3] = 0xe0;
+  // Embed frameSeq so each frame produces a distinct SHA-256 (avoiding frozen_not_updating).
+  buf[4] = (frameSeq >>> 24) & 0xff;
+  buf[5] = (frameSeq >>> 16) & 0xff;
+  buf[6] = (frameSeq >>> 8) & 0xff;
+  buf[7] = frameSeq & 0xff;
+  // JPEG EOI marker at the end
+  buf[effectiveSize - 2] = 0xff;
+  buf[effectiveSize - 1] = 0xd9;
+  return buf;
+};
+
 /**
  * Renders a sanitized § 3.8 Live Viewing Latency Evidence Markdown report.
  * Explicitly marked `LOCAL_ONLY` with external WAN/TURN & OS capture trials `PENDING_EXTERNAL`.
@@ -301,11 +309,15 @@ export const renderLvLatencyEvidenceMarkdown = (
   };
 
   const rows = [
-    { measurement: report.local, sync: report.localClockSync, hops: "0 (direct loopback HTTP)" },
+    {
+      measurement: report.local,
+      sync: report.localClockSync,
+      hops: "0 (LiveViewingHttpHandler + LiveViewingSessionManager direct)",
+    },
     {
       measurement: report.relayed,
       sync: report.relayedClockSync,
-      hops: `1 (HMAC loopback relay: ${report.relayId})`,
+      hops: `1 (LiveViewingRelayService HMAC loopback relay: ${report.relayId})`,
     },
   ];
 
@@ -320,9 +332,11 @@ export const renderLvLatencyEvidenceMarkdown = (
     `- **Certification Status:** \`${report.certificationStatus}\``,
     `- **External Trials (Real WAN/TURN Relay & Real OS Screen Capture):** \`${report.externalTrialsStatus}\``,
     `- **Release Gate Claimed:** \`${String(report.releaseGateClaimed)}\``,
+    `- **Production Services Exercised:** \`LiveViewingPolicyService\`, \`LiveViewingSessionManager\`, \`LiveViewingRelayService\`, \`LiveViewingHttpHandler\``,
     `- **Glass-to-Glass Target (Nearest-Rank p95):** \`< ${report.targetP95Ms} ms\``,
     `- **Independent Local vs Relayed Distributions Verified:** \`${String(report.independentDistributionsVerified)}\``,
     `- **Relay HMAC Verification:** \`${report.relayVerifiedFrames} verified / ${report.relayRejectedFrames} rejected\``,
+    `- **Real Aborted Intentional-Disconnect Trials Executed:** \`${report.intentionalDisconnectsExecuted}\``,
     "",
     "## Independent Path Latency Distributions",
     "",
@@ -352,7 +366,7 @@ export const renderLvLatencyEvidenceMarkdown = (
 
   lines.push(
     "",
-    "> **Scope Notice:** This harness measures real in-process TCP loopback HTTP direct and two-hop HMAC-authenticated relay delivery (`LOCAL_ONLY`). Real WAN/TURN relay network trials and real OS screen-capture trials remain `PENDING_EXTERNAL`; no release or milestone gate is claimed passed.",
+    "> **Scope Notice:** This harness drives the real shipped `LiveViewingSessionManager`, `LiveViewingRelayService`, and `LiveViewingHttpHandler` over in-process TCP loopback HTTP (`LOCAL_ONLY`). Real WAN/TURN relay network trials and real OS screen-capture trials remain `PENDING_EXTERNAL`; no release or milestone gate is claimed passed.",
     "",
   );
 
@@ -360,9 +374,10 @@ export const renderLvLatencyEvidenceMarkdown = (
 };
 
 /**
- * Executes the § 3.8 LV-2 independent Local vs Relayed latency harness over real in-process
- * loopback TCP HTTP servers (direct 0-hop local delivery AND two-hop HMAC-verified relay delivery),
- * including explicit session clock-offset measurement and § 3.8 intentional-disconnect exclusions.
+ * Executes the § 3.8 LV-2 independent Local vs Relayed latency harness through the REAL shipped
+ * `LiveViewingPolicyService`, `LiveViewingSessionManager`, `LiveViewingRelayService`, and
+ * `LiveViewingHttpHandler` over real in-process loopback TCP HTTP servers, including real
+ * dropped connections for intentional disconnect exclusions (`S4-07`).
  */
 export const runLvLatencyHarness = async (
   options: LvLatencyHarnessOptions = {},
@@ -377,289 +392,495 @@ export const runLvLatencyHarness = async (
   const relayId = options.relayId ?? DEFAULT_LV2_RELAY_ID;
   const relayHopSimulatedDelayMs = options.relayHopSimulatedDelayMs ?? 0;
   const clockSyncProbes = options.clockSyncProbes ?? 5;
-  const signingSecret = NodeCrypto.randomBytes(32).toString("hex");
 
-  const samplePayload = NodeCrypto.randomBytes(framePayloadBytes);
-  const samplePayloadBase64 = samplePayload.toString("base64");
-  const samplePayloadSha256 = sha256Hex(samplePayload);
+  type DynamicServiceLayer = Layer.Layer<never, FactoryLiveViewingError, never>;
 
-  let viewerVerifiedFrames = 0;
-  let relayVerifiedFrames = 0;
-  let relayRejectedFrames = 0;
+  const yieldDynamicService = <S>(tag: unknown): Effect.Effect<S> => tag as Effect.Effect<S>;
+
+  const asDynamicLayer = (layer: unknown): DynamicServiceLayer => layer as DynamicServiceLayer;
+
+  const [
+    authMigrationsMod,
+    policyServiceMod,
+    sessionManagerMod,
+    relayServiceMod,
+    httpHandlerMod,
+    gatewaysMod,
+    streamPortMod,
+    policyPortMod,
+    fakeEPortsMod,
+  ] = await Promise.all([
+    importServerModule<{
+      readonly runLiveViewingAuthMigrations: () => Effect.Effect<void, FactoryLiveViewingError>;
+    }>(["factory", "liveViewing", "auth", "LiveViewingAuthMigrations.ts"]),
+    importServerModule<{
+      readonly layer: DynamicServiceLayer;
+    }>(["factory", "liveViewing", "auth", "LiveViewingPolicyService.ts"]),
+    importServerModule<{
+      readonly layer: DynamicServiceLayer;
+      readonly LiveViewingSessionManager: unknown;
+    }>(["factory", "liveViewing", "stream", "LiveViewingSessionManager.ts"]),
+    importServerModule<{
+      readonly layerWith: (opts: {
+        readonly relayId?: string;
+        readonly signingSecret?: string;
+        readonly relayEndpointUrl?: string;
+      }) => DynamicServiceLayer;
+      readonly startLoopbackRelayServer: (opts?: {
+        readonly relayId?: string;
+        readonly extraHopDelayMs?: number;
+      }) => Promise<{
+        readonly relayId: string;
+        readonly forwardUrl: string;
+        readonly signingSecret: string;
+        readonly getVerifiedCount: () => number;
+        readonly getRejectedCount: () => number;
+        readonly close: () => Promise<void>;
+      }>;
+    }>(["factory", "liveViewing", "transport", "LiveViewingRelayService.ts"]),
+    importServerModule<{
+      readonly layerWith: (opts: {
+        readonly authenticateRequest: (
+          req: HttpServerRequest.HttpServerRequest,
+        ) => Effect.Effect<
+          Option.Option<{ readonly subject: string; readonly scopes: ReadonlyArray<string> }>
+        >;
+      }) => DynamicServiceLayer;
+    }>(["factory", "liveViewing", "transport", "LiveViewingHttpHandler.ts"]),
+    importServerModule<{ readonly LiveViewingHttpGateway: unknown }>([
+      "factory",
+      "liveViewing",
+      "ports",
+      "LiveViewingGateways.ts",
+    ]),
+    importServerModule<{ readonly LiveViewingStreamPort: unknown }>([
+      "factory",
+      "liveViewing",
+      "ports",
+      "LiveViewingStreamPort.ts",
+    ]),
+    importServerModule<{ readonly LiveViewingPolicyPort: unknown }>([
+      "factory",
+      "liveViewing",
+      "ports",
+      "LiveViewingPolicyPort.ts",
+    ]),
+    importServerModule<{
+      readonly makeFakeOrgRolePolicyPort: () => {
+        readonly setActorRoles: (
+          projectId: ProjectId,
+          actorId: SteeringAuthorId,
+          roles: ReadonlyArray<string>,
+        ) => void;
+        readonly layer: DynamicServiceLayer;
+      };
+    }>(["factory", "e", "fakes", "FakeEPorts.ts"]),
+  ]);
+
+  // 1. Start the REAL HMAC-authenticated loopback relay server from LiveViewingRelayService.
+  const relayServer = await relayServiceMod.startLoopbackRelayServer({
+    relayId,
+    ...(relayHopSimulatedDelayMs > 0 ? { extraHopDelayMs: relayHopSimulatedDelayMs } : {}),
+  });
+
+  const PROJECT_ID = ProjectId.make("proj-lv2-harness");
+  const RUN_ID = FactoryRunId.make("run-lv2-harness-1");
+  const OWNER_ID = SteeringAuthorId.make("owner:lv2-harness");
+  const VIEWER_ID = SteeringAuthorId.make("viewer:lv2-harness");
+  const SOURCE_ID = CaptureSourceId.make("display:lv2-harness");
+
+  const orgPolicy = fakeEPortsMod.makeFakeOrgRolePolicyPort();
+  orgPolicy.setActorRoles(PROJECT_ID, OWNER_ID, ["owner"]);
+  orgPolicy.setActorRoles(PROJECT_ID, VIEWER_ID, ["pm"]);
+
+  const sqliteLayer = asDynamicLayer(NodeSqliteClient.layer({ filename: ":memory:" }));
+  const baseLayer = Layer.mergeAll(sqliteLayer, orgPolicy.layer);
+  const policyLayer = policyServiceMod.layer.pipe(Layer.provide(baseLayer));
+  const relayLayer = relayServiceMod.layerWith({
+    relayId: relayServer.relayId,
+    signingSecret: relayServer.signingSecret,
+    relayEndpointUrl: relayServer.forwardUrl,
+  });
+  const managerLayer = sessionManagerMod.layer.pipe(
+    Layer.provide(Layer.mergeAll(policyLayer, relayLayer)),
+  );
+  const httpLayer = httpHandlerMod
+    .layerWith({
+      authenticateRequest: (req) =>
+        Effect.sync(() => {
+          const subject = req.headers["x-lv-subject"];
+          if (typeof subject !== "string" || subject.trim().length === 0) {
+            return Option.none();
+          }
+          const scopes =
+            req.headers["x-lv-operate"] === "true"
+              ? [AuthOrchestrationReadScope, AuthOrchestrationOperateScope]
+              : [AuthOrchestrationReadScope];
+          return Option.some({ subject, scopes });
+        }),
+    })
+    .pipe(Layer.provide(Layer.mergeAll(baseLayer, managerLayer, relayLayer)));
+
+  const fullLayer = Layer.mergeAll(baseLayer, policyLayer, relayLayer, managerLayer, httpLayer);
 
   const clientAgent = new NodeHttp.Agent({ keepAlive: true, maxSockets: 8 });
-  const relayToViewerAgent = new NodeHttp.Agent({ keepAlive: true, maxSockets: 8 });
+  let viewerVerifiedFrames = 0;
+  let intentionalDisconnectsExecuted = 0;
 
-  // 1. Viewer receiver loopback HTTP server (handles both /clock-sync and /viewer/deliver).
-  const viewerServer = NodeHttp.createServer((req, res) => {
-    void (async () => {
-      if (req.method === "GET" && req.url === "/clock-sync") {
-        const serverReceivedAtMs = wallNowMs();
-        const serverSentAtMs = wallNowMs();
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(encodeClockSyncJson({ serverReceivedAtMs, serverSentAtMs }));
-        return;
-      }
-
-      if (req.method === "POST" && req.url === "/viewer/deliver") {
-        try {
-          const raw = await readBody(req);
-          const decoded = decodeViewerDeliverRequest(raw);
-          const bytes = Buffer.from(decoded.payloadBase64, "base64");
-          if (sha256Hex(bytes) !== decoded.payloadSha256) {
-            res.writeHead(422, { "content-type": "application/json" });
-            res.end('{"error":"payload_digest_mismatch"}');
-            return;
-          }
-          viewerVerifiedFrames += 1;
-          const receipt: ViewerDeliverReceipt = {
-            displayedFrameAtMs: Math.round(wallNowMs()),
-            verifiedBytes: bytes.byteLength,
-            relayHopCount: decoded.relayHopCount,
-            relayId: decoded.relayId,
-          };
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(encodeViewerDeliverReceipt(receipt));
-        } catch {
-          res.writeHead(400, { "content-type": "application/json" });
-          res.end('{"error":"invalid_viewer_delivery_request"}');
-        }
-        return;
-      }
-
-      res.writeHead(404, { "content-type": "application/json" });
-      res.end('{"error":"not_found"}');
-    })();
-  });
-
-  const viewerPort = await listenEphemeralLoopback(viewerServer);
-  const viewerBaseUrl = `http://127.0.0.1:${viewerPort}`;
-  const viewerClockSyncUrl = `${viewerBaseUrl}/clock-sync`;
-  const viewerDeliverUrl = `${viewerBaseUrl}/viewer/deliver`;
-
-  // 2. Two-hop HMAC-authenticated loopback relay server forwarding verified frames to viewerServer.
-  const relayServer = NodeHttp.createServer((req, res) => {
-    void (async () => {
-      if (req.method !== "POST" || req.url !== "/relay/forward") {
-        res.writeHead(404, { "content-type": "application/json" });
-        res.end('{"error":"not_found"}');
-        return;
-      }
-
-      try {
-        const raw = await readBody(req);
-        const envelope = decodeSignedEnvelope(raw);
-        if (!verifyEnvelope(envelope, signingSecret)) {
-          relayRejectedFrames += 1;
-          res.writeHead(403, { "content-type": "application/json" });
-          res.end('{"error":"invalid_relay_hmac"}');
-          return;
-        }
-
-        if (relayHopSimulatedDelayMs > 0) {
-          await Effect.runPromise(Effect.sleep(Duration.millis(relayHopSimulatedDelayMs)));
-        }
-
-        relayVerifiedFrames += 1;
-        const forwardBody = encodeViewerDeliverRequest({
-          trialIndex: envelope.payload.trialIndex,
-          networkPath: "relayed",
-          traceId: envelope.payload.traceId,
-          visibleActionAtMs: envelope.payload.visibleActionAtMs,
-          payloadSha256: envelope.payload.payloadSha256,
-          payloadBase64: envelope.payload.payloadBase64,
-          relayHopCount: 1,
-          relayId,
-        });
-        const downstream = await httpRequestLoopback(
-          viewerDeliverUrl,
-          "POST",
-          relayToViewerAgent,
-          forwardBody,
-        );
-        res.writeHead(downstream.statusCode, { "content-type": "application/json" });
-        res.end(downstream.body);
-      } catch {
-        relayRejectedFrames += 1;
-        res.writeHead(400, { "content-type": "application/json" });
-        res.end('{"error":"malformed_relay_envelope"}');
-      }
-    })();
-  });
-
-  let relayPort = 0;
   try {
-    relayPort = await listenEphemeralLoopback(relayServer);
-    const relayForwardUrl = `http://127.0.0.1:${relayPort}/relay/forward`;
+    return await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const runChildPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+          yield* authMigrationsMod.runLiveViewingAuthMigrations();
+          const policy = yield* yieldDynamicService<{
+            readonly setProjectEnabled: (input: {
+              readonly projectId: ProjectId;
+              readonly enabled: boolean;
+              readonly actorId: SteeringAuthorId;
+            }) => Effect.Effect<void, FactoryLiveViewingError>;
+            readonly grantRunViewerAccess: (input: {
+              readonly projectId: ProjectId;
+              readonly runId: FactoryRunId;
+              readonly viewerId: SteeringAuthorId;
+              readonly grantedBy: SteeringAuthorId;
+            }) => Effect.Effect<void, FactoryLiveViewingError>;
+            readonly issueMediaGrant: (input: {
+              readonly projectId: ProjectId;
+              readonly runId: FactoryRunId;
+              readonly viewerId: SteeringAuthorId;
+              readonly networkPath: LiveViewingNetworkPath;
+            }) => Effect.Effect<
+              { readonly grantId: string; readonly accessToken: string },
+              FactoryLiveViewingError
+            >;
+          }>(policyPortMod.LiveViewingPolicyPort);
+          const stream = yield* yieldDynamicService<{
+            readonly startSession: (input: {
+              readonly grantId: string;
+              readonly accessToken: string;
+              readonly captureSourceId: CaptureSourceId;
+            }) => Effect.Effect<{ readonly sessionId: string }, FactoryLiveViewingError>;
+            readonly reportStreamEvent: (input: {
+              readonly sessionId: string;
+              readonly kind: "disconnect" | "reconnected";
+              readonly detail?: string;
+            }) => Effect.Effect<void, FactoryLiveViewingError>;
+          }>(streamPortMod.LiveViewingStreamPort);
+          const httpGateway = yield* yieldDynamicService<{
+            readonly handleRequest: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<
+              Option.Option<{
+                readonly status: number;
+                readonly headers: Record<string, string>;
+                readonly body: unknown;
+              }>
+            >;
+          }>(gatewaysMod.LiveViewingHttpGateway);
 
-    const runPathDistribution = async (
-      networkPath: LiveViewingNetworkPath,
-    ): Promise<{
-      readonly measurement: LiveViewingPathMeasurement;
-      readonly clockSync: LvClockSyncMeasurement;
-    }> => {
-      const clockSync = await measureSessionClockOffset(
-        viewerClockSyncUrl,
-        networkPath,
-        clockSyncProbes,
-        clientAgent,
-      );
-      const totalTrials = includedSamplesPerPath + intentionalDisconnectTrialsPerPath;
-      const disconnectIndices = computeIntentionalDisconnectIndices(
-        totalTrials,
-        intentionalDisconnectTrialsPerPath,
-      );
+          yield* policy.setProjectEnabled({
+            projectId: PROJECT_ID,
+            enabled: true,
+            actorId: OWNER_ID,
+          });
+          yield* policy.grantRunViewerAccess({
+            projectId: PROJECT_ID,
+            runId: RUN_ID,
+            viewerId: VIEWER_ID,
+            grantedBy: OWNER_ID,
+          });
 
-      const includedLatencies: Array<number> = [];
-      const misses: Array<LiveViewingLatencySample> = [];
-      const exclusionsByReason: Record<string, number> = {};
-      let excludedCount = 0;
-
-      for (let sampleIndex = 0; sampleIndex < totalTrials; sampleIndex += 1) {
-        if (disconnectIndices.has(sampleIndex)) {
-          excludedCount += 1;
-          exclusionsByReason["intentional_disconnect"] =
-            (exclusionsByReason["intentional_disconnect"] ?? 0) + 1;
-          continue;
-        }
-
-        const traceId = TrimmedNonEmptyString.make(`lv2-${networkPath}-trial-${sampleIndex}`);
-        const visibleActionAtMs = Math.round(wallNowMs());
-        const startPerf = NodePerfHooks.performance.now();
-
-        let receipt: ViewerDeliverReceipt;
-        if (networkPath === "local") {
-          const requestBody = encodeViewerDeliverRequest({
-            trialIndex: sampleIndex,
+          const localGrant = yield* policy.issueMediaGrant({
+            projectId: PROJECT_ID,
+            runId: RUN_ID,
+            viewerId: VIEWER_ID,
             networkPath: "local",
-            traceId,
-            visibleActionAtMs,
-            payloadSha256: samplePayloadSha256,
-            payloadBase64: samplePayloadBase64,
-            relayHopCount: 0,
-            relayId: null,
           });
-          const res = await httpRequestLoopback(viewerDeliverUrl, "POST", clientAgent, requestBody);
-          if (res.statusCode !== 200) {
-            throw new Error(`Local trial ${sampleIndex} failed with HTTP ${res.statusCode}.`);
-          }
-          receipt = decodeViewerDeliverReceipt(res.body);
-        } else {
-          const envelope = signEnvelope(
-            {
-              envelopeSeq: sampleIndex + 1,
-              relayId,
-              trialIndex: sampleIndex,
-              traceId,
-              visibleActionAtMs,
-              payloadSha256: samplePayloadSha256,
-              payloadBase64: samplePayloadBase64,
-            },
-            signingSecret,
-          );
-          const res = await httpRequestLoopback(
-            relayForwardUrl,
-            "POST",
-            clientAgent,
-            encodeSignedEnvelope(envelope),
-          );
-          if (res.statusCode !== 200) {
-            throw new Error(`Relayed trial ${sampleIndex} failed with HTTP ${res.statusCode}.`);
-          }
-          receipt = decodeViewerDeliverReceipt(res.body);
-        }
-
-        const measuredLatencyMs = round3(Math.max(0, NodePerfHooks.performance.now() - startPerf));
-        const displayedFrameAtMs = Math.max(
-          0,
-          Math.round(Math.max(receipt.displayedFrameAtMs, visibleActionAtMs + measuredLatencyMs)),
-        );
-        includedLatencies.push(measuredLatencyMs);
-
-        if (measuredLatencyMs > targetP95Ms) {
-          misses.push({
-            sampleIndex,
-            networkPath,
-            visibleActionAtMs,
-            displayedFrameAtMs,
-            clockOffsetMs: clockSync.offsetMs,
-            latencyMs: measuredLatencyMs,
-            excluded: false,
-            exclusionReason: null,
-            traceId,
+          const localSession = yield* stream.startSession({
+            grantId: localGrant.grantId,
+            accessToken: localGrant.accessToken,
+            captureSourceId: SOURCE_ID,
           });
-        }
-      }
 
-      const p95Ms = computeNearestRankP95(includedLatencies);
-      const maxMs = includedLatencies.length > 0 ? round3(Math.max(...includedLatencies)) : 0;
-      const measurement: LiveViewingPathMeasurement = {
-        networkPath,
-        targetP95Ms,
-        totalTrials,
-        includedSamples: includedLatencies.length,
-        excludedCount,
-        exclusionsByReason,
-        p95Ms,
-        maxMs,
-        missCount: misses.length,
-        misses,
-        passed: includedLatencies.length > 0 && p95Ms < targetP95Ms,
-      };
-      if (!isValidPathMeasurement(measurement)) {
-        throw new Error(`Generated ${networkPath} measurement failed contract schema validation.`);
-      }
-      return { measurement, clockSync };
-    };
+          const relayedGrant = yield* policy.issueMediaGrant({
+            projectId: PROJECT_ID,
+            runId: RUN_ID,
+            viewerId: VIEWER_ID,
+            networkPath: "relayed",
+          });
+          const relayedSession = yield* stream.startSession({
+            grantId: relayedGrant.grantId,
+            accessToken: relayedGrant.accessToken,
+            captureSourceId: SOURCE_ID,
+          });
 
-    // Measure local and relayed distributions completely independently.
-    const localRun = await runPathDistribution("local");
-    const relayedRun = await runPathDistribution("relayed");
+          // Mount a real loopback HTTP server forwarding /api/factory/live-viewing/* directly into LiveViewingHttpGateway!
+          const appServer = NodeHttp.createServer((req, res) => {
+            void (async () => {
+              if (req.method === "GET" && req.url === "/clock-sync") {
+                const serverReceivedAtMs = wallNowMs();
+                const serverSentAtMs = wallNowMs();
+                res.writeHead(200, { "content-type": "application/json" });
+                res.end(encodeClockSyncJson({ serverReceivedAtMs, serverSentAtMs }));
+                return;
+              }
 
-    const independentDistributionsVerified =
-      localRun.measurement.networkPath === "local" &&
-      relayedRun.measurement.networkPath === "relayed" &&
-      localRun.measurement.includedSamples >= includedSamplesPerPath &&
-      relayedRun.measurement.includedSamples >= includedSamplesPerPath &&
-      relayVerifiedFrames === relayedRun.measurement.includedSamples &&
-      relayRejectedFrames === 0 &&
-      viewerVerifiedFrames ===
-        localRun.measurement.includedSamples + relayedRun.measurement.includedSamples;
+              try {
+                const rawBody =
+                  req.method === "POST" || req.method === "PUT" ? await readBody(req) : undefined;
+                const webReq = new Request(`http://127.0.0.1${req.url ?? "/"}`, {
+                  method: req.method ?? "GET",
+                  headers: req.headers as Record<string, string>,
+                  ...(rawBody !== undefined ? { body: rawBody } : {}),
+                });
+                const effectReq = HttpServerRequest.fromWeb(webReq);
+                const maybeResp = await runChildPromise(httpGateway.handleRequest(effectReq));
+                if (Option.isNone(maybeResp)) {
+                  res.writeHead(404, { "content-type": "application/json" });
+                  res.end('{"error":"not_found"}');
+                  return;
+                }
+                const resp = maybeResp.value as {
+                  readonly status: number;
+                  readonly headers: Record<string, string>;
+                  readonly body: {
+                    readonly _tag?: string;
+                    readonly body?: Uint8Array;
+                  };
+                };
+                res.writeHead(resp.status, resp.headers);
+                if (resp.body?._tag === "Uint8Array" && resp.body.body instanceof Uint8Array) {
+                  res.end(Buffer.from(resp.body.body));
+                } else {
+                  res.end();
+                }
+              } catch (err) {
+                res.writeHead(500, { "content-type": "application/json" });
+                res.end(JSON.stringify({ error: "harness_server_error", message: String(err) }));
+              }
+            })();
+          });
 
-    const baseReport = {
-      certificationStatus: "LOCAL_ONLY" as const,
-      externalTrialsStatus: "PENDING_EXTERNAL" as const,
-      releaseGateClaimed: false as const,
-      targetP95Ms,
-      local: localRun.measurement,
-      relayed: relayedRun.measurement,
-      localClockSync: localRun.clockSync,
-      relayedClockSync: relayedRun.clockSync,
-      relayId,
-      relayVerifiedFrames,
-      relayRejectedFrames,
-      viewerVerifiedFrames,
-      independentDistributionsVerified,
-      passed:
-        independentDistributionsVerified &&
-        localRun.measurement.passed &&
-        relayedRun.measurement.passed,
-    };
+          const appPort = yield* Effect.promise(() => listenEphemeralLoopback(appServer));
+          const appBaseUrl = `http://127.0.0.1:${appPort}`;
+          const clockSyncUrl = `${appBaseUrl}/clock-sync`;
 
-    const evidenceMarkdown = renderLvLatencyEvidenceMarkdown(baseReport);
-    const evidenceSha256 = sha256Hex(evidenceMarkdown);
+          try {
+            const runPathDistribution = async (
+              networkPath: LiveViewingNetworkPath,
+              sessionId: string,
+            ): Promise<{
+              readonly measurement: LiveViewingPathMeasurement;
+              readonly clockSync: LvClockSyncMeasurement;
+            }> => {
+              const clockSync = await measureSessionClockOffset(
+                clockSyncUrl,
+                networkPath,
+                clockSyncProbes,
+                clientAgent,
+              );
+              const totalTrials = includedSamplesPerPath + intentionalDisconnectTrialsPerPath;
+              const disconnectIndices = computeIntentionalDisconnectIndices(
+                totalTrials,
+                intentionalDisconnectTrialsPerPath,
+              );
 
-    return {
-      ...baseReport,
-      evidenceMarkdown,
-      evidenceSha256,
-    };
+              const includedLatencies: Array<number> = [];
+              const misses: Array<LiveViewingLatencySample> = [];
+              const exclusionsByReason: Record<string, number> = {};
+              let excludedCount = 0;
+
+              const framesUrl = `${appBaseUrl}${FACTORY_LIVE_VIEWING_HTTP_PREFIX}/sessions/${sessionId}/frames`;
+              const lastFrameUrl = `${appBaseUrl}${FACTORY_LIVE_VIEWING_HTTP_PREFIX}/sessions/${sessionId}/last-frame?format=binary`;
+              const stateUrl = `${appBaseUrl}${FACTORY_LIVE_VIEWING_HTTP_PREFIX}/sessions/${sessionId}/state`;
+
+              for (let sampleIndex = 0; sampleIndex < totalTrials; sampleIndex += 1) {
+                if (disconnectIndices.has(sampleIndex)) {
+                  // S4-07: Execute a REAL aborted TCP/HTTP disconnect + real stream disconnect/reconnect lifecycle!
+                  await executeRealIntentionalDisconnect(stateUrl, {
+                    "x-lv-subject": VIEWER_ID,
+                  });
+                  await runChildPromise(
+                    stream.reportStreamEvent({
+                      sessionId,
+                      kind: "disconnect",
+                      detail: `intentional_disconnect_trial_${sampleIndex}`,
+                    }),
+                  );
+                  await runChildPromise(
+                    stream.reportStreamEvent({
+                      sessionId,
+                      kind: "reconnected",
+                      detail: `reconnected_after_trial_${sampleIndex}`,
+                    }),
+                  );
+                  intentionalDisconnectsExecuted += 1;
+                  excludedCount += 1;
+                  exclusionsByReason["intentional_disconnect"] =
+                    (exclusionsByReason["intentional_disconnect"] ?? 0) + 1;
+                  continue;
+                }
+
+                const traceId = TrimmedNonEmptyString.make(
+                  `lv2-${networkPath}-trial-${sampleIndex}`,
+                );
+                const payload = makeJpegPayload(framePayloadBytes, sampleIndex + 1);
+                const payloadSha256 = sha256Hex(payload);
+                const visibleActionAtMs = Math.round(wallNowMs());
+                const frame: LiveViewingFrameMeta = {
+                  frameSeq: sampleIndex + 1,
+                  contentSha256: payloadSha256,
+                  capturedAtMs: visibleActionAtMs,
+                  receivedAtMs: visibleActionAtMs,
+                  captureSourceId: SOURCE_ID,
+                  mimeType: TrimmedNonEmptyString.make("image/jpeg"),
+                  byteLength: payload.byteLength,
+                  width: 1280,
+                  height: 720,
+                  isFallbackFrame: false,
+                  label: null,
+                };
+
+                const startPerf = NodePerfHooks.performance.now();
+                const pushRes = await httpRequestLoopback(framesUrl, "POST", clientAgent, {
+                  jsonBody: JSON.stringify({
+                    frame,
+                    payloadBase64: Buffer.from(payload).toString("base64"),
+                    networkPath,
+                    visibleActionAtMs,
+                  }),
+                  extraHeaders: {
+                    "x-lv-subject": OWNER_ID,
+                    "x-lv-operate": "true",
+                  },
+                });
+                if (pushRes.statusCode !== 200) {
+                  throw new FactoryLiveViewingError({
+                    reason: "relay_unavailable",
+                    message: `${networkPath} trial ${sampleIndex} POST /frames failed with HTTP ${pushRes.statusCode}: ${pushRes.body}`,
+                  });
+                }
+
+                // Viewer fetches the live served frame from real LiveViewingHttpHandler /last-frame.
+                const viewRes = await httpRequestLoopback(lastFrameUrl, "GET", clientAgent, {
+                  extraHeaders: {
+                    "x-lv-subject": VIEWER_ID,
+                  },
+                });
+                if (viewRes.statusCode !== 200) {
+                  throw new FactoryLiveViewingError({
+                    reason: "relay_unavailable",
+                    message: `${networkPath} trial ${sampleIndex} GET /last-frame failed with HTTP ${viewRes.statusCode}.`,
+                  });
+                }
+                viewerVerifiedFrames += 1;
+
+                const measuredLatencyMs = round3(
+                  Math.max(0, NodePerfHooks.performance.now() - startPerf),
+                );
+                const displayedFrameAtMs = Math.max(
+                  0,
+                  Math.round(visibleActionAtMs + measuredLatencyMs),
+                );
+                includedLatencies.push(measuredLatencyMs);
+
+                if (measuredLatencyMs > targetP95Ms) {
+                  misses.push({
+                    sampleIndex,
+                    networkPath,
+                    visibleActionAtMs,
+                    displayedFrameAtMs,
+                    clockOffsetMs: clockSync.offsetMs,
+                    latencyMs: measuredLatencyMs,
+                    excluded: false,
+                    exclusionReason: null,
+                    traceId,
+                  });
+                }
+              }
+
+              const p95Ms = computeNearestRankP95(includedLatencies);
+              const maxMs =
+                includedLatencies.length > 0 ? round3(Math.max(...includedLatencies)) : 0;
+              const measurement: LiveViewingPathMeasurement = {
+                networkPath,
+                targetP95Ms,
+                totalTrials,
+                includedSamples: includedLatencies.length,
+                excludedCount,
+                exclusionsByReason,
+                p95Ms,
+                maxMs,
+                missCount: misses.length,
+                misses,
+                passed: includedLatencies.length > 0 && p95Ms < targetP95Ms,
+              };
+              if (!isValidPathMeasurement(measurement)) {
+                throw new FactoryLiveViewingError({
+                  reason: "invalid_input",
+                  message: `Generated ${networkPath} measurement failed contract schema validation.`,
+                });
+              }
+              return { measurement, clockSync };
+            };
+
+            const localRun = yield* Effect.promise(() =>
+              runPathDistribution("local", localSession.sessionId),
+            );
+            const relayedRun = yield* Effect.promise(() =>
+              runPathDistribution("relayed", relayedSession.sessionId),
+            );
+
+            const relayVerifiedFrames = relayServer.getVerifiedCount();
+            const relayRejectedFrames = relayServer.getRejectedCount();
+
+            const independentDistributionsVerified =
+              localRun.measurement.networkPath === "local" &&
+              relayedRun.measurement.networkPath === "relayed" &&
+              localRun.measurement.includedSamples >= includedSamplesPerPath &&
+              relayedRun.measurement.includedSamples >= includedSamplesPerPath &&
+              relayVerifiedFrames === relayedRun.measurement.includedSamples &&
+              relayRejectedFrames === 0 &&
+              viewerVerifiedFrames ===
+                localRun.measurement.includedSamples + relayedRun.measurement.includedSamples;
+
+            const baseReport = {
+              certificationStatus: "LOCAL_ONLY" as const,
+              externalTrialsStatus: "PENDING_EXTERNAL" as const,
+              releaseGateClaimed: false as const,
+              usesProductionServices: true as const,
+              intentionalDisconnectsExecuted,
+              targetP95Ms,
+              local: localRun.measurement,
+              relayed: relayedRun.measurement,
+              localClockSync: localRun.clockSync,
+              relayedClockSync: relayedRun.clockSync,
+              relayId: relayServer.relayId,
+              relayVerifiedFrames,
+              relayRejectedFrames,
+              viewerVerifiedFrames,
+              independentDistributionsVerified,
+              passed:
+                independentDistributionsVerified &&
+                localRun.measurement.passed &&
+                relayedRun.measurement.passed,
+            };
+
+            const evidenceMarkdown = renderLvLatencyEvidenceMarkdown(baseReport);
+            const evidenceSha256 = sha256Hex(evidenceMarkdown);
+
+            return {
+              ...baseReport,
+              evidenceMarkdown,
+              evidenceSha256,
+            } satisfies LvLatencyHarnessReport;
+          } finally {
+            yield* Effect.promise(() => closeServer(appServer));
+          }
+        }).pipe(Effect.provide(fullLayer)),
+      ),
+    );
   } finally {
     clientAgent.destroy();
-    relayToViewerAgent.destroy();
-    if (relayPort > 0) {
-      await closeServer(relayServer);
-    }
-    await closeServer(viewerServer);
+    await relayServer.close();
   }
 };

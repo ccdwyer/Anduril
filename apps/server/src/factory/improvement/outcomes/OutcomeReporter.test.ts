@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { makeFakeOrgRolePolicyPort } from "../../e/fakes/FakeEPorts.ts";
 import { makeFakeFPorts } from "../../f/fakes/FakeFPorts.ts";
 import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
 import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
@@ -80,11 +81,16 @@ describe("OutcomeReporter (F-10)", () => {
         makeRunOutcome("run-base-3", 1.0, ["verifier.timeout.selector_wait"], 3_000),
       ]);
 
+      const orgPolicy = makeFakeOrgRolePolicyPort();
+      orgPolicy.setActorRoles(PROJECT_MAIN, OWNER, ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_CANARY, OWNER, ["owner"]);
+
       const baseLayer = Layer.mergeAll(
         NodeSqliteClient.layer({ filename: ":memory:" }),
         Layer.succeed(FailureMiningPort, fakes.failureMining),
         Layer.succeed(DataSplitPort, fakes.dataSplit),
         Layer.succeed(ProposalStorePort, fakes.proposalStore),
+        orgPolicy.layer,
       );
       const evalLayer = Layer.provideMerge(
         makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
@@ -130,10 +136,10 @@ describe("OutcomeReporter (F-10)", () => {
           clusterId: cluster.clusterId,
           splitManifestId: split.splitManifestId,
           targetKind: "prompt_template",
-          targetRef: "verifier",
+          targetRef: "builder",
           candidatePatchJson: { selectorWaitMs: 3_000 },
           sourceRunIds: [FactoryRunId.make("run-base-1"), FactoryRunId.make("run-base-2")],
-          requestedScope: "single_project",
+          requestedScope: "cross_project_sanitized",
           createdBy: OWNER,
           nowMs: 5_000,
         });
@@ -193,7 +199,7 @@ describe("OutcomeReporter (F-10)", () => {
           evalId: evalReport.evalId,
           ownerId: OWNER,
           decision: "approve",
-          allowedScope: "single_project",
+          allowedScope: "cross_project_sanitized",
           rationale: "Verified held-out eval",
           nowMs: 7_000,
         });
@@ -204,7 +210,7 @@ describe("OutcomeReporter (F-10)", () => {
           canaryProjectId: PROJECT_CANARY,
           rollbackPointer: {
             targetKind: "prompt_template",
-            targetRef: TrimmedNonEmptyString.make("verifier"),
+            targetRef: TrimmedNonEmptyString.make("builder"),
             previousVersion: 1,
             previousContentSha256: SHA_V1,
           },

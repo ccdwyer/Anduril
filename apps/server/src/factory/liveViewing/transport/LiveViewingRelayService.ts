@@ -30,7 +30,7 @@ import {
 
 export const DEFAULT_RELAY_ID = "relay-local-loopback-1" as const;
 
-const DEFAULT_SIGNING_SECRET = "t3-live-viewing-local-loopback-relay-key-v1";
+const generateEphemeralRelaySecret = (): string => NodeCrypto.randomBytes(32).toString("hex");
 
 const RelayEnvelopePayloadSchema = Schema.Struct({
   envelopeSeq: NonNegativeInt,
@@ -142,6 +142,7 @@ export interface LoopbackRelayServerHandle {
   readonly relayId: string;
   readonly baseUrl: string;
   readonly forwardUrl: string;
+  readonly signingSecret: string;
   readonly getVerifiedCount: () => number;
   readonly getRejectedCount: () => number;
   readonly close: () => Promise<void>;
@@ -202,7 +203,7 @@ export const startLoopbackRelayServer = async (
   options: LoopbackRelayServerOptions = {},
 ): Promise<LoopbackRelayServerHandle> => {
   const relayId = options.relayId ?? DEFAULT_RELAY_ID;
-  const signingSecret = options.signingSecret ?? DEFAULT_SIGNING_SECRET;
+  const signingSecret = options.signingSecret ?? generateEphemeralRelaySecret();
   const extraHopDelayMs = options.extraHopDelayMs ?? 0;
 
   let verifiedCount = 0;
@@ -290,6 +291,7 @@ export const startLoopbackRelayServer = async (
     relayId,
     baseUrl,
     forwardUrl: `${baseUrl}/relay/forward`,
+    signingSecret,
     getVerifiedCount: () => verifiedCount,
     getRejectedCount: () => rejectedCount,
     close: () =>
@@ -328,7 +330,7 @@ export interface LiveViewingRelayServiceOptions {
 
 const makeRelayService = (options: LiveViewingRelayServiceOptions = {}) => {
   const relayId = options.relayId ?? DEFAULT_RELAY_ID;
-  const signingSecret = options.signingSecret ?? DEFAULT_SIGNING_SECRET;
+  const signingSecret = options.signingSecret ?? generateEphemeralRelaySecret();
   const isRelayAvailable = options.isRelayAvailable ?? (() => true);
   let envelopeSeq = 0;
 

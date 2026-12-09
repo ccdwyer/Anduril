@@ -20,10 +20,10 @@ import {
   DEFAULT_MIN_REQUIRED_CASES,
   type MatchedCaseOutcome,
   computeOfflineEvalVerdict,
-  defaultMatchedCaseEvaluator,
   layer as offlineEvaluatorLayer,
   layerWith as offlineEvaluatorLayerWith,
   makeDatasetCaseEvaluator,
+  makeDeterministicTestCaseEvaluator,
   makeLayer as makeOfflineEvaluatorLayer,
 } from "./OfflineEvaluator.ts";
 
@@ -353,6 +353,32 @@ describe("OfflineEvaluator (F-7)", () => {
           }),
         );
         assert.strictEqual(err.reason, "split_role_mismatch");
+
+        // S4-19: Returning fewer outcomes than held-out descriptors yields inconclusive (never pass).
+        casesByProposal.set(proposal.proposalId, [
+          {
+            caseId: "run-eval-1",
+            baselinePassed: false,
+            candidatePassed: true,
+            groundTruthPassed: true,
+            baselineCostUsd: 1.0,
+            candidateCostUsd: 0.9,
+          },
+          {
+            caseId: "run-eval-2",
+            baselinePassed: false,
+            candidatePassed: true,
+            groundTruthPassed: true,
+            baselineCostUsd: 1.0,
+            candidateCostUsd: 0.9,
+          },
+        ]);
+        const partialReport = yield* evaluator.evaluateProposal({
+          proposalId: proposal.proposalId,
+          minRequiredCases: 2,
+          nowMs: 6_000,
+        });
+        assert.strictEqual(partialReport.verdict, "inconclusive");
       }).pipe(
         Effect.provide(customLayer),
         Effect.andThen(
@@ -360,13 +386,14 @@ describe("OfflineEvaluator (F-7)", () => {
             yield* runEvaluationMigrations();
             const evaluator = yield* OfflineEvalPort;
             const { proposal } = yield* setupProposalAndSplit;
-            const report = yield* evaluator.evaluateProposal({
+            // S4-03: Default production offlineEvaluatorLayer (no caseRunner) MUST fail closed as inconclusive!
+            const prodReport = yield* evaluator.evaluateProposal({
               proposalId: proposal.proposalId,
+              minRequiredCases: 1,
               nowMs: 9_000,
             });
-            assert.strictEqual(report.verdict, "pass");
-            assert.strictEqual(report.matchedCaseCount, 6);
-            assert.strictEqual(report.minRequiredCases, DEFAULT_MIN_REQUIRED_CASES);
+            assert.strictEqual(prodReport.verdict, "inconclusive");
+            assert.strictEqual(prodReport.matchedCaseCount, 0);
             assert.strictEqual(
               computeOfflineEvalVerdict({
                 matchedCaseCount: 6,
@@ -378,7 +405,7 @@ describe("OfflineEvaluator (F-7)", () => {
               }),
               "pass",
             );
-            assert.isDefined(defaultMatchedCaseEvaluator);
+            assert.isDefined(makeDeterministicTestCaseEvaluator);
             assert.isDefined(offlineEvaluatorLayerWith);
           }).pipe(
             Effect.provide(
@@ -390,6 +417,35 @@ describe("OfflineEvaluator (F-7)", () => {
                     NodeSqliteClient.layer({ filename: ":memory:" }),
                     Layer.succeed(DataSplitPort, defaultFakes.dataSplit),
                     Layer.succeed(ProposalStorePort, defaultFakes.proposalStore),
+                  ),
+                );
+              })(),
+            ),
+          ),
+        ),
+        Effect.andThen(
+          Effect.gen(function* () {
+            yield* runEvaluationMigrations();
+            const evaluator = yield* OfflineEvalPort;
+            const { proposal } = yield* setupProposalAndSplit;
+            // Explicit deterministic test helper passes when wired via layerWith({ caseRunner }).
+            const testReport = yield* evaluator.evaluateProposal({
+              proposalId: proposal.proposalId,
+              nowMs: 9_500,
+            });
+            assert.strictEqual(testReport.verdict, "pass");
+            assert.strictEqual(testReport.matchedCaseCount, 6);
+            assert.strictEqual(testReport.minRequiredCases, DEFAULT_MIN_REQUIRED_CASES);
+          }).pipe(
+            Effect.provide(
+              (() => {
+                const helperFakes = makeFakeFPorts();
+                return Layer.provideMerge(
+                  offlineEvaluatorLayerWith({ caseRunner: makeDeterministicTestCaseEvaluator() }),
+                  Layer.mergeAll(
+                    NodeSqliteClient.layer({ filename: ":memory:" }),
+                    Layer.succeed(DataSplitPort, helperFakes.dataSplit),
+                    Layer.succeed(ProposalStorePort, helperFakes.proposalStore),
                   ),
                 );
               })(),

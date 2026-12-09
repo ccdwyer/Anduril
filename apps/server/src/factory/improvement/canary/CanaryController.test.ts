@@ -159,6 +159,8 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
       const fakes = makeFakeFPorts();
       const orgPolicy = makeFakeOrgRolePolicyPort();
       orgPolicy.setActorRoles(PROJECT_MAIN, OWNER, ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_CANARY, OWNER, ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_CONTROL, OWNER, ["owner"]);
       orgPolicy.setActorRoles(PROJECT_MAIN, PM, ["pm"]);
       const auditLog = makeFakeAuditLogPort();
 
@@ -233,7 +235,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           targetRef: "verifier",
           candidatePatchJson: { templateVersion: 2 },
           sourceRunIds: [FactoryRunId.make("run-form-1")],
-          requestedScope: "single_project",
+          requestedScope: "cross_project_sanitized",
           createdBy: OWNER,
           nowMs: 2_000,
         });
@@ -265,15 +267,15 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         );
         assert.strictEqual(unapprovedErr.reason, "owner_decision_required");
 
-        // Owner approves single_project scope.
+        // Owner approves cross_project_sanitized scope so pilot canary on PROJECT_CANARY is allowed.
         yield* canary.recordOwnerDecision({
           projectId: PROJECT_MAIN,
           proposalId: proposal.proposalId,
           evalId: evalReport.evalId,
           ownerId: OWNER,
           decision: "approve",
-          allowedScope: "single_project",
-          rationale: "Approved for single-project canary pilot",
+          allowedScope: "cross_project_sanitized",
+          rationale: "Approved for pilot canary rollout",
           nowMs: 4_000,
         });
 
@@ -427,6 +429,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
       const fakes = makeFakeFPorts();
       const orgPolicy = makeFakeOrgRolePolicyPort();
       orgPolicy.setActorRoles(PROJECT_MAIN, OWNER, ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_CANARY, OWNER, ["owner"]);
       orgPolicy.setActorRoles(PROJECT_MAIN, PM, ["pm"]);
       const auditLog = makeFakeAuditLogPort();
 
@@ -554,7 +557,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           targetRef: WF_ID,
           candidatePatchJson: { workflowVersion: 2 },
           sourceRunIds: [FactoryRunId.make("run-form-wf-1")],
-          requestedScope: "single_project",
+          requestedScope: "cross_project_sanitized",
           createdBy: OWNER,
           nowMs: 2_000,
         });
@@ -570,7 +573,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           evalId: evalReport.evalId,
           ownerId: OWNER,
           decision: "approve",
-          allowedScope: "single_project",
+          allowedScope: "cross_project_sanitized",
           rationale: "Approve workflow canary",
           nowMs: 4_000,
         });
@@ -618,6 +621,240 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         assert.strictEqual(Option.getOrThrow(revertedCanaryWf).definition.version, 1);
         assert.isDefined(canaryControllerLayerWith);
       }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "S4-05, S4-17 & S4-23: binds rollbackPointer to proposal, enforces allowedScope, blocks stale evals and concurrent active canaries, mandates actorId on rollback, and fails closed without OrgRolePolicyPort",
+    () => {
+      const casesByProposal = new Map<ProposalId, ReadonlyArray<MatchedCaseOutcome>>();
+      const fakes = makeFakeFPorts();
+      const orgPolicy = makeFakeOrgRolePolicyPort();
+      orgPolicy.setActorRoles(PROJECT_MAIN, OWNER, ["owner"]);
+
+      const baseLayer = Layer.mergeAll(
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+        Layer.succeed(DataSplitPort, fakes.dataSplit),
+        Layer.succeed(ProposalStorePort, fakes.proposalStore),
+        orgPolicy.layer,
+      );
+      const evalLayer = Layer.provideMerge(
+        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        baseLayer,
+      );
+      const fullLayer = Layer.provideMerge(canaryControllerLayer, evalLayer);
+
+      return Effect.gen(function* () {
+        yield* runEvaluationMigrations();
+        const dataSplit = yield* DataSplitPort;
+        const proposalStore = yield* ProposalStorePort;
+        const evaluator = yield* OfflineEvalPort;
+        const canary = yield* CanaryVersionOverridePort;
+
+        const split = yield* dataSplit.createDisjointSplit({
+          projectId: PROJECT_MAIN,
+          proposalFormationRunIds: [FactoryRunId.make("run-f1")],
+          heldOutEvalRunIds: [
+            FactoryRunId.make("run-eval-1"),
+            FactoryRunId.make("run-eval-2"),
+            FactoryRunId.make("run-eval-3"),
+            FactoryRunId.make("run-eval-4"),
+            FactoryRunId.make("run-eval-5"),
+          ],
+          canaryProjectIds: [PROJECT_MAIN, PROJECT_CANARY, PROJECT_CONTROL],
+          nowMs: 1_000,
+        });
+
+        const proposal = yield* proposalStore.createProposal({
+          projectId: PROJECT_MAIN,
+          clusterId: FailureClusterId.make("cluster:s4-05"),
+          splitManifestId: split.splitManifestId,
+          targetKind: "prompt_template",
+          targetRef: "builder",
+          candidatePatchJson: { check: true },
+          sourceRunIds: [FactoryRunId.make("run-f1")],
+          requestedScope: "single_project",
+          createdBy: OWNER,
+          nowMs: 2_000,
+        });
+
+        casesByProposal.set(proposal.proposalId, makePassingCases());
+        const passEval = yield* evaluator.evaluateProposal({
+          proposalId: proposal.proposalId,
+          nowMs: 3_000,
+        });
+        yield* canary.recordOwnerDecision({
+          projectId: PROJECT_MAIN,
+          proposalId: proposal.proposalId,
+          evalId: passEval.evalId,
+          ownerId: OWNER,
+          decision: "approve",
+          allowedScope: "single_project",
+          rationale: "Single-project approval",
+          nowMs: 4_000,
+        });
+
+        // S4-05: rollbackPointer.targetRef mismatch returns invalid_input.
+        const mismatchErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: proposal.proposalId,
+            canaryProjectId: PROJECT_MAIN,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("different-template"),
+              previousVersion: 1,
+              previousContentSha256: SHA_V1,
+            },
+            candidateVersion: 2,
+            candidateContentSha256: SHA_V2,
+            actorId: OWNER,
+            nowMs: 4_100,
+          }),
+        );
+        assert.strictEqual(mismatchErr.reason, "invalid_input");
+
+        // S4-05: single_project allowedScope rejects different canaryProjectId.
+        const scopeErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: proposal.proposalId,
+            canaryProjectId: PROJECT_CANARY,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("builder"),
+              previousVersion: 1,
+              previousContentSha256: SHA_V1,
+            },
+            candidateVersion: 2,
+            candidateContentSha256: SHA_V2,
+            actorId: OWNER,
+            nowMs: 4_200,
+          }),
+        );
+        assert.strictEqual(scopeErr.reason, "not_permitted");
+
+        // Start valid single-project canary on PROJECT_MAIN.
+        const activeRollout = yield* canary.startCanary({
+          projectId: PROJECT_MAIN,
+          proposalId: proposal.proposalId,
+          canaryProjectId: PROJECT_MAIN,
+          rollbackPointer: {
+            targetKind: "prompt_template",
+            targetRef: TrimmedNonEmptyString.make("builder"),
+            previousVersion: 1,
+            previousContentSha256: SHA_V1,
+          },
+          candidateVersion: 2,
+          candidateContentSha256: SHA_V2,
+          actorId: OWNER,
+          nowMs: 4_300,
+        });
+        assert.strictEqual(activeRollout.status, "active");
+
+        // S4-17: Concurrent active canary on same target rejected by partial unique index!
+        const dupActiveErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: proposal.proposalId,
+            canaryProjectId: PROJECT_MAIN,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("builder"),
+              previousVersion: 1,
+              previousContentSha256: SHA_V1,
+            },
+            candidateVersion: 3,
+            candidateContentSha256: SHA_V2,
+            actorId: OWNER,
+            nowMs: 4_400,
+          }),
+        );
+        assert.strictEqual(dupActiveErr.reason, "invalid_input");
+
+        // S4-17: Missing actorId on rollback is refused (never skips assertCanManualRollback).
+        const missingActorErr = yield* Effect.flip(
+          canary.rollback(activeRollout.rolloutId, "no actor", undefined, 4_500),
+        );
+        assert.strictEqual(missingActorErr.reason, "not_permitted");
+
+        // Clean rollback with OWNER succeeds.
+        yield* canary.rollback(activeRollout.rolloutId, "done", OWNER, 4_600);
+
+        // S4-17: Newer failing eval supersedes earlier approved eval and blocks startCanary!
+        casesByProposal.set(proposal.proposalId, [
+          {
+            caseId: "run-eval-1",
+            baselinePassed: false,
+            candidatePassed: true,
+            groundTruthPassed: false,
+            baselineCostUsd: 1.0,
+            candidateCostUsd: 0.9,
+          },
+          ...makePassingCases().slice(1),
+        ]);
+        const newerFailEval = yield* evaluator.evaluateProposal({
+          proposalId: proposal.proposalId,
+          nowMs: 5_000,
+        });
+        assert.strictEqual(newerFailEval.verdict, "fail_false_pass_increase");
+
+        const staleEvalErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: proposal.proposalId,
+            canaryProjectId: PROJECT_MAIN,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("builder"),
+              previousVersion: 1,
+              previousContentSha256: SHA_V1,
+            },
+            candidateVersion: 3,
+            candidateContentSha256: SHA_V2,
+            actorId: OWNER,
+            nowMs: 5_100,
+          }),
+        );
+        assert.strictEqual(staleEvalErr.reason, "eval_not_passed");
+      }).pipe(
+        Effect.provide(fullLayer),
+        Effect.andThen(
+          Effect.gen(function* () {
+            yield* runEvaluationMigrations();
+            const canary = yield* CanaryVersionOverridePort;
+            const err = yield* Effect.flip(
+              canary.recordOwnerDecision({
+                projectId: PROJECT_MAIN,
+                proposalId: "prop:missing-policy" as ProposalId,
+                evalId: "eval:1" as never,
+                ownerId: OWNER,
+                decision: "approve",
+                allowedScope: "single_project",
+                rationale: "Should fail closed",
+                nowMs: 1_000,
+              }),
+            );
+            assert.strictEqual(err.reason, "not_permitted");
+          }).pipe(
+            Effect.provide(
+              (() => {
+                const noPolicyFakes = makeFakeFPorts();
+                const noPolicyBase = Layer.mergeAll(
+                  NodeSqliteClient.layer({ filename: ":memory:" }),
+                  Layer.succeed(DataSplitPort, noPolicyFakes.dataSplit),
+                  Layer.succeed(ProposalStorePort, noPolicyFakes.proposalStore),
+                );
+                const noPolicyEval = Layer.provideMerge(
+                  makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(new Map())),
+                  noPolicyBase,
+                );
+                return Layer.provideMerge(canaryControllerLayer, noPolicyEval);
+              })(),
+            ),
+          ),
+        ),
+      );
     },
   );
 });

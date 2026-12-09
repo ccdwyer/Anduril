@@ -161,6 +161,40 @@ describe("ProposalSanitizer", () => {
               candidatePatchJson: { note: `Specific to ${PROJECT_ID}` },
             },
           },
+          {
+            expectedCode: "cross_project_raw_project_id",
+            secretSnippet: PROJECT_ID,
+            input: {
+              projectId: PROJECT_ID,
+              requestedScope: "single_project" as const,
+              targetRef: "prompts/a11y.v2",
+              candidatePatchJson: { note: `Single-scope leak of ${PROJECT_ID}` },
+            },
+          },
+          {
+            expectedCode: "local_path_macos",
+            secretSnippet: `file://${macosUserPath}`,
+            input: {
+              projectId: PROJECT_ID,
+              requestedScope: "single_project" as const,
+              targetRef: "prompts/a11y.v2",
+              candidatePatchJson: { uri: `file://${macosUserPath}` },
+            },
+          },
+          {
+            expectedCode: "secret_jwt_token",
+            secretSnippet:
+              "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+            input: {
+              projectId: PROJECT_ID,
+              requestedScope: "single_project" as const,
+              targetRef: "prompts/a11y.v2",
+              candidatePatchJson: {
+                token:
+                  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+              },
+            },
+          },
         ] as const;
 
         for (const testCase of unsafeCases) {

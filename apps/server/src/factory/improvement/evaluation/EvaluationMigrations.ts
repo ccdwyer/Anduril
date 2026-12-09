@@ -179,9 +179,21 @@ const migration0002PromotionsAndCanaries = Effect.gen(function* () {
   `;
 });
 
+const migration0003ActiveCanaryUniqueness = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  // S4-17: Prevent concurrent active canaries targeting the same (canary_project_id, target_kind, target_ref).
+  yield* sql`
+    CREATE UNIQUE INDEX factory_canary_rollouts_unique_active_target
+    ON factory_canary_rollouts (canary_project_id, target_kind, target_ref)
+    WHERE status = 'active'
+  `;
+});
+
 const EVALUATION_MIGRATIONS = {
   "1_OfflineEvaluations": migration0001OfflineEvaluations,
   "2_PromotionsAndCanaries": migration0002PromotionsAndCanaries,
+  "3_ActiveCanaryUniqueness": migration0003ActiveCanaryUniqueness,
 };
 
 const loader = Migrator.fromRecord(EVALUATION_MIGRATIONS);

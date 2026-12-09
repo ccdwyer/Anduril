@@ -12,12 +12,14 @@ import {
   SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeFakeLiveViewingPorts } from "../fakes/FakeLiveViewingPorts.ts";
 import { LiveViewingPolicyPort } from "../ports/LiveViewingPolicyPort.ts";
@@ -382,7 +384,11 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
         assert.isTrue(Option.isSome(storedAfterStop));
         if (Option.isSome(storedAfterStop)) {
           assert.strictEqual(storedAfterStop.value.session.state, "source_change_stopped");
-          assert.strictEqual(storedAfterStop.value.frame.contentSha256, frame1.contentSha256);
+          // Server recomputes contentSha256 from payloadBytes (S4-14).
+          assert.strictEqual(
+            storedAfterStop.value.frame.contentSha256,
+            NodeCrypto.createHash("sha256").update(authorizedBytes).digest("hex"),
+          );
           assert.strictEqual(storedAfterStop.value.frame.isFallbackFrame, true);
           assert.deepStrictEqual(
             Array.from(storedAfterStop.value.payloadBytes ?? []),
@@ -398,35 +404,39 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
           nowMs: 32_000,
         });
 
+        const staticBytes = new Uint8Array([5, 6, 7]);
         yield* stream.pushFrame({
           sessionId: session.sessionId,
           frame: makeFrame({
             frameSeq: 3,
-            seed: "frozen-seed",
+            seed: "frozen-seed-a",
             capturedAtMs: 33_000,
             captureSourceId: SOURCE_2,
           }),
-          payloadBytes: new Uint8Array([5, 6, 7]),
+          payloadBytes: staticBytes,
           nowMs: 33_010,
         });
+        // Even with differing producer-declared hashes, identical bytes freeze (S4-14)!
         yield* stream.pushFrame({
           sessionId: session.sessionId,
           frame: makeFrame({
             frameSeq: 4,
-            seed: "frozen-seed",
+            seed: "frozen-seed-b",
             capturedAtMs: 33_500,
             captureSourceId: SOURCE_2,
           }),
+          payloadBytes: staticBytes,
           nowMs: 33_510,
         });
         const frozen = yield* stream.pushFrame({
           sessionId: session.sessionId,
           frame: makeFrame({
             frameSeq: 5,
-            seed: "frozen-seed",
+            seed: "frozen-seed-c",
             capturedAtMs: 34_000,
             captureSourceId: SOURCE_2,
           }),
+          payloadBytes: staticBytes,
           nowMs: 34_010,
         });
         assert.strictEqual(frozen.state, "frozen_not_updating");
@@ -451,5 +461,79 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
           assert.deepStrictEqual(Array.from(fallbackPayload.value.payloadBytes ?? []), [5, 6, 7]);
         }
       }).pipe(Effect.provide(makeTestLayer(2))),
+  );
+
+  it.effect(
+    "S4-01, S4-13 & S4-14: generates 128-bit random session IDs, clears payload bytes on revoke, and transitions stalled sessions to disconnected_fallback",
+    () => {
+      const fake = makeFakeLiveViewingPorts();
+      const policyLayer = Layer.succeed(LiveViewingPolicyPort, fake.policy);
+      const managerLayer = sessionManagerLayerWith({
+        stallTimeoutMs: 5_000,
+        maxSessionLifetimeMs: 60_000,
+        terminalRetentionMs: 10_000,
+      }).pipe(Layer.provide(policyLayer));
+      const fullLayer = Layer.mergeAll(policyLayer, managerLayer);
+
+      return Effect.gen(function* () {
+        const policy = yield* LiveViewingPolicyPort;
+        const stream = yield* LiveViewingStreamPort;
+        const manager = yield* LiveViewingSessionManager;
+
+        yield* policy.setProjectEnabled({
+          projectId: PROJECT_A,
+          enabled: true,
+          actorId: OWNER,
+        });
+        yield* policy.grantRunViewerAccess({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_A,
+          grantedBy: OWNER,
+        });
+        const grant = yield* policy.issueMediaGrant({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_A,
+          networkPath: "local",
+        });
+        const session = yield* stream.startSession({
+          grantId: grant.grantId,
+          accessToken: grant.accessToken,
+          captureSourceId: SOURCE_1,
+        });
+        // 128-bit hex random session ID (never sequential lv-session-1).
+        assert.match(session.sessionId, /^lv-session-[0-9a-f]{32}$/);
+
+        yield* stream.pushFrame({
+          sessionId: session.sessionId,
+          frame: makeFrame({ frameSeq: 1, seed: "stall-1", capturedAtMs: 0 }),
+          payloadBytes: new Uint8Array([1, 2, 3, 4]),
+        });
+
+        // Advance TestClock past stallTimeoutMs -> transitions to disconnected_fallback.
+        yield* TestClock.adjust(Duration.seconds(6));
+        const stalledOpt = yield* stream.getSession(session.sessionId);
+        assert.isTrue(Option.isSome(stalledOpt));
+        if (Option.isSome(stalledOpt)) {
+          assert.strictEqual(stalledOpt.value.state, "disconnected_fallback");
+        }
+
+        // Revoking clears lastFramePayloadBytes immediately.
+        yield* policy.revokeViewer({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_A,
+          actorId: OWNER,
+        });
+        const payloadAfterRevoke = yield* manager.getLastFramePayload(session.sessionId);
+        assert.isTrue(Option.isNone(payloadAfterRevoke));
+
+        // After terminalRetentionMs elapses, terminal session is pruned from memory.
+        yield* TestClock.adjust(Duration.seconds(11));
+        const pruned = yield* stream.getSession(session.sessionId);
+        assert.isTrue(Option.isNone(pruned));
+      }).pipe(Effect.provide(fullLayer));
+    },
   );
 });

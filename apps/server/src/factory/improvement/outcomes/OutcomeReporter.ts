@@ -23,6 +23,7 @@ import {
   OutcomeReportPort,
 } from "../../f/ports/OutcomeReportPort.ts";
 import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { normalizeFailureSignature } from "../mining/FailureSignatureClusterer.ts";
 
 const isFactoryImprovementError = Schema.is(FactoryImprovementError);
 
@@ -32,6 +33,22 @@ const sha256Short = (input: string): string =>
 const computeMean = (values: ReadonlyArray<number>): number => {
   if (values.length === 0) return 0;
   return values.reduce((acc, value) => acc + value, 0) / values.length;
+};
+
+interface PreRolloutRunRow {
+  readonly run_id: string;
+  readonly total_cost_usd: number;
+  readonly failure_signatures_json: string;
+}
+
+const parseFailureSignaturesJson = (raw: string): ReadonlyArray<string> => {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((entry): entry is string => typeof entry === "string");
+  } catch {
+    return [];
+  }
 };
 
 interface CanaryVerdictRow {
@@ -124,6 +141,7 @@ const make = Effect.fn("OutcomeReporter.make")(function* (options: OutcomeReport
       });
     }
     const proposal = proposalOpt.value;
+    const rollout = rolloutOpt.value;
 
     const clusterRunsOpt = yield* failureMining
       .getClusterRuns(proposal.projectId, proposal.clusterId)
@@ -137,16 +155,64 @@ const make = Effect.fn("OutcomeReporter.make")(function* (options: OutcomeReport
 
     const latestEvalOpt = yield* offlineEval.getLatestReportForProposal(proposal.proposalId);
 
+    // S4-18: Measure baseline from actual pre-rollout runs of the canary project (or proposal project)
+    // in `factory_run_outcomes` when available, comparing normalized signatures cleanly.
+    const preRolloutRowsOpt = yield* Effect.gen(function* () {
+      const tableCheck = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_run_outcomes'
+      `;
+      if (tableCheck.length === 0) return Option.none<ReadonlyArray<PreRolloutRunRow>>();
+      const canaryRows = yield* sql<PreRolloutRunRow>`
+        SELECT run_id, total_cost_usd, failure_signatures_json
+        FROM factory_run_outcomes
+        WHERE project_id = ${rollout.canaryProjectId}
+          AND completed_at_ms < ${rollout.startedAtMs}
+      `;
+      if (canaryRows.length > 0) {
+        return Option.some<ReadonlyArray<PreRolloutRunRow>>(canaryRows);
+      }
+      const projectRows = yield* sql<PreRolloutRunRow>`
+        SELECT run_id, total_cost_usd, failure_signatures_json
+        FROM factory_run_outcomes
+        WHERE project_id = ${proposal.projectId}
+          AND completed_at_ms < ${rollout.startedAtMs}
+      `;
+      return projectRows.length > 0
+        ? Option.some<ReadonlyArray<PreRolloutRunRow>>(projectRows)
+        : Option.none<ReadonlyArray<PreRolloutRunRow>>();
+    }).pipe(Effect.orElseSucceed(() => Option.none<ReadonlyArray<PreRolloutRunRow>>()));
+
     let baselineRunCount = 0;
     let baselineRecurrenceRate = 0;
     let baselineMeanCostUsd = 0;
 
-    if (Option.isSome(clusterRunsOpt) && clusterRunsOpt.value.runs.length > 0) {
-      const { cluster, runs } = clusterRunsOpt.value;
+    const targetSignature = Option.isSome(clusterRunsOpt)
+      ? normalizeFailureSignature(clusterRunsOpt.value.cluster.signature)
+      : null;
+
+    if (Option.isSome(preRolloutRowsOpt) && preRolloutRowsOpt.value.length > 0) {
+      const preRuns = preRolloutRowsOpt.value;
+      baselineRunCount = preRuns.length;
+      if (targetSignature !== null) {
+        const recurredCount = preRuns.filter((run) =>
+          parseFailureSignaturesJson(run.failure_signatures_json).some(
+            (sig) => normalizeFailureSignature(sig) === targetSignature,
+          ),
+        ).length;
+        baselineRecurrenceRate = recurredCount / baselineRunCount;
+      }
+      baselineMeanCostUsd = computeMean(preRuns.map((run) => run.total_cost_usd));
+    } else if (Option.isSome(clusterRunsOpt) && clusterRunsOpt.value.runs.length > 0) {
+      const { runs } = clusterRunsOpt.value;
       baselineRunCount = runs.length;
-      const recurredCount = runs.filter((run) =>
-        run.failureSignatures.includes(cluster.signature),
-      ).length;
+      const recurredCount =
+        targetSignature !== null
+          ? runs.filter((run) =>
+              run.failureSignatures.some(
+                (sig) => normalizeFailureSignature(sig) === targetSignature,
+              ),
+            ).length
+          : 0;
       baselineRecurrenceRate = recurredCount / baselineRunCount;
       baselineMeanCostUsd = computeMean(runs.map((run) => run.totalCostUsd));
     } else if (Option.isSome(latestEvalOpt)) {
@@ -157,12 +223,14 @@ const make = Effect.fn("OutcomeReporter.make")(function* (options: OutcomeReport
       );
     }
 
-    const baselineFalsePasses = Option.isSome(latestEvalOpt)
-      ? latestEvalOpt.value.baselineFalsePasses
-      : 0;
-    const baselineFalseFailures = Option.isSome(latestEvalOpt)
-      ? latestEvalOpt.value.baselineFalseFailures
-      : 0;
+    const baselineFalsePasses =
+      Option.isSome(latestEvalOpt) && latestEvalOpt.value.matchedCaseCount > 0
+        ? latestEvalOpt.value.baselineFalsePasses
+        : 0;
+    const baselineFalseFailures =
+      Option.isSome(latestEvalOpt) && latestEvalOpt.value.matchedCaseCount > 0
+        ? latestEvalOpt.value.baselineFalseFailures
+        : 0;
 
     const verdicts = yield* sql<CanaryVerdictRow>`
       SELECT run_id, is_false_pass, is_false_failure, cost_usd, failure_signature_recurred

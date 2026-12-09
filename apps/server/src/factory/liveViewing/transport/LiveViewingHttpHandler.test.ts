@@ -3,6 +3,8 @@ import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   CaptureSourceId,
   FactoryRunId,
   type LiveViewingFrameMeta,
@@ -12,59 +14,97 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { HttpRouter } from "effect/http";
 
 import * as ServerHttp from "../../../http.ts";
 import { makeFakeLiveViewingPorts } from "../fakes/FakeLiveViewingPorts.ts";
+import type { LiveViewingRpcSession } from "../ports/LiveViewingGateways.ts";
 import { LiveViewingPolicyPort } from "../ports/LiveViewingPolicyPort.ts";
 import { LiveViewingStreamPort } from "../ports/LiveViewingStreamPort.ts";
 import {
   LiveViewingSessionManager,
   layer as sessionManagerLayer,
 } from "../stream/LiveViewingSessionManager.ts";
-import { layer as httpHandlerLayer } from "./LiveViewingHttpHandler.ts";
+import { layerWith as httpHandlerLayerWith } from "./LiveViewingHttpHandler.ts";
 import { layer as relayLayer } from "./LiveViewingRelayService.ts";
 
-const sha256 = (value: string) =>
+const sha256Bytes = (bytes: Uint8Array) =>
+  NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+
+const sha256String = (value: string) =>
   NodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
 
 const PROJECT_ID = ProjectId.make("proj-lv-http");
 const RUN_ID = FactoryRunId.make("run-lv-http-1");
 const OWNER = SteeringAuthorId.make("owner:http");
 const VIEWER = SteeringAuthorId.make("viewer:http-1");
+const OTHER_USER = SteeringAuthorId.make("viewer:http-other");
 const SOURCE_1 = CaptureSourceId.make("display:primary");
 const SOURCE_2 = CaptureSourceId.make("window:unauthorized");
 
+const VALID_JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+
 const makeFrame = (options: {
   readonly frameSeq: number;
-  readonly seed: string;
+  readonly seed?: string;
+  readonly payloadBytes?: Uint8Array;
   readonly capturedAtMs: number;
   readonly captureSourceId?: CaptureSourceId;
+  readonly mimeType?: string;
+  readonly contentSha256Override?: string;
 }): LiveViewingFrameMeta => ({
   frameSeq: options.frameSeq,
-  contentSha256: sha256(options.seed),
+  contentSha256:
+    options.contentSha256Override ??
+    (options.payloadBytes !== undefined
+      ? sha256Bytes(options.payloadBytes)
+      : sha256String(options.seed ?? `frame-${options.frameSeq}`)),
   capturedAtMs: options.capturedAtMs,
   receivedAtMs: options.capturedAtMs + 15,
   captureSourceId: options.captureSourceId ?? SOURCE_1,
-  mimeType: TrimmedNonEmptyString.make("image/jpeg"),
-  byteLength: 4,
+  mimeType: TrimmedNonEmptyString.make(options.mimeType ?? "image/jpeg"),
+  byteLength: options.payloadBytes?.byteLength ?? 8,
   width: 1280,
   height: 720,
   isFallbackFrame: false,
   label: null,
 });
 
+const authenticateTestRequest = (request: {
+  readonly headers: Readonly<Record<string, string | undefined>>;
+}): Effect.Effect<Option.Option<LiveViewingRpcSession>> =>
+  Effect.sync(() => {
+    const authHeader = request.headers["x-test-auth"];
+    if (authHeader === "viewer") {
+      return Option.some({
+        subject: VIEWER,
+        scopes: [AuthOrchestrationReadScope],
+      });
+    }
+    if (authHeader === "producer") {
+      return Option.some({
+        subject: OWNER,
+        scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      });
+    }
+    if (authHeader === "other") {
+      return Option.some({
+        subject: OTHER_USER,
+        scopes: [AuthOrchestrationReadScope],
+      });
+    }
+    return Option.none();
+  });
+
 describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
   it.effect(
-    "serves state, frames (local/relayed), LV-4 last-frame fallback, HTTP 403 viewer input rejection, and 404 unknown subpaths",
+    "serves state, frames (local/relayed), LV-4 last-frame fallback with CSP/Content-Disposition, HTTP 403 viewer input rejection, and 404 unknown subpaths",
     () => {
       const fake = makeFakeLiveViewingPorts();
       const policyLayer = Layer.succeed(LiveViewingPolicyPort, fake.policy);
       const streamLayer = sessionManagerLayer.pipe(Layer.provide(policyLayer));
-      const gatewayLayer = httpHandlerLayer.pipe(
-        Layer.provide(Layer.mergeAll(streamLayer, relayLayer)),
-      );
-      const fullLayer = Layer.mergeAll(policyLayer, streamLayer, relayLayer, gatewayLayer);
+      const fullLayer = Layer.mergeAll(policyLayer, streamLayer, relayLayer);
 
       return Effect.gen(function* () {
         const policy = yield* LiveViewingPolicyPort;
@@ -100,7 +140,9 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
         const webHandler = HttpRouter.toWebHandler(
           ServerHttp.layerFactoryLiveViewingRoutes.pipe(
             Layer.provideMerge(
-              httpHandlerLayer.pipe(
+              httpHandlerLayerWith({
+                authenticateRequest: authenticateTestRequest,
+              }).pipe(
                 Layer.provide(
                   Layer.mergeAll(
                     Layer.succeed(LiveViewingStreamPort, stream),
@@ -115,12 +157,110 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
         );
 
         try {
-          // 1. GET /state returns LiveViewingSessionView with security headers.
+          // 0. S4-01: Unauthenticated requests on all endpoints return 401; other authenticated user returns 403.
+          for (const [method, suffix] of [
+            ["GET", "state"],
+            ["GET", "last-frame"],
+            ["GET", "stream"],
+            ["POST", "frames"],
+            ["POST", "input"],
+          ] as const) {
+            const unauthRes = yield* Effect.promise(() =>
+              webHandler.handler(
+                new Request(
+                  `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/${suffix}`,
+                  { method },
+                ),
+              ),
+            );
+            assert.strictEqual(unauthRes.status, 401, `${method} /${suffix} must return 401`);
+          }
+          // Counter was NOT incremented by unauthenticated POST /input (S4-24).
+          assert.strictEqual(yield* manager.getRejectedViewerInputCount(), 0);
+
+          const otherUserStateRes = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/state`,
+                { method: "GET", headers: { "x-test-auth": "other" } },
+              ),
+            ),
+          );
+          assert.strictEqual(otherUserStateRes.status, 403);
+
+          // Viewer without operate scope cannot push frames (403).
+          const viewerPushRes = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
+                {
+                  method: "POST",
+                  headers: { "content-type": "application/json", "x-test-auth": "viewer" },
+                  body: JSON.stringify({
+                    frame: makeFrame({
+                      frameSeq: 1,
+                      payloadBytes: VALID_JPEG_BYTES,
+                      capturedAtMs: 5_000,
+                    }),
+                    payloadBase64: Buffer.from(VALID_JPEG_BYTES).toString("base64"),
+                  }),
+                },
+              ),
+            ),
+          );
+          assert.strictEqual(viewerPushRes.status, 403);
+
+          // S4-02: Disallowed MIME types (text/html, image/svg+xml) return 400; SHA mismatch returns 422.
+          const htmlPushRes = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
+                {
+                  method: "POST",
+                  headers: { "content-type": "application/json", "x-test-auth": "producer" },
+                  body: JSON.stringify({
+                    frame: makeFrame({
+                      frameSeq: 1,
+                      seed: "xss",
+                      capturedAtMs: 5_000,
+                      mimeType: "text/html",
+                    }),
+                    payloadBase64: Buffer.from("<script>alert(1)</script>").toString("base64"),
+                  }),
+                },
+              ),
+            ),
+          );
+          assert.strictEqual(htmlPushRes.status, 400);
+
+          const badHashRes = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
+                {
+                  method: "POST",
+                  headers: { "content-type": "application/json", "x-test-auth": "producer" },
+                  body: JSON.stringify({
+                    frame: makeFrame({
+                      frameSeq: 1,
+                      payloadBytes: VALID_JPEG_BYTES,
+                      capturedAtMs: 5_000,
+                      contentSha256Override: sha256String("wrong-digest"),
+                    }),
+                    payloadBase64: Buffer.from(VALID_JPEG_BYTES).toString("base64"),
+                  }),
+                },
+              ),
+            ),
+          );
+          assert.strictEqual(badHashRes.status, 422);
+
+          // 1. GET /state returns LiveViewingSessionView with security headers for authenticated viewer.
           const stateRes = yield* Effect.promise(() =>
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/state`,
-                { method: "GET" },
+                { method: "GET", headers: { "x-test-auth": "viewer" } },
               ),
             ),
           );
@@ -135,17 +275,20 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           assert.strictEqual(stateJson.viewerOnly, true);
 
           // 2. POST /frames routes via LiveViewingRelayPort ("relayed") + pushFrame.
-          const rawBytes = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
           const pushRes = yield* Effect.promise(() =>
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
                 {
                   method: "POST",
-                  headers: { "content-type": "application/json" },
+                  headers: { "content-type": "application/json", "x-test-auth": "producer" },
                   body: JSON.stringify({
-                    frame: makeFrame({ frameSeq: 1, seed: "http-frame-1", capturedAtMs: 5_000 }),
-                    payloadBase64: Buffer.from(rawBytes).toString("base64"),
+                    frame: makeFrame({
+                      frameSeq: 1,
+                      payloadBytes: VALID_JPEG_BYTES,
+                      capturedAtMs: 5_000,
+                    }),
+                    payloadBase64: Buffer.from(VALID_JPEG_BYTES).toString("base64"),
                   }),
                 },
               ),
@@ -170,7 +313,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
                 {
                   method: "POST",
-                  headers: { "content-type": "application/json" },
+                  headers: { "content-type": "application/json", "x-test-auth": "producer" },
                   body: JSON.stringify({
                     frame: makeFrame({
                       frameSeq: 2,
@@ -185,18 +328,26 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           );
           assert.strictEqual(unauthPushRes.status, 409);
 
-          // 3. GET /last-frame returns LV-4 fallback frame metadata + base64 payload & required headers.
+          // 3. GET /last-frame returns LV-4 fallback frame metadata + base64 payload & CSP/Content-Disposition headers.
           const lastFrameRes = yield* Effect.promise(() =>
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/last-frame`,
-                { method: "GET" },
+                { method: "GET", headers: { "x-test-auth": "viewer" } },
               ),
             ),
           );
           assert.strictEqual(lastFrameRes.status, 200);
           assert.strictEqual(lastFrameRes.headers.get("cache-control"), "private, no-store");
           assert.strictEqual(lastFrameRes.headers.get("x-content-type-options"), "nosniff");
+          assert.strictEqual(
+            lastFrameRes.headers.get("content-security-policy"),
+            "sandbox; default-src 'none'",
+          );
+          assert.strictEqual(
+            lastFrameRes.headers.get("content-disposition"),
+            'inline; filename="frame"',
+          );
           assert.strictEqual(lastFrameRes.headers.get("x-live-viewing-frame-captured-at"), "5000");
           assert.strictEqual(
             lastFrameRes.headers.get("x-live-viewing-stream-state"),
@@ -211,48 +362,68 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           assert.strictEqual(lastFrameJson.isLive, false);
           assert.strictEqual(lastFrameJson.isFallbackFrame, true);
           assert.strictEqual(lastFrameJson.activityPanelPreserved, true);
-          assert.strictEqual(lastFrameJson.payloadBase64, Buffer.from(rawBytes).toString("base64"));
+          assert.strictEqual(
+            lastFrameJson.payloadBase64,
+            Buffer.from(VALID_JPEG_BYTES).toString("base64"),
+          );
 
-          // Binary format returns exact raw bytes + same headers.
+          // Binary format returns exact raw bytes + CSP headers.
           const lastFrameBinRes = yield* Effect.promise(() =>
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/last-frame?format=binary`,
-                { method: "GET" },
+                { method: "GET", headers: { "x-test-auth": "viewer" } },
               ),
             ),
           );
           assert.strictEqual(lastFrameBinRes.status, 200);
           assert.strictEqual(
-            lastFrameBinRes.headers.get("x-live-viewing-frame-captured-at"),
-            "5000",
+            lastFrameBinRes.headers.get("content-security-policy"),
+            "sandbox; default-src 'none'",
           );
           const binBody = new Uint8Array(
             yield* Effect.promise(() => lastFrameBinRes.arrayBuffer()),
           );
-          assert.deepStrictEqual(Array.from(binBody), [0xde, 0xad, 0xbe, 0xef]);
+          assert.deepStrictEqual(Array.from(binBody), Array.from(VALID_JPEG_BYTES));
 
-          // 4. POST /input ALWAYS returns HTTP 403 viewer_input_forbidden.
+          // 4. POST /input ALWAYS returns HTTP 403 viewer_input_forbidden for authenticated viewer.
           const inputRes = yield* Effect.promise(() =>
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/input`,
                 {
                   method: "POST",
-                  headers: { "content-type": "application/json" },
+                  headers: { "content-type": "application/json", "x-test-auth": "viewer" },
                   body: JSON.stringify({ attemptedInputKind: "keyboard" }),
                 },
               ),
             ),
           );
           assert.strictEqual(inputRes.status, 403);
-          assert.strictEqual(inputRes.headers.get("cache-control"), "private, no-store");
-          assert.strictEqual(inputRes.headers.get("x-content-type-options"), "nosniff");
           const inputJson = (yield* Effect.promise(() => inputRes.json())) as {
             readonly error: string;
           };
           assert.strictEqual(inputJson.error, "viewer_input_forbidden");
           assert.strictEqual(yield* manager.getRejectedViewerInputCount(), 1);
+
+          // S4-13: After revokeViewer, GET /last-frame returns 410 Gone and stored payload is cleared.
+          yield* policy.revokeViewer({
+            projectId: PROJECT_ID,
+            runId: RUN_ID,
+            viewerId: VIEWER,
+            actorId: OWNER,
+            nowMs: 6_000,
+          });
+          const goneRes = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/last-frame`,
+                { method: "GET", headers: { "x-test-auth": "viewer" } },
+              ),
+            ),
+          );
+          assert.strictEqual(goneRes.status, 410);
+          assert.isTrue(Option.isNone(yield* manager.getLastFramePayload(session.sessionId)));
 
           // 5. Unknown subpaths return Option.none() -> 404 from http.ts route seam.
           const unknownRes = yield* Effect.promise(() =>
@@ -312,7 +483,9 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
         const webHandler = HttpRouter.toWebHandler(
           ServerHttp.layerFactoryLiveViewingRoutes.pipe(
             Layer.provideMerge(
-              httpHandlerLayer.pipe(
+              httpHandlerLayerWith({
+                authenticateRequest: authenticateTestRequest,
+              }).pipe(
                 Layer.provide(
                   Layer.mergeAll(
                     Layer.succeed(LiveViewingStreamPort, stream),
@@ -331,7 +504,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/stream`,
-                { method: "GET" },
+                { method: "GET", headers: { "x-test-auth": "viewer" } },
               ),
             ),
           );

@@ -60,6 +60,18 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
     }
   });
 
+  const enableSecureDeleteAndOptimizeFts = Effect.fn(
+    "MemoryPurger.enableSecureDeleteAndOptimizeFts",
+  )(function* () {
+    yield* sql`PRAGMA secure_delete = ON`.pipe(Effect.ignore);
+    yield* sql`INSERT INTO factory_memory_fts(factory_memory_fts, rank) VALUES ('secure-delete', 1)`.pipe(
+      Effect.ignore,
+    );
+    yield* sql`INSERT INTO factory_memory_fts(factory_memory_fts) VALUES ('optimize')`.pipe(
+      Effect.ignore,
+    );
+  });
+
   const purgeDecision: MemoryDeletionSubscriberPort["Service"]["purgeDecision"] = Effect.fn(
     "MemoryPurger.purgeDecision",
   )(function* (input: MemoryPurgeDecisionInput) {
@@ -71,6 +83,11 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
         ...(input.projectId !== null ? { projectId: input.projectId } : {}),
       });
     }
+
+    // S4-24: Ensure SQLite secure_delete is enabled before deleting sensitive text.
+    yield* sql`PRAGMA secure_delete = ON`.pipe(Effect.ignore);
+
+    yield* sql`PRAGMA secure_delete = ON`.pipe(Effect.ignore);
 
     const txResult = yield* sql
       .withTransaction(
@@ -147,6 +164,7 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
       )
       .pipe(Effect.mapError(mapPurgeError("Purge decision from memory store", input.projectId)));
 
+    yield* enableSecureDeleteAndOptimizeFts();
     yield* invalidateAllCaches(input.decisionId, txResult.effectiveProjectId ?? undefined);
 
     return {
@@ -167,6 +185,8 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
         ...(input.projectId !== null ? { projectId: input.projectId } : {}),
       });
     }
+
+    yield* sql`PRAGMA secure_delete = ON`.pipe(Effect.ignore);
 
     const txResult = yield* sql
       .withTransaction(
@@ -255,6 +275,8 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
       .pipe(
         Effect.mapError(mapPurgeError("Purge artifact-linked memory entries", input.projectId)),
       );
+
+    yield* enableSecureDeleteAndOptimizeFts();
 
     for (const target of txResult.purgedTargets) {
       yield* invalidateAllCaches(target.decisionId, target.projectId);

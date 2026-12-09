@@ -14,11 +14,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
+import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { makeFakeLiveViewingPorts } from "../fakes/FakeLiveViewingPorts.ts";
 import { LiveViewingRpcGateway, type LiveViewingRpcSession } from "../ports/LiveViewingGateways.ts";
 import { LiveViewingPolicyPort } from "../ports/LiveViewingPolicyPort.ts";
 import { layer as sessionManagerLayer } from "../stream/LiveViewingSessionManager.ts";
-import { layer as rpcLayer, layerWith as rpcLayerWith } from "./LiveViewingRpc.ts";
+import { layerWith as rpcLayerWith } from "./LiveViewingRpc.ts";
 
 const PROJECT_ID = ProjectId.make("proj-lv-rpc");
 const RUN_ID = FactoryRunId.make("run-lv-rpc-1");
@@ -28,6 +29,14 @@ const OWNER_SESSION: LiveViewingRpcSession = {
 };
 const VIEWER_SESSION: LiveViewingRpcSession = {
   subject: "viewer:rpc-bob",
+  scopes: [AuthOrchestrationReadScope],
+};
+const OTHER_VIEWER_SESSION: LiveViewingRpcSession = {
+  subject: "viewer:rpc-carol",
+  scopes: [AuthOrchestrationReadScope],
+};
+const MCP_SESSION: LiveViewingRpcSession = {
+  subject: MCP_CLIENT_SUBJECT,
   scopes: [AuthOrchestrationReadScope],
 };
 const BLANK_SESSION: LiveViewingRpcSession = {
@@ -57,7 +66,18 @@ const makeTestLayer = () => {
   const fake = makeFakeLiveViewingPorts();
   const policyLayer = Layer.succeed(LiveViewingPolicyPort, fake.policy);
   const streamLayer = sessionManagerLayer.pipe(Layer.provide(policyLayer));
-  const gatewayLayer = rpcLayer.pipe(Layer.provide(Layer.mergeAll(policyLayer, streamLayer)));
+  const gatewayLayer = rpcLayerWith({
+    resolveActorRoles: (session) =>
+      Effect.succeed(
+        session.subject === "owner:rpc"
+          ? ["owner"]
+          : session.subject === "viewer:rpc-bob"
+            ? ["pm"]
+            : session.subject === "viewer:rpc-carol"
+              ? ["developer"]
+              : [],
+      ),
+  }).pipe(Layer.provide(Layer.mergeAll(policyLayer, streamLayer)));
   return Layer.mergeAll(policyLayer, streamLayer, gatewayLayer);
 };
 
@@ -100,7 +120,7 @@ describe("LiveViewingRpc (all 8 factory.liveViewing.* WS RPC methods)", () => {
         assert.strictEqual(issued.grant.viewerId, VIEWER_ID);
         assert.strictEqual(issued.grant.viewerOnly, true);
 
-        // 4. startSession consumes grant and starts active session.
+        // 4. startSession consumes grant and starts active session for the grant's viewer.
         const started = yield* rpc.startSession(
           {
             grantId: issued.grant.grantId,
@@ -112,14 +132,14 @@ describe("LiveViewingRpc (all 8 factory.liveViewing.* WS RPC methods)", () => {
         assert.strictEqual(started.session.state, "active");
         assert.strictEqual(started.session.stateLabel, "Live stream active");
 
-        // 5. reportStreamEvent transitions state (e.g. capture_source_changed -> source_change_stopped).
+        // 5. reportStreamEvent requires operator/producer authority on the session's project.
         const stopped = yield* rpc.reportStreamEvent(
           {
             sessionId: started.session.sessionId,
             kind: "capture_source_changed",
             captureSourceId: SOURCE_2,
           },
-          VIEWER_SESSION,
+          OWNER_SESSION,
         );
         assert.strictEqual(stopped.session.state, "source_change_stopped");
         assert.strictEqual(stopped.session.pendingCaptureSourceId, SOURCE_2);
@@ -132,7 +152,7 @@ describe("LiveViewingRpc (all 8 factory.liveViewing.* WS RPC methods)", () => {
         assert.strictEqual(authorized.session.state, "active");
         assert.strictEqual(authorized.session.authorizedCaptureSourceId, SOURCE_2);
 
-        // 7. getSessionState returns current session view and fails with session_not_found for unknown ID.
+        // 7. getSessionState returns current session view to the viewer and project admin.
         const fetched = yield* rpc.getSessionState(
           { sessionId: started.session.sessionId },
           VIEWER_SESSION,
@@ -172,41 +192,147 @@ describe("LiveViewingRpc (all 8 factory.liveViewing.* WS RPC methods)", () => {
   );
 
   it.effect(
-    "rejects blank session subjects with unauthorized and forwards custom role resolvers",
-    () => {
-      const fake = makeFakeLiveViewingPorts();
-      const policyLayer = Layer.succeed(LiveViewingPolicyPort, fake.policy);
-      const streamLayer = sessionManagerLayer.pipe(Layer.provide(policyLayer));
-      const gatewayLayer = rpcLayerWith({
-        resolveActorRoles: (session) =>
-          Effect.succeed(session.subject === "viewer:rpc-bob" ? ["pm"] : ["owner"]),
-      }).pipe(Layer.provide(Layer.mergeAll(policyLayer, streamLayer)));
-
-      return Effect.gen(function* () {
+    "S4-08 & S4-09: rejects MCP subject, cross-viewer grant theft, viewer self-authorization, and unauthorized session-scoped RPCs",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* LiveViewingPolicyPort;
         const rpc = yield* LiveViewingRpcGateway;
 
+        yield* rpc.setProjectEnabled({ projectId: PROJECT_ID, enabled: true }, OWNER_SESSION);
+        yield* policy.grantRunViewerAccess({
+          projectId: PROJECT_ID,
+          runId: RUN_ID,
+          viewerId: VIEWER_ID,
+          grantedBy: OWNER_ID,
+        });
+        yield* policy.grantRunViewerAccess({
+          projectId: PROJECT_ID,
+          runId: RUN_ID,
+          viewerId: OWNER_ID,
+          grantedBy: OWNER_ID,
+        });
+
+        // Blank subject & MCP subject are rejected everywhere.
         assertReason(
           yield* Effect.exit(
             rpc.setProjectEnabled({ projectId: PROJECT_ID, enabled: true }, BLANK_SESSION),
           ),
           "unauthorized",
         );
-
-        // PM role cannot toggle project live viewing.
+        assertReason(
+          yield* Effect.exit(rpc.getProjectSetting({ projectId: PROJECT_ID }, MCP_SESSION)),
+          "unauthorized",
+        );
         assertReason(
           yield* Effect.exit(
-            rpc.setProjectEnabled({ projectId: PROJECT_ID, enabled: true }, VIEWER_SESSION),
+            rpc.issueViewerGrant(
+              { projectId: PROJECT_ID, runId: RUN_ID, viewerId: VIEWER_ID, networkPath: "local" },
+              MCP_SESSION,
+            ),
           ),
           "unauthorized",
         );
 
-        // Owner role succeeds.
-        const enabled = yield* rpc.setProjectEnabled(
-          { projectId: PROJECT_ID, enabled: true },
+        // S4-08: User A requesting a grant with viewerId: B gets unauthorized.
+        assertReason(
+          yield* Effect.exit(
+            rpc.issueViewerGrant(
+              { projectId: PROJECT_ID, runId: RUN_ID, viewerId: VIEWER_ID, networkPath: "local" },
+              OTHER_VIEWER_SESSION,
+            ),
+          ),
+          "unauthorized",
+        );
+
+        // S4-08: Grant issued to VIEWER_ID cannot start a session from OTHER_VIEWER_SESSION.
+        const issued = yield* rpc.issueViewerGrant(
+          { projectId: PROJECT_ID, runId: RUN_ID, networkPath: "local" },
+          VIEWER_SESSION,
+        );
+        assertReason(
+          yield* Effect.exit(
+            rpc.startSession(
+              {
+                grantId: issued.grant.grantId,
+                accessToken: issued.grant.accessToken,
+                captureSourceId: SOURCE_1,
+              },
+              OTHER_VIEWER_SESSION,
+            ),
+          ),
+          "unauthorized",
+        );
+
+        // Legitimate viewer starts session (grant was NOT burned by the rejected hijack attempt).
+        const started = yield* rpc.startSession(
+          {
+            grantId: issued.grant.grantId,
+            accessToken: issued.grant.accessToken,
+            captureSourceId: SOURCE_1,
+          },
+          VIEWER_SESSION,
+        );
+
+        // S4-09: Viewer cannot report stream events or revoke viewers.
+        assertReason(
+          yield* Effect.exit(
+            rpc.reportStreamEvent(
+              { sessionId: started.session.sessionId, kind: "disconnect" },
+              VIEWER_SESSION,
+            ),
+          ),
+          "unauthorized",
+        );
+        assertReason(
+          yield* Effect.exit(
+            rpc.revokeViewer({ projectId: PROJECT_ID, viewerId: VIEWER_ID }, VIEWER_SESSION),
+          ),
+          "unauthorized",
+        );
+
+        // S4-09: Unrelated user cannot inspect session state.
+        assertReason(
+          yield* Effect.exit(
+            rpc.getSessionState({ sessionId: started.session.sessionId }, OTHER_VIEWER_SESSION),
+          ),
+          "unauthorized",
+        );
+
+        // S4-09: Viewer cannot self-authorize their own source_change_stopped session (even if owner!).
+        const ownerGrant = yield* rpc.issueViewerGrant(
+          { projectId: PROJECT_ID, runId: RUN_ID, networkPath: "local" },
           OWNER_SESSION,
         );
-        assert.strictEqual(enabled.setting.enabled, true);
-      }).pipe(Effect.provide(Layer.mergeAll(policyLayer, streamLayer, gatewayLayer)));
-    },
+        const ownerSession = yield* rpc.startSession(
+          {
+            grantId: ownerGrant.grant.grantId,
+            accessToken: ownerGrant.grant.accessToken,
+            captureSourceId: SOURCE_1,
+          },
+          OWNER_SESSION,
+        );
+        yield* rpc.reportStreamEvent(
+          {
+            sessionId: ownerSession.session.sessionId,
+            kind: "capture_source_changed",
+            captureSourceId: SOURCE_2,
+          },
+          OWNER_SESSION,
+        );
+        assertReason(
+          yield* Effect.exit(
+            rpc.authorizeCaptureSource(
+              { sessionId: ownerSession.session.sessionId, captureSourceId: SOURCE_2 },
+              OWNER_SESSION,
+            ),
+          ),
+          "unauthorized",
+        );
+        const stillStopped = yield* rpc.getSessionState(
+          { sessionId: ownerSession.session.sessionId },
+          OWNER_SESSION,
+        );
+        assert.strictEqual(stillStopped.session.state, "source_change_stopped");
+      }).pipe(Effect.provide(makeTestLayer())),
   );
 });

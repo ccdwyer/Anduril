@@ -211,6 +211,37 @@ const make = Effect.gen(function* () {
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          // S4-19: Enforce cross-manifest disjointness per project so a held_out_eval run/fixture
+          // can never be re-split into proposal_formation (or vice versa) in a later manifest.
+          const existingAssignments = yield* sql<{
+            readonly entity_kind: SplitEntityKind;
+            readonly entity_id: string;
+            readonly role: DataSplitRole;
+          }>`
+            SELECT DISTINCT sm.entity_kind, sm.entity_id, sm.role
+            FROM factory_eval_split_members sm
+            INNER JOIN factory_eval_split_manifests m ON m.manifest_id = sm.manifest_id
+            WHERE m.project_id = ${input.projectId}
+              AND sm.entity_kind IN ('run', 'fixture')
+          `;
+          const priorRoleByEntity = new Map<string, DataSplitRole>();
+          for (const row of existingAssignments) {
+            priorRoleByEntity.set(`${row.entity_kind}:${row.entity_id}`, row.role);
+          }
+
+          for (const member of members) {
+            if (member.entityKind === "project") continue;
+            const entityKey = `${member.entityKind}:${member.entityId}`;
+            const priorRole = priorRoleByEntity.get(entityKey);
+            if (priorRole !== undefined && priorRole !== member.role) {
+              return yield* new FactoryImprovementError({
+                reason: "split_overlap_rejected",
+                projectId: input.projectId,
+                message: `Entity ${entityKey} was previously assigned to ${priorRole} in project ${input.projectId} and cannot be reassigned to ${member.role}.`,
+              });
+            }
+          }
+
           yield* sql`
             INSERT INTO factory_eval_split_manifests (
               manifest_id, project_id, manifest_sha256, created_at_ms

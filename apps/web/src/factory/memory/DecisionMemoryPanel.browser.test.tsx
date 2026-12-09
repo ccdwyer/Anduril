@@ -26,13 +26,19 @@ import {
   setProjectMemoryRetrievalEnabled,
 } from "./memoryRpc";
 
+const queryState = vi.hoisted(() => ({
+  data: null as DecisionRetrievalResult | null,
+  error: null as string | null,
+  refresh: vi.fn(),
+}));
+
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({
-    data: null,
+    data: queryState.data,
     failure: null,
-    error: null,
-    refresh: vi.fn(),
+    error: queryState.error,
+    refresh: queryState.refresh,
   })) as never,
 }));
 
@@ -185,6 +191,8 @@ describe("DecisionMemoryPanel (F-1 / F-2)", () => {
   });
 
   it("gates memory management roles and renders connected Wave 2 wrapper cleanly", async () => {
+    queryState.data = null;
+    queryState.error = null;
     expect(canManageProjectMemory(["pm"])).toBe(false);
     expect(canManageProjectMemory(["developer"])).toBe(false);
     expect(canManageProjectMemory(["gate_approver"])).toBe(false);
@@ -206,5 +214,86 @@ describe("DecisionMemoryPanel (F-1 / F-2)", () => {
     expect(typeof setProjectMemoryRetrievalEnabled).toBe("function");
     expect(typeof deleteMemoryDecision).toBe("function");
     expect(typeof setMemoryDecisionProtection).toBe("function");
+  });
+
+  it("renders decisionsQuery.error instead of falling back to an empty enabled state (S4-21)", async () => {
+    queryState.data = null;
+    queryState.error = "Unauthorized to read project decision memory";
+
+    await using connected = await render(
+      <DecisionMemoryPanelConnected
+        environmentId={EnvironmentId.make("env:f-test")}
+        projectId={PROJECT_ALPHA}
+        actorRoles={["owner"]}
+      />,
+    );
+
+    await expect.element(connected.getByTestId("memory-query-error")).toBeVisible();
+    expect(connected.getByTestId("memory-query-error").element().textContent).toContain(
+      "Unauthorized to read project decision memory",
+    );
+    expect(connected.getByTestId("memory-empty-state").query()).toBeNull();
+    expect(connected.getByTestId("memory-retrieval-status-badge").query()).toBeNull();
+    queryState.error = null;
+  });
+
+  it("requires confirmation and a typed reason before purging a decision and surfaces action errors (S4-21)", async () => {
+    const decision = makeDecision({
+      decisionId: "dec-purge-target",
+      rationale: "Decision requiring explicit purge confirmation",
+    });
+    const onDeleteDecision = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Purge denied by policy"))
+      .mockResolvedValueOnce(undefined);
+
+    await using screen = await render(
+      <DecisionMemoryPanel
+        projectId={PROJECT_ALPHA}
+        result={{
+          projectId: PROJECT_ALPHA,
+          currentDecisions: [decision],
+          conflicts: [],
+          retrievalEnabled: true,
+        }}
+        canManageMemory={true}
+        onDeleteDecision={onDeleteDecision}
+      />,
+    );
+
+    // First click opens confirmation instead of purging immediately.
+    await userEvent.click(screen.getByTestId("memory-delete-button-dec-purge-target"));
+    expect(onDeleteDecision).not.toHaveBeenCalled();
+    await expect
+      .element(screen.getByTestId("memory-delete-confirm-panel-dec-purge-target"))
+      .toBeVisible();
+    await expect
+      .element(screen.getByTestId("memory-delete-confirm-button-dec-purge-target"))
+      .toBeDisabled();
+
+    // Typing a reason enables confirmation; failed purge renders explicit error alert.
+    await userEvent.fill(
+      screen.getByTestId("memory-delete-reason-input-dec-purge-target"),
+      "Superseded legal policy removal",
+    );
+    await expect
+      .element(screen.getByTestId("memory-delete-confirm-button-dec-purge-target"))
+      .toBeEnabled();
+    await userEvent.click(screen.getByTestId("memory-delete-confirm-button-dec-purge-target"));
+
+    expect(onDeleteDecision).toHaveBeenCalledTimes(1);
+    expect(onDeleteDecision).toHaveBeenCalledWith(
+      SteeringDecisionId.make("dec-purge-target"),
+      "Superseded legal policy removal",
+    );
+    await expect.element(screen.getByTestId("memory-action-error")).toBeVisible();
+    expect(screen.getByTestId("memory-action-error").element().textContent).toContain(
+      "Purge denied by policy",
+    );
+
+    // Retry succeeds and dismisses confirmation panel.
+    await userEvent.click(screen.getByTestId("memory-delete-confirm-button-dec-purge-target"));
+    expect(onDeleteDecision).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("memory-delete-confirm-panel-dec-purge-target").query()).toBeNull();
   });
 });

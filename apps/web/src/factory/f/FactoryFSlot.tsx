@@ -12,11 +12,12 @@ import type {
   PromotionOutcomeReport,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 
-import { useEnvironmentQuery } from "../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { ImprovementDashboardPanel } from "../improvement/ImprovementDashboardPanel";
 import {
   factoryImprovementEnvironment,
@@ -56,6 +57,23 @@ interface ImprovementDashboardConnectedProps {
   readonly outcomeReport?: PromotionOutcomeReport | null;
 }
 
+function formatRpcFailure(cause: Cause.Cause<unknown>): string {
+  const squashed = Cause.squash(cause);
+  if (squashed instanceof Error && squashed.message.trim().length > 0) {
+    return squashed.message;
+  }
+  if (
+    typeof squashed === "object" &&
+    squashed !== null &&
+    "message" in squashed &&
+    typeof squashed.message === "string" &&
+    squashed.message.trim().length > 0
+  ) {
+    return squashed.message;
+  }
+  return formatEnvironmentQueryError(cause);
+}
+
 function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps) {
   const registry = useContext(RegistryContext);
   const {
@@ -91,7 +109,10 @@ function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps
       setRecordedDecision(result.value.ownerDecision);
       return result.value.ownerDecision;
     }
-    return undefined;
+    if (AsyncResult.isFailure(result)) {
+      throw new Error(formatRpcFailure(result.cause));
+    }
+    throw new Error("Owner decision request did not complete.");
   };
 
   const handleRollbackCanary = async (input: FactoryImprovementRollbackCanaryInput) => {
@@ -101,13 +122,17 @@ function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps
       setUpdatedRollout(result.value.rollout);
       return result.value.rollout;
     }
-    return undefined;
+    if (AsyncResult.isFailure(result)) {
+      throw new Error(formatRpcFailure(result.cause));
+    }
+    throw new Error("Manual canary rollback request did not complete.");
   };
 
   return (
     <ImprovementDashboardPanel
       projectId={projectId}
       clusters={clustersQuery.data?.clusters ?? []}
+      clustersError={clustersQuery.error}
       proposal={proposal}
       evalReport={evalReport}
       ownerDecision={activeOwnerDecision}

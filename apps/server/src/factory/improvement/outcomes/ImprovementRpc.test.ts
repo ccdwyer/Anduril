@@ -78,6 +78,7 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
 
       const orgPolicy = makeFakeOrgRolePolicyPort();
       orgPolicy.setActorRoles(PROJECT_MAIN, SteeringAuthorId.make(OWNER_SUBJECT), ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_CANARY, SteeringAuthorId.make(OWNER_SUBJECT), ["owner"]);
 
       const baseLayer = Layer.mergeAll(
         NodeSqliteClient.layer({ filename: ":memory:" }),
@@ -150,7 +151,7 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
             title: TrimmedNonEmptyString.make("Avoid circular imports in builder patches"),
             candidatePatchJson: { checkCycles: true },
             sourceRunIds: [FactoryRunId.make("run-rpc-1")],
-            requestedScope: "single_project",
+            requestedScope: "cross_project_sanitized",
           },
           OWNER_SESSION,
         );
@@ -212,7 +213,7 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
             proposalId: proposal.proposalId,
             evalId: evalResult.report.evalId,
             decision: "approve",
-            allowedScope: "single_project",
+            allowedScope: "cross_project_sanitized",
             rationale: TrimmedNonEmptyString.make("Passing held-out eval with 0 false passes"),
           },
           OWNER_SESSION,
@@ -237,6 +238,17 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
         assert.strictEqual(canaryResult.rollout.status, "active");
         assert.strictEqual(canaryResult.rollout.candidateVersion, 2);
 
+        // S4-18: Read outcome report while rollout is active (0 runs), then record 2 verdicts, and confirm report regenerates!
+        const activeReportAt0 = yield* rpc.getOutcomeReport(
+          {
+            projectId: PROJECT_MAIN,
+            proposalId: proposal.proposalId,
+            rolloutId: canaryResult.rollout.rolloutId,
+          },
+          OWNER_SESSION,
+        );
+        assert.strictEqual(activeReportAt0.report.promotedRunCount, 0);
+
         // Record 2 canary verdicts before manual rollback & outcome report
         yield* canary.recordCanaryVerdict({
           rolloutId: canaryResult.rollout.rolloutId,
@@ -253,6 +265,16 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
           failureSignatureRecurred: false,
         });
 
+        const activeReportAt2 = yield* rpc.getOutcomeReport(
+          {
+            projectId: PROJECT_MAIN,
+            proposalId: proposal.proposalId,
+            rolloutId: canaryResult.rollout.rolloutId,
+          },
+          OWNER_SESSION,
+        );
+        assert.strictEqual(activeReportAt2.report.promotedRunCount, 2);
+
         // 8: rollbackCanary
         const rollbackResult = yield* rpc.rollbackCanary(
           {
@@ -264,7 +286,7 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
         );
         assert.strictEqual(rollbackResult.rollout.status, "manual_rolled_back");
 
-        // 9: getOutcomeReport (auto-generates if not yet persisted, then returns cached on 2nd call)
+        // 9: getOutcomeReport (frozen once terminal and matching rollout runCount)
         const outcomeResult = yield* rpc.getOutcomeReport(
           {
             projectId: PROJECT_MAIN,
@@ -286,6 +308,132 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
           OWNER_SESSION,
         );
         assert.strictEqual(secondFetch.report.reportId, outcomeResult.report.reportId);
+
+        // S4-04: Principal with NO role on PROJECT_MAIN gets not_permitted from ALL 9 RPC methods!
+        const outsiderSession = {
+          subject: "outsider-no-role",
+          scopes: [AuthOrchestrationReadScope],
+        };
+        const outsiderExits = [
+          yield* Effect.flip(rpc.listFailureClusters({ projectId: PROJECT_MAIN }, outsiderSession)),
+          yield* Effect.flip(
+            rpc.getClusterRuns(
+              { projectId: PROJECT_MAIN, clusterId: cluster.clusterId },
+              outsiderSession,
+            ),
+          ),
+          yield* Effect.flip(
+            rpc.createDataSplit(
+              {
+                projectId: PROJECT_MAIN,
+                proposalFormationRunIds: [FactoryRunId.make("run-x1")],
+                heldOutEvalRunIds: [FactoryRunId.make("run-x2")],
+                canaryProjectIds: [PROJECT_CANARY],
+              },
+              outsiderSession,
+            ),
+          ),
+          yield* Effect.flip(
+            rpc.createProposal(
+              {
+                projectId: PROJECT_MAIN,
+                clusterId: cluster.clusterId,
+                splitManifestId: splitResult.manifest.splitManifestId,
+                targetKind: "prompt_template",
+                targetRef: TrimmedNonEmptyString.make("builder"),
+                candidatePatchJson: { ok: true },
+                sourceRunIds: [FactoryRunId.make("run-rpc-1")],
+                requestedScope: "single_project",
+              },
+              outsiderSession,
+            ),
+          ),
+          yield* Effect.flip(
+            rpc.runOfflineEval(
+              { projectId: PROJECT_MAIN, proposalId: proposal.proposalId },
+              outsiderSession,
+            ),
+          ),
+          yield* Effect.flip(
+            rpc.recordOwnerDecision(
+              {
+                projectId: PROJECT_MAIN,
+                proposalId: proposal.proposalId,
+                evalId: evalResult.report.evalId,
+                decision: "approve",
+                allowedScope: "single_project",
+                rationale: TrimmedNonEmptyString.make("Unauthorized"),
+              },
+              outsiderSession,
+            ),
+          ),
+          yield* Effect.flip(
+            rpc.startCanary(
+              {
+                projectId: PROJECT_MAIN,
+                proposalId: proposal.proposalId,
+                canaryProjectId: PROJECT_CANARY,
+                rollbackPointer: {
+                  targetKind: "prompt_template",
+                  targetRef: TrimmedNonEmptyString.make("builder"),
+                  previousVersion: 1,
+                  previousContentSha256: SHA_V1,
+                },
+              },
+              outsiderSession,
+            ),
+          ),
+          yield* Effect.flip(
+            rpc.rollbackCanary(
+              {
+                projectId: PROJECT_MAIN,
+                rolloutId: canaryResult.rollout.rolloutId,
+                reason: TrimmedNonEmptyString.make("Unauthorized rollback"),
+              },
+              outsiderSession,
+            ),
+          ),
+          yield* Effect.flip(
+            rpc.getOutcomeReport(
+              {
+                projectId: PROJECT_MAIN,
+                proposalId: proposal.proposalId,
+                rolloutId: canaryResult.rollout.rolloutId,
+              },
+              outsiderSession,
+            ),
+          ),
+        ];
+        for (const err of outsiderExits) {
+          assert.strictEqual(err.reason, "not_permitted");
+        }
+
+        // S4-03: Passing minRequiredCases: 1 with only 2 held-out outcomes still returns inconclusive!
+        casesByProposal.set(proposal.proposalId, [
+          {
+            caseId: "run-eval-1",
+            baselinePassed: false,
+            candidatePassed: true,
+            groundTruthPassed: true,
+            baselineCostUsd: 1.0,
+            candidateCostUsd: 0.9,
+          },
+          {
+            caseId: "run-eval-2",
+            baselinePassed: false,
+            candidatePassed: true,
+            groundTruthPassed: true,
+            baselineCostUsd: 1.0,
+            candidateCostUsd: 0.9,
+          },
+        ]);
+        const clampedEval = yield* rpc.runOfflineEval(
+          { projectId: PROJECT_MAIN, proposalId: proposal.proposalId, minRequiredCases: 1 },
+          OWNER_SESSION,
+        );
+        assert.strictEqual(clampedEval.report.verdict, "inconclusive");
+        assert.isAtLeast(clampedEval.report.minRequiredCases, 5);
+
         assert.isDefined(makeImprovementRpcHandlers);
       }).pipe(Effect.provide(fullLayer));
     },

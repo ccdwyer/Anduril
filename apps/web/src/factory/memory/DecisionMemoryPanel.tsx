@@ -11,10 +11,12 @@ import {
   type ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 
-import { useEnvironmentQuery } from "../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import {
   deleteMemoryDecision,
   factoryMemoryEnvironment,
@@ -27,6 +29,7 @@ type Translate = ReturnType<typeof useGT>;
 export interface DecisionMemoryPanelProps {
   readonly projectId: ProjectId;
   readonly result: DecisionRetrievalResult;
+  readonly queryError?: string | null;
   readonly supersededTrail?: ReadonlyArray<ScopedDecisionItem>;
   readonly canManageMemory?: boolean;
   readonly onToggleRetrievalEnabled?: (enabled: boolean) => void | Promise<void>;
@@ -174,6 +177,7 @@ export function DecisionMemoryPanel(props: DecisionMemoryPanelProps) {
   const {
     projectId,
     result,
+    queryError = null,
     supersededTrail = [],
     canManageMemory = false,
     onToggleRetrievalEnabled,
@@ -184,12 +188,22 @@ export function DecisionMemoryPanel(props: DecisionMemoryPanelProps) {
 
   const [toggling, setToggling] = useState(false);
   const [busyDecisionId, setBusyDecisionId] = useState<SteeringDecisionId | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<SteeringDecisionId | null>(null);
+  const [deleteReason, setDeleteReason] = useState("");
 
   const handleToggleRetrieval = async () => {
     if (!canManageMemory || !onToggleRetrievalEnabled) return;
     setToggling(true);
+    setActionError(null);
     try {
       await onToggleRetrievalEnabled(!result.retrievalEnabled);
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : gt`Failed to update decision memory retrieval setting.`,
+      );
     } finally {
       setToggling(false);
     }
@@ -200,18 +214,48 @@ export function DecisionMemoryPanel(props: DecisionMemoryPanelProps) {
     const nextLevel: MemoryProtectionLevel =
       decision.protectionLevel === "project_restricted" ? "project_standard" : "project_restricted";
     setBusyDecisionId(decision.decisionId);
+    setActionError(null);
     try {
       await onSetProtection(decision.decisionId, nextLevel);
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : gt`Failed to update decision protection level.`,
+      );
     } finally {
       setBusyDecisionId(null);
     }
   };
 
-  const handleDelete = async (decision: ScopedDecisionItem) => {
+  const handleRequestDelete = (decision: ScopedDecisionItem) => {
     if (!canManageMemory || !onDeleteDecision) return;
+    setActionError(null);
+    setPendingDeleteId(decision.decisionId);
+    setDeleteReason("");
+  };
+
+  const handleCancelDelete = () => {
+    setPendingDeleteId(null);
+    setDeleteReason("");
+  };
+
+  const handleConfirmDelete = async (decision: ScopedDecisionItem) => {
+    if (!canManageMemory || !onDeleteDecision) return;
+    const trimmedReason = deleteReason.trim();
+    if (trimmedReason.length === 0) return;
     setBusyDecisionId(decision.decisionId);
+    setActionError(null);
     try {
-      await onDeleteDecision(decision.decisionId, "Purged from decision memory UI");
+      await onDeleteDecision(decision.decisionId, trimmedReason);
+      setPendingDeleteId(null);
+      setDeleteReason("");
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : gt`Failed to purge decision from memory.`,
+      );
     } finally {
       setBusyDecisionId(null);
     }
@@ -240,18 +284,20 @@ export function DecisionMemoryPanel(props: DecisionMemoryPanelProps) {
         </div>
 
         <div className="flex items-center gap-2">
-          <span
-            data-testid="memory-retrieval-status-badge"
-            className={`rounded border px-2 py-0.5 font-mono text-3xs ${
-              result.retrievalEnabled
-                ? "border-success/40 bg-success/10 text-success"
-                : "border-border bg-muted text-muted-foreground"
-            }`}
-          >
-            {result.retrievalEnabled ? gt`Retrieval enabled` : gt`Retrieval disabled`}
-          </span>
+          {queryError === null ? (
+            <span
+              data-testid="memory-retrieval-status-badge"
+              className={`rounded border px-2 py-0.5 font-mono text-3xs ${
+                result.retrievalEnabled
+                  ? "border-success/40 bg-success/10 text-success"
+                  : "border-border bg-muted text-muted-foreground"
+              }`}
+            >
+              {result.retrievalEnabled ? gt`Retrieval enabled` : gt`Retrieval disabled`}
+            </span>
+          ) : null}
 
-          {canManageMemory && onToggleRetrievalEnabled ? (
+          {queryError === null && canManageMemory && onToggleRetrievalEnabled ? (
             <button
               type="button"
               role="switch"
@@ -271,7 +317,25 @@ export function DecisionMemoryPanel(props: DecisionMemoryPanelProps) {
         </div>
       </div>
 
-      {!result.retrievalEnabled ? (
+      {actionError ? (
+        <div
+          data-testid="memory-action-error"
+          role="alert"
+          className="rounded border border-destructive/50 bg-destructive/10 px-2.5 py-1.5 text-2xs text-destructive"
+        >
+          {actionError}
+        </div>
+      ) : null}
+
+      {queryError !== null ? (
+        <div
+          data-testid="memory-query-error"
+          role="alert"
+          className="rounded border border-destructive/50 bg-destructive/10 p-3 text-2xs text-destructive"
+        >
+          {queryError}
+        </div>
+      ) : !result.retrievalEnabled ? (
         <div
           data-testid="memory-retrieval-disabled-state"
           className="rounded border border-border bg-muted/20 p-3 text-2xs text-muted-foreground"
@@ -343,7 +407,7 @@ export function DecisionMemoryPanel(props: DecisionMemoryPanelProps) {
                               type="button"
                               data-testid={`memory-delete-button-${decision.decisionId}`}
                               disabled={isBusy}
-                              onClick={() => void handleDelete(decision)}
+                              onClick={() => handleRequestDelete(decision)}
                               className="rounded border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-3xs text-destructive hover:bg-destructive/20 disabled:opacity-50"
                             >
                               {gt`Purge`}
@@ -352,6 +416,46 @@ export function DecisionMemoryPanel(props: DecisionMemoryPanelProps) {
                         </div>
                       ) : null}
                     </div>
+
+                    {pendingDeleteId === decision.decisionId && onDeleteDecision ? (
+                      <div
+                        data-testid={`memory-delete-confirm-panel-${decision.decisionId}`}
+                        className="space-y-1.5 rounded border border-destructive/50 bg-destructive/5 p-2"
+                      >
+                        <p className="text-3xs font-medium text-destructive">
+                          {gt`Confirm permanent purge of this decision and provide a reason.`}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            data-testid={`memory-delete-reason-input-${decision.decisionId}`}
+                            value={deleteReason}
+                            disabled={isBusy}
+                            onChange={(event) => setDeleteReason(event.target.value)}
+                            placeholder={gt`Reason for purging decision`}
+                            className="min-w-44 flex-1 rounded border border-border bg-background px-2 py-1 text-2xs text-foreground"
+                          />
+                          <button
+                            type="button"
+                            data-testid={`memory-delete-confirm-button-${decision.decisionId}`}
+                            disabled={isBusy || deleteReason.trim().length === 0}
+                            onClick={() => void handleConfirmDelete(decision)}
+                            className="rounded border border-destructive/50 bg-destructive/15 px-2 py-1 text-3xs font-medium text-destructive hover:bg-destructive/25 disabled:opacity-50"
+                          >
+                            {isBusy ? gt`Purging…` : gt`Confirm Purge`}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`memory-delete-cancel-button-${decision.decisionId}`}
+                            disabled={isBusy}
+                            onClick={handleCancelDelete}
+                            className="rounded border border-border bg-background px-2 py-1 text-3xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+                          >
+                            {gt`Cancel`}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
 
                     <p
                       data-testid={`memory-rationale-${decision.decisionId}`}
@@ -460,6 +564,23 @@ export function DecisionMemoryPanel(props: DecisionMemoryPanelProps) {
   );
 }
 
+function formatMemoryRpcFailure(cause: Cause.Cause<unknown>): string {
+  const squashed = Cause.squash(cause);
+  if (squashed instanceof Error && squashed.message.trim().length > 0) {
+    return squashed.message;
+  }
+  if (
+    typeof squashed === "object" &&
+    squashed !== null &&
+    "message" in squashed &&
+    typeof squashed.message === "string" &&
+    squashed.message.trim().length > 0
+  ) {
+    return squashed.message;
+  }
+  return formatEnvironmentQueryError(cause);
+}
+
 /**
  * Connected Milestone F Wave 2 drop-in wrapper for `FactoryFSlot` wired to `factoryMemoryEnvironment`.
  */
@@ -485,38 +606,57 @@ export function DecisionMemoryPanelConnected(props: DecisionMemoryPanelConnected
   };
 
   const handleToggleRetrieval = async (enabled: boolean) => {
-    await setProjectMemoryRetrievalEnabled(registry, environmentId, {
+    const result = await setProjectMemoryRetrievalEnabled(registry, environmentId, {
       projectId,
       enabled,
     });
     decisionsQuery.refresh();
+    if (AsyncResult.isFailure(result)) {
+      throw new Error(formatMemoryRpcFailure(result.cause));
+    }
+    if (!AsyncResult.isSuccess(result)) {
+      throw new Error("Decision memory retrieval toggle did not complete.");
+    }
   };
 
   const handleSetProtection = async (
     decisionId: SteeringDecisionId,
     protectionLevel: MemoryProtectionLevel,
   ) => {
-    await setMemoryDecisionProtection(registry, environmentId, {
+    const result = await setMemoryDecisionProtection(registry, environmentId, {
       projectId,
       decisionId,
       protectionLevel,
     });
     decisionsQuery.refresh();
+    if (AsyncResult.isFailure(result)) {
+      throw new Error(formatMemoryRpcFailure(result.cause));
+    }
+    if (!AsyncResult.isSuccess(result)) {
+      throw new Error("Decision protection update did not complete.");
+    }
   };
 
   const handleDeleteDecision = async (decisionId: SteeringDecisionId, reason: string) => {
-    await deleteMemoryDecision(registry, environmentId, {
+    const result = await deleteMemoryDecision(registry, environmentId, {
       projectId,
       decisionId,
       reason: TrimmedNonEmptyString.make(reason),
     });
     decisionsQuery.refresh();
+    if (AsyncResult.isFailure(result)) {
+      throw new Error(formatMemoryRpcFailure(result.cause));
+    }
+    if (!AsyncResult.isSuccess(result)) {
+      throw new Error("Decision purge did not complete.");
+    }
   };
 
   return (
     <DecisionMemoryPanel
       projectId={projectId}
       result={result}
+      queryError={decisionsQuery.error}
       canManageMemory={canManageProjectMemory(actorRoles)}
       onToggleRetrievalEnabled={handleToggleRetrieval}
       onSetProtection={handleSetProtection}

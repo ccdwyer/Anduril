@@ -68,7 +68,10 @@ const makeSqlitePolicyLayer = (options?: LiveViewingPolicyServiceOptions) => {
   const migratedSqlite = Layer.effectDiscard(runLiveViewingAuthMigrations()).pipe(
     Layer.provideMerge(sqliteLayer),
   );
-  const policyLayer = options !== undefined ? layerWith(options) : layer;
+  const policyLayer = layerWith({
+    allowMissingRolePolicyForTests: true,
+    ...options,
+  });
   return policyLayer.pipe(Layer.provideMerge(migratedSqlite));
 };
 
@@ -1008,7 +1011,11 @@ describe("LiveViewingPolicyService (LV-1 & LV-5)", () => {
             nowMs: 40_100,
           });
         }).pipe(
-          Effect.provide(layerWith({ hmacSecret: "key-alpha" }).pipe(Layer.provide(sqlLayer))),
+          Effect.provide(
+            layerWith({ hmacSecret: "key-alpha", allowMissingRolePolicyForTests: true }).pipe(
+              Layer.provide(sqlLayer),
+            ),
+          ),
         );
 
         // Different HMAC secret rejects with grant_invalid without consuming the grant.
@@ -1022,12 +1029,19 @@ describe("LiveViewingPolicyService (LV-1 & LV-5)", () => {
             }),
           );
         }).pipe(
-          Effect.provide(layerWith({ hmacSecret: "key-beta" }).pipe(Layer.provide(sqlLayer))),
+          Effect.provide(
+            layerWith({ hmacSecret: "key-beta", allowMissingRolePolicyForTests: true }).pipe(
+              Layer.provide(sqlLayer),
+            ),
+          ),
         );
         assertLiveViewingFailure(wrongKeyExit, "grant_invalid");
 
         // Fresh service instance via makeLiveViewingPolicyService with the matching HMAC secret validates and consumes cleanly.
-        const freshService = yield* makeLiveViewingPolicyService({ hmacSecret: "key-alpha" });
+        const freshService = yield* makeLiveViewingPolicyService({
+          hmacSecret: "key-alpha",
+          allowMissingRolePolicyForTests: true,
+        });
         const consumed = yield* freshService.validateAndConsumeGrant({
           grantId: issued.grantId,
           accessToken: issued.accessToken,
@@ -1036,5 +1050,62 @@ describe("LiveViewingPolicyService (LV-1 & LV-5)", () => {
         assert.strictEqual(consumed.grantId, issued.grantId);
         assert.strictEqual(consumed.usedAtMs, 40_300);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "S4-23: production default layer fails closed when neither OrgRolePolicyPort nor ProjectRolePort is provided",
+    () => {
+      const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+      const migratedSqlite = Layer.effectDiscard(runLiveViewingAuthMigrations()).pipe(
+        Layer.provideMerge(sqliteLayer),
+      );
+      const productionLayer = layer.pipe(Layer.provideMerge(migratedSqlite));
+
+      return Effect.gen(function* () {
+        const policy = yield* LiveViewingPolicyPort;
+        yield* policy.grantRunViewerAccess({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_A,
+          grantedBy: OWNER,
+          grantedAtMs: 1_000,
+        });
+
+        assertLiveViewingFailure(
+          yield* Effect.exit(
+            policy.setProjectEnabled({
+              projectId: PROJECT_A,
+              enabled: true,
+              actorId: OWNER,
+              actorRoles: ["owner"],
+              nowMs: 1_100,
+            }),
+          ),
+          "unauthorized",
+        );
+
+        assertLiveViewingFailure(
+          yield* Effect.exit(
+            policy.revokeViewer({
+              projectId: PROJECT_A,
+              viewerId: VIEWER_A,
+              actorId: OWNER,
+              actorRoles: ["owner"],
+              nowMs: 1_200,
+            }),
+          ),
+          "unauthorized",
+        );
+
+        assert.strictEqual(
+          yield* policy.isViewerAuthorizedForRun({
+            projectId: PROJECT_A,
+            runId: RUN_1,
+            viewerId: VIEWER_A,
+          }),
+          false,
+        );
+      }).pipe(Effect.provide(productionLayer));
+    },
   );
 });

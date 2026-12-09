@@ -94,15 +94,37 @@ interface ProjectSettingsRow {
   readonly updated_at_ms: number;
 }
 
+const CacheKeyTupleJson = Schema.fromJsonString(
+  Schema.Tuple([
+    Schema.String,
+    Schema.String,
+    Schema.Number,
+    Schema.String,
+    Schema.Array(Schema.String),
+    Schema.NullOr(Schema.Number),
+  ]),
+);
+const encodeCacheKeyTuple = Schema.encodeSync(CacheKeyTupleJson);
+
+const DEFAULT_MEMORY_CACHE_MAX_ENTRIES = 512 as const;
+const DEFAULT_MEMORY_CACHE_TTL_MS = 60_000 as const;
+
 interface CacheEntry {
   readonly projectId: ProjectId;
   readonly decisionIds: ReadonlySet<SteeringDecisionId>;
+  readonly cachedAtMs: number;
   readonly result: DecisionRetrievalResult;
 }
 
 export interface DecisionMemoryStoreOptions {
   /** Optional clock override for deterministic tests. */
   readonly now?: () => number;
+  /** Maximum number of cached query results (LRU eviction; default 512). */
+  readonly maxCacheEntries?: number;
+  /** Time-to-live for cached query results in milliseconds (default 60_000). */
+  readonly cacheTtlMs?: number;
+  /** Test hook invoked right after SQL rows are read and before cache insertion (for interleaving tests). */
+  readonly onBeforeCacheSet?: () => Effect.Effect<void>;
 }
 
 export type DecisionMemoryStoreService = DecisionRetrievalPort["Service"] & {
@@ -220,16 +242,26 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
   const sql = yield* SqlClient.SqlClient;
   const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
   const queryCache = new Map<string, CacheEntry>();
+  const projectGeneration = new Map<ProjectId, number>();
+  let globalGeneration = 0;
+  const maxCacheEntries = Math.max(1, options.maxCacheEntries ?? DEFAULT_MEMORY_CACHE_MAX_ENTRIES);
+  const cacheTtlMs = Math.max(1, options.cacheTtlMs ?? DEFAULT_MEMORY_CACHE_TTL_MS);
 
   const currentTimeMs = (): Effect.Effect<number> =>
     options.now !== undefined ? Effect.sync(options.now) : Clock.currentTimeMillis;
 
+  const bumpProjectGeneration = (projectId: ProjectId): void => {
+    projectGeneration.set(projectId, (projectGeneration.get(projectId) ?? 0) + 1);
+  };
+
   const invalidateCache = (decisionId?: SteeringDecisionId, projectId?: ProjectId): void => {
     if (decisionId === undefined && projectId === undefined) {
+      globalGeneration += 1;
       queryCache.clear();
       return;
     }
     if (projectId !== undefined) {
+      bumpProjectGeneration(projectId);
       for (const [key, entry] of queryCache.entries()) {
         if (
           entry.projectId === projectId ||
@@ -240,7 +272,8 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
       }
       return;
     }
-    // `decisionId` given without `projectId`: clear entire cache so no conflict/count entry goes stale.
+    // `decisionId` given without `projectId`: bump global generation & clear entire cache.
+    globalGeneration += 1;
     queryCache.clear();
   };
 
@@ -288,9 +321,30 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
     const scopeKeysText = normalizedRecord.scopeKeys.join(" ");
     const conflictText = normalizedRecord.conflictGroupKey ?? "";
 
-    yield* sql
+    const persistedRecord = yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          const [existingRow] = yield* sql<{
+            readonly project_id: string;
+            readonly state: ScopedDecisionState;
+            readonly superseded_by: string | null;
+            readonly artifact_ids_json: string;
+          }>`
+            SELECT project_id, state, superseded_by, artifact_ids_json
+            FROM factory_memory_decisions
+            WHERE decision_id = ${normalizedRecord.decisionId}
+            LIMIT 1
+          `;
+
+          // S4-16: project_id is immutable on upsert; refuse cross-project re-homing.
+          if (existingRow !== undefined && existingRow.project_id !== normalizedRecord.projectId) {
+            return yield* new FactoryMemoryError({
+              reason: "project_boundary_violation",
+              projectId: normalizedRecord.projectId,
+              message: `Decision ${normalizedRecord.decisionId} belongs to project ${existingRow.project_id} and cannot be moved to ${normalizedRecord.projectId}.`,
+            });
+          }
+
           let artifactIdsJson: string;
           if (artifactIdsOverride !== undefined) {
             const uniqueArtifactIds = [...new Set(artifactIdsOverride)].toSorted((a, b) =>
@@ -300,12 +354,6 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
               Effect.mapError(mapStoreError("Encode decision artifact IDs", record.projectId)),
             );
           } else {
-            const [existingRow] = yield* sql<{ readonly artifact_ids_json: string }>`
-              SELECT artifact_ids_json
-              FROM factory_memory_decisions
-              WHERE decision_id = ${normalizedRecord.decisionId}
-              LIMIT 1
-            `;
             artifactIdsJson = existingRow?.artifact_ids_json ?? "[]";
           }
 
@@ -344,7 +392,6 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
               ${indexedAtMs}
             )
             ON CONFLICT (decision_id) DO UPDATE SET
-              project_id = excluded.project_id,
               owner_id = excluded.owner_id,
               rationale = excluded.rationale,
               alternatives_json = excluded.alternatives_json,
@@ -352,8 +399,17 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
               source_thread_id = excluded.source_thread_id,
               intent_revision = excluded.intent_revision,
               protection_level = excluded.protection_level,
-              state = excluded.state,
-              superseded_by = excluded.superseded_by,
+              superseded_by = COALESCE(
+                factory_memory_decisions.superseded_by,
+                excluded.superseded_by
+              ),
+              state = CASE
+                WHEN factory_memory_decisions.state = 'superseded'
+                  OR factory_memory_decisions.superseded_by IS NOT NULL
+                  OR excluded.superseded_by IS NOT NULL
+                  THEN 'superseded'
+                ELSE excluded.state
+              END,
               conflict_group_key = excluded.conflict_group_key,
               artifact_ids_json = excluded.artifact_ids_json,
               decided_at_ms = excluded.decided_at_ms,
@@ -382,12 +438,27 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
               ${conflictText}
             )
           `;
+
+          const effectiveSupersededBy =
+            existingRow?.superseded_by !== null && existingRow?.superseded_by !== undefined
+              ? SteeringDecisionId.make(existingRow.superseded_by)
+              : normalizedRecord.supersededBy;
+          const effectiveState: ScopedDecisionState =
+            existingRow?.state === "superseded" || effectiveSupersededBy !== null
+              ? "superseded"
+              : normalizedRecord.state;
+
+          return {
+            ...normalizedRecord,
+            state: effectiveState,
+            supersededBy: effectiveSupersededBy,
+          } satisfies ScopedDecisionItem;
         }),
       )
       .pipe(Effect.mapError(mapStoreError("Index decision in memory store", record.projectId)));
 
-    invalidateCache(normalizedRecord.decisionId, normalizedRecord.projectId);
-    return normalizedRecord;
+    invalidateCache(persistedRecord.decisionId, persistedRecord.projectId);
+    return persistedRecord;
   });
 
   const indexDecision: DecisionRetrievalPort["Service"]["indexDecision"] = Effect.fn(
@@ -631,10 +702,28 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
         : [];
     const trimmedQuery = input.query !== undefined ? input.query.trim() : "";
 
-    const cacheKey = `${input.projectId}::${input.actorId}::${allowRestricted ? "1" : "0"}::${trimmedQuery}::${normalizedScopeKeys.join(",")}::${input.limit ?? ""}`;
+    // S4-15: Snapshot generation counters BEFORE SQL read & use collision-free JSON tuple key.
+    const startGlobalGen = globalGeneration;
+    const startProjectGen = projectGeneration.get(input.projectId) ?? 0;
+    const nowMs = yield* currentTimeMs();
+
+    const cacheKey = encodeCacheKeyTuple([
+      input.projectId,
+      input.actorId,
+      allowRestricted ? 1 : 0,
+      trimmedQuery,
+      normalizedScopeKeys,
+      input.limit ?? null,
+    ]);
     const cached = queryCache.get(cacheKey);
     if (cached !== undefined) {
-      return cached.result;
+      if (nowMs - cached.cachedAtMs < cacheTtlMs) {
+        // Refresh LRU recency.
+        queryCache.delete(cacheKey);
+        queryCache.set(cacheKey, cached);
+        return cached.result;
+      }
+      queryCache.delete(cacheKey);
     }
 
     let rows: ReadonlyArray<DecisionRow>;
@@ -729,15 +818,34 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
       retrievalEnabled: true,
     };
 
-    const cachedDecisionIds = new Set<SteeringDecisionId>([
-      ...limited.map((item) => item.decisionId),
-      ...conflicts.flatMap((pair) => pair.competingDecisions.map((item) => item.decisionId)),
-    ]);
-    queryCache.set(cacheKey, {
-      projectId: input.projectId,
-      decisionIds: cachedDecisionIds,
-      result,
-    });
+    if (options.onBeforeCacheSet !== undefined) {
+      yield* options.onBeforeCacheSet();
+    }
+
+    // S4-15: Refuse stale cache write if any invalidation/purge occurred while this query ran!
+    if (
+      globalGeneration === startGlobalGen &&
+      (projectGeneration.get(input.projectId) ?? 0) === startProjectGen
+    ) {
+      const cachedDecisionIds = new Set<SteeringDecisionId>([
+        ...limited.map((item) => item.decisionId),
+        ...conflicts.flatMap((pair) => pair.competingDecisions.map((item) => item.decisionId)),
+      ]);
+      if (queryCache.has(cacheKey)) {
+        queryCache.delete(cacheKey);
+      }
+      while (queryCache.size >= maxCacheEntries) {
+        const oldestKey = queryCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        queryCache.delete(oldestKey);
+      }
+      queryCache.set(cacheKey, {
+        projectId: input.projectId,
+        decisionIds: cachedDecisionIds,
+        cachedAtMs: yield* currentTimeMs(),
+        result,
+      });
+    }
 
     return result;
   });

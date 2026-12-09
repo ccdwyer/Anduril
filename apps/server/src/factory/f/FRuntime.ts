@@ -253,6 +253,8 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
         layerOfflineEval,
         layerCanaryController,
         layerOutcomeReporter,
+        forwardAmbientProjectRoles,
+        forwardAmbientOrgRolePolicy,
       ),
     ),
   );

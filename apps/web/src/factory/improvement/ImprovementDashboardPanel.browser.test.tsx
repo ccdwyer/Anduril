@@ -260,4 +260,49 @@ describe("ImprovementDashboardPanel (F-4..F-10)", () => {
     expect(typeof startImprovementCanary).toBe("function");
     expect(typeof rollbackImprovementCanary).toBe("function");
   });
+
+  it("renders explicit error alerts and no success status when owner decision or rollback callbacks reject (S4-21)", async () => {
+    const onRecordOwnerDecision = vi
+      .fn()
+      .mockRejectedValue(new Error("Owner role required to approve"));
+    const onRollbackCanary = vi.fn().mockRejectedValue(new Error("Rollback failed on server"));
+
+    await using screen = await render(
+      <ImprovementDashboardPanel
+        projectId={PROJECT_MAIN}
+        clusters={CLUSTERS}
+        proposal={PROPOSAL}
+        evalReport={PASS_EVAL}
+        rollout={ACTIVE_ROLLOUT}
+        canApprove={true}
+        canRollback={true}
+        onRecordOwnerDecision={onRecordOwnerDecision}
+        onRollbackCanary={onRollbackCanary}
+      />,
+    );
+
+    await userEvent.fill(
+      screen.getByTestId("improvement-decision-rationale"),
+      "Should surface failure",
+    );
+    await userEvent.click(screen.getByTestId("improvement-approve-button"));
+
+    await expect.element(screen.getByTestId("improvement-decision-error")).toBeVisible();
+    expect(screen.getByTestId("improvement-decision-error").element().textContent).toContain(
+      "Owner role required to approve",
+    );
+    expect(screen.getByTestId("improvement-decision-status").query()).toBeNull();
+
+    await userEvent.fill(
+      screen.getByTestId("improvement-rollback-reason-input"),
+      "Should surface rollback error",
+    );
+    await userEvent.click(screen.getByTestId("improvement-rollback-button"));
+
+    await expect.element(screen.getByTestId("improvement-rollback-error")).toBeVisible();
+    expect(screen.getByTestId("improvement-rollback-error").element().textContent).toContain(
+      "Rollback failed on server",
+    );
+    expect(screen.getByTestId("improvement-rollback-status").query()).toBeNull();
+  });
 });

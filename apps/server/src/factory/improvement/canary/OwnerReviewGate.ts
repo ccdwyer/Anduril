@@ -67,6 +67,11 @@ const mapStoreError =
 
 export interface OwnerReviewGateOptions {
   readonly now?: () => number;
+  /**
+   * Opt-in test escape hatch allowing owner authority checks when `OrgRolePolicyPort` is absent.
+   * Production MUST fail closed (`false` / omitted; see S4-23).
+   */
+  readonly allowMissingRolePolicyForTests?: boolean;
 }
 
 /**
@@ -124,7 +129,14 @@ export const makeOwnerReviewGateService = Effect.fn("OwnerReviewGate.make")(func
       () => constructedOrgPolicy,
     );
     if (Option.isNone(orgPolicyOpt)) {
-      return;
+      if (options.allowMissingRolePolicyForTests === true) {
+        return;
+      }
+      return yield* new FactoryImprovementError({
+        reason: "not_permitted",
+        projectId,
+        message: `No OrgRolePolicyPort available to authorize owner decision for actor ${actorId} on project ${projectId}.`,
+      });
     }
 
     const authDecision = yield* orgPolicyOpt.value

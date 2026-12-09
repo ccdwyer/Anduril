@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   CaptureSourceId,
   FactoryIntentRevision,
@@ -99,6 +100,7 @@ const makeFrame = (options: {
   readonly payloadBytes?: Uint8Array;
   readonly capturedAtMs: number;
   readonly captureSourceId?: CaptureSourceId;
+  readonly mimeType?: string;
 }): LiveViewingFrameMeta => {
   const digest =
     options.payloadBytes !== undefined
@@ -110,7 +112,7 @@ const makeFrame = (options: {
     capturedAtMs: options.capturedAtMs,
     receivedAtMs: options.capturedAtMs + 10,
     captureSourceId: options.captureSourceId ?? SOURCE_PRIMARY,
-    mimeType: TrimmedNonEmptyString.make("image/jpeg"),
+    mimeType: TrimmedNonEmptyString.make(options.mimeType ?? "image/jpeg"),
     byteLength: options.payloadBytes?.byteLength ?? 16,
     width: 1280,
     height: 720,
@@ -118,6 +120,21 @@ const makeFrame = (options: {
     label: null,
   };
 };
+
+const authenticateIntegrationHttp = (request: {
+  readonly headers: Readonly<Record<string, string | undefined>>;
+}): Effect.Effect<Option.Option<LiveViewingRpcSession>> =>
+  Effect.sync(() => {
+    const subject = request.headers["x-test-subject"];
+    if (subject === undefined || subject.trim().length === 0) {
+      return Option.none();
+    }
+    const scopes =
+      request.headers["x-test-operate"] === "true"
+        ? [AuthOrchestrationReadScope, AuthOrchestrationOperateScope]
+        : [AuthOrchestrationReadScope];
+    return Option.some({ subject, scopes });
+  });
 
 /**
  * Mirrors the exact non-circular live `B2..F + LV` runtime layer composition in
@@ -152,9 +169,13 @@ const makeFullLiveStack = (options?: {
   const dLayer = DRuntime.layer.pipe(
     Layer.provide(Layer.mergeAll(baseInfra, c1Layer, c2Layer, fLayer)),
   );
-  const lvLayer = LiveViewingRuntime.layerWith(options?.liveViewing).pipe(
-    Layer.provide(Layer.mergeAll(baseInfra, c1Layer, eFoundation)),
-  );
+  const lvLayer = LiveViewingRuntime.layerWith({
+    ...options?.liveViewing,
+    http: {
+      authenticateRequest: authenticateIntegrationHttp,
+      ...options?.liveViewing?.http,
+    },
+  }).pipe(Layer.provide(Layer.mergeAll(baseInfra, c1Layer, eFoundation)));
 
   return Layer.mergeAll(baseInfra, b2Layer, c1Layer, c2Layer, dLayer, eLayer, fLayer, lvLayer);
 };
@@ -238,7 +259,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
               viewerId: VIEWER_ALPHA,
               networkPath: "local",
             },
-            makeSession(OWNER_ALPHA),
+            makeSession(VIEWER_ALPHA),
           ),
         );
         assertFailureReason(disabledGrantExit, "disabled_by_project");
@@ -317,7 +338,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
         const unauthorizedExit = yield* Effect.exit(
           rpc.issueViewerGrant(
             { projectId: PROJECT_ALPHA, runId: RUN_1, viewerId: DEV_ALPHA, networkPath: "local" },
-            makeSession(OWNER_ALPHA),
+            makeSession(DEV_ALPHA),
           ),
         );
         assertFailureReason(unauthorizedExit, "viewer_not_authorized_for_run");
@@ -331,7 +352,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
         const crossProjectExit = yield* Effect.exit(
           rpc.issueViewerGrant(
             { projectId: PROJECT_ALPHA, runId: RUN_1, viewerId: VIEWER_BETA, networkPath: "local" },
-            makeSession(OWNER_ALPHA),
+            makeSession(VIEWER_BETA),
           ),
         );
         assertFailureReason(crossProjectExit, "viewer_not_authorized_for_run");
@@ -351,7 +372,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
             networkPath: "local",
             ttlMs: 30_000,
           },
-          makeSession(OWNER_ALPHA),
+          makeSession(VIEWER_ALPHA),
         );
         assert.isTrue(grant.viewerOnly);
         assert.isAbove(grant.expiresAtMs, grant.issuedAtMs);
@@ -383,7 +404,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
             networkPath: "local",
             ttlMs: 15,
           },
-          makeSession(OWNER_ALPHA),
+          makeSession(VIEWER_ALPHA),
         );
         yield* TestClock.adjust(Duration.millis(30));
         const expiredExit = yield* Effect.exit(
@@ -453,9 +474,11 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/input`,
                 {
                   method: "POST",
-                  headers: { "content-type": "application/json" },
+                  headers: {
+                    "content-type": "application/json",
+                    "x-test-subject": VIEWER_ALPHA,
+                  },
                   body: JSON.stringify({
-                    viewerId: VIEWER_ALPHA,
                     attemptedInputKind: "mouse_click",
                   }),
                 },
@@ -474,7 +497,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/stream`,
-                { method: "GET" },
+                { method: "GET", headers: { "x-test-subject": VIEWER_ALPHA } },
               ),
             ),
           );
@@ -496,7 +519,11 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
                 {
                   method: "POST",
-                  headers: { "content-type": "application/json" },
+                  headers: {
+                    "content-type": "application/json",
+                    "x-test-subject": OWNER_ALPHA,
+                    "x-test-operate": "true",
+                  },
                   body: JSON.stringify({
                     frame: makeFrame({
                       frameSeq: 1,
@@ -554,7 +581,11 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
                 {
                   method: "POST",
-                  headers: { "content-type": "application/json" },
+                  headers: {
+                    "content-type": "application/json",
+                    "x-test-subject": OWNER_ALPHA,
+                    "x-test-operate": "true",
+                  },
                   body: JSON.stringify({
                     frame: makeFrame({ frameSeq: 2, seed: "after-revoke", capturedAtMs: 51_000 }),
                   }),
@@ -582,7 +613,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
               viewerId: VIEWER_ALPHA,
               networkPath: "local",
             },
-            makeSession(OWNER_ALPHA),
+            makeSession(VIEWER_ALPHA),
           );
           const { session: session2 } = yield* rpc.startSession(
             {
@@ -598,7 +629,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session2.sessionId}/stream`,
-                { method: "GET" },
+                { method: "GET", headers: { "x-test-subject": VIEWER_ALPHA } },
               ),
             ),
           );
@@ -680,7 +711,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                 viewerId: VIEWER_ALPHA,
                 networkPath: "local",
               },
-              makeSession(OWNER_ALPHA),
+              makeSession(VIEWER_ALPHA),
             );
             const { session: localSession } = yield* rpc.startSession(
               {
@@ -698,7 +729,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                 viewerId: VIEWER_ALPHA,
                 networkPath: "relayed",
               },
-              makeSession(OWNER_ALPHA),
+              makeSession(VIEWER_ALPHA),
             );
             const { session: relayedSession } = yield* rpc.startSession(
               {
@@ -717,7 +748,11 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                     `http://localhost/api/factory/live-viewing/sessions/${localSession.sessionId}/frames`,
                     {
                       method: "POST",
-                      headers: { "content-type": "application/json" },
+                      headers: {
+                        "content-type": "application/json",
+                        "x-test-subject": OWNER_ALPHA,
+                        "x-test-operate": "true",
+                      },
                       body: JSON.stringify({
                         frame: makeFrame({
                           frameSeq: 1,
@@ -748,7 +783,11 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                     `http://localhost/api/factory/live-viewing/sessions/${relayedSession.sessionId}/frames`,
                     {
                       method: "POST",
-                      headers: { "content-type": "application/json" },
+                      headers: {
+                        "content-type": "application/json",
+                        "x-test-subject": OWNER_ALPHA,
+                        "x-test-operate": "true",
+                      },
                       body: JSON.stringify({
                         frame: makeFrame({
                           frameSeq: 1,
@@ -809,6 +848,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                 liveViewing: {
                   relay: {
                     relayEndpointUrl: relayServer.forwardUrl,
+                    signingSecret: relayServer.signingSecret,
                   },
                 },
               }),
@@ -849,7 +889,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
             viewerId: VIEWER_ALPHA,
             networkPath: "local",
           },
-          makeSession(OWNER_ALPHA),
+          makeSession(VIEWER_ALPHA),
         );
         const { session } = yield* rpc.startSession(
           {
@@ -878,7 +918,11 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
                 {
                   method: "POST",
-                  headers: { "content-type": "application/json" },
+                  headers: {
+                    "content-type": "application/json",
+                    "x-test-subject": OWNER_ALPHA,
+                    "x-test-operate": "true",
+                  },
                   body: JSON.stringify({
                     frame: initialFrame,
                     payloadBase64: Buffer.from(initialFrameBytes).toString("base64"),
@@ -941,7 +985,11 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
                 {
                   method: "POST",
-                  headers: { "content-type": "application/json" },
+                  headers: {
+                    "content-type": "application/json",
+                    "x-test-subject": OWNER_ALPHA,
+                    "x-test-operate": "true",
+                  },
                   body: JSON.stringify({
                     frame: makeFrame({
                       frameSeq: 2,
@@ -972,7 +1020,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
           assert.strictEqual(authorized.session.authorizedCaptureSourceId, SOURCE_SECONDARY);
 
           // LV-3 Case 5: repeated identical frame hashes -> frozen_not_updating (isFrozen: true), clears on new hash!
-          const frozenSeedBytes = new Uint8Array([0xaa, 0xbb, 0xcc, 0xdd]);
+          const frozenSeedBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xaa, 0xbb, 0xcc, 0xdd]);
           for (let seq = 3; seq <= 6; seq += 1) {
             const res = yield* Effect.promise(() =>
               webHandler.handler(
@@ -980,7 +1028,11 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                   `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
                   {
                     method: "POST",
-                    headers: { "content-type": "application/json" },
+                    headers: {
+                      "content-type": "application/json",
+                      "x-test-subject": OWNER_ALPHA,
+                      "x-test-operate": "true",
+                    },
                     body: JSON.stringify({
                       frame: makeFrame({
                         frameSeq: seq,
@@ -989,7 +1041,6 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                         captureSourceId: SOURCE_SECONDARY,
                       }),
                       payloadBase64: Buffer.from(frozenSeedBytes).toString("base64"),
-                      staticFrameThreshold: 3,
                     }),
                   },
                 ),
@@ -1007,13 +1058,16 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
           assert.include(frozenState.session.stateLabel.toLowerCase(), "not updating");
 
           // A fresh distinct frame hash clears frozen_not_updating and becomes the preserved last frame.
-          const finalFrameBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xde, 0xad, 0xbe, 0xef]);
+          const finalFrameBytes = new Uint8Array([
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xde, 0xad, 0xbe, 0xef,
+          ]);
           const finalCapturedAtMs = 75_500;
           const finalFrame = makeFrame({
             frameSeq: 7,
             payloadBytes: finalFrameBytes,
             capturedAtMs: finalCapturedAtMs,
             captureSourceId: SOURCE_SECONDARY,
+            mimeType: "image/png",
           });
           const recoverRes = yield* Effect.promise(() =>
             webHandler.handler(
@@ -1021,7 +1075,11 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
                 {
                   method: "POST",
-                  headers: { "content-type": "application/json" },
+                  headers: {
+                    "content-type": "application/json",
+                    "x-test-subject": OWNER_ALPHA,
+                    "x-test-operate": "true",
+                  },
                   body: JSON.stringify({
                     frame: finalFrame,
                     payloadBase64: Buffer.from(finalFrameBytes).toString("base64"),
@@ -1055,7 +1113,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/state`,
-                { method: "GET" },
+                { method: "GET", headers: { "x-test-subject": VIEWER_ALPHA } },
               ),
             ),
           );
@@ -1074,7 +1132,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/last-frame`,
-                { method: "GET" },
+                { method: "GET", headers: { "x-test-subject": VIEWER_ALPHA } },
               ),
             ),
           );
@@ -1103,7 +1161,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
             webHandler.handler(
               new Request(
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/last-frame?format=binary`,
-                { method: "GET" },
+                { method: "GET", headers: { "x-test-subject": VIEWER_ALPHA } },
               ),
             ),
           );

@@ -257,6 +257,29 @@ describe("DataSplitRegistry", () => {
         assert.isTrue(
           isImprovementError(missingHeldOutErr) && missingHeldOutErr.reason === "invalid_input",
         );
+
+        // S4-19: Cross-manifest disjointness — reusing a held_out_eval run as proposal_formation
+        // in a second manifest for the same project MUST be rejected with split_overlap_rejected.
+        yield* splits.createDisjointSplit({
+          projectId: PROJECT_ID,
+          proposalFormationRunIds: [FactoryRunId.make("run-cross-form-1")],
+          heldOutEvalRunIds: [FactoryRunId.make("run-cross-eval-1")],
+          canaryProjectIds: [CANARY_A],
+          nowMs: 1_000,
+        });
+        const reSplitExit = yield* Effect.exit(
+          splits.createDisjointSplit({
+            projectId: PROJECT_ID,
+            proposalFormationRunIds: [FactoryRunId.make("run-cross-eval-1")],
+            heldOutEvalRunIds: [FactoryRunId.make("run-cross-eval-2")],
+            canaryProjectIds: [CANARY_A],
+            nowMs: 2_000,
+          }),
+        );
+        const reSplitErr = extractFailureError(reSplitExit);
+        assert.isTrue(
+          isImprovementError(reSplitErr) && reSplitErr.reason === "split_overlap_rejected",
+        );
       }).pipe(Effect.provide(makeTestLayer())),
   );
 });

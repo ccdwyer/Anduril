@@ -523,8 +523,17 @@ export const runMemoryBoundarySuiteEffect = Effect.fn(
     });
     yield* retrieval.setProjectEnabled(PROJECT_ALPHA, true, SteeringAuthorId.make("owner-alpha"));
 
-    // 4. Post-purge FTS5 zero-leak probe.
+    // 4. Post-purge FTS5 + cache invalidation zero-leak probe (S4-15: warm cache BEFORE purge!).
     const purgeTargetId = SteeringDecisionId.make("dec-alpha-purge-target");
+    const prePurgeCached = yield* retrieval.retrieveForContext({
+      projectId: PROJECT_ALPHA,
+      actorId: SteeringAuthorId.make("owner-alpha"),
+      query: CANARIES.alphaPurgeTarget,
+    });
+    if (!prePurgeCached.currentDecisions.some((d) => d.decisionId === purgeTargetId)) {
+      postPurgeLeaks += 1;
+    }
+
     yield* purger.purgeDecision({
       decisionId: purgeTargetId,
       projectId: PROJECT_ALPHA,
