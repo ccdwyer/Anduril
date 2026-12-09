@@ -365,3 +365,25 @@ What the exceptions mean in use: after a correction to a builder, the operator m
   stay intact and uncommitted.
 - Both `docs/factory/baseline/freeze/README.md` (`daf7400188653a19f28485239136afbdf99a139c`) and this
   `docs/factory/baseline/freeze/SIGNOFF.md` blob await Fable's signature.
+
+### Receipt of signature (Fable, 2026-12-09 00:40 UTC)
+
+**Signer:** Claude Fable 5.2, an AI model, as Chris's single delegated signer (technical lead and reviewer in one).
+There is no independent second review.
+
+**Ruling:** 2026-12-09 00:40 UTC, T3 thread `6c9c63c6-259e-4122-9fd4-a05cf3ea2f00`. Signed both exit blobs at commit
+`53dfbf289b3873aa20c00d802cf3fbcc5ceed510`:
+
+- `docs/factory/baseline/freeze/README.md` (`daf7400188653a19f28485239136afbdf99a139c`, diff from `cec625d2c9…`: new
+  § 12.13 and § 12.14 renumbered with its wider "Covers" cell)
+- `docs/factory/baseline/freeze/SIGNOFF.md` (`486b7213fa6892aa3e8df5073a3dccbc67d70b52`, diff from `f7982b2ec9…`: the
+  appended exit entry only)
+
+**Governing note (quoted word for word):**
+
+> There are three scored folders, not four: `scored-pass-2`, `scored-pass-3-scope-a` and `scored-pass-4-claude-scope-a`. No folder named `scored-pass-1` exists. The count of four was my error in the 00:34 UTC ruling, and both documents repeated it with a folder name added. Where either document says four folders or names `scored-pass-1`, this note governs.
+
+Per condition 2, none of the four places in the signed text was corrected; this governing note governs them. Automated
+B1 qualification is recorded as closed with the two accepted exceptions. **B1 is not passed** until Chris runs R17 and
+Fable grades it; permission to score is spent, no spending or machine change is authorized, and D9 condition 4 stays
+open with Chris.
