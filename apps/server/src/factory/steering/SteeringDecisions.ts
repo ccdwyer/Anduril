@@ -1,10 +1,14 @@
 import {
   type DecisionRecordView,
   type FactoryRequestId,
+  NonNegativeInt,
+  ProjectId,
+  type ScopedDecisionItem,
   SteeringDecide,
   SteeringDecisionCard,
   SteeringDecisionId,
   type SteeringDecisionBinding,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -15,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
 import { makeRevisionsLeaveSteps } from "./revisionScope.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
@@ -122,6 +127,29 @@ const sameBinding = (a: SteeringDecisionBinding, b: SteeringDecisionBinding) =>
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const appendEvent = yield* makeAppendSteeringEvent;
+  const constructedDecisionRetrieval = yield* Effect.serviceOption(DecisionRetrievalPort);
+
+  const indexDecisionInMemoryAfterCommit = Effect.fn(
+    "SteeringDecisions.indexDecisionInMemoryAfterCommit",
+  )(function* (item: ScopedDecisionItem) {
+    const retrievalOpt = Option.orElse(
+      yield* Effect.serviceOption(DecisionRetrievalPort),
+      () => constructedDecisionRetrieval,
+    );
+    if (Option.isNone(retrievalOpt)) return;
+    yield* sql.afterCommit(
+      retrievalOpt.value.indexDecision(item).pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) =>
+          Effect.logWarning("factory.steering.decision-memory-index-failed", {
+            decisionId: item.decisionId,
+            projectId: item.projectId,
+            cause,
+          }),
+        ),
+      ),
+    );
+  });
 
   const storeError = (decisionId: SteeringDecisionId) => (cause: SqlError.SqlError) =>
     new SteeringDecisionStoreError({ decisionId, cause });
@@ -173,8 +201,8 @@ const make = Effect.gen(function* () {
                       action = CASE WHEN state = 'open' THEN 'superseded' ELSE action END
                   WHERE decision_id = ${card.supersedes}
                 `;
+                const olderCard = decodeCardJson(older.card_json);
                 if (older.state === "open") {
-                  const olderCard = decodeCardJson(older.card_json);
                   yield* appendEvent({
                     requestId: olderCard.requestId,
                     stepId: olderCard.stepId,
@@ -185,6 +213,32 @@ const make = Effect.gen(function* () {
                       action: "superseded",
                       commandId: null,
                     },
+                  });
+                }
+                if (older.decide_json !== null) {
+                  const olderDecide = decodeDecideJson(older.decide_json);
+                  const olderRationale =
+                    olderDecide.rationale.trim().length > 0
+                      ? olderDecide.rationale.trim()
+                      : olderCard.title.trim();
+                  const olderDecidedAtMs =
+                    older.decided_at !== null
+                      ? Math.max(0, epochMillis(older.decided_at))
+                      : Math.max(0, epochMillis(now));
+                  yield* indexDecisionInMemoryAfterCommit({
+                    decisionId: olderCard.decisionId,
+                    projectId: ProjectId.make(olderCard.projectId),
+                    ownerId: olderCard.owner,
+                    rationale: TrimmedNonEmptyString.make(olderRationale),
+                    alternativesConsidered: [...olderDecide.alternativesConsidered],
+                    scopeKeys: [...new Set([olderCard.stepId, ...olderCard.scopeStepIds])],
+                    sourceThreadId: olderCard.sourceThreadId,
+                    intentRevision: olderCard.binding.intentRevision,
+                    protectionLevel: "project_standard",
+                    state: "superseded",
+                    supersededBy: card.decisionId,
+                    conflictGroupKey: null,
+                    decidedAtMs: NonNegativeInt.make(olderDecidedAtMs),
                   });
                 }
               }
@@ -249,6 +303,24 @@ const make = Effect.gen(function* () {
                 action: command.action,
                 commandId: command.commandId,
               },
+            });
+            // S4-06: Index committed steering decision into Milestone F scoped decision memory.
+            const rationaleText =
+              command.rationale.trim().length > 0 ? command.rationale.trim() : card.title.trim();
+            yield* indexDecisionInMemoryAfterCommit({
+              decisionId: card.decisionId,
+              projectId: ProjectId.make(card.projectId),
+              ownerId: card.owner,
+              rationale: TrimmedNonEmptyString.make(rationaleText),
+              alternativesConsidered: [...command.alternativesConsidered],
+              scopeKeys: [...new Set([card.stepId, ...card.scopeStepIds])],
+              sourceThreadId: card.sourceThreadId,
+              intentRevision: card.binding.intentRevision,
+              protectionLevel: "project_standard",
+              state: "current",
+              supersededBy: null,
+              conflictGroupKey: null,
+              decidedAtMs: NonNegativeInt.make(Math.max(0, epochMillis(now))),
             });
             return { duplicate: false };
           }),

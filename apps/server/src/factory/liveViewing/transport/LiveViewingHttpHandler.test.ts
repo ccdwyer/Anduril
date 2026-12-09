@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSessionId,
   CaptureSourceId,
   FactoryRunId,
   type LiveViewingFrameMeta,
@@ -17,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpRouter } from "effect/http";
 
+import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
 import * as ServerHttp from "../../../http.ts";
 import { makeFakeLiveViewingPorts } from "../fakes/FakeLiveViewingPorts.ts";
 import type { LiveViewingRpcSession } from "../ports/LiveViewingGateways.ts";
@@ -82,6 +84,12 @@ const authenticateTestRequest = (request: {
         scopes: [AuthOrchestrationReadScope],
       });
     }
+    if (authHeader === "viewer-operate") {
+      return Option.some({
+        subject: VIEWER,
+        scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      });
+    }
     if (authHeader === "producer") {
       return Option.some({
         subject: OWNER,
@@ -96,6 +104,22 @@ const authenticateTestRequest = (request: {
     }
     return Option.none();
   });
+
+const testEnvironmentAuthLayer = Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+  authenticateHttpRequest: (request) =>
+    authenticateTestRequest(request).pipe(
+      Effect.flatMap((opt) =>
+        Option.isSome(opt)
+          ? Effect.succeed({
+              sessionId: AuthSessionId.make("lv-http-test-session"),
+              subject: opt.value.subject,
+              method: "bearer-access-token" as const,
+              scopes: opt.value.scopes,
+            })
+          : Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({})),
+      ),
+    ),
+});
 
 describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
   it.effect(
@@ -140,14 +164,17 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
         const webHandler = HttpRouter.toWebHandler(
           ServerHttp.layerFactoryLiveViewingRoutes.pipe(
             Layer.provideMerge(
-              httpHandlerLayerWith({
-                authenticateRequest: authenticateTestRequest,
-              }).pipe(
-                Layer.provide(
-                  Layer.mergeAll(
-                    Layer.succeed(LiveViewingStreamPort, stream),
-                    Layer.succeed(LiveViewingSessionManager, manager),
-                    relayLayer,
+              Layer.mergeAll(
+                testEnvironmentAuthLayer,
+                httpHandlerLayerWith({
+                  authenticateRequest: authenticateTestRequest,
+                }).pipe(
+                  Layer.provide(
+                    Layer.mergeAll(
+                      Layer.succeed(LiveViewingStreamPort, stream),
+                      Layer.succeed(LiveViewingSessionManager, manager),
+                      relayLayer,
+                    ),
                   ),
                 ),
               ),
@@ -393,7 +420,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                 `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/input`,
                 {
                   method: "POST",
-                  headers: { "content-type": "application/json", "x-test-auth": "viewer" },
+                  headers: { "content-type": "application/json", "x-test-auth": "viewer-operate" },
                   body: JSON.stringify({ attemptedInputKind: "keyboard" }),
                 },
               ),
@@ -425,11 +452,12 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           assert.strictEqual(goneRes.status, 410);
           assert.isTrue(Option.isNone(yield* manager.getLastFramePayload(session.sessionId)));
 
-          // 5. Unknown subpaths return Option.none() -> 404 from http.ts route seam.
+          // 5. Unknown subpaths return Option.none() -> 404 from http.ts route seam when authenticated.
           const unknownRes = yield* Effect.promise(() =>
             webHandler.handler(
               new Request("http://localhost/api/factory/live-viewing/unknown/subpath", {
                 method: "GET",
+                headers: { "x-test-auth": "viewer" },
               }),
             ),
           );
@@ -483,14 +511,17 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
         const webHandler = HttpRouter.toWebHandler(
           ServerHttp.layerFactoryLiveViewingRoutes.pipe(
             Layer.provideMerge(
-              httpHandlerLayerWith({
-                authenticateRequest: authenticateTestRequest,
-              }).pipe(
-                Layer.provide(
-                  Layer.mergeAll(
-                    Layer.succeed(LiveViewingStreamPort, stream),
-                    Layer.succeed(LiveViewingSessionManager, manager),
-                    relayLayer,
+              Layer.mergeAll(
+                testEnvironmentAuthLayer,
+                httpHandlerLayerWith({
+                  authenticateRequest: authenticateTestRequest,
+                }).pipe(
+                  Layer.provide(
+                    Layer.mergeAll(
+                      Layer.succeed(LiveViewingStreamPort, stream),
+                      Layer.succeed(LiveViewingSessionManager, manager),
+                      relayLayer,
+                    ),
                   ),
                 ),
               ),

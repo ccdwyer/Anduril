@@ -209,9 +209,10 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           body: "Control v1 baseline: {{input}}",
           authorId: OWNER,
         });
-        assert.strictEqual(canaryV1.version, 1);
-        assert.strictEqual(canaryV2.version, 2);
-        assert.strictEqual(controlV1.version, 1);
+        // S3-16: Custom versions of built-in template "verifier" start at v2 (never shadowing built-in @1).
+        assert.strictEqual(canaryV1.version, 2);
+        assert.strictEqual(canaryV2.version, 3);
+        assert.strictEqual(controlV1.version, 2);
 
         const split = yield* dataSplit.createDisjointSplit({
           projectId: PROJECT_MAIN,
@@ -233,7 +234,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           splitManifestId: split.splitManifestId,
           targetKind: "prompt_template",
           targetRef: "verifier",
-          candidatePatchJson: { templateVersion: 2 },
+          candidatePatchJson: { templateVersion: canaryV2.version },
           sourceRunIds: [FactoryRunId.make("run-form-1")],
           requestedScope: "cross_project_sanitized",
           createdBy: OWNER,
@@ -325,7 +326,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         );
         assert.isTrue(Option.isSome(activeOverride));
         assert.strictEqual(Option.getOrThrow(activeOverride).status, "active");
-        assert.strictEqual(Option.getOrThrow(activeOverride).version, 2);
+        assert.strictEqual(Option.getOrThrow(activeOverride).version, canaryV2.version);
 
         const controlOverride = yield* canary.resolveOverride(
           PROJECT_CONTROL,
@@ -334,14 +335,14 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         );
         assert.isTrue(Option.isNone(controlOverride));
 
-        // Live D-2 PromptTemplateStore routes canary project to v2, control project to v1.
+        // Live D-2 PromptTemplateStore routes canary project to canaryV2, control project to controlV1.
         const activeCanaryTemplate = yield* templateStore.getLatestVersion(
           PROJECT_CANARY,
           "verifier",
         );
-        assert.strictEqual(Option.getOrThrow(activeCanaryTemplate).version, 2);
+        assert.strictEqual(Option.getOrThrow(activeCanaryTemplate).version, canaryV2.version);
         const controlTemplate = yield* templateStore.getLatestVersion(PROJECT_CONTROL, "verifier");
-        assert.strictEqual(Option.getOrThrow(controlTemplate).version, 1);
+        assert.strictEqual(Option.getOrThrow(controlTemplate).version, controlV1.version);
 
         // Clean run keeps canary active.
         const afterCleanRun = yield* canary.recordCanaryVerdict({
@@ -380,18 +381,18 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         );
         assert.isTrue(Option.isSome(rolledBackOverride));
         assert.strictEqual(Option.getOrThrow(rolledBackOverride).status, "rolled_back");
-        assert.strictEqual(Option.getOrThrow(rolledBackOverride).version, 1);
+        assert.strictEqual(Option.getOrThrow(rolledBackOverride).version, canaryV1.version);
         assert.strictEqual(
           Option.getOrThrow(rolledBackOverride).contentSha256,
           canaryV1.contentSha256,
         );
 
-        // Live D-2 PromptTemplateStore instantaneously routes PROJECT_CANARY back to v1 even though v2 row remains immutable!
+        // Live D-2 PromptTemplateStore instantaneously routes PROJECT_CANARY back to canaryV1 even though canaryV2 row remains immutable!
         const revertedCanaryTemplate = yield* templateStore.getLatestVersion(
           PROJECT_CANARY,
           "verifier",
         );
-        assert.strictEqual(Option.getOrThrow(revertedCanaryTemplate).version, 1);
+        assert.strictEqual(Option.getOrThrow(revertedCanaryTemplate).version, canaryV1.version);
         assert.strictEqual(
           Option.getOrThrow(revertedCanaryTemplate).contentSha256,
           canaryV1.contentSha256,

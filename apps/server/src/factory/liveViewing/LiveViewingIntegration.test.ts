@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSessionId,
   CaptureSourceId,
   FactoryIntentRevision,
   FactoryRunId,
@@ -30,6 +31,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter } from "effect/http";
 
+import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerHttp from "../../http.ts";
 import { hasPendingMigrations, runMigrations } from "../../persistence/Migrations.ts";
@@ -143,15 +145,21 @@ const authenticateIntegrationHttp = (request: {
 const makeFullLiveStack = (options?: {
   readonly liveViewing?: LiveViewingRuntime.LiveViewingRuntimeOptions;
 }) => {
-  const baseInfra = Layer.mergeAll(
-    NodeSqliteClient.layer({ filename: ":memory:" }),
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-lv-e2e-" }).pipe(
-      Layer.provideMerge(NodeServices.layer),
+  const baseInfra = Layer.effectDiscard(runMigrations()).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-lv-e2e-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
     ),
   );
   const b2Layer = B2Runtime.layer.pipe(Layer.provide(baseInfra));
   const c1Layer = C1Runtime.layer.pipe(Layer.provide(baseInfra));
-  const c2Layer = C2Runtime.layer.pipe(Layer.provide(baseInfra));
+  const c2Layer = C2Runtime.layerWith({ backgroundWorkers: { enabled: false } }).pipe(
+    Layer.provide(baseInfra),
+  );
   const auditLayer = AuditLogStore.layer.pipe(Layer.provide(baseInfra));
   const orgPolicyLayer = OrgRolePolicyEngine.layer.pipe(
     Layer.provide(Layer.mergeAll(baseInfra, c1Layer, auditLayer)),
@@ -183,7 +191,26 @@ const makeFullLiveStack = (options?: {
 const makeWebHandler = (httpGateway: LiveViewingHttpGateway["Service"]) =>
   HttpRouter.toWebHandler(
     ServerHttp.layerFactoryLiveViewingRoutes.pipe(
-      Layer.provideMerge(Layer.succeed(LiveViewingHttpGateway, httpGateway)),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(LiveViewingHttpGateway, httpGateway),
+          Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+            authenticateHttpRequest: (request) =>
+              authenticateIntegrationHttp(request).pipe(
+                Effect.flatMap((opt) =>
+                  Option.isSome(opt)
+                    ? Effect.succeed({
+                        sessionId: AuthSessionId.make("lv-e2e-session"),
+                        subject: opt.value.subject,
+                        method: "bearer-access-token" as const,
+                        scopes: opt.value.scopes,
+                      })
+                    : Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({})),
+                ),
+              ),
+          }),
+        ),
+      ),
     ),
     { disableLogger: true },
   );
@@ -477,6 +504,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                   headers: {
                     "content-type": "application/json",
                     "x-test-subject": VIEWER_ALPHA,
+                    "x-test-operate": "true",
                   },
                   body: JSON.stringify({
                     attemptedInputKind: "mouse_click",

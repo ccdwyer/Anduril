@@ -577,11 +577,15 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
       capabilities: ["intake.poll", "intake.webhook"],
       secretNames: ["SENTRY_AUTH_TOKEN", "SENTRY_CLIENT_SECRET"],
       configSchema: {
-        organizationSlug: "string",
-        projectSlug: "string",
-        apiBaseUrl: "string",
-        query: "string",
-        limit: "number",
+        type: "object",
+        additionalProperties: true,
+        properties: {
+          organizationSlug: { type: "string" },
+          projectSlug: { type: "string" },
+          apiBaseUrl: { type: "string" },
+          query: { type: "string" },
+          limit: { type: "integer", minimum: 1 },
+        },
       },
     },
     keyDerivation: {

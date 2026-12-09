@@ -3,7 +3,10 @@ import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
 import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
 import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
 import * as FactoryAgentSendGate from "../factory/steering/FactoryAgentSendGate.ts";
+import * as FactoryDrainControl from "../factory/steering/FactoryDrainControl.ts";
 import * as FactoryStockSendGate from "../factory/steering/FactoryStockSendGate.ts";
+import * as OutboundDispatcher from "../factory/steering/OutboundDispatcher.ts";
+import * as SteeringCoordinatorAdapter from "../factory/steering/SteeringCoordinatorAdapter.ts";
 import * as SteeringRuntime from "../factory/steering/SteeringRuntime.ts";
 import * as SteeringIdentity from "../factory/steering/SteeringIdentity.ts";
 import * as SteeringSignals from "../factory/steering/SteeringSignals.ts";
@@ -19,6 +22,7 @@ import * as OrgRolePolicyEngine from "../factory/org/policies/OrgRolePolicyEngin
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
@@ -472,67 +476,157 @@ export const layer = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
 );
 
+// S1-03: Build C1 guard ports + E runtime BEFORE FactoryCoordinator so FactoryCoordinator.layer
+// captures all 5 production guards (LeaseFenceVerifierPort, ReadOnlyRecoveryGuardPort,
+// CredentialStatusPort, BudgetEnforcementPort, AuditLogPort) with zero circularity.
+const layerFactoryC1Guards = C1Runtime.layerGuardPorts;
+const layerFactoryAuditLog = AuditLogStore.layer;
+const layerFactoryEFoundation = Layer.mergeAll(
+  layerFactoryAuditLog,
+  OrgRolePolicyEngine.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerFactoryC1Guards, layerFactoryAuditLog)),
+  ),
+);
+const layerFactoryFMemory = FRuntime.layerMemory.pipe(Layer.provide(layerFactoryEFoundation));
+const layerFactoryE = ERuntime.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFactoryC1Guards, layerFactoryEFoundation, layerFactoryFMemory)),
+);
+const layerFactoryCoordinatorGuards = Layer.mergeAll(layerFactoryC1Guards, layerFactoryE);
+const layerFactoryCoordinator = FactoryCoordinator.layer.pipe(
+  Layer.provide(layerFactoryCoordinatorGuards),
+);
+
+// S1-12: Single shared composite sender registry & OutboundDispatcher instance across B1 + B2 + C2
+// so freeze-lift (`FactoryControlLift`) and startup interrupted-ambiguity recovery cover preview
+// and workflow effects as well as the B1 publish fixture.
+const layerFactorySenderRegistry = OutboundDispatcher.compositeSenderRegistryLayer();
+const layerFactorySteeringCoordinator = SteeringCoordinatorAdapter.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFactoryCoordinator, SteeringIdentity.layer)),
+);
+const layerFactoryDrainControl = FactoryDrainControl.layer.pipe(
+  Layer.provide(layerFactorySteeringCoordinator),
+);
+const layerFactoryOutboundDispatcher = Layer.effect(
+  OutboundDispatcher.OutboundDispatcher,
+  Effect.tap(OutboundDispatcher.OutboundDispatcher, (dispatcher) =>
+    dispatcher.markInterruptedAmbiguous().pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        Effect.logWarning("factory.outbound.mark-interrupted-ambiguous-failed", { cause }),
+      ),
+    ),
+  ),
+).pipe(
+  Layer.provide(
+    OutboundDispatcher.layerWith({ sendTimeoutMs: OutboundDispatcher.DEFAULT_SEND_TIMEOUT_MS }),
+  ),
+  Layer.provide(
+    OutboundDispatcher.compositeSenderLayer.pipe(Layer.provide(layerFactorySenderRegistry)),
+  ),
+  Layer.provide(layerFactoryDrainControl),
+  Layer.provide(layerFactorySteeringCoordinator),
+  Layer.provide(layerFactoryCoordinatorGuards),
+);
+
+// S1-01 & S4-06: Wire B2Runtime.invalidationHookLayer (sharing B2Runtime's exact SQLite
+// ArtifactStore & VerdictStore layers) and FRuntime.layerMemory (DecisionRetrievalPort) directly
+// into B2Runtime & layerSteeringDependencies.
+const layerFactoryB2 = B2Runtime.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerFactoryCoordinator,
+      layerFactoryCoordinatorGuards,
+      layerFactoryFMemory,
+      layerFactorySenderRegistry,
+      layerFactoryOutboundDispatcher,
+    ),
+  ),
+);
+const layerFactoryInvalidationHook = B2Runtime.invalidationHookLayer.pipe(
+  Layer.provide(
+    Layer.mergeAll(layerFactoryCoordinator, layerFactoryCoordinatorGuards, layerFactoryFMemory),
+  ),
+);
+
 const layerSteeringDependencies = Layer.mergeAll(
-  FactoryCoordinator.layer,
+  layerFactoryCoordinator,
+  layerFactoryCoordinatorGuards,
+  layerFactoryFMemory,
+  layerFactoryInvalidationHook,
+  layerFactorySenderRegistry,
+  layerFactoryOutboundDispatcher,
   layerThreadManagementProvided,
   SteeringIdentity.layer,
   // B1 Steering: what upstream holds of a continuation, read before it goes on.
   layerCommandReceiptStoreProvided,
 );
 
-const layerFactoryC1 = C1Runtime.layer;
-const layerFactoryC2 = C2Runtime.layer;
-const layerFactoryAuditLog = AuditLogStore.layer;
-const layerFactoryEFoundation = Layer.mergeAll(
-  layerFactoryAuditLog,
-  OrgRolePolicyEngine.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryAuditLog)),
-  ),
+const layerFactoryC1 = C1Runtime.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFactoryCoordinator, layerFactoryCoordinatorGuards)),
 );
-const layerFactoryFMemory = FRuntime.layerMemory.pipe(Layer.provide(layerFactoryEFoundation));
-const layerFactoryE = ERuntime.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryEFoundation, layerFactoryFMemory)),
+const layerFactoryC2 = C2Runtime.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerFactoryCoordinator,
+      layerFactoryCoordinatorGuards,
+      layerFactoryB2,
+      layerFactoryC1,
+      layerFactorySenderRegistry,
+      layerFactoryOutboundDispatcher,
+    ),
+  ),
 );
 const layerFactoryF = FRuntime.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryE, layerFactoryFMemory)),
 );
 const layerFactoryD = DRuntime.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryC2, layerFactoryF)),
+  Layer.provide(
+    Layer.mergeAll(
+      layerFactoryCoordinator,
+      layerFactoryCoordinatorGuards,
+      layerFactoryC1,
+      layerFactoryC2,
+      layerFactoryE,
+      layerFactoryF,
+    ),
+  ),
 );
 const layerFactoryLiveViewing = LiveViewingRuntime.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryEFoundation)),
 );
 
 export const layerProduction = Layer.mergeAll(
-  // B1 live progress: off unless T3CODE_FACTORY=1. Both share one coordinator (layers memoize by
-  // reference), so live delivery sees every append.
+  // B1 live progress: off unless T3CODE_FACTORY=1. Both share one guarded coordinator (layers
+  // memoize by reference), so live delivery sees every append and every guard runs on registerAttempt.
   FactoryIngestor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        FactoryCoordinator.layer,
+        layerFactoryCoordinator,
         SteeringRuntime.layerTurnHooks.pipe(Layer.provide(layerSteeringDependencies)),
         SteeringRuntime.layerAdmission.pipe(Layer.provide(layerSteeringDependencies)),
         layerEventSink,
       ),
     ),
   ),
-  // B1 Steering: routing, acknowledgments and its startup work, on the same coordinator.
+  // B1 Steering: routing, acknowledgments and its startup work, on the same guarded coordinator.
   SteeringRuntime.layerWorkers.pipe(Layer.provide(layerSteeringDependencies)),
   SteeringRuntime.layerRpc.pipe(Layer.provide(layerSteeringDependencies)),
   Layer.mergeAll(
-    B2Runtime.layer,
+    layerFactoryB2,
     layerFactoryC1,
     layerFactoryC2,
     layerFactoryD,
     layerFactoryE,
     layerFactoryF,
     layerFactoryLiveViewing,
+    layerFactorySenderRegistry,
+    layerFactoryOutboundDispatcher,
   ),
   FactoryStockSendGate.layer.pipe(Layer.provide(layerSteeringDependencies)),
   FactoryMonitor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        FactoryCoordinator.layer,
+        layerFactoryCoordinator,
         layerProviderSessionManagerProvided,
         layerCommandOutputHubProvided,
       ),
@@ -541,7 +635,7 @@ export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),
   ),
-  layer,
+  layer.pipe(Layer.provide(layerFactoryCoordinatorGuards)),
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerThreadImportProvided,

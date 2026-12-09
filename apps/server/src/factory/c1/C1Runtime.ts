@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import * as CheckpointRpc from "../fleet/checkpoints/CheckpointRpc.ts";
@@ -57,6 +58,38 @@ const layerRpcGateway = Layer.effect(
   }),
 );
 
+// Share exact C1 guard-port layer references so Effect memoizes one instance across
+// `C1Runtime.layerGuardPorts` (provided into `FactoryCoordinator.layer` & `ERuntime.layer` in
+// `runtimeLayer.ts` without circularity) and `C1Runtime.layer` (S1-03).
+const sharedWorkerRegistryLayer = WorkerRegistry.layer;
+const sharedLeaseStoreLayer = LeaseStore.layer.pipe(Layer.provide(sharedWorkerRegistryLayer));
+const sharedLeaseFenceVerifierLayer = LeaseFenceVerifier.layer.pipe(
+  Layer.provide(Layer.mergeAll(sharedLeaseStoreLayer, sharedWorkerRegistryLayer)),
+);
+const sharedProjectRolesLayer = ProjectRoleStore.layer;
+
+/**
+ * S1-03: Shared C1 guard-port layer (`WorkerRegistry`, `LeaseStore`, `LeaseFenceVerifierPort`,
+ * `ProjectRolePort`) with zero dependency on `FactoryCoordinator`, ready for `runtimeLayer.ts`
+ * to provide into `FactoryCoordinator.layer` and `ERuntime.layer` without circularity.
+ */
+export const layerGuardPorts = Layer.mergeAll(
+  sharedWorkerRegistryLayer,
+  sharedLeaseStoreLayer,
+  sharedLeaseFenceVerifierLayer,
+  sharedProjectRolesLayer,
+);
+
+const forwardAmbientFactoryCoordinator = Layer.unwrap(
+  Effect.serviceOption(FactoryCoordinator.FactoryCoordinator).pipe(
+    Effect.map((opt) =>
+      Option.isSome(opt)
+        ? Layer.succeed(FactoryCoordinator.FactoryCoordinator, opt.value)
+        : FactoryCoordinator.layer,
+    ),
+  ),
+);
+
 /**
  * Composes live SQLite-backed C1 fleet services across registry, leases, roles, scheduler,
  * checkpoints, isolation probe, and worker HTTP/RPC gateways, sharing `FactoryCoordinator.layer`.
@@ -64,28 +97,36 @@ const layerRpcGateway = Layer.effect(
 export const layerWith = (options: C1RuntimeOptions = {}) => {
   const layerWorkerRegistry =
     options.workerRegistry === undefined
-      ? WorkerRegistry.layer
+      ? sharedWorkerRegistryLayer
       : WorkerRegistry.layerWith(options.workerRegistry);
 
-  const layerLeaseStore = (
-    options.leaseStore === undefined ? LeaseStore.layer : LeaseStore.layerWith(options.leaseStore)
-  ).pipe(Layer.provide(layerWorkerRegistry));
+  const layerLeaseStore =
+    options.leaseStore === undefined && options.workerRegistry === undefined
+      ? sharedLeaseStoreLayer
+      : (options.leaseStore === undefined
+          ? LeaseStore.layer
+          : LeaseStore.layerWith(options.leaseStore)
+        ).pipe(Layer.provide(layerWorkerRegistry));
 
-  const layerLeaseFenceVerifier = (
-    options.leaseFenceVerifier === undefined
-      ? LeaseFenceVerifier.layer
-      : LeaseFenceVerifier.layerWith(options.leaseFenceVerifier)
-  ).pipe(Layer.provide(Layer.mergeAll(layerLeaseStore, layerWorkerRegistry)));
+  const layerLeaseFenceVerifier =
+    options.leaseFenceVerifier === undefined &&
+    options.leaseStore === undefined &&
+    options.workerRegistry === undefined
+      ? sharedLeaseFenceVerifierLayer
+      : (options.leaseFenceVerifier === undefined
+          ? LeaseFenceVerifier.layer
+          : LeaseFenceVerifier.layerWith(options.leaseFenceVerifier)
+        ).pipe(Layer.provide(Layer.mergeAll(layerLeaseStore, layerWorkerRegistry)));
 
   const layerProjectRoles =
     options.projectRoleStore === undefined
-      ? ProjectRoleStore.layer
+      ? sharedProjectRolesLayer
       : ProjectRoleStore.layerWith(options.projectRoleStore);
 
   const layerProjectAccessGuard = ProjectAccessGuard.layer.pipe(Layer.provide(layerProjectRoles));
 
   const layerScheduler = FleetScheduler.liveLayer.pipe(
-    Layer.provide(Layer.mergeAll(layerWorkerRegistry, FactoryCoordinator.layer)),
+    Layer.provide(Layer.mergeAll(layerWorkerRegistry, forwardAmbientFactoryCoordinator)),
   );
 
   const layerCheckpoints = (

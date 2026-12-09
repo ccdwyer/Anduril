@@ -154,7 +154,7 @@ describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
         const [fleetMax] = yield* sql<{ readonly id: number }>`
           SELECT MAX(migration_id) AS id FROM factory_fleet_sql_migrations
         `;
-        assert.strictEqual(evidenceMax?.id, 3);
+        assert.strictEqual(evidenceMax?.id, 4);
         assert.strictEqual(fleetMax?.id, 3);
 
         // Persist an "android" criterion through live VerdictStore.

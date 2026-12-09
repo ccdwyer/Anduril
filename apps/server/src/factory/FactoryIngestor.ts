@@ -228,7 +228,10 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
     const emitterId =
       target?.emitterId ?? place.emitterId ?? (`session:none:${place.stepId}` as FactoryEmitterId);
     const emitterEpoch = (target?.emitterEpoch ?? 1) as FactoryEmitterEpoch;
-    const sourceSeq = yield* coordinator.allocateSourceSeq(emitterId, emitterEpoch);
+    const sourceSeq =
+      target?.emitterId !== null && target?.emitterId !== undefined && target.emitterEpoch !== null
+        ? yield* coordinator.allocateSourceSeq(emitterId, emitterEpoch)
+        : 0;
     yield* coordinator.appendEvent({
       ...event,
       ...tuple,

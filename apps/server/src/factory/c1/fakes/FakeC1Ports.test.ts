@@ -712,7 +712,7 @@ describe("C1 Wave 0 contracts, fakes, and seams", () => {
           webHandler.handler(
             new Request("http://localhost/api/factory/fleet/workers/mac-1/lease-heartbeat", {
               method: "POST",
-              headers: { "content-type": "application/json" },
+              headers: { "content-type": "application/json", authorization: "Bearer tok" },
               body: "{bad-json",
             }),
           ),
@@ -723,6 +723,7 @@ describe("C1 Wave 0 contracts, fakes, and seams", () => {
           webHandler.handler(
             new Request("http://localhost/api/factory/fleet/checkpoints/ckpt-1/bundle", {
               method: "GET",
+              headers: { authorization: "Bearer tok" },
             }),
           ),
         );
@@ -732,6 +733,7 @@ describe("C1 Wave 0 contracts, fakes, and seams", () => {
           webHandler.handler(
             new Request("http://localhost/api/factory/fleet/checkpoints/ckpt-1/bundle", {
               method: "PUT",
+              headers: { authorization: "Bearer tok", "x-factory-worker-id": "mac-1" },
               body: new Uint8Array([1, 2, 3]),
             }),
           ),

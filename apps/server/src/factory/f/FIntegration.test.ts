@@ -174,15 +174,21 @@ const makePilotOutcome = (params: {
  * `apps/server/src/orchestration-v2/runtimeLayer.ts` against a real in-memory SQLite database.
  */
 const makeFullLiveStack = (options?: { readonly fRuntime?: FRuntime.FRuntimeOptions }) => {
-  const baseInfra = Layer.mergeAll(
-    NodeSqliteClient.layer({ filename: ":memory:" }),
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-f-e2e-" }).pipe(
-      Layer.provideMerge(NodeServices.layer),
+  const baseInfra = Layer.effectDiscard(runMigrations()).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-f-e2e-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
     ),
   );
   const b2Layer = B2Runtime.layer.pipe(Layer.provide(baseInfra));
   const c1Layer = C1Runtime.layer.pipe(Layer.provide(baseInfra));
-  const c2Layer = C2Runtime.layer.pipe(Layer.provide(baseInfra));
+  const c2Layer = C2Runtime.layerWith({ backgroundWorkers: { enabled: false } }).pipe(
+    Layer.provide(baseInfra),
+  );
   const auditLayer = AuditLogStore.layer.pipe(Layer.provide(baseInfra));
   const orgPolicyLayer = OrgRolePolicyEngine.layer.pipe(
     Layer.provide(Layer.mergeAll(baseInfra, c1Layer, auditLayer)),

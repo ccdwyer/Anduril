@@ -3,7 +3,9 @@ import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSessionId,
   CaptureSourceId,
   type FactoryLiveViewingError,
   type FactoryLiveViewingErrorReason,
@@ -24,6 +26,7 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
+import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
 import * as ServerHttp from "../../../http.ts";
 import {
   hasPendingLiveViewingMigrations,
@@ -751,9 +754,21 @@ describe("FakeLiveViewingPorts (LV-1..LV-5 Wave 0 reference invariants)", () => 
           assertLiveViewingFailure(exit, "unimplemented");
         }
 
+        const mockEnvAuth = Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+          authenticateHttpRequest: () =>
+            Effect.succeed({
+              sessionId: AuthSessionId.make("lv-fake-session"),
+              subject: VIEWER_A,
+              method: "bearer-access-token" as const,
+              scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+            }),
+        });
+
         // HTTP Wave 0 stub returns 501 cleanly on /api/factory/live-viewing/*
         const stubHandler = HttpRouter.toWebHandler(
-          ServerHttp.layerFactoryLiveViewingRoutes.pipe(Layer.provideMerge(layerHttpStub)),
+          ServerHttp.layerFactoryLiveViewingRoutes.pipe(
+            Layer.provideMerge(Layer.mergeAll(layerHttpStub, mockEnvAuth)),
+          ),
           { disableLogger: true },
         );
         try {
@@ -780,7 +795,9 @@ describe("FakeLiveViewingPorts (LV-1..LV-5 Wave 0 reference invariants)", () => 
           }),
         );
         const customHandler = HttpRouter.toWebHandler(
-          ServerHttp.layerFactoryLiveViewingRoutes.pipe(Layer.provideMerge(customGateway)),
+          ServerHttp.layerFactoryLiveViewingRoutes.pipe(
+            Layer.provideMerge(Layer.mergeAll(customGateway, mockEnvAuth)),
+          ),
           { disableLogger: true },
         );
         try {

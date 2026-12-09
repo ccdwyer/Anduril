@@ -86,6 +86,14 @@ const encodeSsePayloadJson = Schema.encodeSync(
   Schema.fromJsonString(LiveViewingSseEventPayloadSchema),
 );
 
+const isBodyTooLargeError = (error: unknown): boolean => {
+  if (typeof error !== "object" || error === null || !("reason" in error)) return false;
+  const reason = (error as { readonly reason?: unknown }).reason;
+  if (typeof reason !== "object" || reason === null) return false;
+  const parsed = reason as { readonly _tag?: unknown; readonly reason?: unknown };
+  return parsed._tag === "RequestParseError" && parsed.reason === "BodyTooLarge";
+};
+
 const sha256Hex = (bytes: Uint8Array): string =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
@@ -746,9 +754,17 @@ const makeHttpGateway = Effect.fn("LiveViewingHttpHandler.make")(function* (
 
       const rawJson = yield* request.json.pipe(
         Effect.map((body) => ({ ok: true as const, body })),
-        Effect.orElseSucceed(() => ({ ok: false as const })),
+        Effect.catch((error) =>
+          Effect.succeed({ ok: false as const, tooLarge: isBodyTooLargeError(error) }),
+        ),
       );
       if (!rawJson.ok) {
+        if (rawJson.tooLarge) {
+          return HttpServerResponse.jsonUnsafe(
+            { error: "payload_too_large", message: "Request body exceeds maximum allowed size." },
+            { status: 413, headers: SECURITY_HEADERS },
+          );
+        }
         return HttpServerResponse.jsonUnsafe(
           { error: "invalid_input", message: "Request body must be valid JSON." },
           { status: 400, headers: SECURITY_HEADERS },
@@ -885,11 +901,25 @@ const makeHttpGateway = Effect.fn("LiveViewingHttpHandler.make")(function* (
 
       const parsedAttempt = yield* request.json.pipe(
         Effect.flatMap((raw) => decodeViewerInputBody(raw)),
-        Effect.orElseSucceed(() => ({
-          attemptedInputKind: undefined,
-        })),
+        Effect.map((decoded) => ({ ok: true as const, decoded })),
+        Effect.catch((error) =>
+          Effect.succeed(
+            isBodyTooLargeError(error)
+              ? ({ ok: false as const, tooLarge: true as const } as const)
+              : ({
+                  ok: true as const,
+                  decoded: { attemptedInputKind: undefined },
+                } as const),
+          ),
+        ),
       );
-      const attemptedInputKind = parsedAttempt.attemptedInputKind?.trim() || "http_input";
+      if (!parsedAttempt.ok) {
+        return HttpServerResponse.jsonUnsafe(
+          { error: "payload_too_large", message: "Request body exceeds maximum allowed size." },
+          { status: 413, headers: SECURITY_HEADERS },
+        );
+      }
+      const attemptedInputKind = parsedAttempt.decoded.attemptedInputKind?.trim() || "http_input";
 
       return yield* stream
         .rejectViewerInput({

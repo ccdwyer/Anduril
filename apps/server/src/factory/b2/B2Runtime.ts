@@ -1,7 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
 import * as EvidenceRpc from "../evidence/EvidenceRpc.ts";
 import * as ArtifactHttpHandler from "../evidence/artifacts/ArtifactHttpHandler.ts";
 import * as ArtifactStore from "../evidence/artifacts/ArtifactStore.ts";
@@ -39,6 +42,7 @@ import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import * as SteeringTemplateUses from "../steering/templates/SteeringTemplateUses.ts";
 import { registerB2PromptTemplates } from "../verification/templates/b2Templates.ts";
 import * as B2Gateways from "./ports/B2Gateways.ts";
+import { OutboundSenderRegistryPort } from "./ports/OutboundSenderRegistryPort.ts";
 import { PluginHostPort } from "./ports/PluginHostPort.ts";
 
 export interface B2RuntimeOptions {
@@ -97,12 +101,28 @@ const layerMediaGateway = Layer.effect(
 );
 
 // Share exact B1/B2 layer references so Effect memoizes one store/coordinator/identity instance
-// across both `B2Runtime.layer` and `B2Runtime.invalidationHookLayer` (S1-01 / S1-04).
+// across both `B2Runtime.layer` and `B2Runtime.invalidationHookLayer` (S1-01 / S1-04 / S4-06).
+const forwardAmbientFactoryCoordinator = Layer.unwrap(
+  Effect.serviceOption(FactoryCoordinator.FactoryCoordinator).pipe(
+    Effect.map((opt) =>
+      Option.isSome(opt)
+        ? Layer.succeed(FactoryCoordinator.FactoryCoordinator, opt.value)
+        : FactoryCoordinator.layer,
+    ),
+  ),
+);
+const forwardAmbientDecisionRetrieval = Layer.unwrap(
+  Effect.serviceOption(DecisionRetrievalPort).pipe(
+    Effect.map((opt) =>
+      Option.isSome(opt) ? Layer.succeed(DecisionRetrievalPort, opt.value) : Layer.empty,
+    ),
+  ),
+);
 const sharedSteeringCoordinatorLayer = SteeringCoordinatorAdapter.layer.pipe(
-  Layer.provide(Layer.mergeAll(FactoryCoordinator.layer, SteeringIdentity.layer)),
+  Layer.provide(Layer.mergeAll(forwardAmbientFactoryCoordinator, SteeringIdentity.layer)),
 );
 const sharedSteeringDecisionsLayer = SteeringDecisions.layer.pipe(
-  Layer.provide(sharedSteeringCoordinatorLayer),
+  Layer.provide(Layer.mergeAll(sharedSteeringCoordinatorLayer, forwardAmbientDecisionRetrieval)),
 );
 const sharedDrainControlLayer = FactoryDrainControl.layer.pipe(
   Layer.provide(sharedSteeringCoordinatorLayer),
@@ -143,7 +163,17 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
   const layerSteeringDecisions = sharedSteeringDecisionsLayer;
   const layerDrainControl = sharedDrainControlLayer;
 
-  const layerSenderRegistry = OutboundDispatcher.compositeSenderRegistryLayer().pipe(
+  // S1-12: Reuse ambient shared composite sender registry & OutboundDispatcher when composed
+  // in production (`runtimeLayer.ts`) so B1 + B2 + C2 share freeze-lift & interrupted-ambiguity recovery.
+  const layerSenderRegistry: Layer.Layer<OutboundSenderRegistryPort> = Layer.unwrap(
+    Effect.serviceOption(OutboundSenderRegistryPort).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt)
+          ? Layer.succeed(OutboundSenderRegistryPort, opt.value)
+          : OutboundDispatcher.compositeSenderRegistryLayer(),
+      ),
+    ),
+  ).pipe(
     Layer.tap((context) =>
       Effect.gen(function* () {
         const webTransport =
@@ -166,12 +196,39 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
     ),
   );
 
-  const layerPreviewDispatcher = OutboundDispatcher.layerWith({
-    sendTimeoutMs: options.sendTimeoutMs ?? OutboundDispatcher.DEFAULT_SEND_TIMEOUT_MS,
-  }).pipe(
+  const layerDefaultPreviewDispatcher = Layer.effect(
+    OutboundDispatcher.OutboundDispatcher,
+    Effect.tap(OutboundDispatcher.OutboundDispatcher, (dispatcher) =>
+      dispatcher.markInterruptedAmbiguous().pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) =>
+          Effect.logWarning("factory.b2.mark-interrupted-ambiguous-failed", { cause }),
+        ),
+      ),
+    ),
+  ).pipe(
+    Layer.provide(
+      OutboundDispatcher.layerWith({
+        sendTimeoutMs: options.sendTimeoutMs ?? OutboundDispatcher.DEFAULT_SEND_TIMEOUT_MS,
+      }),
+    ),
     Layer.provide(OutboundDispatcher.compositeSenderLayer.pipe(Layer.provide(layerSenderRegistry))),
     Layer.provide(layerDrainControl),
     Layer.provide(layerSteeringCoordinator),
+  );
+
+  const layerPreviewDispatcher: Layer.Layer<
+    OutboundDispatcher.OutboundDispatcher,
+    never,
+    SqlClient.SqlClient
+  > = Layer.unwrap(
+    Effect.serviceOption(OutboundDispatcher.OutboundDispatcher).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt)
+          ? Layer.succeed(OutboundDispatcher.OutboundDispatcher, opt.value)
+          : layerDefaultPreviewDispatcher,
+      ),
+    ),
   );
 
   // S1-17: Fail loudly if built-in verifier manifest registration fails (never swallow silently).

@@ -412,7 +412,12 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
           requestId: input.requestId,
           ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
         })
-        .pipe(Effect.orElseSucceed(() => ({ allowed: true as const })));
+        .pipe(
+          Effect.orElseSucceed((cause) => ({
+            allowed: false as const,
+            message: `Budget enforcement check failed closed: ${String(cause)}`,
+          })),
+        );
       if (!budgetCheck.allowed) {
         return { refusal: "budget_cap_reached", intentRevision } as const;
       }

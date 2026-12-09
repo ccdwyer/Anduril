@@ -243,13 +243,22 @@ const make = Effect.fn("OrgRolePolicyEngine.make")(function* (
         };
       }
 
+      // When ProjectRoleStore matches strictly by `subject` (not `actor_id`), look up the
+      // principal's global_operator flag by `actor_id` in SQLite before checking project members.
+      const principalRows = yield* sql<{ readonly global_operator: number }>`
+        SELECT global_operator FROM factory_project_principals
+        WHERE actor_id = ${actorId}
+        LIMIT 1
+      `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly global_operator: number }>));
+      const isGlobalOperator = principalRows[0]?.global_operator === 1;
+
       // Fallback for ProjectRolePort implementations keyed by project memberships without subject lookup.
       const members = yield* projectRoles
         .listProjectMembers(projectId)
         .pipe(Effect.mapError(mapPolicyStoreError("List project members")));
       const matched = members.find((member) => member.actorId === actorId);
       return {
-        globalOperator: false,
+        globalOperator: isGlobalOperator,
         roles: matched !== undefined ? [...matched.roles] : [],
       };
     },

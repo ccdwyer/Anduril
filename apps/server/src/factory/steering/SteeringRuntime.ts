@@ -8,6 +8,7 @@ import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../../serverActivation.ts";
+import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
 import { FactoryAdmission, FactoryAdmissionError } from "../FactoryAdmission.ts";
 import { FactoryTurnHookError, FactoryTurnHooks } from "../FactoryTurnHooks.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
@@ -17,6 +18,7 @@ import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as FactoryPublishFixture from "./FactoryPublishFixture.ts";
 import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
 import * as OutboundDispatcher from "./OutboundDispatcher.ts";
+import * as OutboundEffectSender from "./OutboundEffectSender.ts";
 import * as SteeringActionScan from "./SteeringActionScan.ts";
 import * as SteeringApplication from "./SteeringApplication.ts";
 import * as SteeringClassification from "./SteeringClassification.ts";
@@ -171,12 +173,40 @@ const layerFixtureDispatcher = Layer.effect(
   Layer.provide(layerRouting),
 );
 
-/** Publication: only the fixture, and only when its switch is on. */
+/**
+ * Publication: registers into the shared composite sender registry & OutboundDispatcher when
+ * provided (S1-12 so B1 + B2 + C2 share freeze-lift and interrupted-ambiguity recovery), or falls
+ * back to the standalone fixture dispatcher in B1-only environments.
+ */
 const layerPublication = Layer.unwrap(
   Effect.gen(function* () {
     if (!(yield* FactoryPublishFixture.enabled)) return FactoryPublishFixture.layerDisabled;
     // Checked before the dispatcher recovers effects or the target listens (Sol R3 S7).
     yield* FactoryPublishFixture.checkDelays;
+    const registryOpt = yield* Effect.serviceOption(OutboundSenderRegistryPort);
+    const dispatcherOpt = yield* Effect.serviceOption(OutboundDispatcher.OutboundDispatcher);
+    if (Option.isSome(registryOpt) && Option.isSome(dispatcherOpt)) {
+      const layerRegisterFixtureSender = Layer.effectDiscard(
+        Effect.gen(function* () {
+          const fixtureSender = yield* OutboundEffectSender.OutboundEffectSender;
+          yield* registryOpt.value.register({
+            effectType: "fixture.publish",
+            capabilities: { idempotent: true, readback: true },
+            send: fixtureSender.send,
+            readback: fixtureSender.readback,
+          });
+        }),
+      ).pipe(
+        Layer.provide(FactoryPublishFixture.layerSender),
+        Layer.provide(FactoryPublishFixture.layerTarget),
+      );
+      return FactoryPublishFixture.layerOn.pipe(
+        Layer.provide(layerRegisterFixtureSender),
+        Layer.provideMerge(
+          Layer.succeed(OutboundDispatcher.OutboundDispatcher, dispatcherOpt.value),
+        ),
+      );
+    }
     return FactoryPublishFixture.layerOn.pipe(Layer.provideMerge(layerFixtureDispatcher));
   }),
 );

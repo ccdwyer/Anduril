@@ -496,10 +496,14 @@ export const createBugsnagIntakePlugin = (
       capabilities: ["intake.poll", "intake.webhook"],
       secretNames: ["BUGSNAG_AUTH_TOKEN", "BUGSNAG_WEBHOOK_SECRET"],
       configSchema: {
-        bugsnagProjectId: "string",
-        apiBaseUrl: "string",
-        releaseStages: "array",
-        perPage: "number",
+        type: "object",
+        additionalProperties: true,
+        properties: {
+          bugsnagProjectId: { type: "string" },
+          apiBaseUrl: { type: "string" },
+          releaseStages: { type: "array", items: { type: "string" } },
+          perPage: { type: "integer", minimum: 1 },
+        },
       },
     },
     keyDerivation: {

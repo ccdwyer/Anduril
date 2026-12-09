@@ -815,20 +815,21 @@ describe("Milestone F Wave 0 FakeFPorts & Thin Hooks", () => {
           actorId: OWNER_BOB,
         });
 
-        // Active canary routes PROJECT_CANARY to v2, while PROJECT_BETA remains untouched on v1.
+        // Active canary routes PROJECT_CANARY to canaryV2, while PROJECT_BETA remains untouched on betaV1.
+        // S3-16: Custom versions of built-in template "refiner" start at v2 (never shadowing built-in @1).
         const activeCanaryTpl = yield* templates.getLatestVersion(PROJECT_CANARY, "refiner");
-        expect(Option.getOrThrow(activeCanaryTpl).version).toBe(2);
+        expect(Option.getOrThrow(activeCanaryTpl).version).toBe(canaryV2.version);
         const betaTpl = yield* templates.getLatestVersion(PROJECT_BETA, "refiner");
-        expect(Option.getOrThrow(betaTpl).version).toBe(1);
+        expect(Option.getOrThrow(betaTpl).version).toBe(2);
 
-        // 1st false pass triggers automatic rollback -> PROJECT_CANARY immediately reverts to v1!
+        // 1st false pass triggers automatic rollback -> PROJECT_CANARY immediately reverts to canaryV1!
         yield* fakes.canaryOverride.recordCanaryVerdict({
           rolloutId: rollout.rolloutId,
           runId: FactoryRunId.make("canary-hook-run-1"),
           isFalsePass: true,
         });
         const revertedCanaryTpl = yield* templates.getLatestVersion(PROJECT_CANARY, "refiner");
-        expect(Option.getOrThrow(revertedCanaryTpl).version).toBe(1);
+        expect(Option.getOrThrow(revertedCanaryTpl).version).toBe(canaryV1.version);
         expect(Option.getOrThrow(revertedCanaryTpl).contentSha256).toBe(canaryV1.contentSha256);
       }).pipe(Effect.provide(testLayer));
     },
