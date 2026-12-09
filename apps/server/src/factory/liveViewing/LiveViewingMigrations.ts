@@ -1,13 +1,24 @@
 import * as Effect from "effect/Effect";
 
+import {
+  hasPendingLiveViewingAuthMigrations,
+  runLiveViewingAuthMigrations,
+} from "./auth/LiveViewingAuthMigrations.ts";
+
 /**
- * Optional Release · Live Viewing Wave 0 migration seam (strictly read-only no-op under
- * `PRAGMA query_only = ON`; Wave 1 builders add independent SQLite tables behind these entrypoints).
+ * Runs the independent Optional Release · Live Viewing SQLite migration ledger
+ * (`factory_live_viewing_sql_migrations`).
+ * `hasPendingLiveViewingMigrations` stays strictly read-only so `PRAGMA query_only = ON`
+ * never attempts a write or acquires a write lock.
  */
 export const hasPendingLiveViewingMigrations = Effect.fn(
   "LiveViewingMigrations.hasPendingLiveViewingMigrations",
-)(() => Effect.succeed(false));
+)(function* () {
+  return yield* hasPendingLiveViewingAuthMigrations();
+});
 
 export const runLiveViewingMigrations = Effect.fn("LiveViewingMigrations.runLiveViewingMigrations")(
-  () => Effect.void,
+  function* () {
+    return yield* runLiveViewingAuthMigrations();
+  },
 );

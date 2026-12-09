@@ -16,10 +16,12 @@ import {
   SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
 import * as ServerHttp from "../../../http.ts";
@@ -689,11 +691,15 @@ describe("FakeLiveViewingPorts (LV-1..LV-5 Wave 0 reference invariants)", () => 
   );
 
   it.effect(
-    "Wave 0 stubs: RPC stub returns unimplemented, HTTP route seam delegates to LiveViewingHttpGateway, and migrations are a read-only no-op",
+    "Wave 0 stubs & live migrations: RPC stub returns unimplemented, HTTP route seam delegates to LiveViewingHttpGateway, and migrations run cleanly + stay read-only under PRAGMA query_only = ON",
     () =>
       Effect.gen(function* () {
-        assert.strictEqual(yield* hasPendingLiveViewingMigrations(), false);
+        const sql = yield* SqlClient.SqlClient;
+        assert.strictEqual(yield* hasPendingLiveViewingMigrations(), true);
         yield* runLiveViewingMigrations();
+        assert.strictEqual(yield* hasPendingLiveViewingMigrations(), false);
+        yield* sql`PRAGMA query_only = ON`;
+        assert.strictEqual(yield* hasPendingLiveViewingMigrations(), false);
 
         const rpc = yield* LiveViewingRpcGateway;
         const session: LiveViewingRpcSession = {
@@ -794,6 +800,10 @@ describe("FakeLiveViewingPorts (LV-1..LV-5 Wave 0 reference invariants)", () => 
         } finally {
           yield* Effect.promise(() => customHandler.dispose());
         }
-      }).pipe(Effect.provide(layerRpcStub)),
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(layerRpcStub, NodeSqliteClient.layer({ filename: ":memory:" })),
+        ),
+      ),
   );
 });

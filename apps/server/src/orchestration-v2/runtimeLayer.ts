@@ -499,6 +499,9 @@ const layerFactoryF = FRuntime.layer.pipe(
 const layerFactoryD = DRuntime.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryC2, layerFactoryF)),
 );
+const layerFactoryLiveViewing = LiveViewingRuntime.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryEFoundation)),
+);
 
 export const layerProduction = Layer.mergeAll(
   // B1 live progress: off unless T3CODE_FACTORY=1. Both share one coordinator (layers memoize by
@@ -523,7 +526,7 @@ export const layerProduction = Layer.mergeAll(
     layerFactoryD,
     layerFactoryE,
     layerFactoryF,
-    LiveViewingRuntime.layer,
+    layerFactoryLiveViewing,
   ),
   FactoryStockSendGate.layer.pipe(Layer.provide(layerSteeringDependencies)),
   FactoryMonitor.layer.pipe(
