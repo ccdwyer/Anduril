@@ -1,0 +1,234 @@
+import { assert, describe, it } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts";
+import { defineIntakePlugin } from "@t3tools/factory-intake-sdk";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import { makeFakePluginHost } from "../../b2/fakes/FakeB2Ports.ts";
+import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
+import { IntakePluginRegistryPort } from "../../c2/ports/IntakePluginRegistryPort.ts";
+import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import * as PayloadRedactor from "../redaction/PayloadRedactor.ts";
+import { runIntakeMigrations } from "./IntakeMigrations.ts";
+import * as IntakePluginRegistry from "./IntakePluginRegistry.ts";
+import { IntakePollerScheduler, layer, layerWith } from "./IntakePollerScheduler.ts";
+import * as IntakeStore from "./IntakeStore.ts";
+
+const PROJECT_ALPHA = ProjectId.make("project-alpha");
+
+describe("C2-3 IntakePollerScheduler", () => {
+  it.effect(
+    "respects B2 PluginHostPort.isEnabled (pausing while preserving cursor) and honors rateLimitResetAtMs backoff",
+    () => {
+      let nowMs = 1_700_000_000_000;
+      const seenCursors: Array<string | null> = [];
+      let pollCount = 0;
+
+      const plugin = defineIntakePlugin({
+        manifest: {
+          name: "factory.intake.poller-test",
+          version: "1.0.0",
+          kind: "intake",
+          capabilities: ["intake.poll"],
+          secretNames: ["POLL_TOKEN"],
+          configSchema: { projectSlug: "string" },
+        },
+        keyDerivation: {
+          incidentKeyField: "id",
+          incidentKeyRule: "Vendor ID",
+          occurrenceKeyRule: "initial:<ts>",
+          triggerRules: { first_seen: "Initial", reopened: "Reopen", manual: "N/A" },
+        },
+        signatureScheme: { kind: "none", reason: "Poll only" },
+        poll: (ctx) => {
+          pollCount += 1;
+          seenCursors.push(ctx.cursorToken);
+          assert.strictEqual(ctx.secrets.POLL_TOKEN, "resolved-secret-value");
+          if (ctx.cursorToken === null) {
+            return {
+              events: [
+                {
+                  source: "poller-test",
+                  incidentKey: "INC-1",
+                  occurrenceKey: "initial:1",
+                  trigger: "first_seen",
+                  summary: "Error for alice@example.com with Bearer secret_token_1234567890",
+                  sourceRecordUrl: "https://vendor.test/inc/1?api_key=leak999",
+                  severity: "high",
+                  observedAtMs: ctx.nowMs,
+                  vendorEventId: "evt-1",
+                  rawPayload: { email: "alice@example.com" },
+                },
+              ],
+              nextCursorToken: "cur-after-page-1",
+              hasMore: true,
+              rateLimit: { retryAfterMs: 30_000, remaining: 0 },
+            };
+          }
+          return {
+            events: [
+              {
+                source: "poller-test",
+                incidentKey: "INC-2",
+                occurrenceKey: "initial:2",
+                trigger: "first_seen",
+                summary: "Second page incident",
+                sourceRecordUrl: null,
+                severity: "medium",
+                observedAtMs: ctx.nowMs,
+                vendorEventId: "evt-2",
+                rawPayload: { page: 2 },
+              },
+            ],
+            nextCursorToken: "cur-after-page-2",
+            hasMore: false,
+          };
+        },
+      });
+
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const fakeHost = makeFakePluginHost({ now: () => nowMs });
+      const pluginHostLayer = Layer.succeed(PluginHostPort, PluginHostPort.of(fakeHost));
+      const storeLayer = IntakeStore.layerWith({ now: () => nowMs }).pipe(Layer.provide(sqlite));
+      const registryLayer = IntakePluginRegistry.layerWith({ initialAdapters: [plugin] }).pipe(
+        Layer.provide(pluginHostLayer),
+      );
+      const pollerLayer = layerWith({
+        installationId: "inst-poll",
+        now: () => nowMs,
+        resolveSecrets: () => Effect.succeed({ POLL_TOKEN: "resolved-secret-value" }),
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(storeLayer, registryLayer, PayloadRedactor.layer, pluginHostLayer),
+        ),
+      );
+      const testLayer = Layer.mergeAll(
+        sqlite,
+        pluginHostLayer,
+        storeLayer,
+        registryLayer,
+        PayloadRedactor.layer,
+        pollerLayer,
+      );
+
+      return Effect.gen(function* () {
+        yield* runIntakeMigrations();
+        const host = yield* PluginHostPort;
+        const store = yield* IntakeStorePort;
+        const poller = yield* IntakePollerScheduler;
+
+        yield* host.bindProject({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.poller-test",
+          enabled: true,
+          config: { projectSlug: "alpha" },
+          secretBindings: { POLL_TOKEN: "ALPHA_POLL_TOKEN" },
+        });
+
+        // 1. First poll succeeds, redacts secrets, advances cursor, and records 30s rate-limit backoff.
+        const first = yield* poller.pollOnce({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.poller-test",
+        });
+        assert.strictEqual(first.status, "polled");
+        assert.strictEqual(first.ingestedCount, 1);
+        assert.strictEqual(first.cursor.cursorToken, "cur-after-page-1");
+        assert.strictEqual(first.cursor.rateLimitResetAtMs, nowMs + 30_000);
+        assert.strictEqual(pollCount, 1);
+
+        const stored1 = yield* store.listWorkItems({ projectId: PROJECT_ALPHA });
+        assert.strictEqual(stored1.length, 1);
+        assert.isFalse(stored1[0]!.redactedSummary.includes("alice@example.com"));
+        assert.isFalse(stored1[0]!.redactedSummary.includes("secret_token_1234567890"));
+        assert.isFalse(stored1[0]!.sourceRecordUrl!.includes("leak999"));
+
+        // 2. While within rateLimitResetAtMs window, polling is skipped cleanly.
+        nowMs += 10_000;
+        const backedOff = yield* poller.pollOnce({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.poller-test",
+        });
+        assert.strictEqual(backedOff.status, "rate_limited");
+        assert.strictEqual(backedOff.retryAfterMs, 20_000);
+        assert.strictEqual(pollCount, 1);
+
+        // 3. Disable plugin via B2 PluginHostPort -> polling pauses while preserving cursor_token!
+        nowMs += 30_000;
+        yield* host.setEnabled(PROJECT_ALPHA, "factory.intake.poller-test", false);
+        const paused = yield* poller.pollOnce({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.poller-test",
+        });
+        assert.strictEqual(paused.status, "paused_disabled");
+        assert.strictEqual(paused.cursor.cursorToken, "cur-after-page-1");
+        assert.strictEqual(pollCount, 1);
+
+        const persistedCursor = yield* store.getCursor(PROJECT_ALPHA, "factory.intake.poller-test");
+        assert.isTrue(Option.isSome(persistedCursor));
+        assert.strictEqual(Option.getOrThrow(persistedCursor).cursorToken, "cur-after-page-1");
+
+        // 4. Re-enable plugin -> resumes from the exact preserved cursor with 0 duplicates!
+        yield* host.setEnabled(PROJECT_ALPHA, "factory.intake.poller-test", true);
+        const resumedAll = yield* poller.pollAllEnabled({ projectId: PROJECT_ALPHA });
+        assert.strictEqual(resumedAll.length, 1);
+        assert.strictEqual(resumedAll[0]!.status, "polled");
+        assert.strictEqual(resumedAll[0]!.ingestedCount, 1);
+        assert.strictEqual(resumedAll[0]!.deduplicatedCount, 0);
+        assert.strictEqual(resumedAll[0]!.cursor.cursorToken, "cur-after-page-2");
+        assert.deepStrictEqual(seenCursors, [null, "cur-after-page-1"]);
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
+
+  it.effect("works with default layer when PluginHostPort is omitted", () => {
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const storeLayer = IntakeStore.layer.pipe(Layer.provide(sqlite));
+    const registryLayer = IntakePluginRegistry.layer;
+    const pollerLayer = layer.pipe(
+      Layer.provide(Layer.mergeAll(storeLayer, registryLayer, PayloadRedactor.layer)),
+    );
+    const testLayer = Layer.mergeAll(
+      sqlite,
+      storeLayer,
+      registryLayer,
+      PayloadRedactor.layer,
+      pollerLayer,
+    );
+
+    return Effect.gen(function* () {
+      yield* runIntakeMigrations();
+      const registry = yield* IntakePluginRegistryPort;
+      const poller = yield* IntakePollerScheduler;
+
+      yield* registry.registerAdapter(
+        defineIntakePlugin({
+          manifest: {
+            name: "factory.intake.minimal",
+            version: "1.0.0",
+            kind: "intake",
+            capabilities: ["intake.poll"],
+            secretNames: [],
+            configSchema: {},
+          },
+          keyDerivation: {
+            incidentKeyField: "id",
+            incidentKeyRule: "ID",
+            occurrenceKeyRule: "v1",
+            triggerRules: { first_seen: "first", reopened: "reopen", manual: "manual" },
+          },
+          signatureScheme: { kind: "none", reason: "Poll only" },
+          poll: () => ({ events: [], nextCursorToken: "c1", hasMore: false }),
+        }),
+      );
+
+      const res = yield* poller.pollOnce({
+        projectId: PROJECT_ALPHA,
+        pluginName: "factory.intake.minimal",
+      });
+      assert.strictEqual(res.status, "polled");
+      assert.strictEqual(res.cursor.cursorToken, "c1");
+    }).pipe(Effect.provide(testLayer));
+  });
+});

@@ -1,0 +1,554 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 hashing of canonical payloads for ExternalPayloadRef.
+import * as NodeCrypto from "node:crypto";
+
+import { TrimmedNonEmptyString, type ExternalPayloadRef } from "@t3tools/contracts";
+import type { IntakeNormalizedEvent } from "@t3tools/factory-intake-sdk";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
+
+export type RedactionCategory =
+  | "email"
+  | "bearer_token"
+  | "api_token"
+  | "authorization_header"
+  | "cookie"
+  | "query_secret"
+  | "ip_address"
+  | "private_key"
+  | "credential_url"
+  | "secret_assignment"
+  | "sensitive_field"
+  | "oversized_stack_frame";
+
+export interface PayloadRedactionOptions {
+  readonly maxSummaryLength?: number;
+  readonly maxStackFrames?: number;
+  readonly maxStackFrameChars?: number;
+}
+
+export interface RedactPayloadInput {
+  readonly summary: string;
+  readonly sourceRecordUrl: string | null;
+  readonly vendorEventId: string | null;
+  readonly rawPayload: Readonly<Record<string, unknown>>;
+  readonly options?: PayloadRedactionOptions;
+}
+
+export interface RedactedPayloadResult {
+  readonly redactedSummary: string;
+  readonly sourceRecordUrl: string | null;
+  readonly externalPayloadRef: ExternalPayloadRef;
+  readonly redactedCategories: ReadonlyArray<RedactionCategory>;
+}
+
+const DEFAULT_MAX_SUMMARY_LENGTH = 2_048;
+const DEFAULT_MAX_STACK_FRAMES = 8;
+const DEFAULT_MAX_STACK_FRAME_CHARS = 240;
+
+interface TextRedactionRule {
+  readonly category: RedactionCategory;
+  readonly regex: RegExp;
+  readonly replace: (match: string, ...groups: ReadonlyArray<string>) => string;
+}
+
+const SENSITIVE_QUERY_PARAMS = new Set([
+  "token",
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "auth_token",
+  "api_key",
+  "apikey",
+  "api-key",
+  "key",
+  "secret",
+  "client_secret",
+  "auth",
+  "password",
+  "passwd",
+  "pwd",
+  "sig",
+  "signature",
+  "sentry_key",
+  "sentry_secret",
+  "bugsnag_api_key",
+  "x-amz-signature",
+  "x-amz-credential",
+  "x-amz-security-token",
+  "jwt",
+  "session",
+  "session_id",
+  "sessionid",
+  "cookie",
+  "code",
+]);
+
+const SENSITIVE_PAYLOAD_KEY_RE =
+  /(?:^|[_-])(?:authorization|proxy-authorization|cookie|set-cookie|password|passwd|pwd|secret|token|apikey|api_key|api-key|access_key|private_key|client_secret|signing_secret|webhook_secret|session_id|sessionid|csrf|x-api-key|x-auth-token|bugsnag-api-key|bugsnag_api_key|sentry_key|sentry_secret|credit_card|card_number|cvv|ssn|email|user_email|ip|ip_address|client_ip|remote_addr|x-forwarded-for|x-real-ip)(?:$|[_-])/i;
+
+const STACK_PAYLOAD_KEY_RE =
+  /(?:^|[_-])(?:stack|stacktrace|stack_trace|frames|stack_frames|backtrace)(?:$|[_-])/i;
+
+const STACK_FRAME_LINE_RE =
+  /^\s*(?:at\s+.+|File\s+"[^"]+",\s+line\s+\d+.*|#\d+\s+(?:0x[0-9a-f]+\s+)?in\s+.+)/i;
+
+const TEXT_REDACTION_RULES: ReadonlyArray<TextRedactionRule> = [
+  {
+    category: "private_key",
+    regex:
+      /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g,
+    replace: () => "[REDACTED_PRIVATE_KEY]",
+  },
+  {
+    category: "private_key",
+    regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g,
+    replace: () => "[REDACTED_PRIVATE_KEY]",
+  },
+  {
+    category: "authorization_header",
+    regex:
+      /\b((?:Proxy-)?Authorization|X-Api-Key|X-Auth-Token|Bugsnag-Api-Key|Sentry-Auth-Token)\s*:\s*([^\r\n;,]+)/gi,
+    replace: (_match, headerName = "Authorization") => `${headerName}: [REDACTED_AUTH]`,
+  },
+  {
+    category: "cookie",
+    regex: /\b((?:Set-)?Cookie)\s*:\s*([^\r\n]+)/gi,
+    replace: (_match, headerName = "Cookie") => `${headerName}: [REDACTED_COOKIE]`,
+  },
+  {
+    category: "credential_url",
+    regex: /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+(?::[^/\s@]+)?)@([^\s"'<>]+)/gi,
+    replace: (_match, scheme = "https://", _creds = "", rest = "") =>
+      `${scheme}[REDACTED_CREDENTIALS]@${rest}`,
+  },
+  {
+    category: "bearer_token",
+    regex: /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+    replace: (_match, scheme = "Bearer") => `${scheme} [REDACTED_TOKEN]`,
+  },
+  {
+    category: "api_token",
+    regex:
+      /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|expo_[A-Za-z0-9_-]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|sntry[su]_[A-Za-z0-9._+/=-]{20,}|bugsnag_[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/_-]{20,})\b/gi,
+    replace: () => "[REDACTED_TOKEN]",
+  },
+  {
+    category: "secret_assignment",
+    regex:
+      /\b((?:API_KEY|APIKEY|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET_KEY|CLIENT_SECRET|PRIVATE_KEY|SIGNING_SECRET|WEBHOOK_SECRET|PASSWORD|PASSWD|EXPO_TOKEN|GITHUB_TOKEN|GH_TOKEN|STRIPE_SECRET_KEY|SLACK_BOT_TOKEN|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|NPM_TOKEN|SENTRY_AUTH_TOKEN|SENTRY_CLIENT_SECRET|SENTRY_KEY|SENTRY_SECRET|BUGSNAG_AUTH_TOKEN|BUGSNAG_API_KEY|BUGSNAG_WEBHOOK_SECRET|SESSION_ID|COOKIE))\s*([:=])\s*['"]?(?!\[REDACTED)[^\s"',;&)\]}]{4,}['"]?/gi,
+    replace: (_match, key = "SECRET", sep = "=") => `${key}${sep}[REDACTED_SECRET]`,
+  },
+  {
+    category: "email",
+    regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+    replace: () => "[REDACTED_EMAIL]",
+  },
+  {
+    category: "ip_address",
+    regex: /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g,
+    replace: () => "[REDACTED_IP]",
+  },
+  {
+    category: "ip_address",
+    // Full 8-group IPv6 or compressed IPv6 containing `::` (avoids matching timestamps like 12:34:56 or scheme URLs).
+    regex:
+      /(?<![A-Za-z0-9:_])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,5}|(?:[0-9a-fA-F]{1,4}:){1,7}:|::(?:ffff(?::0{1,4})?:)?(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)|::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}|::1)(?![A-Za-z0-9:_])/g,
+    replace: () => "[REDACTED_IP]",
+  },
+];
+
+const URL_WITH_QUERY_RE = /\bhttps?:\/\/[^\s"'<>]+/gi;
+
+const redactUrlQuerySecrets = (
+  urlText: string,
+  categories: Set<RedactionCategory>,
+): { readonly text: string; readonly count: number } => {
+  let count = 0;
+  try {
+    const parsed = new URL(urlText);
+    let mutated = false;
+
+    if (parsed.username.length > 0 || parsed.password.length > 0) {
+      parsed.username = "REDACTED";
+      parsed.password = "";
+      count += 1;
+      categories.add("credential_url");
+      mutated = true;
+    }
+
+    const updatedParams: Array<[string, string]> = [];
+    for (const [key, value] of parsed.searchParams.entries()) {
+      const lower = key.toLowerCase();
+      if (
+        SENSITIVE_QUERY_PARAMS.has(lower) ||
+        lower.includes("secret") ||
+        lower.includes("token") ||
+        lower.includes("apikey") ||
+        lower.includes("api_key") ||
+        lower.includes("password")
+      ) {
+        if (value !== "[REDACTED]") {
+          count += 1;
+          categories.add("query_secret");
+          mutated = true;
+        }
+        updatedParams.push([key, "[REDACTED]"]);
+      } else {
+        updatedParams.push([key, value]);
+      }
+    }
+
+    if (!mutated) {
+      return { text: urlText, count: 0 };
+    }
+
+    const queryParts = updatedParams.map(
+      ([k, v]) =>
+        `${encodeURIComponent(k)}=${v === "[REDACTED]" ? "[REDACTED]" : encodeURIComponent(v)}`,
+    );
+    const authPart = parsed.username.length > 0 ? "[REDACTED_CREDENTIALS]@" : "";
+    const rebuilt = `${parsed.protocol}//${authPart}${parsed.host}${parsed.pathname}${
+      queryParts.length > 0 ? `?${queryParts.join("&")}` : ""
+    }${parsed.hash}`;
+    return { text: rebuilt, count };
+  } catch {
+    // Fallback regex replacement for malformed URLs carrying query secrets.
+    const replaced = urlText.replace(
+      /([?&])([^=&\s]+)=([^&#\s]*)/g,
+      (full, prefix: string, rawKey: string, rawValue: string) => {
+        const lower = rawKey.toLowerCase();
+        if (
+          SENSITIVE_QUERY_PARAMS.has(lower) ||
+          lower.includes("secret") ||
+          lower.includes("token") ||
+          lower.includes("apikey") ||
+          lower.includes("api_key") ||
+          lower.includes("password")
+        ) {
+          if (rawValue !== "[REDACTED]") {
+            count += 1;
+            categories.add("query_secret");
+          }
+          return `${prefix}${rawKey}=[REDACTED]`;
+        }
+        return full;
+      },
+    );
+    return { text: replaced, count };
+  }
+};
+
+const redactStackFramesInText = (
+  text: string,
+  maxFrames: number,
+  maxFrameChars: number,
+  categories: Set<RedactionCategory>,
+): { readonly text: string; readonly count: number } => {
+  const lines = text.split("\n");
+  const out: Array<string> = [];
+  let consecutiveFrames = 0;
+  let omittedFrames = 0;
+  let count = 0;
+
+  const flushOmitted = () => {
+    if (omittedFrames > 0) {
+      out.push(
+        `    [... ${omittedFrames} stack frame${omittedFrames === 1 ? "" : "s"} omitted ...]`,
+      );
+      omittedFrames = 0;
+    }
+  };
+
+  for (const line of lines) {
+    if (STACK_FRAME_LINE_RE.test(line)) {
+      consecutiveFrames += 1;
+      if (consecutiveFrames > maxFrames) {
+        omittedFrames += 1;
+        count += 1;
+        categories.add("oversized_stack_frame");
+        continue;
+      }
+      if (line.length > maxFrameChars) {
+        out.push(`${line.slice(0, maxFrameChars)}... [REDACTED_FRAME_TRUNCATED]`);
+        count += 1;
+        categories.add("oversized_stack_frame");
+        continue;
+      }
+      out.push(line);
+      continue;
+    }
+    flushOmitted();
+    consecutiveFrames = 0;
+    out.push(line);
+  }
+  flushOmitted();
+
+  return { text: out.join("\n"), count };
+};
+
+const redactText = (
+  input: string,
+  maxStackFrames: number,
+  maxStackFrameChars: number,
+  categories: Set<RedactionCategory>,
+): { readonly text: string; readonly count: number } => {
+  if (input.length === 0) return { text: "", count: 0 };
+
+  let totalCount = 0;
+  let current = input.replace(URL_WITH_QUERY_RE, (rawUrl) => {
+    const redactedUrl = redactUrlQuerySecrets(rawUrl, categories);
+    totalCount += redactedUrl.count;
+    return redactedUrl.text;
+  });
+
+  // Also catch bare query strings (e.g. "GET /api/v1?api_key=abc&token=xyz") not preceded by http(s)://.
+  current = current.replace(
+    /([?&])([A-Za-z0-9_.-]+)=([^&#\s"']+)/g,
+    (full, prefix: string, rawKey: string, rawValue: string) => {
+      const lower = rawKey.toLowerCase();
+      if (
+        SENSITIVE_QUERY_PARAMS.has(lower) ||
+        lower.includes("secret") ||
+        lower.includes("token") ||
+        lower.includes("apikey") ||
+        lower.includes("api_key") ||
+        lower.includes("password")
+      ) {
+        if (rawValue !== "[REDACTED]") {
+          totalCount += 1;
+          categories.add("query_secret");
+        }
+        return `${prefix}${rawKey}=[REDACTED]`;
+      }
+      return full;
+    },
+  );
+
+  for (const rule of TEXT_REDACTION_RULES) {
+    rule.regex.lastIndex = 0;
+    current = current.replace(rule.regex, (...args) => {
+      const match = String(args[0]);
+      const groups = args.slice(1, -2).map((item) => (typeof item === "string" ? item : ""));
+      totalCount += 1;
+      categories.add(rule.category);
+      return rule.replace(match, ...groups);
+    });
+  }
+
+  const stackResult = redactStackFramesInText(
+    current,
+    maxStackFrames,
+    maxStackFrameChars,
+    categories,
+  );
+  totalCount += stackResult.count;
+
+  return { text: stackResult.text, count: totalCount };
+};
+
+const inspectRawPayloadForRedactionCount = (
+  value: unknown,
+  maxStackFrames: number,
+  maxStackFrameChars: number,
+  categories: Set<RedactionCategory>,
+  seen: Set<unknown>,
+  depth: number,
+): number => {
+  if (depth > 20 || value === null || value === undefined) return 0;
+
+  if (typeof value === "string") {
+    return redactText(value, maxStackFrames, maxStackFrameChars, categories).count;
+  }
+
+  if (typeof value !== "object") return 0;
+  if (seen.has(value)) return 0;
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    let count = 0;
+    for (const item of value) {
+      count += inspectRawPayloadForRedactionCount(
+        item,
+        maxStackFrames,
+        maxStackFrameChars,
+        categories,
+        seen,
+        depth + 1,
+      );
+    }
+    return count;
+  }
+
+  let count = 0;
+  for (const [key, entry] of Object.entries(value as Readonly<Record<string, unknown>>)) {
+    if (SENSITIVE_PAYLOAD_KEY_RE.test(key)) {
+      if (entry !== null && entry !== undefined && entry !== "") {
+        count += 1;
+        if (/cookie/i.test(key)) {
+          categories.add("cookie");
+        } else if (/authorization/i.test(key)) {
+          categories.add("authorization_header");
+        } else if (/email/i.test(key)) {
+          categories.add("email");
+        } else if (
+          /^(?:ip|ip_address|client_ip|remote_addr|x-forwarded-for|x-real-ip)$/i.test(key)
+        ) {
+          categories.add("ip_address");
+        } else {
+          categories.add("sensitive_field");
+        }
+      }
+      continue;
+    }
+
+    if (STACK_PAYLOAD_KEY_RE.test(key) && Array.isArray(entry)) {
+      if (entry.length > maxStackFrames) {
+        count += entry.length - maxStackFrames;
+        categories.add("oversized_stack_frame");
+      }
+      for (const frame of entry.slice(0, maxStackFrames)) {
+        count += inspectRawPayloadForRedactionCount(
+          frame,
+          maxStackFrames,
+          maxStackFrameChars,
+          categories,
+          seen,
+          depth + 1,
+        );
+      }
+      continue;
+    }
+
+    count += inspectRawPayloadForRedactionCount(
+      entry,
+      maxStackFrames,
+      maxStackFrameChars,
+      categories,
+      seen,
+      depth + 1,
+    );
+  }
+
+  return count;
+};
+
+const canonicalizeForDigest = (value: unknown, seen: Set<unknown>): unknown => {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value !== "object") return value;
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeForDigest(item, seen));
+  }
+  const sorted: Record<string, unknown> = {};
+  for (const key of Object.keys(value as Readonly<Record<string, unknown>>).sort()) {
+    sorted[key] = canonicalizeForDigest((value as Readonly<Record<string, unknown>>)[key], seen);
+  }
+  return sorted;
+};
+
+/** Computes a deterministic SHA-256 hex digest over canonicalized JSON without persisting raw blobs. */
+export const computePayloadDigestSha256 = (payload: unknown): string => {
+  const canonicalJson = JSON.stringify(canonicalizeForDigest(payload, new Set()));
+  return NodeCrypto.createHash("sha256").update(canonicalJson, "utf8").digest("hex");
+};
+
+/**
+ * Pure C2-8 payload redactor.
+ * Scrubs emails, bearer/API/vendor tokens, cookies, auth headers, query secrets, IPv4/IPv6
+ * addresses, and oversized stack frames before persistence, returning only `redactedSummary`,
+ * sanitized `sourceRecordUrl`, and `externalPayloadRef` (never raw vendor JSON).
+ */
+export const redactPayload = (input: RedactPayloadInput): RedactedPayloadResult => {
+  const maxSummaryLength = Math.min(
+    DEFAULT_MAX_SUMMARY_LENGTH,
+    Math.max(32, input.options?.maxSummaryLength ?? DEFAULT_MAX_SUMMARY_LENGTH),
+  );
+  const maxStackFrames = Math.max(1, input.options?.maxStackFrames ?? DEFAULT_MAX_STACK_FRAMES);
+  const maxStackFrameChars = Math.max(
+    40,
+    input.options?.maxStackFrameChars ?? DEFAULT_MAX_STACK_FRAME_CHARS,
+  );
+
+  const categories = new Set<RedactionCategory>();
+  const summaryRedacted = redactText(input.summary, maxStackFrames, maxStackFrameChars, categories);
+
+  let redactedUrl: string | null = null;
+  let urlRedactions = 0;
+  if (input.sourceRecordUrl !== null) {
+    const trimmedUrl = input.sourceRecordUrl.trim();
+    if (trimmedUrl.length > 0) {
+      const urlResult = redactUrlQuerySecrets(trimmedUrl, categories);
+      const urlTextResult = redactText(
+        urlResult.text,
+        maxStackFrames,
+        maxStackFrameChars,
+        categories,
+      );
+      redactedUrl = urlTextResult.text.trim().length > 0 ? urlTextResult.text.trim() : null;
+      urlRedactions = urlResult.count + urlTextResult.count;
+    }
+  }
+
+  const rawPayloadRedactions = inspectRawPayloadForRedactionCount(
+    input.rawPayload,
+    maxStackFrames,
+    maxStackFrameChars,
+    categories,
+    new Set(),
+    0,
+  );
+
+  const clampedSummary =
+    summaryRedacted.text.length > maxSummaryLength
+      ? `${summaryRedacted.text.slice(0, maxSummaryLength - 3)}...`
+      : summaryRedacted.text;
+
+  const trimmedVendorEventId = input.vendorEventId?.trim() ?? "";
+
+  return {
+    redactedSummary: clampedSummary,
+    sourceRecordUrl: redactedUrl,
+    externalPayloadRef: {
+      digestSha256: computePayloadDigestSha256(input.rawPayload),
+      redactedFieldCount: summaryRedacted.count + urlRedactions + rawPayloadRedactions,
+      vendorEventId:
+        trimmedVendorEventId.length > 0 ? TrimmedNonEmptyString.make(trimmedVendorEventId) : null,
+    },
+    redactedCategories: [...categories],
+  };
+};
+
+/** Convenience adapter redacting an `IntakeNormalizedEvent` from any SDK intake plugin. */
+export const redactNormalizedEvent = (
+  event: IntakeNormalizedEvent,
+  options?: PayloadRedactionOptions,
+): RedactedPayloadResult =>
+  redactPayload({
+    summary: event.summary,
+    sourceRecordUrl: event.sourceRecordUrl,
+    vendorEventId: event.vendorEventId,
+    rawPayload: event.rawPayload,
+    ...(options === undefined ? {} : { options }),
+  });
+
+/** Effect service for C2-8 intake payload redaction prior to SQLite persistence. */
+export class PayloadRedactor extends Context.Service<
+  PayloadRedactor,
+  {
+    readonly redact: (input: RedactPayloadInput) => RedactedPayloadResult;
+    readonly redactEvent: (
+      event: IntakeNormalizedEvent,
+      options?: PayloadRedactionOptions,
+    ) => RedactedPayloadResult;
+  }
+>()("t3/factory/intake/redaction/PayloadRedactor") {}
+
+export const layer = Layer.succeed(
+  PayloadRedactor,
+  PayloadRedactor.of({
+    redact: redactPayload,
+    redactEvent: redactNormalizedEvent,
+  }),
+);
