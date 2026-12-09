@@ -22,8 +22,11 @@ import * as HarnessCapabilityPolicy from "../providers/HarnessCapabilityPolicy.t
 import * as ProvidersRpc from "../providers/ProvidersRpc.ts";
 import * as QualificationRunner from "../providers/QualificationRunner.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
+import { MemoryDeletionSubscriberPort } from "../f/ports/MemoryDeletionSubscriberPort.ts";
+import { AuditLogPort } from "./ports/AuditLogPort.ts";
 import type { BlobStorageBackendPort } from "./ports/BlobStorageBackendPort.ts";
 import * as EGateways from "./ports/EGateways.ts";
+import { OrgRolePolicyPort } from "./ports/OrgRolePolicyPort.ts";
 import type { DeletionHooksPort } from "./ports/RetentionDeletionPort.ts";
 
 export interface ERuntimeOptions {
@@ -89,16 +92,48 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
 
   const layerOptionalBlobBackend = options.blobStorageBackend ?? Layer.empty;
   const layerOptionalDeletionHooks = options.deletionHooks ?? Layer.empty;
+  const layerAmbientMemoryDeletionSubscriber = Layer.unwrap(
+    Effect.serviceOption(MemoryDeletionSubscriberPort).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(MemoryDeletionSubscriberPort, opt.value) : Layer.empty,
+      ),
+    ),
+  );
 
   // Builder 2: Audit log (foundational — consumed optionally by Builder 1 & Builder 2 services)
-  const layerAuditLog = AuditLogStore.layer;
+  const layerAuditLog: Layer.Layer<AuditLogPort, never, SqlClient.SqlClient> = Layer.unwrap(
+    Effect.serviceOption(AuditLogPort).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(AuditLogPort, opt.value) : AuditLogStore.layer,
+      ),
+    ),
+  );
 
   // Builder 1: Org role policies, credential vault, run outcome ledger, budget tracker, OrgRpc
-  const layerOrgRolePolicy = (
-    options.orgRolePolicyEngine === undefined
-      ? OrgRolePolicyEngine.layer
-      : OrgRolePolicyEngine.layerWith(options.orgRolePolicyEngine)
-  ).pipe(Layer.provide(Layer.mergeAll(layerProjectRoles, layerAuditLog)));
+  const layerOrgRolePolicy: Layer.Layer<
+    OrgRolePolicyEngine.OrgRolePolicyEngine | OrgRolePolicyPort,
+    never,
+    SqlClient.SqlClient
+  > =
+    options.orgRolePolicyEngine !== undefined
+      ? OrgRolePolicyEngine.layerWith(options.orgRolePolicyEngine).pipe(
+          Layer.provide(Layer.mergeAll(layerProjectRoles, layerAuditLog)),
+        )
+      : Layer.unwrap(
+          Effect.gen(function* () {
+            const engineOpt = yield* Effect.serviceOption(OrgRolePolicyEngine.OrgRolePolicyEngine);
+            const portOpt = yield* Effect.serviceOption(OrgRolePolicyPort);
+            if (Option.isSome(engineOpt) && Option.isSome(portOpt)) {
+              return Layer.mergeAll(
+                Layer.succeed(OrgRolePolicyEngine.OrgRolePolicyEngine, engineOpt.value),
+                Layer.succeed(OrgRolePolicyPort, portOpt.value),
+              );
+            }
+            return OrgRolePolicyEngine.layer.pipe(
+              Layer.provide(Layer.mergeAll(layerProjectRoles, layerAuditLog)),
+            );
+          }),
+        );
 
   const layerCredentialVault = (
     options.credentialVault === undefined
@@ -135,7 +170,12 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
 
   const layerCascadingDeleter = CascadingDeleter.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerAuditLog, layerOptionalBlobBackend, layerOptionalDeletionHooks),
+      Layer.mergeAll(
+        layerAuditLog,
+        layerOptionalBlobBackend,
+        layerOptionalDeletionHooks,
+        layerAmbientMemoryDeletionSubscriber,
+      ),
     ),
   );
 

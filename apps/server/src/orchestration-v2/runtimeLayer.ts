@@ -13,6 +13,8 @@ import * as C2Runtime from "../factory/c2/C2Runtime.ts";
 import * as DRuntime from "../factory/d/DRuntime.ts";
 import * as ERuntime from "../factory/e/ERuntime.ts";
 import * as FRuntime from "../factory/f/FRuntime.ts";
+import * as AuditLogStore from "../factory/ops/audit/AuditLogStore.ts";
+import * as OrgRolePolicyEngine from "../factory/org/policies/OrgRolePolicyEngine.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -477,6 +479,26 @@ const layerSteeringDependencies = Layer.mergeAll(
   layerCommandReceiptStoreProvided,
 );
 
+const layerFactoryC1 = C1Runtime.layer;
+const layerFactoryC2 = C2Runtime.layer;
+const layerFactoryAuditLog = AuditLogStore.layer;
+const layerFactoryEFoundation = Layer.mergeAll(
+  layerFactoryAuditLog,
+  OrgRolePolicyEngine.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryAuditLog)),
+  ),
+);
+const layerFactoryFMemory = FRuntime.layerMemory.pipe(Layer.provide(layerFactoryEFoundation));
+const layerFactoryE = ERuntime.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryEFoundation, layerFactoryFMemory)),
+);
+const layerFactoryF = FRuntime.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryE, layerFactoryFMemory)),
+);
+const layerFactoryD = DRuntime.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryC2, layerFactoryF)),
+);
+
 export const layerProduction = Layer.mergeAll(
   // B1 live progress: off unless T3CODE_FACTORY=1. Both share one coordinator (layers memoize by
   // reference), so live delivery sees every append.
@@ -495,11 +517,11 @@ export const layerProduction = Layer.mergeAll(
   SteeringRuntime.layerRpc.pipe(Layer.provide(layerSteeringDependencies)),
   Layer.mergeAll(
     B2Runtime.layer,
-    C1Runtime.layer,
-    C2Runtime.layer,
-    DRuntime.layer,
-    ERuntime.layer,
-    FRuntime.layer,
+    layerFactoryC1,
+    layerFactoryC2,
+    layerFactoryD,
+    layerFactoryE,
+    layerFactoryF,
   ),
   FactoryStockSendGate.layer.pipe(Layer.provide(layerSteeringDependencies)),
   FactoryMonitor.layer.pipe(

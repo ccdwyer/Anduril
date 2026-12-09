@@ -18,6 +18,7 @@ import * as WorkflowValidator from "../authoring/validator/WorkflowValidator.ts"
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as C2Runtime from "../c2/C2Runtime.ts";
 import { WorkflowCompositionPort } from "../c2/ports/WorkflowCompositionPort.ts";
+import { CanaryVersionOverridePort } from "../f/ports/CanaryVersionOverridePort.ts";
 import * as FactoryWorkflowInterpreter from "../interpreter/FactoryWorkflowInterpreter.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
 import * as SteeringCoordinatorAdapter from "../steering/SteeringCoordinatorAdapter.ts";
@@ -99,10 +100,19 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
       : WorkflowDefinitionStore.layerWith(options.workflowDefinitionStore)
   ).pipe(Layer.provide(layerDraftStore));
 
-  const layerPromptTemplateStore =
+  const layerAmbientCanaryOverride = Layer.unwrap(
+    Effect.serviceOption(CanaryVersionOverridePort).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(CanaryVersionOverridePort, opt.value) : Layer.empty,
+      ),
+    ),
+  );
+
+  const layerPromptTemplateStore = (
     options.promptTemplateStore === undefined
       ? PromptTemplateStore.layer
-      : PromptTemplateStore.layerWith(options.promptTemplateStore);
+      : PromptTemplateStore.layerWith(options.promptTemplateStore)
+  ).pipe(Layer.provide(layerAmbientCanaryOverride));
 
   const layerPromptTemplateResolver = PromptTemplateResolverLive.layer.pipe(
     Layer.provide(layerPromptTemplateStore),
@@ -123,6 +133,7 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
         layerWorkflowDefinitions,
         layerWorkflowValidator,
         layerTrustedActions,
+        layerAmbientCanaryOverride,
       ),
     ),
   );
