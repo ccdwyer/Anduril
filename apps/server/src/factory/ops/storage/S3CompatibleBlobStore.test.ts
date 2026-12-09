@@ -173,4 +173,87 @@ describe("S3CompatibleBlobStore", () => {
         (mock) => Effect.promise(() => mock.close()),
       ),
   );
+
+  it.effect(
+    "S3-27: aborts hung endpoints within requestTimeoutMs, rejects redirects, and enforces maxResponseBytes",
+    () =>
+      Effect.acquireUseRelease(
+        Effect.promise(
+          () =>
+            new Promise<{
+              readonly endpoint: string;
+              readonly setMode: (mode: "hang" | "redirect" | "oversize") => void;
+              readonly close: () => Promise<void>;
+            }>((resolve, reject) => {
+              let mode: "hang" | "redirect" | "oversize" = "hang";
+              const openResponses: Array<NodeHttp.ServerResponse> = [];
+              const server = NodeHttp.createServer((_req, res) => {
+                if (mode === "hang") {
+                  openResponses.push(res);
+                  return;
+                }
+                if (mode === "redirect") {
+                  res.writeHead(302, { location: "http://127.0.0.1/redirected" });
+                  res.end();
+                  return;
+                }
+                res.writeHead(200, { "content-type": "application/octet-stream" });
+                res.end(Buffer.alloc(2048, 0x41));
+              });
+              server.on("error", reject);
+              server.listen(0, "127.0.0.1", () => {
+                const address = server.address();
+                if (address === null || typeof address === "string") {
+                  reject(new Error("Unexpected address"));
+                  return;
+                }
+                resolve({
+                  endpoint: `http://127.0.0.1:${address.port}`,
+                  setMode: (next) => {
+                    mode = next;
+                  },
+                  close: () =>
+                    new Promise<void>((resClose) => {
+                      for (const r of openResponses) {
+                        r.destroy();
+                      }
+                      server.close(() => resClose());
+                    }),
+                });
+              });
+            }),
+        ),
+        (srv) => {
+          const config = {
+            endpoint: srv.endpoint,
+            bucket: "factory-team-blobs",
+            region: "us-east-1",
+            accessKeyId: "AKIAEXAMPLE000000001",
+            secretAccessKey: "example-secret-key",
+            requestTimeoutMs: 120,
+            maxResponseBytes: 256,
+          };
+          const sha = "a".repeat(64);
+          return Effect.gen(function* () {
+            const store = yield* BlobStorageBackendPort;
+
+            // 1. Hung endpoint -> times out with io_error quickly
+            srv.setMode("hang");
+            const hangExit = yield* Effect.exit(store.getBlob(sha));
+            assert.isTrue(Exit.isFailure(hangExit));
+
+            // 2. Redirect -> refused with io_error (redirect: "error")
+            srv.setMode("redirect");
+            const redirExit = yield* Effect.exit(store.getBlob(sha));
+            assert.isTrue(Exit.isFailure(redirExit));
+
+            // 3. Oversized payload -> refused with io_error
+            srv.setMode("oversize");
+            const bigExit = yield* Effect.exit(store.getBlob(sha));
+            assert.isTrue(Exit.isFailure(bigExit));
+          }).pipe(Effect.provide(s3BlobStoreLayerWith(config)));
+        },
+        (srv) => Effect.promise(() => srv.close()),
+      ),
+  );
 });

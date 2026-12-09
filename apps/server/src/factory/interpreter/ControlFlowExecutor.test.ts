@@ -429,4 +429,198 @@ describe("ControlFlowExecutor (D-5)", () => {
       assert.isFalse(res.completedNodeIds.includes(nodeId("n-after")));
     }).pipe(Effect.provide(harness.layer));
   });
+
+  it.effect(
+    "S3-11: fan-out with approval_gate in both branches pauses without failFast and completes both branches & downstream step on resume",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const executor = yield* ControlFlowExecutor.ControlFlowExecutor;
+        const decisions = yield* SteeringDecisions.SteeringDecisions;
+
+        const runId = FactoryRunId.make("run-fanout-dual-gates");
+        const binding = {
+          intentRevision: FactoryIntentRevision.make(0),
+          headRevision: "git-sha-fanout",
+          build: "build-fanout",
+        };
+        const dualGateDef: WorkflowDefinitionV1 = {
+          schemaVersion: 1,
+          workflowId: WorkflowDefId.make("wf-fanout-dual-gates"),
+          version: 1,
+          projectId: PROJECT_A,
+          name: "Dual Gate Fanout",
+          entryNodeId: nodeId("n-fanout"),
+          pinnedTemplates: {},
+          nodes: [
+            {
+              nodeId: nodeId("n-fanout"),
+              kind: "fanout",
+              label: "Fanout",
+              fanOutBounds: {
+                maxBranches: 2,
+                maxConcurrency: 2,
+                joinNodeId: nodeId("n-join"),
+              },
+            },
+            {
+              nodeId: nodeId("n-b1-step"),
+              kind: "step",
+              label: "Branch 1 Step",
+            },
+            {
+              nodeId: nodeId("n-b1-gate"),
+              kind: "approval_gate",
+              label: "Branch 1 Gate",
+              approvalGate: {
+                gateId: "gate-b1",
+                requiredRole: "owner",
+                promptTitle: "Approve branch 1?",
+                removableOnlyWithPermission: "remove_approval_gate",
+              },
+            },
+            {
+              nodeId: nodeId("n-b2-step"),
+              kind: "step",
+              label: "Branch 2 Step",
+            },
+            {
+              nodeId: nodeId("n-b2-gate"),
+              kind: "approval_gate",
+              label: "Branch 2 Gate",
+              approvalGate: {
+                gateId: "gate-b2",
+                requiredRole: "owner",
+                promptTitle: "Approve branch 2?",
+                removableOnlyWithPermission: "remove_approval_gate",
+              },
+            },
+            {
+              nodeId: nodeId("n-join"),
+              kind: "join",
+              label: "Join",
+              fanOutNodeId: nodeId("n-fanout"),
+              joinPolicy: "all",
+            },
+            {
+              nodeId: nodeId("n-final"),
+              kind: "step",
+              label: "Final Ship",
+            },
+          ],
+          edges: [
+            { edgeId: "e-f1", fromNodeId: nodeId("n-fanout"), toNodeId: nodeId("n-b1-step") },
+            { edgeId: "e-f2", fromNodeId: nodeId("n-fanout"), toNodeId: nodeId("n-b2-step") },
+            { edgeId: "e-b1g", fromNodeId: nodeId("n-b1-step"), toNodeId: nodeId("n-b1-gate") },
+            { edgeId: "e-b1j", fromNodeId: nodeId("n-b1-gate"), toNodeId: nodeId("n-join") },
+            { edgeId: "e-b2g", fromNodeId: nodeId("n-b2-step"), toNodeId: nodeId("n-b2-gate") },
+            { edgeId: "e-b2j", fromNodeId: nodeId("n-b2-gate"), toNodeId: nodeId("n-join") },
+            { edgeId: "e-jf", fromNodeId: nodeId("n-join"), toNodeId: nodeId("n-final") },
+          ],
+          layout: {},
+        };
+
+        const executedSteps: Array<string> = [];
+        const stepHandler = ({ node }: { readonly node: { readonly nodeId: WorkflowNodeId } }) =>
+          Effect.sync(() => {
+            executedSteps.push(node.nodeId);
+            return { output: { done: node.nodeId } };
+          });
+
+        // Pass 1: both branch steps run and pause at their respective approval gates
+        const pass1 = yield* executor.executeGraph({
+          runId,
+          definition: dualGateDef,
+          input: {},
+          requestId: FactoryRequestId.make("req-fanout-dual"),
+          approvalOwner: OWNER_ACTOR,
+          approvalBinding: binding,
+          stepHandler,
+        });
+        assert.strictEqual(pass1.status, "waiting_approval");
+        assert.strictEqual(pass1.activeFanOutNodeId, nodeId("n-fanout"));
+        assert.isTrue(pass1.completedNodeIds.includes(nodeId("n-b1-step")));
+        assert.isTrue(pass1.completedNodeIds.includes(nodeId("n-b2-step")));
+        assert.isFalse(pass1.completedNodeIds.includes(nodeId("n-join")));
+        assert.isFalse(pass1.completedNodeIds.includes(nodeId("n-final")));
+
+        // Approve ONLY branch 1's gate
+        const gate1Id = StepGovernance.approvalGateDecisionId(
+          runId,
+          nodeId("n-b1-gate"),
+          "gate-b1",
+        );
+        yield* decisions.decide({
+          commandId: CommandId.make("cmd-b1-ok"),
+          decisionId: gate1Id,
+          actor: OWNER_ACTOR,
+          action: "approve",
+          seenBinding: binding,
+          rationale: "Branch 1 approved",
+          alternativesConsidered: [],
+        });
+
+        // Pass 2: resuming MUST NOT complete the join or drop branch 2; it must still wait on branch 2's gate
+        const pass2 = yield* executor.executeGraph({
+          runId,
+          definition: dualGateDef,
+          input: {},
+          startNodeId: pass1.activeFanOutNodeId!,
+          initialCompletedNodeIds: pass1.completedNodeIds,
+          initialOutputs: pass1.outputs,
+          initialFanOutCursors: pass1.fanOutCursors,
+          requestId: FactoryRequestId.make("req-fanout-dual"),
+          approvalOwner: OWNER_ACTOR,
+          approvalBinding: binding,
+          stepHandler,
+        });
+        assert.strictEqual(pass2.status, "waiting_approval");
+        assert.strictEqual(pass2.currentNodeId, nodeId("n-b2-gate"));
+        assert.isTrue(pass2.completedNodeIds.includes(nodeId("n-b1-gate")));
+        assert.isFalse(pass2.completedNodeIds.includes(nodeId("n-b2-gate")));
+        assert.isFalse(pass2.completedNodeIds.includes(nodeId("n-join")));
+        assert.isFalse(pass2.completedNodeIds.includes(nodeId("n-final")));
+
+        // Approve branch 2's gate
+        const gate2Id = StepGovernance.approvalGateDecisionId(
+          runId,
+          nodeId("n-b2-gate"),
+          "gate-b2",
+        );
+        yield* decisions.decide({
+          commandId: CommandId.make("cmd-b2-ok"),
+          decisionId: gate2Id,
+          actor: OWNER_ACTOR,
+          action: "approve",
+          seenBinding: binding,
+          rationale: "Branch 2 approved",
+          alternativesConsidered: [],
+        });
+
+        // Pass 3: both branches approved -> join completes and n-final runs!
+        const pass3 = yield* executor.executeGraph({
+          runId,
+          definition: dualGateDef,
+          input: {},
+          startNodeId: pass2.activeFanOutNodeId!,
+          initialCompletedNodeIds: pass2.completedNodeIds,
+          initialOutputs: pass2.outputs,
+          initialFanOutCursors: pass2.fanOutCursors,
+          requestId: FactoryRequestId.make("req-fanout-dual"),
+          approvalOwner: OWNER_ACTOR,
+          approvalBinding: binding,
+          stepHandler,
+        });
+        assert.strictEqual(pass3.status, "completed");
+        assert.isTrue(pass3.completedNodeIds.includes(nodeId("n-b1-gate")));
+        assert.isTrue(pass3.completedNodeIds.includes(nodeId("n-b2-gate")));
+        assert.isTrue(pass3.completedNodeIds.includes(nodeId("n-join")));
+        assert.isTrue(pass3.completedNodeIds.includes(nodeId("n-final")));
+        // Branch steps were NOT re-executed on resume
+        assert.strictEqual(executedSteps.filter((id) => id === "n-b1-step").length, 1);
+        assert.strictEqual(executedSteps.filter((id) => id === "n-b2-step").length, 1);
+        assert.strictEqual(executedSteps.filter((id) => id === "n-final").length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
 });

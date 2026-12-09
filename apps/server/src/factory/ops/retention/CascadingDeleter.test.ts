@@ -1,14 +1,23 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 test digests.
 import * as NodeCrypto from "node:crypto";
 
-import { ArtifactId, ProjectId, SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts";
+import {
+  ArtifactId,
+  FactoryRequestId,
+  ProjectId,
+  SteeringAuthorId,
+  SteeringDecisionId,
+} from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { RetentionDeletionPort } from "../../e/ports/RetentionDeletionPort.ts";
 import {
@@ -200,6 +209,86 @@ describe("CascadingDeleter", () => {
         const chain = yield* auditLog.verifyHashChain();
         assert.isTrue(chain.valid);
         assert.isAbove(chain.checkedCount, 0);
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
+
+  it.effect(
+    "S3-05: blocks cross-project deletion and enforces legal holds across all projects",
+    () => {
+      const blobController = makeFakeBlobStorageBackendPort();
+      const roles = makeFakeProjectRoleStore();
+      const rolesLayer = Layer.succeed(ProjectRolePort, roles.service);
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const audit = auditLogLayer.pipe(Layer.provide(sqlite));
+      const deleter = cascadingDeleterLayer.pipe(
+        Layer.provide(Layer.mergeAll(sqlite, blobController.layer, audit, rolesLayer)),
+      );
+      const testLayer = Layer.mergeAll(sqlite, blobController.layer, audit, rolesLayer, deleter);
+
+      return Effect.gen(function* () {
+        yield* runComplianceMigrations();
+        yield* runFactoryEvidenceMigrations();
+
+        const sql = yield* SqlClient.SqlClient;
+        const retention = yield* RetentionDeletionPort;
+
+        const projA = ProjectId.make("proj-a");
+        const projB = ProjectId.make("proj-b");
+        const artX = ArtifactId.make("art-x-owned-by-b");
+        const reqB = FactoryRequestId.make("req-b-1");
+        const blobSha = sha("project-b-artifact-bytes");
+
+        yield* roles.service.bindRequestProject(reqB, projB);
+        yield* blobController.service.putBlob(blobSha, new Uint8Array([9, 8, 7]));
+        yield* sql`
+          INSERT INTO factory_evidence_artifacts (
+            artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+            head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+            kind, mime_type, bytes, rel_path, recorded_at_ms
+          ) VALUES (
+            ${artX}, ${reqB}, 'run-b', 'step-1', 'att-1', 'crit-1', 'b-1',
+            'rev-1', 'tc-1', ${blobSha}, 1, '["pm-b"]', 'screenshot', 'image/png',
+            3, ${blobSha}, 1000
+          )
+        `;
+
+        // Project B places a legal hold on artX
+        const holdB = yield* retention.placeLegalHold({
+          projectId: projB,
+          targetKind: "artifact",
+          targetId: artX,
+          ownerId: SteeringAuthorId.make("owner-b"),
+          reason: "Legal hold in B",
+        });
+
+        // Project A tries to delete artX while held by B -> blocked by B's hold!
+        const heldAttempt = yield* retention.deleteArtifactCascade({
+          projectId: projA,
+          artifactId: artX,
+          actorId: SteeringAuthorId.make("ops-a"),
+          reason: "Cross-project purge attempt",
+        });
+        assert.isFalse(heldAttempt.deleted);
+        assert.strictEqual(heldAttempt.blockedByHoldId, holdB.holdId);
+        assert.isTrue(yield* blobController.service.hasBlob(blobSha));
+
+        // Even after B releases the hold, Project A operator STILL cannot delete B's artifact!
+        yield* retention.releaseLegalHold({
+          projectId: projB,
+          holdId: holdB.holdId,
+          actorId: SteeringAuthorId.make("owner-b"),
+        });
+        const crossProjectExit = yield* Effect.exit(
+          retention.deleteArtifactCascade({
+            projectId: projA,
+            artifactId: artX,
+            actorId: SteeringAuthorId.make("ops-a"),
+            reason: "Cross-project purge attempt after release",
+          }),
+        );
+        assert.isTrue(Exit.isFailure(crossProjectExit));
+        assert.isTrue(yield* blobController.service.hasBlob(blobSha));
       }).pipe(Effect.provide(testLayer));
     },
   );

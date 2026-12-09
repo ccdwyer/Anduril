@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { HarnessCapabilityPolicyPort } from "../e/ports/HarnessCapabilityPolicyPort.ts";
 import * as HarnessCapabilityPolicy from "./HarnessCapabilityPolicy.ts";
@@ -100,6 +101,7 @@ describe("HarnessCapabilityPolicy", () => {
         const row = yield* policy.recordQualificationResult(noninteractiveProfile, {
           enabledForDeployment: true,
           updatedAtMs: 1_700_000_010_000,
+          executionMode: "live_external",
         });
         assert.strictEqual(row.status, "partial");
         assert.strictEqual(row.profile?.track, "noninteractive");
@@ -116,7 +118,10 @@ describe("HarnessCapabilityPolicy", () => {
           interruption: "bounded_wait_only",
           unsupportedNotes: ["Track 1 failed."],
         });
-        yield* policy.recordQualificationResult(badRolesProfile, { enabledForDeployment: true });
+        yield* policy.recordQualificationResult(badRolesProfile, {
+          enabledForDeployment: true,
+          executionMode: "live_external",
+        });
 
         const refusedMuse = yield* Effect.result(
           policy.assertEligibleForRole({
@@ -194,8 +199,14 @@ describe("HarnessCapabilityPolicy", () => {
         });
         assert.strictEqual(HarnessCapabilityPolicy.classifyProfileStatus(failedProfile), "failed");
 
-        yield* policy.recordQualificationResult(qualifiedProfile, { enabledForDeployment: true });
-        yield* policy.recordQualificationResult(failedProfile, { enabledForDeployment: true });
+        yield* policy.recordQualificationResult(qualifiedProfile, {
+          enabledForDeployment: true,
+          executionMode: "live_external",
+        });
+        yield* policy.recordQualificationResult(failedProfile, {
+          enabledForDeployment: true,
+          executionMode: "live_external",
+        });
 
         // Qualified & enabled -> eligible for interactive builder.
         const ok = yield* policy.assertEligibleForRole({
@@ -264,5 +275,107 @@ describe("HarnessCapabilityPolicy", () => {
           ),
         ),
       ),
+  );
+
+  it.effect(
+    "S3-13 & S3-23: persists execution_mode, enforces append-only history, refuses loopback_mock in production, and requires harnessName when ambiguous",
+    () =>
+      Effect.gen(function* () {
+        yield* runProviderQualMigrations();
+        const policy = yield* HarnessCapabilityPolicyPort;
+        const sql = yield* SqlClient.SqlClient;
+
+        // 1. Record a loopback_mock profile -> refused by default production policy!
+        const mockProfile = makeProfile({
+          family: "anthropic_claude_code",
+          harnessName: TrimmedNonEmptyString.make("Claude Code Mock"),
+          os: "macos",
+          evidenceDigestSha256: DIGEST_A,
+        });
+        yield* policy.recordQualificationResult(mockProfile, {
+          enabledForDeployment: true,
+          executionMode: "loopback_mock",
+          updatedAtMs: 1_700_000_100_000,
+        });
+
+        const refusedMock = yield* Effect.result(
+          policy.assertEligibleForRole({
+            family: "anthropic_claude_code",
+            os: "macos",
+            harnessName: "Claude Code Mock",
+            role: "builder",
+            interactiveRequired: true,
+          }),
+        );
+        assert.strictEqual(refusedMock._tag, "Failure");
+        if (refusedMock._tag === "Failure") {
+          assert.strictEqual(refusedMock.failure.reason, "provider_disabled");
+          assert.include(refusedMock.failure.message, "loopback_mock");
+        }
+
+        // 2. Re-qualifying the same harness appends a NEW history row rather than overwriting!
+        yield* policy.recordQualificationResult(mockProfile, {
+          enabledForDeployment: true,
+          executionMode: "live_external",
+          updatedAtMs: 1_700_000_200_000,
+        });
+
+        const historyRows = yield* sql<{ readonly execution_mode: string }>`
+          SELECT execution_mode FROM factory_provider_qualifications
+          WHERE family = 'anthropic_claude_code' AND harness_name = 'Claude Code Mock'
+          ORDER BY qualified_at_ms ASC
+        `;
+        assert.strictEqual(historyRows.length, 2);
+        assert.isTrue(historyRows.some((r) => r.execution_mode === "loopback_mock"));
+        assert.isTrue(historyRows.some((r) => r.execution_mode === "live_external"));
+
+        // Append-only trigger refuses UPDATE and DELETE on factory_provider_qualifications
+        const updateExit = yield* Effect.exit(
+          sql`UPDATE factory_provider_qualifications SET execution_mode = 'live_external'`,
+        );
+        assert.isTrue(Exit.isFailure(updateExit));
+        const deleteExit = yield* Effect.exit(sql`DELETE FROM factory_provider_qualifications`);
+        assert.isTrue(Exit.isFailure(deleteExit));
+
+        // Now that latest is live_external, assertEligibleForRole succeeds
+        const liveOk = yield* policy.assertEligibleForRole({
+          family: "anthropic_claude_code",
+          os: "macos",
+          harnessName: "Claude Code Mock",
+          role: "builder",
+          interactiveRequired: true,
+        });
+        assert.isTrue(liveOk.eligible);
+
+        // 3. S3-23: Recording a second harness under the same (family, os) makes omitted harnessName ambiguous!
+        const secondHarness = makeProfile({
+          family: "anthropic_claude_code",
+          harnessName: TrimmedNonEmptyString.make("Claude Code Alt"),
+          os: "macos",
+          evidenceDigestSha256: DIGEST_B,
+        });
+        yield* policy.recordQualificationResult(secondHarness, {
+          enabledForDeployment: true,
+          executionMode: "live_external",
+          updatedAtMs: 1_700_000_300_000,
+        });
+
+        const ambiguousRes = yield* Effect.result(
+          policy.getHarnessProfile({ family: "anthropic_claude_code", os: "macos" }),
+        );
+        assert.strictEqual(ambiguousRes._tag, "Failure");
+        if (ambiguousRes._tag === "Failure") {
+          assert.strictEqual(ambiguousRes.failure.reason, "invalid_input");
+          assert.include(ambiguousRes.failure.message, "Multiple tested harnesses");
+        }
+
+        // Explicit harnessName resolves cleanly
+        const explicitOpt = yield* policy.getHarnessProfile({
+          family: "anthropic_claude_code",
+          os: "macos",
+          harnessName: "Claude Code Alt",
+        });
+        assert.isTrue(Option.isSome(explicitOpt));
+      }).pipe(Effect.provide(makeSqlitePolicyLayer())),
   );
 });

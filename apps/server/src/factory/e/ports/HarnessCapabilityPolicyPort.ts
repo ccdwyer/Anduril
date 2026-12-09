@@ -68,7 +68,11 @@ export class HarnessCapabilityPolicyPort extends Context.Service<
     ) => Effect.Effect<HarnessRoleEligibilityResult, HarnessCapabilityPolicyPortError>;
     readonly recordQualificationResult: (
       profile: HarnessCapabilityProfile,
-      options?: { readonly enabledForDeployment?: boolean; readonly updatedAtMs?: number },
+      options?: {
+        readonly enabledForDeployment?: boolean;
+        readonly updatedAtMs?: number;
+        readonly executionMode?: "loopback_mock" | "live_external";
+      },
     ) => Effect.Effect<CompatibilityMatrixRow, HarnessCapabilityPolicyPortError>;
     readonly listMatrixRows: (
       filter?: ListCompatibilityMatrixFilter,

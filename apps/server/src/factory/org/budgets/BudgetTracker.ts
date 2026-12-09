@@ -12,9 +12,11 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import {
   BudgetEnforcementPort,
   BudgetEnforcementPortError,
@@ -195,6 +197,36 @@ export class BudgetTracker extends Context.Service<
 const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOptions = {}) {
   const sql = yield* SqlClient.SqlClient;
   const outcomeLedger = yield* RunOutcomeLedger;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveRequestProject = Effect.fn("BudgetTracker.resolveRequestProject")(function* (
+    requestId: FactoryRequestId,
+  ) {
+    const rolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    if (Option.isSome(rolesOpt)) {
+      const bound = yield* rolesOpt.value
+        .getProjectForRequest(requestId)
+        .pipe(Effect.mapError(mapBudgetStoreError("Resolve request project via ProjectRolePort")));
+      if (Option.isSome(bound)) return bound;
+    }
+
+    const [hasMapTable] = yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_request_project_map'
+    `.pipe(Effect.mapError(mapBudgetStoreError("Check factory_request_project_map table")));
+    if (hasMapTable !== undefined) {
+      const [row] = yield* sql<{ readonly project_id: string }>`
+        SELECT project_id FROM factory_request_project_map WHERE request_id = ${requestId} LIMIT 1
+      `.pipe(Effect.mapError(mapBudgetStoreError("Lookup factory_request_project_map")));
+      if (row !== undefined) {
+        return Option.some(ProjectId.make(row.project_id));
+      }
+    }
+
+    return Option.none<ProjectId>();
+  });
 
   const currentTimeMs = (override?: number): Effect.Effect<number> =>
     override !== undefined
@@ -272,8 +304,14 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
       } satisfies BudgetProceedDecision;
     }
 
-    const effectiveProjectId =
+    let effectiveProjectId =
       projectId ?? (reqRow !== undefined ? ProjectId.make(reqRow.project_id) : null);
+    if (effectiveProjectId === null) {
+      const boundOpt = yield* resolveRequestProject(requestId);
+      if (Option.isSome(boundOpt)) {
+        effectiveProjectId = boundOpt.value;
+      }
+    }
     if (effectiveProjectId !== null) {
       const projRow = yield* loadProjectBudget(effectiveProjectId);
       if (projRow !== undefined && projRow.exceeded === 1 && projRow.exceeded_reason !== null) {
@@ -347,9 +385,29 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
               existing !== undefined
                 ? OrgBudgetId.make(existing.budget_id)
                 : OrgBudgetId.make(`budget:project:${input.projectId}`);
-            const spentTurns = existing?.spent_turns ?? 0;
-            const spentDurationMs = existing?.spent_duration_ms ?? 0;
-            const spentCostUsd = existing?.spent_cost_usd ?? 0;
+            let spentTurns = existing?.spent_turns ?? 0;
+            let spentDurationMs = existing?.spent_duration_ms ?? 0;
+            let spentCostUsd = existing?.spent_cost_usd ?? 0;
+            if (existing === undefined) {
+              // S3-06: Fold any pre-cap usage accumulated in factory_org_budget_events into the new cap row.
+              const [priorSum] = yield* sql<{
+                readonly turns: number | null;
+                readonly duration_ms: number | null;
+                readonly cost_usd: number | null;
+              }>`
+                SELECT
+                  COALESCE(SUM(turns_delta), 0) AS turns,
+                  COALESCE(SUM(duration_ms_delta), 0) AS duration_ms,
+                  COALESCE(SUM(cost_usd_delta), 0) AS cost_usd
+                FROM factory_org_budget_events
+                WHERE scope_kind = 'project'
+                  AND project_id = ${input.projectId}
+                  AND event_kind = 'usage_recorded'
+              `;
+              spentTurns = priorSum?.turns ?? 0;
+              spentDurationMs = priorSum?.duration_ms ?? 0;
+              spentCostUsd = roundUsd(priorSum?.cost_usd ?? 0);
+            }
             const breach = evaluateBudgetBreach(input.cap, {
               turns: spentTurns,
               durationMs: spentDurationMs,
@@ -431,6 +489,15 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
           }
 
           const requestId = input.requestId!;
+          // S3-19: Verify request belongs to input.projectId when request->project binding exists, preventing cross-project pre-binding.
+          const boundProjectOpt = yield* resolveRequestProject(requestId);
+          if (Option.isSome(boundProjectOpt) && boundProjectOpt.value !== input.projectId) {
+            return yield* new BudgetEnforcementPortError({
+              reason: "invalid_input",
+              message: `Request ${requestId} belongs to project ${boundProjectOpt.value}, not ${input.projectId}.`,
+            });
+          }
+
           const existingRows = yield* sql<RequestBudgetRow>`
             SELECT request_id, project_id, budget_id, scope_id, max_turns, max_duration_ms, max_cost_usd,
                    spent_turns, spent_duration_ms, spent_cost_usd, exceeded, exceeded_reason, updated_at_ms
@@ -450,9 +517,30 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
             existing !== undefined
               ? OrgBudgetId.make(existing.budget_id)
               : OrgBudgetId.make(`budget:request:${requestId}`);
-          const spentTurns = existing?.spent_turns ?? 0;
-          const spentDurationMs = existing?.spent_duration_ms ?? 0;
-          const spentCostUsd = existing?.spent_cost_usd ?? 0;
+          let spentTurns = existing?.spent_turns ?? 0;
+          let spentDurationMs = existing?.spent_duration_ms ?? 0;
+          let spentCostUsd = existing?.spent_cost_usd ?? 0;
+          if (existing === undefined) {
+            // S3-06: Fold any pre-cap usage accumulated in factory_org_budget_events into the new request cap row.
+            const [priorSum] = yield* sql<{
+              readonly turns: number | null;
+              readonly duration_ms: number | null;
+              readonly cost_usd: number | null;
+            }>`
+              SELECT
+                COALESCE(SUM(turns_delta), 0) AS turns,
+                COALESCE(SUM(duration_ms_delta), 0) AS duration_ms,
+                COALESCE(SUM(cost_usd_delta), 0) AS cost_usd
+              FROM factory_org_budget_events
+              WHERE scope_kind = 'request'
+                AND project_id = ${input.projectId}
+                AND request_id = ${requestId}
+                AND event_kind = 'usage_recorded'
+            `;
+            spentTurns = priorSum?.turns ?? 0;
+            spentDurationMs = priorSum?.duration_ms ?? 0;
+            spentCostUsd = roundUsd(priorSum?.cost_usd ?? 0);
+          }
           const breach = evaluateBudgetBreach(input.cap, {
             turns: spentTurns,
             durationMs: spentDurationMs,
@@ -667,6 +755,20 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
                 usage: nextProjectBudget,
               });
             }
+          } else {
+            // S3-06: Always persist project usage into the durable ledger even before a cap row exists!
+            yield* insertBudgetEvent({
+              budgetId: OrgBudgetId.make(`budget:project:${delta.projectId}`),
+              scopeKind: "project",
+              projectId: delta.projectId,
+              requestId: delta.requestId,
+              eventKind: "usage_recorded",
+              turnsDelta,
+              durationMsDelta,
+              costUsdDelta,
+              breachReason: null,
+              recordedAtMs: nowMs,
+            });
           }
 
           const reqRows = yield* sql<RequestBudgetRow>`
@@ -751,6 +853,20 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
                 usage: nextRequestBudget,
               });
             }
+          } else {
+            // S3-06: Always persist request usage into the durable ledger even before a cap row exists!
+            yield* insertBudgetEvent({
+              budgetId: OrgBudgetId.make(`budget:request:${delta.requestId}`),
+              scopeKind: "request",
+              projectId: delta.projectId,
+              requestId: delta.requestId,
+              eventKind: "usage_recorded",
+              turnsDelta,
+              durationMsDelta,
+              costUsdDelta,
+              breachReason: null,
+              recordedAtMs: nowMs,
+            });
           }
 
           const breachReason =

@@ -622,8 +622,14 @@ export function makeFakeBudgetEnforcementPort(): FakeBudgetEnforcementController
     listRunOutcomes: Effect.fn("FakeBudgetEnforcementPort.listRunOutcomes")(function* (
       filter?: ListRunOutcomesFilter,
     ) {
+      if (filter?.allowedProjectIds !== undefined && filter.allowedProjectIds.length === 0) {
+        return [];
+      }
+      const allowedSet =
+        filter?.allowedProjectIds !== undefined ? new Set(filter.allowedProjectIds) : null;
       let list = [...outcomes.values()].filter((row) => {
         if (filter?.projectId !== undefined && row.projectId !== filter.projectId) return false;
+        if (allowedSet !== null && !allowedSet.has(row.projectId)) return false;
         if (filter?.workflowId !== undefined && row.workflowId !== filter.workflowId) return false;
         if (filter?.harnessFamily !== undefined && row.harnessFamily !== filter.harnessFamily) {
           return false;
@@ -695,8 +701,16 @@ export function makeFakeAuditLogPort(): FakeAuditLogController {
       return record;
     }),
     query: Effect.fn("FakeAuditLogPort.query")(function* (filter?: QueryAuditLogFilter) {
+      if (filter?.allowedProjectIds !== undefined && filter.allowedProjectIds.length === 0) {
+        return [];
+      }
+      const allowedSet =
+        filter?.allowedProjectIds !== undefined ? new Set(filter.allowedProjectIds) : null;
       let matched = entries.filter((row) => {
         if (filter?.projectId !== undefined && row.projectId !== filter.projectId) return false;
+        if (allowedSet !== null && (row.projectId === null || !allowedSet.has(row.projectId))) {
+          return false;
+        }
         if (filter?.actorId !== undefined && row.actorId !== filter.actorId) return false;
         if (filter?.category !== undefined && row.category !== filter.category) return false;
         if (filter?.entityId !== undefined && row.entityId !== filter.entityId) return false;

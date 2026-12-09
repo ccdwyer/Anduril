@@ -340,20 +340,20 @@ describe("AuthoringRpc (DRpcGateway — all 14 Milestone D methods)", () => {
         assert.strictEqual(rolledBack.previousVersion, 2);
         assert.strictEqual(rolledBack.active.definition.version, 1);
 
-        // Prompt templates RPCs
+        // Prompt templates RPCs (S3-16: first custom version starts at max(builtInVersion) + 1 = 2, never shadowing built-in @1)
         const createdTpl = yield* rpc.createTemplateVersion(
           {
             projectId: PROJECT_A,
             templateId: "refiner",
-            body: "Refiner prompt v1",
+            body: "Refiner prompt v2",
             note: "from rpc",
           },
           ADMIN_SESSION,
         );
-        assert.strictEqual(createdTpl.template.version, 1);
+        assert.strictEqual(createdTpl.template.version, 2);
 
         const fetchedTpl = yield* rpc.getTemplateVersion(
-          { projectId: PROJECT_A, templateId: "refiner", version: 1 },
+          { projectId: PROJECT_A, templateId: "refiner", version: 2 },
           ADMIN_SESSION,
         );
         assert.strictEqual(fetchedTpl.template.contentSha256, createdTpl.template.contentSha256);

@@ -68,6 +68,7 @@ interface MatrixSqlRow {
   readonly status: CompatibilityMatrixStatus;
   readonly profile_json: string | null;
   readonly updated_at_ms: number;
+  readonly execution_mode: "loopback_mock" | "live_external";
 }
 
 interface FlagSqlRow {
@@ -84,6 +85,12 @@ export interface HarnessCapabilityPolicyOptions {
    * unless explicitly enabled via `setDeploymentProviderEnabled` or `defaultEnabledForUntested`.
    */
   readonly defaultEnabledForUntested?: boolean;
+  /**
+   * S3-13: Explicit opt-in allowing `"loopback_mock"` qualification profiles to satisfy
+   * `assertEligibleForRole` (for local/loopback integration tests only). Defaults to `false`
+   * so production requires `"live_external"` qualification provenance!
+   */
+  readonly allowLoopbackMockProfiles?: boolean;
 }
 
 const mapSqlError = (operation: string) => (cause: unknown) =>
@@ -98,7 +105,7 @@ const computeQualificationId = (profile: HarnessCapabilityProfile, recordedAtMs:
       `${profile.family}|${profile.harnessName}|${profile.os}|${profile.qualifiedAtMs}|${profile.evidenceDigestSha256}|${recordedAtMs}`,
     )
     .digest("hex")
-    .slice(0, 24)}`;
+    .slice(0, 16)}:${NodeCrypto.randomUUID().slice(0, 8)}`;
 
 /** Classifies a recorded qualification profile into a tested-only compatibility matrix status. */
 export const classifyProfileStatus = (
@@ -135,6 +142,7 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
 ) {
   const sql = yield* SqlClient.SqlClient;
   const defaultEnabledForUntested = options?.defaultEnabledForUntested ?? false;
+  const allowLoopbackMockProfiles = options?.allowLoopbackMockProfiles ?? false;
 
   const loadFlagMap = () =>
     sql<FlagSqlRow>`
@@ -155,7 +163,7 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
     filter?: ListCompatibilityMatrixFilter,
   ) {
     const rows = yield* sql<MatrixSqlRow>`
-          SELECT family, harness_name, os, status, profile_json, updated_at_ms
+          SELECT family, harness_name, os, status, profile_json, updated_at_ms, execution_mode
           FROM factory_compatibility_matrix_rows
           ORDER BY family ASC, os ASC, harness_name ASC
         `.pipe(Effect.mapError(mapSqlError("loadPersistedRows")));
@@ -259,15 +267,28 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
         const exact = rows.find((row) => row.harnessName === input.harnessName);
         return Option.fromUndefinedOr(exact);
       }
-      const tested = rows.find((row) => row.profile !== null);
-      return Option.fromUndefinedOr(tested ?? rows[0]);
+      // S3-23: Require explicit harnessName whenever multiple tested harnesses exist for (family, os).
+      const testedRows = rows.filter((row) => row.profile !== null);
+      if (testedRows.length > 1) {
+        return yield* new HarnessCapabilityPolicyPortError({
+          reason: "invalid_input",
+          family: input.family,
+          os: input.os,
+          message: `Multiple tested harnesses exist for ${input.family} on ${input.os} (${testedRows.map((r) => r.harnessName).join(", ")}); specify harnessName explicitly.`,
+        });
+      }
+      return Option.fromUndefinedOr(testedRows[0] ?? rows[0]);
     },
   );
 
   const recordQualificationResult = Effect.fn("HarnessCapabilityPolicy.recordQualificationResult")(
     function* (
       rawProfile: HarnessCapabilityProfile,
-      recordOptions?: { readonly enabledForDeployment?: boolean; readonly updatedAtMs?: number },
+      recordOptions?: {
+        readonly enabledForDeployment?: boolean;
+        readonly updatedAtMs?: number;
+        readonly executionMode?: "loopback_mock" | "live_external";
+      },
     ) {
       const profile = yield* Effect.try({
         try: () => decodeProfile(rawProfile),
@@ -281,6 +302,7 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
       });
 
       const nowMs = recordOptions?.updatedAtMs ?? (yield* Clock.currentTimeMillis);
+      const executionMode = recordOptions?.executionMode ?? "loopback_mock";
       const qualificationId = computeQualificationId(profile, nowMs);
       const status = classifyProfileStatus(profile);
       const profileJson = encodeProfileJson(profile);
@@ -290,8 +312,9 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
       yield* sql
         .withTransaction(
           Effect.gen(function* () {
+            // S3-13: Append-only INSERT (never INSERT OR REPLACE overwriting qualification history).
             yield* sql`
-            INSERT OR REPLACE INTO factory_provider_qualifications (
+            INSERT INTO factory_provider_qualifications (
               qualification_id,
               family,
               harness_name,
@@ -307,7 +330,8 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
               unsupported_notes_json,
               qualified_at_ms,
               evidence_digest_sha256,
-              profile_json
+              profile_json,
+              execution_mode
             ) VALUES (
               ${qualificationId},
               ${profile.family},
@@ -324,7 +348,8 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
               ${unsupportedNotesJson},
               ${profile.qualifiedAtMs},
               ${profile.evidenceDigestSha256},
-              ${profileJson}
+              ${profileJson},
+              ${executionMode}
             )
           `;
 
@@ -336,7 +361,8 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
               status,
               latest_qualification_id,
               profile_json,
-              updated_at_ms
+              updated_at_ms,
+              execution_mode
             ) VALUES (
               ${profile.family},
               ${profile.harnessName},
@@ -344,13 +370,15 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
               ${status},
               ${qualificationId},
               ${profileJson},
-              ${nowMs}
+              ${nowMs},
+              ${executionMode}
             )
             ON CONFLICT (family, harness_name, os) DO UPDATE SET
               status = excluded.status,
               latest_qualification_id = excluded.latest_qualification_id,
               profile_json = excluded.profile_json,
-              updated_at_ms = excluded.updated_at_ms
+              updated_at_ms = excluded.updated_at_ms,
+              execution_mode = excluded.execution_mode
           `;
 
             if (recordOptions?.enabledForDeployment !== undefined) {
@@ -493,6 +521,23 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
           family: input.family,
           os: input.os,
           message: `Harness ${row.harnessName} (${input.family}) is qualified on track "noninteractive" and is forbidden from accepting an interactive builder assignment.`,
+        });
+      }
+
+      // S3-13: Refuse non-live_external qualification profiles in production unless explicitly opted in.
+      const [modeRow] = yield* sql<{ readonly execution_mode: "loopback_mock" | "live_external" }>`
+        SELECT execution_mode
+        FROM factory_compatibility_matrix_rows
+        WHERE family = ${row.family} AND harness_name = ${row.harnessName} AND os = ${row.os}
+        LIMIT 1
+      `.pipe(Effect.mapError(mapSqlError("assertEligibleForRole.execution_mode")));
+      const executionMode = modeRow?.execution_mode ?? "loopback_mock";
+      if (executionMode !== "live_external" && !allowLoopbackMockProfiles) {
+        return yield* new HarnessCapabilityPolicyPortError({
+          reason: "provider_disabled",
+          family: input.family,
+          os: input.os,
+          message: `Harness ${row.harnessName} (${input.family}) on ${input.os} only has "${executionMode}" qualification provenance; live_external qualification is required.`,
         });
       }
 

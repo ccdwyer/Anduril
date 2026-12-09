@@ -3,7 +3,8 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   ArtifactId,
-  type ProjectId,
+  FactoryRequestId,
+  ProjectId,
   type RetentionPolicy,
   SteeringAuthorId,
 } from "@t3tools/contracts";
@@ -14,8 +15,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
 import {
@@ -26,6 +29,7 @@ import {
 
 const MS_PER_DAY = 86_400_000;
 const DEFAULT_SNAPSHOT_RETENTION_DAYS = 7;
+const isRetentionDeletionPortError = Schema.is(RetentionDeletionPortError);
 const DEFAULT_ARTIFACT_RETENTION_DAYS = 90;
 const SYSTEM_RETENTION_ACTOR = SteeringAuthorId.make("system:retention-sweeper");
 
@@ -98,6 +102,7 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
   const constructedBlobBackend = yield* Effect.serviceOption(BlobStorageBackendPort);
   const constructedDeletionHooks = yield* Effect.serviceOption(DeletionHooksPort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedFs = yield* Effect.serviceOption(FileSystem.FileSystem);
   const constructedPath = yield* Effect.serviceOption(Path.Path);
 
@@ -224,25 +229,59 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
       const isExpired = snap.captured_at_ms <= policyCutoffMs || snap.expires_at_ms <= nowMs;
       if (!isExpired) continue;
 
-      const heldByRequest = yield* hasActiveHold(snap.project_id, "request", snap.request_id);
-      const heldByArtifact = yield* hasActiveHold(snap.project_id, "artifact", snap.snapshot_id);
+      // S3-05: Check legal holds across ALL projects so cross-project holds are never bypassed.
+      const heldByRequest = yield* hasActiveHold(null, "request", snap.request_id);
+      const heldByArtifact = yield* hasActiveHold(null, "artifact", snap.snapshot_id);
       if (heldByRequest || heldByArtifact) {
         skippedUnderHoldIds.push(snap.snapshot_id);
         continue;
       }
 
-      yield* sql`
-          DELETE FROM factory_snapshots
-          WHERE snapshot_id = ${snap.snapshot_id}
-        `.pipe(Effect.mapError(storeError));
+      const shouldDeleteBlob = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
+              DELETE FROM factory_snapshots
+              WHERE snapshot_id = ${snap.snapshot_id}
+            `;
 
-      const [remaining] = yield* sql<{ readonly count: number }>`
-          SELECT COUNT(*) AS count
-          FROM factory_snapshots
-          WHERE frame_sha256 = ${snap.frame_sha256}
-        `.pipe(Effect.mapError(storeError));
+            const [remaining] = yield* sql<{ readonly count: number }>`
+              SELECT COUNT(*) AS count
+              FROM factory_snapshots
+              WHERE frame_sha256 = ${snap.frame_sha256}
+            `;
 
-      if ((remaining?.count ?? 0) === 0) {
+            const tombstoneId = `tomb:snap:${snap.snapshot_id}:${NodeCrypto.randomUUID()}`;
+            yield* sql`
+              INSERT INTO factory_deletion_tombstones (
+                tombstone_id,
+                project_id,
+                target_kind,
+                target_id,
+                content_sha256,
+                actor_id,
+                reason,
+                purged_derived_count,
+                deleted_at_ms
+              ) VALUES (
+                ${tombstoneId},
+                ${snap.project_id},
+                'snapshot',
+                ${snap.snapshot_id},
+                ${snap.frame_sha256},
+                ${SYSTEM_RETENTION_ACTOR},
+                'Ambient snapshot retention policy expired',
+                0,
+                ${nowMs}
+              )
+            `;
+
+            return (remaining?.count ?? 0) === 0;
+          }),
+        )
+        .pipe(Effect.mapError(storeError));
+
+      if (shouldDeleteBlob) {
         if (Option.isSome(blobBackend)) {
           yield* blobBackend.value.deleteBlob(snap.frame_sha256).pipe(Effect.mapError(storeError));
         } else if (
@@ -256,31 +295,6 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
             .pipe(Effect.mapError(storeError));
         }
       }
-
-      const tombstoneId = `tomb:snap:${snap.snapshot_id}:${NodeCrypto.randomUUID()}`;
-      yield* sql`
-          INSERT INTO factory_deletion_tombstones (
-            tombstone_id,
-            project_id,
-            target_kind,
-            target_id,
-            content_sha256,
-            actor_id,
-            reason,
-            purged_derived_count,
-            deleted_at_ms
-          ) VALUES (
-            ${tombstoneId},
-            ${snap.project_id},
-            'snapshot',
-            ${snap.snapshot_id},
-            ${snap.frame_sha256},
-            ${SYSTEM_RETENTION_ACTOR},
-            'Ambient snapshot retention policy expired',
-            0,
-            ${nowMs}
-          )
-        `.pipe(Effect.mapError(storeError));
 
       sweptSnapshotIds.push(snap.snapshot_id);
     }
@@ -323,17 +337,38 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
       DEFAULT_ARTIFACT_RETENTION_DAYS;
     const cutoffMs = nowMs - retentionDays * MS_PER_DAY;
 
-    const candidates = yield* sql<ArtifactCandidateRow>`
-        SELECT
-          artifact_id,
-          request_id,
-          content_sha256,
-          rel_path,
-          recorded_at_ms
-        FROM factory_evidence_artifacts
-        WHERE recorded_at_ms <= ${cutoffMs}
-        ORDER BY recorded_at_ms ASC, artifact_id ASC
-      `.pipe(Effect.mapError(storeError));
+    const hasRequestProjectMap = yield* tableExists("factory_request_project_map");
+    const rolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+
+    // S3-05: Constrain candidate artifacts strictly to the target project via request_id -> project_id when mapping exists.
+    const candidates = hasRequestProjectMap
+      ? yield* sql<ArtifactCandidateRow>`
+          SELECT
+            a.artifact_id,
+            a.request_id,
+            a.content_sha256,
+            a.rel_path,
+            a.recorded_at_ms
+          FROM factory_evidence_artifacts a
+          INNER JOIN factory_request_project_map m ON m.request_id = a.request_id
+          WHERE m.project_id = ${projectId}
+            AND a.recorded_at_ms <= ${cutoffMs}
+          ORDER BY a.recorded_at_ms ASC, a.artifact_id ASC
+        `.pipe(Effect.mapError(storeError))
+      : yield* sql<ArtifactCandidateRow>`
+          SELECT
+            artifact_id,
+            request_id,
+            content_sha256,
+            rel_path,
+            recorded_at_ms
+          FROM factory_evidence_artifacts
+          WHERE recorded_at_ms <= ${cutoffMs}
+          ORDER BY recorded_at_ms ASC, artifact_id ASC
+        `.pipe(Effect.mapError(storeError));
 
     const blobBackend = Option.orElse(
       yield* Effect.serviceOption(BlobStorageBackendPort),
@@ -349,66 +384,90 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
     let totalPurgedDerived = 0;
 
     for (const row of candidates) {
+      if (!hasRequestProjectMap && Option.isSome(rolesOpt)) {
+        const boundProject = yield* rolesOpt.value
+          .getProjectForRequest(FactoryRequestId.make(row.request_id))
+          .pipe(Effect.mapError(storeError));
+        if (Option.isNone(boundProject) || boundProject.value !== projectId) {
+          continue;
+        }
+      }
+
       const artifactId = ArtifactId.make(row.artifact_id);
-      const heldByArtifact = yield* hasActiveHold(projectId, "artifact", row.artifact_id);
-      const heldByRequest = yield* hasActiveHold(projectId, "request", row.request_id);
+      // S3-05: Check legal holds across ALL projects so a foreign project's hold is never bypassed.
+      const heldByArtifact = yield* hasActiveHold(null, "artifact", row.artifact_id);
+      const heldByRequest = yield* hasActiveHold(null, "request", row.request_id);
       if (heldByArtifact || heldByRequest) {
         skippedUnderHoldIds.push(artifactId);
         continue;
       }
 
-      yield* sql`
-          DELETE FROM factory_evidence_artifacts
-          WHERE artifact_id = ${row.artifact_id}
-        `.pipe(Effect.mapError(storeError));
+      const { shouldDeleteBlob, purgedDerivedCount } = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
+              DELETE FROM factory_evidence_artifacts
+              WHERE artifact_id = ${row.artifact_id}
+            `.pipe(Effect.mapError(storeError));
 
-      const [remaining] = yield* sql<{ readonly count: number }>`
-          SELECT COUNT(*) AS count
-          FROM factory_evidence_artifacts
-          WHERE content_sha256 = ${row.content_sha256}
-        `.pipe(Effect.mapError(storeError));
+            const [remaining] = yield* sql<{ readonly count: number }>`
+              SELECT COUNT(*) AS count
+              FROM factory_evidence_artifacts
+              WHERE content_sha256 = ${row.content_sha256}
+            `.pipe(Effect.mapError(storeError));
 
-      if ((remaining?.count ?? 0) === 0 && Option.isSome(blobBackend)) {
+            let derivedCount = 0;
+            if (Option.isSome(deletionHooks)) {
+              const res = yield* deletionHooks.value.onArtifactDeleted({
+                artifactId,
+                projectId,
+                actorId: SYSTEM_RETENTION_ACTOR,
+                reason: "Artifact retention policy expired",
+                deletedAtMs: nowMs,
+              });
+              derivedCount = res.purgedCount;
+            }
+
+            const tombstoneId = `tomb:art:${row.artifact_id}:${NodeCrypto.randomUUID()}`;
+            yield* sql`
+              INSERT INTO factory_deletion_tombstones (
+                tombstone_id,
+                project_id,
+                target_kind,
+                target_id,
+                content_sha256,
+                actor_id,
+                reason,
+                purged_derived_count,
+                deleted_at_ms
+              ) VALUES (
+                ${tombstoneId},
+                ${projectId},
+                'artifact',
+                ${row.artifact_id},
+                ${row.content_sha256},
+                ${SYSTEM_RETENTION_ACTOR},
+                'Artifact retention policy expired',
+                ${derivedCount},
+                ${nowMs}
+              )
+            `.pipe(Effect.mapError(storeError));
+
+            return {
+              shouldDeleteBlob: (remaining?.count ?? 0) === 0,
+              purgedDerivedCount: derivedCount,
+            };
+          }),
+        )
+        .pipe(
+          Effect.mapError((err) => (isRetentionDeletionPortError(err) ? err : storeError(err))),
+        );
+
+      totalPurgedDerived += purgedDerivedCount;
+
+      if (shouldDeleteBlob && Option.isSome(blobBackend)) {
         yield* blobBackend.value.deleteBlob(row.content_sha256).pipe(Effect.mapError(storeError));
       }
-
-      let purgedDerivedCount = 0;
-      if (Option.isSome(deletionHooks)) {
-        const res = yield* deletionHooks.value.onArtifactDeleted({
-          artifactId,
-          projectId,
-          actorId: SYSTEM_RETENTION_ACTOR,
-          reason: "Artifact retention policy expired",
-          deletedAtMs: nowMs,
-        });
-        purgedDerivedCount = res.purgedCount;
-        totalPurgedDerived += purgedDerivedCount;
-      }
-
-      const tombstoneId = `tomb:art:${row.artifact_id}:${NodeCrypto.randomUUID()}`;
-      yield* sql`
-          INSERT INTO factory_deletion_tombstones (
-            tombstone_id,
-            project_id,
-            target_kind,
-            target_id,
-            content_sha256,
-            actor_id,
-            reason,
-            purged_derived_count,
-            deleted_at_ms
-          ) VALUES (
-            ${tombstoneId},
-            ${projectId},
-            'artifact',
-            ${row.artifact_id},
-            ${row.content_sha256},
-            ${SYSTEM_RETENTION_ACTOR},
-            'Artifact retention policy expired',
-            ${purgedDerivedCount},
-            ${nowMs}
-          )
-        `.pipe(Effect.mapError(storeError));
 
       sweptArtifactIds.push(artifactId);
     }

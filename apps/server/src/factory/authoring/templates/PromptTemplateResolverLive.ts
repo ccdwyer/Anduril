@@ -14,6 +14,7 @@ import {
   type ResolvedPromptTemplate,
 } from "../../steering/templates/promptTemplates.ts";
 import { registerB2PromptTemplates } from "../../verification/templates/b2Templates.ts";
+import { sha256Hex } from "../registry/CanonicalSerializer.ts";
 
 const resolveBuiltInLatest = (templateId: PromptTemplate["id"]): PromptTemplate | undefined =>
   listRegisteredTemplates()
@@ -48,6 +49,13 @@ const make = Effect.gen(function* () {
     );
     if (Option.isSome(customOpt)) {
       const record = customOpt.value;
+      const computedSha = sha256Hex(record.body);
+      if (computedSha !== record.contentSha256) {
+        return yield* new PromptTemplateResolveError({
+          reason: "store",
+          message: `Prompt template ${templateId}@${record.version} content SHA-256 mismatch (expected ${record.contentSha256}, computed ${computedSha}).`,
+        });
+      }
       const resolved: ResolvedPromptTemplate = {
         id: record.templateId,
         version: record.version,
@@ -75,6 +83,17 @@ const make = Effect.gen(function* () {
   const resolveVersion: PromptTemplateResolverPort["Service"]["resolveVersion"] = Effect.fn(
     "PromptTemplateResolverLive.resolveVersion",
   )(function* (projectId, templateId, version) {
+    // S3-16: Built-in versions (e.g. @1) are immutable and NEVER shadowed by custom rows.
+    const builtIn = getRegisteredTemplate(`${templateId}@${version}`);
+    if (builtIn !== undefined) {
+      return {
+        id: builtIn.id,
+        version: builtIn.version,
+        body: builtIn.body,
+        contentSha256: contentHash(builtIn) as Sha256Hex,
+      };
+    }
+
     const customOpt = yield* store.getVersion(projectId, templateId, version).pipe(
       Effect.mapError(
         (err) =>
@@ -86,6 +105,13 @@ const make = Effect.gen(function* () {
     );
     if (Option.isSome(customOpt)) {
       const record = customOpt.value;
+      const computedSha = sha256Hex(record.body);
+      if (computedSha !== record.contentSha256) {
+        return yield* new PromptTemplateResolveError({
+          reason: "store",
+          message: `Prompt template ${templateId}@${version} content SHA-256 mismatch (expected ${record.contentSha256}, computed ${computedSha}).`,
+        });
+      }
       const resolved: ResolvedPromptTemplate = {
         id: record.templateId,
         version: record.version,
@@ -95,19 +121,10 @@ const make = Effect.gen(function* () {
       return resolved;
     }
 
-    const builtIn = getRegisteredTemplate(`${templateId}@${version}`);
-    if (builtIn === undefined) {
-      return yield* new PromptTemplateResolveError({
-        reason: "not_found",
-        message: `Prompt template ${templateId}@${version} not found for project ${projectId}.`,
-      });
-    }
-    return {
-      id: builtIn.id,
-      version: builtIn.version,
-      body: builtIn.body,
-      contentSha256: contentHash(builtIn) as Sha256Hex,
-    };
+    return yield* new PromptTemplateResolveError({
+      reason: "not_found",
+      message: `Prompt template ${templateId}@${version} not found for project ${projectId}.`,
+    });
   });
 
   return PromptTemplateResolverPort.of({

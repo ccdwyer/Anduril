@@ -16,6 +16,7 @@ import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { ProjectRolePort, type ProjectRoleError } from "../../c1/ports/ProjectRolePort.ts";
 import { AuthoringAclPort, type CallerEditorAccess } from "../../d/ports/AuthoringAclPort.ts";
 import type { DRpcSession } from "../../d/ports/DGateways.ts";
+import { OrgRolePolicyPort, type OrgRolePolicyPortError } from "../../e/ports/OrgRolePolicyPort.ts";
 import { computeStructuralDiff, findApprovalGateRegressions } from "../drafts/DraftStore.ts";
 
 type AuthoringAction = Extract<
@@ -110,6 +111,12 @@ const mapProjectRoleError = (error: ProjectRoleError): FactoryAuthoringError =>
     message: error.message,
   });
 
+const mapOrgPolicyError = (error: OrgRolePolicyPortError): FactoryAuthoringError =>
+  new FactoryAuthoringError({
+    reason: error.reason === "store" ? "store" : "authoring_forbidden",
+    message: error.message,
+  });
+
 /**
  * D-6 / D-10 authoring RBAC guard backed by C1 `ProjectRolePort`.
  * Refuses non-editor roles with `authoring_forbidden` and gates `approval_gate` removal behind
@@ -129,6 +136,33 @@ export class AuthoringAccessGuard extends Context.Service<
 
 const make = Effect.gen(function* () {
   const projectRoles = yield* ProjectRolePort;
+  const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+
+  // S3-14: Consult OrgRolePolicyPort first so E-5 setProjectPolicy overrides immediately govern D authoring;
+  // fall back to ProjectRolePort only when OrgRolePolicyPort is absent.
+  const canActorAccessProject = Effect.fn("AuthoringAccessGuard.canActorAccessProject")(function* (
+    actorId: SteeringAuthorId,
+    projectId: ProjectId,
+    action: AuthoringAction,
+  ) {
+    const orgPolicyOpt = Option.orElse(
+      yield* Effect.serviceOption(OrgRolePolicyPort),
+      () => constructedOrgRolePolicy,
+    );
+    if (Option.isSome(orgPolicyOpt)) {
+      const decision = yield* orgPolicyOpt.value
+        .authorize({ actorId, projectId, action })
+        .pipe(Effect.mapError(mapOrgPolicyError));
+      return decision.allowed;
+    }
+    return yield* projectRoles
+      .canAccessProject({
+        actorId,
+        projectId,
+        action,
+      })
+      .pipe(Effect.mapError(mapProjectRoleError));
+  });
 
   const resolvePrincipal = Effect.fn("AuthoringAccessGuard.resolvePrincipal")(function* (
     session: DRpcSession,
@@ -160,13 +194,7 @@ const make = Effect.gen(function* () {
     }
 
     const principal = principalOpt.value;
-    const allowed = yield* projectRoles
-      .canAccessProject({
-        actorId: principal.actorId,
-        projectId,
-        action,
-      })
-      .pipe(Effect.mapError(mapProjectRoleError));
+    const allowed = yield* canActorAccessProject(principal.actorId, projectId, action);
 
     if (!allowed) {
       return yield* new FactoryAuthoringError({
@@ -232,27 +260,11 @@ const make = Effect.gen(function* () {
     if (projectId !== undefined) {
       const roles = [...(principal.rolesByProject[projectId] ?? [])];
       const [canAuthor, canPublish, canRemoveGate, canEditTemplates] = yield* Effect.all([
-        projectRoles.canAccessProject({
-          actorId: principal.actorId,
-          projectId,
-          action: "author_workflow",
-        }),
-        projectRoles.canAccessProject({
-          actorId: principal.actorId,
-          projectId,
-          action: "publish_workflow",
-        }),
-        projectRoles.canAccessProject({
-          actorId: principal.actorId,
-          projectId,
-          action: "remove_approval_gate",
-        }),
-        projectRoles.canAccessProject({
-          actorId: principal.actorId,
-          projectId,
-          action: "edit_prompt_templates",
-        }),
-      ]).pipe(Effect.mapError(mapProjectRoleError));
+        canActorAccessProject(principal.actorId, projectId, "author_workflow"),
+        canActorAccessProject(principal.actorId, projectId, "publish_workflow"),
+        canActorAccessProject(principal.actorId, projectId, "remove_approval_gate"),
+        canActorAccessProject(principal.actorId, projectId, "edit_prompt_templates"),
+      ]);
 
       return {
         actorId: principal.actorId,

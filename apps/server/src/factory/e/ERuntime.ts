@@ -1,8 +1,10 @@
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../../config.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as AuditLogStore from "../ops/audit/AuditLogStore.ts";
 import * as ComplianceRpc from "../ops/audit/ComplianceRpc.ts";
@@ -30,6 +32,7 @@ import { OrgRolePolicyPort } from "./ports/OrgRolePolicyPort.ts";
 import type { DeletionHooksPort } from "./ports/RetentionDeletionPort.ts";
 
 export interface ERuntimeOptions {
+  readonly stateDir?: string;
   readonly orgRolePolicyEngine?: OrgRolePolicyEngine.OrgRolePolicyEngineOptions;
   readonly credentialVault?: CredentialVaultManager.CredentialVaultManagerOptions;
   readonly budgetTracker?: BudgetTracker.BudgetTrackerOptions;
@@ -135,11 +138,34 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
           }),
         );
 
-  const layerCredentialVault = (
-    options.credentialVault === undefined
-      ? CredentialVaultManager.layer
-      : CredentialVaultManager.layerWith(options.credentialVault)
-  ).pipe(Layer.provide(layerAuditLog));
+  // S3-07: Wire durable EncryptedFileSecretBackend when stateDir / ServerConfig is available.
+  const layerCredentialVault: Layer.Layer<
+    | CredentialVaultManager.CredentialVaultManager
+    | import("./ports/CredentialStatusPort.ts").CredentialStatusPort,
+    never,
+    SqlClient.SqlClient
+  > = Layer.unwrap(
+    Effect.gen(function* () {
+      const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      const envStateDirOpt = yield* Config.option(Config.String("T3_FACTORY_STATE_DIR")).pipe(
+        Effect.orElseSucceed(() => Option.none<string>()),
+      );
+      const resolvedStateDir: string | undefined =
+        options.credentialVault?.stateDir ??
+        options.stateDir ??
+        (Option.isSome(serverConfigOpt) ? serverConfigOpt.value.stateDir : undefined) ??
+        Option.getOrUndefined(envStateDirOpt);
+      const vaultOptions: CredentialVaultManager.CredentialVaultManagerOptions = {
+        ...options.credentialVault,
+        ...(options.credentialVault?.backend === undefined && resolvedStateDir !== undefined
+          ? { stateDir: resolvedStateDir }
+          : {}),
+      };
+      return CredentialVaultManager.layerWith(vaultOptions).pipe(
+        Layer.provide(Layer.mergeAll(layerAuditLog, layerProjectRoles)),
+      );
+    }),
+  );
 
   const layerRunOutcomeLedger = RunOutcomeLedger.layer;
 
@@ -147,7 +173,7 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
     options.budgetTracker === undefined
       ? BudgetTracker.layer
       : BudgetTracker.layerWith(options.budgetTracker)
-  ).pipe(Layer.provide(layerRunOutcomeLedger));
+  ).pipe(Layer.provide(Layer.mergeAll(layerRunOutcomeLedger, layerProjectRoles)));
 
   const layerOrgRpc = (
     options.orgRpc === undefined ? OrgRpc.layer : OrgRpc.layerWith(options.orgRpc)
@@ -172,6 +198,7 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
     Layer.provide(
       Layer.mergeAll(
         layerAuditLog,
+        layerProjectRoles,
         layerOptionalBlobBackend,
         layerOptionalDeletionHooks,
         layerAmbientMemoryDeletionSubscriber,
@@ -188,7 +215,12 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
         )
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(layerAuditLog, layerOptionalBlobBackend, layerOptionalDeletionHooks),
+      Layer.mergeAll(
+        layerAuditLog,
+        layerProjectRoles,
+        layerOptionalBlobBackend,
+        layerOptionalDeletionHooks,
+      ),
     ),
   );
 
@@ -199,12 +231,20 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
         layerCascadingDeleter,
         layerReadOnlyRecoveryGuard,
         layerOrgRolePolicy,
+        layerProjectRoles,
       ),
     ),
   );
 
   const layerOpsHttp = OpsHttpHandler.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerAuditLog, layerReadOnlyRecoveryGuard, layerOrgRolePolicy)),
+    Layer.provide(
+      Layer.mergeAll(
+        layerAuditLog,
+        layerReadOnlyRecoveryGuard,
+        layerOrgRolePolicy,
+        layerProjectRoles,
+      ),
+    ),
   );
 
   const layerCrashSafeUpgrade = CrashSafeUpgradeRunner.layer;
@@ -229,7 +269,12 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
 
   const layerProvidersRpc = ProvidersRpc.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerHarnessCapabilityPolicy, layerOrgRolePolicy, layerProjectRoles),
+      Layer.mergeAll(
+        layerHarnessCapabilityPolicy,
+        layerOrgRolePolicy,
+        layerProjectRoles,
+        layerAuditLog,
+      ),
     ),
   );
 

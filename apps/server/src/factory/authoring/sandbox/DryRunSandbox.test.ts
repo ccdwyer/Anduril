@@ -177,7 +177,7 @@ describe("DryRunSandbox (D-8)", () => {
             `;
             assert.strictEqual(rows.length, 1);
             assert.strictEqual(rows[0]?.sandbox_isolation_verified, 1);
-            assert.strictEqual(rows[0]?.blocked_egress_attempts, 2);
+            assert.strictEqual(rows[0]?.blocked_egress_attempts, 4);
 
             return result;
           }).pipe(Effect.provide(testLayer));
@@ -186,7 +186,7 @@ describe("DryRunSandbox (D-8)", () => {
           assert.strictEqual(tripwire.getHitCount(), 0);
           assert.strictEqual(report.status, "passed");
           assert.isTrue(report.sandboxIsolationVerified);
-          assert.strictEqual(report.blockedEgressAttempts, 2);
+          assert.strictEqual(report.blockedEgressAttempts, 4);
           assert.strictEqual(report.stepTraces.length, 5);
           assert.isTrue(
             report.fakeEffectReceipts.some(

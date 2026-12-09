@@ -203,6 +203,11 @@ describe("OrgRpc (all 8 FACTORY_ORG_WS_METHODS)", () => {
         );
         assert.isTrue(Exit.isFailure(pmSetCap));
 
+        // Bind REQ_A to PROJ_A and REQ_B to PROJ_B so S3-19 project ownership verification passes for A and blocks cross-project pre-binding for B.
+        yield* roleStore.bindRequestProject(REQ_A, PROJ_A);
+        const REQ_B = FactoryRequestId.make("req-b-foreign");
+        yield* roleStore.bindRequestProject(REQ_B, PROJ_B);
+
         const capRes = yield* rpc.setBudgetCap(
           {
             scopeKind: "request",
@@ -214,6 +219,21 @@ describe("OrgRpc (all 8 FACTORY_ORG_WS_METHODS)", () => {
           OP_A_SESSION,
         );
         assert.strictEqual(capRes.usage.cap.maxCostUsd, 2.5);
+
+        // S3-19: Operator of PROJ_A cannot pre-bind a request owned by PROJ_B!
+        const crossBindExit = yield* Effect.exit(
+          rpc.setBudgetCap(
+            {
+              scopeKind: "request",
+              scopeId: TrimmedNonEmptyString.make(REQ_B),
+              projectId: PROJ_A,
+              requestId: REQ_B,
+              cap: { maxTurns: PositiveInt.make(1), maxCostUsd: 1 },
+            },
+            OP_A_SESSION,
+          ),
+        );
+        assert.isTrue(Exit.isFailure(crossBindExit));
 
         const pmBudgetA = yield* rpc.getBudgetUsage(
           { projectId: PROJ_A, requestId: REQ_A },
@@ -320,16 +340,37 @@ describe("OrgRpc (all 8 FACTORY_ORG_WS_METHODS)", () => {
         role: "operator",
       });
 
-      const rotated = yield* rpc.rotateCredential(
-        {
-          projectId: PROJ_A,
-          secretName: TrimmedNonEmptyString.make("DEFAULT_API_KEY"),
-          secretMaterialRef: TrimmedNonEmptyString.make("sk-direct-default-ref"),
-        },
-        OP_A_SESSION,
+      // S3-07: Default OrgRpc rejects raw plaintext secrets in strict reference mode and resolves env: references server-side!
+      const rawRefExit = yield* Effect.exit(
+        rpc.rotateCredential(
+          {
+            projectId: PROJ_A,
+            secretName: TrimmedNonEmptyString.make("DEFAULT_API_KEY"),
+            secretMaterialRef: TrimmedNonEmptyString.make("sk-direct-default-ref"),
+          },
+          OP_A_SESSION,
+        ),
       );
-      assert.strictEqual(rotated.credential.version, 1);
-      assert.strictEqual(rotated.credential.status, "active");
+      assert.isTrue(Exit.isFailure(rawRefExit));
+
+      const envKey = "T3_TEST_ORG_RPC_DEFAULT_REF_SECRET";
+      // @effect-diagnostics-next-line processEnvInEffect:off -- Test sets temporary env var to verify env: secret ref resolution.
+      process.env[envKey] = "resolved-secret-value-from-env-001";
+      try {
+        const rotated = yield* rpc.rotateCredential(
+          {
+            projectId: PROJ_A,
+            secretName: TrimmedNonEmptyString.make("DEFAULT_API_KEY"),
+            secretMaterialRef: TrimmedNonEmptyString.make(`env:${envKey}`),
+          },
+          OP_A_SESSION,
+        );
+        assert.strictEqual(rotated.credential.version, 1);
+        assert.strictEqual(rotated.credential.status, "active");
+      } finally {
+        // @effect-diagnostics-next-line processEnvInEffect:off -- Clean up temporary test env var.
+        delete process.env[envKey];
+      }
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 
 import { makeFakeAuthoringAcl, makeFakeWorkflowValidator } from "../../d/fakes/FakeDPorts.ts";
 import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
+import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
 import { layerWith as draftStoreLayerWith } from "../drafts/DraftStore.ts";
 import { runAuthoringMigrations } from "./AuthoringMigrations.ts";
 import {
@@ -293,6 +294,64 @@ describe("PublishController", () => {
         );
         assert.strictEqual(rb.previousVersion, 2);
         assert.strictEqual(rb.active.definition.version, 1);
+
+        // S3-09: Now active=v1 (WITH gate), target=v2 (WITHOUT gate) -> workflow_admin rollback MUST be refused, owner succeeds!
+        const adminRollbackGateErr = yield* Effect.flip(
+          controller.rollbackVersion(
+            {
+              projectId: PROJECT_A,
+              workflowId: WF_ID,
+              targetVersion: 2,
+              reason: "Attempt to bypass gate via rollback",
+            },
+            ADMIN_SESSION,
+          ),
+        );
+        assert.strictEqual(adminRollbackGateErr.reason, "approval_gate_removal_forbidden");
+
+        const ownerRollbackGateOk = yield* controller.rollbackVersion(
+          {
+            projectId: PROJECT_A,
+            workflowId: WF_ID,
+            targetVersion: 2,
+            reason: "Owner approved rollback to ungated v2",
+          },
+          OWNER_SESSION,
+        );
+        assert.strictEqual(ownerRollbackGateOk.active.definition.version, 2);
+
+        // S3-08: TOCTOU guard — mutating draft revision/content between validation and store publishDraft rejects with draft_conflict!
+        const dToctou = yield* controller.saveDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: WorkflowDraftId.make("draft-toctou"),
+            expectedBaseVersion: 2,
+            definition: makeBaseDef({ version: 2 }),
+          },
+          OWNER_SESSION,
+        );
+        const defStore = yield* WorkflowDefinitionStorePort;
+        // Simulate concurrent saveDraft bumping revision before publishDraft commits with stale expectedDraftRevision
+        yield* controller.saveDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: dToctou.draftId,
+            expectedBaseVersion: 2,
+            expectedDraftRevision: dToctou.draftRevision,
+            definition: unreachableDef,
+          },
+          OWNER_SESSION,
+        );
+        const toctouErr = yield* Effect.flip(
+          defStore.publishDraft({
+            projectId: PROJECT_A,
+            draftId: dToctou.draftId,
+            expectedBaseVersion: 2,
+            expectedDraftRevision: dToctou.draftRevision,
+            authorId: SteeringAuthorId.make("owner-1"),
+          }),
+        );
+        assert.strictEqual(toctouErr.reason, "draft_conflict");
 
         assert.deepStrictEqual(
           actorPermissionsFromAccess({

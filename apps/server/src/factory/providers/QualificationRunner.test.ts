@@ -138,4 +138,43 @@ describe("QualificationRunner (Two-Track Harness Qualification Suite)", () => {
         );
       }),
   );
+
+  it.effect(
+    "S3-28: classifies genuinely noninteractive Track-2-passing profile with track1.evidenceAccess=false as partial rather than failed",
+    () =>
+      Effect.gen(function* () {
+        const noninteractiveOnlyAdapter = makeMetaMuseCodeAdapter({
+          track1Overrides: {
+            evidenceAccess: false,
+            raceMatrixPassed: false,
+            steeringDrillsPassed: false,
+          },
+          track2Overrides: {
+            recovery: true,
+            evidenceAccess: true,
+            budgetEnforcement: true,
+          },
+        });
+        const enrollment = yield* noninteractiveOnlyAdapter.verifyEnrollment("linux");
+        const track1 = yield* noninteractiveOnlyAdapter.probeTrack1Interactive("linux");
+        const track2 = yield* noninteractiveOnlyAdapter.probeTrack2Noninteractive("linux");
+        const evaluated = QualificationRunner.evaluateQualificationProbes({
+          adapter: noninteractiveOnlyAdapter,
+          os: "linux",
+          enrollment,
+          track1,
+          track2,
+          qualifiedAtMs: 1_700_000_000_000,
+        });
+
+        assert.isFalse(evaluated.track1Passed);
+        assert.isTrue(evaluated.track2Passed);
+        assert.strictEqual(evaluated.assignedTrack, "noninteractive");
+        assert.isTrue(evaluated.profile.evidenceAccess);
+        assert.strictEqual(
+          HarnessCapabilityPolicy.classifyProfileStatus(evaluated.profile),
+          "partial",
+        );
+      }),
+  );
 });

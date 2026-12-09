@@ -18,9 +18,18 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
 import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
-import { contentHash, getRegisteredTemplate } from "../../steering/templates/promptTemplates.ts";
+import {
+  contentHash,
+  getRegisteredTemplate,
+  listRegisteredTemplates,
+} from "../../steering/templates/promptTemplates.ts";
 import { registerB2PromptTemplates } from "../../verification/templates/b2Templates.ts";
 import { sha256Hex } from "../registry/CanonicalSerializer.ts";
+
+const maxBuiltInVersionFor = (templateId: ManagedPromptTemplateId): number =>
+  listRegisteredTemplates()
+    .filter((template) => template.id === templateId)
+    .reduce((max, template) => Math.max(max, template.version), 0);
 
 const isTemplateError = Schema.is(FactoryTemplateError);
 
@@ -209,7 +218,9 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
             FROM factory_prompt_template_versions
             WHERE project_id = ${input.projectId} AND template_id = ${input.templateId}
           `;
-          const nextVersion = (latestRows[0]?.max_version ?? 0) + 1;
+          // S3-16: Start custom template versions at max(builtInVersion) + 1 so built-in @1 is NEVER shadowed!
+          const builtInFloor = maxBuiltInVersionFor(input.templateId);
+          const nextVersion = Math.max(latestRows[0]?.max_version ?? 0, builtInFloor) + 1;
 
           yield* sql`
             INSERT INTO factory_prompt_template_versions (
@@ -279,23 +290,20 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
           );
 
           for (const [templateId, version] of sortedSpecs) {
-            const customRows = yield* sql<{ readonly content_sha256: string }>`
-              SELECT content_sha256
-              FROM factory_prompt_template_versions
-              WHERE project_id = ${input.projectId}
-                AND template_id = ${templateId}
-                AND version = ${version}
-              LIMIT 1
-            `;
-            let resolvedSha: Sha256Hex | undefined = customRows[0]?.content_sha256 as
-              | Sha256Hex
-              | undefined;
+            const builtIn = getRegisteredTemplate(`${templateId}@${version}`);
+            let resolvedSha: Sha256Hex | undefined =
+              builtIn !== undefined ? (contentHash(builtIn) as Sha256Hex) : undefined;
 
-            if (resolvedSha === undefined && version === 1) {
-              const builtIn = getRegisteredTemplate(`${templateId}@1`);
-              if (builtIn !== undefined) {
-                resolvedSha = contentHash(builtIn) as Sha256Hex;
-              }
+            if (resolvedSha === undefined) {
+              const customRows = yield* sql<{ readonly content_sha256: string }>`
+                SELECT content_sha256
+                FROM factory_prompt_template_versions
+                WHERE project_id = ${input.projectId}
+                  AND template_id = ${templateId}
+                  AND version = ${version}
+                LIMIT 1
+              `;
+              resolvedSha = customRows[0]?.content_sha256 as Sha256Hex | undefined;
             }
 
             if (resolvedSha === undefined) {

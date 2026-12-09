@@ -1,8 +1,9 @@
 import {
   FactoryComplianceError,
+  type FactoryRequestId,
   LegalHoldId,
   type ProjectAccessAction,
-  type ProjectId,
+  ProjectId,
   SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -10,7 +11,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { AuditLogPort, type AuditLogPortError } from "../../e/ports/AuditLogPort.ts";
 import { type ERpcGateway, type ERpcSession } from "../../e/ports/EGateways.ts";
 import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
@@ -73,21 +77,135 @@ const make = Effect.gen(function* () {
   const retention = yield* RetentionDeletionPort;
   const recoveryGuard = yield* ReadOnlyRecoveryGuardPort;
   const constructedPolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
 
-  const authorizeProjectAction = Effect.fn("ComplianceRpc.authorizeProjectAction")(function* (
-    session: ERpcSession,
-    projectId: ProjectId | undefined,
-    action: ProjectAccessAction,
-  ) {
-    if (projectId === undefined) return;
+  const rejectMcpSession = (session: ERpcSession) =>
+    session.subject === MCP_CLIENT_SUBJECT
+      ? Effect.fail(
+          new FactoryComplianceError({
+            reason: "not_permitted",
+            message: "MCP sessions are not permitted to access compliance or recovery endpoints.",
+          }),
+        )
+      : Effect.void;
+
+  const requirePolicy = Effect.fn("ComplianceRpc.requirePolicy")(function* () {
     const policyOpt = Option.orElse(
       yield* Effect.serviceOption(OrgRolePolicyPort),
       () => constructedPolicy,
     );
-    if (Option.isNone(policyOpt)) return;
-    const decision = yield* policyOpt.value
+    if (Option.isNone(policyOpt)) {
+      return yield* new FactoryComplianceError({
+        reason: "not_permitted",
+        message: "Compliance operation refused: OrgRolePolicyPort is unavailable (fail-closed).",
+      });
+    }
+    return policyOpt.value;
+  });
+
+  const resolvePrincipal = Effect.fn("ComplianceRpc.resolvePrincipal")(function* (
+    session: ERpcSession,
+  ) {
+    const rolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    if (Option.isNone(rolesOpt)) return Option.none();
+    return yield* rolesOpt.value
+      .resolveActor({
+        subject: session.subject,
+        scopes: session.scopes,
+      })
+      .pipe(
+        Effect.mapError(
+          (err) =>
+            new FactoryComplianceError({
+              reason: err.reason === "not_permitted" ? "not_permitted" : "store",
+              message: err.message,
+            }),
+        ),
+      );
+  });
+
+  const resolveProjectForRequest = Effect.fn("ComplianceRpc.resolveProjectForRequest")(function* (
+    requestId: FactoryRequestId,
+  ) {
+    const rolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    if (Option.isSome(rolesOpt)) {
+      const bound = yield* rolesOpt.value.getProjectForRequest(requestId).pipe(
+        Effect.mapError(
+          (err) =>
+            new FactoryComplianceError({
+              reason: "store",
+              message: err.message,
+            }),
+        ),
+      );
+      if (Option.isSome(bound)) return bound;
+    }
+
+    const sqlOpt = Option.orElse(
+      yield* Effect.serviceOption(SqlClient.SqlClient),
+      () => constructedSql,
+    );
+    if (Option.isSome(sqlOpt)) {
+      const sql = sqlOpt.value;
+      const [hasMapTable] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_request_project_map'
+      `.pipe(
+        Effect.mapError(
+          (cause) =>
+            new FactoryComplianceError({
+              reason: "store",
+              message: `Failed checking request project map table: ${String(cause)}`,
+            }),
+        ),
+      );
+      if (hasMapTable !== undefined) {
+        const [row] = yield* sql<{ readonly project_id: string }>`
+          SELECT project_id
+          FROM factory_request_project_map
+          WHERE request_id = ${requestId}
+          LIMIT 1
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new FactoryComplianceError({
+                reason: "store",
+                message: `Failed resolving project for request ${requestId}: ${String(cause)}`,
+              }),
+          ),
+        );
+        if (row !== undefined) {
+          return Option.some(ProjectId.make(row.project_id));
+        }
+      }
+    }
+
+    return Option.none<ProjectId>();
+  });
+
+  const authorizeProjectAction = Effect.fn("ComplianceRpc.authorizeProjectAction")(function* (
+    session: ERpcSession,
+    projectId: ProjectId,
+    action: ProjectAccessAction,
+  ) {
+    yield* rejectMcpSession(session);
+    const policy = yield* requirePolicy();
+    const principalOpt = yield* resolvePrincipal(session);
+    if (Option.isSome(principalOpt) && principalOpt.value.globalOperator) {
+      return;
+    }
+    const actorId = Option.isSome(principalOpt)
+      ? principalOpt.value.actorId
+      : actorIdFromSession(session);
+    const decision = yield* policy
       .authorize({
-        actorId: actorIdFromSession(session),
+        actorId,
         projectId,
         action,
       })
@@ -110,13 +228,142 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const resolveAuditReadScope = Effect.fn("ComplianceRpc.resolveAuditReadScope")(function* (
+    session: ERpcSession,
+    requestedProjectId: ProjectId | undefined,
+  ): Effect.fn.Return<
+    { readonly projectId?: ProjectId; readonly allowedProjectIds?: ReadonlyArray<ProjectId> },
+    FactoryComplianceError
+  > {
+    yield* rejectMcpSession(session);
+    const policy = yield* requirePolicy();
+    const principalOpt = yield* resolvePrincipal(session);
+    const actorId = Option.isSome(principalOpt)
+      ? principalOpt.value.actorId
+      : actorIdFromSession(session);
+
+    if (requestedProjectId !== undefined) {
+      if (!(Option.isSome(principalOpt) && principalOpt.value.globalOperator)) {
+        const decision = yield* policy
+          .authorize({
+            actorId,
+            projectId: requestedProjectId,
+            action: "read_request",
+          })
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new FactoryComplianceError({
+                  reason: err.reason === "not_permitted" ? "not_permitted" : "store",
+                  message: err.message,
+                }),
+            ),
+          );
+        if (!decision.allowed) {
+          return yield* new FactoryComplianceError({
+            reason: "not_permitted",
+            message:
+              decision.reason ??
+              `Actor ${session.subject} is not permitted to read audit log for ${requestedProjectId}.`,
+          });
+        }
+      }
+      return { projectId: requestedProjectId };
+    }
+
+    if (Option.isSome(principalOpt) && principalOpt.value.globalOperator) {
+      return {};
+    }
+
+    if (Option.isNone(principalOpt)) {
+      return yield* new FactoryComplianceError({
+        reason: "not_permitted",
+        message:
+          "Audit query/export without projectId requires globalOperator or a resolved project-scoped principal.",
+      });
+    }
+
+    const permittedProjects: Array<ProjectId> = [];
+    for (const rawProjectId of Object.keys(principalOpt.value.rolesByProject)) {
+      const pid = ProjectId.make(rawProjectId);
+      const decision = yield* policy
+        .authorize({
+          actorId,
+          projectId: pid,
+          action: "read_request",
+        })
+        .pipe(
+          Effect.mapError(
+            (err) =>
+              new FactoryComplianceError({
+                reason: err.reason === "not_permitted" ? "not_permitted" : "store",
+                message: err.message,
+              }),
+          ),
+        );
+      if (decision.allowed) {
+        permittedProjects.push(pid);
+      }
+    }
+
+    if (permittedProjects.length === 0) {
+      return yield* new FactoryComplianceError({
+        reason: "not_permitted",
+        message: `Actor ${actorId} holds read_request on no projects.`,
+      });
+    }
+
+    return { allowedProjectIds: permittedProjects };
+  });
+
+  const isOwnerOrOperatorOnProject = Effect.fn("ComplianceRpc.isOwnerOrOperatorOnProject")(
+    function* (session: ERpcSession, projectId: ProjectId) {
+      const policy = yield* requirePolicy();
+      const principalOpt = yield* resolvePrincipal(session);
+      if (Option.isSome(principalOpt) && principalOpt.value.globalOperator) {
+        return true;
+      }
+      const actorId = Option.isSome(principalOpt)
+        ? principalOpt.value.actorId
+        : actorIdFromSession(session);
+      if (Option.isSome(principalOpt)) {
+        const directRoles = principalOpt.value.rolesByProject[projectId] ?? [];
+        if (!directRoles.includes("owner") && !directRoles.includes("operator")) {
+          return false;
+        }
+      }
+      const decision = yield* policy
+        .authorize({
+          actorId,
+          projectId,
+          action: "manage_fleet",
+        })
+        .pipe(
+          Effect.mapError(
+            (err) =>
+              new FactoryComplianceError({
+                reason: err.reason === "not_permitted" ? "not_permitted" : "store",
+                message: err.message,
+              }),
+          ),
+        );
+      return (
+        decision.allowed &&
+        decision.matchedRoles.some((role) => role === "owner" || role === "operator")
+      );
+    },
+  );
+
   const queryAuditLog: ComplianceRpcService["queryAuditLog"] = Effect.fn(
     "ComplianceRpc.queryAuditLog",
   )(function* (input, session) {
-    yield* authorizeProjectAction(session, input.projectId, "read_request");
+    const scope = yield* resolveAuditReadScope(session, input.projectId);
     const events = yield* auditLog
       .query({
-        ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
+        ...(scope.projectId !== undefined ? { projectId: scope.projectId } : {}),
+        ...(scope.allowedProjectIds !== undefined
+          ? { allowedProjectIds: scope.allowedProjectIds }
+          : {}),
         ...(input.actorId !== undefined ? { actorId: input.actorId } : {}),
         ...(input.category !== undefined ? { category: input.category } : {}),
         ...(input.entityId !== undefined ? { entityId: input.entityId } : {}),
@@ -136,10 +383,13 @@ const make = Effect.gen(function* () {
   const exportAuditLogMethod: ComplianceRpcService["exportAuditLog"] = Effect.fn(
     "ComplianceRpc.exportAuditLog",
   )(function* (input, session) {
-    yield* authorizeProjectAction(session, input.projectId, "read_request");
+    const scope = yield* resolveAuditReadScope(session, input.projectId);
     return yield* exportAuditLog({
       filter: {
-        ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
+        ...(scope.projectId !== undefined ? { projectId: scope.projectId } : {}),
+        ...(scope.allowedProjectIds !== undefined
+          ? { allowedProjectIds: scope.allowedProjectIds }
+          : {}),
         ...(input.category !== undefined ? { category: input.category } : {}),
         ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
         ...(input.untilMs !== undefined ? { untilMs: input.untilMs } : {}),
@@ -205,20 +455,97 @@ const make = Effect.gen(function* () {
 
   const getRecoveryStatus: ComplianceRpcService["getRecoveryStatus"] = Effect.fn(
     "ComplianceRpc.getRecoveryStatus",
-  )(function* () {
+  )(function* (_input, session) {
+    yield* rejectMcpSession(session);
+    yield* requirePolicy();
+    const principalOpt = yield* resolvePrincipal(session);
     const recovery = yield* recoveryGuard
       .getRecoveryStatus()
       .pipe(Effect.mapError(mapRecoveryError));
-    return { recovery };
+
+    if (Option.isSome(principalOpt) && principalOpt.value.globalOperator) {
+      return { recovery };
+    }
+
+    if (recovery.pendingReconciliationRequestIds.length > 0) {
+      const visiblePending: Array<FactoryRequestId> = [];
+      for (const reqId of recovery.pendingReconciliationRequestIds) {
+        const projectOpt = yield* resolveProjectForRequest(reqId);
+        if (Option.isNone(projectOpt)) continue;
+        const allowed = yield* isOwnerOrOperatorOnProject(session, projectOpt.value);
+        if (allowed) {
+          visiblePending.push(reqId);
+        }
+      }
+      if (visiblePending.length === 0) {
+        return yield* new FactoryComplianceError({
+          reason: "not_permitted",
+          message: `Actor ${session.subject} is not permitted to inspect recovery reconciliation status.`,
+        });
+      }
+      return {
+        recovery: {
+          ...recovery,
+          pendingReconciliationRequestIds: visiblePending,
+        },
+      };
+    }
+
+    if (Option.isSome(principalOpt)) {
+      let hasAnyAdminProject = false;
+      for (const rawProjectId of Object.keys(principalOpt.value.rolesByProject)) {
+        const allowed = yield* isOwnerOrOperatorOnProject(session, ProjectId.make(rawProjectId));
+        if (allowed) {
+          hasAnyAdminProject = true;
+          break;
+        }
+      }
+      if (!hasAnyAdminProject) {
+        return yield* new FactoryComplianceError({
+          reason: "not_permitted",
+          message: `Actor ${session.subject} requires owner/operator or globalOperator to inspect recovery status.`,
+        });
+      }
+      return { recovery };
+    }
+
+    return yield* new FactoryComplianceError({
+      reason: "not_permitted",
+      message: `Actor ${session.subject} cannot be resolved as owner/operator or globalOperator for recovery status.`,
+    });
   });
 
   const markManualReconciliationComplete: ComplianceRpcService["markManualReconciliationComplete"] =
     Effect.fn("ComplianceRpc.markManualReconciliationComplete")(function* (input, session) {
+      yield* rejectMcpSession(session);
+      yield* requirePolicy();
+      const principalOpt = yield* resolvePrincipal(session);
+      const actorId = Option.isSome(principalOpt)
+        ? principalOpt.value.actorId
+        : actorIdFromSession(session);
+
+      if (!(Option.isSome(principalOpt) && principalOpt.value.globalOperator)) {
+        const projectOpt = yield* resolveProjectForRequest(input.requestId);
+        if (Option.isNone(projectOpt)) {
+          return yield* new FactoryComplianceError({
+            reason: "not_permitted",
+            message: `Cannot resolve project for request ${input.requestId}; manual F4 reconciliation requires owner/operator on the request's project or globalOperator.`,
+          });
+        }
+        const allowed = yield* isOwnerOrOperatorOnProject(session, projectOpt.value);
+        if (!allowed) {
+          return yield* new FactoryComplianceError({
+            reason: "not_permitted",
+            message: `Actor ${session.subject} requires owner or operator role on project ${projectOpt.value} to complete manual F4 reconciliation for ${input.requestId}.`,
+          });
+        }
+      }
+
       const reconciledAtMs = yield* Clock.currentTimeMillis;
       const recovery = yield* recoveryGuard
         .reconcileRequestManual({
           requestId: input.requestId,
-          actorId: actorIdFromSession(session),
+          actorId,
           note: input.note,
           reconciledAtMs,
         })

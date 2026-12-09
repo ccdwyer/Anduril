@@ -29,6 +29,8 @@ export interface PublishDraftInput {
   readonly projectId: ProjectId;
   readonly draftId: WorkflowDraftId;
   readonly expectedBaseVersion: number;
+  readonly expectedDraftRevision?: number;
+  readonly expectedCanonicalSha256?: Sha256Hex;
   readonly authorId: SteeringAuthorId;
   readonly nowMs?: number;
 }

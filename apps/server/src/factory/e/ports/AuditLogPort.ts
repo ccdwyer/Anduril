@@ -29,6 +29,7 @@ export interface AppendAuditEventInput {
 
 export interface QueryAuditLogFilter {
   readonly projectId?: ProjectId;
+  readonly allowedProjectIds?: ReadonlyArray<ProjectId>;
   readonly actorId?: SteeringAuthorId;
   readonly category?: AuditEventCategory;
   readonly entityId?: string;

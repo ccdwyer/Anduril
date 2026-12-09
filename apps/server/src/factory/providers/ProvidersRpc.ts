@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 payload digests for audit entries.
+import * as NodeCrypto from "node:crypto";
+
 import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
@@ -9,6 +12,7 @@ import {
   type FactoryProvidersSetDeploymentEnabledInput,
   type FactoryProvidersSetDeploymentEnabledResult,
   NonNegativeInt,
+  Sha256Hex,
   SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -16,9 +20,23 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+const encodeAuditPayloadJson = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      family: Schema.String,
+      os: Schema.String,
+      enabled: Schema.Boolean,
+      reason: Schema.NullOr(Schema.String),
+      projectId: Schema.NullOr(Schema.String),
+    }),
+  ),
+);
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import type { ERpcSession } from "../e/ports/EGateways.ts";
 import {
   HarnessCapabilityPolicyPort,
@@ -75,6 +93,7 @@ const make = Effect.gen(function* () {
   const policy = yield* HarnessCapabilityPolicyPort;
   const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
 
   const resolveOrgRolePolicy = () =>
     Effect.serviceOption(OrgRolePolicyPort).pipe(
@@ -84,6 +103,11 @@ const make = Effect.gen(function* () {
   const resolveProjectRoles = () =>
     Effect.serviceOption(ProjectRolePort).pipe(
       Effect.map((current) => Option.orElse(current, () => constructedProjectRoles)),
+    );
+
+  const resolveAuditLog = () =>
+    Effect.serviceOption(AuditLogPort).pipe(
+      Effect.map((current) => Option.orElse(current, () => constructedAuditLog)),
     );
 
   const requireNonMcpSession = (session: ERpcSession) => {
@@ -113,50 +137,53 @@ const make = Effect.gen(function* () {
       });
     }
 
+    // S3-23: Fail closed when ProjectRolePort is absent or principal is unresolved, and strictly
+    // require globalOperator for deployment-wide provider flags!
     const projectRolesOpt = yield* resolveProjectRoles();
-    if (Option.isSome(projectRolesOpt)) {
-      const principalOpt = yield* projectRolesOpt.value.resolveActor(session).pipe(
-        Effect.mapError(
-          (err) =>
-            new FactoryProvidersError({
-              reason: "store",
-              message: `Failed to resolve caller principal: ${err.message}`,
-            }),
-        ),
-      );
-      if (Option.isSome(principalOpt)) {
-        const principal = principalOpt.value;
-        const isGlobalOrProjectAdmin =
-          principal.globalOperator ||
-          Object.values(principal.rolesByProject).some(
-            (roles) => roles.includes("operator") || roles.includes("owner"),
-          );
-        if (!isGlobalOrProjectAdmin) {
-          return yield* new FactoryProvidersError({
-            reason: "not_permitted",
-            family: input.family,
-            ...(input.os !== undefined ? { os: input.os } : {}),
-            message: `Actor ${principal.actorId} requires operator or owner role to modify deployment provider flags.`,
-          });
-        }
-      }
+    if (Option.isNone(projectRolesOpt)) {
+      return yield* new FactoryProvidersError({
+        reason: "not_permitted",
+        family: input.family,
+        ...(input.os !== undefined ? { os: input.os } : {}),
+        message:
+          "ProjectRolePort is unavailable; cannot verify globalOperator authorization for deployment provider flags.",
+      });
+    }
+
+    const principalOpt = yield* projectRolesOpt.value.resolveActor(session).pipe(
+      Effect.mapError(
+        (err) =>
+          new FactoryProvidersError({
+            reason: "store",
+            message: `Failed to resolve caller principal: ${err.message}`,
+          }),
+      ),
+    );
+    if (Option.isNone(principalOpt)) {
+      return yield* new FactoryProvidersError({
+        reason: "not_permitted",
+        family: input.family,
+        ...(input.os !== undefined ? { os: input.os } : {}),
+        message: `Unrecognized principal "${session.subject}" is not permitted to modify deployment provider flags.`,
+      });
+    }
+
+    const principal = principalOpt.value;
+    if (!principal.globalOperator) {
+      return yield* new FactoryProvidersError({
+        reason: "not_permitted",
+        family: input.family,
+        ...(input.os !== undefined ? { os: input.os } : {}),
+        message: `Actor ${principal.actorId} requires globalOperator privilege to modify deployment-wide provider flags.`,
+      });
     }
 
     if (input.projectId !== undefined) {
       const orgPolicyOpt = yield* resolveOrgRolePolicy();
       if (Option.isSome(orgPolicyOpt)) {
-        const subject = session.subject.trim();
-        if (subject.length === 0) {
-          return yield* new FactoryProvidersError({
-            reason: "not_permitted",
-            family: input.family,
-            message:
-              "Authenticated subject is required for project-scoped provider policy changes.",
-          });
-        }
         const decision = yield* orgPolicyOpt.value
           .authorize({
-            actorId: SteeringAuthorId.make(subject),
+            actorId: principal.actorId,
             projectId: input.projectId,
             action: "manage_fleet",
           })
@@ -176,11 +203,13 @@ const make = Effect.gen(function* () {
             ...(input.os !== undefined ? { os: input.os } : {}),
             message:
               decision.reason ??
-              `Actor ${subject} is not permitted to toggle deployment providers on project ${input.projectId}.`,
+              `Actor ${principal.actorId} is not permitted to toggle deployment providers on project ${input.projectId}.`,
           });
         }
       }
     }
+
+    return principal.actorId;
   });
 
   const listCompatibilityMatrix = Effect.fn("ProvidersRpc.listCompatibilityMatrix")(function* (
@@ -221,7 +250,7 @@ const make = Effect.gen(function* () {
 
   const setDeploymentProviderEnabled = Effect.fn("ProvidersRpc.setDeploymentProviderEnabled")(
     function* (input: FactoryProvidersSetDeploymentEnabledInput, session: ERpcSession) {
-      yield* requireProviderAdmin(input, session);
+      const actorId = yield* requireProviderAdmin(input, session);
       const updatedAtMs = yield* Clock.currentTimeMillis;
       const updatedRows = yield* policy
         .setDeploymentProviderEnabled({
@@ -231,6 +260,47 @@ const make = Effect.gen(function* () {
           updatedAtMs,
         })
         .pipe(Effect.mapError(mapPolicyError));
+
+      // S3-23: Emit tamper-evident audit entry for every deployment-wide provider flag toggle.
+      const auditOpt = yield* resolveAuditLog();
+      if (Option.isSome(auditOpt)) {
+        const payloadSha256 = Sha256Hex.make(
+          NodeCrypto.createHash("sha256")
+            .update(
+              encodeAuditPayloadJson({
+                family: input.family,
+                os: input.os ?? "__all__",
+                enabled: input.enabled,
+                reason: input.reason ?? null,
+                projectId: input.projectId ?? null,
+              }),
+              "utf8",
+            )
+            .digest("hex"),
+        );
+        yield* auditOpt.value
+          .append({
+            actorId: SteeringAuthorId.make(actorId),
+            projectId: input.projectId ?? null,
+            category: "command",
+            entityId: `provider:${input.family}:${input.os ?? "__all__"}`,
+            summary: `Set deployment provider ${input.family} (${input.os ?? "all OS"}) enabled=${String(input.enabled)}${input.reason !== undefined ? `: ${input.reason}` : ""}`,
+            payloadSha256,
+            createdAtMs: updatedAtMs,
+          })
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new FactoryProvidersError({
+                  reason: "store",
+                  family: input.family,
+                  ...(input.os !== undefined ? { os: input.os } : {}),
+                  message: `Failed to record provider toggle audit log entry: ${err.message}`,
+                }),
+            ),
+          );
+      }
+
       return {
         family: input.family,
         os: input.os ?? null,

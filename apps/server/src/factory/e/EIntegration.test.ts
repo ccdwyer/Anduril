@@ -250,6 +250,7 @@ describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
           displayName: "E Operator",
           globalOperator: true,
         });
+        yield* roles.bindRequestProject(REQ_1, PROJECT_ALPHA);
 
         const vault = yield* CredentialVaultManager.CredentialVaultManager;
         const credentials = yield* CredentialStatusPort;
@@ -427,6 +428,7 @@ describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
           displayName: "E Operator",
           globalOperator: true,
         });
+        yield* roles.bindRequestProject(REQ_1, PROJECT_ALPHA);
 
         const eRpc = yield* ERpcGateway;
         const budgets = yield* BudgetEnforcementPort;
@@ -593,6 +595,8 @@ describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
           displayName: "E Operator",
           globalOperator: true,
         });
+        yield* roles.bindRequestProject(REQ_1, PROJECT_ALPHA);
+        yield* roles.bindRequestProject(REQ_2, PROJECT_ALPHA);
 
         const artifactStore = yield* ArtifactStorePort;
         const eRpc = yield* ERpcGateway;
@@ -964,7 +968,9 @@ describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
       }).pipe(
         Effect.provide(
           (() => {
-            const base = makeEStack();
+            const base = makeEStack({
+              harnessCapabilityPolicy: { allowLoopbackMockProfiles: true },
+            });
             const workerReg = WorkerRegistry.layer.pipe(Layer.provide(base));
             const leaseStore = LeaseStore.layer.pipe(Layer.provide(base));
             const slotPool = SlotPoolManager.layer.pipe(

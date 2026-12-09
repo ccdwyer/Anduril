@@ -25,13 +25,95 @@ const decodeWorkflowDefinitionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(WorkflowDefinitionV1),
 );
 
-const ROLE_STRENGTH: Readonly<Record<FactoryProjectRole, number>> = {
-  developer: 1,
-  pm: 2,
-  gate_approver: 3,
+// S3-10: Strict total ordering: owner > gate_approver > operator > workflow_admin > developer > pm
+// workflow_admin MUST be strictly weaker than gate_approver (preventing self-approval downgrade).
+export const STRICT_ROLE_STRENGTH: Readonly<Record<FactoryProjectRole, number>> = {
+  pm: 1,
+  developer: 2,
   workflow_admin: 3,
   operator: 4,
-  owner: 5,
+  gate_approver: 5,
+  owner: 6,
+};
+
+const ROLE_STRENGTH = STRICT_ROLE_STRENGTH;
+
+const buildEffectiveOutgoing = (
+  definition: WorkflowDefinitionV1,
+): {
+  readonly nodesById: ReadonlyMap<string, WorkflowDefinitionV1["nodes"][number]>;
+  readonly outgoing: ReadonlyMap<string, ReadonlyArray<string>>;
+} => {
+  const nodesById = new Map<string, WorkflowDefinitionV1["nodes"][number]>();
+  for (const node of definition.nodes) {
+    if (!nodesById.has(node.nodeId)) {
+      nodesById.set(node.nodeId, node);
+    }
+  }
+  const outgoing = new Map<string, Array<string>>();
+  const addTarget = (fromId: string, toId: string) => {
+    if (!nodesById.has(fromId) || !nodesById.has(toId)) return;
+    const list = outgoing.get(fromId) ?? [];
+    if (!list.includes(toId)) {
+      list.push(toId);
+      outgoing.set(fromId, list);
+    }
+  };
+  for (const edge of definition.edges) {
+    addTarget(edge.fromNodeId, edge.toNodeId);
+  }
+  for (const node of nodesById.values()) {
+    if (node.kind === "branch" && node.defaultEdgeTarget !== undefined) {
+      addTarget(node.nodeId, node.defaultEdgeTarget);
+    }
+  }
+  return { nodesById, outgoing };
+};
+
+const canReachTarget = (
+  startId: string,
+  targetId: string,
+  outgoing: ReadonlyMap<string, ReadonlyArray<string>>,
+  excludedId?: string,
+): boolean => {
+  if (startId === excludedId) return false;
+  if (startId === targetId) return true;
+  const visited = new Set<string>([startId]);
+  const queue: Array<string> = [startId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const next of outgoing.get(current) ?? []) {
+      if (next === excludedId) continue;
+      if (next === targetId) return true;
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return false;
+};
+
+const hasTerminalPathWithout = (
+  entryId: string,
+  outgoing: ReadonlyMap<string, ReadonlyArray<string>>,
+  nodesById: ReadonlyMap<string, unknown>,
+  excludedId: string,
+): boolean => {
+  if (!nodesById.has(entryId) || entryId === excludedId) return false;
+  const visited = new Set<string>([entryId]);
+  const queue: Array<string> = [entryId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const neighbors = outgoing.get(current) ?? [];
+    if (neighbors.length === 0) return true;
+    for (const next of neighbors) {
+      if (next === excludedId || visited.has(next)) continue;
+      visited.add(next);
+      queue.push(next);
+    }
+  }
+  return false;
 };
 
 const jsonEqual = (a: unknown, b: unknown): boolean =>
@@ -100,6 +182,55 @@ export const computeStructuralDiff = (
           before: baseNode.approvalGate.requiredRole,
           after: nextNode.approvalGate.requiredRole,
         });
+      } else {
+        // S3-10: Check structural bypass & dominance regression (including branch.defaultEdgeTarget).
+        const baseAdj = buildEffectiveOutgoing(base);
+        const candAdj = buildEffectiveOutgoing(candidate);
+        const wasMandatory = !hasTerminalPathWithout(
+          base.entryNodeId,
+          baseAdj.outgoing,
+          baseAdj.nodesById,
+          nodeId,
+        );
+        const bypassedNow =
+          wasMandatory &&
+          hasTerminalPathWithout(
+            candidate.entryNodeId,
+            candAdj.outgoing,
+            candAdj.nodesById,
+            nodeId,
+          );
+        let lostDominatedStep: string | null = null;
+        if (!bypassedNow) {
+          for (const protectedNode of base.nodes) {
+            if (protectedNode.nodeId === nodeId || !candNodes.has(protectedNode.nodeId)) continue;
+            const reachableInBase = canReachTarget(
+              base.entryNodeId,
+              protectedNode.nodeId,
+              baseAdj.outgoing,
+            );
+            const dominatedInBase =
+              reachableInBase &&
+              !canReachTarget(base.entryNodeId, protectedNode.nodeId, baseAdj.outgoing, nodeId);
+            if (
+              dominatedInBase &&
+              canReachTarget(candidate.entryNodeId, protectedNode.nodeId, candAdj.outgoing, nodeId)
+            ) {
+              lostDominatedStep = protectedNode.nodeId;
+              break;
+            }
+          }
+        }
+        if (bypassedNow || lostDominatedStep !== null) {
+          entries.push({
+            kind: "approval_gate_weakened",
+            path: `nodes[${nodeId}]`,
+            nodeId,
+            summary: bypassedNow
+              ? `Approval gate ${nodeId} bypassed by a path to completion`
+              : `Approval gate ${nodeId} no longer dominates protected node ${lostDominatedStep}`,
+          });
+        }
       }
     }
 

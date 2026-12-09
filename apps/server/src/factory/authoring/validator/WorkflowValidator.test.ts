@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type ProjectAccessAction,
   ProjectId,
   type Sha256Hex,
   SteeringAuthorId,
@@ -527,6 +528,180 @@ describe("WorkflowValidator (D-5)", () => {
           Effect.provide(layer),
         );
         assert.isTrue(authorizedRes.valid);
+      }),
+  );
+
+  it.effect(
+    "S3-10 & S3-24: treats branch.defaultEdgeTarget as an edge in cycle/gate analyses, ranks gate_approver > workflow_admin, and validates next-version self-recursion, budget ceilings, and conditionExpr grammar",
+    () =>
+      Effect.gen(function* () {
+        const layer = WorkflowValidator.layer;
+        const validate = (
+          definition: WorkflowDefinitionV1,
+          options?: {
+            readonly baseDefinition?: WorkflowDefinitionV1 | null;
+            readonly actorPermissions?: ReadonlyArray<ProjectAccessAction>;
+            readonly expectedNextVersion?: number;
+          },
+        ) =>
+          WorkflowValidatorPort.pipe(
+            Effect.flatMap((v) =>
+              v.validate({
+                definition,
+                actorPermissions: options?.actorPermissions ?? ["author_workflow"],
+                baseDefinition: options?.baseDefinition ?? null,
+                ...(options?.expectedNextVersion !== undefined
+                  ? { expectedNextVersion: options.expectedNextVersion }
+                  : {}),
+              }),
+            ),
+            Effect.provide(layer),
+          );
+
+        // 1. S3-10: defaultEdgeTarget forming a cycle fails with cycle_detected
+        const defaultTargetCycle: WorkflowDefinitionV1 = {
+          schemaVersion: 1,
+          workflowId: WF_ID,
+          projectId: PROJECT_A,
+          version: 1,
+          entryNodeId: nodeId("n-branch"),
+          pinnedTemplates: {},
+          nodes: [
+            {
+              nodeId: nodeId("n-branch"),
+              kind: "branch",
+              label: "Retry Branch",
+              conditionExpr: "input.retry == true",
+              defaultEdgeTarget: nodeId("n-branch"),
+            },
+            { nodeId: nodeId("n-end"), kind: "step", label: "End" },
+          ],
+          edges: [
+            {
+              edgeId: "e-1",
+              fromNodeId: nodeId("n-branch"),
+              toNodeId: nodeId("n-end"),
+              condition: "false",
+            },
+          ],
+          layout: {},
+        };
+        const cycleRes = yield* validate(defaultTargetCycle);
+        assert.isFalse(cycleRes.valid);
+        assert.isTrue(cycleRes.issues.some((i) => i.code === "cycle_detected"));
+
+        // 2. S3-10: defaultEdgeTarget skipping a mandatory approval_gate fails with approval_gate_removal_forbidden
+        const gatedBase: WorkflowDefinitionV1 = {
+          schemaVersion: 1,
+          workflowId: WF_ID,
+          projectId: PROJECT_A,
+          version: 1,
+          entryNodeId: nodeId("n-branch"),
+          pinnedTemplates: {},
+          nodes: [
+            {
+              nodeId: nodeId("n-branch"),
+              kind: "branch",
+              label: "Mode Branch",
+              conditionExpr: "input.mode == 'fast'",
+            },
+            {
+              nodeId: nodeId("n-gate"),
+              kind: "approval_gate",
+              label: "Release Gate",
+              approvalGate: {
+                gateId: "gate-release",
+                promptTitle: "Release Gate",
+                requiredRole: "gate_approver",
+                removableOnlyWithPermission: "remove_approval_gate",
+              },
+            },
+            { nodeId: nodeId("n-deploy"), kind: "step", label: "Deploy" },
+          ],
+          edges: [
+            { edgeId: "e-1", fromNodeId: nodeId("n-branch"), toNodeId: nodeId("n-gate") },
+            { edgeId: "e-2", fromNodeId: nodeId("n-gate"), toNodeId: nodeId("n-deploy") },
+          ],
+          layout: {},
+        };
+        const defaultBypassCand: WorkflowDefinitionV1 = {
+          ...gatedBase,
+          nodes: gatedBase.nodes.map((n) =>
+            n.kind === "branch" ? { ...n, defaultEdgeTarget: nodeId("n-deploy") } : n,
+          ),
+        };
+        const bypassRes = yield* validate(defaultBypassCand, { baseDefinition: gatedBase });
+        assert.isFalse(bypassRes.valid);
+        assert.isTrue(bypassRes.issues.some((i) => i.code === "approval_gate_removal_forbidden"));
+
+        // 3. S3-10: Downgrading gate_approver -> workflow_admin is rejected (workflow_admin < gate_approver)
+        const downgradedRoleCand: WorkflowDefinitionV1 = {
+          ...gatedBase,
+          nodes: gatedBase.nodes.map((n) =>
+            n.kind === "approval_gate"
+              ? {
+                  ...n,
+                  approvalGate: { ...n.approvalGate, requiredRole: "workflow_admin" as const },
+                }
+              : n,
+          ),
+        };
+        const downgradeRes = yield* validate(downgradedRoleCand, { baseDefinition: gatedBase });
+        assert.isFalse(downgradeRes.valid);
+        assert.isTrue(
+          downgradeRes.issues.some((i) => i.code === "approval_gate_removal_forbidden"),
+        );
+
+        // 4. S3-24: Self-recursion targeting next assigned version (definition.version + 1) fails with cycle_detected
+        const nextVersionRecursion: WorkflowDefinitionV1 = {
+          schemaVersion: 1,
+          workflowId: WF_ID,
+          projectId: PROJECT_A,
+          version: 1,
+          entryNodeId: nodeId("n-call"),
+          pinnedTemplates: {},
+          nodes: [
+            {
+              nodeId: nodeId("n-call"),
+              kind: "call",
+              label: "Self Call",
+              callTarget: { workflowName: WF_ID, version: 2 },
+              timeoutMs: 10_000,
+              slotHandoff: "none",
+            },
+          ],
+          edges: [],
+          layout: {},
+        };
+        const recRes = yield* validate(nextVersionRecursion, { expectedNextVersion: 2 });
+        assert.isFalse(recRes.valid);
+        assert.isTrue(recRes.issues.some((i) => i.code === "cycle_detected"));
+
+        // 5. S3-24: Excessive budget ceiling & invalid conditionExpr syntax are rejected
+        const badBudgetAndExpr: WorkflowDefinitionV1 = {
+          schemaVersion: 1,
+          workflowId: WF_ID,
+          projectId: PROJECT_A,
+          version: 1,
+          entryNodeId: nodeId("n-branch"),
+          pinnedTemplates: {},
+          nodes: [
+            {
+              nodeId: nodeId("n-branch"),
+              kind: "branch",
+              label: "Bad Branch",
+              conditionExpr: "input.x ===",
+              budget: { maxTurns: 999_999, maxDurationMs: 10_000, maxCostUsd: 50_000 },
+            },
+            { nodeId: nodeId("n-end"), kind: "step", label: "End" },
+          ],
+          edges: [{ edgeId: "e-1", fromNodeId: nodeId("n-branch"), toNodeId: nodeId("n-end") }],
+          layout: {},
+        };
+        const badRes = yield* validate(badBudgetAndExpr);
+        assert.isFalse(badRes.valid);
+        assert.isTrue(badRes.issues.some((i) => i.code === "invalid_budget"));
+        assert.isTrue(badRes.issues.some((i) => i.code === "invalid_node_config"));
       }),
   );
 });

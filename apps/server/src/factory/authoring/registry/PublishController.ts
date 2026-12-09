@@ -6,10 +6,12 @@ import {
   type ProjectAccessAction,
   type ProjectId,
   type PublishedWorkflowRecord,
+  type SteeringAuthorId,
   type WorkflowDefId,
   type WorkflowDefinitionV1,
   type WorkflowDraftRecord,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,8 +25,10 @@ import {
   type RollbackPointerResult,
 } from "../../d/ports/WorkflowDefinitionStorePort.ts";
 import { WorkflowValidatorPort } from "../../d/ports/WorkflowValidatorPort.ts";
+import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
 import { computeStructuralDiff, findApprovalGateRegressions } from "../drafts/DraftStore.ts";
+import { canonicalDefinitionSha256, sha256Hex } from "./CanonicalSerializer.ts";
 import {
   findForbiddenInlineCodePaths,
   verifyDefinitionTrustedActions,
@@ -105,6 +109,43 @@ const make = Effect.gen(function* () {
   const validator = yield* WorkflowValidatorPort;
   const trustedActions = yield* TrustedActionRegistryPort;
   const constructedCanaryOverride = yield* Effect.serviceOption(CanaryVersionOverridePort);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+
+  const appendAuthoringAudit = Effect.fn("PublishController.appendAuthoringAudit")(
+    function* (input: {
+      readonly actorId: SteeringAuthorId;
+      readonly projectId: ProjectId;
+      readonly entityId: string;
+      readonly summary: string;
+      readonly payloadText: string;
+    }) {
+      const auditOpt = Option.orElse(
+        yield* Effect.serviceOption(AuditLogPort),
+        () => constructedAuditLog,
+      );
+      if (Option.isNone(auditOpt)) return;
+      const nowMs = yield* Clock.currentTimeMillis;
+      yield* auditOpt.value
+        .append({
+          actorId: input.actorId,
+          projectId: input.projectId,
+          category: "authoring",
+          entityId: input.entityId,
+          summary: input.summary,
+          payloadSha256: sha256Hex(input.payloadText),
+          createdAtMs: nowMs,
+        })
+        .pipe(
+          Effect.mapError(
+            (err) =>
+              new FactoryAuthoringError({
+                reason: "store",
+                message: `Failed recording authoring audit event: ${err.message}`,
+              }),
+          ),
+        );
+    },
+  );
 
   const assertApprovalGatesPermitted = Effect.fn("PublishController.assertApprovalGatesPermitted")(
     function* (
@@ -144,7 +185,7 @@ const make = Effect.gen(function* () {
       input.definition,
     );
 
-    return yield* definitionStore.saveDraftCas({
+    const saved = yield* definitionStore.saveDraftCas({
       projectId: input.projectId,
       ...(input.draftId !== undefined ? { draftId: input.draftId } : {}),
       expectedBaseVersion: input.expectedBaseVersion,
@@ -154,6 +195,14 @@ const make = Effect.gen(function* () {
       definition: input.definition,
       authorId,
     });
+    yield* appendAuthoringAudit({
+      actorId: authorId,
+      projectId: input.projectId,
+      entityId: saved.draftId,
+      summary: `Saved draft ${saved.draftId} (workflow=${saved.workflowId}, rev=${saved.draftRevision}, base=v${saved.baseVersion})`,
+      payloadText: `${saved.draftId}|${saved.workflowId}|${saved.draftRevision}|${canonicalDefinitionSha256(saved.definition)}`,
+    });
+    return saved;
   });
 
   const publishDraft: PublishController["Service"]["publishDraft"] = Effect.fn(
@@ -168,8 +217,9 @@ const make = Effect.gen(function* () {
       });
     }
     const draft = draftOpt.value;
+    const validatedCanonicalSha = canonicalDefinitionSha256(draft.definition);
 
-    // Preserve exact CAS conflict + structural diff behavior when another admin published first.
+    // S3-08: Never skip validation on base mismatch; fail directly with draft_conflict without publishing.
     const versions = yield* definitionStore.listVersions(input.projectId, draft.workflowId);
     const latestRecord = versions.length > 0 ? versions[versions.length - 1] : undefined;
     const currentLatestVersion = latestRecord?.definition.version ?? 0;
@@ -177,15 +227,26 @@ const make = Effect.gen(function* () {
       input.expectedBaseVersion !== currentLatestVersion ||
       draft.baseVersion !== currentLatestVersion
     ) {
-      return yield* definitionStore.publishDraft({
-        projectId: input.projectId,
-        draftId: input.draftId,
-        expectedBaseVersion: input.expectedBaseVersion,
-        authorId,
+      const diffEntries =
+        latestRecord !== undefined
+          ? computeStructuralDiff(latestRecord.definition, draft.definition)
+          : [];
+      return yield* new FactoryAuthoringError({
+        reason: "draft_conflict",
+        message: `Cannot publish draft ${input.draftId}: expected baseVersion ${input.expectedBaseVersion}, draft baseVersion ${draft.baseVersion}, current latest is ${currentLatestVersion}.`,
+        conflict: {
+          draftId: input.draftId,
+          expectedBaseVersion: input.expectedBaseVersion,
+          currentLatestVersion,
+          expectedDraftRevision: draft.draftRevision,
+          currentDraftRevision: draft.draftRevision,
+          diffEntries: [...diffEntries],
+        },
       });
     }
 
     const baseDefinition = latestRecord?.definition ?? null;
+    const expectedNextVersion = currentLatestVersion + 1;
 
     // 1. Approval-gate removal/weakening guard (`D-6`).
     yield* assertApprovalGatesPermitted(session, input.projectId, baseDefinition, draft.definition);
@@ -199,6 +260,7 @@ const make = Effect.gen(function* () {
       definition: draft.definition,
       actorPermissions: actorPermissionsFromAccess(access),
       baseDefinition,
+      expectedNextVersion,
     });
     if (!validation.valid) {
       const gateOnlyError =
@@ -216,25 +278,62 @@ const make = Effect.gen(function* () {
       });
     }
 
-    // 4. Atomic immutable version insert + active pointer flip (`D-9`).
-    return yield* definitionStore.publishDraft({
+    // 4. Atomic immutable version insert + active pointer flip (`D-9`) bound to the validated draft revision & SHA-256 (S3-08).
+    const published = yield* definitionStore.publishDraft({
       projectId: input.projectId,
       draftId: input.draftId,
       expectedBaseVersion: input.expectedBaseVersion,
+      expectedDraftRevision: draft.draftRevision,
+      expectedCanonicalSha256: validatedCanonicalSha,
       authorId,
     });
+
+    yield* appendAuthoringAudit({
+      actorId: authorId,
+      projectId: input.projectId,
+      entityId: `${published.definition.workflowId}@${published.definition.version}`,
+      summary: `Published workflow ${published.definition.workflowId}@v${published.definition.version} from draft ${input.draftId}`,
+      payloadText: `${published.definition.workflowId}|${published.definition.version}|${published.canonicalSha256}`,
+    });
+
+    return published;
   });
 
   const rollbackVersion: PublishController["Service"]["rollbackVersion"] = Effect.fn(
     "PublishController.rollbackVersion",
   )(function* (input, session) {
     const authorId = yield* acl.assertCanPublish(session, input.projectId);
+
+    // S3-09: Diff current active version against rollback target and require owner-only remove_approval_gate on any regression!
+    const currentActiveOpt = yield* definitionStore.getPublished(input.projectId, input.workflowId);
+    const targetVersionOpt = yield* definitionStore.getVersion(
+      input.projectId,
+      input.workflowId,
+      input.targetVersion,
+    );
+    if (Option.isSome(currentActiveOpt) && Option.isSome(targetVersionOpt)) {
+      yield* assertApprovalGatesPermitted(
+        session,
+        input.projectId,
+        currentActiveOpt.value.definition,
+        targetVersionOpt.value.definition,
+      );
+    }
+
     const rolledBack = yield* definitionStore.rollbackPointer({
       projectId: input.projectId,
       workflowId: input.workflowId,
       targetVersion: input.targetVersion,
       reason: input.reason,
       authorId,
+    });
+
+    yield* appendAuthoringAudit({
+      actorId: authorId,
+      projectId: input.projectId,
+      entityId: `${input.workflowId}@${input.targetVersion}`,
+      summary: `Rolled back workflow ${input.workflowId} from v${rolledBack.previousVersion} to v${input.targetVersion}: ${input.reason}`,
+      payloadText: `${input.workflowId}|${rolledBack.previousVersion}|${input.targetVersion}|${input.reason}`,
     });
 
     // F-9 thin canary hook: if an active canary targets this workflow on this project, roll it back

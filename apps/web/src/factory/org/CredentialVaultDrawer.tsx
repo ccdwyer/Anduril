@@ -155,10 +155,11 @@ export function CredentialVaultDrawer(props: CredentialVaultDrawerProps) {
           className="rounded border border-border bg-background px-2 py-1 font-mono text-2xs"
         />
         <input
-          type="password"
+          type="text"
           value={secretMaterialRef}
           onChange={(event) => setSecretMaterialRef(event.target.value)}
-          placeholder={gt`Vault ref or new secret`}
+          placeholder={gt`Secret ref only (e.g. env:GITHUB_TOKEN, file:/path, vault:key)`}
+          aria-label={gt`Secret reference (reference-only, never raw secret)`}
           data-testid="org-cred-secret-ref"
           className="rounded border border-border bg-background px-2 py-1 font-mono text-2xs"
         />
