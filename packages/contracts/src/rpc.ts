@@ -239,6 +239,40 @@ import {
   FactoryComplianceSetRetentionPolicyResult,
 } from "./factoryCompliance.ts";
 import {
+  FACTORY_MEMORY_WS_METHODS,
+  FactoryMemoryDeleteDecisionInput,
+  FactoryMemoryDeleteDecisionResult,
+  FactoryMemoryError,
+  FactoryMemoryRetrieveDecisionsInput,
+  FactoryMemoryRetrieveDecisionsResult,
+  FactoryMemorySetDecisionProtectionInput,
+  FactoryMemorySetDecisionProtectionResult,
+  FactoryMemorySetProjectRetrievalEnabledInput,
+  FactoryMemorySetProjectRetrievalEnabledResult,
+} from "./factoryMemory.ts";
+import {
+  FACTORY_IMPROVEMENT_WS_METHODS,
+  FactoryImprovementCreateDataSplitInput,
+  FactoryImprovementCreateDataSplitResult,
+  FactoryImprovementCreateProposalInput,
+  FactoryImprovementCreateProposalResult,
+  FactoryImprovementError,
+  FactoryImprovementGetClusterRunsInput,
+  FactoryImprovementGetClusterRunsResult,
+  FactoryImprovementGetOutcomeReportInput,
+  FactoryImprovementGetOutcomeReportResult,
+  FactoryImprovementListFailureClustersInput,
+  FactoryImprovementListFailureClustersResult,
+  FactoryImprovementRecordOwnerDecisionInput,
+  FactoryImprovementRecordOwnerDecisionResult,
+  FactoryImprovementRollbackCanaryInput,
+  FactoryImprovementRollbackCanaryResult,
+  FactoryImprovementRunOfflineEvalInput,
+  FactoryImprovementRunOfflineEvalResult,
+  FactoryImprovementStartCanaryInput,
+  FactoryImprovementStartCanaryResult,
+} from "./factoryImprovement.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -3413,6 +3447,111 @@ const WsFactoryComplianceMarkManualReconciliationCompleteRpc = Rpc.make(
   },
 );
 
+const factoryMemoryError = Schema.Union([FactoryMemoryError, EnvironmentAuthorizationError]);
+const WsFactoryMemoryRetrieveDecisionsRpc = Rpc.make(FACTORY_MEMORY_WS_METHODS.retrieveDecisions, {
+  payload: FactoryMemoryRetrieveDecisionsInput,
+  success: FactoryMemoryRetrieveDecisionsResult,
+  error: factoryMemoryError,
+});
+const WsFactoryMemorySetProjectRetrievalEnabledRpc = Rpc.make(
+  FACTORY_MEMORY_WS_METHODS.setProjectRetrievalEnabled,
+  {
+    payload: FactoryMemorySetProjectRetrievalEnabledInput,
+    success: FactoryMemorySetProjectRetrievalEnabledResult,
+    error: factoryMemoryError,
+  },
+);
+const WsFactoryMemoryDeleteDecisionRpc = Rpc.make(
+  FACTORY_MEMORY_WS_METHODS.deleteDecisionFromMemory,
+  {
+    payload: FactoryMemoryDeleteDecisionInput,
+    success: FactoryMemoryDeleteDecisionResult,
+    error: factoryMemoryError,
+  },
+);
+const WsFactoryMemorySetDecisionProtectionRpc = Rpc.make(
+  FACTORY_MEMORY_WS_METHODS.setDecisionProtection,
+  {
+    payload: FactoryMemorySetDecisionProtectionInput,
+    success: FactoryMemorySetDecisionProtectionResult,
+    error: factoryMemoryError,
+  },
+);
+
+const factoryImprovementError = Schema.Union([
+  FactoryImprovementError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryImprovementListFailureClustersRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.listFailureClusters,
+  {
+    payload: FactoryImprovementListFailureClustersInput,
+    success: FactoryImprovementListFailureClustersResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementGetClusterRunsRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.getClusterRuns,
+  {
+    payload: FactoryImprovementGetClusterRunsInput,
+    success: FactoryImprovementGetClusterRunsResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementCreateDataSplitRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.createDataSplit,
+  {
+    payload: FactoryImprovementCreateDataSplitInput,
+    success: FactoryImprovementCreateDataSplitResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementCreateProposalRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.createProposal,
+  {
+    payload: FactoryImprovementCreateProposalInput,
+    success: FactoryImprovementCreateProposalResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementRunOfflineEvalRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.runOfflineEval,
+  {
+    payload: FactoryImprovementRunOfflineEvalInput,
+    success: FactoryImprovementRunOfflineEvalResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementRecordOwnerDecisionRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.recordOwnerDecision,
+  {
+    payload: FactoryImprovementRecordOwnerDecisionInput,
+    success: FactoryImprovementRecordOwnerDecisionResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementStartCanaryRpc = Rpc.make(FACTORY_IMPROVEMENT_WS_METHODS.startCanary, {
+  payload: FactoryImprovementStartCanaryInput,
+  success: FactoryImprovementStartCanaryResult,
+  error: factoryImprovementError,
+});
+const WsFactoryImprovementRollbackCanaryRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary,
+  {
+    payload: FactoryImprovementRollbackCanaryInput,
+    success: FactoryImprovementRollbackCanaryResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementGetOutcomeReportRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport,
+  {
+    payload: FactoryImprovementGetOutcomeReportInput,
+    success: FactoryImprovementGetOutcomeReportResult,
+    error: factoryImprovementError,
+  },
+);
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3780,4 +3919,18 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryComplianceReleaseLegalHoldRpc,
   WsFactoryComplianceGetRecoveryStatusRpc,
   WsFactoryComplianceMarkManualReconciliationCompleteRpc,
+  // F long-term scoped decision memory and reviewed improvement
+  WsFactoryMemoryRetrieveDecisionsRpc,
+  WsFactoryMemorySetProjectRetrievalEnabledRpc,
+  WsFactoryMemoryDeleteDecisionRpc,
+  WsFactoryMemorySetDecisionProtectionRpc,
+  WsFactoryImprovementListFailureClustersRpc,
+  WsFactoryImprovementGetClusterRunsRpc,
+  WsFactoryImprovementCreateDataSplitRpc,
+  WsFactoryImprovementCreateProposalRpc,
+  WsFactoryImprovementRunOfflineEvalRpc,
+  WsFactoryImprovementRecordOwnerDecisionRpc,
+  WsFactoryImprovementStartCanaryRpc,
+  WsFactoryImprovementRollbackCanaryRpc,
+  WsFactoryImprovementGetOutcomeReportRpc,
 ).middleware(RpcScopeAuthorization);

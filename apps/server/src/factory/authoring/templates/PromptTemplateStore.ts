@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
+import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
 import { contentHash, getRegisteredTemplate } from "../../steering/templates/promptTemplates.ts";
 import { registerB2PromptTemplates } from "../../verification/templates/b2Templates.ts";
 import { sha256Hex } from "../registry/CanonicalSerializer.ts";
@@ -95,6 +96,7 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
   registerB2PromptTemplates();
 
   const sql = yield* SqlClient.SqlClient;
+  const constructedCanaryOverride = yield* Effect.serviceOption(CanaryVersionOverridePort);
 
   const currentTimeMs = (override?: number): Effect.Effect<number> =>
     override !== undefined
@@ -145,6 +147,34 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
   const getLatestVersion: PromptTemplateStorePort["Service"]["getLatestVersion"] = Effect.fn(
     "PromptTemplateStore.getLatestVersion",
   )(function* (projectId, templateId) {
+    // F-9 thin canary hook: route ONLY the canary project to the candidate version and instantly
+    // revert to `rollbackPointer.previousVersion` on auto/manual rollback.
+    const canaryPort = Option.orElse(
+      yield* Effect.serviceOption(CanaryVersionOverridePort),
+      () => constructedCanaryOverride,
+    );
+    if (Option.isSome(canaryPort)) {
+      const overrideOpt = yield* canaryPort.value
+        .resolveOverride(projectId, "prompt_template", templateId)
+        .pipe(Effect.mapError(mapTemplateStoreError("Resolve canary prompt template override")));
+      if (Option.isSome(overrideOpt)) {
+        const overrideRows = yield* sql<TemplateVersionRow>`
+          SELECT project_id, template_id, version, body, content_sha256, author_id, note, created_at_ms
+          FROM factory_prompt_template_versions
+          WHERE project_id = ${projectId}
+            AND template_id = ${templateId}
+            AND version = ${overrideOpt.value.version}
+          LIMIT 1
+        `.pipe(Effect.mapError(mapTemplateStoreError("Get canary prompt template version")));
+        if (overrideRows[0] !== undefined) {
+          return Option.some(rowToTemplateRecord(overrideRows[0]));
+        }
+        if (overrideOpt.value.version === 1) {
+          return Option.none();
+        }
+      }
+    }
+
     const rows = yield* sql<TemplateVersionRow>`
       SELECT project_id, template_id, version, body, content_sha256, author_id, note, created_at_ms
       FROM factory_prompt_template_versions

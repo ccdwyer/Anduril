@@ -20,6 +20,7 @@ import { hasPendingC1Migrations, runC1Migrations } from "../factory/c1/C1Migrati
 import { hasPendingC2Migrations, runC2Migrations } from "../factory/c2/C2Migrations.ts";
 import { hasPendingDMigrations, runDMigrations } from "../factory/d/DMigrations.ts";
 import { hasPendingEMigrations, runEMigrations } from "../factory/e/EMigrations.ts";
+import { hasPendingFMigrations, runFMigrations } from "../factory/f/FMigrations.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -369,7 +370,8 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     (yield* hasPendingC1Migrations()) ||
     (yield* hasPendingC2Migrations()) ||
     (yield* hasPendingDMigrations()) ||
-    (yield* hasPendingEMigrations())
+    (yield* hasPendingEMigrations()) ||
+    (yield* hasPendingFMigrations())
   );
 });
 
@@ -463,6 +465,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     if (yield* hasPendingC2Migrations()) yield* runC2Migrations();
     if (yield* hasPendingDMigrations()) yield* runDMigrations();
     if (yield* hasPendingEMigrations()) yield* runEMigrations();
+    if (yield* hasPendingFMigrations()) yield* runFMigrations();
   }
   return executedMigrations;
 });

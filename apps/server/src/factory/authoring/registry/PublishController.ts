@@ -4,7 +4,9 @@ import {
   type FactoryAuthoringRollbackVersionInput,
   type FactoryAuthoringSaveDraftInput,
   type ProjectAccessAction,
+  type ProjectId,
   type PublishedWorkflowRecord,
+  type WorkflowDefId,
   type WorkflowDefinitionV1,
   type WorkflowDraftRecord,
 } from "@t3tools/contracts";
@@ -21,6 +23,7 @@ import {
   type RollbackPointerResult,
 } from "../../d/ports/WorkflowDefinitionStorePort.ts";
 import { WorkflowValidatorPort } from "../../d/ports/WorkflowValidatorPort.ts";
+import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
 import { computeStructuralDiff, findApprovalGateRegressions } from "../drafts/DraftStore.ts";
 import {
   findForbiddenInlineCodePaths,
@@ -60,6 +63,10 @@ export class PublishController extends Context.Service<
       input: FactoryAuthoringRollbackVersionInput,
       session: DRpcSession,
     ) => Effect.Effect<RollbackPointerResult, FactoryAuthoringError>;
+    readonly resolveEffectiveVersion: (
+      projectId: ProjectId,
+      workflowId: WorkflowDefId,
+    ) => Effect.Effect<Option.Option<PublishedWorkflowRecord>, FactoryAuthoringError>;
   }
 >()("t3/factory/authoring/registry/PublishController") {}
 
@@ -97,6 +104,7 @@ const make = Effect.gen(function* () {
   const definitionStore = yield* WorkflowDefinitionStorePort;
   const validator = yield* WorkflowValidatorPort;
   const trustedActions = yield* TrustedActionRegistryPort;
+  const constructedCanaryOverride = yield* Effect.serviceOption(CanaryVersionOverridePort);
 
   const assertApprovalGatesPermitted = Effect.fn("PublishController.assertApprovalGatesPermitted")(
     function* (
@@ -221,19 +229,91 @@ const make = Effect.gen(function* () {
     "PublishController.rollbackVersion",
   )(function* (input, session) {
     const authorId = yield* acl.assertCanPublish(session, input.projectId);
-    return yield* definitionStore.rollbackPointer({
+    const rolledBack = yield* definitionStore.rollbackPointer({
       projectId: input.projectId,
       workflowId: input.workflowId,
       targetVersion: input.targetVersion,
       reason: input.reason,
       authorId,
     });
+
+    // F-9 thin canary hook: if an active canary targets this workflow on this project, roll it back
+    // so canary routing and published pointers stay consistent.
+    const canaryPort = Option.orElse(
+      yield* Effect.serviceOption(CanaryVersionOverridePort),
+      () => constructedCanaryOverride,
+    );
+    if (Option.isSome(canaryPort)) {
+      const overrideOpt = yield* canaryPort.value
+        .resolveOverride(input.projectId, "workflow_default", input.workflowId)
+        .pipe(
+          Effect.mapError(
+            (err) =>
+              new FactoryAuthoringError({
+                reason: "store",
+                message: `Failed to check canary override during rollback: ${err.message}`,
+              }),
+          ),
+        );
+      if (Option.isSome(overrideOpt) && overrideOpt.value.status === "active") {
+        yield* canaryPort.value.rollback(overrideOpt.value.rolloutId, input.reason, authorId).pipe(
+          Effect.catchIf(
+            (err) => err.reason === "canary_already_closed",
+            () => Effect.void,
+          ),
+          Effect.mapError(
+            (err) =>
+              new FactoryAuthoringError({
+                reason: "store",
+                message: `Failed to rollback active canary ${overrideOpt.value.rolloutId}: ${err.message}`,
+              }),
+          ),
+        );
+      }
+    }
+
+    return rolledBack;
   });
+
+  const resolveEffectiveVersion: PublishController["Service"]["resolveEffectiveVersion"] =
+    Effect.fn("PublishController.resolveEffectiveVersion")(function* (projectId, workflowId) {
+      // F-9 thin canary hook: route ONLY `canaryProjectId` to the canary version and revert
+      // immediately via `RollbackPointer` when rolled back.
+      const canaryPort = Option.orElse(
+        yield* Effect.serviceOption(CanaryVersionOverridePort),
+        () => constructedCanaryOverride,
+      );
+      if (Option.isSome(canaryPort)) {
+        const overrideOpt = yield* canaryPort.value
+          .resolveOverride(projectId, "workflow_default", workflowId)
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new FactoryAuthoringError({
+                  reason: "store",
+                  message: `Failed to resolve canary workflow override: ${err.message}`,
+                }),
+            ),
+          );
+        if (Option.isSome(overrideOpt)) {
+          const overridden = yield* definitionStore.getVersion(
+            projectId,
+            workflowId,
+            overrideOpt.value.version,
+          );
+          if (Option.isSome(overridden)) {
+            return overridden;
+          }
+        }
+      }
+      return yield* definitionStore.getPublished(projectId, workflowId);
+    });
 
   return PublishController.of({
     saveDraft,
     publishDraft,
     rollbackVersion,
+    resolveEffectiveVersion,
   });
 });
 

@@ -12,6 +12,7 @@ import * as C1Runtime from "../factory/c1/C1Runtime.ts";
 import * as C2Runtime from "../factory/c2/C2Runtime.ts";
 import * as DRuntime from "../factory/d/DRuntime.ts";
 import * as ERuntime from "../factory/e/ERuntime.ts";
+import * as FRuntime from "../factory/f/FRuntime.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -492,7 +493,14 @@ export const layerProduction = Layer.mergeAll(
   // B1 Steering: routing, acknowledgments and its startup work, on the same coordinator.
   SteeringRuntime.layerWorkers.pipe(Layer.provide(layerSteeringDependencies)),
   SteeringRuntime.layerRpc.pipe(Layer.provide(layerSteeringDependencies)),
-  Layer.mergeAll(B2Runtime.layer, C1Runtime.layer, C2Runtime.layer, DRuntime.layer, ERuntime.layer),
+  Layer.mergeAll(
+    B2Runtime.layer,
+    C1Runtime.layer,
+    C2Runtime.layer,
+    DRuntime.layer,
+    ERuntime.layer,
+    FRuntime.layer,
+  ),
   FactoryStockSendGate.layer.pipe(Layer.provide(layerSteeringDependencies)),
   FactoryMonitor.layer.pipe(
     Layer.provide(

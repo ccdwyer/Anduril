@@ -76,7 +76,9 @@ import {
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
+  FACTORY_IMPROVEMENT_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
+  FACTORY_MEMORY_WS_METHODS,
   FACTORY_ORG_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
   FACTORY_PREVIEW_WS_METHODS,
@@ -168,6 +170,7 @@ import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EGateways from "./factory/e/ports/EGateways.ts";
+import * as FGateways from "./factory/f/ports/FGateways.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -876,24 +879,35 @@ type FactoryOpsWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof FACTORY_OPS_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+const FACTORY_MEMORY_WS_RPC_PREFIXES = ["factory.memory", "factory.improvement"] as const;
+type FactoryMemoryWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof FACTORY_MEMORY_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
 type FactoryWsRpc = Exclude<
   Extract<ServerWsRpc, { readonly _tag: `factory.${string}` }>,
-  FactoryOpsWsRpc
+  FactoryOpsWsRpc | FactoryMemoryWsRpc
 >;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isFactoryOpsWsRpc = (rpc: ServerWsRpc): rpc is FactoryOpsWsRpc =>
   FACTORY_OPS_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isFactoryMemoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryMemoryWsRpc =>
+  FACTORY_MEMORY_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isFactoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryWsRpc =>
-  rpc._tag.startsWith("factory.") && !isFactoryOpsWsRpc(rpc);
+  rpc._tag.startsWith("factory.") && !isFactoryOpsWsRpc(rpc) && !isFactoryMemoryWsRpc(rpc);
 const isOtherWsRpc = (
   rpc: ServerWsRpc,
-): rpc is Exclude<ServerWsRpc, SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc> =>
-  !isSplitWsRpc(rpc) && !isFactoryWsRpc(rpc) && !isFactoryOpsWsRpc(rpc);
+): rpc is Exclude<ServerWsRpc, SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc | FactoryMemoryWsRpc> =>
+  !isSplitWsRpc(rpc) &&
+  !isFactoryWsRpc(rpc) &&
+  !isFactoryOpsWsRpc(rpc) &&
+  !isFactoryMemoryWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const FactoryWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryWsRpc));
 const FactoryOpsWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryOpsWsRpc));
+const FactoryMemoryWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryMemoryWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -1658,6 +1672,7 @@ export const layerWsRpc = (
       const c2Rpc = yield* C2Gateways.C2RpcGateway;
       const dRpc = yield* DGateways.DRpcGateway;
       const eRpc = yield* EGateways.ERpcGateway;
+      const fRpc = yield* FGateways.FRpcGateway;
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2760,6 +2775,32 @@ export const layerWsRpc = (
           eRpc.getRecoveryStatus(input, currentSession),
         [FACTORY_COMPLIANCE_WS_METHODS.markManualReconciliationComplete]: (input) =>
           eRpc.markManualReconciliationComplete(input, currentSession),
+        [FACTORY_MEMORY_WS_METHODS.retrieveDecisions]: (input) =>
+          fRpc.retrieveDecisions(input, currentSession),
+        [FACTORY_MEMORY_WS_METHODS.setProjectRetrievalEnabled]: (input) =>
+          fRpc.setProjectRetrievalEnabled(input, currentSession),
+        [FACTORY_MEMORY_WS_METHODS.deleteDecisionFromMemory]: (input) =>
+          fRpc.deleteDecisionFromMemory(input, currentSession),
+        [FACTORY_MEMORY_WS_METHODS.setDecisionProtection]: (input) =>
+          fRpc.setDecisionProtection(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.listFailureClusters]: (input) =>
+          fRpc.listFailureClusters(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.getClusterRuns]: (input) =>
+          fRpc.getClusterRuns(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.createDataSplit]: (input) =>
+          fRpc.createDataSplit(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.createProposal]: (input) =>
+          fRpc.createProposal(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.runOfflineEval]: (input) =>
+          fRpc.runOfflineEval(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.recordOwnerDecision]: (input) =>
+          fRpc.recordOwnerDecision(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.startCanary]: (input) =>
+          fRpc.startCanary(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary]: (input) =>
+          fRpc.rollbackCanary(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport]: (input) =>
+          fRpc.getOutcomeReport(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
@@ -4281,9 +4322,13 @@ export const layerWsRpc = (
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const factoryHandlers: Pick<typeof handlers, FactoryWsRpc["_tag"]> = handlers;
       const factoryOpsHandlers: Pick<typeof handlers, FactoryOpsWsRpc["_tag"]> = handlers;
+      const factoryMemoryHandlers: Pick<typeof handlers, FactoryMemoryWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<
         typeof handlers,
-        Exclude<ServerWsRpc, SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc>["_tag"]
+        Exclude<
+          ServerWsRpc,
+          SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc | FactoryMemoryWsRpc
+        >["_tag"]
       > = handlers;
       return Context.merge(
         Context.merge(
@@ -4291,7 +4336,10 @@ export const layerWsRpc = (
           yield* FactoryWsRpcGroup.toHandlers(factoryHandlers),
         ),
         Context.merge(
-          yield* FactoryOpsWsRpcGroup.toHandlers(factoryOpsHandlers),
+          Context.merge(
+            yield* FactoryOpsWsRpcGroup.toHandlers(factoryOpsHandlers),
+            yield* FactoryMemoryWsRpcGroup.toHandlers(factoryMemoryHandlers),
+          ),
           yield* OtherWsRpcGroup.toHandlers(otherHandlers),
         ),
       );

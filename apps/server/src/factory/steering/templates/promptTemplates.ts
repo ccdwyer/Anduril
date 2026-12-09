@@ -1,12 +1,21 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of a constant template body.
 import * as NodeCrypto from "node:crypto";
 
-import type { ProjectId, Sha256Hex } from "@t3tools/contracts";
+import type {
+  DecisionRetrievalResult,
+  FactoryMemoryError,
+  FactoryProjectRole,
+  ProjectId,
+  Sha256Hex,
+  SteeringAuthorId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { DecisionRetrievalPort } from "../../f/ports/DecisionRetrievalPort.ts";
 import { BUILDER_V1 } from "./builder.v1.ts";
 import { REFINER_V1 } from "./refiner.v1.ts";
 import { STEERING_CLASSIFIER_V1 } from "./steeringClassifier.v1.ts";
@@ -200,4 +209,64 @@ export const layerBuiltInPromptTemplateResolver = Layer.succeed(
       },
     ),
   }),
+);
+
+export interface ResolveScopedMemoryContextInput {
+  readonly projectId: ProjectId;
+  readonly actorId: SteeringAuthorId;
+  readonly actorRoles?: ReadonlyArray<FactoryProjectRole>;
+  readonly query?: string;
+  readonly scopeKeys?: ReadonlyArray<string>;
+  readonly limit?: number;
+}
+
+/**
+ * F-1 thin seam for injecting project-scoped decision memory into refiner/planner prompt context.
+ * Defaults to a safe no-op (`retrievalEnabled: false`, empty lists) when `DecisionRetrievalPort`
+ * is absent from Effect Context, and enforces strict `(projectId, current-only)` filtering when
+ * enabled without modifying built-in template constants.
+ */
+export const resolveScopedMemoryContext = Effect.fn("promptTemplates.resolveScopedMemoryContext")(
+  function* (
+    input: ResolveScopedMemoryContextInput,
+  ): Effect.fn.Return<DecisionRetrievalResult, FactoryMemoryError> {
+    const retrievalPort = yield* Effect.serviceOption(DecisionRetrievalPort);
+    if (Option.isNone(retrievalPort)) {
+      return {
+        projectId: input.projectId,
+        currentDecisions: [],
+        conflicts: [],
+        retrievalEnabled: false,
+      };
+    }
+
+    const result = yield* retrievalPort.value.retrieveForContext(input);
+    if (!result.retrievalEnabled) {
+      return {
+        projectId: input.projectId,
+        currentDecisions: [],
+        conflicts: [],
+        retrievalEnabled: false,
+      };
+    }
+
+    const currentDecisions = result.currentDecisions.filter(
+      (item) => item.projectId === input.projectId && item.state === "current",
+    );
+    const conflicts = result.conflicts
+      .map((pair) => ({
+        ...pair,
+        competingDecisions: pair.competingDecisions.filter(
+          (item) => item.projectId === input.projectId && item.state === "current",
+        ),
+      }))
+      .filter((pair) => pair.competingDecisions.length >= 2);
+
+    return {
+      projectId: input.projectId,
+      currentDecisions,
+      conflicts,
+      retrievalEnabled: true,
+    };
+  },
 );

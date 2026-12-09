@@ -94,6 +94,7 @@ import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EGateways from "./factory/e/ports/EGateways.ts";
+import * as FGateways from "./factory/f/ports/FGateways.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
@@ -844,6 +845,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   C2Gateways.layerRpcStub,
   DGateways.layerRpcStub,
   EGateways.layerRpcStub,
+  FGateways.layerRpcStub,
   Layer.succeed(FactoryStockSendGate.FactoryStockSendGate, {
     guard: () => (dispatch) => dispatch,
   }),

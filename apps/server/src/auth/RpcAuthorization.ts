@@ -36,7 +36,9 @@ import {
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
+  FACTORY_IMPROVEMENT_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
+  FACTORY_MEMORY_WS_METHODS,
   FACTORY_ORG_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
   FACTORY_PREVIEW_WS_METHODS,
@@ -369,6 +371,20 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_COMPLIANCE_WS_METHODS.releaseLegalHold]: AuthOrchestrationOperateScope,
   [FACTORY_COMPLIANCE_WS_METHODS.getRecoveryStatus]: AuthOrchestrationReadScope,
   [FACTORY_COMPLIANCE_WS_METHODS.markManualReconciliationComplete]: AuthOrchestrationOperateScope,
+  // F long-term scoped decision memory and reviewed improvement
+  [FACTORY_MEMORY_WS_METHODS.retrieveDecisions]: AuthOrchestrationReadScope,
+  [FACTORY_MEMORY_WS_METHODS.setProjectRetrievalEnabled]: AuthOrchestrationOperateScope,
+  [FACTORY_MEMORY_WS_METHODS.deleteDecisionFromMemory]: AuthOrchestrationOperateScope,
+  [FACTORY_MEMORY_WS_METHODS.setDecisionProtection]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.listFailureClusters]: AuthOrchestrationReadScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.getClusterRuns]: AuthOrchestrationReadScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.createDataSplit]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.createProposal]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.runOfflineEval]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.recordOwnerDecision]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.startCanary]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport]: AuthOrchestrationReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

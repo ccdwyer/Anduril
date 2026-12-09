@@ -5,7 +5,9 @@ import {
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
+  FACTORY_IMPROVEMENT_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
+  FACTORY_MEMORY_WS_METHODS,
   FACTORY_ORG_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
   FACTORY_PREVIEW_WS_METHODS,
@@ -394,6 +396,20 @@ const RPC_AGGREGATES = {
   [FACTORY_COMPLIANCE_WS_METHODS.releaseLegalHold]: "factory",
   [FACTORY_COMPLIANCE_WS_METHODS.getRecoveryStatus]: "factory",
   [FACTORY_COMPLIANCE_WS_METHODS.markManualReconciliationComplete]: "factory",
+  // F long-term scoped decision memory and reviewed improvement
+  [FACTORY_MEMORY_WS_METHODS.retrieveDecisions]: "factory",
+  [FACTORY_MEMORY_WS_METHODS.setProjectRetrievalEnabled]: "factory",
+  [FACTORY_MEMORY_WS_METHODS.deleteDecisionFromMemory]: "factory",
+  [FACTORY_MEMORY_WS_METHODS.setDecisionProtection]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.listFailureClusters]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.getClusterRuns]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.createDataSplit]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.createProposal]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.runOfflineEval]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.recordOwnerDecision]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.startCanary]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

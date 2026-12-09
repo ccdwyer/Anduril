@@ -28,6 +28,7 @@ import {
   RetentionDeletionPort,
   RetentionDeletionPortError,
 } from "../../e/ports/RetentionDeletionPort.ts";
+import { MemoryDeletionSubscriberPort } from "../../f/ports/MemoryDeletionSubscriberPort.ts";
 import { makeWith as makeRetentionSweeperWith } from "./RetentionSweeper.ts";
 
 const sha256Hex = (input: string): string =>
@@ -129,6 +130,20 @@ export const deleteDecisionCascade = Effect.fn("CascadingDeleter.deleteDecisionC
     purgedDerivedCount += res.purgedCount;
   }
 
+  const memorySubscriberOpt = yield* Effect.serviceOption(MemoryDeletionSubscriberPort);
+  if (Option.isSome(memorySubscriberOpt)) {
+    const memRes = yield* memorySubscriberOpt.value
+      .purgeDecision({
+        decisionId: input.decisionId,
+        projectId: input.projectId,
+        actorId: input.actorId,
+        reason: input.reason,
+        deletedAtMs: nowMs,
+      })
+      .pipe(Effect.mapError(storeError));
+    purgedDerivedCount += memRes.purgedCount;
+  }
+
   const tombstoneId = `tomb:dec:${input.decisionId}:${NodeCrypto.randomUUID()}`;
   yield* sql`
     INSERT INTO factory_deletion_tombstones (
@@ -174,6 +189,7 @@ const make = Effect.gen(function* () {
   const sweeper = yield* makeRetentionSweeperWith();
   const constructedBlobBackend = yield* Effect.serviceOption(BlobStorageBackendPort);
   const constructedDeletionHooks = yield* Effect.serviceOption(DeletionHooksPort);
+  const constructedMemorySubscriber = yield* Effect.serviceOption(MemoryDeletionSubscriberPort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
 
   const appendAudit = Effect.fn("CascadingDeleter.appendAudit")(function* (
@@ -395,6 +411,23 @@ const make = Effect.gen(function* () {
           deletedAtMs,
         });
         purgedDerivedCount += hookResult.purgedCount;
+      }
+
+      const memorySubscriber = Option.orElse(
+        yield* Effect.serviceOption(MemoryDeletionSubscriberPort),
+        () => constructedMemorySubscriber,
+      );
+      if (Option.isSome(memorySubscriber)) {
+        const memResult = yield* memorySubscriber.value
+          .purgeArtifact({
+            artifactId: input.artifactId,
+            projectId: input.projectId,
+            actorId: input.actorId,
+            reason: input.reason,
+            deletedAtMs,
+          })
+          .pipe(Effect.mapError(storeError));
+        purgedDerivedCount += memResult.purgedCount;
       }
 
       const tombstoneId = `tomb:art:${input.artifactId}:${NodeCrypto.randomUUID()}`;

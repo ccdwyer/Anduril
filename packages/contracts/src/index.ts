@@ -98,3 +98,5 @@ export * from "./factoryPromptTemplates.ts";
 export * from "./factoryProviders.ts";
 export * from "./factoryOrg.ts";
 export * from "./factoryCompliance.ts";
+export * from "./factoryMemory.ts";
+export * from "./factoryImprovement.ts";
