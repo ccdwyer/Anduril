@@ -12,7 +12,10 @@ it.effect("runs roles migrations cleanly and stays idempotent under query_only",
     assert.isTrue(yield* hasPendingRolesMigrations());
 
     const applied = yield* runRolesMigrations();
-    assert.deepStrictEqual(applied, [[1, "ProjectRoles"]]);
+    assert.deepStrictEqual(applied, [
+      [1, "ProjectRoles"],
+      [2, "AuthoringRoles"],
+    ]);
     assert.isFalse(yield* hasPendingRolesMigrations());
 
     yield* sql`PRAGMA query_only = ON`;
@@ -48,11 +51,21 @@ it.effect("enforces role enum CHECK and unique subject constraints on roles tabl
     `);
     assert.isTrue(Exit.isFailure(badRoleExit));
 
-    // Valid membership and request map succeed.
+    // Valid memberships (including Milestone D workflow_admin & gate_approver) and request map succeed.
     yield* sql`
       INSERT INTO factory_project_memberships (
         project_id, actor_id, role, updated_at_ms
       ) VALUES ('project-alpha', 'pm-alice', 'pm', 1000)
+    `;
+    yield* sql`
+      INSERT INTO factory_project_memberships (
+        project_id, actor_id, role, updated_at_ms
+      ) VALUES ('project-alpha', 'pm-alice', 'workflow_admin', 1000)
+    `;
+    yield* sql`
+      INSERT INTO factory_project_memberships (
+        project_id, actor_id, role, updated_at_ms
+      ) VALUES ('project-alpha', 'pm-alice', 'gate_approver', 1000)
     `;
     yield* sql`
       INSERT INTO factory_request_project_map (

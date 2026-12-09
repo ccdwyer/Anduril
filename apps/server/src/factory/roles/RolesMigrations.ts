@@ -51,8 +51,34 @@ const migration0001 = Effect.gen(function* () {
   `;
 });
 
+const migration0002 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_project_memberships_v2 (
+      project_id TEXT NOT NULL CHECK (length(trim(project_id)) > 0),
+      actor_id TEXT NOT NULL CHECK (length(trim(actor_id)) > 0),
+      role TEXT NOT NULL CHECK (
+        role IN ('pm', 'developer', 'operator', 'owner', 'workflow_admin', 'gate_approver')
+      ),
+      updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0),
+      PRIMARY KEY (project_id, actor_id, role)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    INSERT INTO factory_project_memberships_v2 (project_id, actor_id, role, updated_at_ms)
+    SELECT project_id, actor_id, role, updated_at_ms FROM factory_project_memberships
+  `;
+  yield* sql`DROP TABLE factory_project_memberships`;
+  yield* sql`ALTER TABLE factory_project_memberships_v2 RENAME TO factory_project_memberships`;
+  yield* sql`
+    CREATE INDEX factory_project_memberships_by_actor
+    ON factory_project_memberships (actor_id, project_id)
+  `;
+});
+
 const ROLES_MIGRATIONS = {
   "1_ProjectRoles": migration0001,
+  "2_AuthoringRoles": migration0002,
 };
 
 const loader = Migrator.fromRecord(ROLES_MIGRATIONS);
