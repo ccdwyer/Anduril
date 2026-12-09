@@ -8,7 +8,14 @@ import { SteeringAuthorId } from "./factorySteering.ts";
  * Enforces strict project scoping so simultaneous PMs only access their own project's work.
  */
 
-export const FactoryProjectRole = Schema.Literals(["pm", "developer", "operator", "owner"]);
+export const FactoryProjectRole = Schema.Literals([
+  "pm",
+  "developer",
+  "operator",
+  "owner",
+  "workflow_admin",
+  "gate_approver",
+]);
 export type FactoryProjectRole = typeof FactoryProjectRole.Type;
 
 export const ProjectAccessAction = Schema.Literals([
@@ -20,6 +27,10 @@ export const ProjectAccessAction = Schema.Literals([
   "publish_preview",
   "manage_fleet",
   "manage_intake",
+  "author_workflow",
+  "publish_workflow",
+  "remove_approval_gate",
+  "edit_prompt_templates",
 ]);
 export type ProjectAccessAction = typeof ProjectAccessAction.Type;
 

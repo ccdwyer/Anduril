@@ -70,6 +70,7 @@ import {
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
   OrchestrationGetTurnDiffError,
+  FACTORY_AUTHORING_WS_METHODS,
   FACTORY_CHECKPOINT_WS_METHODS,
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
@@ -80,6 +81,7 @@ import {
   FACTORY_ROLES_WS_METHODS,
   FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
+  FACTORY_TEMPLATE_WS_METHODS,
   FACTORY_WORKFLOW_COMP_WS_METHODS,
   FACTORY_WS_METHODS,
   FactoryActivityError,
@@ -161,6 +163,7 @@ import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
 import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
+import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -846,7 +849,7 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Near 200 methods that
 // crosses TypeScript's instantiation limit and the layer's requirements degrade to
-// `any`, so the handlers are registered as two disjoint, smaller groups.
+// `any`, so the handlers are registered as disjoint, smaller groups.
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
 const SPLIT_WS_RPC_PREFIXES = [
   "server",
@@ -860,12 +863,15 @@ type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+type FactoryWsRpc = Extract<ServerWsRpc, { readonly _tag: `factory.${string}` }>;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+const isFactoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryWsRpc => rpc._tag.startsWith("factory.");
+const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc | FactoryWsRpc> =>
+  !isSplitWsRpc(rpc) && !isFactoryWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
+const FactoryWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -1628,6 +1634,7 @@ export const layerWsRpc = (
       const b2Rpc = yield* B2Gateways.B2RpcGateway;
       const c1Rpc = yield* C1Gateways.C1RpcGateway;
       const c2Rpc = yield* C2Gateways.C2RpcGateway;
+      const dRpc = yield* DGateways.DRpcGateway;
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2666,6 +2673,33 @@ export const layerWsRpc = (
           c2Rpc.cancelNode(input, currentSession),
         [FACTORY_WORKFLOW_COMP_WS_METHODS.listPilotWorkflows]: (input) =>
           c2Rpc.listPilotWorkflows(input, currentSession),
+        // D admin workflow authoring and versioned prompt templates
+        [FACTORY_AUTHORING_WS_METHODS.listDefinitions]: (input) =>
+          dRpc.listDefinitions(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.getDefinition]: (input) =>
+          dRpc.getDefinition(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.exportDefinition]: (input) =>
+          dRpc.exportDefinition(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.listDrafts]: (input) =>
+          dRpc.listDrafts(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.saveDraft]: (input) => dRpc.saveDraft(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.validateDefinition]: (input) =>
+          dRpc.validateDefinition(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.publishDraft]: (input) =>
+          dRpc.publishDraft(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.rollbackVersion]: (input) =>
+          dRpc.rollbackVersion(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.runDryRun]: (input) => dRpc.runDryRun(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.listTrustedActions]: (input) =>
+          dRpc.listTrustedActions(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.listEditorRoles]: (input) =>
+          dRpc.listEditorRoles(input, currentSession),
+        [FACTORY_TEMPLATE_WS_METHODS.listTemplates]: (input) =>
+          dRpc.listTemplates(input, currentSession),
+        [FACTORY_TEMPLATE_WS_METHODS.getTemplateVersion]: (input) =>
+          dRpc.getTemplateVersion(input, currentSession),
+        [FACTORY_TEMPLATE_WS_METHODS.createTemplateVersion]: (input) =>
+          dRpc.createTemplateVersion(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
@@ -4185,10 +4219,16 @@ export const layerWsRpc = (
           ),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
-        handlers;
+      const factoryHandlers: Pick<typeof handlers, FactoryWsRpc["_tag"]> = handlers;
+      const otherHandlers: Pick<
+        typeof handlers,
+        Exclude<ServerWsRpc, SplitWsRpc | FactoryWsRpc>["_tag"]
+      > = handlers;
       return Context.merge(
-        yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+        Context.merge(
+          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+          yield* FactoryWsRpcGroup.toHandlers(factoryHandlers),
+        ),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),

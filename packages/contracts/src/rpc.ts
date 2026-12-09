@@ -153,6 +153,42 @@ import {
   FactoryWorkflowsListPilotWorkflowsResult,
 } from "./factoryWorkflows.ts";
 import {
+  FACTORY_AUTHORING_WS_METHODS,
+  FactoryAuthoringError,
+  FactoryAuthoringExportDefinitionInput,
+  FactoryAuthoringExportDefinitionResult,
+  FactoryAuthoringGetDefinitionInput,
+  FactoryAuthoringGetDefinitionResult,
+  FactoryAuthoringListDefinitionsInput,
+  FactoryAuthoringListDefinitionsResult,
+  FactoryAuthoringListDraftsInput,
+  FactoryAuthoringListDraftsResult,
+  FactoryAuthoringListEditorRolesInput,
+  FactoryAuthoringListEditorRolesResult,
+  FactoryAuthoringListTrustedActionsInput,
+  FactoryAuthoringListTrustedActionsResult,
+  FactoryAuthoringPublishDraftInput,
+  FactoryAuthoringPublishDraftResult,
+  FactoryAuthoringRollbackVersionInput,
+  FactoryAuthoringRollbackVersionResult,
+  FactoryAuthoringRunDryRunInput,
+  FactoryAuthoringRunDryRunResult,
+  FactoryAuthoringSaveDraftInput,
+  FactoryAuthoringSaveDraftResult,
+  FactoryAuthoringValidateDefinitionInput,
+  FactoryAuthoringValidateDefinitionResult,
+} from "./factoryAuthoring.ts";
+import {
+  FACTORY_TEMPLATE_WS_METHODS,
+  FactoryTemplateError,
+  FactoryTemplatesCreateVersionInput,
+  FactoryTemplatesCreateVersionResult,
+  FactoryTemplatesGetVersionInput,
+  FactoryTemplatesGetVersionResult,
+  FactoryTemplatesListInput,
+  FactoryTemplatesListResult,
+} from "./factoryPromptTemplates.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -3095,6 +3131,101 @@ const WsFactoryWorkflowsListPilotWorkflowsRpc = Rpc.make(
   },
 );
 
+const factoryAuthoringError = Schema.Union([FactoryAuthoringError, EnvironmentAuthorizationError]);
+const WsFactoryAuthoringListDefinitionsRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.listDefinitions,
+  {
+    payload: FactoryAuthoringListDefinitionsInput,
+    success: FactoryAuthoringListDefinitionsResult,
+    error: factoryAuthoringError,
+  },
+);
+const WsFactoryAuthoringGetDefinitionRpc = Rpc.make(FACTORY_AUTHORING_WS_METHODS.getDefinition, {
+  payload: FactoryAuthoringGetDefinitionInput,
+  success: FactoryAuthoringGetDefinitionResult,
+  error: factoryAuthoringError,
+});
+const WsFactoryAuthoringExportDefinitionRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.exportDefinition,
+  {
+    payload: FactoryAuthoringExportDefinitionInput,
+    success: FactoryAuthoringExportDefinitionResult,
+    error: factoryAuthoringError,
+  },
+);
+const WsFactoryAuthoringListDraftsRpc = Rpc.make(FACTORY_AUTHORING_WS_METHODS.listDrafts, {
+  payload: FactoryAuthoringListDraftsInput,
+  success: FactoryAuthoringListDraftsResult,
+  error: factoryAuthoringError,
+});
+const WsFactoryAuthoringSaveDraftRpc = Rpc.make(FACTORY_AUTHORING_WS_METHODS.saveDraft, {
+  payload: FactoryAuthoringSaveDraftInput,
+  success: FactoryAuthoringSaveDraftResult,
+  error: factoryAuthoringError,
+});
+const WsFactoryAuthoringValidateDefinitionRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.validateDefinition,
+  {
+    payload: FactoryAuthoringValidateDefinitionInput,
+    success: FactoryAuthoringValidateDefinitionResult,
+    error: factoryAuthoringError,
+  },
+);
+const WsFactoryAuthoringPublishDraftRpc = Rpc.make(FACTORY_AUTHORING_WS_METHODS.publishDraft, {
+  payload: FactoryAuthoringPublishDraftInput,
+  success: FactoryAuthoringPublishDraftResult,
+  error: factoryAuthoringError,
+});
+const WsFactoryAuthoringRollbackVersionRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.rollbackVersion,
+  {
+    payload: FactoryAuthoringRollbackVersionInput,
+    success: FactoryAuthoringRollbackVersionResult,
+    error: factoryAuthoringError,
+  },
+);
+const WsFactoryAuthoringRunDryRunRpc = Rpc.make(FACTORY_AUTHORING_WS_METHODS.runDryRun, {
+  payload: FactoryAuthoringRunDryRunInput,
+  success: FactoryAuthoringRunDryRunResult,
+  error: factoryAuthoringError,
+});
+const WsFactoryAuthoringListTrustedActionsRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.listTrustedActions,
+  {
+    payload: FactoryAuthoringListTrustedActionsInput,
+    success: FactoryAuthoringListTrustedActionsResult,
+    error: factoryAuthoringError,
+  },
+);
+const WsFactoryAuthoringListEditorRolesRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.listEditorRoles,
+  {
+    payload: FactoryAuthoringListEditorRolesInput,
+    success: FactoryAuthoringListEditorRolesResult,
+    error: factoryAuthoringError,
+  },
+);
+
+const factoryTemplateError = Schema.Union([FactoryTemplateError, EnvironmentAuthorizationError]);
+const WsFactoryTemplatesListRpc = Rpc.make(FACTORY_TEMPLATE_WS_METHODS.listTemplates, {
+  payload: FactoryTemplatesListInput,
+  success: FactoryTemplatesListResult,
+  error: factoryTemplateError,
+});
+const WsFactoryTemplatesGetVersionRpc = Rpc.make(FACTORY_TEMPLATE_WS_METHODS.getTemplateVersion, {
+  payload: FactoryTemplatesGetVersionInput,
+  success: FactoryTemplatesGetVersionResult,
+  error: factoryTemplateError,
+});
+const WsFactoryTemplatesCreateVersionRpc = Rpc.make(
+  FACTORY_TEMPLATE_WS_METHODS.createTemplateVersion,
+  {
+    payload: FactoryTemplatesCreateVersionInput,
+    success: FactoryTemplatesCreateVersionResult,
+    error: factoryTemplateError,
+  },
+);
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3427,4 +3558,19 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryWorkflowsGetCompositionTreeRpc,
   WsFactoryWorkflowsCancelNodeRpc,
   WsFactoryWorkflowsListPilotWorkflowsRpc,
+  // D admin workflow authoring and versioned prompt templates
+  WsFactoryAuthoringListDefinitionsRpc,
+  WsFactoryAuthoringGetDefinitionRpc,
+  WsFactoryAuthoringExportDefinitionRpc,
+  WsFactoryAuthoringListDraftsRpc,
+  WsFactoryAuthoringSaveDraftRpc,
+  WsFactoryAuthoringValidateDefinitionRpc,
+  WsFactoryAuthoringPublishDraftRpc,
+  WsFactoryAuthoringRollbackVersionRpc,
+  WsFactoryAuthoringRunDryRunRpc,
+  WsFactoryAuthoringListTrustedActionsRpc,
+  WsFactoryAuthoringListEditorRolesRpc,
+  WsFactoryTemplatesListRpc,
+  WsFactoryTemplatesGetVersionRpc,
+  WsFactoryTemplatesCreateVersionRpc,
 ).middleware(RpcScopeAuthorization);

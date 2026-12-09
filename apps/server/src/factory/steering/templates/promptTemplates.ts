@@ -1,7 +1,10 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of a constant template body.
 import * as NodeCrypto from "node:crypto";
 
+import type { ProjectId, Sha256Hex } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { BUILDER_V1 } from "./builder.v1.ts";
@@ -118,3 +121,83 @@ export const renderTemplate = (
     template.body.replace(PLACEHOLDER, (_, name: string) => variables[name] ?? ""),
   );
 };
+
+export interface ResolvedPromptTemplate {
+  readonly id: PromptTemplateId;
+  readonly version: number;
+  readonly body: string;
+  readonly contentSha256: Sha256Hex;
+}
+
+export class PromptTemplateResolveError extends Schema.TaggedError<PromptTemplateResolveError>()(
+  "PromptTemplateResolveError",
+  {
+    reason: Schema.Literals(["not_found", "store"]),
+    message: Schema.String,
+  },
+) {}
+
+/**
+ * D-2 thin seam for resolving project-versioned prompt templates.
+ * Defaults to the built-in immutable v1 catalog (`layerBuiltInPromptTemplateResolver`);
+ * Milestone D Wave 2 swaps in `PromptTemplateResolverLive` backed by `PromptTemplateStore`.
+ */
+export class PromptTemplateResolverPort extends Context.Service<
+  PromptTemplateResolverPort,
+  {
+    readonly resolveLatest: (
+      projectId: ProjectId,
+      templateId: PromptTemplateId,
+    ) => Effect.Effect<ResolvedPromptTemplate, PromptTemplateResolveError>;
+    readonly resolveVersion: (
+      projectId: ProjectId,
+      templateId: PromptTemplateId,
+      version: number,
+    ) => Effect.Effect<ResolvedPromptTemplate, PromptTemplateResolveError>;
+  }
+>()("t3/factory/steering/templates/promptTemplates/PromptTemplateResolverPort") {}
+
+export const layerBuiltInPromptTemplateResolver = Layer.succeed(
+  PromptTemplateResolverPort,
+  PromptTemplateResolverPort.of({
+    resolveLatest: Effect.fn("PromptTemplateResolver.resolveLatest")(
+      function* (_projectId, templateId) {
+        const versions = listRegisteredTemplates().filter((template) => template.id === templateId);
+        const latest = versions.reduce<PromptTemplate | undefined>(
+          (best, template) =>
+            best === undefined || template.version > best.version ? template : best,
+          undefined,
+        );
+        if (latest === undefined) {
+          return yield* new PromptTemplateResolveError({
+            reason: "not_found",
+            message: `No built-in prompt template registered for ${templateId}.`,
+          });
+        }
+        return {
+          id: latest.id,
+          version: latest.version,
+          body: latest.body,
+          contentSha256: contentHash(latest) as Sha256Hex,
+        };
+      },
+    ),
+    resolveVersion: Effect.fn("PromptTemplateResolver.resolveVersion")(
+      function* (_projectId, templateId, version) {
+        const found = getRegisteredTemplate(`${templateId}@${version}`);
+        if (found === undefined) {
+          return yield* new PromptTemplateResolveError({
+            reason: "not_found",
+            message: `No built-in prompt template registered for ${templateId}@${version}.`,
+          });
+        }
+        return {
+          id: found.id,
+          version: found.version,
+          body: found.body,
+          contentSha256: contentHash(found) as Sha256Hex,
+        };
+      },
+    ),
+  }),
+);

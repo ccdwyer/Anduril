@@ -1,4 +1,5 @@
 import {
+  FACTORY_AUTHORING_WS_METHODS,
   FACTORY_CHECKPOINT_WS_METHODS,
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
@@ -9,6 +10,7 @@ import {
   FACTORY_ROLES_WS_METHODS,
   FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
+  FACTORY_TEMPLATE_WS_METHODS,
   FACTORY_WORKFLOW_COMP_WS_METHODS,
   FACTORY_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
@@ -354,6 +356,21 @@ const RPC_AGGREGATES = {
   [FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree]: "factory",
   [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: "factory",
   [FACTORY_WORKFLOW_COMP_WS_METHODS.listPilotWorkflows]: "factory",
+  // D admin workflow authoring and versioned prompt templates
+  [FACTORY_AUTHORING_WS_METHODS.listDefinitions]: "factory",
+  [FACTORY_AUTHORING_WS_METHODS.getDefinition]: "factory",
+  [FACTORY_AUTHORING_WS_METHODS.exportDefinition]: "factory",
+  [FACTORY_AUTHORING_WS_METHODS.listDrafts]: "factory",
+  [FACTORY_AUTHORING_WS_METHODS.saveDraft]: "factory",
+  [FACTORY_AUTHORING_WS_METHODS.validateDefinition]: "factory",
+  [FACTORY_AUTHORING_WS_METHODS.publishDraft]: "factory",
+  [FACTORY_AUTHORING_WS_METHODS.rollbackVersion]: "factory",
+  [FACTORY_AUTHORING_WS_METHODS.runDryRun]: "factory",
+  [FACTORY_AUTHORING_WS_METHODS.listTrustedActions]: "factory",
+  [FACTORY_AUTHORING_WS_METHODS.listEditorRoles]: "factory",
+  [FACTORY_TEMPLATE_WS_METHODS.listTemplates]: "factory",
+  [FACTORY_TEMPLATE_WS_METHODS.getTemplateVersion]: "factory",
+  [FACTORY_TEMPLATE_WS_METHODS.createTemplateVersion]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

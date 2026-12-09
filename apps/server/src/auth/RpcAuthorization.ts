@@ -30,6 +30,7 @@ import {
   AuthTerminalReadScope,
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
+  FACTORY_AUTHORING_WS_METHODS,
   FACTORY_CHECKPOINT_WS_METHODS,
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
@@ -40,6 +41,7 @@ import {
   FACTORY_ROLES_WS_METHODS,
   FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
+  FACTORY_TEMPLATE_WS_METHODS,
   FACTORY_WORKFLOW_COMP_WS_METHODS,
   FACTORY_WS_METHODS,
   RpcScopeAuthorization,
@@ -329,6 +331,21 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree]: AuthOrchestrationReadScope,
   [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: AuthOrchestrationOperateScope,
   [FACTORY_WORKFLOW_COMP_WS_METHODS.listPilotWorkflows]: AuthOrchestrationReadScope,
+  // D admin workflow authoring and versioned prompt templates (admin RBAC enforced server-side)
+  [FACTORY_AUTHORING_WS_METHODS.listDefinitions]: AuthOrchestrationReadScope,
+  [FACTORY_AUTHORING_WS_METHODS.getDefinition]: AuthOrchestrationReadScope,
+  [FACTORY_AUTHORING_WS_METHODS.exportDefinition]: AuthOrchestrationReadScope,
+  [FACTORY_AUTHORING_WS_METHODS.listDrafts]: AuthOrchestrationReadScope,
+  [FACTORY_AUTHORING_WS_METHODS.saveDraft]: AuthOrchestrationOperateScope,
+  [FACTORY_AUTHORING_WS_METHODS.validateDefinition]: AuthOrchestrationReadScope,
+  [FACTORY_AUTHORING_WS_METHODS.publishDraft]: AuthOrchestrationOperateScope,
+  [FACTORY_AUTHORING_WS_METHODS.rollbackVersion]: AuthOrchestrationOperateScope,
+  [FACTORY_AUTHORING_WS_METHODS.runDryRun]: AuthOrchestrationOperateScope,
+  [FACTORY_AUTHORING_WS_METHODS.listTrustedActions]: AuthOrchestrationReadScope,
+  [FACTORY_AUTHORING_WS_METHODS.listEditorRoles]: AuthOrchestrationReadScope,
+  [FACTORY_TEMPLATE_WS_METHODS.listTemplates]: AuthOrchestrationReadScope,
+  [FACTORY_TEMPLATE_WS_METHODS.getTemplateVersion]: AuthOrchestrationReadScope,
+  [FACTORY_TEMPLATE_WS_METHODS.createTemplateVersion]: AuthOrchestrationOperateScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

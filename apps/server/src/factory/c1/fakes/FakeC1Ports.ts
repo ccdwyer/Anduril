@@ -1446,6 +1446,21 @@ const roleAllowsAction = (
     return globalOperator || roles.includes("operator") || roles.includes("owner");
   }
   if (
+    action === "author_workflow" ||
+    action === "publish_workflow" ||
+    action === "edit_prompt_templates"
+  ) {
+    return (
+      globalOperator ||
+      roles.includes("workflow_admin") ||
+      roles.includes("operator") ||
+      roles.includes("owner")
+    );
+  }
+  if (action === "remove_approval_gate") {
+    return globalOperator || roles.includes("owner");
+  }
+  if (
     globalOperator &&
     (action === "read_request" || action === "read_artifact" || action === "read_snapshot")
   ) {
@@ -1461,7 +1476,7 @@ const roleAllowsAction = (
     case "publish_preview":
       return roles.includes("pm") || roles.includes("developer") || roles.includes("owner");
     case "approve":
-      return roles.includes("pm") || roles.includes("owner");
+      return roles.includes("pm") || roles.includes("owner") || roles.includes("gate_approver");
     case "manage_intake":
       return roles.includes("pm") || roles.includes("operator") || roles.includes("owner");
   }

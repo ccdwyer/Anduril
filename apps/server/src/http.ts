@@ -8,6 +8,8 @@ import {
   ProjectId,
   SnapshotId,
   WorkerId,
+  WorkflowDefId,
+  type WorkflowExportFormat,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
@@ -68,6 +70,7 @@ import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts
 import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
+import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -1063,6 +1066,122 @@ const layerFactoryIntakeWebhookRoute = HttpRouter.add(
 );
 
 export const layerFactoryC2WebhookRoutes = layerFactoryIntakeWebhookRoute;
+
+const FACTORY_AUTHORING_WORKFLOWS_PREFIX = "/api/factory/authoring/workflows/";
+const FACTORY_AUTHORING_EXPORT_SUFFIX = "/export";
+
+const D_AUTHORING_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const extractFactoryAuthoringExportParams = (
+  request: HttpServerRequest.HttpServerRequest,
+): {
+  readonly workflowId: string;
+  readonly version: number;
+  readonly projectId: string | null;
+  readonly format: WorkflowExportFormat;
+} | null => {
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return null;
+  const { pathname, searchParams } = url.value;
+  if (
+    !pathname.startsWith(FACTORY_AUTHORING_WORKFLOWS_PREFIX) ||
+    !pathname.endsWith(FACTORY_AUTHORING_EXPORT_SUFFIX)
+  ) {
+    return null;
+  }
+  const remainder = pathname.slice(
+    FACTORY_AUTHORING_WORKFLOWS_PREFIX.length,
+    -FACTORY_AUTHORING_EXPORT_SUFFIX.length,
+  );
+  // Expected: <workflowId>/versions/<version>
+  const parts = remainder.split("/");
+  if (parts.length !== 3 || parts[1] !== "versions") return null;
+  const [rawWorkflowId, , rawVersion] = parts;
+  if (
+    rawWorkflowId === undefined ||
+    rawVersion === undefined ||
+    rawWorkflowId.length === 0 ||
+    !/^[1-9]\d*$/.test(rawVersion)
+  ) {
+    return null;
+  }
+  try {
+    const workflowId = decodeURIComponent(rawWorkflowId).trim();
+    if (
+      workflowId.length === 0 ||
+      workflowId.includes("/") ||
+      workflowId === "." ||
+      workflowId === ".."
+    ) {
+      return null;
+    }
+    const version = Number.parseInt(rawVersion, 10);
+    if (!Number.isSafeInteger(version) || version < 1) return null;
+    const rawFormat = searchParams.get("format")?.trim().toLowerCase() ?? "json";
+    if (rawFormat !== "json" && rawFormat !== "yaml") return null;
+    const rawProjectId = searchParams.get("projectId")?.trim() ?? "";
+    const projectId = rawProjectId.length > 0 ? rawProjectId : null;
+    return { workflowId, version, projectId, format: rawFormat };
+  } catch {
+    return null;
+  }
+};
+
+const respondDAuthoringHttp = (result: DGateways.DHttpExportResult) => {
+  switch (result._tag) {
+    case "Ok":
+      return HttpServerResponse.text(result.content, {
+        status: 200,
+        contentType: result.contentType,
+        headers: {
+          ...D_AUTHORING_HEADERS,
+          "Content-Disposition": downloadContentDisposition(result.filename),
+          "X-Factory-Workflow-Sha256": result.canonicalSha256,
+        },
+      });
+    case "Error":
+      return HttpServerResponse.jsonUnsafe(
+        { error: result.code, message: result.message },
+        { status: result.status, headers: D_AUTHORING_HEADERS },
+      );
+  }
+};
+
+const layerFactoryAuthoringExportRoute = HttpRouter.add(
+  "GET",
+  `${FACTORY_AUTHORING_WORKFLOWS_PREFIX}:workflowId/versions/:version${FACTORY_AUTHORING_EXPORT_SUFFIX}`,
+  Effect.gen(function* () {
+    const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const params = extractFactoryAuthoringExportParams(request);
+    if (params === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_export_request", message: "Bad Request" },
+        { status: 400, headers: D_AUTHORING_HEADERS },
+      );
+    }
+    const gateway = yield* DGateways.DHttpGateway;
+    const result = yield* gateway.exportWorkflowVersion({
+      workflowId: WorkflowDefId.make(params.workflowId),
+      version: params.version,
+      projectId: params.projectId !== null ? ProjectId.make(params.projectId) : null,
+      format: params.format,
+      session,
+    });
+    return respondDAuthoringHttp(result);
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerFactoryDAuthoringRoutes = layerFactoryAuthoringExportRoute;
 
 const decodeBuildManifest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
