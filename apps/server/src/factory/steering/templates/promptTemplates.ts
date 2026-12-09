@@ -12,7 +12,13 @@ import { STEERING_CLASSIFIER_V1 } from "./steeringClassifier.v1.ts";
  * B1-8: versioned prompt templates. A template's body never changes once released: a change is a
  * new version, and every run records the versions it used.
  */
-export type PromptTemplateId = "refiner" | "builder" | "steering-classifier";
+export type PromptTemplateId =
+  | "refiner"
+  | "builder"
+  | "steering-classifier"
+  | "reviewer"
+  | "verifier"
+  | "planner";
 
 export interface PromptTemplate {
   readonly id: PromptTemplateId;
@@ -32,8 +38,41 @@ export const templateRef = (template: PromptTemplate) => `${template.id}@${templ
 export const contentHash = (template: PromptTemplate) =>
   NodeCrypto.createHash("sha256").update(template.body).digest("hex");
 
+const externalTemplates = new Map<string, PromptTemplate>();
+
+/**
+ * Registers external B2 prompt templates (e.g. `reviewer@1`, `verifier@1`, `planner@1`) without
+ * mutating the pinned B1 `PROMPT_TEMPLATES` catalog. Re-registering the identical ref/body is
+ * idempotent; registering a conflicting body for an existing ref throws.
+ */
+export const registerExternalTemplates = (templates: ReadonlyArray<PromptTemplate>): void => {
+  for (const template of templates) {
+    const ref = templateRef(template);
+    const builtIn = PROMPT_TEMPLATES.find((candidate) => templateRef(candidate) === ref);
+    if (builtIn !== undefined) {
+      if (builtIn.body !== template.body) {
+        throw new Error(`Cannot overwrite built-in prompt template ${ref}.`);
+      }
+      continue;
+    }
+    const existing = externalTemplates.get(ref);
+    if (existing !== undefined && existing.body !== template.body) {
+      throw new Error(`Conflicting body registered for prompt template ${ref}.`);
+    }
+    externalTemplates.set(ref, template);
+  }
+};
+
+export const getRegisteredTemplate = (ref: string): PromptTemplate | undefined =>
+  PROMPT_TEMPLATES.find((template) => templateRef(template) === ref) ?? externalTemplates.get(ref);
+
+export const listRegisteredTemplates = (): ReadonlyArray<PromptTemplate> => [
+  ...PROMPT_TEMPLATES,
+  ...externalTemplates.values(),
+];
+
 export const latestTemplate = (id: PromptTemplateId): PromptTemplate => {
-  const versions = PROMPT_TEMPLATES.filter((template) => template.id === id);
+  const versions = listRegisteredTemplates().filter((template) => template.id === id);
   const latest = versions.reduce<PromptTemplate | undefined>(
     (best, template) => (best === undefined || template.version > best.version ? template : best),
     undefined,

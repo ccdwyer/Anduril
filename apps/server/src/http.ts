@@ -1,8 +1,10 @@
 import * as Mime from "effect/http/Mime";
 import {
+  ArtifactId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  SnapshotId,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
@@ -59,6 +61,7 @@ import {
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -417,6 +420,7 @@ const authenticateRawRouteWithScope =
     if (!session.scopes.includes(scope)) {
       return yield* failEnvironmentScopeRequired(scope);
     }
+    return session;
   });
 
 export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
@@ -646,6 +650,110 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
       : HttpServerResponse.text(stored.detail, { status: stored.status });
   }),
   SIGNED_URL_ROUTE_OPTIONS,
+);
+
+const FACTORY_EVIDENCE_CONTENT_PREFIX = "/api/factory/evidence/";
+const FACTORY_SNAPSHOT_CONTENT_PREFIX = "/api/factory/snapshots/";
+const FACTORY_MEDIA_CONTENT_SUFFIX = "/content";
+
+const extractFactoryMediaId = (
+  request: HttpServerRequest.HttpServerRequest,
+  prefix: string,
+): string | null => {
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return null;
+  const { pathname } = url.value;
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(FACTORY_MEDIA_CONTENT_SUFFIX)) {
+    return null;
+  }
+  const encodedId = pathname.slice(prefix.length, -FACTORY_MEDIA_CONTENT_SUFFIX.length);
+  if (encodedId.length === 0 || encodedId.includes("/")) return null;
+  try {
+    const decoded = decodeURIComponent(encodedId).trim();
+    return decoded.length > 0 && !decoded.includes("/") && decoded !== ".." && decoded !== "."
+      ? decoded
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+export const layerFactoryEvidenceMediaRoute = HttpRouter.add(
+  "GET",
+  `${FACTORY_EVIDENCE_CONTENT_PREFIX}:artifactId${FACTORY_MEDIA_CONTENT_SUFFIX}`,
+  Effect.gen(function* () {
+    const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawId = extractFactoryMediaId(request, FACTORY_EVIDENCE_CONTENT_PREFIX);
+    const baseHeaders = {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    };
+    if (rawId === null) {
+      return HttpServerResponse.text("Bad Request", { status: 400, headers: baseHeaders });
+    }
+    const media = yield* B2Gateways.B2MediaGateway;
+    const result = yield* media.readEvidenceArtifact(ArtifactId.make(rawId), session);
+    switch (result._tag) {
+      case "Ok":
+        return HttpServerResponse.uint8Array(result.bytes, {
+          contentType: result.mimeType,
+          headers: baseHeaders,
+        });
+      case "Forbidden":
+        return HttpServerResponse.text(result.message, { status: 403, headers: baseHeaders });
+      case "NotFound":
+        return HttpServerResponse.text(result.message, { status: 404, headers: baseHeaders });
+    }
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerFactorySnapshotMediaRoute = HttpRouter.add(
+  "GET",
+  `${FACTORY_SNAPSHOT_CONTENT_PREFIX}:snapshotId${FACTORY_MEDIA_CONTENT_SUFFIX}`,
+  Effect.gen(function* () {
+    const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const baseHeaders = {
+      "X-Factory-Evidence-Store": "ambient",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    };
+    const rawId = extractFactoryMediaId(request, FACTORY_SNAPSHOT_CONTENT_PREFIX);
+    if (rawId === null) {
+      return HttpServerResponse.text("Bad Request", { status: 400, headers: baseHeaders });
+    }
+    const media = yield* B2Gateways.B2MediaGateway;
+    const result = yield* media.readAmbientSnapshot(SnapshotId.make(rawId), session);
+    switch (result._tag) {
+      case "Ok":
+        return HttpServerResponse.uint8Array(result.bytes, {
+          contentType: result.mimeType,
+          headers: baseHeaders,
+        });
+      case "Forbidden":
+        return HttpServerResponse.text(result.message, { status: 403, headers: baseHeaders });
+      case "NotFound":
+        return HttpServerResponse.text(result.message, { status: 404, headers: baseHeaders });
+    }
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerFactoryB2MediaRoutes = Layer.mergeAll(
+  layerFactoryEvidenceMediaRoute,
+  layerFactorySnapshotMediaRoute,
 );
 
 const decodeBuildManifest = Schema.decodeUnknownEffect(

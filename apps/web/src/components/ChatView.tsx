@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { FactoryActivityPanel } from "../factory/activity/FactoryActivityPanel";
+import { FactoryB2Slot } from "../factory/b2/FactoryB2Slot";
 import { FactoryComposerSlot, usesFactoryComposer } from "../factory/steering/FactoryComposerSlot";
 import { FactoryLiftNotice } from "../factory/steering/FactoryLiftNotice";
 import { FactoryStopHolds } from "../factory/steering/FactoryStopHolds";
@@ -4086,10 +4087,18 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     {activeThread ? (
-                      <FactoryActivityPanel
-                        environmentId={activeThread.environmentId}
-                        requestId={activeThread.lineage.rootThreadId}
-                      />
+                      <>
+                        <FactoryActivityPanel
+                          environmentId={activeThread.environmentId}
+                          requestId={activeThread.lineage.rootThreadId}
+                        />
+                        <FactoryB2Slot
+                          environmentId={activeThread.environmentId}
+                          requestId={activeThread.lineage.rootThreadId}
+                          activeThreadId={activeThread.id}
+                          composerConnection={factoryComposer}
+                        />
+                      </>
                     ) : null}
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">

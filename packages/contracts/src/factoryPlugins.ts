@@ -1,0 +1,237 @@
+import * as Schema from "effect/Schema";
+
+import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+} from "./factory.ts";
+import { ArtifactId, BlockedCause, CriterionId, CriterionSpec } from "./factoryEvidence.ts";
+import { SteeringAuthorId } from "./factorySteering.ts";
+
+/**
+ * B2-5 / B2-6 / B2-8: plugin manifests, project bindings, and portable verifier preset schemas
+ * for both React Web (Vite) and Expo iOS Simulator without repo-specific or host-specific hacks.
+ */
+
+export const PluginKind = Schema.Literals(["intake", "verifier", "preview", "harness", "action"]);
+export type PluginKind = typeof PluginKind.Type;
+
+export const PluginManifest = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  version: TrimmedNonEmptyString,
+  kind: PluginKind,
+  capabilities: Schema.Array(TrimmedNonEmptyString),
+  secretNames: Schema.Array(TrimmedNonEmptyString),
+  configSchema: Schema.Record(Schema.String, Schema.Json),
+});
+export type PluginManifest = typeof PluginManifest.Type;
+
+export const PluginProjectBinding = Schema.Struct({
+  projectId: ProjectId,
+  pluginName: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  config: Schema.Record(Schema.String, Schema.Json),
+  secretBindings: Schema.Record(Schema.String, TrimmedNonEmptyString),
+  updatedAtMs: NonNegativeInt,
+});
+export type PluginProjectBinding = typeof PluginProjectBinding.Type;
+
+export const VerifierPlatform = Schema.Literals(["web", "ios"]);
+export type VerifierPlatform = typeof VerifierPlatform.Type;
+
+export const VerifierAccountProviderConfig = Schema.Union([
+  Schema.Struct({
+    mode: Schema.Literal("none"),
+  }),
+  Schema.Struct({
+    mode: Schema.Literal("script"),
+    command: TrimmedNonEmptyString,
+    args: Schema.optional(Schema.Array(Schema.String)),
+    envSecretNames: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    timeoutMs: Schema.optional(PositiveInt),
+  }),
+  Schema.Struct({
+    mode: Schema.Literal("http_fixture"),
+    endpointUrl: TrimmedNonEmptyString,
+    method: Schema.optional(Schema.Literals(["GET", "POST"])),
+    authSecretName: Schema.optional(TrimmedNonEmptyString),
+    timeoutMs: Schema.optional(PositiveInt),
+  }),
+]);
+export type VerifierAccountProviderConfig = typeof VerifierAccountProviderConfig.Type;
+
+export const VerifierLoginConfig = Schema.Union([
+  Schema.Struct({
+    mode: Schema.Literal("none"),
+  }),
+  Schema.Struct({
+    mode: Schema.Literal("credentials"),
+    loginPath: Schema.optional(TrimmedNonEmptyString),
+    usernameSelector: Schema.optional(TrimmedNonEmptyString),
+    passwordSelector: Schema.optional(TrimmedNonEmptyString),
+    submitSelector: Schema.optional(TrimmedNonEmptyString),
+    usernameSecretName: TrimmedNonEmptyString,
+    passwordSecretName: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    mode: Schema.Literal("custom"),
+    scriptCommand: TrimmedNonEmptyString,
+    args: Schema.optional(Schema.Array(Schema.String)),
+    envSecretNames: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  }),
+]);
+export type VerifierLoginConfig = typeof VerifierLoginConfig.Type;
+
+export const WebVerifierPresetConfig = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  presetId: TrimmedNonEmptyString,
+  platform: Schema.Literal("web"),
+  description: Schema.optional(Schema.String),
+  buildCommand: TrimmedNonEmptyString,
+  previewCommand: TrimmedNonEmptyString,
+  targetUrl: TrimmedNonEmptyString,
+  browserDriver: Schema.optional(Schema.Literals(["chromium", "playwright", "argent"])),
+  headless: Schema.optional(Schema.Boolean),
+  viewport: Schema.optional(
+    Schema.Struct({
+      width: PositiveInt,
+      height: PositiveInt,
+    }),
+  ),
+  readyCheckPath: Schema.optional(TrimmedNonEmptyString),
+  accountProvider: VerifierAccountProviderConfig,
+  login: VerifierLoginConfig,
+  timeoutMs: Schema.optional(PositiveInt),
+});
+export type WebVerifierPresetConfig = typeof WebVerifierPresetConfig.Type;
+
+export const IosVerifierPresetConfig = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  presetId: TrimmedNonEmptyString,
+  platform: Schema.Literal("ios"),
+  description: Schema.optional(Schema.String),
+  buildCommand: TrimmedNonEmptyString,
+  bundleId: TrimmedNonEmptyString,
+  appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
+  launchUrl: Schema.optional(TrimmedNonEmptyString),
+  appPath: Schema.optional(TrimmedNonEmptyString),
+  simulatorDriver: Schema.optional(Schema.Literals(["simctl", "argent"])),
+  simulatorDeviceName: Schema.optional(TrimmedNonEmptyString),
+  simulatorUdid: Schema.optional(TrimmedNonEmptyString),
+  resetMode: Schema.optional(Schema.Literals(["uninstall_reinstall", "erase_boot"])),
+  derivedDataDir: Schema.optional(TrimmedNonEmptyString),
+  agentHome: Schema.optional(TrimmedNonEmptyString),
+  toolPaths: Schema.optional(Schema.Record(Schema.String, TrimmedNonEmptyString)),
+  accountProvider: VerifierAccountProviderConfig,
+  login: VerifierLoginConfig,
+  timeoutMs: Schema.optional(PositiveInt),
+});
+export type IosVerifierPresetConfig = typeof IosVerifierPresetConfig.Type;
+
+export const VerifierPresetConfig = Schema.Union([
+  WebVerifierPresetConfig,
+  IosVerifierPresetConfig,
+]);
+export type VerifierPresetConfig = typeof VerifierPresetConfig.Type;
+
+export const VerifierRunInput = Schema.Struct({
+  requestId: FactoryRequestId,
+  runId: FactoryRunId,
+  stepId: FactoryStepId,
+  attemptId: FactoryAttemptId,
+  projectId: ProjectId,
+  intentRevision: FactoryIntentRevision,
+  headRevision: TrimmedNonEmptyString,
+  buildId: TrimmedNonEmptyString,
+  repoPath: TrimmedNonEmptyString,
+  viewers: Schema.NonEmptyArray(SteeringAuthorId),
+  criteria: Schema.Array(CriterionSpec),
+  preset: VerifierPresetConfig,
+});
+export type VerifierRunInput = typeof VerifierRunInput.Type;
+
+/** Verifier plugins emit pass, fail, or blocked; only projectOwner grants an exception waiver. */
+export const VerifierCriterionObservation = Schema.Struct({
+  criterionId: CriterionId,
+  expected: Schema.String,
+  observed: Schema.String,
+  verdict: Schema.Literals(["pass", "fail", "blocked"]),
+  executed: Schema.Boolean,
+  blockedCause: Schema.NullOr(BlockedCause),
+  artifactIds: Schema.Array(ArtifactId),
+});
+export type VerifierCriterionObservation = typeof VerifierCriterionObservation.Type;
+
+export const VerifierRunOutput = Schema.Struct({
+  pluginName: TrimmedNonEmptyString,
+  pluginVersion: TrimmedNonEmptyString,
+  platform: VerifierPlatform,
+  headRevision: TrimmedNonEmptyString,
+  buildId: TrimmedNonEmptyString,
+  templateRef: TrimmedNonEmptyString,
+  observations: Schema.Array(VerifierCriterionObservation),
+  recordedAtMs: NonNegativeInt,
+});
+export type VerifierRunOutput = typeof VerifierRunOutput.Type;
+
+export const FACTORY_PLUGIN_WS_METHODS = {
+  list: "factory.plugins.list",
+  bindProject: "factory.plugins.bindProject",
+  setEnabled: "factory.plugins.setEnabled",
+} as const;
+
+export const FactoryPluginsListInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  kind: Schema.optional(PluginKind),
+});
+export type FactoryPluginsListInput = typeof FactoryPluginsListInput.Type;
+
+export const FactoryPluginsListResult = Schema.Struct({
+  plugins: Schema.Array(PluginManifest),
+  bindings: Schema.Array(PluginProjectBinding),
+});
+export type FactoryPluginsListResult = typeof FactoryPluginsListResult.Type;
+
+export const FactoryPluginsBindProjectInput = Schema.Struct({
+  projectId: ProjectId,
+  pluginName: TrimmedNonEmptyString,
+  enabled: Schema.optional(Schema.Boolean),
+  config: Schema.Record(Schema.String, Schema.Json),
+  secretBindings: Schema.optional(Schema.Record(Schema.String, TrimmedNonEmptyString)),
+});
+export type FactoryPluginsBindProjectInput = typeof FactoryPluginsBindProjectInput.Type;
+
+export const FactoryPluginsBindProjectResult = Schema.Struct({
+  binding: PluginProjectBinding,
+});
+export type FactoryPluginsBindProjectResult = typeof FactoryPluginsBindProjectResult.Type;
+
+export const FactoryPluginsSetEnabledInput = Schema.Struct({
+  projectId: ProjectId,
+  pluginName: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+});
+export type FactoryPluginsSetEnabledInput = typeof FactoryPluginsSetEnabledInput.Type;
+
+export const FactoryPluginsSetEnabledResult = Schema.Struct({
+  binding: PluginProjectBinding,
+});
+export type FactoryPluginsSetEnabledResult = typeof FactoryPluginsSetEnabledResult.Type;
+
+export class FactoryPluginError extends Schema.TaggedError<FactoryPluginError>()(
+  "FactoryPluginError",
+  {
+    reason: Schema.Literals([
+      "not_found",
+      "not_permitted",
+      "invalid_manifest",
+      "invalid_config",
+      "store",
+      "unimplemented",
+    ]),
+    message: Schema.String,
+  },
+) {}

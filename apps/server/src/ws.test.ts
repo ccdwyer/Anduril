@@ -89,6 +89,7 @@ import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as FactoryCoordinator from "./factory/FactoryCoordinator.ts";
 import * as FactoryStockSendGate from "./factory/steering/FactoryStockSendGate.ts";
 import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
+import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
@@ -834,6 +835,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(CommandOutputHub.CommandOutputHub)({}),
   Layer.mock(FactoryCoordinator.FactoryCoordinator)({}),
   Layer.mock(SteeringRpc.SteeringRpc)({}),
+  B2Gateways.layerRpcStub,
   Layer.succeed(FactoryStockSendGate.FactoryStockSendGate, {
     guard: () => (dispatch) => dispatch,
   }),

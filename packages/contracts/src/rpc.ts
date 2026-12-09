@@ -39,6 +39,56 @@ import {
 } from "./factorySteeringRpc.ts";
 import { SteeringReceipt } from "./factorySteering.ts";
 import {
+  FACTORY_EVIDENCE_WS_METHODS,
+  FactoryEvidenceError,
+  FactoryEvidenceGetArtifactInput,
+  FactoryEvidenceGetArtifactResult,
+  FactoryEvidenceGetRunReportInput,
+  FactoryEvidenceGetRunReportResult,
+  FactoryEvidenceGrantExceptionInput,
+  FactoryEvidenceGrantExceptionResult,
+  FactoryEvidenceListArtifactsInput,
+  FactoryEvidenceListArtifactsResult,
+} from "./factoryEvidence.ts";
+import {
+  FACTORY_SNAPSHOT_WS_METHODS,
+  FactorySnapshotError,
+  FactorySnapshotsListByRunInput,
+  FactorySnapshotsListByRunResult,
+  FactorySnapshotsSetProjectConfigInput,
+  FactorySnapshotsSetProjectConfigResult,
+} from "./factorySnapshots.ts";
+import {
+  FACTORY_PLUGIN_WS_METHODS,
+  FactoryPluginError,
+  FactoryPluginsBindProjectInput,
+  FactoryPluginsBindProjectResult,
+  FactoryPluginsListInput,
+  FactoryPluginsListResult,
+  FactoryPluginsSetEnabledInput,
+  FactoryPluginsSetEnabledResult,
+} from "./factoryPlugins.ts";
+import {
+  FACTORY_PREVIEW_WS_METHODS,
+  FactoryPreviewError,
+  FactoryPreviewListByRequestInput,
+  FactoryPreviewListByRequestResult,
+  FactoryPreviewPublishResult,
+  FactoryPreviewReconcileInput,
+  FactoryPreviewReconcileResult,
+  PreviewPublishInput,
+} from "./factoryPreview.ts";
+import {
+  FACTORY_DECISION_WS_METHODS,
+  FactoryDecisionError,
+  FactoryDecisionsDecideInput,
+  FactoryDecisionsDecideResult,
+  FactoryDecisionsGetInput,
+  FactoryDecisionsGetResult,
+  FactoryDecisionsListForRequestInput,
+  FactoryDecisionsListForRequestResult,
+} from "./factoryDecisionsRpc.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -2754,6 +2804,95 @@ const WsFactorySteeringSetControlRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.setC
   error: Schema.Union([FactorySteeringSetControlRefused, EnvironmentAuthorizationError]),
 });
 
+// B2 evidence, snapshots, plugins, preview, and decisions
+const factoryEvidenceError = Schema.Union([FactoryEvidenceError, EnvironmentAuthorizationError]);
+const WsFactoryEvidenceListArtifactsRpc = Rpc.make(FACTORY_EVIDENCE_WS_METHODS.listArtifacts, {
+  payload: FactoryEvidenceListArtifactsInput,
+  success: FactoryEvidenceListArtifactsResult,
+  error: factoryEvidenceError,
+});
+const WsFactoryEvidenceGetArtifactRpc = Rpc.make(FACTORY_EVIDENCE_WS_METHODS.getArtifact, {
+  payload: FactoryEvidenceGetArtifactInput,
+  success: FactoryEvidenceGetArtifactResult,
+  error: factoryEvidenceError,
+});
+const WsFactoryEvidenceGetRunReportRpc = Rpc.make(FACTORY_EVIDENCE_WS_METHODS.getRunReport, {
+  payload: FactoryEvidenceGetRunReportInput,
+  success: FactoryEvidenceGetRunReportResult,
+  error: factoryEvidenceError,
+});
+const WsFactoryEvidenceGrantExceptionRpc = Rpc.make(FACTORY_EVIDENCE_WS_METHODS.grantException, {
+  payload: FactoryEvidenceGrantExceptionInput,
+  success: FactoryEvidenceGrantExceptionResult,
+  error: factoryEvidenceError,
+});
+
+const factorySnapshotError = Schema.Union([FactorySnapshotError, EnvironmentAuthorizationError]);
+const WsFactorySnapshotsListByRunRpc = Rpc.make(FACTORY_SNAPSHOT_WS_METHODS.listByRun, {
+  payload: FactorySnapshotsListByRunInput,
+  success: FactorySnapshotsListByRunResult,
+  error: factorySnapshotError,
+});
+const WsFactorySnapshotsSetProjectConfigRpc = Rpc.make(
+  FACTORY_SNAPSHOT_WS_METHODS.setProjectConfig,
+  {
+    payload: FactorySnapshotsSetProjectConfigInput,
+    success: FactorySnapshotsSetProjectConfigResult,
+    error: factorySnapshotError,
+  },
+);
+
+const factoryPluginError = Schema.Union([FactoryPluginError, EnvironmentAuthorizationError]);
+const WsFactoryPluginsListRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.list, {
+  payload: FactoryPluginsListInput,
+  success: FactoryPluginsListResult,
+  error: factoryPluginError,
+});
+const WsFactoryPluginsBindProjectRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.bindProject, {
+  payload: FactoryPluginsBindProjectInput,
+  success: FactoryPluginsBindProjectResult,
+  error: factoryPluginError,
+});
+const WsFactoryPluginsSetEnabledRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.setEnabled, {
+  payload: FactoryPluginsSetEnabledInput,
+  success: FactoryPluginsSetEnabledResult,
+  error: factoryPluginError,
+});
+
+const factoryPreviewError = Schema.Union([FactoryPreviewError, EnvironmentAuthorizationError]);
+const WsFactoryPreviewListByRequestRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.listByRequest, {
+  payload: FactoryPreviewListByRequestInput,
+  success: FactoryPreviewListByRequestResult,
+  error: factoryPreviewError,
+});
+const WsFactoryPreviewPublishRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.publish, {
+  payload: PreviewPublishInput,
+  success: FactoryPreviewPublishResult,
+  error: factoryPreviewError,
+});
+const WsFactoryPreviewReconcileRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.reconcile, {
+  payload: FactoryPreviewReconcileInput,
+  success: FactoryPreviewReconcileResult,
+  error: factoryPreviewError,
+});
+
+const factoryDecisionError = Schema.Union([FactoryDecisionError, EnvironmentAuthorizationError]);
+const WsFactoryDecisionsListForRequestRpc = Rpc.make(FACTORY_DECISION_WS_METHODS.listForRequest, {
+  payload: FactoryDecisionsListForRequestInput,
+  success: FactoryDecisionsListForRequestResult,
+  error: factoryDecisionError,
+});
+const WsFactoryDecisionsGetDecisionRpc = Rpc.make(FACTORY_DECISION_WS_METHODS.getDecision, {
+  payload: FactoryDecisionsGetInput,
+  success: FactoryDecisionsGetResult,
+  error: factoryDecisionError,
+});
+const WsFactoryDecisionsDecideRpc = Rpc.make(FACTORY_DECISION_WS_METHODS.decide, {
+  payload: FactoryDecisionsDecideInput,
+  success: FactoryDecisionsDecideResult,
+  error: factoryDecisionError,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3046,4 +3185,20 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactorySteeringEscalateRpc,
   WsFactorySteeringReleaseStopRpc,
   WsFactorySteeringSetControlRpc,
+  // B2 evidence, snapshots, plugins, preview, and decisions
+  WsFactoryEvidenceListArtifactsRpc,
+  WsFactoryEvidenceGetArtifactRpc,
+  WsFactoryEvidenceGetRunReportRpc,
+  WsFactoryEvidenceGrantExceptionRpc,
+  WsFactorySnapshotsListByRunRpc,
+  WsFactorySnapshotsSetProjectConfigRpc,
+  WsFactoryPluginsListRpc,
+  WsFactoryPluginsBindProjectRpc,
+  WsFactoryPluginsSetEnabledRpc,
+  WsFactoryPreviewListByRequestRpc,
+  WsFactoryPreviewPublishRpc,
+  WsFactoryPreviewReconcileRpc,
+  WsFactoryDecisionsListForRequestRpc,
+  WsFactoryDecisionsGetDecisionRpc,
+  WsFactoryDecisionsDecideRpc,
 ).middleware(RpcScopeAuthorization);

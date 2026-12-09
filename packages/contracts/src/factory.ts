@@ -148,6 +148,8 @@ export const FactoryLivenessPayload = Schema.Struct({
 export const FactoryEvidencePayload = Schema.Struct({
   type: Schema.Literal("evidence"),
   artifactRef: TrimmedNonEmptyString,
+  store: Schema.optional(Schema.Literals(["ambient", "verification"])),
+  snapshotId: Schema.optional(TrimmedNonEmptyString),
 });
 
 export const FactoryUnknownPayload = Schema.Struct({

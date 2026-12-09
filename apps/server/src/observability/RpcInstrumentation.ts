@@ -1,4 +1,9 @@
 import {
+  FACTORY_DECISION_WS_METHODS,
+  FACTORY_EVIDENCE_WS_METHODS,
+  FACTORY_PLUGIN_WS_METHODS,
+  FACTORY_PREVIEW_WS_METHODS,
+  FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
   FACTORY_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
@@ -304,6 +309,22 @@ const RPC_AGGREGATES = {
   [FACTORY_STEERING_WS_METHODS.escalate]: "factory",
   [FACTORY_STEERING_WS_METHODS.releaseStop]: "factory",
   [FACTORY_STEERING_WS_METHODS.setControl]: "factory",
+  // B2 evidence, snapshots, plugins, preview, and decisions
+  [FACTORY_EVIDENCE_WS_METHODS.listArtifacts]: "factory",
+  [FACTORY_EVIDENCE_WS_METHODS.getArtifact]: "factory",
+  [FACTORY_EVIDENCE_WS_METHODS.getRunReport]: "factory",
+  [FACTORY_EVIDENCE_WS_METHODS.grantException]: "factory",
+  [FACTORY_SNAPSHOT_WS_METHODS.listByRun]: "factory",
+  [FACTORY_SNAPSHOT_WS_METHODS.setProjectConfig]: "factory",
+  [FACTORY_PLUGIN_WS_METHODS.list]: "factory",
+  [FACTORY_PLUGIN_WS_METHODS.bindProject]: "factory",
+  [FACTORY_PLUGIN_WS_METHODS.setEnabled]: "factory",
+  [FACTORY_PREVIEW_WS_METHODS.listByRequest]: "factory",
+  [FACTORY_PREVIEW_WS_METHODS.publish]: "factory",
+  [FACTORY_PREVIEW_WS_METHODS.reconcile]: "factory",
+  [FACTORY_DECISION_WS_METHODS.listForRequest]: "factory",
+  [FACTORY_DECISION_WS_METHODS.getDecision]: "factory",
+  [FACTORY_DECISION_WS_METHODS.decide]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

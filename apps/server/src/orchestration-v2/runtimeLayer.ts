@@ -7,6 +7,7 @@ import * as FactoryStockSendGate from "../factory/steering/FactoryStockSendGate.
 import * as SteeringRuntime from "../factory/steering/SteeringRuntime.ts";
 import * as SteeringIdentity from "../factory/steering/SteeringIdentity.ts";
 import * as SteeringSignals from "../factory/steering/SteeringSignals.ts";
+import * as B2Runtime from "../factory/b2/B2Runtime.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -487,6 +488,7 @@ export const layerProduction = Layer.mergeAll(
   // B1 Steering: routing, acknowledgments and its startup work, on the same coordinator.
   SteeringRuntime.layerWorkers.pipe(Layer.provide(layerSteeringDependencies)),
   SteeringRuntime.layerRpc.pipe(Layer.provide(layerSteeringDependencies)),
+  B2Runtime.layer,
   FactoryStockSendGate.layer.pipe(Layer.provide(layerSteeringDependencies)),
   FactoryMonitor.layer.pipe(
     Layer.provide(

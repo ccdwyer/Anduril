@@ -70,6 +70,11 @@ import {
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
   OrchestrationGetTurnDiffError,
+  FACTORY_DECISION_WS_METHODS,
+  FACTORY_EVIDENCE_WS_METHODS,
+  FACTORY_PLUGIN_WS_METHODS,
+  FACTORY_PREVIEW_WS_METHODS,
+  FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
   FACTORY_WS_METHODS,
   FactoryActivityError,
@@ -148,6 +153,7 @@ import {
   clientScheduledTasks,
 } from "./factory/builder/ClientProvenance.ts";
 import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
+import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -1612,6 +1618,7 @@ export const layerWsRpc = (
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const factoryCoordinator = yield* FactoryCoordinator.FactoryCoordinator;
       const steeringRpc = yield* SteeringRpc.SteeringRpc;
+      const b2Rpc = yield* B2Gateways.B2RpcGateway;
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2579,6 +2586,35 @@ export const layerWsRpc = (
           steeringRpc.releaseStop(input, currentSession),
         [FACTORY_STEERING_WS_METHODS.setControl]: (input) =>
           steeringRpc.setControl(input, currentSession),
+        // B2 evidence, snapshots, plugins, preview, and decisions
+        [FACTORY_EVIDENCE_WS_METHODS.listArtifacts]: (input) =>
+          b2Rpc.listArtifacts(input, currentSession),
+        [FACTORY_EVIDENCE_WS_METHODS.getArtifact]: (input) =>
+          b2Rpc.getArtifact(input, currentSession),
+        [FACTORY_EVIDENCE_WS_METHODS.getRunReport]: (input) =>
+          b2Rpc.getRunReport(input, currentSession),
+        [FACTORY_EVIDENCE_WS_METHODS.grantException]: (input) =>
+          b2Rpc.grantException(input, currentSession),
+        [FACTORY_SNAPSHOT_WS_METHODS.listByRun]: (input) =>
+          b2Rpc.listSnapshotsByRun(input, currentSession),
+        [FACTORY_SNAPSHOT_WS_METHODS.setProjectConfig]: (input) =>
+          b2Rpc.setSnapshotProjectConfig(input, currentSession),
+        [FACTORY_PLUGIN_WS_METHODS.list]: (input) => b2Rpc.listPlugins(input, currentSession),
+        [FACTORY_PLUGIN_WS_METHODS.bindProject]: (input) =>
+          b2Rpc.bindPluginProject(input, currentSession),
+        [FACTORY_PLUGIN_WS_METHODS.setEnabled]: (input) =>
+          b2Rpc.setPluginEnabled(input, currentSession),
+        [FACTORY_PREVIEW_WS_METHODS.listByRequest]: (input) =>
+          b2Rpc.listPreviewsByRequest(input, currentSession),
+        [FACTORY_PREVIEW_WS_METHODS.publish]: (input) =>
+          b2Rpc.publishPreview(input, currentSession),
+        [FACTORY_PREVIEW_WS_METHODS.reconcile]: (input) =>
+          b2Rpc.reconcilePreview(input, currentSession),
+        [FACTORY_DECISION_WS_METHODS.listForRequest]: (input) =>
+          b2Rpc.listDecisionsForRequest(input, currentSession),
+        [FACTORY_DECISION_WS_METHODS.getDecision]: (input) =>
+          b2Rpc.getDecision(input, currentSession),
+        [FACTORY_DECISION_WS_METHODS.decide]: (input) => b2Rpc.decide(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
