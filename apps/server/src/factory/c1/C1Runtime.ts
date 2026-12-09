@@ -1,15 +1,181 @@
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import * as CheckpointRpc from "../fleet/checkpoints/CheckpointRpc.ts";
+import * as CheckpointStore from "../fleet/checkpoints/CheckpointStore.ts";
+import * as IsolationProbe from "../fleet/isolation/IsolationProbe.ts";
+import * as LeaseFenceVerifier from "../fleet/leases/LeaseFenceVerifier.ts";
+import * as LeaseStore from "../fleet/leases/LeaseStore.ts";
+import * as FleetRegistryRpc from "../fleet/registry/FleetRegistryRpc.ts";
+import * as WorkerAuthMiddleware from "../fleet/registry/WorkerAuthMiddleware.ts";
+import * as WorkerHttpHandler from "../fleet/registry/WorkerHttpHandler.ts";
+import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
+import * as FleetScheduler from "../fleet/scheduler/FleetScheduler.ts";
+import * as SchedulerRpc from "../fleet/scheduler/SchedulerRpc.ts";
+import * as WorkerAgent from "../fleet/worker/WorkerAgent.ts";
+import * as ProjectAccessGuard from "../roles/ProjectAccessGuard.ts";
+import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
+import * as RolesRpc from "../roles/RolesRpc.ts";
+import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import * as C1Gateways from "./ports/C1Gateways.ts";
-import * as LeaseFenceVerifierPort from "./ports/LeaseFenceVerifierPort.ts";
+
+export interface C1RuntimeOptions {
+  readonly workerRegistry?: WorkerRegistry.WorkerRegistryOptions;
+  readonly leaseStore?: LeaseStore.LeaseStoreOptions;
+  readonly leaseFenceVerifier?: LeaseFenceVerifier.LeaseFenceVerifierOptions;
+  readonly projectRoleStore?: ProjectRoleStore.ProjectRoleStoreOptions;
+  readonly checkpointStore?: CheckpointStore.CheckpointStoreOptions;
+  readonly isolationProbe?: IsolationProbe.IsolationProbeOptions;
+  readonly workerAgent?: WorkerAgent.WorkerAgentOptions;
+}
+
+const layerRpcGateway = Layer.effect(
+  C1Gateways.C1RpcGateway,
+  Effect.gen(function* () {
+    const fleetRegistry = yield* FleetRegistryRpc.FleetRegistryRpc;
+    const roles = yield* RolesRpc.RolesRpc;
+    const scheduler = yield* SchedulerRpc.SchedulerRpc;
+    const checkpoints = yield* CheckpointRpc.CheckpointRpc;
+
+    return C1Gateways.C1RpcGateway.of({
+      listWorkers: fleetRegistry.listWorkers,
+      enrollWorker: fleetRegistry.enrollWorker,
+      updateLabels: fleetRegistry.updateLabels,
+      drainWorker: fleetRegistry.drainWorker,
+      revokeWorker: fleetRegistry.revokeWorker,
+      listLeases: fleetRegistry.listLeases,
+      getSchedulerState: scheduler.getSchedulerState,
+      getRequestPlacement: scheduler.getRequestPlacement,
+      whoami: roles.whoami,
+      listProjectMembers: roles.listProjectMembers,
+      setProjectRole: roles.setProjectRole,
+      revokeProjectRole: roles.revokeProjectRole,
+      listCheckpointsForRequest: checkpoints.listForRequest,
+      getCheckpoint: checkpoints.getCheckpoint,
+    });
+  }),
+);
 
 /**
- * Wave 0 Milestone C1 runtime composition.
- * Provides stub WS RPC and worker HTTP gateways plus the single-host pass-through lease fence
- * verifier so all B1/B2 behavior remains unchanged until C1 Wave 2 wires live Builder 1/2/3 layers.
+ * Composes live SQLite-backed C1 fleet services across registry, leases, roles, scheduler,
+ * checkpoints, isolation probe, and worker HTTP/RPC gateways, sharing `FactoryCoordinator.layer`.
  */
-export const layer = Layer.mergeAll(
-  C1Gateways.layerRpcStub,
-  C1Gateways.layerWorkerHttpStub,
-  LeaseFenceVerifierPort.layerPassThrough,
-);
+export const layerWith = (options: C1RuntimeOptions = {}) => {
+  const layerWorkerRegistry =
+    options.workerRegistry === undefined
+      ? WorkerRegistry.layer
+      : WorkerRegistry.layerWith(options.workerRegistry);
+
+  const layerLeaseStore = (
+    options.leaseStore === undefined ? LeaseStore.layer : LeaseStore.layerWith(options.leaseStore)
+  ).pipe(Layer.provide(layerWorkerRegistry));
+
+  const layerLeaseFenceVerifier = (
+    options.leaseFenceVerifier === undefined
+      ? LeaseFenceVerifier.layer
+      : LeaseFenceVerifier.layerWith(options.leaseFenceVerifier)
+  ).pipe(Layer.provide(Layer.mergeAll(layerLeaseStore, layerWorkerRegistry)));
+
+  const layerProjectRoles =
+    options.projectRoleStore === undefined
+      ? ProjectRoleStore.layer
+      : ProjectRoleStore.layerWith(options.projectRoleStore);
+
+  const layerProjectAccessGuard = ProjectAccessGuard.layer.pipe(Layer.provide(layerProjectRoles));
+
+  const layerScheduler = FleetScheduler.liveLayer.pipe(
+    Layer.provide(Layer.mergeAll(layerWorkerRegistry, FactoryCoordinator.layer)),
+  );
+
+  const layerCheckpoints = (
+    options.checkpointStore === undefined
+      ? CheckpointStore.liveLayer
+      : CheckpointStore.liveLayerWith(options.checkpointStore)
+  ).pipe(Layer.provide(Layer.mergeAll(layerWorkerRegistry, layerLeaseStore)));
+
+  const layerIsolationProbe =
+    options.isolationProbe === undefined
+      ? IsolationProbe.layer
+      : IsolationProbe.makeLayer(options.isolationProbe);
+
+  const layerWorkerAgent = (
+    options.workerAgent === undefined
+      ? WorkerAgent.layer
+      : WorkerAgent.makeLayer(options.workerAgent)
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(layerWorkerRegistry, layerLeaseStore, layerCheckpoints, layerIsolationProbe),
+    ),
+  );
+
+  const layerWorkerAuth = WorkerAuthMiddleware.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerWorkerRegistry, layerLeaseStore)),
+  );
+
+  const layerWorkerHttp = WorkerHttpHandler.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerWorkerRegistry, layerLeaseStore, layerCheckpoints, layerWorkerAuth),
+    ),
+  );
+
+  const layerWorkerHttpGateway = WorkerHttpHandler.gatewayLayer.pipe(
+    Layer.provide(layerWorkerHttp),
+  );
+
+  const layerFleetRegistryRpc = FleetRegistryRpc.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerWorkerRegistry,
+        layerLeaseStore,
+        SteeringIdentity.layer,
+        layerProjectRoles,
+      ),
+    ),
+  );
+
+  const layerRolesRpc = RolesRpc.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerProjectRoles, layerProjectAccessGuard)),
+  );
+
+  const layerSchedulerRpc = SchedulerRpc.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerScheduler, layerProjectRoles, layerWorkerRegistry)),
+  );
+
+  const layerCheckpointRpc = CheckpointRpc.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerCheckpoints, layerProjectRoles)),
+  );
+
+  const layerGateways = Layer.mergeAll(
+    layerRpcGateway.pipe(
+      Layer.provide(
+        Layer.mergeAll(layerFleetRegistryRpc, layerRolesRpc, layerSchedulerRpc, layerCheckpointRpc),
+      ),
+    ),
+    layerWorkerHttpGateway,
+  );
+
+  return Layer.mergeAll(
+    layerGateways,
+    layerWorkerRegistry,
+    layerLeaseStore,
+    layerLeaseFenceVerifier,
+    layerProjectRoles,
+    layerProjectAccessGuard,
+    layerScheduler,
+    layerCheckpoints,
+    layerIsolationProbe,
+    layerWorkerAgent,
+    layerWorkerAuth,
+    layerWorkerHttp,
+    layerFleetRegistryRpc,
+    layerRolesRpc,
+    layerSchedulerRpc,
+    layerCheckpointRpc,
+  );
+};
+
+/**
+ * Live Milestone C1 runtime layer mounted in `apps/server/src/orchestration-v2/runtimeLayer.ts`.
+ */
+export const layer = layerWith();
