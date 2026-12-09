@@ -51,8 +51,14 @@ export const LIVE_VIEWING_ADMIN_ROLES: ReadonlySet<FactoryProjectRole> = new Set
   "workflow_admin",
 ]);
 
+/** Roles permitted to revoke viewer grants/sessions (`S4-09`). */
+const LIVE_VIEWING_REVOKE_ROLES: ReadonlySet<FactoryProjectRole> = new Set(["owner", "operator"]);
+
 const hasAdminRole = (roles: ReadonlyArray<FactoryProjectRole>): boolean =>
   roles.some((role) => LIVE_VIEWING_ADMIN_ROLES.has(role));
+
+const hasRevokeRole = (roles: ReadonlyArray<FactoryProjectRole>): boolean =>
+  roles.some((role) => LIVE_VIEWING_REVOKE_ROLES.has(role));
 
 const TOKEN_PREFIX = "lv_tok_";
 const textEncoder = new TextEncoder();
@@ -60,6 +66,10 @@ const textEncoder = new TextEncoder();
 const sha256Hex = (input: string | Uint8Array): Sha256Hex =>
   NodeCrypto.createHash("sha256").update(input).digest("hex");
 
+/**
+ * Normalizes an HMAC key. When no secret is provided, generates a random 32-byte per-process key
+ * (so outstanding short-lived media grants are invalidated on server restart; see S4-24).
+ */
 const normalizeHmacKey = (secret?: string | Uint8Array): Uint8Array => {
   if (secret === undefined) {
     return NodeCrypto.randomBytes(32);
@@ -175,13 +185,18 @@ export interface LiveViewingRevocationLogEntry {
 export interface LiveViewingPolicyServiceOptions {
   /**
    * Optional HMAC signing key for short-lived media grants.
-   * Defaults to a cryptographically random 32-byte key per service instance.
+   * Defaults to a cryptographically random 32-byte key per service instance (grants do not survive restarts).
    */
   readonly hmacSecret?: string | Uint8Array;
   /** Optional default TTL override (must stay within 1..MAX_MEDIA_GRANT_TTL_MS). */
   readonly defaultGrantTtlMs?: number;
   /** Optional clock override for deterministic tests. */
   readonly now?: () => number;
+  /**
+   * Opt-in test escape hatch allowing policy checks when neither `OrgRolePolicyPort` nor
+   * `ProjectRolePort` is provided. Production MUST fail closed (`false` / omitted).
+   */
+  readonly allowMissingRolePolicyForTests?: boolean;
 }
 
 export type LiveViewingPolicyServiceShape = LiveViewingPolicyPort["Service"] & {
@@ -312,6 +327,57 @@ export const makeLiveViewingPolicyService = Effect.fn("LiveViewingPolicyService.
     },
   );
 
+  const checkActorProjectRole = Effect.fn("LiveViewingPolicyService.checkActorProjectRole")(
+    function* (
+      actorId: SteeringAuthorId,
+      projectId: ProjectId,
+      predicate: (roles: ReadonlyArray<FactoryProjectRole>) => boolean,
+      operationLabel: string,
+      actorRoles?: ReadonlyArray<FactoryProjectRole>,
+    ): Effect.fn.Return<boolean, FactoryLiveViewingError> {
+      const orgRolePolicyOpt = yield* resolveOrgRolePolicy();
+      if (Option.isSome(orgRolePolicyOpt)) {
+        const decision = yield* orgRolePolicyOpt.value
+          .authorize({
+            actorId,
+            projectId,
+            action: "read_request",
+          })
+          .pipe(Effect.mapError(mapStorageError(operationLabel, projectId)));
+        return decision.allowed && predicate(decision.matchedRoles);
+      }
+
+      const projectRolesOpt = yield* resolveProjectRoles();
+      if (Option.isSome(projectRolesOpt)) {
+        const principalOpt = yield* projectRolesOpt.value
+          .resolveActor({ subject: actorId, scopes: [] })
+          .pipe(Effect.mapError(mapStorageError(operationLabel, projectId)));
+        if (Option.isSome(principalOpt)) {
+          if (principalOpt.value.globalOperator) {
+            return true;
+          }
+          return predicate(principalOpt.value.rolesByProject[projectId] ?? []);
+        }
+
+        const members = yield* projectRolesOpt.value
+          .listProjectMembers(projectId)
+          .pipe(Effect.mapError(mapStorageError(operationLabel, projectId)));
+        const matched = members.find((member) => member.actorId === actorId);
+        return matched !== undefined && predicate(matched.roles);
+      }
+
+      if (options.allowMissingRolePolicyForTests === true) {
+        if (actorRoles !== undefined) {
+          return predicate(actorRoles);
+        }
+        return true;
+      }
+
+      // Fail closed in production when no role policy service is configured (S4-23).
+      return false;
+    },
+  );
+
   const canActorToggleProjectSetting = Effect.fn(
     "LiveViewingPolicyService.canActorToggleProjectSetting",
   )(function* (
@@ -319,43 +385,30 @@ export const makeLiveViewingPolicyService = Effect.fn("LiveViewingPolicyService.
     projectId: ProjectId,
     actorRoles?: ReadonlyArray<FactoryProjectRole>,
   ): Effect.fn.Return<boolean, FactoryLiveViewingError> {
-    const orgRolePolicyOpt = yield* resolveOrgRolePolicy();
-    if (Option.isSome(orgRolePolicyOpt)) {
-      const decision = yield* orgRolePolicyOpt.value
-        .authorize({
-          actorId,
-          projectId,
-          action: "read_request",
-        })
-        .pipe(Effect.mapError(mapStorageError("Authorize project live-viewing toggle", projectId)));
-      return decision.allowed && hasAdminRole(decision.matchedRoles);
-    }
-
-    const projectRolesOpt = yield* resolveProjectRoles();
-    if (Option.isSome(projectRolesOpt)) {
-      const principalOpt = yield* projectRolesOpt.value
-        .resolveActor({ subject: actorId, scopes: [] })
-        .pipe(Effect.mapError(mapStorageError("Resolve actor roles for toggle", projectId)));
-      if (Option.isSome(principalOpt)) {
-        if (principalOpt.value.globalOperator) {
-          return true;
-        }
-        return hasAdminRole(principalOpt.value.rolesByProject[projectId] ?? []);
-      }
-
-      const members = yield* projectRolesOpt.value
-        .listProjectMembers(projectId)
-        .pipe(Effect.mapError(mapStorageError("List project members for toggle", projectId)));
-      const matched = members.find((member) => member.actorId === actorId);
-      return matched !== undefined && hasAdminRole(matched.roles);
-    }
-
-    if (actorRoles !== undefined) {
-      return hasAdminRole(actorRoles);
-    }
-
-    return true;
+    return yield* checkActorProjectRole(
+      actorId,
+      projectId,
+      hasAdminRole,
+      "Authorize project live-viewing toggle",
+      actorRoles,
+    );
   });
+
+  const canActorRevokeViewer = Effect.fn("LiveViewingPolicyService.canActorRevokeViewer")(
+    function* (
+      actorId: SteeringAuthorId,
+      projectId: ProjectId,
+      actorRoles?: ReadonlyArray<FactoryProjectRole>,
+    ): Effect.fn.Return<boolean, FactoryLiveViewingError> {
+      return yield* checkActorProjectRole(
+        actorId,
+        projectId,
+        hasRevokeRole,
+        "Authorize live-viewing viewer revocation",
+        actorRoles,
+      );
+    },
+  );
 
   const getProjectSetting: LiveViewingPolicyPort["Service"]["getProjectSetting"] = Effect.fn(
     "LiveViewingPolicyService.getProjectSetting",
@@ -599,7 +652,12 @@ export const makeLiveViewingPolicyService = Effect.fn("LiveViewingPolicyService.
           );
       }
 
-      return true;
+      if (options.allowMissingRolePolicyForTests === true) {
+        return true;
+      }
+
+      // Fail closed when neither OrgRolePolicyPort nor ProjectRolePort is available (S4-23).
+      return false;
     });
 
   const issueMediaGrant: LiveViewingPolicyPort["Service"]["issueMediaGrant"] = Effect.fn(
@@ -753,6 +811,14 @@ export const makeLiveViewingPolicyService = Effect.fn("LiveViewingPolicyService.
       const runId = FactoryRunId.make(row.run_id);
       const viewerId = SteeringAuthorId.make(row.viewer_id);
 
+      if (input.expectedViewerId !== undefined && viewerId !== input.expectedViewerId) {
+        return yield* new FactoryLiveViewingError({
+          reason: "unauthorized",
+          projectId,
+          message: `Media grant ${row.grant_id} is bound to viewer ${viewerId} and cannot be used by ${input.expectedViewerId}.`,
+        });
+      }
+
       const setting = yield* getProjectSetting(projectId);
       if (!setting.enabled) {
         return yield* new FactoryLiveViewingError({
@@ -853,6 +919,15 @@ export const makeLiveViewingPolicyService = Effect.fn("LiveViewingPolicyService.
   const revokeViewer: LiveViewingPolicyPort["Service"]["revokeViewer"] = Effect.fn(
     "LiveViewingPolicyService.revokeViewer",
   )(function* (input: RevokeViewerInput) {
+    const permitted = yield* canActorRevokeViewer(input.actorId, input.projectId, input.actorRoles);
+    if (!permitted) {
+      return yield* new FactoryLiveViewingError({
+        reason: "unauthorized",
+        projectId: input.projectId,
+        message: `Actor ${input.actorId} is not permitted to revoke live viewing viewers on project ${input.projectId}.`,
+      });
+    }
+
     const nowMs = yield* resolveTimestampMs(input.nowMs, input.projectId);
     const reason =
       input.reason !== undefined && input.reason.trim().length > 0

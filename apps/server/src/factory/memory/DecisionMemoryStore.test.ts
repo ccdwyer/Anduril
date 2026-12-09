@@ -378,4 +378,91 @@ describe("DecisionMemoryStore (F-1)", () => {
       assert.strictEqual(reEnabled.updatedAtMs, 43_000);
     }).pipe(Effect.provide(testLayer));
   });
+
+  it.effect(
+    "S4-15 & S4-16: prevents stale post-purge cache re-poisoning, bounds cache size via LRU, keeps project_id immutable, and keeps supersession monotonic",
+    () => {
+      let invalidateOnRead = false;
+      let storeHandle: DecisionMemoryStore["Service"] | undefined;
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const storeLayer = memoryStoreLayerWith({
+        maxCacheEntries: 32,
+        onBeforeCacheSet: () =>
+          Effect.sync(() => {
+            if (invalidateOnRead) {
+              invalidateOnRead = false;
+              storeHandle?.invalidateCache(SteeringDecisionId.make("dec-race-1"), PROJECT_ALPHA);
+            }
+          }),
+      }).pipe(Layer.provide(sqlite));
+      const testLayer = Layer.mergeAll(sqlite, storeLayer);
+
+      return Effect.gen(function* () {
+        yield* runMemoryMigrations();
+        const store = yield* DecisionMemoryStore;
+        storeHandle = store;
+
+        const targetId = SteeringDecisionId.make("dec-race-1");
+        yield* store.indexDecision(
+          makeDecision({
+            decisionId: targetId,
+            projectId: PROJECT_ALPHA,
+            rationale: "Race canary decision for cache generation test",
+          }),
+        );
+
+        // Interleave invalidation between SQL read and cache set -> MUST NOT populate stale cache!
+        invalidateOnRead = true;
+        yield* store.retrieveForContext({
+          projectId: PROJECT_ALPHA,
+          actorId: SteeringAuthorId.make("owner-alpha"),
+          query: "Race",
+        });
+        assert.strictEqual(store.getCacheSize(), 0);
+
+        // 200 distinct queries stay bounded at maxCacheEntries (32).
+        for (let i = 0; i < 200; i += 1) {
+          yield* store.retrieveForContext({
+            projectId: PROJECT_ALPHA,
+            actorId: SteeringAuthorId.make("owner-alpha"),
+            query: `distinct_query_${i}`,
+          });
+        }
+        assert.isAtMost(store.getCacheSize(), 32);
+
+        // S4-16: Supersession is strictly monotonic — re-indexing as current MUST NOT resurrect!
+        const replacementId = SteeringDecisionId.make("dec-replacement-1");
+        yield* store.markSuperseded(PROJECT_ALPHA, targetId, replacementId);
+        const reindexed = yield* store.indexDecision(
+          makeDecision({
+            decisionId: targetId,
+            projectId: PROJECT_ALPHA,
+            rationale: "Attempted resurrection as current",
+            state: "current",
+            supersededBy: null,
+          }),
+        );
+        assert.strictEqual(reindexed.state, "superseded");
+        assert.strictEqual(reindexed.supersededBy, replacementId);
+
+        const retrieved = yield* store.retrieveForContext({
+          projectId: PROJECT_ALPHA,
+          actorId: SteeringAuthorId.make("owner-alpha"),
+        });
+        assert.isFalse(retrieved.currentDecisions.some((d) => d.decisionId === targetId));
+
+        // S4-16: Re-indexing an existing decision under another projectId MUST fail!
+        const rehomeExit = yield* Effect.exit(
+          store.indexDecision(
+            makeDecision({
+              decisionId: targetId,
+              projectId: PROJECT_BETA,
+              rationale: "Cross-project hijack attempt",
+            }),
+          ),
+        );
+        assert.isTrue(Exit.isFailure(rehomeExit));
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
 });

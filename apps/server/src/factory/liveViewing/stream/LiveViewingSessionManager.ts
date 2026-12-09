@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Cryptographically random 128-bit session IDs and server-side SHA-256 frame digests.
+import * as NodeCrypto from "node:crypto";
+
 import {
   FactoryLiveViewingError,
   type FactoryRunId,
@@ -56,8 +59,22 @@ export interface LiveViewingStoredFramePayload {
   readonly payloadBytes: Uint8Array | null;
 }
 
+const DEFAULT_MAX_SESSION_LIFETIME_MS = 3_600_000 as const;
+const DEFAULT_STALL_TIMEOUT_MS = 30_000 as const;
+const DEFAULT_TERMINAL_RETENTION_MS = 60_000 as const;
+const SUBSCRIBER_QUEUE_CAPACITY = 64 as const;
+
+const sha256Hex = (bytes: Uint8Array): string =>
+  NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+
 export interface LiveViewingSessionManagerOptions {
   readonly defaultStaticFrameThreshold?: number;
+  /** Maximum lifetime of an active live viewing session before automatic termination (default 1h). */
+  readonly maxSessionLifetimeMs?: number;
+  /** Duration without frames before an active session transitions to `disconnected_fallback` (default 30s). */
+  readonly stallTimeoutMs?: number;
+  /** Grace period after termination before the session metadata is pruned from memory (default 60s). */
+  readonly terminalRetentionMs?: number;
 }
 
 type LiveViewingStreamService = LiveViewingStreamPort["Service"];
@@ -106,25 +123,99 @@ export class LiveViewingSessionManager extends Context.Service<
 interface SessionRecord {
   view: LiveViewingSessionView;
   lastFramePayloadBytes: Uint8Array | null;
+  sourceChangeLocked: boolean;
+  lastActivityAtMs: number;
+  expiresAtMs: number;
+  terminatedAtMs: number | null;
 }
 
 const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
   options: LiveViewingSessionManagerOptions = {},
 ) {
   const policy = yield* LiveViewingPolicyPort;
+  const managerClock = yield* Clock.Clock;
   // Consulted optionally so Wave 2 wiring can provide LiveViewingRelayPort alongside the manager.
   yield* Effect.serviceOption(LiveViewingRelayPort);
 
   const defaultStaticFrameThreshold =
     options.defaultStaticFrameThreshold ?? DEFAULT_STATIC_FRAME_THRESHOLD;
+  const maxSessionLifetimeMs = options.maxSessionLifetimeMs ?? DEFAULT_MAX_SESSION_LIFETIME_MS;
+  const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
+  const terminalRetentionMs = options.terminalRetentionMs ?? DEFAULT_TERMINAL_RETENTION_MS;
 
   const sessionsById = new Map<LiveViewingSessionId, SessionRecord>();
   const subscribersBySessionId = new Map<
     LiveViewingSessionId,
     Set<Queue.Queue<LiveViewingSessionEvent, Cause.Done>>
   >();
-  let sessionSeq = 0;
   let rejectedViewerInputCount = 0;
+
+  const clearFramePayloadBytes = (record: SessionRecord): void => {
+    if (record.lastFramePayloadBytes !== null) {
+      record.lastFramePayloadBytes.fill(0);
+      record.lastFramePayloadBytes = null;
+    }
+  };
+
+  const evaluateLifecycleForRecord = (record: SessionRecord, nowMs: number): boolean => {
+    if (isTerminalStreamState(record.view.state)) {
+      if (
+        record.terminatedAtMs !== null &&
+        terminalRetentionMs >= 0 &&
+        nowMs - record.terminatedAtMs >= terminalRetentionMs
+      ) {
+        clearFramePayloadBytes(record);
+        sessionsById.delete(record.view.sessionId);
+        return false;
+      }
+      return true;
+    }
+
+    if (maxSessionLifetimeMs > 0 && nowMs >= record.expiresAtMs) {
+      terminateRecordInternal(record, "revoked", "session_ttl_expired", nowMs);
+      return true;
+    }
+
+    if (
+      stallTimeoutMs > 0 &&
+      record.view.state === "active" &&
+      nowMs - record.lastActivityAtMs >= stallTimeoutMs
+    ) {
+      const stalled = applyStreamEvent(record.view, {
+        kind: "disconnect",
+        fallbackToLastFrame: true,
+        detail: "frame_stall_timeout",
+        sourceChangeLocked: record.sourceChangeLocked,
+        nowMs,
+      });
+      if (stalled._tag === "Accepted") {
+        record.view = stalled.nextSession;
+        record.sourceChangeLocked = stalled.sourceChangeLocked;
+        broadcastEvent(record.view.sessionId, {
+          kind: "state",
+          session: stalled.nextSession,
+          occurredAtMs: nowMs,
+          detail: "frame_stall_timeout",
+        });
+      }
+    }
+
+    return true;
+  };
+
+  const pruneExpiredTerminalSessions = (nowMs: number): void => {
+    for (const record of Array.from(sessionsById.values())) {
+      if (
+        isTerminalStreamState(record.view.state) &&
+        record.terminatedAtMs !== null &&
+        terminalRetentionMs >= 0 &&
+        nowMs - record.terminatedAtMs >= terminalRetentionMs
+      ) {
+        clearFramePayloadBytes(record);
+        sessionsById.delete(record.view.sessionId);
+      }
+    }
+  };
 
   const requireRecord = Effect.fn("LiveViewingSessionManager.requireRecord")(function* (
     sessionId: LiveViewingSessionId,
@@ -175,6 +266,7 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     reason: "revoked" | "disabled_by_project",
     detail: string | undefined,
     nowMs: number,
+    clockNowMs: number = nowMs,
   ): LiveViewingSessionView => {
     const updated = applySessionTermination(record.view, {
       reason,
@@ -182,13 +274,16 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
       nowMs,
     });
     record.view = updated;
+    record.terminatedAtMs = record.terminatedAtMs ?? clockNowMs;
+    clearFramePayloadBytes(record);
     broadcastTerminationAndClose(updated.sessionId, updated, nowMs, updated.endReason);
     return updated;
   };
 
   const handleRevocationEvent = Effect.fn("LiveViewingSessionManager.handleRevocationEvent")(
     (event: LiveViewingRevocationEvent) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        const clockNowMs = yield* managerClock.currentTimeMillis;
         let terminatedCount = 0;
         for (const record of sessionsById.values()) {
           const view = record.view;
@@ -197,7 +292,13 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
           if (event.kind === "viewer_revoked") {
             if (view.viewerId !== event.viewerId) continue;
             if (event.runId !== null && view.runId !== event.runId) continue;
-            terminateRecordInternal(record, "revoked", event.reason, event.occurredAtMs);
+            terminateRecordInternal(
+              record,
+              "revoked",
+              event.reason,
+              event.occurredAtMs,
+              clockNowMs,
+            );
             terminatedCount += 1;
           } else {
             terminateRecordInternal(
@@ -205,6 +306,7 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
               "disabled_by_project",
               event.reason,
               event.occurredAtMs,
+              clockNowMs,
             );
             terminatedCount += 1;
           }
@@ -230,15 +332,19 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
   const startSession: LiveViewingSessionManagerService["startSession"] = Effect.fn(
     "LiveViewingSessionManager.startSession",
   )(function* (input: StartLiveViewingSessionInput) {
-    const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+    const clockNowMs = yield* managerClock.currentTimeMillis;
+    const nowMs = input.nowMs ?? clockNowMs;
+    pruneExpiredTerminalSessions(clockNowMs);
     const grant = yield* policy.validateAndConsumeGrant({
       grantId: input.grantId,
       accessToken: input.accessToken,
+      ...(input.expectedViewerId !== undefined ? { expectedViewerId: input.expectedViewerId } : {}),
       nowMs,
     });
 
-    sessionSeq += 1;
-    const sessionId = LiveViewingSessionId.make(`lv-session-${sessionSeq}`);
+    const sessionId = LiveViewingSessionId.make(
+      `lv-session-${NodeCrypto.randomBytes(16).toString("hex")}`,
+    );
     const view = createInitialSession({
       sessionId,
       projectId: grant.projectId,
@@ -252,6 +358,10 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     sessionsById.set(sessionId, {
       view,
       lastFramePayloadBytes: null,
+      sourceChangeLocked: false,
+      lastActivityAtMs: clockNowMs,
+      expiresAtMs: clockNowMs + maxSessionLifetimeMs,
+      terminatedAtMs: null,
     });
     return view;
   });
@@ -260,16 +370,38 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     "LiveViewingSessionManager.pushFrame",
   )(function* (input: PushLiveViewingFrameInput) {
     const record = yield* requireRecord(input.sessionId);
-    const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+    const clockNowMs = yield* managerClock.currentTimeMillis;
+    const nowMs = input.nowMs ?? clockNowMs;
+    if (
+      !isTerminalStreamState(record.view.state) &&
+      maxSessionLifetimeMs > 0 &&
+      clockNowMs >= record.expiresAtMs
+    ) {
+      terminateRecordInternal(record, "revoked", "session_ttl_expired", clockNowMs);
+    }
+
+    // Recompute contentSha256 server-side whenever payloadBytes are supplied so frozen-frame
+    // detection never trusts producer-declared hashes (S4-14).
+    const effectiveFrame: LiveViewingFrameMeta =
+      input.payloadBytes !== undefined
+        ? {
+            ...input.frame,
+            contentSha256: sha256Hex(input.payloadBytes),
+            byteLength: input.payloadBytes.byteLength,
+          }
+        : input.frame;
+
     const result = applyFramePush(record.view, {
-      frame: input.frame,
+      frame: effectiveFrame,
       nowMs,
       staticFrameThreshold: input.staticFrameThreshold ?? defaultStaticFrameThreshold,
+      sourceChangeLocked: record.sourceChangeLocked,
     });
 
     if (result._tag === "Rejected") {
       // Persist source_change_stopped state transition without replacing lastFrame or payloadBytes.
       record.view = result.nextSession;
+      record.sourceChangeLocked = result.sourceChangeLocked;
       if (result.stateChanged) {
         broadcastEvent(input.sessionId, {
           kind: "state",
@@ -282,6 +414,8 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     }
 
     record.view = result.nextSession;
+    record.sourceChangeLocked = result.sourceChangeLocked;
+    record.lastActivityAtMs = clockNowMs;
     if (result.frameChanged) {
       record.lastFramePayloadBytes =
         input.payloadBytes !== undefined ? new Uint8Array(input.payloadBytes) : null;
@@ -300,15 +434,19 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
       input: AuthorizeCaptureSourceInput,
     ) {
       const record = yield* requireRecord(input.sessionId);
-      const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+      const clockNowMs = yield* managerClock.currentTimeMillis;
+      const nowMs = input.nowMs ?? clockNowMs;
       const result = applyCaptureSourceAuthorization(record.view, {
         captureSourceId: input.captureSourceId,
+        sourceChangeLocked: record.sourceChangeLocked,
         nowMs,
       });
       if (result._tag === "Rejected") {
         return yield* result.error;
       }
       record.view = result.nextSession;
+      record.sourceChangeLocked = result.sourceChangeLocked;
+      record.lastActivityAtMs = clockNowMs;
       broadcastEvent(input.sessionId, {
         kind: "state",
         session: result.nextSession,
@@ -322,7 +460,8 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     "LiveViewingSessionManager.reportStreamEvent",
   )(function* (input: ReportLiveViewingStreamEventInput) {
     const record = yield* requireRecord(input.sessionId);
-    const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+    const clockNowMs = yield* managerClock.currentTimeMillis;
+    const nowMs = input.nowMs ?? clockNowMs;
     const result = applyStreamEvent(record.view, {
       kind: input.kind,
       ...(input.captureSourceId !== undefined ? { captureSourceId: input.captureSourceId } : {}),
@@ -331,12 +470,28 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
         ? { fallbackToLastFrame: input.fallbackToLastFrame }
         : {}),
       staticFrameThreshold: defaultStaticFrameThreshold,
+      sourceChangeLocked: record.sourceChangeLocked,
       nowMs,
     });
     if (result._tag === "Rejected") {
+      // If capture_source_changed lacked an ID, persist the hard-stop lock before rejecting.
+      if (input.kind === "capture_source_changed") {
+        record.view = result.nextSession;
+        record.sourceChangeLocked = result.sourceChangeLocked;
+        broadcastEvent(input.sessionId, {
+          kind: "state",
+          session: result.nextSession,
+          occurredAtMs: nowMs,
+          detail: result.error.message,
+        });
+      }
       return yield* result.error;
     }
     record.view = result.nextSession;
+    record.sourceChangeLocked = result.sourceChangeLocked;
+    if (result.nextSession.state === "active") {
+      record.lastActivityAtMs = clockNowMs;
+    }
     broadcastEvent(input.sessionId, {
       kind: "state",
       session: result.nextSession,
@@ -361,57 +516,68 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     "LiveViewingSessionManager.terminateSession",
   )(function* (input: TerminateLiveViewingSessionInput) {
     const record = yield* requireRecord(input.sessionId);
-    const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
-    return terminateRecordInternal(record, input.reason, input.detail, nowMs);
+    const clockNowMs = yield* managerClock.currentTimeMillis;
+    const nowMs = input.nowMs ?? clockNowMs;
+    return terminateRecordInternal(record, input.reason, input.detail, nowMs, clockNowMs);
   });
 
   const getSession: LiveViewingSessionManagerService["getSession"] = Effect.fn(
     "LiveViewingSessionManager.getSession",
-  )((sessionId: LiveViewingSessionId) =>
-    Effect.sync(() => {
-      const record = sessionsById.get(sessionId);
-      return record === undefined ? Option.none() : Option.some(record.view);
-    }),
-  );
+  )(function* (sessionId: LiveViewingSessionId) {
+    const nowMs = yield* managerClock.currentTimeMillis;
+    const record = sessionsById.get(sessionId);
+    if (record === undefined) return Option.none();
+    if (!evaluateLifecycleForRecord(record, nowMs)) {
+      return Option.none();
+    }
+    return Option.some(record.view);
+  });
 
   const listActiveSessionsForProject: LiveViewingSessionManagerService["listActiveSessionsForProject"] =
-    Effect.fn("LiveViewingSessionManager.listActiveSessionsForProject")((projectId: ProjectId) =>
-      Effect.sync(() => {
-        const active: Array<LiveViewingSessionView> = [];
-        for (const record of sessionsById.values()) {
-          if (record.view.projectId === projectId && !isTerminalStreamState(record.view.state)) {
-            active.push(record.view);
-          }
+    Effect.fn("LiveViewingSessionManager.listActiveSessionsForProject")(function* (
+      projectId: ProjectId,
+    ) {
+      const nowMs = yield* managerClock.currentTimeMillis;
+      const active: Array<LiveViewingSessionView> = [];
+      for (const record of Array.from(sessionsById.values())) {
+        if (!evaluateLifecycleForRecord(record, nowMs)) continue;
+        if (record.view.projectId === projectId && !isTerminalStreamState(record.view.state)) {
+          active.push(record.view);
         }
-        return active;
-      }),
-    );
+      }
+      return active;
+    });
 
   const listActiveSessionsForViewer: LiveViewingSessionManagerService["listActiveSessionsForViewer"] =
-    Effect.fn("LiveViewingSessionManager.listActiveSessionsForViewer")(
-      (runId: FactoryRunId, viewerId: SteeringAuthorId) =>
-        Effect.sync(() => {
-          const active: Array<LiveViewingSessionView> = [];
-          for (const record of sessionsById.values()) {
-            if (
-              record.view.runId === runId &&
-              record.view.viewerId === viewerId &&
-              !isTerminalStreamState(record.view.state)
-            ) {
-              active.push(record.view);
-            }
-          }
-          return active;
-        }),
-    );
+    Effect.fn("LiveViewingSessionManager.listActiveSessionsForViewer")(function* (
+      runId: FactoryRunId,
+      viewerId: SteeringAuthorId,
+    ) {
+      const nowMs = yield* managerClock.currentTimeMillis;
+      const active: Array<LiveViewingSessionView> = [];
+      for (const record of Array.from(sessionsById.values())) {
+        if (!evaluateLifecycleForRecord(record, nowMs)) continue;
+        if (
+          record.view.runId === runId &&
+          record.view.viewerId === viewerId &&
+          !isTerminalStreamState(record.view.state)
+        ) {
+          active.push(record.view);
+        }
+      }
+      return active;
+    });
 
   const subscribeSessionQueue: LiveViewingSessionManagerService["subscribeSessionQueue"] =
     Effect.fn("LiveViewingSessionManager.subscribeSessionQueue")(function* (
       sessionId: LiveViewingSessionId,
     ) {
       const record = yield* requireRecord(sessionId);
-      const nowMs = yield* Clock.currentTimeMillis;
-      const queue = yield* Queue.unbounded<LiveViewingSessionEvent, Cause.Done>();
+      const nowMs = yield* managerClock.currentTimeMillis;
+      evaluateLifecycleForRecord(record, nowMs);
+      const queue = yield* Queue.sliding<LiveViewingSessionEvent, Cause.Done>(
+        SUBSCRIBER_QUEUE_CAPACITY,
+      );
 
       if (isTerminalStreamState(record.view.state)) {
         Queue.offerUnsafe(queue, {
@@ -472,7 +638,15 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     "LiveViewingSessionManager.getLastFramePayload",
   )(function* (sessionId: LiveViewingSessionId) {
     const record = yield* requireRecord(sessionId);
-    if (record.view.lastFrame === null) {
+    const nowMs = yield* managerClock.currentTimeMillis;
+    if (!evaluateLifecycleForRecord(record, nowMs)) {
+      return yield* new FactoryLiveViewingError({
+        reason: "session_not_found",
+        sessionId,
+        message: `Live viewing session ${sessionId} not found.`,
+      });
+    }
+    if (isTerminalStreamState(record.view.state) || record.view.lastFrame === null) {
       return Option.none();
     }
     return Option.some({

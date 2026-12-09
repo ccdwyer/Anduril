@@ -16,6 +16,7 @@ export type SanitizationFindingCode =
   | "secret_github_token"
   | "secret_aws_key"
   | "secret_bearer_token"
+  | "secret_jwt_token"
   | "secret_private_key"
   | "secret_provider_token"
   | "secret_url_credentials"
@@ -73,6 +74,10 @@ const SANITIZATION_PATTERN_RULES: ReadonlyArray<PatternRule> = [
     pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
   },
   {
+    code: "secret_jwt_token",
+    pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/,
+  },
+  {
     code: "secret_private_key",
     pattern: /BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+|DSA\s+)?PRIVATE\s+KEY/,
   },
@@ -86,15 +91,15 @@ const SANITIZATION_PATTERN_RULES: ReadonlyArray<PatternRule> = [
   },
   {
     code: "local_path_macos",
-    pattern: /(?:^|[\s"'`(=:])\/[Uu]sers\/[^\s"'`<>|]+/,
+    pattern: /(?:^|[\s"'`(=:]|file:\/\/)\/[Uu]sers\/[^\s"'`<>|]+/,
   },
   {
     code: "local_path_linux",
-    pattern: /(?:^|[\s"'`(=:])\/home\/[^\s"'`<>|]+/,
+    pattern: /(?:^|[\s"'`(=:]|file:\/\/)\/home\/[^\s"'`<>|]+/,
   },
   {
     code: "local_path_windows",
-    pattern: /(?:^|[\s"'`(=:])[A-Za-z]:\\+[Uu]sers\\+[^\s"'`<>|]+/i,
+    pattern: /(?:^|[\s"'`(=:]|file:\/\/\/?)[A-Za-z]:(?:\\+|\/+)[Uu]sers(?:\\+|\/+)[^\s"'`<>|]+/i,
   },
   {
     code: "private_ip_address",
@@ -168,6 +173,19 @@ export const collectJsonStringLeaves = (
   return out;
 };
 
+const escapeRegExp = (literal: string): string => literal.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const matchesProjectIdBoundary = (text: string, identifier: string): boolean => {
+  const normalizedText = text.normalize("NFKC");
+  const normalizedId = identifier.normalize("NFKC").trim();
+  if (normalizedId.length === 0) return false;
+  const boundaryPattern = new RegExp(
+    `(?:^|[^A-Za-z0-9_-])${escapeRegExp(normalizedId)}(?:$|[^A-Za-z0-9_-])`,
+    "i",
+  );
+  return boundaryPattern.test(normalizedText);
+};
+
 /**
  * Deterministic scanner returning exact finding codes and field locations without ever echoing raw
  * secret values or PII bytes.
@@ -193,24 +211,26 @@ export const scanProposalForSanitizationFindings = (
     }
   };
 
-  const forbiddenIdentifiers: ReadonlyArray<string> =
-    input.requestedScope === "cross_project_sanitized"
-      ? [input.projectId, ...(input.additionalForbiddenIdentifiers ?? [])]
-          .map((item) => item.trim().toLowerCase())
-          .filter((item) => item.length > 0)
-      : [];
+  // S4-20: Scan raw project IDs on BOTH single_project and cross_project_sanitized scopes
+  // using identifier-boundary matching to avoid false positives on benign words.
+  const forbiddenIdentifiers: ReadonlyArray<string> = [
+    input.projectId,
+    ...(input.additionalForbiddenIdentifiers ?? []),
+  ]
+    .map((item) => item.normalize("NFKC").trim())
+    .filter((item) => item.length > 0);
 
   for (const field of fields) {
+    const normalizedText = field.text.normalize("NFKC");
     for (const rule of SANITIZATION_PATTERN_RULES) {
-      if (rule.pattern.test(field.text)) {
+      if (rule.pattern.test(normalizedText)) {
         recordFinding(rule.code, field.location);
       }
     }
 
     if (forbiddenIdentifiers.length > 0) {
-      const lowered = field.text.toLowerCase();
       for (const forbidden of forbiddenIdentifiers) {
-        if (lowered.includes(forbidden)) {
+        if (matchesProjectIdBoundary(normalizedText, forbidden)) {
           recordFinding("cross_project_raw_project_id", field.location);
           break;
         }

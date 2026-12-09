@@ -78,6 +78,7 @@ export class LiveViewingHttpGateway extends Context.Service<
   {
     readonly handleRequest: (
       request: HttpServerRequest.HttpServerRequest,
+      session?: LiveViewingRpcSession,
     ) => Effect.Effect<Option.Option<HttpServerResponse.HttpServerResponse>>;
   }
 >()("t3/factory/liveViewing/ports/LiveViewingGateways/LiveViewingHttpGateway") {}

@@ -341,4 +341,50 @@ describe("MemoryPurger (F-2)", () => {
       }).pipe(Effect.provide(testLayer));
     },
   );
+
+  it.effect(
+    "S4-24: purges canary text cleanly from FTS5 shadow tables with secure_delete and FTS5 optimize",
+    () => {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const storeLayer = memoryStoreLayer.pipe(Layer.provide(sqlite));
+      const purgerLayer = memoryPurgerLayer.pipe(Layer.provide(Layer.mergeAll(sqlite, storeLayer)));
+      const testLayer = Layer.mergeAll(sqlite, storeLayer, purgerLayer);
+
+      return Effect.gen(function* () {
+        yield* runMemoryMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* DecisionMemoryStore;
+        const purger = yield* MemoryDeletionSubscriberPort;
+
+        const canary = "SHADOW_PURGE_CANARY_XYZZY_9911";
+        const targetId = SteeringDecisionId.make("dec-shadow-purge");
+        yield* store.indexDecision(
+          makeDecision(targetId, PROJECT_ALPHA, `Sensitive rationale with ${canary}`),
+        );
+
+        yield* purger.purgeDecision({
+          decisionId: targetId,
+          projectId: PROJECT_ALPHA,
+          actorId: SteeringAuthorId.make("owner-alpha"),
+          reason: "Secure delete verification",
+          deletedAtMs: 2_000,
+        });
+
+        const contentRows = yield* sql<{ readonly c2: string | null }>`
+          SELECT c2 FROM factory_memory_fts_content
+        `;
+        for (const row of contentRows) {
+          assert.isFalse((row.c2 ?? "").includes(canary));
+        }
+
+        const dataRows = yield* sql<{ readonly block: Uint8Array }>`
+          SELECT block FROM factory_memory_fts_data
+        `;
+        for (const row of dataRows) {
+          const text = Buffer.from(row.block).toString("utf8").toLowerCase();
+          assert.isFalse(text.includes(canary.toLowerCase()));
+        }
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
 });

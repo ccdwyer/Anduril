@@ -121,28 +121,34 @@ export const computeOfflineEvalVerdict = (input: {
   return "pass";
 };
 
-/** Default deterministic matched-case evaluator over `held_out_eval` split descriptors. */
-export const defaultMatchedCaseEvaluator: MatchedCaseEvaluatorFn = ({ proposal, heldOutCases }) =>
-  Effect.succeed(
-    heldOutCases.map((descriptor, idx): MatchedCaseOutcome => {
-      const hashPrefix = Number.parseInt(
-        sha256Short(`${proposal.proposalId}:${descriptor.caseId}`).slice(0, 4),
-        16,
-      );
-      const baselineCostUsd = Number((0.4 + (hashPrefix % 20) * 0.01).toFixed(4));
-      const candidateCostUsd = Number((baselineCostUsd * 0.92).toFixed(4));
-      const baselineFailedTrueCase = idx % 3 === 0;
-      return {
-        caseId: descriptor.caseId,
-        baselinePassed: !baselineFailedTrueCase,
-        candidatePassed: true,
-        groundTruthPassed: true,
-        baselineCostUsd,
-        candidateCostUsd,
-        notes: `Deterministic held-out matched case (${descriptor.entityKind})`,
-      };
-    }),
-  );
+/**
+ * Explicit deterministic test helper for matched-case evaluation over `held_out_eval` split
+ * descriptors. MUST NOT be used as the default production evaluator (S4-03); pass explicitly via
+ * `layerWith({ caseRunner: makeDeterministicTestCaseEvaluator() })` in tests only.
+ */
+export const makeDeterministicTestCaseEvaluator =
+  (): MatchedCaseEvaluatorFn =>
+  ({ proposal, heldOutCases }) =>
+    Effect.succeed(
+      heldOutCases.map((descriptor, idx): MatchedCaseOutcome => {
+        const hashPrefix = Number.parseInt(
+          sha256Short(`${proposal.proposalId}:${descriptor.caseId}`).slice(0, 4),
+          16,
+        );
+        const baselineCostUsd = Number((0.4 + (hashPrefix % 20) * 0.01).toFixed(4));
+        const candidateCostUsd = Number((baselineCostUsd * 0.92).toFixed(4));
+        const baselineFailedTrueCase = idx % 3 === 0;
+        return {
+          caseId: descriptor.caseId,
+          baselinePassed: !baselineFailedTrueCase,
+          candidatePassed: true,
+          groundTruthPassed: true,
+          baselineCostUsd,
+          candidateCostUsd,
+          notes: `Deterministic test held-out matched case (${descriptor.entityKind})`,
+        };
+      }),
+    );
 
 /** Convenience helper for injecting deterministic held-out case datasets in tests and R23 harnesses. */
 export const makeDatasetCaseEvaluator =
@@ -245,7 +251,8 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
   const proposalStore = yield* ProposalStorePort;
   const dataSplit = yield* DataSplitPort;
 
-  const caseRunner = options.caseRunner ?? defaultMatchedCaseEvaluator;
+  // S4-03: Fail closed when no real caseRunner is configured (never fabricate passing verdicts).
+  const caseRunner = options.caseRunner;
   const defaultMinCases = options.defaultMinRequiredCases ?? DEFAULT_MIN_REQUIRED_CASES;
   let evalSeq = 0;
 
@@ -307,11 +314,14 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
     const splitManifest = splitOpt.value;
 
     const heldOutCases = collectHeldOutDescriptors(splitManifest);
-    const rawOutcomes = yield* caseRunner({
-      proposal,
-      splitManifest,
-      heldOutCases,
-    });
+    const rawOutcomes: ReadonlyArray<MatchedCaseOutcome> =
+      caseRunner !== undefined
+        ? yield* caseRunner({
+            proposal,
+            splitManifest,
+            heldOutCases,
+          })
+        : [];
 
     // Enforce exact matched denominators strictly inside `held_out_eval` via DataSplitPort.
     const seenCaseIds = new Set<string>();
@@ -386,7 +396,12 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
     const baselineMedianCostUsd = computeMedian(caseDiffs.map((c) => c.baselineCostUsd));
     const candidateMedianCostUsd = computeMedian(caseDiffs.map((c) => c.candidateCostUsd));
 
-    const verdict = computeOfflineEvalVerdict({
+    // S4-19: Every held_out_eval descriptor must have an outcome; partial results cannot pass.
+    const missingHeldOutDescriptor = heldOutCases.some(
+      (descriptor) => !seenCaseIds.has(descriptor.caseId),
+    );
+
+    const rawVerdict = computeOfflineEvalVerdict({
       matchedCaseCount,
       minRequiredCases,
       baselineFalsePasses,
@@ -394,6 +409,12 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
       baselineFalseFailures,
       candidateFalseFailures,
     });
+    const verdict: OfflineEvalVerdict =
+      caseRunner === undefined
+        ? "inconclusive"
+        : rawVerdict === "pass" && missingHeldOutDescriptor
+          ? "inconclusive"
+          : rawVerdict;
 
     evalSeq += 1;
     const evalId = OfflineEvalId.make(

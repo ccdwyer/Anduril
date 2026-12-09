@@ -19,6 +19,7 @@ import { useState } from "react";
 export interface ImprovementDashboardPanelProps {
   readonly projectId: ProjectId;
   readonly clusters: ReadonlyArray<FailureClusterView>;
+  readonly clustersError?: string | null;
   readonly proposal?: ImprovementProposal | null;
   readonly evalReport?: OfflineEvalReport | null;
   readonly ownerDecision?: OwnerDecisionRecord | null;
@@ -60,6 +61,7 @@ export function ImprovementDashboardPanel(props: ImprovementDashboardPanelProps)
   const {
     projectId,
     clusters,
+    clustersError = null,
     proposal = null,
     evalReport = null,
     ownerDecision = null,
@@ -77,10 +79,12 @@ export function ImprovementDashboardPanel(props: ImprovementDashboardPanelProps)
   const [decisionRationale, setDecisionRationale] = useState("");
   const [submittingDecision, setSubmittingDecision] = useState(false);
   const [decisionMessage, setDecisionMessage] = useState<string | null>(null);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
 
   const [rollbackReason, setRollbackReason] = useState("");
   const [rollingBack, setRollingBack] = useState(false);
   const [rollbackMessage, setRollbackMessage] = useState<string | null>(null);
+  const [rollbackError, setRollbackError] = useState<string | null>(null);
 
   const evalPassed = evalReport?.verdict === "pass";
   const allowCrossProject = proposal?.requestedScope === "cross_project_sanitized";
@@ -106,6 +110,7 @@ export function ImprovementDashboardPanel(props: ImprovementDashboardPanelProps)
 
     setSubmittingDecision(true);
     setDecisionMessage(null);
+    setDecisionError(null);
     try {
       await onRecordOwnerDecision({
         projectId,
@@ -119,6 +124,12 @@ export function ImprovementDashboardPanel(props: ImprovementDashboardPanelProps)
         decision === "approve" ? gt`Owner approval recorded.` : gt`Owner rejection recorded.`,
       );
       setDecisionRationale("");
+    } catch (error) {
+      setDecisionError(
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : gt`Failed to record owner decision.`,
+      );
     } finally {
       setSubmittingDecision(false);
     }
@@ -131,6 +142,7 @@ export function ImprovementDashboardPanel(props: ImprovementDashboardPanelProps)
 
     setRollingBack(true);
     setRollbackMessage(null);
+    setRollbackError(null);
     try {
       await onRollbackCanary({
         projectId,
@@ -139,6 +151,12 @@ export function ImprovementDashboardPanel(props: ImprovementDashboardPanelProps)
       });
       setRollbackMessage(gt`Manual canary rollback submitted.`);
       setRollbackReason("");
+    } catch (error) {
+      setRollbackError(
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : gt`Failed to submit manual canary rollback.`,
+      );
     } finally {
       setRollingBack(false);
     }
@@ -176,7 +194,15 @@ export function ImprovementDashboardPanel(props: ImprovementDashboardPanelProps)
             {clusters.length} {gt`clusters`}
           </span>
         </div>
-        {clusters.length === 0 ? (
+        {clustersError ? (
+          <div
+            data-testid="improvement-clusters-error"
+            role="alert"
+            className="rounded border border-destructive/50 bg-destructive/10 px-2.5 py-1.5 text-2xs text-destructive"
+          >
+            {clustersError}
+          </div>
+        ) : clusters.length === 0 ? (
           <p className="text-2xs text-muted-foreground">
             {gt`No recurring failure clusters detected for this project.`}
           </p>
@@ -384,6 +410,16 @@ export function ImprovementDashboardPanel(props: ImprovementDashboardPanelProps)
               </button>
             </div>
 
+            {decisionError ? (
+              <p
+                data-testid="improvement-decision-error"
+                role="alert"
+                className="rounded border border-destructive/50 bg-destructive/10 px-2 py-1 text-2xs text-destructive"
+              >
+                {decisionError}
+              </p>
+            ) : null}
+
             {decisionMessage ? (
               <p data-testid="improvement-decision-status" className="text-2xs text-success">
                 {decisionMessage}
@@ -477,6 +513,16 @@ export function ImprovementDashboardPanel(props: ImprovementDashboardPanelProps)
                   {rollingBack ? gt`Rolling back…` : gt`Rollback Canary`}
                 </button>
               </div>
+            ) : null}
+
+            {rollbackError ? (
+              <p
+                data-testid="improvement-rollback-error"
+                role="alert"
+                className="rounded border border-destructive/50 bg-destructive/10 px-2 py-1 text-2xs text-destructive"
+              >
+                {rollbackError}
+              </p>
             ) : null}
 
             {rollbackMessage ? (

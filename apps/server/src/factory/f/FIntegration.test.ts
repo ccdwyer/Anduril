@@ -603,11 +603,11 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           clusterId: cluster1!.clusterId,
           splitManifestId: split1.splitManifestId,
           targetKind: "prompt_template",
-          targetRef: "verifier",
+          targetRef: "builder",
           title: "Require explicit aria-label check on snackbar actions",
           candidatePatchJson: { rule: "snackbar_action_aria_label_required" },
           sourceRunIds: class1FormRuns.map((s) => FactoryRunId.make(`run:${s}`)),
-          requestedScope: "single_project",
+          requestedScope: "cross_project_sanitized",
           createdBy: OWNER_ALPHA,
         });
         const prop2 = yield* proposalStore.createProposal({
@@ -720,20 +720,20 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
         // Set up live D-2 PromptTemplateStore versions on CANARY and CONTROL projects.
         const tplCanaryV1 = yield* templates.createVersion({
           projectId: PROJECT_CANARY,
-          templateId: "verifier",
-          body: "Baseline v1 verifier template",
+          templateId: "builder",
+          body: "Baseline v1 builder template",
           authorId: OWNER_ALPHA,
         });
         const tplCanaryV2 = yield* templates.createVersion({
           projectId: PROJECT_CANARY,
-          templateId: "verifier",
-          body: "Candidate v2 verifier template with snackbar aria-label check",
+          templateId: "builder",
+          body: "Candidate v2 builder template with snackbar aria-label check",
           authorId: OWNER_ALPHA,
         });
         const tplControlV1 = yield* templates.createVersion({
           projectId: PROJECT_CONTROL,
-          templateId: "verifier",
-          body: "Control project v1 verifier template",
+          templateId: "builder",
+          body: "Control project v1 builder template",
           authorId: OWNER_ALPHA,
         });
 
@@ -745,7 +745,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
             canaryProjectId: PROJECT_CANARY,
             rollbackPointer: {
               targetKind: "prompt_template",
-              targetRef: TrimmedNonEmptyString.make("verifier"),
+              targetRef: TrimmedNonEmptyString.make("builder"),
               previousVersion: tplCanaryV1.version,
               previousContentSha256: tplCanaryV1.contentSha256,
             },
@@ -764,7 +764,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
             evalId: passEval1.evalId,
             ownerId: PM_ALPHA,
             decision: "approve",
-            allowedScope: "single_project",
+            allowedScope: "cross_project_sanitized",
             rationale: "PM attempting owner approval",
           }),
         );
@@ -776,18 +776,18 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           evalId: passEval1.evalId,
           ownerId: OWNER_ALPHA,
           decision: "approve",
-          allowedScope: "single_project",
+          allowedScope: "cross_project_sanitized",
           rationale: "Verified passing held-out eval with 0 false passes",
         });
 
-        // F-9 Class 1: Start single-project canary -> live D-2 PromptTemplateStore routes ONLY canaryProjectId to v2!
+        // F-9 Class 1: Start canary on PROJECT_CANARY -> live D-2 PromptTemplateStore routes ONLY canaryProjectId to v2!
         const rollout1 = yield* canary.startCanary({
           projectId: PROJECT_ALPHA,
           proposalId: prop1.proposalId,
           canaryProjectId: PROJECT_CANARY,
           rollbackPointer: {
             targetKind: "prompt_template",
-            targetRef: TrimmedNonEmptyString.make("verifier"),
+            targetRef: TrimmedNonEmptyString.make("builder"),
             previousVersion: tplCanaryV1.version,
             previousContentSha256: tplCanaryV1.contentSha256,
           },
@@ -798,10 +798,10 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
         assert.strictEqual(rollout1.status, "active");
 
         const canaryResolvedActive = Option.getOrThrow(
-          yield* templates.getLatestVersion(PROJECT_CANARY, "verifier"),
+          yield* templates.getLatestVersion(PROJECT_CANARY, "builder"),
         );
         const controlResolvedActive = Option.getOrThrow(
-          yield* templates.getLatestVersion(PROJECT_CONTROL, "verifier"),
+          yield* templates.getLatestVersion(PROJECT_CONTROL, "builder"),
         );
         assert.strictEqual(canaryResolvedActive.version, tplCanaryV2.version);
         assert.strictEqual(controlResolvedActive.version, tplControlV1.version);
@@ -828,7 +828,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
         assert.strictEqual(afterFalsePass.runCount, 2);
 
         const canaryResolvedAfterAutoRollback = Option.getOrThrow(
-          yield* templates.getLatestVersion(PROJECT_CANARY, "verifier"),
+          yield* templates.getLatestVersion(PROJECT_CANARY, "builder"),
         );
         assert.strictEqual(canaryResolvedAfterAutoRollback.version, tplCanaryV1.version);
         assert.strictEqual(
@@ -1130,17 +1130,17 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
             clusterId,
             splitManifestId,
             targetKind: "prompt_template",
-            targetRef: TrimmedNonEmptyString.make("verifier"),
+            targetRef: TrimmedNonEmptyString.make("builder"),
             title: TrimmedNonEmptyString.make("RPC sanitized proposal"),
             candidatePatchJson: { check: "aria_label" },
             sourceRunIds: [FactoryRunId.make("run:rpc-r1"), FactoryRunId.make("run:rpc-r2")],
-            requestedScope: "single_project",
+            requestedScope: "cross_project_sanitized",
           },
           ownerSession,
         );
         const proposalId = propRes.proposal.proposalId;
 
-        // 9/13: runOfflineEval (uses defaultMatchedCaseEvaluator over 5 held_out_eval cases -> pass)
+        // 9/13: runOfflineEval (uses configured deterministic test caseRunner over 5 held_out_eval cases -> pass)
         const evalRes = yield* fRpc.runOfflineEval(
           { projectId: PROJECT_ALPHA, proposalId, minRequiredCases: 5 },
           ownerSession,
@@ -1155,7 +1155,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
             proposalId,
             evalId: evalRes.report.evalId,
             decision: "approve",
-            allowedScope: "single_project",
+            allowedScope: "cross_project_sanitized",
             rationale: TrimmedNonEmptyString.make("Approved via live FRpcGateway"),
           },
           ownerSession,
@@ -1170,7 +1170,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
             canaryProjectId: PROJECT_CANARY,
             rollbackPointer: {
               targetKind: "prompt_template",
-              targetRef: TrimmedNonEmptyString.make("verifier"),
+              targetRef: TrimmedNonEmptyString.make("builder"),
               previousVersion: 1,
               previousContentSha256: sha256("rpc-v1"),
             },
@@ -1214,6 +1214,89 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           fRpc.listFailureClusters({ projectId: PROJECT_ALPHA }, mcpSession),
         );
         assertFailureReason(mcpImpExit, "not_permitted");
+      }).pipe(
+        Effect.provide(
+          makeFullLiveStack({
+            fRuntime: {
+              offlineEvaluator: {
+                caseRunner: OfflineEvaluator.makeDeterministicTestCaseEvaluator(),
+              },
+            },
+          }),
+        ),
+      ),
+  );
+
+  it.effect(
+    "5. S4-03: default production FRuntime.layer fails closed as inconclusive without a configured caseRunner",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const roles = yield* ProjectRolePort;
+        const outcomeLedger = yield* RunOutcomeLedger.RunOutcomeLedger;
+        const failureMining = yield* FailureMiningPort;
+        const fRpc = yield* FRpcGateway;
+
+        const ownerSession = makeSession(OWNER_ALPHA);
+        yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId: OWNER_ALPHA, role: "owner" });
+
+        for (const [idx, suffix] of ["p1", "p2", "p3"].entries()) {
+          yield* outcomeLedger.recordRunOutcome(
+            makePilotOutcome({
+              suffix: `prod-eval-${suffix}`,
+              projectId: PROJECT_ALPHA,
+              workflowId: "wf-prod-eval",
+              signature: "builder.prod.eval_fail_closed",
+              costUsd: 0.4,
+              completedAtMs: 1_765_000_000_000 + idx * 1_000,
+            }),
+          );
+        }
+        const clusters = yield* failureMining.clusterFailures(PROJECT_ALPHA);
+        const clusterId = clusters[0]!.clusterId;
+
+        const splitRes = yield* fRpc.createDataSplit(
+          {
+            projectId: PROJECT_ALPHA,
+            proposalFormationRunIds: [FactoryRunId.make("run:prod-eval-p1")],
+            heldOutEvalRunIds: [
+              FactoryRunId.make("run:prod-eval-p2"),
+              FactoryRunId.make("run:prod-eval-p3"),
+            ],
+            heldOutEvalFixtureIds: [
+              TrimmedNonEmptyString.make("prod-fix-1"),
+              TrimmedNonEmptyString.make("prod-fix-2"),
+              TrimmedNonEmptyString.make("prod-fix-3"),
+            ],
+            canaryProjectIds: [PROJECT_ALPHA],
+          },
+          ownerSession,
+        );
+        const propRes = yield* fRpc.createProposal(
+          {
+            projectId: PROJECT_ALPHA,
+            clusterId,
+            splitManifestId: splitRes.manifest.splitManifestId,
+            targetKind: "prompt_template",
+            targetRef: TrimmedNonEmptyString.make("builder"),
+            candidatePatchJson: { check: "prod_eval_guard" },
+            sourceRunIds: [FactoryRunId.make("run:prod-eval-p1")],
+            requestedScope: "single_project",
+          },
+          ownerSession,
+        );
+
+        const evalRes = yield* fRpc.runOfflineEval(
+          {
+            projectId: PROJECT_ALPHA,
+            proposalId: propRes.proposal.proposalId,
+            minRequiredCases: 1,
+          },
+          ownerSession,
+        );
+        assert.strictEqual(evalRes.report.verdict, "inconclusive");
+        assert.strictEqual(evalRes.report.matchedCaseCount, 0);
+        assert.isAtLeast(evalRes.report.minRequiredCases, 5);
       }).pipe(Effect.provide(makeFullLiveStack())),
   );
 });

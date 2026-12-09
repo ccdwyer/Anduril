@@ -20,6 +20,7 @@ export interface StartLiveViewingSessionInput {
   readonly grantId: MediaGrantId;
   readonly accessToken: string;
   readonly captureSourceId: CaptureSourceId;
+  readonly expectedViewerId?: SteeringAuthorId;
   readonly nowMs?: number;
 }
 

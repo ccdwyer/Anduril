@@ -15,14 +15,17 @@ import {
   type ProjectId,
   type SteeringAuthorId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 
-import { useEnvironmentQuery } from "../../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../../state/query";
 import {
   authorizeLiveViewingCaptureSource,
   factoryLiveViewingEnvironment,
   liveViewingSessionLastFrameUrl,
+  liveViewingSessionStreamUrl,
   revokeLiveViewingViewer,
   setLiveViewingProjectEnabled,
 } from "./liveViewingRpc";
@@ -43,6 +46,7 @@ export interface LiveViewingViewerPanelProps {
   readonly grant?: LiveViewingGrant | null;
   readonly grantExpiresAtMs?: number | null;
   readonly lastFrameDataUrl?: string | null;
+  readonly queryError?: string | null;
   readonly activityEntries: ReadonlyArray<LiveViewingActivityEntry>;
   readonly onToggleProjectEnabled?: (enabled: boolean) => void | Promise<void>;
   readonly onAuthorizeCaptureSource?: (
@@ -367,6 +371,7 @@ export function LiveViewingViewerPanel(props: LiveViewingViewerPanelProps) {
     grant = null,
     grantExpiresAtMs = null,
     lastFrameDataUrl = null,
+    queryError = null,
     activityEntries,
     onToggleProjectEnabled,
     onAuthorizeCaptureSource,
@@ -379,6 +384,7 @@ export function LiveViewingViewerPanel(props: LiveViewingViewerPanelProps) {
   const [togglingProject, setTogglingProject] = useState(false);
   const [authorizingSource, setAuthorizingSource] = useState(false);
   const [revokingViewer, setRevokingViewer] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const effectiveGrantExpiresAtMs = grant?.expiresAtMs ?? grantExpiresAtMs;
   const activeNetworkPath: LiveViewingNetworkPath | null =
@@ -391,8 +397,15 @@ export function LiveViewingViewerPanel(props: LiveViewingViewerPanelProps) {
   const handleToggleProject = async () => {
     if (!canManageProjectSetting || !onToggleProjectEnabled) return;
     setTogglingProject(true);
+    setActionError(null);
     try {
       await onToggleProjectEnabled(!projectSetting.enabled);
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : gt`Failed to update live viewing project setting.`,
+      );
     } finally {
       setTogglingProject(false);
     }
@@ -408,8 +421,15 @@ export function LiveViewingViewerPanel(props: LiveViewingViewerPanelProps) {
       return;
     }
     setAuthorizingSource(true);
+    setActionError(null);
     try {
       await onAuthorizeCaptureSource(session.sessionId, session.pendingCaptureSourceId);
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : gt`Failed to authorize capture source.`,
+      );
     } finally {
       setAuthorizingSource(false);
     }
@@ -418,8 +438,15 @@ export function LiveViewingViewerPanel(props: LiveViewingViewerPanelProps) {
   const handleRevokeViewer = async () => {
     if (!canManageProjectSetting || !onRevokeViewer || session === null) return;
     setRevokingViewer(true);
+    setActionError(null);
     try {
       await onRevokeViewer(session.viewerId);
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : gt`Failed to revoke viewer session.`,
+      );
     } finally {
       setRevokingViewer(false);
     }
@@ -531,6 +558,26 @@ export function LiveViewingViewerPanel(props: LiveViewingViewerPanelProps) {
           ) : null}
         </div>
       </div>
+
+      {queryError ? (
+        <div
+          data-testid="lv-query-error"
+          role="alert"
+          className="rounded border border-destructive/50 bg-destructive/10 px-2.5 py-1.5 text-2xs text-destructive"
+        >
+          {queryError}
+        </div>
+      ) : null}
+
+      {actionError ? (
+        <div
+          data-testid="lv-action-error"
+          role="alert"
+          className="rounded border border-destructive/50 bg-destructive/10 px-2.5 py-1.5 text-2xs text-destructive"
+        >
+          {actionError}
+        </div>
+      ) : null}
 
       {!isProjectDisabled && grantExpirySummary !== null ? (
         <div
@@ -705,10 +752,68 @@ export function LiveViewingViewerPanel(props: LiveViewingViewerPanelProps) {
   );
 }
 
+function formatLiveViewingRpcFailure(cause: Cause.Cause<unknown>): string {
+  const squashed = Cause.squash(cause);
+  if (squashed instanceof Error && squashed.message.trim().length > 0) {
+    return squashed.message;
+  }
+  if (
+    typeof squashed === "object" &&
+    squashed !== null &&
+    "message" in squashed &&
+    typeof squashed.message === "string" &&
+    squashed.message.trim().length > 0
+  ) {
+    return squashed.message;
+  }
+  return formatEnvironmentQueryError(cause);
+}
+
+interface LiveViewingSseUpdate {
+  readonly sessionId: LiveViewingSessionId;
+  readonly session: LiveViewingSessionView;
+  readonly revision: number;
+}
+
+const LIVE_VIEWING_SSE_EVENT_NAMES = [
+  "snapshot",
+  "frame",
+  "state",
+  "terminated",
+  "revoked",
+  "disabled_by_project",
+  "message",
+] as const;
+
+function parseLiveViewingSseSession(rawData: unknown): LiveViewingSessionView | null {
+  if (typeof rawData !== "string" || rawData.trim().length === 0) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(rawData) as { readonly session?: unknown } | null;
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      parsed.session === null ||
+      typeof parsed.session !== "object"
+    ) {
+      return null;
+    }
+    const candidate = parsed.session as Partial<LiveViewingSessionView>;
+    if (typeof candidate.sessionId !== "string" || typeof candidate.state !== "string") {
+      return null;
+    }
+    return candidate as LiveViewingSessionView;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Connected Live Viewing Wave 2 drop-in wrapper for `FactoryLiveViewingSlot` wired to
  * `factoryLiveViewingEnvironment`. Off by default (`LV-5`) and issues zero session queries while
- * the project setting is disabled.
+ * the project setting is disabled. Subscribes to the session SSE stream when active and closes it
+ * on unmount or session termination (`S4-11`).
  */
 export function LiveViewingViewerPanelConnected(props: LiveViewingViewerPanelConnectedProps) {
   const registry = useContext(RegistryContext);
@@ -746,8 +851,53 @@ export function LiveViewingViewerPanelConnected(props: LiveViewingViewerPanelCon
       : null,
   );
 
+  const [sseUpdate, setSseUpdate] = useState<LiveViewingSseUpdate | null>(null);
+
+  const streamUrl =
+    projectSetting.enabled && sessionId !== null
+      ? liveViewingSessionStreamUrl(sessionId, baseUrl)
+      : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the live-viewing EventSource SSE stream and closes it on cleanup
+  useEffect(() => {
+    if (streamUrl === null || sessionId === null || typeof EventSource === "undefined") {
+      return;
+    }
+
+    const source = new EventSource(streamUrl);
+    const handleEvent = (event: Event) => {
+      const message = event as MessageEvent<unknown>;
+      const nextSession = parseLiveViewingSseSession(message.data);
+      if (nextSession === null) return;
+      setSseUpdate((previous) => ({
+        sessionId,
+        session: nextSession,
+        revision: (previous?.sessionId === sessionId ? previous.revision : 0) + 1,
+      }));
+      if (nextSession.state === "revoked" || nextSession.state === "disabled_by_project") {
+        source.close();
+      }
+    };
+
+    for (const eventName of LIVE_VIEWING_SSE_EVENT_NAMES) {
+      source.addEventListener(eventName, handleEvent);
+    }
+
+    return () => {
+      for (const eventName of LIVE_VIEWING_SSE_EVENT_NAMES) {
+        source.removeEventListener(eventName, handleEvent);
+      }
+      source.close();
+    };
+  }, [sessionId, streamUrl]);
+
+  const activeSseUpdate =
+    projectSetting.enabled && sessionId !== null && sseUpdate?.sessionId === sessionId
+      ? sseUpdate
+      : null;
+
   const session: LiveViewingSessionView | null = projectSetting.enabled
-    ? (sessionQuery.data?.session ?? null)
+    ? (activeSseUpdate?.session ?? sessionQuery.data?.session ?? null)
     : null;
 
   const lastFrameDataUrl =
@@ -756,43 +906,64 @@ export function LiveViewingViewerPanelConnected(props: LiveViewingViewerPanelCon
     session.state !== "revoked" &&
     session.state !== "disabled_by_project" &&
     session.lastFrame !== null
-      ? liveViewingSessionLastFrameUrl(session.sessionId, baseUrl)
+      ? `${liveViewingSessionLastFrameUrl(session.sessionId, baseUrl)}?seq=${session.lastFrame.frameSeq}&sha=${encodeURIComponent(session.lastFrame.contentSha256.slice(0, 12))}${activeSseUpdate !== null ? `&v=${activeSseUpdate.revision}` : ""}`
       : null;
 
   const handleToggleProjectEnabled = async (enabled: boolean) => {
-    await setLiveViewingProjectEnabled(registry, environmentId, {
+    const result = await setLiveViewingProjectEnabled(registry, environmentId, {
       projectId,
       enabled,
     });
     projectSettingQuery.refresh();
     sessionQuery.refresh();
+    if (AsyncResult.isFailure(result)) {
+      throw new Error(formatLiveViewingRpcFailure(result.cause));
+    }
+    if (!AsyncResult.isSuccess(result)) {
+      throw new Error("Live viewing project setting update did not complete.");
+    }
   };
 
   const handleAuthorizeCaptureSource = async (
     targetSessionId: LiveViewingSessionId,
     captureSourceId: CaptureSourceId,
   ) => {
-    await authorizeLiveViewingCaptureSource(registry, environmentId, {
+    const result = await authorizeLiveViewingCaptureSource(registry, environmentId, {
       sessionId: targetSessionId,
       captureSourceId,
     });
     sessionQuery.refresh();
+    if (AsyncResult.isFailure(result)) {
+      throw new Error(formatLiveViewingRpcFailure(result.cause));
+    }
+    if (!AsyncResult.isSuccess(result)) {
+      throw new Error("Capture source authorization did not complete.");
+    }
   };
 
   const handleRevokeViewer = async (viewerId: SteeringAuthorId) => {
-    await revokeLiveViewingViewer(registry, environmentId, {
+    const result = await revokeLiveViewingViewer(registry, environmentId, {
       projectId,
       ...(runId !== undefined ? { runId } : {}),
       viewerId,
     });
     sessionQuery.refresh();
+    if (AsyncResult.isFailure(result)) {
+      throw new Error(formatLiveViewingRpcFailure(result.cause));
+    }
+    if (!AsyncResult.isSuccess(result)) {
+      throw new Error("Viewer revocation did not complete.");
+    }
   };
+
+  const queryError = projectSettingQuery.error ?? sessionQuery.error;
 
   return (
     <LiveViewingViewerPanel
       projectSetting={projectSetting}
       session={session}
       lastFrameDataUrl={lastFrameDataUrl}
+      queryError={queryError}
       activityEntries={activityEntries}
       canManageProjectSetting={canManageLiveViewingProject(actorRoles)}
       canAuthorizeSource={canAuthorizeLiveViewingSource(actorRoles)}

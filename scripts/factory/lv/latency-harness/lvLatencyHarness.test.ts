@@ -17,6 +17,10 @@ describe("LV-2 § 3.8 Independent Local vs Relayed Latency Harness", () => {
     const report = await runLvLatencyHarness();
 
     expect(report.passed).toBe(true);
+    expect(report.usesProductionServices).toBe(true);
+    expect(report.intentionalDisconnectsExecuted).toBe(
+      DEFAULT_LV2_INTENTIONAL_DISCONNECT_TRIALS_PER_PATH * 2,
+    );
     expect(report.certificationStatus).toBe("LOCAL_ONLY");
     expect(report.externalTrialsStatus).toBe("PENDING_EXTERNAL");
     expect(report.releaseGateClaimed).toBe(false);

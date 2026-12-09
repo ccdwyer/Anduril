@@ -3,6 +3,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
@@ -21,7 +22,16 @@ export interface LiveViewingRuntimeOptions {
   readonly relay?: LiveViewingRelayService.LiveViewingRelayServiceOptions;
   readonly sessionManager?: LiveViewingSessionManager.LiveViewingSessionManagerOptions;
   readonly rpc?: LiveViewingRpc.LiveViewingRpcOptions;
+  readonly http?: LiveViewingHttpHandler.LiveViewingHttpHandlerOptions;
 }
+
+const forwardAmbientEnvironmentAuth = Layer.unwrap(
+  Effect.serviceOption(EnvironmentAuth.EnvironmentAuth).pipe(
+    Effect.map((opt) =>
+      Option.isSome(opt) ? Layer.succeed(EnvironmentAuth.EnvironmentAuth, opt.value) : Layer.empty,
+    ),
+  ),
+);
 
 const forwardAmbientOrgRolePolicy = Layer.unwrap(
   Effect.serviceOption(OrgRolePolicyPort).pipe(
@@ -91,10 +101,31 @@ export const layerWith = (
 
   const layerRpc = (
     options.rpc === undefined ? LiveViewingRpc.layer : LiveViewingRpc.layerWith(options.rpc)
-  ).pipe(Layer.provide(Layer.mergeAll(layerPolicy, layerSessionManager)));
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerPolicy,
+        layerSessionManager,
+        forwardAmbientOrgRolePolicy,
+        forwardAmbientProjectRoles,
+      ),
+    ),
+  );
 
-  const layerHttp = LiveViewingHttpHandler.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerSessionManager, layerRelay)),
+  const layerHttp = (
+    options.http === undefined
+      ? LiveViewingHttpHandler.layer
+      : LiveViewingHttpHandler.layerWith(options.http)
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerSessionManager,
+        layerRelay,
+        forwardAmbientOrgRolePolicy,
+        forwardAmbientProjectRoles,
+        forwardAmbientEnvironmentAuth,
+      ),
+    ),
   );
 
   return Layer.mergeAll(layerPolicy, layerRelay, layerSessionManager, layerRpc, layerHttp);

@@ -338,4 +338,56 @@ describe("FactoryFSlot (Wave 2 integration)", () => {
       .element(screen.getByTestId("improvement-canary-status-badge"))
       .toHaveTextContent("manual_rolled_back");
   });
+
+  it("surfaces explicit error alerts and never shows success messages when owner approval or rollback RPC fails (S4-21)", async () => {
+    resetMockState();
+    queryState.clustersData = { clusters: SAMPLE_CLUSTERS };
+
+    improvementRpcMocks.recordImprovementOwnerDecision.mockResolvedValue(
+      AsyncResult.fail(new Error("Owner approval rejected by server RBAC")),
+    );
+    improvementRpcMocks.rollbackImprovementCanary.mockResolvedValue(
+      AsyncResult.fail(new Error("Canary rollback rejected by server")),
+    );
+
+    await using screen = await render(
+      <FactoryFSlot
+        environmentId={ENV_ID}
+        projectId={PROJECT_ID}
+        actorRoles={["owner"]}
+        defaultOpen
+        defaultTab="improvement"
+        proposal={SAMPLE_PROPOSAL}
+        evalReport={SAMPLE_EVAL}
+        rollout={SAMPLE_ROLLOUT}
+        outcomeReport={SAMPLE_OUTCOME}
+      />,
+    );
+
+    await userEvent.type(
+      screen.getByTestId("improvement-decision-rationale"),
+      "Attempt approval that fails",
+    );
+    await userEvent.click(screen.getByTestId("improvement-approve-button"));
+
+    await expect.element(screen.getByTestId("improvement-decision-error")).toBeVisible();
+    expect(screen.getByTestId("improvement-decision-error").element().textContent).toContain(
+      "Owner approval rejected by server RBAC",
+    );
+    expect(screen.getByTestId("improvement-decision-status").query()).toBeNull();
+    expect(screen.container.textContent).not.toContain("Owner approval recorded.");
+
+    await userEvent.type(
+      screen.getByTestId("improvement-rollback-reason-input"),
+      "Attempt rollback that fails",
+    );
+    await userEvent.click(screen.getByTestId("improvement-rollback-button"));
+
+    await expect.element(screen.getByTestId("improvement-rollback-error")).toBeVisible();
+    expect(screen.getByTestId("improvement-rollback-error").element().textContent).toContain(
+      "Canary rollback rejected by server",
+    );
+    expect(screen.getByTestId("improvement-rollback-status").query()).toBeNull();
+    expect(screen.container.textContent).not.toContain("Manual canary rollback submitted.");
+  });
 });

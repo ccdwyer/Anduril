@@ -40,6 +40,7 @@ describe("EvaluationMigrations", () => {
         assert.deepStrictEqual(applied, [
           [1, "OfflineEvaluations"],
           [2, "PromotionsAndCanaries"],
+          [3, "ActiveCanaryUniqueness"],
         ]);
         assert.isFalse(yield* hasPendingEvaluationMigrations());
 

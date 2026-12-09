@@ -1,23 +1,38 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Server-side SHA-256 verification of pushed live viewing frame payloads.
+import * as NodeCrypto from "node:crypto";
+
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   FACTORY_LIVE_VIEWING_HTTP_PREFIX,
   type FactoryLiveViewingError,
+  type FactoryProjectRole,
   LiveViewingFrameMeta,
   LiveViewingNetworkPath,
   LiveViewingSessionId,
   LiveViewingSessionView,
   NonNegativeInt,
-  PositiveInt,
+  type ProjectId,
   SteeringAuthorId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 
-import { LiveViewingHttpGateway } from "../ports/LiveViewingGateways.ts";
+import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
+import {
+  LiveViewingHttpGateway,
+  type LiveViewingRpcSession,
+} from "../ports/LiveViewingGateways.ts";
 import { LiveViewingRelayPort } from "../ports/LiveViewingRelayPort.ts";
 import { LiveViewingStreamPort } from "../ports/LiveViewingStreamPort.ts";
 import {
@@ -31,16 +46,30 @@ const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
 } as const;
 
+const LAST_FRAME_SECURITY_HEADERS = {
+  ...SECURITY_HEADERS,
+  "Content-Security-Policy": "sandbox; default-src 'none'",
+  "Content-Disposition": 'inline; filename="frame"',
+} as const;
+
+const ALLOWED_LIVE_VIEWING_FRAME_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+const PROJECT_ADMIN_ROLES: ReadonlySet<FactoryProjectRole> = new Set([
+  "owner",
+  "operator",
+  "workflow_admin",
+]);
+
+const DEFAULT_SSE_HEARTBEAT_INTERVAL_MS = 15_000 as const;
+
 const PushFrameHttpBodySchema = Schema.Struct({
   frame: LiveViewingFrameMeta,
   payloadBase64: Schema.optional(Schema.String),
   networkPath: Schema.optional(LiveViewingNetworkPath),
   visibleActionAtMs: Schema.optional(NonNegativeInt),
-  staticFrameThreshold: Schema.optional(PositiveInt),
 });
 
 const ViewerInputAttemptBodySchema = Schema.Struct({
-  viewerId: Schema.optional(SteeringAuthorId),
   attemptedInputKind: Schema.optional(Schema.String),
 });
 
@@ -56,6 +85,52 @@ const decodeViewerInputBody = Schema.decodeUnknownEffect(ViewerInputAttemptBodyS
 const encodeSsePayloadJson = Schema.encodeSync(
   Schema.fromJsonString(LiveViewingSseEventPayloadSchema),
 );
+
+const sha256Hex = (bytes: Uint8Array): string =>
+  NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+
+const matchesMagicBytes = (mimeType: string, bytes: Uint8Array): boolean => {
+  switch (mimeType) {
+    case "image/jpeg":
+      return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    case "image/png":
+      return (
+        bytes.length >= 8 &&
+        bytes[0] === 0x89 &&
+        bytes[1] === 0x50 &&
+        bytes[2] === 0x4e &&
+        bytes[3] === 0x47 &&
+        bytes[4] === 0x0d &&
+        bytes[5] === 0x0a &&
+        bytes[6] === 0x1a &&
+        bytes[7] === 0x0a
+      );
+    case "image/webp":
+      return (
+        bytes.length >= 12 &&
+        bytes[0] === 0x52 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
+        bytes[3] === 0x46 &&
+        bytes[8] === 0x57 &&
+        bytes[9] === 0x45 &&
+        bytes[10] === 0x42 &&
+        bytes[11] === 0x50
+      );
+    default:
+      return false;
+  }
+};
+
+const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
+
+const decodeStrictBase64 = (raw: string): Uint8Array | null => {
+  const compact = raw.replace(/\s+/g, "");
+  if (compact.length === 0 || compact.length % 4 !== 0 || !BASE64_PATTERN.test(compact)) {
+    return null;
+  }
+  return new Uint8Array(Buffer.from(compact, "base64"));
+};
 
 const headerValue = (
   headers: HttpServerRequest.HttpServerRequest["headers"],
@@ -192,10 +267,28 @@ const formatSseEvent = (event: LiveViewingSessionEvent): string => {
   return `event: ${eventName}\ndata: ${json}\n\n`;
 };
 
-const makeHttpGateway = Effect.gen(function* () {
+export interface LiveViewingHttpHandlerOptions {
+  /**
+   * Optional custom authenticator for HTTP requests when `session` is not passed directly to
+   * `handleRequest(request, session)` and `EnvironmentAuth` is not mounted.
+   */
+  readonly authenticateRequest?: (
+    request: HttpServerRequest.HttpServerRequest,
+  ) => Effect.Effect<Option.Option<LiveViewingRpcSession>>;
+  /** Optional SSE keep-alive heartbeat interval in milliseconds (default 15_000ms). */
+  readonly heartbeatIntervalMs?: number;
+}
+
+const makeHttpGateway = Effect.fn("LiveViewingHttpHandler.make")(function* (
+  options: LiveViewingHttpHandlerOptions = {},
+) {
   const stream = yield* LiveViewingStreamPort;
   const relay = yield* LiveViewingRelayPort;
   const constructedManager = yield* Effect.serviceOption(LiveViewingSessionManager);
+  const constructedEnvAuth = yield* Effect.serviceOption(EnvironmentAuth.EnvironmentAuth);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+  const heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_SSE_HEARTBEAT_INTERVAL_MS;
 
   const resolveManager = Effect.gen(function* () {
     return Option.orElse(
@@ -204,33 +297,254 @@ const makeHttpGateway = Effect.gen(function* () {
     );
   });
 
-  const handleState = Effect.fn("LiveViewingHttpHandler.handleState")(function* (
-    sessionId: LiveViewingSessionId,
-  ) {
-    return yield* stream.getSession(sessionId).pipe(
-      Effect.map((maybeSession) => {
-        if (Option.isNone(maybeSession)) {
+  const resolveSession = Effect.fn("LiveViewingHttpHandler.resolveSession")(function* (
+    request: HttpServerRequest.HttpServerRequest,
+    explicitSession?: LiveViewingRpcSession,
+  ): Effect.fn.Return<
+    | {
+        readonly ok: true;
+        readonly session: LiveViewingRpcSession;
+        readonly actorId: SteeringAuthorId;
+      }
+    | { readonly ok: false; readonly response: HttpServerResponse.HttpServerResponse }
+  > {
+    let resolved: LiveViewingRpcSession | undefined = explicitSession;
+
+    if (resolved === undefined && options.authenticateRequest !== undefined) {
+      const customOpt = yield* options.authenticateRequest(request);
+      if (Option.isSome(customOpt)) {
+        resolved = customOpt.value;
+      }
+    }
+
+    if (resolved === undefined) {
+      const envAuthOpt = Option.orElse(
+        yield* Effect.serviceOption(EnvironmentAuth.EnvironmentAuth),
+        () => constructedEnvAuth,
+      );
+      if (Option.isSome(envAuthOpt)) {
+        const authResult = yield* envAuthOpt.value.authenticateHttpRequest(request).pipe(
+          Effect.map((authSession) => Option.some<LiveViewingRpcSession>(authSession)),
+          Effect.orElseSucceed(() => Option.none<LiveViewingRpcSession>()),
+        );
+        if (Option.isSome(authResult)) {
+          resolved = authResult.value;
+        }
+      }
+    }
+
+    if (resolved === undefined) {
+      return {
+        ok: false,
+        response: HttpServerResponse.jsonUnsafe(
+          {
+            error: "unauthorized",
+            message: "Authentication is required for live viewing HTTP routes.",
+          },
+          { status: 401, headers: SECURITY_HEADERS },
+        ),
+      };
+    }
+
+    const trimmedSubject = resolved.subject.trim();
+    if (trimmedSubject.length === 0) {
+      return {
+        ok: false,
+        response: HttpServerResponse.jsonUnsafe(
+          {
+            error: "unauthorized",
+            message: "Authenticated session subject is required.",
+          },
+          { status: 401, headers: SECURITY_HEADERS },
+        ),
+      };
+    }
+
+    if (trimmedSubject === EnvironmentAuth.MCP_CLIENT_SUBJECT) {
+      return {
+        ok: false,
+        response: HttpServerResponse.jsonUnsafe(
+          {
+            error: "unauthorized",
+            message: "MCP client tokens are not permitted on live viewing HTTP routes.",
+          },
+          { status: 403, headers: SECURITY_HEADERS },
+        ),
+      };
+    }
+
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    let actorId = SteeringAuthorId.make(trimmedSubject);
+    if (Option.isSome(projectRolesOpt)) {
+      const principalOpt = yield* projectRolesOpt.value
+        .resolveActor(resolved)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(principalOpt)) {
+        actorId = principalOpt.value.actorId;
+      }
+    }
+
+    return { ok: true, session: resolved, actorId };
+  });
+
+  const isProjectAdmin = Effect.fn("LiveViewingHttpHandler.isProjectAdmin")(function* (
+    actorId: SteeringAuthorId,
+    session: LiveViewingRpcSession,
+    projectId: ProjectId,
+  ): Effect.fn.Return<boolean> {
+    const orgRolePolicyOpt = Option.orElse(
+      yield* Effect.serviceOption(OrgRolePolicyPort),
+      () => constructedOrgRolePolicy,
+    );
+    if (Option.isSome(orgRolePolicyOpt)) {
+      const decision = yield* orgRolePolicyOpt.value
+        .authorize({
+          actorId,
+          projectId,
+          action: "read_request",
+        })
+        .pipe(
+          Effect.orElseSucceed(() => ({
+            allowed: false,
+            matchedRoles: [] as ReadonlyArray<FactoryProjectRole>,
+          })),
+        );
+      return (
+        decision.allowed && decision.matchedRoles.some((role) => PROJECT_ADMIN_ROLES.has(role))
+      );
+    }
+
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    if (Option.isSome(projectRolesOpt)) {
+      const principalOpt = yield* projectRolesOpt.value
+        .resolveActor(session)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(principalOpt)) {
+        if (principalOpt.value.globalOperator) return true;
+        const roles = principalOpt.value.rolesByProject[projectId] ?? [];
+        return roles.some((role) => PROJECT_ADMIN_ROLES.has(role));
+      }
+    }
+
+    return false;
+  });
+
+  const hasRolePolicyMounted = Effect.fn("LiveViewingHttpHandler.hasRolePolicyMounted")(
+    function* () {
+      const orgOpt = Option.orElse(
+        yield* Effect.serviceOption(OrgRolePolicyPort),
+        () => constructedOrgRolePolicy,
+      );
+      if (Option.isSome(orgOpt)) return true;
+      const projOpt = Option.orElse(
+        yield* Effect.serviceOption(ProjectRolePort),
+        () => constructedProjectRoles,
+      );
+      return Option.isSome(projOpt);
+    },
+  );
+
+  const authorizeReadSession = Effect.fn("LiveViewingHttpHandler.authorizeReadSession")(function* (
+    auth: { readonly session: LiveViewingRpcSession; readonly actorId: SteeringAuthorId },
+    sessionView: LiveViewingSessionView,
+  ): Effect.fn.Return<HttpServerResponse.HttpServerResponse | null> {
+    if (!auth.session.scopes.includes(AuthOrchestrationReadScope)) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          error: "unauthorized",
+          message: `Scope ${AuthOrchestrationReadScope} is required to read live viewing streams.`,
+        },
+        { status: 403, headers: SECURITY_HEADERS },
+      );
+    }
+
+    if (auth.actorId === sessionView.viewerId) {
+      return null;
+    }
+
+    const admin = yield* isProjectAdmin(auth.actorId, auth.session, sessionView.projectId);
+    if (admin) {
+      return null;
+    }
+
+    return HttpServerResponse.jsonUnsafe(
+      {
+        error: "unauthorized",
+        message: `Caller ${auth.actorId} is not permitted to access live viewing session ${sessionView.sessionId}.`,
+      },
+      { status: 403, headers: SECURITY_HEADERS },
+    );
+  });
+
+  const authorizeProducerOnSession = Effect.fn("LiveViewingHttpHandler.authorizeProducerOnSession")(
+    function* (
+      auth: { readonly session: LiveViewingRpcSession; readonly actorId: SteeringAuthorId },
+      sessionView: LiveViewingSessionView,
+    ): Effect.fn.Return<HttpServerResponse.HttpServerResponse | null> {
+      if (!auth.session.scopes.includes(AuthOrchestrationOperateScope)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "unauthorized",
+            message: `Scope ${AuthOrchestrationOperateScope} is required to publish live viewing frames.`,
+          },
+          { status: 403, headers: SECURITY_HEADERS },
+        );
+      }
+
+      if (yield* hasRolePolicyMounted()) {
+        const admin = yield* isProjectAdmin(auth.actorId, auth.session, sessionView.projectId);
+        if (!admin) {
           return HttpServerResponse.jsonUnsafe(
             {
-              error: "session_not_found",
-              message: `Live viewing session ${sessionId} not found.`,
+              error: "unauthorized",
+              message: `Caller ${auth.actorId} lacks producer/operator role on project ${sessionView.projectId}.`,
             },
-            { status: 404, headers: SECURITY_HEADERS },
+            { status: 403, headers: SECURITY_HEADERS },
           );
         }
-        return HttpServerResponse.jsonUnsafe(maybeSession.value, {
-          status: 200,
-          headers: SECURITY_HEADERS,
-        });
-      }),
-      Effect.catch((error) => Effect.succeed(jsonErrorResponse(error))),
-    );
+      }
+
+      return null;
+    },
+  );
+
+  const handleState = Effect.fn("LiveViewingHttpHandler.handleState")(function* (
+    sessionId: LiveViewingSessionId,
+    auth: { readonly session: LiveViewingRpcSession; readonly actorId: SteeringAuthorId },
+  ) {
+    return yield* Effect.gen(function* () {
+      const maybeSession = yield* stream.getSession(sessionId);
+      if (Option.isNone(maybeSession)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "session_not_found",
+            message: `Live viewing session ${sessionId} not found.`,
+          },
+          { status: 404, headers: SECURITY_HEADERS },
+        );
+      }
+
+      const denied = yield* authorizeReadSession(auth, maybeSession.value);
+      if (denied !== null) return denied;
+
+      return HttpServerResponse.jsonUnsafe(maybeSession.value, {
+        status: 200,
+        headers: SECURITY_HEADERS,
+      });
+    }).pipe(Effect.catch((error) => Effect.succeed(jsonErrorResponse(error))));
   });
 
   const handleLastFrame = Effect.fn("LiveViewingHttpHandler.handleLastFrame")(function* (
     sessionId: LiveViewingSessionId,
     request: HttpServerRequest.HttpServerRequest,
     search: URLSearchParams,
+    auth: { readonly session: LiveViewingRpcSession; readonly actorId: SteeringAuthorId },
   ) {
     const managerOpt = yield* resolveManager;
     const preferBinary =
@@ -247,11 +561,32 @@ const makeHttpGateway = Effect.gen(function* () {
             error: "session_not_found",
             message: `Live viewing session ${sessionId} not found.`,
           },
-          { status: 404, headers: SECURITY_HEADERS },
+          { status: 404, headers: LAST_FRAME_SECURITY_HEADERS },
         );
       }
 
       const session = maybeSession.value;
+      const denied = yield* authorizeReadSession(auth, session);
+      if (denied !== null) return denied;
+
+      if (isTerminalStreamState(session.state)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "session_ended",
+            message: `Live viewing session ${sessionId} has ended (${session.state}); frame payloads are no longer served.`,
+            sessionId: session.sessionId,
+            state: session.state,
+          },
+          {
+            status: 410,
+            headers: {
+              ...LAST_FRAME_SECURITY_HEADERS,
+              "X-Live-Viewing-Stream-State": session.state,
+            },
+          },
+        );
+      }
+
       const frame = session.lastFrame;
       if (frame === null) {
         return HttpServerResponse.jsonUnsafe(
@@ -267,7 +602,7 @@ const makeHttpGateway = Effect.gen(function* () {
           {
             status: 404,
             headers: {
-              ...SECURITY_HEADERS,
+              ...LAST_FRAME_SECURITY_HEADERS,
               "X-Live-Viewing-Stream-State": session.state,
             },
           },
@@ -282,8 +617,13 @@ const makeHttpGateway = Effect.gen(function* () {
         }
       }
 
+      const normalizedMime = frame.mimeType.trim().toLowerCase();
+      const safeContentType = ALLOWED_LIVE_VIEWING_FRAME_MIME_TYPES.has(normalizedMime)
+        ? normalizedMime
+        : "application/octet-stream";
+
       const frameHeaders = {
-        ...SECURITY_HEADERS,
+        ...LAST_FRAME_SECURITY_HEADERS,
         "X-Live-Viewing-Frame-Captured-At": String(frame.capturedAtMs),
         "X-Live-Viewing-Stream-State": session.state,
       } as const;
@@ -291,7 +631,7 @@ const makeHttpGateway = Effect.gen(function* () {
       if (preferBinary && payloadBytes !== null) {
         return HttpServerResponse.uint8Array(payloadBytes, {
           status: 200,
-          contentType: frame.mimeType,
+          contentType: safeContentType,
           headers: frameHeaders,
         });
       }
@@ -321,23 +661,28 @@ const makeHttpGateway = Effect.gen(function* () {
 
   const handleStream = Effect.fn("LiveViewingHttpHandler.handleStream")(function* (
     sessionId: LiveViewingSessionId,
+    auth: { readonly session: LiveViewingRpcSession; readonly actorId: SteeringAuthorId },
   ) {
     const managerOpt = yield* resolveManager;
     return yield* Effect.gen(function* () {
+      const maybeSession = yield* stream.getSession(sessionId);
+      if (Option.isNone(maybeSession)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "session_not_found",
+            message: `Live viewing session ${sessionId} not found.`,
+          },
+          { status: 404, headers: SECURITY_HEADERS },
+        );
+      }
+
+      const denied = yield* authorizeReadSession(auth, maybeSession.value);
+      if (denied !== null) return denied;
+
       let eventStream: Stream.Stream<LiveViewingSessionEvent>;
       if (Option.isSome(managerOpt)) {
         eventStream = yield* managerOpt.value.subscribeSessionEvents(sessionId);
       } else {
-        const maybeSession = yield* stream.getSession(sessionId);
-        if (Option.isNone(maybeSession)) {
-          return HttpServerResponse.jsonUnsafe(
-            {
-              error: "session_not_found",
-              message: `Live viewing session ${sessionId} not found.`,
-            },
-            { status: 404, headers: SECURITY_HEADERS },
-          );
-        }
         const nowMs = yield* Clock.currentTimeMillis;
         const view = maybeSession.value;
         const snapshotEvent: LiveViewingSessionEvent = {
@@ -349,7 +694,15 @@ const makeHttpGateway = Effect.gen(function* () {
         eventStream = Stream.make(snapshotEvent);
       }
 
-      const encodedStream = eventStream.pipe(Stream.map(formatSseEvent), Stream.encodeText);
+      const heartbeatStream = Stream.fromSchedule(
+        Schedule.spaced(Duration.millis(heartbeatIntervalMs)),
+      ).pipe(Stream.map(() => ": keep-alive\n\n"));
+
+      const encodedStream = eventStream.pipe(
+        Stream.map(formatSseEvent),
+        Stream.merge(heartbeatStream, { haltStrategy: "left" }),
+        Stream.encodeText,
+      );
       return HttpServerResponse.stream(encodedStream, {
         status: 200,
         contentType: "text/event-stream",
@@ -364,38 +717,21 @@ const makeHttpGateway = Effect.gen(function* () {
   const handlePushFrame = Effect.fn("LiveViewingHttpHandler.handlePushFrame")(function* (
     sessionId: LiveViewingSessionId,
     request: HttpServerRequest.HttpServerRequest,
+    auth: { readonly session: LiveViewingRpcSession; readonly actorId: SteeringAuthorId },
   ) {
-    const rawJson = yield* request.json.pipe(
-      Effect.map((body) => ({ ok: true as const, body })),
-      Effect.orElseSucceed(() => ({ ok: false as const })),
-    );
-    if (!rawJson.ok) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "invalid_input", message: "Request body must be valid JSON." },
-        { status: 400, headers: SECURITY_HEADERS },
-      );
-    }
-
-    const decoded = yield* decodePushFrameBody(rawJson.body).pipe(
-      Effect.map((value) => ({ ok: true as const, value })),
-      Effect.orElseSucceed(() => ({ ok: false as const })),
-    );
-    if (!decoded.ok) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "invalid_input", message: "Invalid live viewing frame push payload." },
-        { status: 400, headers: SECURITY_HEADERS },
-      );
-    }
-
-    const body = decoded.value;
-    const payloadBytes =
-      body.payloadBase64 !== undefined
-        ? new Uint8Array(Buffer.from(body.payloadBase64, "base64"))
-        : undefined;
-
     return yield* Effect.gen(function* () {
       const maybeSession = yield* stream.getSession(sessionId);
       if (Option.isNone(maybeSession)) {
+        // Still verify operate scope before revealing 404 to non-producers.
+        if (!auth.session.scopes.includes(AuthOrchestrationOperateScope)) {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              error: "unauthorized",
+              message: `Scope ${AuthOrchestrationOperateScope} is required to publish live viewing frames.`,
+            },
+            { status: 403, headers: SECURITY_HEADERS },
+          );
+        }
         return HttpServerResponse.jsonUnsafe(
           {
             error: "session_not_found",
@@ -405,25 +741,92 @@ const makeHttpGateway = Effect.gen(function* () {
         );
       }
 
+      const denied = yield* authorizeProducerOnSession(auth, maybeSession.value);
+      if (denied !== null) return denied;
+
+      const rawJson = yield* request.json.pipe(
+        Effect.map((body) => ({ ok: true as const, body })),
+        Effect.orElseSucceed(() => ({ ok: false as const })),
+      );
+      if (!rawJson.ok) {
+        return HttpServerResponse.jsonUnsafe(
+          { error: "invalid_input", message: "Request body must be valid JSON." },
+          { status: 400, headers: SECURITY_HEADERS },
+        );
+      }
+
+      const decoded = yield* decodePushFrameBody(rawJson.body).pipe(
+        Effect.map((value) => ({ ok: true as const, value })),
+        Effect.orElseSucceed(() => ({ ok: false as const })),
+      );
+      if (!decoded.ok) {
+        return HttpServerResponse.jsonUnsafe(
+          { error: "invalid_input", message: "Invalid live viewing frame push payload." },
+          { status: 400, headers: SECURITY_HEADERS },
+        );
+      }
+
+      const body = decoded.value;
+      const normalizedMimeType = body.frame.mimeType.trim().toLowerCase();
+      if (!ALLOWED_LIVE_VIEWING_FRAME_MIME_TYPES.has(normalizedMimeType)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "invalid_input",
+            message: `Unsupported live viewing frame MIME type "${body.frame.mimeType}". Allowed: image/jpeg, image/png, image/webp.`,
+          },
+          { status: 400, headers: SECURITY_HEADERS },
+        );
+      }
+
+      let payloadBytes: Uint8Array | undefined;
+      if (body.payloadBase64 !== undefined) {
+        const decodedBytes = decodeStrictBase64(body.payloadBase64);
+        if (decodedBytes === null || !matchesMagicBytes(normalizedMimeType, decodedBytes)) {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              error: "invalid_input",
+              message: `Frame payload bytes do not match declared MIME type "${normalizedMimeType}".`,
+            },
+            { status: 400, headers: SECURITY_HEADERS },
+          );
+        }
+
+        const actualSha256 = sha256Hex(decodedBytes);
+        if (actualSha256 !== body.frame.contentSha256.toLowerCase()) {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              error: "invalid_frame_digest",
+              message: `Frame payload SHA-256 mismatch: expected ${body.frame.contentSha256}, computed ${actualSha256}.`,
+            },
+            { status: 422, headers: SECURITY_HEADERS },
+          );
+        }
+        payloadBytes = decodedBytes;
+      }
+
+      const normalizedFrame: LiveViewingFrameMeta = {
+        ...body.frame,
+        mimeType: TrimmedNonEmptyString.make(normalizedMimeType),
+        ...(payloadBytes !== undefined ? { byteLength: payloadBytes.byteLength } : {}),
+      };
+
       const networkPath = body.networkPath ?? maybeSession.value.networkPath;
       const delivery = yield* relay.deliverFrame({
         sessionId,
         networkPath,
-        frame: body.frame,
+        frame: normalizedFrame,
         ...(payloadBytes !== undefined ? { payloadBytes } : {}),
-        visibleActionAtMs: body.visibleActionAtMs ?? body.frame.capturedAtMs,
+        visibleActionAtMs: body.visibleActionAtMs ?? normalizedFrame.capturedAtMs,
       });
 
+      // Note: client-supplied staticFrameThreshold is intentionally ignored; server config governs frozen detection (S4-14).
       const updatedSession = yield* stream.pushFrame({
         sessionId,
         frame: {
-          ...body.frame,
+          ...normalizedFrame,
           receivedAtMs: delivery.deliveredAtMs,
         },
         ...(payloadBytes !== undefined ? { payloadBytes } : {}),
-        ...(body.staticFrameThreshold !== undefined
-          ? { staticFrameThreshold: body.staticFrameThreshold }
-          : {}),
       });
 
       return HttpServerResponse.jsonUnsafe(
@@ -439,59 +842,103 @@ const makeHttpGateway = Effect.gen(function* () {
   const handleViewerInput = Effect.fn("LiveViewingHttpHandler.handleViewerInput")(function* (
     sessionId: LiveViewingSessionId,
     request: HttpServerRequest.HttpServerRequest,
+    auth: { readonly session: LiveViewingRpcSession; readonly actorId: SteeringAuthorId },
   ) {
-    const parsedAttempt = yield* request.json.pipe(
-      Effect.flatMap((raw) => decodeViewerInputBody(raw)),
-      Effect.orElseSucceed(() => ({
-        viewerId: undefined,
-        attemptedInputKind: undefined,
-      })),
-    );
-    const viewerId = parsedAttempt.viewerId ?? SteeringAuthorId.make("viewer:http");
-    const attemptedInputKind = parsedAttempt.attemptedInputKind?.trim() || "http_input";
+    return yield* Effect.gen(function* () {
+      const hasScope =
+        auth.session.scopes.includes(AuthOrchestrationOperateScope) ||
+        auth.session.scopes.includes(AuthOrchestrationReadScope);
+      if (!hasScope) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "unauthorized",
+            message: "Authenticated scope is required for live viewing endpoints.",
+          },
+          { status: 403, headers: SECURITY_HEADERS },
+        );
+      }
 
-    return yield* stream
-      .rejectViewerInput({
-        sessionId,
-        viewerId,
-        attemptedInputKind,
-      })
-      .pipe(
-        Effect.catch((error) =>
-          Effect.succeed(
-            HttpServerResponse.jsonUnsafe(
-              {
-                error: "viewer_input_forbidden",
-                message: error.message,
-                sessionId,
-              },
-              { status: 403, headers: SECURITY_HEADERS },
+      const maybeSession = yield* stream.getSession(sessionId);
+      if (Option.isNone(maybeSession)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "session_not_found",
+            message: `Live viewing session ${sessionId} not found.`,
+          },
+          { status: 404, headers: SECURITY_HEADERS },
+        );
+      }
+
+      const isOwnerViewer = auth.actorId === maybeSession.value.viewerId;
+      const isAdmin = isOwnerViewer
+        ? false
+        : yield* isProjectAdmin(auth.actorId, auth.session, maybeSession.value.projectId);
+      if (!isOwnerViewer && !isAdmin) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "unauthorized",
+            message: `Caller ${auth.actorId} is not permitted on live viewing session ${sessionId}.`,
+          },
+          { status: 403, headers: SECURITY_HEADERS },
+        );
+      }
+
+      const parsedAttempt = yield* request.json.pipe(
+        Effect.flatMap((raw) => decodeViewerInputBody(raw)),
+        Effect.orElseSucceed(() => ({
+          attemptedInputKind: undefined,
+        })),
+      );
+      const attemptedInputKind = parsedAttempt.attemptedInputKind?.trim() || "http_input";
+
+      return yield* stream
+        .rejectViewerInput({
+          sessionId,
+          viewerId: auth.actorId,
+          attemptedInputKind,
+        })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.succeed(
+              HttpServerResponse.jsonUnsafe(
+                {
+                  error: "viewer_input_forbidden",
+                  message: error.message,
+                  sessionId,
+                },
+                { status: 403, headers: SECURITY_HEADERS },
+              ),
             ),
           ),
-        ),
-      );
+        );
+    }).pipe(Effect.catch((error) => Effect.succeed(jsonErrorResponse(error))));
   });
 
   const handleRequest: LiveViewingHttpGateway["Service"]["handleRequest"] = Effect.fn(
     "LiveViewingHttpHandler.handleRequest",
-  )(function* (request: HttpServerRequest.HttpServerRequest) {
+  )(function* (request: HttpServerRequest.HttpServerRequest, session?: LiveViewingRpcSession) {
     const { pathname, search } = parseRequestUrl(request.url);
     const route = matchRoute(request.method, pathname);
     if (route === null) {
       return Option.none();
     }
 
+    const auth = yield* resolveSession(request, session);
+    if (!auth.ok) {
+      return Option.some(auth.response);
+    }
+
     switch (route.action) {
       case "state":
-        return Option.some(yield* handleState(route.sessionId));
+        return Option.some(yield* handleState(route.sessionId, auth));
       case "last-frame":
-        return Option.some(yield* handleLastFrame(route.sessionId, request, search));
+        return Option.some(yield* handleLastFrame(route.sessionId, request, search, auth));
       case "stream":
-        return Option.some(yield* handleStream(route.sessionId));
+        return Option.some(yield* handleStream(route.sessionId, auth));
       case "frames":
-        return Option.some(yield* handlePushFrame(route.sessionId, request));
+        return Option.some(yield* handlePushFrame(route.sessionId, request, auth));
       case "input":
-        return Option.some(yield* handleViewerInput(route.sessionId, request));
+        return Option.some(yield* handleViewerInput(route.sessionId, request, auth));
     }
   });
 
@@ -500,8 +947,13 @@ const makeHttpGateway = Effect.gen(function* () {
   });
 });
 
+export const layerWith = (
+  options: LiveViewingHttpHandlerOptions = {},
+): Layer.Layer<LiveViewingHttpGateway, never, LiveViewingStreamPort | LiveViewingRelayPort> =>
+  Layer.effect(LiveViewingHttpGateway, makeHttpGateway(options));
+
 export const layer: Layer.Layer<
   LiveViewingHttpGateway,
   never,
   LiveViewingStreamPort | LiveViewingRelayPort
-> = Layer.effect(LiveViewingHttpGateway, makeHttpGateway);
+> = layerWith();

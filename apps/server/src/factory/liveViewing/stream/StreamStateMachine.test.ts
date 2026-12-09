@@ -359,4 +359,95 @@ describe("StreamStateMachine (LV-3 / LV-4 deterministic transitions)", () => {
       }
     }
   });
+
+  it("S4-12 & S4-24: enforces sticky sourceChangeLocked across disconnect/reconnected/sleep, requires matching pendingCaptureSourceId, and clears isFallbackFrame on recovery", () => {
+    const initial = makeBaseSession();
+    const pushed = applyFramePush(initial, {
+      frame: makeFrame({ frameSeq: 1, seed: "frame-initial", capturedAtMs: 2_000 }),
+      nowMs: 2_010,
+    });
+    assert.strictEqual(pushed._tag, "Accepted");
+    if (pushed._tag !== "Accepted") return;
+
+    // capture_source_changed with no ID rejects invalid_input AND locks source_change_stopped.
+    const missingId = applyStreamEvent(pushed.nextSession, {
+      kind: "capture_source_changed",
+      nowMs: 2_100,
+    });
+    assert.strictEqual(missingId._tag, "Rejected");
+    if (missingId._tag !== "Rejected") return;
+    assert.strictEqual(missingId.error.reason, "invalid_input");
+    assert.strictEqual(missingId.sourceChangeLocked, true);
+    assert.strictEqual(missingId.nextSession.state, "source_change_stopped");
+
+    // Subsequent disconnect -> reconnected -> sleep -> frame from old source MUST all remain source_change_stopped.
+    const afterDisc = applyStreamEvent(missingId.nextSession, { kind: "disconnect", nowMs: 2_200 });
+    assert.strictEqual(afterDisc._tag, "Accepted");
+    if (afterDisc._tag !== "Accepted") return;
+    assert.strictEqual(afterDisc.nextSession.state, "source_change_stopped");
+
+    const afterReconn = applyStreamEvent(afterDisc.nextSession, {
+      kind: "reconnected",
+      nowMs: 2_300,
+    });
+    assert.strictEqual(afterReconn._tag, "Accepted");
+    if (afterReconn._tag !== "Accepted") return;
+    assert.strictEqual(afterReconn.nextSession.state, "source_change_stopped");
+
+    const afterSleep = applyStreamEvent(afterReconn.nextSession, { kind: "sleep", nowMs: 2_400 });
+    assert.strictEqual(afterSleep._tag, "Accepted");
+    if (afterSleep._tag !== "Accepted") return;
+    assert.strictEqual(afterSleep.nextSession.state, "source_change_stopped");
+
+    const frameOldSource = applyFramePush(afterSleep.nextSession, {
+      frame: makeFrame({ frameSeq: 2, seed: "old-source-frame", capturedAtMs: 2_500 }),
+      nowMs: 2_510,
+    });
+    assert.strictEqual(frameOldSource._tag, "Rejected");
+    if (frameOldSource._tag !== "Rejected") return;
+    assert.strictEqual(frameOldSource.nextSession.state, "source_change_stopped");
+
+    // When pendingCaptureSourceId is set to SOURCE_B, authorizing SOURCE_A must be rejected.
+    const withPendingB = applyStreamEvent(pushed.nextSession, {
+      kind: "capture_source_changed",
+      captureSourceId: SOURCE_B,
+      nowMs: 3_000,
+    });
+    assert.strictEqual(withPendingB._tag, "Accepted");
+    if (withPendingB._tag !== "Accepted") return;
+    const mismatchAuth = applyCaptureSourceAuthorization(withPendingB.nextSession, {
+      captureSourceId: SOURCE_A,
+      nowMs: 3_100,
+    });
+    assert.strictEqual(mismatchAuth._tag, "Rejected");
+    if (mismatchAuth._tag === "Rejected") {
+      assert.strictEqual(mismatchAuth.error.reason, "source_change_requires_authorization");
+    }
+
+    // Authorizing matching SOURCE_B clears sourceChangeLocked and clears isFallbackFrame.
+    const matchedAuth = applyCaptureSourceAuthorization(withPendingB.nextSession, {
+      captureSourceId: SOURCE_B,
+      nowMs: 3_200,
+    });
+    assert.strictEqual(matchedAuth._tag, "Accepted");
+    if (matchedAuth._tag !== "Accepted") return;
+    assert.strictEqual(matchedAuth.nextSession.state, "active");
+    assert.strictEqual(matchedAuth.sourceChangeLocked, false);
+    assert.strictEqual(matchedAuth.nextSession.lastFrame?.isFallbackFrame, false);
+
+    // S4-24: degraded -> repeated non-frozen frame clears isFallbackFrame on healthy recovery.
+    const asleep = applyStreamEvent(pushed.nextSession, { kind: "sleep", nowMs: 4_000 });
+    assert.strictEqual(asleep._tag, "Accepted");
+    if (asleep._tag !== "Accepted") return;
+    assert.strictEqual(asleep.nextSession.lastFrame?.isFallbackFrame, true);
+    const recoveredRepeat = applyFramePush(asleep.nextSession, {
+      frame: makeFrame({ frameSeq: 2, seed: "frame-initial", capturedAtMs: 4_100 }),
+      nowMs: 4_110,
+    });
+    assert.strictEqual(recoveredRepeat._tag, "Accepted");
+    if (recoveredRepeat._tag === "Accepted") {
+      assert.strictEqual(recoveredRepeat.nextSession.state, "active");
+      assert.strictEqual(recoveredRepeat.nextSession.lastFrame?.isFallbackFrame, false);
+    }
+  });
 });

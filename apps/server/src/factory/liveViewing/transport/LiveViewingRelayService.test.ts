@@ -263,4 +263,37 @@ describe("LiveViewingRelayService (LV-2 local & relayed transports)", () => {
       assert.strictEqual(report.includedSamples, 5);
     }).pipe(Effect.provide(relayLayer)),
   );
+
+  it.effect(
+    "S4-22: default relay layer never signs envelopes with a hardcoded static secret",
+    () => {
+      let capturedEnvelope: Parameters<typeof verifyRelayEnvelope>[0] | undefined;
+      const customLayer = relayLayerWith({
+        relayForwarder: (envelope) =>
+          Effect.sync(() => {
+            capturedEnvelope = envelope;
+            return {
+              deliveredAtMs: envelope.payload.visibleActionAtMs + 1,
+              relayHopCount: 1,
+              relayId: DEFAULT_RELAY_ID,
+              verifiedHmac: true,
+            };
+          }),
+      });
+
+      return Effect.gen(function* () {
+        const relay = yield* LiveViewingRelayPort;
+        yield* relay.deliverFrame({
+          sessionId: SESSION_ID,
+          networkPath: "relayed",
+          frame: makeFrame(1, 30_000),
+          visibleActionAtMs: 30_000,
+        });
+        assert.isDefined(capturedEnvelope);
+        assert.isFalse(
+          verifyRelayEnvelope(capturedEnvelope!, "t3-live-viewing-local-loopback-relay-key-v1"),
+        );
+      }).pipe(Effect.provide(customLayer));
+    },
+  );
 });

@@ -315,6 +315,14 @@ export const makeFakeLiveViewingPorts = (
         });
       }
 
+      if (input.expectedViewerId !== undefined && grant.viewerId !== input.expectedViewerId) {
+        return yield* new FactoryLiveViewingError({
+          reason: "unauthorized",
+          projectId: grant.projectId,
+          message: `Media grant ${grant.grantId} is bound to viewer ${grant.viewerId} and cannot be used by ${input.expectedViewerId}.`,
+        });
+      }
+
       const setting = getSettingOrDefault(grant.projectId);
       if (!setting.enabled) {
         return yield* new FactoryLiveViewingError({

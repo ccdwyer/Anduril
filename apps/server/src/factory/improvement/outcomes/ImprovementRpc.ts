@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   FactoryImprovementError,
+  type FactoryProjectRole,
   type ProjectId,
   type Sha256Hex,
   SteeringAuthorId,
@@ -14,6 +15,8 @@ import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
+import { ProjectRolePort, type ProjectRoleError } from "../../c1/ports/ProjectRolePort.ts";
+import { OrgRolePolicyPort, type OrgRolePolicyPortError } from "../../e/ports/OrgRolePolicyPort.ts";
 import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
 import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
 import type { FRpcGateway, FRpcSession } from "../../f/ports/FGateways.ts";
@@ -21,6 +24,7 @@ import { FailureMiningPort } from "../../f/ports/FailureMiningPort.ts";
 import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
 import { OutcomeReportPort } from "../../f/ports/OutcomeReportPort.ts";
 import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { DEFAULT_MIN_REQUIRED_CASES } from "../evaluation/OfflineEvaluator.ts";
 
 export type ImprovementRpcShape = Pick<
   FRpcGateway["Service"],
@@ -34,6 +38,14 @@ export type ImprovementRpcShape = Pick<
   | "rollbackCanary"
   | "getOutcomeReport"
 >;
+
+const MUTATION_ROLES: ReadonlySet<FactoryProjectRole> = new Set([
+  "owner",
+  "operator",
+  "workflow_admin",
+]);
+const ROLLBACK_ROLES: ReadonlySet<FactoryProjectRole> = new Set(["owner", "operator"]);
+const OWNER_ONLY_ROLES: ReadonlySet<FactoryProjectRole> = new Set(["owner"]);
 
 const serializeJsonDeterministic = (value: Schema.Json): string => {
   if (value === null) return "null";
@@ -52,31 +64,26 @@ const serializeJsonDeterministic = (value: Schema.Json): string => {
 const sha256Hex = (input: string): Sha256Hex =>
   NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
 
-const resolveActorId = Effect.fn("ImprovementRpc.resolveActorId")(function* (
-  session: FRpcSession,
+const mapRoleError = (error: ProjectRoleError, projectId: ProjectId): FactoryImprovementError =>
+  new FactoryImprovementError({
+    reason: error.reason === "store" ? "store" : "not_permitted",
+    message: error.message,
+    projectId,
+  });
+
+const mapPolicyError = (
+  error: OrgRolePolicyPortError,
   projectId: ProjectId,
-) {
-  if (session.subject === MCP_CLIENT_SUBJECT) {
-    return yield* new FactoryImprovementError({
-      reason: "not_permitted",
-      projectId,
-      message: "MCP client tokens cannot access factory improvement governance endpoints.",
-    });
-  }
-  const trimmed = session.subject.trim();
-  if (trimmed.length === 0) {
-    return yield* new FactoryImprovementError({
-      reason: "not_permitted",
-      projectId,
-      message: "Authenticated session subject must be non-empty.",
-    });
-  }
-  return SteeringAuthorId.make(trimmed);
-});
+): FactoryImprovementError =>
+  new FactoryImprovementError({
+    reason: error.reason === "store" ? "store" : "not_permitted",
+    message: error.message,
+    projectId,
+  });
 
 /**
  * Milestone F Builder 3 WS RPC handler service for all 9 `factory.improvement.*` methods of
- * `FRpcGateway`, depending strictly on the 6 Wave 0 improvement ports for clean Wave 2 composition.
+ * `FRpcGateway`, enforcing fail-closed project & role RBAC across every method (`S4-04`).
  */
 export class ImprovementRpc extends Context.Service<ImprovementRpc, ImprovementRpcShape>()(
   "t3/factory/improvement/outcomes/ImprovementRpc",
@@ -89,11 +96,139 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
   const offlineEval = yield* OfflineEvalPort;
   const canaryOverride = yield* CanaryVersionOverridePort;
   const outcomeReport = yield* OutcomeReportPort;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+
+  /**
+   * Fail-closed server-side principal & project role resolution matching `MemoryRpc.ts` (`S4-04`).
+   */
+  const resolveProjectActor = Effect.fn("ImprovementRpc.resolveProjectActor")(function* (
+    session: FRpcSession,
+    projectId: ProjectId,
+  ): Effect.fn.Return<
+    {
+      readonly actorId: SteeringAuthorId;
+      readonly actorRoles: ReadonlyArray<FactoryProjectRole>;
+    },
+    FactoryImprovementError
+  > {
+    if (session.subject === MCP_CLIENT_SUBJECT) {
+      return yield* new FactoryImprovementError({
+        reason: "not_permitted",
+        projectId,
+        message: "MCP client tokens cannot access factory improvement governance endpoints.",
+      });
+    }
+    const trimmed = session.subject.trim();
+    if (trimmed.length === 0) {
+      return yield* new FactoryImprovementError({
+        reason: "not_permitted",
+        projectId,
+        message: "Authenticated session subject must be non-empty.",
+      });
+    }
+
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    const orgRolePolicyOpt = Option.orElse(
+      yield* Effect.serviceOption(OrgRolePolicyPort),
+      () => constructedOrgRolePolicy,
+    );
+
+    let actorId: SteeringAuthorId;
+    let projectRolesFromPrincipal: ReadonlyArray<FactoryProjectRole> = [];
+    let isGlobalOperator = false;
+
+    if (Option.isSome(projectRolesOpt)) {
+      const principalOpt = yield* projectRolesOpt.value
+        .resolveActor(session)
+        .pipe(Effect.mapError((error) => mapRoleError(error, projectId)));
+      if (Option.isNone(principalOpt)) {
+        return yield* new FactoryImprovementError({
+          reason: "not_permitted",
+          projectId,
+          message: `Authenticated subject "${session.subject}" is not bound to any project principal.`,
+        });
+      }
+      actorId = principalOpt.value.actorId;
+      isGlobalOperator = principalOpt.value.globalOperator;
+      projectRolesFromPrincipal = principalOpt.value.rolesByProject[projectId] ?? [];
+    } else {
+      actorId = SteeringAuthorId.make(trimmed);
+    }
+
+    if (Option.isSome(orgRolePolicyOpt)) {
+      const decision = yield* orgRolePolicyOpt.value
+        .authorize({
+          actorId,
+          projectId,
+          action: "read_request",
+        })
+        .pipe(Effect.mapError((error) => mapPolicyError(error, projectId)));
+      if (!decision.allowed) {
+        return yield* new FactoryImprovementError({
+          reason: "not_permitted",
+          projectId,
+          message:
+            decision.reason ??
+            `Actor ${actorId} lacks access to project ${projectId} improvement endpoints.`,
+        });
+      }
+      return {
+        actorId,
+        actorRoles: decision.matchedRoles,
+      };
+    }
+
+    if (Option.isSome(projectRolesOpt)) {
+      if (!isGlobalOperator && projectRolesFromPrincipal.length === 0) {
+        return yield* new FactoryImprovementError({
+          reason: "not_permitted",
+          projectId,
+          message: `Actor ${actorId} holds no roles on project ${projectId}.`,
+        });
+      }
+      const effectiveRoles: ReadonlyArray<FactoryProjectRole> = isGlobalOperator
+        ? projectRolesFromPrincipal.length > 0
+          ? projectRolesFromPrincipal
+          : ["owner"]
+        : projectRolesFromPrincipal;
+      return {
+        actorId,
+        actorRoles: effectiveRoles,
+      };
+    }
+
+    return yield* new FactoryImprovementError({
+      reason: "not_permitted",
+      projectId,
+      message: `No project role policy service available to authorize ${actorId} on project ${projectId}.`,
+    });
+  });
+
+  const requireProjectRoles = Effect.fn("ImprovementRpc.requireProjectRoles")(function* (
+    session: FRpcSession,
+    projectId: ProjectId,
+    allowedRoles: ReadonlySet<FactoryProjectRole>,
+    actionLabel: string,
+  ) {
+    const resolved = yield* resolveProjectActor(session, projectId);
+    if (!resolved.actorRoles.some((role) => allowedRoles.has(role))) {
+      return yield* new FactoryImprovementError({
+        reason: "not_permitted",
+        projectId,
+        message: `Actor ${resolved.actorId} lacks required role (${[...allowedRoles].join(" | ")}) on project ${projectId} to ${actionLabel}.`,
+      });
+    }
+    return resolved;
+  });
 
   const listFailureClusters: ImprovementRpcShape["listFailureClusters"] = Effect.fn(
     "ImprovementRpc.listFailureClusters",
   )(function* (input, session) {
-    yield* resolveActorId(session, input.projectId);
+    yield* resolveProjectActor(session, input.projectId);
     const clusters = yield* failureMining.listClusters({
       projectId: input.projectId,
       ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
@@ -105,7 +240,7 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
   const getClusterRuns: ImprovementRpcShape["getClusterRuns"] = Effect.fn(
     "ImprovementRpc.getClusterRuns",
   )(function* (input, session) {
-    yield* resolveActorId(session, input.projectId);
+    yield* resolveProjectActor(session, input.projectId);
     const result = yield* failureMining.getClusterRuns(input.projectId, input.clusterId);
     return {
       cluster: result.cluster,
@@ -116,7 +251,7 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
   const createDataSplit: ImprovementRpcShape["createDataSplit"] = Effect.fn(
     "ImprovementRpc.createDataSplit",
   )(function* (input, session) {
-    yield* resolveActorId(session, input.projectId);
+    yield* requireProjectRoles(session, input.projectId, MUTATION_ROLES, "create a data split");
     const manifest = yield* dataSplit.createDisjointSplit({
       projectId: input.projectId,
       proposalFormationRunIds: input.proposalFormationRunIds,
@@ -135,7 +270,12 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
   const createProposal: ImprovementRpcShape["createProposal"] = Effect.fn(
     "ImprovementRpc.createProposal",
   )(function* (input, session) {
-    const actorId = yield* resolveActorId(session, input.projectId);
+    const resolved = yield* requireProjectRoles(
+      session,
+      input.projectId,
+      MUTATION_ROLES,
+      "create an improvement proposal",
+    );
     const proposal = yield* proposalStore.createProposal({
       projectId: input.projectId,
       clusterId: input.clusterId,
@@ -147,7 +287,7 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
       candidatePatchJson: input.candidatePatchJson,
       sourceRunIds: input.sourceRunIds,
       requestedScope: input.requestedScope,
-      createdBy: actorId,
+      createdBy: resolved.actorId,
     });
     return { proposal };
   });
@@ -155,7 +295,12 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
   const runOfflineEval: ImprovementRpcShape["runOfflineEval"] = Effect.fn(
     "ImprovementRpc.runOfflineEval",
   )(function* (input, session) {
-    yield* resolveActorId(session, input.projectId);
+    yield* requireProjectRoles(
+      session,
+      input.projectId,
+      MUTATION_ROLES,
+      "run an offline evaluation",
+    );
     const proposalOpt = yield* proposalStore.getProposal(input.proposalId);
     if (Option.isNone(proposalOpt) || proposalOpt.value.projectId !== input.projectId) {
       return yield* new FactoryImprovementError({
@@ -164,9 +309,14 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
         message: `Proposal ${input.proposalId} not found in project ${input.projectId}.`,
       });
     }
+    // S4-03: Clamp minRequiredCases so callers cannot pass minRequiredCases: 1 to bypass inconclusive.
+    const effectiveMinRequiredCases = Math.max(
+      input.minRequiredCases ?? DEFAULT_MIN_REQUIRED_CASES,
+      DEFAULT_MIN_REQUIRED_CASES,
+    );
     const report = yield* offlineEval.evaluateProposal({
       proposalId: input.proposalId,
-      ...(input.minRequiredCases !== undefined ? { minRequiredCases: input.minRequiredCases } : {}),
+      minRequiredCases: effectiveMinRequiredCases,
     });
     return { report };
   });
@@ -174,12 +324,17 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
   const recordOwnerDecision: ImprovementRpcShape["recordOwnerDecision"] = Effect.fn(
     "ImprovementRpc.recordOwnerDecision",
   )(function* (input, session) {
-    const ownerId = yield* resolveActorId(session, input.projectId);
+    const resolved = yield* requireProjectRoles(
+      session,
+      input.projectId,
+      OWNER_ONLY_ROLES,
+      "record an owner promotion decision",
+    );
     const ownerDecision = yield* canaryOverride.recordOwnerDecision({
       projectId: input.projectId,
       proposalId: input.proposalId,
       evalId: input.evalId,
-      ownerId,
+      ownerId: resolved.actorId,
       decision: input.decision,
       allowedScope: input.allowedScope,
       rationale: input.rationale,
@@ -189,7 +344,21 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
 
   const startCanary: ImprovementRpcShape["startCanary"] = Effect.fn("ImprovementRpc.startCanary")(
     function* (input, session) {
-      const actorId = yield* resolveActorId(session, input.projectId);
+      const resolved = yield* requireProjectRoles(
+        session,
+        input.projectId,
+        OWNER_ONLY_ROLES,
+        "start a canary rollout",
+      );
+      if (input.canaryProjectId !== input.projectId) {
+        yield* requireProjectRoles(
+          session,
+          input.canaryProjectId,
+          ROLLBACK_ROLES,
+          "start a canary rollout on target canary project",
+        );
+      }
+
       const proposalOpt = yield* proposalStore.getProposal(input.proposalId);
       if (Option.isNone(proposalOpt) || proposalOpt.value.projectId !== input.projectId) {
         return yield* new FactoryImprovementError({
@@ -199,9 +368,21 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
         });
       }
       const proposal = proposalOpt.value;
+
+      // S4-05: Refuse rollbackPointer target mismatch against the approved proposal.
+      if (
+        input.rollbackPointer.targetKind !== proposal.targetKind ||
+        input.rollbackPointer.targetRef.trim() !== proposal.targetRef.trim()
+      ) {
+        return yield* new FactoryImprovementError({
+          reason: "invalid_input",
+          projectId: input.projectId,
+          message: `Canary rollbackPointer (${input.rollbackPointer.targetKind}:${input.rollbackPointer.targetRef}) does not match proposal target (${proposal.targetKind}:${proposal.targetRef}).`,
+        });
+      }
+
       const candidateVersion = input.candidateVersion ?? input.rollbackPointer.previousVersion + 1;
       const candidateContentSha256 =
-        input.candidateContentSha256 ??
         proposal.sanitizationDigestSha256 ??
         sha256Hex(serializeJsonDeterministic(proposal.candidatePatchJson));
 
@@ -212,7 +393,7 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
         rollbackPointer: input.rollbackPointer,
         candidateVersion,
         candidateContentSha256,
-        actorId,
+        actorId: resolved.actorId,
       });
       return { rollout };
     },
@@ -221,15 +402,20 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
   const rollbackCanary: ImprovementRpcShape["rollbackCanary"] = Effect.fn(
     "ImprovementRpc.rollbackCanary",
   )(function* (input, session) {
-    const actorId = yield* resolveActorId(session, input.projectId);
-    const rollout = yield* canaryOverride.rollback(input.rolloutId, input.reason, actorId);
+    const resolved = yield* requireProjectRoles(
+      session,
+      input.projectId,
+      ROLLBACK_ROLES,
+      "roll back a canary rollout",
+    );
+    const rollout = yield* canaryOverride.rollback(input.rolloutId, input.reason, resolved.actorId);
     return { rollout };
   });
 
   const getOutcomeReport: ImprovementRpcShape["getOutcomeReport"] = Effect.fn(
     "ImprovementRpc.getOutcomeReport",
   )(function* (input, session) {
-    yield* resolveActorId(session, input.projectId);
+    yield* resolveProjectActor(session, input.projectId);
     const proposalOpt = yield* proposalStore.getProposal(input.proposalId);
     if (Option.isNone(proposalOpt) || proposalOpt.value.projectId !== input.projectId) {
       return yield* new FactoryImprovementError({
@@ -238,10 +424,22 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
         message: `Proposal ${input.proposalId} not found in project ${input.projectId}.`,
       });
     }
-    const existingOpt = yield* outcomeReport.getReportByRollout(input.proposalId, input.rolloutId);
-    if (Option.isSome(existingOpt)) {
-      return { report: existingOpt.value };
+
+    // S4-18: Regenerate outcome reports while rollout is active; freeze only once terminal and up-to-date.
+    const rolloutOpt = yield* canaryOverride.getRollout(input.rolloutId);
+    if (Option.isSome(rolloutOpt) && rolloutOpt.value.status !== "active") {
+      const existingOpt = yield* outcomeReport.getReportByRollout(
+        input.proposalId,
+        input.rolloutId,
+      );
+      if (
+        Option.isSome(existingOpt) &&
+        existingOpt.value.promotedRunCount === rolloutOpt.value.runCount
+      ) {
+        return { report: existingOpt.value };
+      }
     }
+
     const report = yield* outcomeReport.generateReport({
       proposalId: input.proposalId,
       rolloutId: input.rolloutId,

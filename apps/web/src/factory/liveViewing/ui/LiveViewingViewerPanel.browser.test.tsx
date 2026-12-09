@@ -43,15 +43,51 @@ import {
   startLiveViewingSession,
 } from "./liveViewingRpc";
 
+const queryState = vi.hoisted(() => ({
+  settingData: null as { readonly setting: LiveViewingProjectSetting } | null,
+  sessionData: null as { readonly session: LiveViewingSessionView } | null,
+  refresh: vi.fn(),
+}));
+
 vi.mock(import("../../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: null,
-    failure: null,
-    error: null,
-    refresh: vi.fn(),
-  })) as never,
+  useEnvironmentQuery: ((atom: { readonly __kind?: string } | null) => {
+    if (atom?.__kind === "projectSetting") {
+      return {
+        data: queryState.settingData,
+        failure: null,
+        error: null,
+        refresh: queryState.refresh,
+      };
+    }
+    if (atom?.__kind === "sessionState") {
+      return {
+        data: queryState.sessionData,
+        failure: null,
+        error: null,
+        refresh: queryState.refresh,
+      };
+    }
+    return {
+      data: null,
+      failure: null,
+      error: null,
+      refresh: queryState.refresh,
+    };
+  }) as never,
 }));
+
+vi.mock(import("./liveViewingRpc"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    factoryLiveViewingEnvironment: {
+      ...actual.factoryLiveViewingEnvironment,
+      getProjectSetting: () => ({ __kind: "projectSetting" }) as never,
+      getSessionState: () => ({ __kind: "sessionState" }) as never,
+    },
+  };
+});
 
 const PROJECT_ALPHA = ProjectId.make("project-lv-alpha");
 const RUN_ALPHA = FactoryRunId.make("run-lv-001");
@@ -476,5 +512,112 @@ describe("LiveViewingViewerPanel (LV-1..LV-5)", () => {
     await expect.element(connected.getByTestId("lv-viewer-panel")).toBeVisible();
     await expect.element(connected.getByTestId("lv-disabled-state")).toBeVisible();
     await expect.element(connected.getByTestId("lv-project-toggle")).toBeVisible();
+  });
+
+  it("subscribes to SSE stream in LiveViewingViewerPanelConnected, updates frame image on SSE frame events, and closes EventSource on unmount (S4-11)", async () => {
+    type Listener = (event: Event) => void;
+    const createdSources: Array<{
+      readonly url: string;
+      readonly close: ReturnType<typeof vi.fn>;
+      readonly emit: (eventName: string, payload: unknown) => void;
+    }> = [];
+
+    class FakeEventSource {
+      readonly url: string;
+      readonly close = vi.fn();
+      private readonly listeners = new Map<string, Set<Listener>>();
+
+      constructor(url: string | URL) {
+        this.url = String(url);
+        createdSources.push({
+          url: this.url,
+          close: this.close,
+          emit: (eventName, payload) => {
+            const set = this.listeners.get(eventName);
+            if (!set) return;
+            const message = new MessageEvent(eventName, { data: JSON.stringify(payload) });
+            for (const listener of set) {
+              listener(message);
+            }
+          },
+        });
+      }
+
+      addEventListener(type: string, listener: Listener) {
+        const set = this.listeners.get(type) ?? new Set<Listener>();
+        set.add(listener);
+        this.listeners.set(type, set);
+      }
+
+      removeEventListener(type: string, listener: Listener) {
+        this.listeners.get(type)?.delete(listener);
+      }
+    }
+
+    const eventSourceSpy = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(FakeEventSource as never);
+
+    try {
+      const initialSession = makeSession("active", {
+        lastFrame: makeFrame({
+          frameSeq: NonNegativeInt.make(1),
+          contentSha256: Sha256Hex.make("1".repeat(64)),
+        }),
+      });
+      queryState.settingData = { setting: makeSetting(true) };
+      queryState.sessionData = { session: initialSession };
+
+      const secondSha = Sha256Hex.make("2".repeat(64));
+      const updatedSession = makeSession("active", {
+        lastFrame: makeFrame({
+          frameSeq: NonNegativeInt.make(2),
+          contentSha256: secondSha,
+        }),
+      });
+
+      const rendered = await render(
+        <LiveViewingViewerPanelConnected
+          environmentId={EnvironmentId.make("env:lv-sse")}
+          projectId={PROJECT_ALPHA}
+          runId={RUN_ALPHA}
+          sessionId={SESSION_ALPHA}
+          activityEntries={SAMPLE_ACTIVITY}
+          actorRoles={["owner"]}
+          baseUrl="https://factory.example"
+        />,
+      );
+
+      await vi.waitFor(() => expect(createdSources).toHaveLength(1));
+      const source = createdSources[0]!;
+      expect(source.url).toBe(
+        liveViewingSessionStreamUrl(SESSION_ALPHA, "https://factory.example"),
+      );
+
+      const imgBefore = rendered.getByTestId("lv-live-frame-image").element().getAttribute("src");
+      expect(imgBefore).toContain("seq=1");
+
+      // Push a second SSE frame event and verify <img> src updates live.
+      source.emit("frame", {
+        kind: "frame",
+        occurredAtMs: FIXED_NOW_MS + 500,
+        detail: null,
+        session: updatedSession,
+      });
+
+      await vi.waitFor(() => {
+        const imgAfter = rendered.getByTestId("lv-live-frame-image").element().getAttribute("src");
+        expect(imgAfter).toContain("seq=2");
+        expect(imgAfter).not.toBe(imgBefore);
+      });
+
+      expect(source.close).not.toHaveBeenCalled();
+      await rendered.unmount();
+      expect(source.close).toHaveBeenCalledTimes(1);
+    } finally {
+      eventSourceSpy.mockRestore();
+      queryState.settingData = null;
+      queryState.sessionData = null;
+    }
   });
 });
