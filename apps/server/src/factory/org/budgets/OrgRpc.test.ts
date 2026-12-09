@@ -1,0 +1,347 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  FactoryOrgError,
+  FactoryRequestId,
+  FactoryRunId,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  RunOutcomeId,
+  SteeringAuthorId,
+  TrimmedNonEmptyString,
+  WorkflowDefId,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+
+import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
+import type { ERpcSession } from "../../e/ports/EGateways.ts";
+import * as ProjectRoleStore from "../../roles/ProjectRoleStore.ts";
+import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
+import * as CredentialVaultManager from "../credentials/CredentialVaultManager.ts";
+import { runOrgPolicyMigrations } from "../policies/OrgPolicyMigrations.ts";
+import * as OrgRolePolicyEngine from "../policies/OrgRolePolicyEngine.ts";
+import * as BudgetTracker from "./BudgetTracker.ts";
+import * as OrgRpc from "./OrgRpc.ts";
+import * as RunOutcomeLedger from "./RunOutcomeLedger.ts";
+
+const PROJ_A = ProjectId.make("project-alpha");
+const PROJ_B = ProjectId.make("project-beta");
+const REQ_A = FactoryRequestId.make("req-a-1");
+
+const PM_A_SESSION: ERpcSession = { subject: "sub:pm-a", scopes: [] };
+const OP_A_SESSION: ERpcSession = { subject: "sub:op-a", scopes: [] };
+const OWNER_B_SESSION: ERpcSession = { subject: "sub:owner-b", scopes: [] };
+const MCP_SESSION: ERpcSession = { subject: MCP_CLIENT_SUBJECT, scopes: [] };
+
+const makeOrgRpcTestLayer = () => {
+  const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+  const rolesLayer = ProjectRoleStore.layer.pipe(Layer.provide(sqliteLayer));
+  const policyLayer = OrgRolePolicyEngine.layer.pipe(
+    Layer.provide(Layer.mergeAll(sqliteLayer, rolesLayer)),
+  );
+  const vaultLayer = CredentialVaultManager.layer.pipe(Layer.provide(sqliteLayer));
+  const ledgerLayer = RunOutcomeLedger.layer.pipe(Layer.provide(sqliteLayer));
+  const budgetLayer = BudgetTracker.layer.pipe(
+    Layer.provide(Layer.mergeAll(sqliteLayer, ledgerLayer)),
+  );
+  const rpcLayer = OrgRpc.layerWith({
+    resolveSecretMaterialRef: (ref, projectId) =>
+      ref === "env:TEST_GH_TOKEN"
+        ? Effect.succeed("ghp_resolved_from_env_123")
+        : ref === "env:MISSING"
+          ? Effect.fail(
+              new FactoryOrgError({
+                reason: "not_found",
+                message: "Env secret missing.",
+                projectId,
+              }),
+            )
+          : Effect.succeed(ref),
+  }).pipe(Layer.provide(Layer.mergeAll(rolesLayer, policyLayer, vaultLayer, budgetLayer)));
+
+  return Layer.mergeAll(
+    sqliteLayer,
+    rolesLayer,
+    policyLayer,
+    vaultLayer,
+    ledgerLayer,
+    budgetLayer,
+    rpcLayer,
+  );
+};
+
+describe("OrgRpc (all 8 FACTORY_ORG_WS_METHODS)", () => {
+  it.effect(
+    "enforces strict project boundaries and role separation across policies, credentials, budgets, and outcomes",
+    () =>
+      Effect.gen(function* () {
+        yield* runRolesMigrations();
+        yield* runOrgPolicyMigrations();
+
+        const roleStore = yield* ProjectRoleStore.ProjectRoleStore;
+        const rpc = yield* OrgRpc.OrgRpc;
+        const ledger = yield* RunOutcomeLedger.RunOutcomeLedger;
+
+        yield* roleStore.registerPrincipal({
+          subject: PM_A_SESSION.subject,
+          actorId: SteeringAuthorId.make("pm-alpha"),
+          displayName: "PM Alpha",
+        });
+        yield* roleStore.setRole({
+          projectId: PROJ_A,
+          actorId: SteeringAuthorId.make("pm-alpha"),
+          role: "pm",
+        });
+
+        yield* roleStore.registerPrincipal({
+          subject: OP_A_SESSION.subject,
+          actorId: SteeringAuthorId.make("op-alpha"),
+          displayName: "Operator Alpha",
+        });
+        yield* roleStore.setRole({
+          projectId: PROJ_A,
+          actorId: SteeringAuthorId.make("op-alpha"),
+          role: "operator",
+        });
+
+        yield* roleStore.registerPrincipal({
+          subject: OWNER_B_SESSION.subject,
+          actorId: SteeringAuthorId.make("owner-beta"),
+          displayName: "Owner Beta",
+        });
+        yield* roleStore.setRole({
+          projectId: PROJ_B,
+          actorId: SteeringAuthorId.make("owner-beta"),
+          role: "owner",
+        });
+
+        // 1. Role policies: PM can read own project's policies, CANNOT mutate policies or read PROJ_B.
+        const pmReadA = yield* rpc.getRolePolicies({ projectId: PROJ_A }, PM_A_SESSION);
+        assert.strictEqual(pmReadA.defaults.length, 6);
+
+        const pmReadB = yield* Effect.exit(
+          rpc.getRolePolicies({ projectId: PROJ_B }, PM_A_SESSION),
+        );
+        assert.isTrue(Exit.isFailure(pmReadB));
+
+        const pmMutate = yield* Effect.exit(
+          rpc.setProjectPolicy(
+            { projectId: PROJ_A, role: "pm", allowedActions: ["read_request", "manage_fleet"] },
+            PM_A_SESSION,
+          ),
+        );
+        assert.isTrue(Exit.isFailure(pmMutate));
+
+        // Operator on PROJ_A can set policy on PROJ_A, NOT on PROJ_B.
+        const opPolicyA = yield* rpc.setProjectPolicy(
+          { projectId: PROJ_A, role: "developer", allowedActions: ["read_request", "steer"] },
+          OP_A_SESSION,
+        );
+        assert.strictEqual(opPolicyA.override.projectId, PROJ_A);
+
+        const opPolicyB = yield* Effect.exit(
+          rpc.setProjectPolicy(
+            { projectId: PROJ_B, role: "developer", allowedActions: ["read_request"] },
+            OP_A_SESSION,
+          ),
+        );
+        assert.isTrue(Exit.isFailure(opPolicyB));
+
+        // Unfiltered getRolePolicies never leaks PROJ_A overrides to OWNER_B!
+        const ownerBAll = yield* rpc.getRolePolicies({}, OWNER_B_SESSION);
+        assert.strictEqual(ownerBAll.overrides.length, 0);
+
+        // 2. Credentials: PM cannot list/rotate/revoke; Operator A can on PROJ_A only.
+        const pmCredList = yield* Effect.exit(
+          rpc.listCredentials({ projectId: PROJ_A }, PM_A_SESSION),
+        );
+        assert.isTrue(Exit.isFailure(pmCredList));
+
+        const rotRes = yield* rpc.rotateCredential(
+          {
+            projectId: PROJ_A,
+            secretName: TrimmedNonEmptyString.make("GITHUB_TOKEN"),
+            secretMaterialRef: TrimmedNonEmptyString.make("env:TEST_GH_TOKEN"),
+          },
+          OP_A_SESSION,
+        );
+        assert.strictEqual(rotRes.credential.version, 1);
+        assert.strictEqual(rotRes.credential.status, "active");
+
+        const listedCreds = yield* rpc.listCredentials({ projectId: PROJ_A }, OP_A_SESSION);
+        assert.strictEqual(listedCreds.credentials.length, 1);
+
+        const ownerBCredList = yield* Effect.exit(
+          rpc.listCredentials({ projectId: PROJ_A }, OWNER_B_SESSION),
+        );
+        assert.isTrue(Exit.isFailure(ownerBCredList));
+
+        const revokedRes = yield* rpc.revokeCredential(
+          {
+            projectId: PROJ_A,
+            secretName: TrimmedNonEmptyString.make("GITHUB_TOKEN"),
+            reason: TrimmedNonEmptyString.make("operator rotation drill"),
+          },
+          OP_A_SESSION,
+        );
+        assert.strictEqual(revokedRes.credential.status, "revoked");
+
+        // 3. Budgets: Operator A sets caps; PM A can read own budget, CANNOT set caps or read PROJ_B.
+        const pmSetCap = yield* Effect.exit(
+          rpc.setBudgetCap(
+            {
+              scopeKind: "project",
+              scopeId: TrimmedNonEmptyString.make(PROJ_A),
+              projectId: PROJ_A,
+              cap: { maxCostUsd: 10 },
+            },
+            PM_A_SESSION,
+          ),
+        );
+        assert.isTrue(Exit.isFailure(pmSetCap));
+
+        const capRes = yield* rpc.setBudgetCap(
+          {
+            scopeKind: "request",
+            scopeId: TrimmedNonEmptyString.make(REQ_A),
+            projectId: PROJ_A,
+            requestId: REQ_A,
+            cap: { maxTurns: PositiveInt.make(5), maxCostUsd: 2.5 },
+          },
+          OP_A_SESSION,
+        );
+        assert.strictEqual(capRes.usage.cap.maxCostUsd, 2.5);
+
+        const pmBudgetA = yield* rpc.getBudgetUsage(
+          { projectId: PROJ_A, requestId: REQ_A },
+          PM_A_SESSION,
+        );
+        assert.isNotNull(pmBudgetA.requestBudget);
+
+        const ownerBBudgetA = yield* Effect.exit(
+          rpc.getBudgetUsage({ projectId: PROJ_A }, OWNER_B_SESSION),
+        );
+        assert.isTrue(Exit.isFailure(ownerBBudgetA));
+
+        // 4. Attributable run outcomes: strictly project-scoped even when projectId filter omitted.
+        yield* ledger.recordRunOutcome({
+          outcomeId: RunOutcomeId.make("out-a-1"),
+          runId: FactoryRunId.make("run-a-1"),
+          projectId: PROJ_A,
+          requestId: REQ_A,
+          workflowId: WorkflowDefId.make("wf-1"),
+          workflowVersion: PositiveInt.make(1),
+          harnessFamily: "anthropic_claude_code",
+          modelId: TrimmedNonEmptyString.make("claude-sonnet-4-5"),
+          effortLevel: null,
+          verdictCounts: {
+            pass: NonNegativeInt.make(2),
+            fail: NonNegativeInt.make(0),
+            blocked: NonNegativeInt.make(0),
+            exception: NonNegativeInt.make(0),
+          },
+          totalCostUsd: 0.4,
+          totalDurationMs: NonNegativeInt.make(4_000),
+          failureSignatures: [],
+          completedAtMs: NonNegativeInt.make(10_000),
+        });
+        yield* ledger.recordRunOutcome({
+          outcomeId: RunOutcomeId.make("out-b-1"),
+          runId: FactoryRunId.make("run-b-1"),
+          projectId: PROJ_B,
+          requestId: FactoryRequestId.make("req-b-1"),
+          workflowId: WorkflowDefId.make("wf-2"),
+          workflowVersion: PositiveInt.make(1),
+          harnessFamily: "openai_codex",
+          modelId: TrimmedNonEmptyString.make("gpt-5.3-codex"),
+          effortLevel: null,
+          verdictCounts: {
+            pass: NonNegativeInt.make(1),
+            fail: NonNegativeInt.make(0),
+            blocked: NonNegativeInt.make(0),
+            exception: NonNegativeInt.make(0),
+          },
+          totalCostUsd: 0.2,
+          totalDurationMs: NonNegativeInt.make(2_000),
+          failureSignatures: [],
+          completedAtMs: NonNegativeInt.make(11_000),
+        });
+
+        const pmOutcomes = yield* rpc.listAttributableOutcomes({}, PM_A_SESSION);
+        assert.deepStrictEqual(
+          pmOutcomes.outcomes.map((o) => o.projectId),
+          [PROJ_A],
+        );
+
+        const ownerBOutcomes = yield* rpc.listAttributableOutcomes({}, OWNER_B_SESSION);
+        assert.deepStrictEqual(
+          ownerBOutcomes.outcomes.map((o) => o.projectId),
+          [PROJ_B],
+        );
+
+        // MCP tokens refused on every org endpoint.
+        const mcpExit = yield* Effect.exit(rpc.getRolePolicies({}, MCP_SESSION));
+        assert.isTrue(Exit.isFailure(mcpExit));
+      }).pipe(Effect.provide(makeOrgRpcTestLayer())),
+  );
+
+  it.effect("wires default OrgRpc.layer cleanly for E Wave 2 ERpcGateway integration", () => {
+    const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+    const rolesLayer = ProjectRoleStore.layer.pipe(Layer.provide(sqliteLayer));
+    const policyLayer = OrgRolePolicyEngine.layer.pipe(
+      Layer.provide(Layer.mergeAll(sqliteLayer, rolesLayer)),
+    );
+    const vaultLayer = CredentialVaultManager.layer.pipe(Layer.provide(sqliteLayer));
+    const ledgerLayer = RunOutcomeLedger.layer.pipe(Layer.provide(sqliteLayer));
+    const budgetLayer = BudgetTracker.layer.pipe(
+      Layer.provide(Layer.mergeAll(sqliteLayer, ledgerLayer)),
+    );
+    const rpcLayer = OrgRpc.layer.pipe(
+      Layer.provide(Layer.mergeAll(rolesLayer, policyLayer, vaultLayer, budgetLayer)),
+    );
+
+    return Effect.gen(function* () {
+      yield* runRolesMigrations();
+      yield* runOrgPolicyMigrations();
+
+      const roleStore = yield* ProjectRoleStore.ProjectRoleStore;
+      const rpc = yield* OrgRpc.OrgRpc;
+      yield* roleStore.registerPrincipal({
+        subject: OP_A_SESSION.subject,
+        actorId: SteeringAuthorId.make("op-alpha"),
+        displayName: "Operator Alpha",
+      });
+      yield* roleStore.setRole({
+        projectId: PROJ_A,
+        actorId: SteeringAuthorId.make("op-alpha"),
+        role: "operator",
+      });
+
+      const rotated = yield* rpc.rotateCredential(
+        {
+          projectId: PROJ_A,
+          secretName: TrimmedNonEmptyString.make("DEFAULT_API_KEY"),
+          secretMaterialRef: TrimmedNonEmptyString.make("sk-direct-default-ref"),
+        },
+        OP_A_SESSION,
+      );
+      assert.strictEqual(rotated.credential.version, 1);
+      assert.strictEqual(rotated.credential.status, "active");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          sqliteLayer,
+          rolesLayer,
+          policyLayer,
+          vaultLayer,
+          ledgerLayer,
+          budgetLayer,
+          rpcLayer,
+        ),
+      ),
+    );
+  });
+});
