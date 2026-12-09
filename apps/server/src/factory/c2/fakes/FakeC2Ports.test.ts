@@ -21,9 +21,13 @@ import * as Option from "effect/Option";
 import { HttpRouter } from "effect/http";
 
 import * as ServerHttp from "../../../http.ts";
-import { hasPendingC2Migrations, runC2Migrations } from "../C2Migrations.ts";
-import * as C2Runtime from "../C2Runtime.ts";
-import { C2RpcGateway, C2WebhookGateway, type C2RpcSession } from "../ports/C2Gateways.ts";
+import {
+  C2RpcGateway,
+  C2WebhookGateway,
+  layerRpcStub,
+  layerWebhookStub,
+  type C2RpcSession,
+} from "../ports/C2Gateways.ts";
 import { IntakePluginRegistryPort } from "../ports/IntakePluginRegistryPort.ts";
 import { IntakeStorePort } from "../ports/IntakeStorePort.ts";
 import { WorkflowCompositionPort } from "../ports/WorkflowCompositionPort.ts";
@@ -566,10 +570,7 @@ describe("Milestone C2 Wave 0 ports, fakes, webhook route, and stubs", () => {
         assert.strictEqual((yield* store.listWorkItems()).length, 1);
       }).pipe(Effect.provide(env.layer));
 
-      // Wave 0 runtime stubs and migration stubs behave safely.
-      assert.isFalse(yield* hasPendingC2Migrations());
-      assert.deepStrictEqual(yield* runC2Migrations(), []);
-
+      // Gateway stub layers remain safe for isolated harness tests (e.g. ws.test.ts).
       yield* Effect.gen(function* () {
         const rpcStub = yield* C2RpcGateway;
         const webhookStub = yield* C2WebhookGateway;
@@ -588,7 +589,7 @@ describe("Milestone C2 Wave 0 ports, fakes, webhook route, and stubs", () => {
         if (unsignedStubRes._tag === "Error") {
           assert.strictEqual(unsignedStubRes.status, 401);
         }
-      }).pipe(Effect.provide(C2Runtime.layer));
+      }).pipe(Effect.provide(Layer.mergeAll(layerRpcStub, layerWebhookStub)));
     }),
   );
 });
