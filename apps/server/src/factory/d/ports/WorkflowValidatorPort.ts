@@ -12,6 +12,8 @@ export interface ValidateWorkflowInput {
   readonly actorPermissions: ReadonlyArray<ProjectAccessAction>;
   /** Previous published/base definition, used to detect unauthorized approval-gate removal/weakening. */
   readonly baseDefinition?: WorkflowDefinitionV1 | null;
+  /** Next version number that will be assigned on publish, used to reject self-recursion against the version being published. */
+  readonly expectedNextVersion?: number;
 }
 
 /**

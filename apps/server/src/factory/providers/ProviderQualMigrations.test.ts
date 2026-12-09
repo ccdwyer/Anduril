@@ -20,7 +20,10 @@ describe("ProviderQualMigrations", () => {
         assert.isTrue(yield* hasPendingProviderQualMigrations());
 
         const applied = yield* runProviderQualMigrations();
-        assert.deepStrictEqual(applied, [[1, "ProviderQualification"]]);
+        assert.deepStrictEqual(applied, [
+          [1, "ProviderQualification"],
+          [2, "QualificationProvenanceAndAppendOnly"],
+        ]);
         assert.isFalse(yield* hasPendingProviderQualMigrations());
 
         // Second run is a clean no-op.

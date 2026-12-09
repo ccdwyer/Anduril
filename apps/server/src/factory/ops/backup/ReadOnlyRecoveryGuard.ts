@@ -171,7 +171,31 @@ const makeInternal = Effect.gen(function* () {
         WHERE status = 'pending'
       `;
 
-    if ((pendingCount?.count ?? 0) === 0 && stateRow.missing_blob_count === 0) {
+    let unreconciledNonTerminalEffects = 0;
+    const [hasEffectsTable] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_steering_effects'
+      `;
+    if (hasEffectsTable !== undefined) {
+      const [unreconciledRow] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count
+        FROM factory_steering_effects e
+        WHERE e.state NOT IN ('confirmed', 'reconciled', 'aborted', 'cancelled', 'succeeded', 'failed')
+          AND NOT EXISTS (
+            SELECT 1
+            FROM factory_restore_reconciliation_queue q
+            WHERE q.request_id = e.request_id
+              AND (q.effect_key = e.effect_key OR q.status = 'reconciled_manual')
+              AND q.status IN ('reconciled_readback', 'reconciled_manual')
+          )
+      `;
+      unreconciledNonTerminalEffects = unreconciledRow?.count ?? 0;
+    }
+
+    if (
+      (pendingCount?.count ?? 0) === 0 &&
+      stateRow.missing_blob_count === 0 &&
+      unreconciledNonTerminalEffects === 0
+    ) {
       yield* sql`
           UPDATE factory_restore_recovery_state
           SET mode = 'normal', updated_at_ms = ${nowMs}

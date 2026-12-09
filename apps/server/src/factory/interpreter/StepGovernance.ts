@@ -5,7 +5,7 @@ import {
   FactoryRequestId,
   type FactoryRunId,
   FactoryStepId,
-  type ProjectId,
+  ProjectId,
   type ProviderFamily,
   type SlotPoolKind,
   SteeringAuthorId,
@@ -28,6 +28,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { STRICT_ROLE_STRENGTH } from "../authoring/drafts/DraftStore.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import { HarnessCapabilityPolicyPort } from "../e/ports/HarnessCapabilityPolicyPort.ts";
 import { SteeringDecisions } from "../steering/SteeringDecisions.ts";
 
@@ -240,6 +242,7 @@ const makeStepGovernance = Effect.gen(function* () {
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
   const decisionsOpt = yield* Effect.serviceOption(SteeringDecisions);
   const constructedHarnessPolicy = yield* Effect.serviceOption(HarnessCapabilityPolicyPort);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
 
   // In-memory fallback stores used only when SQLite / SteeringDecisions are absent in lightweight tests.
   const memoryBudgets = new Map<string, StepBudgetSnapshot>();
@@ -478,8 +481,29 @@ const makeStepGovernance = Effect.gen(function* () {
     const stepId = FactoryStepId.make(`step:${input.node.nodeId}`);
     const requestId = input.requestId ?? FactoryRequestId.make(`req:${input.runId}`);
     const sourceThreadId = input.sourceThreadId ?? ThreadId.make(`thread:${input.runId}`);
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    let resolvedOwner: SteeringAuthorId | undefined = input.owner;
+    if (resolvedOwner === undefined && Option.isSome(projectRolesOpt)) {
+      const members = yield* projectRolesOpt.value
+        .listProjectMembers(input.projectId)
+        .pipe(Effect.orElseSucceed(() => []));
+      const requiredStrength = STRICT_ROLE_STRENGTH[input.node.approvalGate.requiredRole];
+      const eligible = members.find((member) =>
+        member.roles.some(
+          (role) =>
+            role === input.node.approvalGate.requiredRole ||
+            STRICT_ROLE_STRENGTH[role] >= requiredStrength,
+        ),
+      );
+      if (eligible !== undefined) {
+        resolvedOwner = eligible.actorId;
+      }
+    }
     const owner =
-      input.owner ?? SteeringAuthorId.make(`role:${input.node.approvalGate.requiredRole}`);
+      resolvedOwner ?? SteeringAuthorId.make(`role:${input.node.approvalGate.requiredRole}`);
     const binding: SteeringDecisionBinding = input.binding ?? {
       intentRevision: FactoryIntentRevision.make(0),
       headRevision: null,
@@ -594,10 +618,58 @@ const makeStepGovernance = Effect.gen(function* () {
       };
     }
 
+    const decider = record.decide?.actor ?? record.card.owner;
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    // S3-26: Verify the recorded gate decider held requiredRole (or stronger / globalOperator) on the project.
+    if (Option.isSome(projectRolesOpt)) {
+      const projectId = ProjectId.make(record.card.projectId);
+      const requiredRole = input.node.approvalGate.requiredRole;
+      const requiredStrength = STRICT_ROLE_STRENGTH[requiredRole];
+      let hasRequiredRole = false;
+
+      const principalOpt = yield* projectRolesOpt.value
+        .resolveActor({ subject: decider, scopes: [] })
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(principalOpt)) {
+        if (principalOpt.value.globalOperator) {
+          hasRequiredRole = true;
+        } else {
+          const directRoles = principalOpt.value.rolesByProject[projectId] ?? [];
+          hasRequiredRole = directRoles.some(
+            (role) => role === requiredRole || STRICT_ROLE_STRENGTH[role] >= requiredStrength,
+          );
+        }
+      }
+
+      if (!hasRequiredRole) {
+        const members = yield* projectRolesOpt.value
+          .listProjectMembers(projectId)
+          .pipe(Effect.orElseSucceed(() => []));
+        const matched = members.find((member) => member.actorId === decider);
+        if (matched !== undefined) {
+          hasRequiredRole = matched.roles.some(
+            (role) => role === requiredRole || STRICT_ROLE_STRENGTH[role] >= requiredStrength,
+          );
+        }
+      }
+
+      if (!hasRequiredRole) {
+        return {
+          status: "rejected" as const,
+          decisionId: input.decisionId,
+          actor: decider,
+          rationale: `Gate decider ${decider} does not hold required role "${requiredRole}" on project ${projectId}.`,
+        };
+      }
+    }
+
     return {
       status: "approved" as const,
       decisionId: input.decisionId,
-      actor: record.decide?.actor ?? record.card.owner,
+      actor: decider,
       rationale: record.decide?.rationale ?? "",
     };
   });

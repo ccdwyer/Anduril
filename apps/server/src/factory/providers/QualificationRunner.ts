@@ -280,7 +280,11 @@ export const evaluateQualificationProbes = (input: {
     nativeSteering: track1.nativeSteering,
     safeFallback: track1.safeFallback,
     interruption: track1.interruption,
-    evidenceAccess: track1.evidenceAccess && track2.evidenceAccess,
+    // S3-28: Noninteractive Track-2 harnesses must reflect Track-2 evidence access so they classify as `partial` instead of `failed`.
+    evidenceAccess:
+      assignedTrack === "interactive"
+        ? track1.evidenceAccess && track2.evidenceAccess
+        : track2.evidenceAccess,
     recovery: track2.recovery,
     ...(enrollment.modelId !== null ? { modelId: enrollment.modelId } : { modelId: null }),
     unsupportedNotes: dedupedUnsupportedNotes,
@@ -360,6 +364,7 @@ const make = Effect.gen(function* () {
               ? { enabledForDeployment: input.enabledForDeployment }
               : {}),
             updatedAtMs: qualifiedAtMs,
+            executionMode: adapter.executionMode,
           })
           .pipe(Effect.mapError(mapPolicyError(adapter.family, os)));
       }

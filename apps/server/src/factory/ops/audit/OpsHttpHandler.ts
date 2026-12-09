@@ -1,8 +1,10 @@
-import { SteeringAuthorId } from "@t3tools/contracts";
+import { ProjectId, SteeringAuthorId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import {
   EHttpGateway,
@@ -25,18 +27,55 @@ const make = Effect.gen(function* () {
   const auditLog = yield* AuditLogPort;
   const recoveryGuard = yield* ReadOnlyRecoveryGuardPort;
   const constructedPolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
 
   const handleExportAuditLog: EHttpGateway["Service"]["exportAuditLog"] = Effect.fn(
     "OpsHttpHandler.exportAuditLog",
   )(function* (input: EHttpAuditExportInput): Effect.fn.Return<EHttpAuditExportResult> {
+    if (input.session.subject === MCP_CLIENT_SUBJECT) {
+      return {
+        _tag: "Error" as const,
+        status: 403,
+        code: "not_permitted",
+        message: "MCP sessions are not permitted to export factory audit logs.",
+      };
+    }
+
+    const policyOpt = Option.orElse(
+      yield* Effect.serviceOption(OrgRolePolicyPort),
+      () => constructedPolicy,
+    );
+    if (Option.isNone(policyOpt)) {
+      return {
+        _tag: "Error" as const,
+        status: 403,
+        code: "not_permitted",
+        message: "Audit export refused: OrgRolePolicyPort is unavailable (fail-closed).",
+      };
+    }
+
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    const principalOpt = Option.isSome(projectRolesOpt)
+      ? yield* projectRolesOpt.value
+          .resolveActor({
+            subject: input.session.subject,
+            scopes: input.session.scopes,
+          })
+          .pipe(Effect.orElseSucceed(() => Option.none()))
+      : Option.none();
+
+    const subject = input.session.subject.trim();
+    const actorId = Option.isSome(principalOpt)
+      ? principalOpt.value.actorId
+      : SteeringAuthorId.make(subject.length > 0 ? subject : "system:unknown");
+
+    let allowedProjectIds: ReadonlyArray<ProjectId> | undefined;
+
     if (input.projectId !== null) {
-      const policyOpt = Option.orElse(
-        yield* Effect.serviceOption(OrgRolePolicyPort),
-        () => constructedPolicy,
-      );
-      if (Option.isSome(policyOpt)) {
-        const subject = input.session.subject.trim();
-        const actorId = SteeringAuthorId.make(subject.length > 0 ? subject : "system:unknown");
+      if (!(Option.isSome(principalOpt) && principalOpt.value.globalOperator)) {
         const decision = yield* policyOpt.value
           .authorize({
             actorId,
@@ -63,11 +102,51 @@ const make = Effect.gen(function* () {
           };
         }
       }
+    } else if (!(Option.isSome(principalOpt) && principalOpt.value.globalOperator)) {
+      if (Option.isNone(principalOpt)) {
+        return {
+          _tag: "Error" as const,
+          status: 403,
+          code: "not_permitted",
+          message:
+            "Organization-wide audit export without projectId requires globalOperator or a resolved project-scoped principal.",
+        };
+      }
+      const permitted: Array<ProjectId> = [];
+      for (const rawProjectId of Object.keys(principalOpt.value.rolesByProject)) {
+        const pid = ProjectId.make(rawProjectId);
+        const decision = yield* policyOpt.value
+          .authorize({
+            actorId,
+            projectId: pid,
+            action: "read_request",
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              allowed: false,
+              matchedRoles: [],
+              reason: "Authorization check failed",
+            })),
+          );
+        if (decision.allowed) {
+          permitted.push(pid);
+        }
+      }
+      if (permitted.length === 0) {
+        return {
+          _tag: "Error" as const,
+          status: 403,
+          code: "not_permitted",
+          message: `Actor ${actorId} holds read_request on no projects for audit export.`,
+        };
+      }
+      allowedProjectIds = permitted;
     }
 
     return yield* exportAuditLog({
       filter: {
         ...(input.projectId !== null ? { projectId: input.projectId } : {}),
+        ...(allowedProjectIds !== undefined ? { allowedProjectIds } : {}),
         ...(input.category !== null ? { category: input.category } : {}),
         ...(input.sinceMs !== null ? { sinceMs: input.sinceMs } : {}),
         ...(input.untilMs !== null ? { untilMs: input.untilMs } : {}),

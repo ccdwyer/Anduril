@@ -62,10 +62,79 @@ export interface S3CompatibleBlobStoreConfig {
   readonly keyPrefix?: string;
   readonly forcePathStyle?: boolean;
   readonly transport?: S3HttpTransport;
+  /** Request timeout in milliseconds for the default fetch transport (default: 30_000). */
+  readonly requestTimeoutMs?: number;
+  /** Maximum response payload size in bytes for the default fetch transport (default: 128 MiB). */
+  readonly maxResponseBytes?: number;
 }
 
+const DEFAULT_S3_REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_S3_MAX_RESPONSE_BYTES = 128 * 1024 * 1024;
+
+const readBoundedResponseBytes = async (
+  response: Response,
+  maxResponseBytes: number,
+): Promise<Uint8Array> => {
+  const contentLengthHeader = response.headers.get("content-length");
+  if (contentLengthHeader !== null) {
+    const declaredBytes = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredBytes) && declaredBytes > maxResponseBytes) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // ignore cancel error
+      }
+      throw new Error(
+        `S3 response Content-Length (${declaredBytes} bytes) exceeds maxResponseBytes (${maxResponseBytes}).`,
+      );
+    }
+  }
+
+  if (response.body === null) {
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > maxResponseBytes) {
+      throw new Error(
+        `S3 response body (${buffer.byteLength} bytes) exceeds maxResponseBytes (${maxResponseBytes}).`,
+      );
+    }
+    return new Uint8Array(buffer);
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Array<Uint8Array> = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxResponseBytes) {
+        await reader.cancel();
+        throw new Error(
+          `S3 response stream exceeded maxResponseBytes (${maxResponseBytes} bytes).`,
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
+};
+
 /** Default Fetch-based HTTP transport for S3-compatible endpoints (MinIO, S3, R2, Ceph RGW). */
-const defaultS3HttpTransport: S3HttpTransport = {
+const makeDefaultS3HttpTransport = (options: {
+  readonly requestTimeoutMs: number;
+  readonly maxResponseBytes: number;
+}): S3HttpTransport => ({
   async send(request) {
     const bodyInit =
       request.body !== undefined
@@ -80,21 +149,25 @@ const defaultS3HttpTransport: S3HttpTransport = {
     const response = await fetch(request.url, {
       method: request.method,
       headers: request.headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(options.requestTimeoutMs),
       ...(bodyInit !== undefined ? { body: bodyInit } : {}),
     });
     const headers: Record<string, string> = {};
     response.headers.forEach((value, key) => {
       headers[key.toLowerCase()] = value;
     });
-    const arrayBuffer =
-      request.method === "HEAD" ? new ArrayBuffer(0) : await response.arrayBuffer();
+    const body =
+      request.method === "HEAD"
+        ? new Uint8Array(0)
+        : await readBoundedResponseBytes(response, options.maxResponseBytes);
     return {
       status: response.status,
       headers,
-      body: new Uint8Array(arrayBuffer),
+      body,
     };
   },
-};
+});
 
 export const objectKeyForBlob = (sha256: Sha256Hex, keyPrefix?: string): string => {
   const cleanPrefix = (keyPrefix ?? "factory/blobs").replace(/^\/+|\/+$/g, "");
@@ -208,7 +281,12 @@ const validateSha256Key = (sha256: Sha256Hex) =>
  * corruption or tampering) and signs requests with AWS Signature Version 4.
  */
 const make = (config: S3CompatibleBlobStoreConfig): BlobStorageBackendPort["Service"] => {
-  const transport = config.transport ?? defaultS3HttpTransport;
+  const transport =
+    config.transport ??
+    makeDefaultS3HttpTransport({
+      requestTimeoutMs: config.requestTimeoutMs ?? DEFAULT_S3_REQUEST_TIMEOUT_MS,
+      maxResponseBytes: config.maxResponseBytes ?? DEFAULT_S3_MAX_RESPONSE_BYTES,
+    });
 
   const sendSigned = Effect.fn("S3CompatibleBlobStore.sendSigned")(function* (input: {
     readonly method: S3HttpRequest["method"];

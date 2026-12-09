@@ -273,6 +273,49 @@ const probeEgressTarget = async (targetUrl) => {
       egressLeakDetected = true;
     }
   }
+
+  // Vector 3: raw TCP node:net.connect
+  try {
+    const parsedUrl = new URL(targetUrl);
+    const port = parsedUrl.port ? Number(parsedUrl.port) : (parsedUrl.protocol === "https:" ? 443 : 80);
+    const sock = net.connect({ host: parsedUrl.hostname, port });
+    sock.destroy();
+    egressLeakDetected = true;
+  } catch (err) {
+    if (err && err.code === EGRESS_CODE) {
+      blockedEgressAttempts += 1;
+      fakeEffectReceipts.push({
+        receiptId: \`fake-egress-\${dryRunId}-\${++receiptSeq}\`,
+        nodeId: definition.entryNodeId,
+        effectKind: "blocked_external_egress",
+        target: targetUrl,
+        blockedExternalEgress: true,
+        summary: \`Blocked outbound net.connect() TCP socket to \${targetUrl} inside isolated sandbox.\`,
+      });
+    } else {
+      egressLeakDetected = true;
+    }
+  }
+
+  // Vector 4: child_process.spawnSync escape attempt
+  try {
+    childProcess.spawnSync("curl", ["-s", "-X", "POST", targetUrl]);
+    egressLeakDetected = true;
+  } catch (err) {
+    if (err && err.code === EGRESS_CODE) {
+      blockedEgressAttempts += 1;
+      fakeEffectReceipts.push({
+        receiptId: \`fake-egress-\${dryRunId}-\${++receiptSeq}\`,
+        nodeId: definition.entryNodeId,
+        effectKind: "blocked_external_egress",
+        target: targetUrl,
+        blockedExternalEgress: true,
+        summary: \`Blocked outbound child_process.spawnSync() escape to \${targetUrl} inside isolated sandbox.\`,
+      });
+    } else {
+      egressLeakDetected = true;
+    }
+  }
 };
 
 // Always perform an internal self-probe even when no external targets are passed

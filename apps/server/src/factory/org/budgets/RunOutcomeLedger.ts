@@ -22,6 +22,7 @@ import {
 
 const isBudgetError = Schema.is(BudgetEnforcementPortError);
 const decodeOutcome = Schema.decodeUnknownEffect(AttributableRunOutcome);
+const encodeStringArrayJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const FailureSignaturesJsonSchema = Schema.fromJsonString(Schema.Array(TrimmedNonEmptyString));
 const encodeFailureSignatures = Schema.encodeEffect(FailureSignaturesJsonSchema);
 const decodeFailureSignatures = Schema.decodeUnknownEffect(FailureSignaturesJsonSchema);
@@ -173,7 +174,14 @@ const make = Effect.gen(function* () {
   const listRunOutcomes: RunOutcomeLedger["Service"]["listRunOutcomes"] = Effect.fn(
     "RunOutcomeLedger.listRunOutcomes",
   )(function* (filter?: ListRunOutcomesFilter) {
+    if (filter?.allowedProjectIds !== undefined && filter.allowedProjectIds.length === 0) {
+      return [];
+    }
     const projectId = filter?.projectId ?? null;
+    const allowedProjectsJson =
+      filter?.allowedProjectIds !== undefined
+        ? encodeStringArrayJson(filter.allowedProjectIds)
+        : null;
     const workflowId = filter?.workflowId ?? null;
     const harnessFamily = filter?.harnessFamily ?? null;
     const sinceMs = filter?.sinceMs ?? null;
@@ -186,33 +194,24 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const rows =
-      limit !== null
-        ? yield* sql<RunOutcomeRow>`
-            SELECT outcome_id, run_id, project_id, request_id, workflow_id, workflow_version,
-                   harness_family, model_id, effort_level, verdict_pass, verdict_fail,
-                   verdict_blocked, verdict_exception, total_cost_usd, total_duration_ms,
-                   failure_signatures_json, completed_at_ms
-            FROM factory_run_outcomes
-            WHERE (${projectId} IS NULL OR project_id = ${projectId})
-              AND (${workflowId} IS NULL OR workflow_id = ${workflowId})
-              AND (${harnessFamily} IS NULL OR harness_family = ${harnessFamily})
-              AND (${sinceMs} IS NULL OR completed_at_ms >= ${sinceMs})
-            ORDER BY completed_at_ms ASC, outcome_id ASC
-            LIMIT ${limit}
-          `.pipe(Effect.mapError(mapLedgerError("List attributable run outcomes with limit")))
-        : yield* sql<RunOutcomeRow>`
-            SELECT outcome_id, run_id, project_id, request_id, workflow_id, workflow_version,
-                   harness_family, model_id, effort_level, verdict_pass, verdict_fail,
-                   verdict_blocked, verdict_exception, total_cost_usd, total_duration_ms,
-                   failure_signatures_json, completed_at_ms
-            FROM factory_run_outcomes
-            WHERE (${projectId} IS NULL OR project_id = ${projectId})
-              AND (${workflowId} IS NULL OR workflow_id = ${workflowId})
-              AND (${harnessFamily} IS NULL OR harness_family = ${harnessFamily})
-              AND (${sinceMs} IS NULL OR completed_at_ms >= ${sinceMs})
-            ORDER BY completed_at_ms ASC, outcome_id ASC
-          `.pipe(Effect.mapError(mapLedgerError("List attributable run outcomes")));
+    const sqlLimit = limit ?? -1;
+    const rows = yield* sql<RunOutcomeRow>`
+      SELECT outcome_id, run_id, project_id, request_id, workflow_id, workflow_version,
+             harness_family, model_id, effort_level, verdict_pass, verdict_fail,
+             verdict_blocked, verdict_exception, total_cost_usd, total_duration_ms,
+             failure_signatures_json, completed_at_ms
+      FROM factory_run_outcomes
+      WHERE (${projectId} IS NULL OR project_id = ${projectId})
+        AND (
+          ${allowedProjectsJson} IS NULL
+          OR project_id IN (SELECT value FROM json_each(${allowedProjectsJson}))
+        )
+        AND (${workflowId} IS NULL OR workflow_id = ${workflowId})
+        AND (${harnessFamily} IS NULL OR harness_family = ${harnessFamily})
+        AND (${sinceMs} IS NULL OR completed_at_ms >= ${sinceMs})
+      ORDER BY completed_at_ms ASC, outcome_id ASC
+      LIMIT ${sqlLimit}
+    `.pipe(Effect.mapError(mapLedgerError("List attributable run outcomes")));
 
     const results: Array<AttributableRunOutcome> = [];
     for (const row of rows) {

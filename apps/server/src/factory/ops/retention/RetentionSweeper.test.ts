@@ -144,4 +144,71 @@ describe("RetentionSweeper", () => {
       }).pipe(Effect.provide(testLayer));
     },
   );
+
+  it.effect(
+    "S3-05: project-A sweep never deletes project-B artifacts or artifacts held by project B",
+    () => {
+      const blobController = makeFakeBlobStorageBackendPort();
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const audit = auditLogLayer.pipe(Layer.provide(sqlite));
+      const sweeper = retentionSweeperLayer.pipe(
+        Layer.provide(Layer.mergeAll(sqlite, blobController.layer, audit)),
+      );
+      const testLayer = Layer.mergeAll(sqlite, blobController.layer, audit, sweeper);
+
+      return Effect.gen(function* () {
+        yield* runComplianceMigrations();
+        yield* runFactoryEvidenceMigrations();
+
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* RetentionSweeper;
+        const projA = ProjectId.make("proj-sweep-a");
+        const projB = ProjectId.make("proj-sweep-b");
+        const nowMs = 300 * MS_PER_DAY;
+
+        yield* sql`
+          CREATE TABLE factory_request_project_map (
+            request_id TEXT PRIMARY KEY NOT NULL,
+            project_id TEXT NOT NULL,
+            bound_at_ms INTEGER NOT NULL
+          ) WITHOUT ROWID
+        `;
+        yield* sql`
+          INSERT INTO factory_request_project_map VALUES
+            ('req-a-old', ${projA}, 1000),
+            ('req-b-old', ${projB}, 1000)
+        `;
+
+        const shaA = sha("art-a-old");
+        const shaB = sha("art-b-old");
+        yield* blobController.service.putBlob(shaA, new Uint8Array([1]));
+        yield* blobController.service.putBlob(shaB, new Uint8Array([2]));
+
+        yield* sql`
+          INSERT INTO factory_evidence_artifacts (
+            artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+            head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+            kind, mime_type, bytes, rel_path, recorded_at_ms
+          ) VALUES
+            ('art-a-old', 'req-a-old', 'run-a', 'step-1', 'att-1', 'crit-1', 'b-1', 'rev-1', 'tc-1', ${shaA}, 1, '["pm-a"]', 'screenshot', 'image/png', 1, ${shaA}, ${nowMs - 200 * MS_PER_DAY}),
+            ('art-b-old', 'req-b-old', 'run-b', 'step-1', 'att-1', 'crit-1', 'b-1', 'rev-1', 'tc-1', ${shaB}, 1, '["pm-b"]', 'screenshot', 'image/png', 1, ${shaB}, ${nowMs - 200 * MS_PER_DAY})
+        `;
+
+        // Project B places a cross-project hold on art-a-old as well
+        yield* sql`
+          INSERT INTO factory_legal_holds (
+            hold_id, project_id, target_kind, target_id, owner_id, reason, created_at_ms
+          ) VALUES (
+            'hold-b-on-a', ${projB}, 'artifact', 'art-a-old', ${SteeringAuthorId.make("counsel-b")}, 'Cross-project hold', ${nowMs - MS_PER_DAY}
+          )
+        `;
+
+        const res = yield* service.sweepExpiredArtifacts({ projectId: projA, nowMs });
+        assert.deepStrictEqual(res.sweptArtifactIds, []);
+        assert.deepStrictEqual(res.skippedUnderHoldIds, [ArtifactId.make("art-a-old")]);
+        assert.isTrue(yield* blobController.service.hasBlob(shaA));
+        assert.isTrue(yield* blobController.service.hasBlob(shaB));
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
 });

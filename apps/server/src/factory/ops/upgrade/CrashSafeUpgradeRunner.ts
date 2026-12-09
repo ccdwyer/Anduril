@@ -99,11 +99,40 @@ const sqlStringLiteral = (value: string): string => `'${value.replaceAll("'", "'
 
 export const sidecarJournalPathForDb = (dbPath: string): string => `${dbPath}.upgrade-journal.json`;
 
+const fsyncFileSync = (filePath: string): void => {
+  const fd = NodeFS.openSync(filePath, "r+");
+  try {
+    NodeFS.fsyncSync(fd);
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+};
+
+const fsyncDirBestEffortSync = (dirPath: string): void => {
+  try {
+    const fd = NodeFS.openSync(dirPath, "r");
+    try {
+      NodeFS.fsyncSync(fd);
+    } finally {
+      NodeFS.closeSync(fd);
+    }
+  } catch {
+    // Some filesystems do not support fsync on directory descriptors.
+  }
+};
+
 const writeSidecarAtomic = (dbPath: string, record: UpgradeSidecarRecord): void => {
   const target = sidecarJournalPathForDb(dbPath);
   const tmp = `${target}.tmp.${process.pid}.${NodeCrypto.randomUUID()}`;
-  NodeFS.writeFileSync(tmp, encodeSidecarJson(record), "utf8");
+  const fd = NodeFS.openSync(tmp, "w");
+  try {
+    NodeFS.writeFileSync(fd, encodeSidecarJson(record), "utf8");
+    NodeFS.fsyncSync(fd);
+  } finally {
+    NodeFS.closeSync(fd);
+  }
   NodeFS.renameSync(tmp, target);
+  fsyncDirBestEffortSync(NodePath.dirname(target));
 };
 
 const readSidecarIfExists = (dbPath: string): UpgradeSidecarRecord | null => {
@@ -190,17 +219,15 @@ const restoreDbFromCheckpoint = (
   }
   const stagingPath = `${dbPath}.restoring.${process.pid}.${NodeCrypto.randomUUID()}`;
   NodeFS.copyFileSync(checkpointPath, stagingPath);
+  fsyncFileSync(stagingPath);
   // Remove WAL and SHM sidecars before swapping so no torn WAL frames from the killed upgrade replay.
   NodeFS.rmSync(`${dbPath}-wal`, { force: true });
   NodeFS.rmSync(`${dbPath}-shm`, { force: true });
   NodeFS.renameSync(stagingPath, dbPath);
+  fsyncDirBestEffortSync(NodePath.dirname(dbPath));
 };
 
-const findIncompleteJournalRecord = (dbPath: string): UpgradeSidecarRecord | null => {
-  const sidecar = readSidecarIfExists(dbPath);
-  if (sidecar !== null && (sidecar.state === "started" || sidecar.state === "migrating")) {
-    return sidecar;
-  }
+const readDbJournalRow = (dbPath: string, upgradeId?: string): UpgradeSidecarRecord | null => {
   if (!NodeFS.existsSync(dbPath)) return null;
   const db = new NodeSqlite.DatabaseSync(dbPath);
   try {
@@ -210,19 +237,34 @@ const findIncompleteJournalRecord = (dbPath: string): UpgradeSidecarRecord | nul
       )
       .get();
     if (hasTable === undefined) return null;
-    const row = db
-      .prepare(
-        `
-        SELECT
-          upgrade_id, from_version, to_version, state, checkpoint_path, checkpoint_sha256,
-          migration_step, error_message, started_at_ms, updated_at_ms, completed_at_ms
-        FROM factory_upgrade_journal
-        WHERE state IN ('started', 'migrating')
-        ORDER BY started_at_ms DESC
-        LIMIT 1
-      `,
-      )
-      .get() as
+    const row = (
+      upgradeId !== undefined
+        ? db
+            .prepare(
+              `
+          SELECT
+            upgrade_id, from_version, to_version, state, checkpoint_path, checkpoint_sha256,
+            migration_step, error_message, started_at_ms, updated_at_ms, completed_at_ms
+          FROM factory_upgrade_journal
+          WHERE upgrade_id = ?
+          LIMIT 1
+        `,
+            )
+            .get(upgradeId)
+        : db
+            .prepare(
+              `
+          SELECT
+            upgrade_id, from_version, to_version, state, checkpoint_path, checkpoint_sha256,
+            migration_step, error_message, started_at_ms, updated_at_ms, completed_at_ms
+          FROM factory_upgrade_journal
+          WHERE state IN ('started', 'migrating')
+          ORDER BY started_at_ms DESC
+          LIMIT 1
+        `,
+            )
+            .get()
+    ) as
       | {
           readonly upgrade_id: string;
           readonly from_version: string;
@@ -254,6 +296,39 @@ const findIncompleteJournalRecord = (dbPath: string): UpgradeSidecarRecord | nul
   } finally {
     db.close();
   }
+};
+
+const findIncompleteJournalRecord = (dbPath: string): UpgradeSidecarRecord | null => {
+  const sidecar = readSidecarIfExists(dbPath);
+  if (sidecar !== null) {
+    if (sidecar.state === "committed") {
+      // Sidecar committed first; reconcile DB journal row if crash occurred before DB journal update.
+      if (NodeFS.existsSync(dbPath)) {
+        const dbRow = readDbJournalRow(dbPath, sidecar.upgradeId);
+        if (dbRow !== null && (dbRow.state === "started" || dbRow.state === "migrating")) {
+          const db = new NodeSqlite.DatabaseSync(dbPath);
+          try {
+            if (checkSqliteIntegrity(db)) {
+              upsertJournalRow(db, sidecar);
+            }
+          } finally {
+            db.close();
+          }
+        }
+      }
+      return null;
+    }
+    if (sidecar.state === "started" || sidecar.state === "migrating") {
+      // S3-22: Reconcile against DB journal — if DB already committed this upgrade, never roll back!
+      const dbRow = readDbJournalRow(dbPath, sidecar.upgradeId);
+      if (dbRow !== null && dbRow.state === "committed") {
+        writeSidecarAtomic(dbPath, dbRow);
+        return null;
+      }
+      return sidecar;
+    }
+  }
+  return readDbJournalRow(dbPath);
 };
 
 const recoverInterruptedUpgradeSync = (dbPath: string): UpgradeRecoveryResult => {
@@ -354,6 +429,7 @@ const runCrashSafeUpgradeAsync = async (input: UpgradeRunInput): Promise<Upgrade
   } finally {
     preDb.close();
   }
+  fsyncFileSync(checkpointPath);
   checkpointSha256 = sha256File(checkpointPath);
 
   let record: UpgradeSidecarRecord = {
@@ -414,8 +490,9 @@ const runCrashSafeUpgradeAsync = async (input: UpgradeRunInput): Promise<Upgrade
       updatedAtMs: completedAtMs,
       completedAtMs,
     };
-    upsertJournalRow(db, record);
+    // S3-22: Write fsynced sidecar "committed" BEFORE DB journal so a crash between the two never rolls back a committed upgrade.
     writeSidecarAtomic(input.dbPath, record);
+    upsertJournalRow(db, record);
 
     return {
       upgradeId,

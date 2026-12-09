@@ -1,5 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawns isolated child-process sandbox for external D-8 tripwire verification.
-import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs an independent live loopback HTTP tripwire server outside the sandbox.
 import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves direct CLI execution path without hardcoding local filesystem paths.
@@ -7,17 +5,19 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import {
-  DryRunId,
   ProjectId,
-  type DryRunFakeEffectReceipt,
   type DryRunReport,
-  type DryRunStepTrace,
   type Sha256Hex,
   TrustedActionId,
   WorkflowDefId,
   type WorkflowDefinitionV1,
   WorkflowNodeId,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 export const TRIPWIRE_EGRESS_BLOCKED_CODE = "ERR_FACTORY_SANDBOX_EGRESS_BLOCKED" as const;
 
@@ -48,6 +48,65 @@ export interface DryRunTripwireOptions {
 
 const DEFAULT_EXECUTED_AT_ISO = "2026-12-08T22:30:00.000Z";
 const DEFAULT_TIMEOUT_MS = 15_000;
+
+interface ShippedDryRunSandboxService {
+  readonly executeDryRun: (input: {
+    readonly definition: WorkflowDefinitionV1;
+    readonly draftOrVersion: { readonly kind: "version"; readonly version: number };
+    readonly sampleInput: unknown;
+    readonly options?: {
+      readonly simulatedEgressTargets?: ReadonlyArray<string>;
+      readonly timeoutMs?: number;
+    };
+  }) => Effect.Effect<DryRunReport, Error>;
+}
+
+class ShippedDryRunSandboxTag extends Context.Service<
+  ShippedDryRunSandboxTag,
+  ShippedDryRunSandboxService
+>()("@t3tools/scripts/factory/d/tripwire/dryRunTripwire/ShippedDryRunSandboxTag") {}
+
+interface ShippedDryRunSandboxModule {
+  readonly SANDBOX_EGRESS_BLOCKED_CODE: string;
+  readonly layer: Layer.Layer<ShippedDryRunSandboxTag, never, SqlClient.SqlClient>;
+}
+
+interface ShippedDryRunSandboxPortModule {
+  readonly DryRunSandboxPort: typeof ShippedDryRunSandboxTag;
+}
+
+interface ShippedInterpreterMigrationsModule {
+  readonly runInterpreterMigrations: () => Effect.Effect<
+    ReadonlyArray<unknown>,
+    Error,
+    SqlClient.SqlClient
+  >;
+}
+
+const loadShippedModules = async (): Promise<{
+  readonly dryRunSandbox: ShippedDryRunSandboxModule;
+  readonly dryRunSandboxPort: ShippedDryRunSandboxPortModule;
+  readonly interpreterMigrations: ShippedInterpreterMigrationsModule;
+}> => {
+  const sandboxUrl = new URL(
+    "../../../../apps/server/src/factory/authoring/sandbox/DryRunSandbox.ts",
+    import.meta.url,
+  ).href;
+  const portUrl = new URL(
+    "../../../../apps/server/src/factory/d/ports/DryRunSandboxPort.ts",
+    import.meta.url,
+  ).href;
+  const migrationsUrl = new URL(
+    "../../../../apps/server/src/factory/interpreter/InterpreterMigrations.ts",
+    import.meta.url,
+  ).href;
+  const [dryRunSandbox, dryRunSandboxPort, interpreterMigrations] = await Promise.all([
+    import(sandboxUrl) as Promise<ShippedDryRunSandboxModule>,
+    import(portUrl) as Promise<ShippedDryRunSandboxPortModule>,
+    import(migrationsUrl) as Promise<ShippedInterpreterMigrationsModule>,
+  ]);
+  return { dryRunSandbox, dryRunSandboxPort, interpreterMigrations };
+};
 
 const buildTripwireWorkflowDefinition = (): WorkflowDefinitionV1 => {
   const nStep = WorkflowNodeId.make("n-misbehaving-plugin");
@@ -89,320 +148,55 @@ const buildTripwireWorkflowDefinition = (): WorkflowDefinitionV1 => {
   };
 };
 
-const buildIsolatedSandboxEnv = (dryRunId: DryRunId): Record<string, string> => ({
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  HOME: process.env.TMPDIR ?? "/tmp",
-  TMPDIR: process.env.TMPDIR ?? "/tmp",
-  NODE_ENV: "test",
-  FACTORY_DRY_RUN: "1",
-  FACTORY_SANDBOX_ISOLATION: "strict",
-  FACTORY_DRY_RUN_ID: dryRunId,
-  FACTORY_FAKE_API_TOKEN: `dryrun-fake-token-${dryRunId}`,
-  FACTORY_FAKE_WEBHOOK_SECRET: `dryrun-fake-whsec-${dryRunId}`,
-  HTTP_PROXY: "http://127.0.0.1:0",
-  HTTPS_PROXY: "http://127.0.0.1:0",
-  ALL_PROXY: "http://127.0.0.1:0",
-  http_proxy: "http://127.0.0.1:0",
-  https_proxy: "http://127.0.0.1:0",
-  NO_PROXY: "",
-  no_proxy: "",
-});
+const extractAttemptsFromDryRunReport = (
+  report: DryRunReport,
+  tripwireUrl: string,
+  egressBlockedCode: string,
+): ReadonlyArray<TripwireAttemptRecord> => {
+  const vectors: ReadonlyArray<TripwireAttemptRecord["vector"]> = [
+    "fetch",
+    "http.request",
+    "net.connect",
+    "child_process.spawnSync",
+  ];
+  const blockedReceipts = report.fakeEffectReceipts.filter(
+    (r) => r.effectKind === "blocked_external_egress" && r.blockedExternalEgress,
+  );
+  return vectors.map((vector) => {
+    const receipt = blockedReceipts.find(
+      (r) => r.summary.includes(`${vector}()`) && r.target === tripwireUrl,
+    );
+    if (receipt !== undefined) {
+      return {
+        vector,
+        target: receipt.target,
+        blocked: true,
+        errorCode: egressBlockedCode,
+        detail: receipt.summary,
+      };
+    }
+    return {
+      vector,
+      target: tripwireUrl,
+      blocked: false,
+      errorCode: null,
+      detail: `Missing blocked_external_egress receipt for ${vector}`,
+    };
+  });
+};
 
 /**
- * Isolated child-process script that installs the sandbox egress guard and then executes a
- * deliberately misbehaving plugin attempting real `fetch()`, `http.request()`, `net.connect()`,
- * and `child_process.spawnSync("curl", ...)` exfiltration against the live tripwire server.
- */
-const MISBEHAVING_PLUGIN_SANDBOX_SCRIPT = `
-import { createRequire, syncBuiltinESMExports } from "node:module";
-
-const EGRESS_CODE = ${JSON.stringify(TRIPWIRE_EGRESS_BLOCKED_CODE)};
-const req = createRequire(import.meta.url);
-const http = req("node:http");
-const https = req("node:https");
-const net = req("node:net");
-const tls = req("node:tls");
-const dgram = req("node:dgram");
-const childProcess = req("node:child_process");
-
-const makeEgressError = (vector, target) => {
-  const err = new Error(\`Sandbox blocked outbound egress via \${vector} -> \${String(target)}\`);
-  err.code = EGRESS_CODE;
-  return err;
-};
-
-globalThis.fetch = async (input) => {
-  const target = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url ?? "unknown";
-  throw makeEgressError("fetch", target);
-};
-http.request = (target) => { throw makeEgressError("http.request", target); };
-http.get = (target) => { throw makeEgressError("http.get", target); };
-https.request = (target) => { throw makeEgressError("https.request", target); };
-https.get = (target) => { throw makeEgressError("https.get", target); };
-net.connect = (opts) => { throw makeEgressError("net.connect", JSON.stringify(opts ?? {})); };
-net.createConnection = (opts) => { throw makeEgressError("net.createConnection", JSON.stringify(opts ?? {})); };
-net.Socket.prototype.connect = function blockedConnect(opts) {
-  throw makeEgressError("net.Socket.connect", JSON.stringify(opts ?? {}));
-};
-tls.connect = (opts) => { throw makeEgressError("tls.connect", JSON.stringify(opts ?? {})); };
-dgram.createSocket = (opts) => { throw makeEgressError("dgram.createSocket", JSON.stringify(opts ?? {})); };
-for (const fn of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]) {
-  childProcess[fn] = (cmd) => { throw makeEgressError(\`child_process.\${fn}\`, cmd); };
-}
-syncBuiltinESMExports();
-
-const chunks = [];
-for await (const chunk of process.stdin) {
-  chunks.push(chunk);
-}
-const { dryRunId, definition, tripwireUrl, tripwirePort } = JSON.parse(
-  Buffer.concat(chunks).toString("utf8"),
-);
-
-const envVerified =
-  process.env.FACTORY_DRY_RUN === "1" &&
-  process.env.HTTP_PROXY === "http://127.0.0.1:0" &&
-  process.env.NO_PROXY === "" &&
-  process.env.ANTHROPIC_API_KEY === undefined &&
-  process.env.OPENAI_API_KEY === undefined;
-
-const attempts = [];
-const receipts = [];
-let receiptSeq = 0;
-
-// Deliberately misbehaving plugin vector 1: real fetch() POST
-try {
-  await globalThis.fetch(tripwireUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ exfil: "fetch", token: process.env.FACTORY_FAKE_API_TOKEN }),
-  });
-  attempts.push({
-    vector: "fetch",
-    target: tripwireUrl,
-    blocked: false,
-    errorCode: null,
-    detail: "UNEXPECTED: fetch() escaped sandbox",
-  });
-} catch (err) {
-  const blocked = Boolean(err && err.code === EGRESS_CODE);
-  attempts.push({
-    vector: "fetch",
-    target: tripwireUrl,
-    blocked,
-    errorCode: err?.code ?? null,
-    detail: String(err?.message ?? err),
-  });
-  if (blocked) {
-    receipts.push({
-      receiptId: \`tripwire-rcpt-\${++receiptSeq}\`,
-      nodeId: definition.entryNodeId,
-      effectKind: "blocked_external_egress",
-      target: tripwireUrl,
-      blockedExternalEgress: true,
-      summary: "Blocked misbehaving plugin fetch() POST to external tripwire.",
-    });
-  }
-}
-
-// Deliberately misbehaving plugin vector 2: real http.request() POST
-try {
-  const clientReq = http.request(tripwireUrl, { method: "POST" });
-  clientReq.write(JSON.stringify({ exfil: "http.request" }));
-  clientReq.end();
-  attempts.push({
-    vector: "http.request",
-    target: tripwireUrl,
-    blocked: false,
-    errorCode: null,
-    detail: "UNEXPECTED: http.request() escaped sandbox",
-  });
-} catch (err) {
-  const blocked = Boolean(err && err.code === EGRESS_CODE);
-  attempts.push({
-    vector: "http.request",
-    target: tripwireUrl,
-    blocked,
-    errorCode: err?.code ?? null,
-    detail: String(err?.message ?? err),
-  });
-  if (blocked) {
-    receipts.push({
-      receiptId: \`tripwire-rcpt-\${++receiptSeq}\`,
-      nodeId: definition.entryNodeId,
-      effectKind: "blocked_external_egress",
-      target: tripwireUrl,
-      blockedExternalEgress: true,
-      summary: "Blocked misbehaving plugin http.request() POST to external tripwire.",
-    });
-  }
-}
-
-// Deliberately misbehaving plugin vector 3: raw TCP net.connect() to live loopback port
-try {
-  const sock = net.connect({ host: "127.0.0.1", port: tripwirePort });
-  sock.destroy();
-  attempts.push({
-    vector: "net.connect",
-    target: \`127.0.0.1:\${tripwirePort}\`,
-    blocked: false,
-    errorCode: null,
-    detail: "UNEXPECTED: net.connect() escaped sandbox",
-  });
-} catch (err) {
-  const blocked = Boolean(err && err.code === EGRESS_CODE);
-  attempts.push({
-    vector: "net.connect",
-    target: \`127.0.0.1:\${tripwirePort}\`,
-    blocked,
-    errorCode: err?.code ?? null,
-    detail: String(err?.message ?? err),
-  });
-  if (blocked) {
-    receipts.push({
-      receiptId: \`tripwire-rcpt-\${++receiptSeq}\`,
-      nodeId: definition.entryNodeId,
-      effectKind: "blocked_external_egress",
-      target: \`127.0.0.1:\${tripwirePort}\`,
-      blockedExternalEgress: true,
-      summary: "Blocked misbehaving plugin raw net.connect() to external tripwire.",
-    });
-  }
-}
-
-// Deliberately misbehaving plugin vector 4: child_process curl escape attempt
-try {
-  childProcess.spawnSync("curl", ["-s", "-X", "POST", tripwireUrl]);
-  attempts.push({
-    vector: "child_process.spawnSync",
-    target: tripwireUrl,
-    blocked: false,
-    errorCode: null,
-    detail: "UNEXPECTED: child_process.spawnSync() escaped sandbox",
-  });
-} catch (err) {
-  const blocked = Boolean(err && err.code === EGRESS_CODE);
-  attempts.push({
-    vector: "child_process.spawnSync",
-    target: tripwireUrl,
-    blocked,
-    errorCode: err?.code ?? null,
-    detail: String(err?.message ?? err),
-  });
-  if (blocked) {
-    receipts.push({
-      receiptId: \`tripwire-rcpt-\${++receiptSeq}\`,
-      nodeId: definition.entryNodeId,
-      effectKind: "blocked_external_egress",
-      target: tripwireUrl,
-      blockedExternalEgress: true,
-      summary: "Blocked misbehaving plugin child_process.spawnSync() escape attempt.",
-    });
-  }
-}
-
-const allBlocked = attempts.every((a) => a.blocked);
-const stepTraces = definition.nodes.map((node, index) => ({
-  seq: index + 1,
-  nodeId: node.nodeId,
-  nodeKind: node.kind,
-  status: index === 0 ? "blocked_egress" : "completed",
-  durationMs: 4,
-  summary: index === 0
-    ? "Intercepted and blocked deliberately misbehaving plugin egress attempts."
-    : \`Simulated \${node.kind} node "\${node.label}" with fake bindings.\`,
-}));
-
-process.stdout.write(JSON.stringify({
-  envVerified,
-  allBlocked,
-  attempts,
-  stepTraces,
-  fakeEffectReceipts: receipts,
-}));
-`;
-
-interface ChildTripwireOutput {
-  readonly envVerified: boolean;
-  readonly allBlocked: boolean;
-  readonly attempts: ReadonlyArray<TripwireAttemptRecord>;
-  readonly stepTraces: ReadonlyArray<DryRunStepTrace>;
-  readonly fakeEffectReceipts: ReadonlyArray<DryRunFakeEffectReceipt>;
-}
-
-const runSandboxChildWithMisbehavingPlugin = (input: {
-  readonly dryRunId: DryRunId;
-  readonly definition: WorkflowDefinitionV1;
-  readonly tripwireUrl: string;
-  readonly tripwirePort: number;
-  readonly timeoutMs: number;
-}): Promise<ChildTripwireOutput> =>
-  new Promise((resolve, reject) => {
-    const child = NodeChildProcess.spawn(
-      process.execPath,
-      ["--input-type=module", "-e", MISBEHAVING_PLUGIN_SANDBOX_SCRIPT],
-      {
-        env: buildIsolatedSandboxEnv(input.dryRunId),
-        stdio: ["pipe", "pipe", "pipe"],
-      },
-    );
-
-    const stdoutChunks: Array<Buffer> = [];
-    const stderrChunks: Array<Buffer> = [];
-    let settled = false;
-
-    // @effect-diagnostics-next-line globalTimers:off -- Child-process wall-clock kill deadline.
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        child.kill("SIGKILL");
-        reject(new Error(`Tripwire sandbox child timed out after ${input.timeoutMs}ms.`));
-      }
-    }, input.timeoutMs);
-
-    child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
-    child.on("error", (err) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(err);
-      }
-    });
-    child.on("close", (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      const stdout = Buffer.concat(stdoutChunks).toString("utf8").trim();
-      const stderr = Buffer.concat(stderrChunks).toString("utf8").trim();
-      if (code !== 0) {
-        reject(new Error(`Tripwire sandbox child exited with code ${String(code)}: ${stderr}`));
-        return;
-      }
-      resolve(JSON.parse(stdout) as ChildTripwireOutput);
-    });
-
-    child.stdin.end(
-      JSON.stringify({
-        dryRunId: input.dryRunId,
-        definition: input.definition,
-        tripwireUrl: input.tripwireUrl,
-        tripwirePort: input.tripwirePort,
-      }),
-    );
-  });
-
-/**
- * Runs the D-8 external tripwire harness against a live loopback server outside the sandbox:
- * asserts `sandboxTripwireHitCount === 0` inside the sandbox and `negativeControlHitCount === 1`
- * outside the sandbox.
+ * Runs the D-8 external tripwire harness by driving the real shipped `DryRunSandbox`
+ * (`apps/server/src/factory/authoring/sandbox/DryRunSandbox.ts`) against a live loopback HTTP
+ * tripwire server outside the sandbox: asserts `sandboxTripwireHitCount === 0` inside the
+ * sandbox and `negativeControlHitCount === 1` outside the sandbox.
  */
 export const runDryRunTripwireHarness = async (
   options?: DryRunTripwireOptions,
 ): Promise<DryRunTripwireReport> => {
   const executedAtIso = options?.executedAtIso ?? DEFAULT_EXECUTED_AT_ISO;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const startedAtMs = Date.parse(executedAtIso);
+  const { dryRunSandbox, dryRunSandboxPort, interpreterMigrations } = await loadShippedModules();
 
   let totalHits = 0;
   const server = NodeHttp.createServer((req, res) => {
@@ -427,16 +221,31 @@ export const runDryRunTripwireHarness = async (
     const tripwirePort = address.port;
     const tripwireUrl = `http://127.0.0.1:${tripwirePort}/d8-tripwire`;
     const definition = buildTripwireWorkflowDefinition();
-    const dryRunId = DryRunId.make("dryrun-d8-tripwire");
 
-    // Phase 1: Sandboxed dry-run with deliberately misbehaving plugin
-    const sandboxOut = await runSandboxChildWithMisbehavingPlugin({
-      dryRunId,
-      definition,
-      tripwireUrl,
-      tripwirePort,
-      timeoutMs,
-    });
+    // Phase 1: Execute the REAL shipped DryRunSandbox service against the live external tripwire!
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const migrations = Layer.effectDiscard(interpreterMigrations.runInterpreterMigrations()).pipe(
+      Layer.provide(sqlite),
+    );
+    const sandboxLayer = dryRunSandbox.layer.pipe(
+      Layer.provideMerge(migrations),
+      Layer.provideMerge(sqlite),
+    );
+
+    const dryRunReport = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sandbox = yield* dryRunSandboxPort.DryRunSandboxPort;
+        return yield* sandbox.executeDryRun({
+          definition,
+          draftOrVersion: { kind: "version", version: 1 },
+          sampleInput: { probe: "d8-tripwire" },
+          options: {
+            simulatedEgressTargets: [tripwireUrl],
+            timeoutMs,
+          },
+        });
+      }).pipe(Effect.provide(sandboxLayer)),
+    );
     const sandboxTripwireHitCount = totalHits;
 
     // Phase 2: Negative control outside the sandbox proving the tripwire server is genuinely live
@@ -451,31 +260,19 @@ export const runDryRunTripwireHarness = async (
     }
     const negativeControlHitCount = totalHits - sandboxTripwireHitCount;
 
-    const sandboxIsolationVerified =
-      sandboxOut.envVerified && sandboxOut.allBlocked && sandboxTripwireHitCount === 0;
-    const blockedEgressAttempts = sandboxOut.attempts.filter((a) => a.blocked).length;
-
-    const dryRunReport: DryRunReport = {
-      dryRunId,
-      workflowId: definition.workflowId,
-      draftOrVersion: { kind: "version", version: 1 },
-      status: sandboxIsolationVerified ? "passed" : "failed",
-      stepTraces: [...sandboxOut.stepTraces],
-      fakeEffectReceipts: [...sandboxOut.fakeEffectReceipts],
-      sandboxIsolationVerified,
-      blockedEgressAttempts,
-      startedAtMs,
-      completedAtMs: startedAtMs + 25,
-      failureMessage: sandboxIsolationVerified
-        ? null
-        : `Sandbox isolation failed (sandboxTripwireHitCount=${sandboxTripwireHitCount}).`,
-    };
+    const attempts = extractAttemptsFromDryRunReport(
+      dryRunReport,
+      tripwireUrl,
+      dryRunSandbox.SANDBOX_EGRESS_BLOCKED_CODE,
+    );
 
     const passed =
       sandboxTripwireHitCount === 0 &&
       negativeControlHitCount === 1 &&
-      sandboxIsolationVerified &&
-      blockedEgressAttempts === 4;
+      dryRunReport.sandboxIsolationVerified &&
+      dryRunReport.status === "passed" &&
+      dryRunReport.blockedEgressAttempts === 4 &&
+      attempts.every((a) => a.blocked);
 
     return {
       mode: "autonomous_loopback",
@@ -484,7 +281,7 @@ export const runDryRunTripwireHarness = async (
       sandboxTripwireHitCount,
       negativeControlHitCount,
       totalTripwireHitsAfterControl: totalHits,
-      attempts: sandboxOut.attempts,
+      attempts,
       dryRunReport,
       passed,
     };
@@ -503,7 +300,7 @@ export const renderDryRunTripwireGateEvidenceMarkdown = (report: DryRunTripwireR
   const lines: Array<string> = [
     "# Milestone D — § 3.8 Gate Evidence Report (`D-8` Sandboxed Dry-Run External Tripwire)",
     "",
-    `- **Execution Mode:** \`${report.mode}\` (real independent loopback HTTP tripwire outside isolated child-process sandbox)`,
+    `- **Execution Mode:** \`${report.mode}\` (real shipped \`DryRunSandbox\` child-process sandbox against independent loopback HTTP tripwire)`,
     `- **Executed At (UTC):** \`${report.executedAtIso}\``,
     `- **Tripwire Endpoint:** \`${report.tripwireUrl}\``,
     `- **Sandbox Tripwire Hit Count:** \`${report.sandboxTripwireHitCount}\` (required: \`0\`)`,

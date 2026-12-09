@@ -10,6 +10,8 @@ import * as Layer from "effect/Layer";
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { EHttpGateway, type ERpcSession } from "../../e/ports/EGateways.ts";
 import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
+import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import {
   makeFakeOrgRolePolicyPort,
   makeFakeReadOnlyRecoveryGuardPort,
@@ -112,6 +114,88 @@ describe("OpsHttpHandler", () => {
           assert.deepStrictEqual(recoveryHealth.recovery.pendingReconciliationRequestIds, [
             pendingReq,
           ]);
+        }
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
+
+  it.effect(
+    "S3-02: never leaks cross-project audit rows over HTTP when projectId is omitted",
+    () => {
+      const policy = makeFakeOrgRolePolicyPort();
+      const roles = makeFakeProjectRoleStore();
+      const rolesLayer = Layer.succeed(ProjectRolePort, roles.service);
+      const projA = ProjectId.make("proj-http-a");
+      const projB = ProjectId.make("proj-http-b");
+      const pmA = SteeringAuthorId.make("pm-http-a");
+      policy.setActorRoles(projA, pmA, ["pm"]);
+      roles.registerPrincipal({ subject: "pm-http-a", actorId: pmA, displayName: "PM A" });
+
+      const recovery = makeFakeReadOnlyRecoveryGuardPort();
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const audit = auditLogLayer.pipe(Layer.provide(sqlite));
+      const httpGateway = opsHttpHandlerLayer.pipe(
+        Layer.provide(Layer.mergeAll(audit, recovery.layer, policy.layer, rolesLayer)),
+      );
+      const testLayer = Layer.mergeAll(
+        sqlite,
+        audit,
+        recovery.layer,
+        policy.layer,
+        rolesLayer,
+        httpGateway,
+      );
+
+      return Effect.gen(function* () {
+        yield* runComplianceMigrations();
+        yield* roles.service.setRole({ projectId: projA, actorId: pmA, role: "pm" });
+        const gateway = yield* EHttpGateway;
+        const auditLog = yield* AuditLogPort;
+
+        yield* auditLog.append({
+          actorId: pmA,
+          projectId: projA,
+          category: "command",
+          entityId: "req-a",
+          summary: "Alpha visible",
+          payloadSha256: sha("http-a"),
+        });
+        yield* auditLog.append({
+          actorId: SteeringAuthorId.make("ops-b"),
+          projectId: projB,
+          category: "command",
+          entityId: "req-b",
+          summary: "Beta confidential",
+          payloadSha256: sha("http-b"),
+        });
+
+        // PM of A omitting projectId gets ONLY A rows
+        const res = yield* gateway.exportAuditLog({
+          projectId: null,
+          category: null,
+          sinceMs: null,
+          untilMs: null,
+          format: "ndjson",
+          session: { subject: "pm-http-a", scopes: ["orchestration:read"] },
+        });
+        assert.strictEqual(res._tag, "Ok");
+        if (res._tag === "Ok") {
+          assert.include(res.content, "Alpha visible");
+          assert.notInclude(res.content, "Beta confidential");
+        }
+
+        // Unresolved outsider omitting projectId gets 403
+        const outsiderRes = yield* gateway.exportAuditLog({
+          projectId: null,
+          category: null,
+          sinceMs: null,
+          untilMs: null,
+          format: "ndjson",
+          session: SESSION_OUTSIDER,
+        });
+        assert.strictEqual(outsiderRes._tag, "Error");
+        if (outsiderRes._tag === "Error") {
+          assert.strictEqual(outsiderRes.status, 403);
         }
       }).pipe(Effect.provide(testLayer));
     },

@@ -385,6 +385,45 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
           `;
           const currentLatestVersion = latestRows[0]?.version ?? 0;
 
+          // S3-08: Reject publish if draft changed between validation and commit transaction (TOCTOU guard).
+          if (
+            input.expectedDraftRevision !== undefined &&
+            draftRow.draft_revision !== input.expectedDraftRevision
+          ) {
+            return yield* new FactoryAuthoringError({
+              reason: "draft_conflict",
+              message: `Cannot publish draft ${input.draftId}: draft revision changed from validated revision ${input.expectedDraftRevision} to ${draftRow.draft_revision}.`,
+              conflict: {
+                draftId: input.draftId,
+                expectedBaseVersion: input.expectedBaseVersion,
+                currentLatestVersion,
+                expectedDraftRevision: input.expectedDraftRevision,
+                currentDraftRevision: draftRow.draft_revision,
+                diffEntries: [],
+              },
+            });
+          }
+
+          if (input.expectedCanonicalSha256 !== undefined) {
+            const actualDraftSha = canonicalDefinitionSha256(draftDef);
+            if (actualDraftSha !== input.expectedCanonicalSha256) {
+              return yield* new FactoryAuthoringError({
+                reason: "draft_conflict",
+                message: `Cannot publish draft ${input.draftId}: draft content changed after validation (expected SHA-256 ${input.expectedCanonicalSha256}, found ${actualDraftSha}).`,
+                conflict: {
+                  draftId: input.draftId,
+                  expectedBaseVersion: input.expectedBaseVersion,
+                  currentLatestVersion,
+                  ...(input.expectedDraftRevision !== undefined
+                    ? { expectedDraftRevision: input.expectedDraftRevision }
+                    : {}),
+                  currentDraftRevision: draftRow.draft_revision,
+                  diffEntries: [],
+                },
+              });
+            }
+          }
+
           if (
             input.expectedBaseVersion !== currentLatestVersion ||
             draftRow.base_version !== currentLatestVersion

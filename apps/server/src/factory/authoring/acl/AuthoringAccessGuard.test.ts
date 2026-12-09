@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { AuthoringAclPort } from "../../d/ports/AuthoringAclPort.ts";
+import { makeFakeOrgRolePolicyPort } from "../../e/fakes/FakeEPorts.ts";
 import {
   ProjectRoleStore,
   layer as projectRoleStoreLayer,
@@ -295,5 +296,55 @@ describe("AuthoringAccessGuard (D-6 / D-10)", () => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "S3-14: enforces E-5 OrgRolePolicyPort setProjectPolicy overrides immediately on D authoring",
+    () => {
+      const orgPolicy = makeFakeOrgRolePolicyPort();
+      const adminActor = SteeringAuthorId.make("wf-admin-override");
+      orgPolicy.setActorRoles(PROJECT_A, adminActor, ["workflow_admin"]);
+
+      const rolesLayer = makeMemoryProjectRolesLayer([
+        {
+          subject: "sub-wf-admin",
+          principal: {
+            actorId: adminActor,
+            displayName: TrimmedNonEmptyString.make("Workflow Admin"),
+            rolesByProject: { [PROJECT_A]: ["workflow_admin"] },
+            globalOperator: false,
+          },
+        },
+      ]);
+
+      return Effect.gen(function* () {
+        const acl = yield* AuthoringAclPort;
+        const session = { subject: "sub-wf-admin", scopes: [AuthOrchestrationReadScope] };
+
+        // Before override: workflow_admin can author
+        yield* acl.assertCanAuthor(session, PROJECT_A);
+
+        // Apply E-5 override removing author_workflow from workflow_admin on PROJECT_A
+        yield* orgPolicy.service.setProjectPolicy({
+          projectId: PROJECT_A,
+          role: "workflow_admin",
+          allowedActions: ["read_request"],
+          actorId: SteeringAuthorId.make("owner-1"),
+        });
+
+        // After override: workflow_admin is IMMEDIATELY refused!
+        const denied = yield* Effect.flip(acl.assertCanAuthor(session, PROJECT_A));
+        assert.strictEqual(denied.reason, "authoring_forbidden");
+        const access = yield* acl.getCallerEditorAccess(session, PROJECT_A);
+        assert.isFalse(access.canAuthorWorkflow);
+      }).pipe(
+        Effect.provide(
+          Layer.provideMerge(
+            authoringAccessGuardLayer,
+            Layer.mergeAll(rolesLayer, orgPolicy.layer),
+          ),
+        ),
+      );
+    },
   );
 });

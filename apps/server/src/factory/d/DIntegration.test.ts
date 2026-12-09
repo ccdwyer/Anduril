@@ -814,20 +814,20 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
         const builtInV1 = yield* resolver.resolveLatest(PROJECT_A, "refiner");
         assert.strictEqual(builtInV1.version, 1);
 
-        // Seed immutable project template v1, then create immutable v2
-        const tplV1 = yield* rpc.createTemplateVersion(
+        // S3-16: Custom project templates start at max(builtInVersion) + 1 (v2) so built-in v1 is never shadowed
+        const tplV2 = yield* rpc.createTemplateVersion(
           {
             projectId: PROJECT_A,
             templateId: "refiner",
-            body: TrimmedNonEmptyString.make("Project Refiner Template v1"),
-            note: "Initial project v1",
+            body: TrimmedNonEmptyString.make("Project Refiner Template v2"),
+            note: "Initial project v2",
           },
           ADMIN1_SESSION,
         );
-        assert.strictEqual(tplV1.template.version, 1);
+        assert.strictEqual(tplV2.template.version, 2);
 
-        // Publish workflow v1 pinned to refiner@v1
-        const v1Def = makeFullDeclarativeWorkflowV1({ refinerVersion: 1 });
+        // Publish workflow v1 pinned to refiner@v2
+        const v1Def = makeFullDeclarativeWorkflowV1({ refinerVersion: 2 });
         const d1 = yield* rpc.saveDraft(
           {
             projectId: PROJECT_A,
@@ -847,7 +847,7 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
         );
         assert.strictEqual(pubV1.published.definition.version, 1);
 
-        // Start active v1 run -> pauses at approval_gate pinned to workflow v1 & refiner@v1
+        // Start active v1 run -> pauses at approval_gate pinned to workflow v1 & refiner@v2
         const runV1 = yield* interpreter.startInterpretedRun({
           projectId: PROJECT_A,
           workflowId: WF_ID,
@@ -861,31 +861,34 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
         assert.isTrue(Option.isSome(pinV1Before));
         if (Option.isSome(pinV1Before)) {
           assert.strictEqual(pinV1Before.value.version, 1);
-          assert.strictEqual(pinV1Before.value.pinnedTemplates.refiner, 1);
+          assert.strictEqual(pinV1Before.value.pinnedTemplates.refiner, 2);
         }
 
-        // Create immutable v2 prompt template
-        const tplV2 = yield* rpc.createTemplateVersion(
+        // Create immutable v3 prompt template
+        const tplV3 = yield* rpc.createTemplateVersion(
           {
             projectId: PROJECT_A,
             templateId: "refiner",
-            body: TrimmedNonEmptyString.make("Project Refiner Template v2 (strict acceptance)"),
+            body: TrimmedNonEmptyString.make("Project Refiner Template v3 (strict acceptance)"),
             note: "Tighten acceptance criteria",
           },
           ADMIN1_SESSION,
         );
-        assert.strictEqual(tplV2.template.version, 2);
+        assert.strictEqual(tplV3.template.version, 3);
 
-        // Live PromptTemplateResolverPort resolves latest -> v2 while v1 stays intact
+        // Live PromptTemplateResolverPort resolves latest -> v3 while built-in v1 and custom v2 stay intact
         const resolvedLatest = yield* resolver.resolveLatest(PROJECT_A, "refiner");
-        const resolvedV1 = yield* resolver.resolveVersion(PROJECT_A, "refiner", 1);
-        assert.strictEqual(resolvedLatest.version, 2);
-        assert.strictEqual(resolvedLatest.contentSha256, tplV2.template.contentSha256);
-        assert.strictEqual(resolvedV1.version, 1);
-        assert.strictEqual(resolvedV1.contentSha256, tplV1.template.contentSha256);
+        const resolvedBuiltInV1 = yield* resolver.resolveVersion(PROJECT_A, "refiner", 1);
+        const resolvedV2 = yield* resolver.resolveVersion(PROJECT_A, "refiner", 2);
+        assert.strictEqual(resolvedLatest.version, 3);
+        assert.strictEqual(resolvedLatest.contentSha256, tplV3.template.contentSha256);
+        assert.strictEqual(resolvedBuiltInV1.version, 1);
+        assert.strictEqual(resolvedBuiltInV1.contentSha256, builtInV1.contentSha256);
+        assert.strictEqual(resolvedV2.version, 2);
+        assert.strictEqual(resolvedV2.contentSha256, tplV2.template.contentSha256);
 
-        // Publish workflow v2 pinned to refiner@v2 (owner removes gate for immediate completion)
-        const v2Def = makeWorkflowWithoutGate(v1Def, 2, "Release Pipeline v2", 2);
+        // Publish workflow v2 pinned to refiner@v3 (owner removes gate for immediate completion)
+        const v2Def = makeWorkflowWithoutGate(v1Def, 2, "Release Pipeline v2", 3);
         const d2 = yield* rpc.saveDraft(
           {
             projectId: PROJECT_A,
@@ -905,7 +908,7 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
         );
         assert.strictEqual(pubV2.published.definition.version, 2);
 
-        // Start a v2 run -> executes under v2 + refiner@v2
+        // Start a v2 run -> executes under v2 + refiner@v3
         const runV2 = yield* interpreter.startInterpretedRun({
           projectId: PROJECT_A,
           workflowId: WF_ID,
@@ -920,7 +923,7 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
         );
         assert.isDefined(v2RefinerExec);
         assert.strictEqual(v2RefinerExec!.workflowVersion, 2);
-        assert.strictEqual(v2RefinerExec!.pinnedTemplateVersion, 2);
+        assert.strictEqual(v2RefinerExec!.pinnedTemplateVersion, 3);
 
         // Roll back active pointer to v1
         const rollback = yield* rpc.rollbackVersion(
@@ -941,7 +944,7 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
           assert.strictEqual(activeAfterRollback.value.definition.version, 1);
         }
 
-        // Approve & resume active v1 run -> finishes strictly under pinned v1 workflow & v1 template
+        // Approve & resume active v1 run -> finishes strictly under pinned v1 workflow & v2 template
         const gateDecisionId = approvalGateDecisionId(
           runV1.runId,
           nodeId("n-gate"),
@@ -965,18 +968,18 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
         assert.strictEqual(resumedV1.pin.version, 1);
         assert.strictEqual(resumedV1.pin.canonicalSha256, pubV1.published.canonicalSha256);
 
-        // Verify prompt run pins recorded immutable v1 SHA for runV1 and v2 SHA for runV2
+        // Verify prompt run pins recorded immutable v2 SHA for runV1 and v3 SHA for runV2
         const runV1TemplatePins = yield* templateStore.getRunPins(runV1.runId);
         const runV2TemplatePins = yield* templateStore.getRunPins(runV2.runId);
-        assert.strictEqual(runV1TemplatePins.find((p) => p.templateId === "refiner")?.version, 1);
+        assert.strictEqual(runV1TemplatePins.find((p) => p.templateId === "refiner")?.version, 2);
         assert.strictEqual(
           runV1TemplatePins.find((p) => p.templateId === "refiner")?.contentSha256,
-          tplV1.template.contentSha256,
+          tplV2.template.contentSha256,
         );
-        assert.strictEqual(runV2TemplatePins.find((p) => p.templateId === "refiner")?.version, 2);
+        assert.strictEqual(runV2TemplatePins.find((p) => p.templateId === "refiner")?.version, 3);
         assert.strictEqual(
           runV2TemplatePins.find((p) => p.templateId === "refiner")?.contentSha256,
-          tplV2.template.contentSha256,
+          tplV3.template.contentSha256,
         );
       }).pipe(
         Effect.provide(

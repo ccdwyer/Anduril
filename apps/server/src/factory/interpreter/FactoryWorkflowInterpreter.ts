@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
 import { PromptTemplateStorePort } from "../d/ports/PromptTemplateStorePort.ts";
 import { WorkflowDefinitionStorePort } from "../d/ports/WorkflowDefinitionStorePort.ts";
 import {
@@ -71,7 +72,19 @@ interface InterpreterRunRow {
 
 interface PersistedExecutionContext {
   readonly outputs: Record<string, Schema.Json>;
+  readonly fanOutCursors?: ControlFlowExecutor.FanOutBranchCursors;
+  readonly activeFanOutNodeId?: WorkflowNodeId | null;
 }
+
+const SCOPED_IDEM_PREFIX = "proj-idem\u001f";
+
+const encodeScopedIdempotencyKey = (projectId: ProjectId, key: string): string =>
+  `${SCOPED_IDEM_PREFIX}${projectId}\u001f${key}`;
+
+const decodeScopedIdempotencyKey = (projectId: string, stored: string): string => {
+  const prefix = `${SCOPED_IDEM_PREFIX}${projectId}\u001f`;
+  return stored.startsWith(prefix) ? stored.slice(prefix.length) : stored;
+};
 
 const MANAGED_TEMPLATE_IDS = new Set<string>([
   "refiner",
@@ -109,7 +122,7 @@ const rowToRecord = (row: InterpreterRunRow): InterpretedRunRecord => ({
   status: row.status,
   currentNodeId: row.current_node_id as WorkflowNodeId | null,
   completedNodeIds: decodeJsonUnknown(row.completed_node_ids_json) as Array<WorkflowNodeId>,
-  idempotencyKey: row.idempotency_key,
+  idempotencyKey: decodeScopedIdempotencyKey(row.project_id, row.idempotency_key),
   startedAtMs: row.started_at_ms,
   updatedAtMs: row.updated_at_ms,
   failureReason: row.failure_reason,
@@ -140,20 +153,25 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
       WHERE run_id = ${runId}
     `.pipe(Effect.mapError((cause) => storeError("Failed to read interpreted run", cause)));
 
-  const readRunByIdempotencyKey = (idempotencyKey: string) =>
-    sql<InterpreterRunRow>`
+  // S3-18: Scope idempotency key lookup strictly by (project_id, idempotency_key).
+  const readRunByIdempotencyKey = (projectId: ProjectId, idempotencyKey: string) => {
+    const scopedKey = encodeScopedIdempotencyKey(projectId, idempotencyKey);
+    return sql<InterpreterRunRow>`
       SELECT run_id, project_id, workflow_id, version, canonical_sha256,
              template_pins_json, node_ids_json, definition_snapshot_json, input_json,
              idempotency_key, status, current_node_id, completed_node_ids_json,
              execution_context_json, pending_decision_id, failure_reason,
              pinned_at_ms, started_at_ms, updated_at_ms
       FROM factory_interpreter_runs
-      WHERE idempotency_key = ${idempotencyKey}
+      WHERE project_id = ${projectId}
+        AND (idempotency_key = ${scopedKey} OR idempotency_key = ${idempotencyKey})
+      LIMIT 1
     `.pipe(
       Effect.mapError((cause) =>
         storeError("Failed to read interpreted run by idempotency key", cause),
       ),
     );
+  };
 
   const persistProgress = Effect.fn("FactoryWorkflowInterpreter.persistProgress")(
     function* (input: {
@@ -162,6 +180,8 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
       readonly currentNodeId: WorkflowNodeId | null;
       readonly completedNodeIds: ReadonlyArray<WorkflowNodeId>;
       readonly outputs: Readonly<Record<string, Schema.Json>>;
+      readonly fanOutCursors?: ControlFlowExecutor.FanOutBranchCursors;
+      readonly activeFanOutNodeId?: WorkflowNodeId | null;
       readonly pendingDecisionId: SteeringDecisionId | null;
       readonly failureReason: string | null;
       readonly updatedAtMs: number;
@@ -169,6 +189,10 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
       const completedJson = encodeJsonUnknown(input.completedNodeIds);
       const contextJson = encodeJsonUnknown({
         outputs: input.outputs,
+        ...(input.fanOutCursors !== undefined ? { fanOutCursors: input.fanOutCursors } : {}),
+        ...(input.activeFanOutNodeId !== undefined
+          ? { activeFanOutNodeId: input.activeFanOutNodeId }
+          : {}),
       } satisfies PersistedExecutionContext);
       yield* sql`
       UPDATE factory_interpreter_runs
@@ -194,8 +218,8 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
       });
     }
 
-    // 1. Idempotency check: return existing pinned run unchanged
-    const [existing] = yield* readRunByIdempotencyKey(input.idempotencyKey);
+    // 1. Project-scoped idempotency check: return existing pinned run unchanged (S3-18)
+    const [existing] = yield* readRunByIdempotencyKey(input.projectId, input.idempotencyKey);
     if (existing !== undefined) {
       return rowToRecord(existing);
     }
@@ -239,6 +263,8 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
       outputs: {},
     } satisfies PersistedExecutionContext);
 
+    const scopedIdempotencyKey = encodeScopedIdempotencyKey(input.projectId, input.idempotencyKey);
+
     // 4. Pin immutable (workflowId, version, canonicalSha256, templatePins, nodeIds, definition) in SQLite
     yield* sql`
       INSERT INTO factory_interpreter_runs (
@@ -251,7 +277,7 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
         ${runId}, ${input.projectId}, ${published.definition.workflowId},
         ${published.definition.version}, ${published.canonicalSha256},
         ${templatePinsJson}, ${nodeIdsJson}, ${definitionSnapshotJson}, ${inputJson},
-        ${input.idempotencyKey}, 'running', ${published.definition.entryNodeId}, '[]',
+        ${scopedIdempotencyKey}, 'running', ${published.definition.entryNodeId}, '[]',
         ${initialContextJson}, NULL, NULL,
         ${nowMs}, ${nowMs}, ${nowMs}
       )
@@ -295,12 +321,29 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
       }
     }
 
-    // 6. Execute declarative graph from entryNodeId
+    // 6. Execute declarative graph from entryNodeId with per-node durable checkpointing (S3-18)
     const hooks = Option.getOrUndefined(hooksOpt);
     const execResult = yield* executor.executeGraph({
       runId,
       definition: published.definition,
       input: input.input,
+      onNodeCheckpoint: (snapshot) =>
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((checkpointAtMs) =>
+            persistProgress({
+              runId,
+              status: "running",
+              currentNodeId: snapshot.currentNodeId,
+              completedNodeIds: snapshot.completedNodeIds,
+              outputs: snapshot.outputs,
+              fanOutCursors: snapshot.fanOutCursors,
+              activeFanOutNodeId: snapshot.activeFanOutNodeId,
+              pendingDecisionId: null,
+              failureReason: null,
+              updatedAtMs: checkpointAtMs,
+            }),
+          ),
+        ),
       ...(hooks?.workerProfile !== undefined ? { workerProfile: hooks.workerProfile } : {}),
       ...(hooks?.stepHandler !== undefined ? { stepHandler: hooks.stepHandler } : {}),
       ...(hooks?.trustedActionHandler !== undefined
@@ -315,6 +358,8 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
       currentNodeId: execResult.currentNodeId,
       completedNodeIds: execResult.completedNodeIds,
       outputs: execResult.outputs,
+      fanOutCursors: execResult.fanOutCursors,
+      activeFanOutNodeId: execResult.activeFanOutNodeId,
       pendingDecisionId: execResult.pendingDecisionId,
       failureReason: execResult.failureReason,
       updatedAtMs,
@@ -356,7 +401,7 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
     }
 
     const record = rowToRecord(row);
-    if (isTerminalStatus(record.status) || record.currentNodeId === null) {
+    if (isTerminalStatus(record.status)) {
       return record;
     }
 
@@ -382,17 +427,52 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
     const pinnedDefinition = decodeJsonUnknown(
       row.definition_snapshot_json,
     ) as WorkflowDefinitionV1;
+    // S3-18: Verify definition_snapshot_json canonical SHA-256 matches the pinned immutable digest on resume!
+    const snapshotSha = canonicalDefinitionSha256(pinnedDefinition);
+    if (snapshotSha !== record.pin.canonicalSha256) {
+      return yield* new FactoryAuthoringError({
+        reason: "immutable_version",
+        message: `Persisted definition_snapshot_json SHA-256 mismatch on resume for run ${runId} (expected ${record.pin.canonicalSha256}, computed ${snapshotSha}).`,
+      });
+    }
+
+    if (record.currentNodeId === null) {
+      return record;
+    }
     const pinnedInput = decodeJsonUnknown(row.input_json) as Schema.Json;
     const savedContext = decodeJsonUnknown(row.execution_context_json) as PersistedExecutionContext;
     const hooks = Option.getOrUndefined(hooksOpt);
+
+    // S3-11: When paused inside a fanout, re-enter the fanout node with persisted per-branch cursors so all sibling branches & gates complete!
+    const resumeStartNodeId = savedContext.activeFanOutNodeId ?? record.currentNodeId;
 
     const execResult = yield* executor.executeGraph({
       runId,
       definition: pinnedDefinition,
       input: pinnedInput,
-      startNodeId: record.currentNodeId,
+      startNodeId: resumeStartNodeId,
       initialCompletedNodeIds: record.completedNodeIds,
       initialOutputs: savedContext.outputs,
+      ...(savedContext.fanOutCursors !== undefined
+        ? { initialFanOutCursors: savedContext.fanOutCursors }
+        : {}),
+      onNodeCheckpoint: (snapshot) =>
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((checkpointAtMs) =>
+            persistProgress({
+              runId,
+              status: "running",
+              currentNodeId: snapshot.currentNodeId,
+              completedNodeIds: snapshot.completedNodeIds,
+              outputs: snapshot.outputs,
+              fanOutCursors: snapshot.fanOutCursors,
+              activeFanOutNodeId: snapshot.activeFanOutNodeId,
+              pendingDecisionId: null,
+              failureReason: null,
+              updatedAtMs: checkpointAtMs,
+            }),
+          ),
+        ),
       ...(hooks?.workerProfile !== undefined ? { workerProfile: hooks.workerProfile } : {}),
       ...(hooks?.stepHandler !== undefined ? { stepHandler: hooks.stepHandler } : {}),
       ...(hooks?.trustedActionHandler !== undefined
@@ -407,6 +487,8 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
       currentNodeId: execResult.currentNodeId,
       completedNodeIds: execResult.completedNodeIds,
       outputs: execResult.outputs,
+      fanOutCursors: execResult.fanOutCursors,
+      activeFanOutNodeId: execResult.activeFanOutNodeId,
       pendingDecisionId: execResult.pendingDecisionId,
       failureReason: execResult.failureReason,
       updatedAtMs,

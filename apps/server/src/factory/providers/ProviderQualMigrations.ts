@@ -97,8 +97,44 @@ const migration0001 = Effect.gen(function* () {
   `;
 });
 
+const migration0002 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  // S3-13: Persist qualification execution provenance ("loopback_mock" | "live_external")
+  // defaulting fail-closed to 'loopback_mock' for any legacy rows.
+  yield* sql`
+    ALTER TABLE factory_provider_qualifications
+    ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'loopback_mock'
+    CHECK (execution_mode IN ('loopback_mock', 'live_external'))
+  `;
+
+  yield* sql`
+    ALTER TABLE factory_compatibility_matrix_rows
+    ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'loopback_mock'
+    CHECK (execution_mode IN ('loopback_mock', 'live_external'))
+  `;
+
+  // S3-13: Enforce append-only qualification history ledger at the SQLite layer.
+  yield* sql`
+    CREATE TRIGGER factory_provider_qualifications_no_update
+    BEFORE UPDATE ON factory_provider_qualifications
+    BEGIN
+      SELECT RAISE(ABORT, 'factory_provider_qualifications is append-only');
+    END
+  `;
+
+  yield* sql`
+    CREATE TRIGGER factory_provider_qualifications_no_delete
+    BEFORE DELETE ON factory_provider_qualifications
+    BEGIN
+      SELECT RAISE(ABORT, 'factory_provider_qualifications is append-only');
+    END
+  `;
+});
+
 const PROVIDER_QUAL_MIGRATIONS = {
   "1_ProviderQualification": migration0001,
+  "2_QualificationProvenanceAndAppendOnly": migration0002,
 };
 
 const loader = Migrator.fromRecord(PROVIDER_QUAL_MIGRATIONS);

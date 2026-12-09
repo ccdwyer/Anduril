@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off -- On-disk SHA-256 verification of trusted action scripts (S3-12).
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import {
   FactoryAuthoringError,
   type Sha256Hex,
@@ -142,7 +147,69 @@ export const verifyDefinitionTrustedActions = Effect.fn(
 export interface TrustedActionRegistryOptions {
   /** Optional clock override for deterministic tests. */
   readonly now?: () => number;
+  /**
+   * Optional workspace root directory. When configured, `register` hashes the file at `scriptRelPath`
+   * on disk (refusing caller mismatch) and `resolveVerified` re-verifies on-disk bytes before execution (S3-12).
+   */
+  readonly workspaceDir?: string;
 }
+
+const verifyScriptBytesOnDisk = (
+  workspaceDir: string,
+  scriptRelPath: string,
+  expectedSha256: string,
+  actionId: string,
+): Effect.Effect<void, FactoryAuthoringError> =>
+  Effect.try({
+    try: () => {
+      const resolvedRoot = NodeFS.realpathSync(NodePath.resolve(workspaceDir));
+      const candidatePath = NodePath.resolve(resolvedRoot, scriptRelPath);
+      if (
+        candidatePath !== resolvedRoot &&
+        !candidatePath.startsWith(`${resolvedRoot}${NodePath.sep}`)
+      ) {
+        throw new FactoryAuthoringError({
+          reason: "trusted_action_mismatch",
+          message: `Trusted action ${actionId} scriptRelPath "${scriptRelPath}" escapes workspaceDir.`,
+        });
+      }
+      if (!NodeFS.existsSync(candidatePath)) {
+        throw new FactoryAuthoringError({
+          reason: "trusted_action_mismatch",
+          message: `Trusted action ${actionId} script file not found on disk at "${scriptRelPath}".`,
+        });
+      }
+      const realFile = NodeFS.realpathSync(candidatePath);
+      if (!realFile.startsWith(`${resolvedRoot}${NodePath.sep}`)) {
+        throw new FactoryAuthoringError({
+          reason: "trusted_action_mismatch",
+          message: `Trusted action ${actionId} script symlink escapes workspaceDir.`,
+        });
+      }
+      const stat = NodeFS.statSync(realFile);
+      if (!stat.isFile()) {
+        throw new FactoryAuthoringError({
+          reason: "trusted_action_mismatch",
+          message: `Trusted action ${actionId} script path "${scriptRelPath}" is not a regular file.`,
+        });
+      }
+      const bytes = NodeFS.readFileSync(realFile);
+      const actualSha256 = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+      if (actualSha256 !== expectedSha256) {
+        throw new FactoryAuthoringError({
+          reason: "trusted_action_mismatch",
+          message: `Trusted action ${actionId} on-disk SHA-256 mismatch at "${scriptRelPath}" (expected ${expectedSha256}, actual ${actualSha256}).`,
+        });
+      }
+    },
+    catch: (cause) =>
+      isAuthoringError(cause)
+        ? cause
+        : new FactoryAuthoringError({
+            reason: "trusted_action_mismatch",
+            message: `Trusted action ${actionId} failed on-disk SHA-256 verification: ${String(cause)}`,
+          }),
+  });
 
 interface TrustedActionRow {
   readonly action_id: string;
@@ -219,6 +286,16 @@ const make = Effect.fn("TrustedActionRegistry.make")(function* (
       });
     }
 
+    // S3-12: When workspaceDir is configured, hash the file on disk and refuse any caller SHA-256 mismatch.
+    if (options.workspaceDir !== undefined) {
+      yield* verifyScriptBytesOnDisk(
+        options.workspaceDir,
+        scriptRelPath,
+        input.contentSha256,
+        actionId,
+      );
+    }
+
     const registeredAtMs = yield* currentTimeMs(input.nowMs);
 
     return yield* sql
@@ -292,6 +369,15 @@ const make = Effect.fn("TrustedActionRegistry.make")(function* (
     `.pipe(Effect.mapError(mapRegistryError("Resolve verified trusted action")));
 
     if (exactRows[0] !== undefined) {
+      // S3-12: Re-verify on-disk script bytes before execution to detect post-registration tampering.
+      if (options.workspaceDir !== undefined) {
+        yield* verifyScriptBytesOnDisk(
+          options.workspaceDir,
+          exactRows[0].script_rel_path,
+          exactRows[0].content_sha256,
+          actionId,
+        );
+      }
       return rowToDescriptor(exactRows[0]);
     }
 

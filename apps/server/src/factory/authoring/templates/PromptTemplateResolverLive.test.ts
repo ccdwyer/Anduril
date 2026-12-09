@@ -49,34 +49,44 @@ describe("PromptTemplateResolverLive (D-2)", () => {
           assert.isTrue(resolved.body.length > 0);
         }
 
-        // Customizing a template in PROJECT_CUSTOM overrides only PROJECT_CUSTOM
-        const customV1 = yield* store.createVersion({
-          projectId: PROJECT_CUSTOM,
-          templateId: "reviewer",
-          body: "Custom reviewer v1 body",
-          authorId: ADMIN,
-        });
+        // S3-16: Record built-in reviewer@1 SHA before any customization
+        const builtInReviewerV1 = yield* resolver.resolveVersion(PROJECT_CUSTOM, "reviewer", 1);
+
+        // Customizing a template in PROJECT_CUSTOM starts at v2 & v3, never shadowing built-in @1!
         const customV2 = yield* store.createVersion({
           projectId: PROJECT_CUSTOM,
           templateId: "reviewer",
           body: "Custom reviewer v2 body",
           authorId: ADMIN,
         });
+        const customV3 = yield* store.createVersion({
+          projectId: PROJECT_CUSTOM,
+          templateId: "reviewer",
+          body: "Custom reviewer v3 body",
+          authorId: ADMIN,
+        });
+        assert.strictEqual(customV2.version, 2);
+        assert.strictEqual(customV3.version, 3);
 
         const latestCustom = yield* resolver.resolveLatest(PROJECT_CUSTOM, "reviewer");
-        assert.strictEqual(latestCustom.version, 2);
-        assert.strictEqual(latestCustom.body, "Custom reviewer v2 body");
-        assert.strictEqual(latestCustom.contentSha256, customV2.contentSha256);
+        assert.strictEqual(latestCustom.version, 3);
+        assert.strictEqual(latestCustom.body, "Custom reviewer v3 body");
+        assert.strictEqual(latestCustom.contentSha256, customV3.contentSha256);
 
-        const pinnedCustomV1 = yield* resolver.resolveVersion(PROJECT_CUSTOM, "reviewer", 1);
-        assert.strictEqual(pinnedCustomV1.version, 1);
-        assert.strictEqual(pinnedCustomV1.body, "Custom reviewer v1 body");
-        assert.strictEqual(pinnedCustomV1.contentSha256, customV1.contentSha256);
+        // Built-in reviewer@1 still resolves the exact same SHA even after custom edits!
+        const stillBuiltInV1 = yield* resolver.resolveVersion(PROJECT_CUSTOM, "reviewer", 1);
+        assert.strictEqual(stillBuiltInV1.version, 1);
+        assert.strictEqual(stillBuiltInV1.contentSha256, builtInReviewerV1.contentSha256);
+
+        const pinnedCustomV2 = yield* resolver.resolveVersion(PROJECT_CUSTOM, "reviewer", 2);
+        assert.strictEqual(pinnedCustomV2.version, 2);
+        assert.strictEqual(pinnedCustomV2.body, "Custom reviewer v2 body");
+        assert.strictEqual(pinnedCustomV2.contentSha256, customV2.contentSha256);
 
         // Uncustomized project still resolves built-in reviewer@1
         const untouchedBuiltIn = yield* resolver.resolveLatest(PROJECT_UNCUSTOMIZED, "reviewer");
         assert.strictEqual(untouchedBuiltIn.version, 1);
-        assert.notStrictEqual(untouchedBuiltIn.body, "Custom reviewer v2 body");
+        assert.notStrictEqual(untouchedBuiltIn.body, "Custom reviewer v3 body");
 
         // Requesting nonexistent version fails with not_found
         const notFoundErr = yield* Effect.flip(

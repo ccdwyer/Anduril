@@ -18,6 +18,8 @@ import * as WorkflowValidator from "../authoring/validator/WorkflowValidator.ts"
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as C2Runtime from "../c2/C2Runtime.ts";
 import { WorkflowCompositionPort } from "../c2/ports/WorkflowCompositionPort.ts";
+import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
+import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
 import { CanaryVersionOverridePort } from "../f/ports/CanaryVersionOverridePort.ts";
 import * as FactoryWorkflowInterpreter from "../interpreter/FactoryWorkflowInterpreter.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
@@ -108,6 +110,22 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
     ),
   );
 
+  const layerAmbientOrgRolePolicy = Layer.unwrap(
+    Effect.serviceOption(OrgRolePolicyPort).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(OrgRolePolicyPort, opt.value) : Layer.empty,
+      ),
+    ),
+  );
+
+  const layerAmbientAuditLog = Layer.unwrap(
+    Effect.serviceOption(AuditLogPort).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(AuditLogPort, opt.value) : Layer.empty,
+      ),
+    ),
+  );
+
   const layerPromptTemplateStore = (
     options.promptTemplateStore === undefined
       ? PromptTemplateStore.layer
@@ -119,7 +137,7 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
   );
 
   const layerAuthoringAccessGuard = AuthoringAccessGuard.layer.pipe(
-    Layer.provide(layerProjectRoles),
+    Layer.provide(Layer.mergeAll(layerProjectRoles, layerAmbientOrgRolePolicy)),
   );
 
   const layerWorkflowValidator = WorkflowValidator.layer.pipe(
@@ -134,6 +152,7 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
         layerWorkflowValidator,
         layerTrustedActions,
         layerAmbientCanaryOverride,
+        layerAmbientAuditLog,
       ),
     ),
   );
@@ -154,6 +173,7 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
         layerTrustedActions,
         layerSteeringDecisions,
         layerWorkflowComposition,
+        layerProjectRoles,
         layerInterpreterHooks,
       ),
     ),

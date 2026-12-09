@@ -59,6 +59,7 @@ export interface RecordBudgetUsageResult {
 
 export interface ListRunOutcomesFilter {
   readonly projectId?: ProjectId;
+  readonly allowedProjectIds?: ReadonlyArray<ProjectId>;
   readonly workflowId?: WorkflowDefId;
   readonly harnessFamily?: ProviderFamily;
   readonly sinceMs?: number;

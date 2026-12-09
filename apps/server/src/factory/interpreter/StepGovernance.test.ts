@@ -4,6 +4,7 @@ import {
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
+  FactoryStepId,
   ProjectId,
   SteeringAuthorId,
   ThreadId,
@@ -16,6 +17,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import * as FakeSteeringCoordinator from "../steering/testing/FakeSteeringCoordinator.ts";
@@ -268,5 +271,122 @@ describe("StepGovernance (D-6)", () => {
         });
         assert.strictEqual(staleCheck.status, "stale_approval");
       }).pipe(Effect.provide(makeGovTestLayer())),
+  );
+
+  it.effect(
+    "S3-26: verifies gate decider holds requiredRole on the project and rejects developer approvals on owner gates",
+    () => {
+      const roles = makeFakeProjectRoleStore();
+      const devActor = SteeringAuthorId.make("dev:mallory");
+      const ownerActor = SteeringAuthorId.make("owner:alice");
+      const layer = makeGovTestLayer().pipe(
+        Layer.provideMerge(Layer.succeed(ProjectRolePort, roles.service)),
+      );
+
+      return Effect.gen(function* () {
+        yield* roles.service.setRole({
+          projectId: PROJECT_A,
+          actorId: devActor,
+          role: "developer",
+        });
+        yield* roles.service.setRole({
+          projectId: PROJECT_A,
+          actorId: ownerActor,
+          role: "owner",
+        });
+
+        const gov = yield* StepGovernance.StepGovernance;
+        const decisions = yield* SteeringDecisions.SteeringDecisions;
+
+        const gateNode: WorkflowApprovalGateNode = {
+          nodeId: NODE_GATE,
+          kind: "approval_gate",
+          label: "Owner Release Gate",
+          approvalGate: {
+            gateId: "gate-s3-26",
+            requiredRole: "owner",
+            promptTitle: "Approve release?",
+            removableOnlyWithPermission: "remove_approval_gate",
+          },
+        };
+
+        const binding = {
+          intentRevision: FactoryIntentRevision.make(0),
+          headRevision: "sha-s3-26",
+          build: "build-s3-26",
+        };
+
+        // Even if a card was opened directly with developer as owner, checkApprovalGate MUST reject developer's approval
+        const forgedDecisionId = StepGovernance.approvalGateDecisionId(
+          RUN_1,
+          NODE_GATE,
+          "gate-s3-26",
+        );
+        const stepId = FactoryStepId.make(`step:${NODE_GATE}`);
+        yield* decisions.open({
+          decisionId: forgedDecisionId,
+          projectId: PROJECT_A,
+          requestId: REQUEST_1,
+          stepId,
+          sourceThreadId: ThreadId.make("thread-s3-26"),
+          owner: devActor,
+          title: "Approve release?",
+          permittedActions: ["approve", "reject"],
+          scopeStepIds: [stepId],
+          binding,
+          supersedes: null,
+        });
+        yield* decisions.decide({
+          commandId: CommandId.make("cmd-dev-forged"),
+          decisionId: forgedDecisionId,
+          actor: devActor,
+          action: "approve",
+          seenBinding: binding,
+          rationale: "Developer self-approving owner gate",
+          alternativesConsidered: [],
+        });
+
+        const rejected = yield* gov.checkApprovalGate({
+          decisionId: forgedDecisionId,
+          node: gateNode,
+          headRevision: "sha-s3-26",
+          build: "build-s3-26",
+        });
+        assert.strictEqual(rejected.status, "rejected");
+        if (rejected.status === "rejected") {
+          assert.include(rejected.rationale, 'does not hold required role "owner"');
+        }
+
+        // Opening via StepGovernance without explicit owner resolves the real eligible owner on the project
+        const run2 = FactoryRunId.make("run-gov-s3-26-ok");
+        const opened = yield* gov.openApprovalGate({
+          runId: run2,
+          projectId: PROJECT_A,
+          node: gateNode,
+          requestId: REQUEST_1,
+          sourceThreadId: ThreadId.make("thread-s3-26-ok"),
+          binding,
+        });
+        assert.strictEqual(opened.card.owner, ownerActor);
+
+        yield* decisions.decide({
+          commandId: CommandId.make("cmd-owner-legit"),
+          decisionId: opened.decisionId,
+          actor: ownerActor,
+          action: "approve",
+          seenBinding: binding,
+          rationale: "Owner verified.",
+          alternativesConsidered: [],
+        });
+
+        const approved = yield* gov.checkApprovalGate({
+          decisionId: opened.decisionId,
+          node: gateNode,
+          headRevision: "sha-s3-26",
+          build: "build-s3-26",
+        });
+        assert.strictEqual(approved.status, "approved");
+      }).pipe(Effect.provide(layer));
+    },
   );
 });

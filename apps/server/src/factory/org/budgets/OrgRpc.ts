@@ -1,7 +1,7 @@
 import {
   FactoryOrgError,
   type ProjectAccessAction,
-  type ProjectId,
+  ProjectId,
   type ProjectPrincipal,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -22,6 +22,10 @@ import {
 } from "../../e/ports/CredentialStatusPort.ts";
 import type { ERpcGateway, ERpcSession } from "../../e/ports/EGateways.ts";
 import { OrgRolePolicyPort, type OrgRolePolicyPortError } from "../../e/ports/OrgRolePolicyPort.ts";
+import {
+  resolveSecretMaterialRef,
+  type SecretMaterialRefResolverOptions,
+} from "../credentials/CredentialVaultManager.ts";
 
 const isFactoryOrgError = Schema.is(FactoryOrgError);
 
@@ -47,6 +51,8 @@ export interface OrgRpcOptions {
     ref: string,
     projectId: ProjectId,
   ) => Effect.Effect<string, FactoryOrgError>;
+  /** Options for the built-in `env:`/`file:`/`vault:` secret reference resolver (strictReferenceMode defaults to true). */
+  readonly secretRefResolverOptions?: SecretMaterialRefResolverOptions;
 }
 
 const mapRoleError = (error: ProjectRoleError, projectId?: ProjectId): FactoryOrgError =>
@@ -83,22 +89,13 @@ const mapBudgetError = (
     ...(projectId !== undefined ? { projectId } : {}),
   });
 
-const defaultResolveSecretMaterialRef = (
-  ref: string,
-  projectId: ProjectId,
-): Effect.Effect<string, FactoryOrgError> => {
-  const trimmed = ref.trim();
-  if (trimmed.length === 0) {
-    return Effect.fail(
-      new FactoryOrgError({
-        reason: "invalid_input",
-        message: "secretMaterialRef must be non-empty.",
-        projectId,
-      }),
-    );
-  }
-  return Effect.succeed(trimmed);
-};
+const makeDefaultResolveSecretMaterialRef =
+  (resolverOptions?: SecretMaterialRefResolverOptions) =>
+  (ref: string, projectId: ProjectId): Effect.Effect<string, FactoryOrgError> =>
+    resolveSecretMaterialRef(ref, {
+      strictReferenceMode: true,
+      ...resolverOptions,
+    }).pipe(Effect.mapError((error) => mapCredentialError(error, projectId)));
 
 /**
  * Milestone E Builder 1 WS RPC handler implementation for all 8 `FACTORY_ORG_WS_METHODS`,
@@ -113,7 +110,9 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
   const rolePolicy = yield* OrgRolePolicyPort;
   const credentials = yield* CredentialStatusPort;
   const budgets = yield* BudgetEnforcementPort;
-  const resolveSecretRef = options.resolveSecretMaterialRef ?? defaultResolveSecretMaterialRef;
+  const resolveSecretRef =
+    options.resolveSecretMaterialRef ??
+    makeDefaultResolveSecretMaterialRef(options.secretRefResolverOptions);
 
   const requirePrincipal = Effect.fn("OrgRpc.requirePrincipal")(function* (
     session: ERpcSession,
@@ -304,6 +303,19 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
   const setBudgetCap: OrgRpcShape["setBudgetCap"] = Effect.fn("OrgRpc.setBudgetCap")(
     function* (input, session) {
       yield* requireProjectOperatorOrOwner(session, input.projectId);
+      // S3-19: Verify requestId actually belongs to input.projectId (preventing cross-project pre-binding).
+      if (input.scopeKind === "request" && input.requestId !== undefined) {
+        const boundProjectOpt = yield* projectRoles
+          .getProjectForRequest(input.requestId)
+          .pipe(Effect.mapError((error) => mapRoleError(error, input.projectId)));
+        if (Option.isNone(boundProjectOpt) || boundProjectOpt.value !== input.projectId) {
+          return yield* new FactoryOrgError({
+            reason: "not_permitted",
+            message: `Request ${input.requestId} is not bound to project ${input.projectId}.`,
+            projectId: input.projectId,
+          });
+        }
+      }
       const usage = yield* budgets
         .setBudgetCap({
           scopeKind: input.scopeKind,
@@ -335,24 +347,33 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
     }
 
     const principal = yield* requirePrincipal(session);
-    const allOutcomes = yield* budgets
-      .listRunOutcomes({
-        ...(input.workflowId !== undefined ? { workflowId: input.workflowId } : {}),
-        ...(input.harnessFamily !== undefined ? { harnessFamily: input.harnessFamily } : {}),
-        ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
-        ...(principal.globalOperator && input.limit !== undefined ? { limit: input.limit } : {}),
-      })
-      .pipe(Effect.mapError((error) => mapBudgetError(error)));
-
     if (principal.globalOperator) {
+      const allOutcomes = yield* budgets
+        .listRunOutcomes({
+          ...(input.workflowId !== undefined ? { workflowId: input.workflowId } : {}),
+          ...(input.harnessFamily !== undefined ? { harnessFamily: input.harnessFamily } : {}),
+          ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+        })
+        .pipe(Effect.mapError((error) => mapBudgetError(error)));
       return { outcomes: [...allOutcomes] };
     }
 
-    const visibleProjects = visibleProjectIdsFor(principal);
-    const filtered = allOutcomes.filter((outcome) => visibleProjects.has(outcome.projectId));
-    return {
-      outcomes: input.limit !== undefined ? filtered.slice(0, input.limit) : filtered,
-    };
+    // S3-28: Filter allowed projects directly in SQL instead of loading all org rows first.
+    const visibleProjects = [...visibleProjectIdsFor(principal)].map((pid) => ProjectId.make(pid));
+    if (visibleProjects.length === 0) {
+      return { outcomes: [] };
+    }
+    const scopedOutcomes = yield* budgets
+      .listRunOutcomes({
+        allowedProjectIds: visibleProjects,
+        ...(input.workflowId !== undefined ? { workflowId: input.workflowId } : {}),
+        ...(input.harnessFamily !== undefined ? { harnessFamily: input.harnessFamily } : {}),
+        ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      })
+      .pipe(Effect.mapError((error) => mapBudgetError(error)));
+    return { outcomes: [...scopedOutcomes] };
   });
 
   return OrgRpc.of({

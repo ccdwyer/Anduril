@@ -12,7 +12,11 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 
 import { makeFakeAuditLogPort } from "../../e/fakes/FakeEPorts.ts";
 import { CredentialStatusPort } from "../../e/ports/CredentialStatusPort.ts";
@@ -295,5 +299,154 @@ describe("CredentialVaultManager (E-6)", () => {
           NodeFS.rmSync(tmpDir, { recursive: true, force: true });
         }
       }),
+  );
+
+  it.effect(
+    "S3-03, S3-07, S3-20, S3-28: resolves requestId->projectId fail-closed, survives restart with durable vault, handles concurrent rotations & full grace-period revoke, and uses HMAC fingerprints",
+    () => {
+      const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-vault-s3-test-"));
+      const dbPath = NodePath.join(tmpDir, "vault.sqlite");
+
+      const runTest = Effect.gen(function* () {
+        const roles = makeFakeProjectRoleStore();
+        const rolesLayer = Layer.succeed(ProjectRolePort, roles.service);
+        const boundReq = FactoryRequestId.make("req-bound-proj-a");
+        const unboundReq = FactoryRequestId.make("req-unbound-fail-closed");
+        yield* roles.service.bindRequestProject(boundReq, PROJ_A);
+
+        const sqlite1 = NodeSqliteClient.layer({ filename: dbPath });
+        const vault1 = CredentialVaultManager.layerWith({
+          stateDir: tmpDir,
+          requireDurableBackend: true,
+        }).pipe(Layer.provide(Layer.mergeAll(sqlite1, rolesLayer)));
+
+        // Boot 1: rotate with grace, test concurrent rotations, verify HMAC fingerprint & requestId resolution
+        const { v1Id, v2Secret } = yield* Effect.gen(function* () {
+          yield* runOrgPolicyMigrations();
+          const manager = yield* CredentialVaultManager.CredentialVaultManager;
+
+          // S3-03: Unbound requestId with omitted projectId MUST fail closed!
+          const unboundCheck = yield* manager.assertNotRevokedForEffect({
+            requestId: unboundReq,
+            effectType: "coordinator.registerAttempt",
+          });
+          assert.isFalse(unboundCheck.allowed);
+
+          // S3-20: Concurrent rotations allocate distinct versions and never delete winner's secret
+          const [rotA, rotB] = yield* Effect.all(
+            [
+              manager.rotate({
+                projectId: PROJ_A,
+                secretName: "DEPLOY_KEY",
+                secretValue: "secret-race-1",
+                gracePeriodMs: 60_000,
+                actorId: OP_A,
+              }),
+              manager.rotate({
+                projectId: PROJ_A,
+                secretName: "DEPLOY_KEY",
+                secretValue: "secret-race-2",
+                gracePeriodMs: 60_000,
+                actorId: OP_A,
+              }),
+            ],
+            { concurrency: "unbounded" },
+          );
+          assert.notStrictEqual(rotA.credential.version, rotB.credential.version);
+          const resolvedWinner = yield* manager.resolveActiveSecret(PROJ_A, "DEPLOY_KEY");
+          assert.isTrue(
+            resolvedWinner.secretValue === "secret-race-1" ||
+              resolvedWinner.secretValue === "secret-race-2",
+          );
+
+          // S3-28: Fingerprint MUST be keyed HMAC, not unsalted sha256Hex
+          const unsalted = NodeCrypto.createHash("sha256")
+            .update(resolvedWinner.secretValue)
+            .digest("hex");
+          const winnerCred =
+            rotA.credential.version > rotB.credential.version ? rotA.credential : rotB.credential;
+          const earlierCred =
+            rotA.credential.version < rotB.credential.version ? rotA.credential : rotB.credential;
+          assert.notStrictEqual(winnerCred.fingerprintSha256, unsalted);
+
+          // Bound requestId with active secret succeeds even when projectId is omitted
+          const boundAllowed = yield* manager.assertNotRevokedForEffect({
+            requestId: boundReq,
+            effectType: "coordinator.registerAttempt",
+          });
+          assert.isTrue(boundAllowed.allowed);
+
+          return { v1Id: earlierCred.credentialId, v2Secret: resolvedWinner.secretValue };
+        }).pipe(Effect.provide(Layer.mergeAll(sqlite1, rolesLayer, vault1)));
+
+        // Boot 2 (simulated restart with fresh SQLite connection & fresh vault manager):
+        const sqlite2 = NodeSqliteClient.layer({ filename: dbPath });
+        const vault2 = CredentialVaultManager.layerWith({
+          stateDir: tmpDir,
+          requireDurableBackend: true,
+        }).pipe(Layer.provide(Layer.mergeAll(sqlite2, rolesLayer)));
+
+        yield* Effect.gen(function* () {
+          const manager = yield* CredentialVaultManager.CredentialVaultManager;
+
+          // S3-07: Secret persisted in EncryptedFileSecretBackend survives restart!
+          const afterRestart = yield* manager.resolveActiveSecret(PROJ_A, "DEPLOY_KEY");
+          assert.strictEqual(afterRestart.secretValue, v2Secret);
+          assert.deepStrictEqual(yield* manager.verifyActiveCredentialsMaterial(), []);
+
+          // S3-20: Revoke by name revokes ALL non-revoked versions including earlier rotated_grace v1!
+          yield* manager.revoke({
+            projectId: PROJ_A,
+            secretName: "DEPLOY_KEY",
+            reason: "full compromise",
+            actorId: OP_A,
+          });
+
+          const v1Check = yield* manager.assertNotRevokedForEffect({
+            requestId: boundReq,
+            effectType: "outbound.effect",
+            credentialId: v1Id,
+          });
+          assert.isFalse(v1Check.allowed);
+
+          // S3-03: Bound requestId without projectId is now blocked because project's secret was revoked!
+          const boundRevoked = yield* manager.assertNotRevokedForEffect({
+            requestId: boundReq,
+            effectType: "coordinator.registerAttempt",
+          });
+          assert.isFalse(boundRevoked.allowed);
+        }).pipe(Effect.provide(Layer.mergeAll(sqlite2, rolesLayer, vault2)));
+
+        // S3-07: Reference resolver supports env:, file:, vault: and rejects raw secrets
+        const secretFilePath = NodePath.join(tmpDir, "token.txt");
+        NodeFS.writeFileSync(secretFilePath, "file-token-123\n", "utf8");
+        assert.strictEqual(
+          yield* CredentialVaultManager.resolveSecretMaterialRef("env:MY_SECRET", {
+            env: { MY_SECRET: "env-token-456" },
+          }),
+          "env-token-456",
+        );
+        assert.strictEqual(
+          yield* CredentialVaultManager.resolveSecretMaterialRef(`file:${secretFilePath}`),
+          "file-token-123",
+        );
+        assert.strictEqual(
+          yield* CredentialVaultManager.resolveSecretMaterialRef("vault:prod/key", {
+            vaultLookup: (key) =>
+              Effect.succeed(key === "prod/key" ? Option.some("vault-token-789") : Option.none()),
+          }),
+          "vault-token-789",
+        );
+        const rawExit = yield* Effect.exit(
+          CredentialVaultManager.resolveSecretMaterialRef("raw-plaintext-secret"),
+        );
+        assert.isTrue(Exit.isFailure(rawExit));
+      });
+
+      return Effect.ensuring(
+        runTest,
+        Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+      );
+    },
   );
 });

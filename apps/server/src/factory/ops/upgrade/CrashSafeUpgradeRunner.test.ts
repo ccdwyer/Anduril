@@ -139,6 +139,30 @@ describe("CrashSafeUpgradeRunner", () => {
             // 3. No incomplete upgrade left -> recoverInterrupted is a no-op
             const noOpRecovery = yield* runner.recoverInterrupted(dbPath);
             assert.isFalse(noOpRecovery.recovered);
+
+            // 4. S3-22: Simulate crash between DB journal 'committed' and stale sidecar 'migrating' -> MUST stay committed, never roll back!
+            const sidecarPath = sidecarJournalPathForDb(dbPath);
+            const committedSidecar = JSON.parse(NodeFS.readFileSync(sidecarPath, "utf8")) as Record<
+              string,
+              unknown
+            >;
+            NodeFS.writeFileSync(
+              sidecarPath,
+              JSON.stringify({ ...committedSidecar, state: "migrating" }),
+              "utf8",
+            );
+            const reconciledRecovery = yield* runner.recoverInterrupted(dbPath);
+            assert.isFalse(reconciledRecovery.recovered);
+
+            const dbAfterReconcile = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+            try {
+              const row = dbAfterReconcile
+                .prepare("SELECT v FROM factory_v11_metadata WHERE k = 'schema'")
+                .get() as { readonly v: string } | undefined;
+              assert.strictEqual(row?.v, "1.1.0");
+            } finally {
+              dbAfterReconcile.close();
+            }
           }).pipe(Effect.provide(upgradeRunnerLayer)),
         (tmpDir) => Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
       ),

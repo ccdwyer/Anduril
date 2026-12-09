@@ -167,4 +167,67 @@ describe("AuditLogStore", () => {
       assert.include(tampered.reason ?? "", "record_hash mismatch");
     }).pipe(Effect.provide(makeTestLayer())),
   );
+
+  it.effect(
+    "S3-21: prevents delimiter-shifting collisions and detects tail truncation via HMAC anchor",
+    () =>
+      Effect.gen(function* () {
+        yield* runComplianceMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const audit = yield* AuditLogPort;
+
+        // Delimiter shifting must produce distinct hashes
+        const h1 = computeAuditRecordHash({
+          seq: 1,
+          actorId: "actor-1",
+          projectId: "proj-1",
+          category: "command",
+          entityId: "a|b",
+          summary: "c",
+          payloadSha256: sha("x"),
+          prevHash: null,
+          createdAtMs: 1_000,
+        });
+        const h2 = computeAuditRecordHash({
+          seq: 1,
+          actorId: "actor-1",
+          projectId: "proj-1",
+          category: "command",
+          entityId: "a",
+          summary: "b|c",
+          payloadSha256: sha("x"),
+          prevHash: null,
+          createdAtMs: 1_000,
+        });
+        assert.notStrictEqual(h1, h2);
+
+        yield* audit.append({
+          actorId: SteeringAuthorId.make("actor-1"),
+          projectId: ProjectId.make("proj-1"),
+          category: "command",
+          entityId: "req-1",
+          summary: "Event 1",
+          payloadSha256: sha("t1"),
+          createdAtMs: 1_000,
+        });
+        yield* audit.append({
+          actorId: SteeringAuthorId.make("actor-1"),
+          projectId: ProjectId.make("proj-1"),
+          category: "approval",
+          entityId: "dec-2",
+          summary: "Event 2",
+          payloadSha256: sha("t2"),
+          createdAtMs: 2_000,
+        });
+
+        // Simulate attacker deleting the tail row
+        yield* sql`DROP TRIGGER factory_audit_log_no_delete`;
+        yield* sql`DELETE FROM factory_audit_log WHERE seq = 2`;
+
+        const truncated = yield* audit.verifyHashChain();
+        assert.isFalse(truncated.valid);
+        assert.strictEqual(truncated.brokenAtSeq, 2);
+        assert.include(truncated.reason ?? "", "Tail truncation");
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
 });

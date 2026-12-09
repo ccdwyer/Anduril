@@ -38,75 +38,75 @@ describe("PromptTemplateStore (D-2)", () => {
         yield* runAuthoringMigrations();
         const store = yield* PromptTemplateStorePort;
 
-        // Every B1 and B2 template role can be versioned independently
+        // Every B1 and B2 template role starts custom versions at max(builtInVersion) + 1 = 2 (S3-16: never shadowing built-in @1)
         for (const templateId of ALL_MANAGED_TEMPLATES) {
-          const v1 = yield* store.createVersion({
+          const v2 = yield* store.createVersion({
             projectId: PROJECT_A,
             templateId,
-            body: `Custom v1 for ${templateId}: {{input}}`,
+            body: `Custom v2 for ${templateId}: {{input}}`,
             authorId: ADMIN,
             note: "initial custom version",
           });
-          assert.strictEqual(v1.version, 1);
-          assert.strictEqual(v1.contentSha256.length, 64);
-          assert.strictEqual(v1.note, "initial custom version");
+          assert.strictEqual(v2.version, 2);
+          assert.strictEqual(v2.contentSha256.length, 64);
+          assert.strictEqual(v2.note, "initial custom version");
         }
 
-        const builderV1Opt = yield* store.getVersion(PROJECT_A, "builder", 1);
-        assert.isTrue(Option.isSome(builderV1Opt));
-        const builderV1 = Option.getOrThrow(builderV1Opt);
+        const builderV2Opt = yield* store.getVersion(PROJECT_A, "builder", 2);
+        assert.isTrue(Option.isSome(builderV2Opt));
+        const builderV2Initial = Option.getOrThrow(builderV2Opt);
 
-        // Pin active run at launch to builder@1 & reviewer@1
+        // Pin active run at launch to builder@2 & reviewer@2
         const runId = FactoryRunId.make("run-active-1");
         const pins = yield* store.pinForRun({
           runId,
           projectId: PROJECT_A,
           templateVersions: [
-            { templateId: "builder", version: 1 },
-            { templateId: "reviewer", version: 1 },
+            { templateId: "builder", version: 2 },
+            { templateId: "reviewer", version: 2 },
           ],
         });
         assert.strictEqual(pins.length, 2);
         assert.strictEqual(pins[0]!.templateId, "builder");
-        assert.strictEqual(pins[0]!.version, 1);
-        assert.strictEqual(pins[0]!.contentSha256, builderV1.contentSha256);
+        assert.strictEqual(pins[0]!.version, 2);
+        assert.strictEqual(pins[0]!.contentSha256, builderV2Initial.contentSha256);
 
-        // Subsequent edits create immutable v2 & v3 without mutating v1 or active run pins
-        const builderV2 = yield* store.createVersion({
-          projectId: PROJECT_A,
-          templateId: "builder",
-          body: "Custom v2 for builder: {{input}}",
-          authorId: ADMIN,
-        });
+        // Subsequent edits create immutable v3 & v4 without mutating v2 or active run pins
         const builderV3 = yield* store.createVersion({
           projectId: PROJECT_A,
           templateId: "builder",
           body: "Custom v3 for builder: {{input}}",
           authorId: ADMIN,
         });
-        assert.strictEqual(builderV2.version, 2);
+        const builderV4 = yield* store.createVersion({
+          projectId: PROJECT_A,
+          templateId: "builder",
+          body: "Custom v4 for builder: {{input}}",
+          authorId: ADMIN,
+        });
         assert.strictEqual(builderV3.version, 3);
-        assert.notStrictEqual(builderV1.contentSha256, builderV2.contentSha256);
+        assert.strictEqual(builderV4.version, 4);
+        assert.notStrictEqual(builderV2Initial.contentSha256, builderV3.contentSha256);
 
         const latestBuilder = yield* store.getLatestVersion(PROJECT_A, "builder");
         assert.isTrue(Option.isSome(latestBuilder));
         if (Option.isSome(latestBuilder)) {
-          assert.strictEqual(latestBuilder.value.version, 3);
+          assert.strictEqual(latestBuilder.value.version, 4);
         }
 
-        // Active run pins remain strictly pinned to builder@1 with v1 digest
+        // Active run pins remain strictly pinned to builder@2 with v2 digest
         const activePins = yield* store.getRunPins(runId);
-        assert.strictEqual(activePins[0]!.version, 1);
-        assert.strictEqual(activePins[0]!.contentSha256, builderV1.contentSha256);
+        assert.strictEqual(activePins[0]!.version, 2);
+        assert.strictEqual(activePins[0]!.contentSha256, builderV2Initial.contentSha256);
 
         // Re-pinning the same runId is idempotent and never overwrites launch pins
         const repinned = yield* store.pinForRun({
           runId,
           projectId: PROJECT_A,
-          templateVersions: [{ templateId: "builder", version: 3 }],
+          templateVersions: [{ templateId: "builder", version: 4 }],
         });
-        assert.strictEqual(repinned[0]!.version, 1);
-        assert.strictEqual(repinned[0]!.contentSha256, builderV1.contentSha256);
+        assert.strictEqual(repinned[0]!.version, 2);
+        assert.strictEqual(repinned[0]!.contentSha256, builderV2Initial.contentSha256);
 
         // Uncustomized project can pin built-in immutable v1 templates cleanly
         const builtInRunId = FactoryRunId.make("run-builtin-b");
@@ -145,7 +145,7 @@ describe("PromptTemplateStore (D-2)", () => {
         const builderHistory = yield* store.listVersions(PROJECT_A, "builder");
         assert.deepStrictEqual(
           builderHistory.map((r) => r.version),
-          [1, 2, 3],
+          [2, 3, 4],
         );
       }).pipe(
         Effect.provide(

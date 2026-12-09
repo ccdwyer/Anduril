@@ -20,6 +20,11 @@ import { WorkflowValidatorPort } from "../../d/ports/WorkflowValidatorPort.ts";
 export const MAX_FANOUT_BRANCHES = 32;
 export const MAX_FANOUT_CONCURRENCY = 16;
 
+/** Hard static budget ceilings (`S3-24`). */
+const MAX_NODE_BUDGET_TURNS = 1_000;
+const MAX_NODE_BUDGET_DURATION_MS = 86_400_000;
+const MAX_NODE_BUDGET_COST_USD = 1_000;
+
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 
 const MANAGED_TEMPLATE_IDS = new Set<string>([
@@ -31,13 +36,86 @@ const MANAGED_TEMPLATE_IDS = new Set<string>([
   "planner",
 ]);
 
+// S3-10: Strict role hierarchy: owner > gate_approver > operator > workflow_admin > developer > pm
+// workflow_admin MUST be strictly weaker than gate_approver.
 const ROLE_STRENGTH: Readonly<Record<FactoryProjectRole, number>> = {
-  developer: 1,
-  pm: 2,
-  gate_approver: 3,
+  pm: 1,
+  developer: 2,
   workflow_admin: 3,
   operator: 4,
-  owner: 5,
+  gate_approver: 5,
+  owner: 6,
+};
+
+const VALID_IDENTIFIER_PATH_RE = /^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*$/;
+const VALID_NUMBER_LITERAL_RE = /^-?\d+(?:\.\d+)?$/;
+
+const isValidExpressionAtom = (raw: string): boolean => {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return false;
+  if (trimmed === "true" || trimmed === "false" || trimmed === "null") return true;
+  if (VALID_NUMBER_LITERAL_RE.test(trimmed)) return Number.isFinite(Number(trimmed));
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    const quote = trimmed[0]!;
+    const inner = trimmed.slice(1, -1);
+    return !inner.includes(quote) && !inner.includes("\n") && !inner.includes("\r");
+  }
+  return VALID_IDENTIFIER_PATH_RE.test(trimmed);
+};
+
+const COMPARISON_OPERATORS = ["===", "!==", "==", "!=", ">=", "<=", ">", "<"] as const;
+
+/**
+ * Validates declarative branch `conditionExpr` against the runtime expression grammar (`S3-24`).
+ * Returns an error description if invalid, or `null` when valid.
+ */
+const validateBranchExpressionSyntax = (expr: string): string | null => {
+  const trimmed = expr.trim();
+  if (trimmed.length === 0) {
+    return "Expression must be non-empty.";
+  }
+  const orParts = trimmed.split("||");
+  for (const orPart of orParts) {
+    if (orPart.trim().length === 0) {
+      return `Empty operand around '||' in expression "${expr}".`;
+    }
+    const andParts = orPart.split("&&");
+    for (const andPart of andParts) {
+      let clause = andPart.trim();
+      if (clause.length === 0) {
+        return `Empty operand around '&&' in expression "${expr}".`;
+      }
+      while (clause.startsWith("!") && !clause.startsWith("!=")) {
+        clause = clause.slice(1).trim();
+        if (clause.length === 0) {
+          return `Dangling negation '!' in expression "${expr}".`;
+        }
+      }
+      let matchedOp: (typeof COMPARISON_OPERATORS)[number] | null = null;
+      let opIdx = -1;
+      for (const op of COMPARISON_OPERATORS) {
+        const idx = clause.indexOf(op);
+        if (idx !== -1) {
+          matchedOp = op;
+          opIdx = idx;
+          break;
+        }
+      }
+      if (matchedOp !== null) {
+        const left = clause.slice(0, opIdx).trim();
+        const right = clause.slice(opIdx + matchedOp.length).trim();
+        if (!isValidExpressionAtom(left) || !isValidExpressionAtom(right)) {
+          return `Invalid comparison "${clause}" in expression "${expr}".`;
+        }
+      } else if (!isValidExpressionAtom(clause)) {
+        return `Invalid expression atom "${clause}" in expression "${expr}".`;
+      }
+    }
+  }
+  return null;
 };
 
 const FORBIDDEN_INLINE_CODE_KEYS = new Set<string>([
@@ -124,13 +202,16 @@ const canReachTarget = (
   startNodeId: WorkflowNodeId,
   targetNodeId: WorkflowNodeId,
   outgoing: ReadonlyMap<WorkflowNodeId, ReadonlyArray<WorkflowNodeId>>,
+  excludedNodeId?: WorkflowNodeId,
 ): boolean => {
+  if (startNodeId === excludedNodeId) return false;
   if (startNodeId === targetNodeId) return true;
   const visited = new Set<WorkflowNodeId>([startNodeId]);
   const queue: Array<WorkflowNodeId> = [startNodeId];
   while (queue.length > 0) {
     const current = queue.shift()!;
     for (const next of outgoing.get(current) ?? []) {
+      if (next === excludedNodeId) continue;
       if (next === targetNodeId) return true;
       if (!visited.has(next)) {
         visited.add(next);
@@ -159,12 +240,28 @@ const buildAdjacency = (
   for (const edge of definition.edges) {
     if (!nodesById.has(edge.fromNodeId) || !nodesById.has(edge.toNodeId)) continue;
     const targets = outgoing.get(edge.fromNodeId) ?? [];
-    targets.push(edge.toNodeId);
+    if (!targets.includes(edge.toNodeId)) {
+      targets.push(edge.toNodeId);
+    }
     outgoing.set(edge.fromNodeId, targets);
 
     const edges = outgoingEdges.get(edge.fromNodeId) ?? [];
     edges.push(edge);
     outgoingEdges.set(edge.fromNodeId, edges);
+  }
+  // S3-10: Treat branch.defaultEdgeTarget as an explicit outgoing edge in ALL graph analyses.
+  for (const node of nodesById.values()) {
+    if (
+      node.kind === "branch" &&
+      node.defaultEdgeTarget !== undefined &&
+      nodesById.has(node.defaultEdgeTarget)
+    ) {
+      const targets = outgoing.get(node.nodeId) ?? [];
+      if (!targets.includes(node.defaultEdgeTarget)) {
+        targets.push(node.defaultEdgeTarget);
+        outgoing.set(node.nodeId, targets);
+      }
+    }
   }
   return { nodesById, outgoing, outgoingEdges };
 };
@@ -280,16 +377,19 @@ const makeWorkflowValidator = Effect.gen(function* () {
         if (
           !Number.isInteger(node.budget.maxTurns) ||
           node.budget.maxTurns < 1 ||
+          node.budget.maxTurns > MAX_NODE_BUDGET_TURNS ||
           !Number.isInteger(node.budget.maxDurationMs) ||
           node.budget.maxDurationMs < 1 ||
+          node.budget.maxDurationMs > MAX_NODE_BUDGET_DURATION_MS ||
           !Number.isFinite(node.budget.maxCostUsd) ||
-          node.budget.maxCostUsd < 0
+          node.budget.maxCostUsd < 0 ||
+          node.budget.maxCostUsd > MAX_NODE_BUDGET_COST_USD
         ) {
           issues.push({
             severity: "error",
             code: "invalid_budget",
             nodeId: node.nodeId,
-            message: `Node "${node.nodeId}" has invalid budget limits (requires maxTurns >= 1, maxDurationMs >= 1, maxCostUsd >= 0).`,
+            message: `Node "${node.nodeId}" has invalid budget limits (requires 1 <= maxTurns <= ${MAX_NODE_BUDGET_TURNS}, 1 <= maxDurationMs <= ${MAX_NODE_BUDGET_DURATION_MS}, 0 <= maxCostUsd <= ${MAX_NODE_BUDGET_COST_USD}).`,
           });
         }
       }
@@ -346,12 +446,29 @@ const makeWorkflowValidator = Effect.gen(function* () {
       }
 
       const targets = outgoing.get(edge.fromNodeId) ?? [];
-      targets.push(edge.toNodeId);
+      if (!targets.includes(edge.toNodeId)) {
+        targets.push(edge.toNodeId);
+      }
       outgoing.set(edge.fromNodeId, targets);
 
       const edges = outgoingEdges.get(edge.fromNodeId) ?? [];
       edges.push(edge);
       outgoingEdges.set(edge.fromNodeId, edges);
+    }
+
+    // S3-10: Treat branch.defaultEdgeTarget as an explicit outgoing edge in ALL reachability, cycle, and gate analyses!
+    for (const node of nodesById.values()) {
+      if (
+        node.kind === "branch" &&
+        node.defaultEdgeTarget !== undefined &&
+        nodesById.has(node.defaultEdgeTarget)
+      ) {
+        const targets = outgoing.get(node.nodeId) ?? [];
+        if (!targets.includes(node.defaultEdgeTarget)) {
+          targets.push(node.defaultEdgeTarget);
+          outgoing.set(node.nodeId, targets);
+        }
+      }
     }
 
     // 6. Reachability BFS from entryNodeId
@@ -583,16 +700,18 @@ const makeWorkflowValidator = Effect.gen(function* () {
               message: `Call "${node.nodeId}" must pin a positive child workflow version.`,
             });
           }
-          // Reject direct self-recursion (unbounded recursion).
+          // S3-24: Reject direct self-recursion against BOTH current definition.version AND the next version to be assigned on publish!
+          const nextAssignedVersion = input.expectedNextVersion ?? definition.version + 1;
           if (
             node.callTarget.workflowName === definition.workflowId &&
-            node.callTarget.version === definition.version
+            (node.callTarget.version === definition.version ||
+              node.callTarget.version === nextAssignedVersion)
           ) {
             issues.push({
               severity: "error",
               code: "cycle_detected",
               nodeId: node.nodeId,
-              message: `Call "${node.nodeId}" recursively invokes ${definition.workflowId}@${definition.version} without bound.`,
+              message: `Call "${node.nodeId}" recursively invokes ${definition.workflowId}@${node.callTarget.version} without bound.`,
             });
           }
           // Reject interactive slot deadlock when parent holds an interactive slot across an interactive child call.
@@ -625,30 +744,37 @@ const makeWorkflowValidator = Effect.gen(function* () {
           }
           if (
             (node.taskBudget.maxTurns !== undefined &&
-              (!Number.isInteger(node.taskBudget.maxTurns) || node.taskBudget.maxTurns < 1)) ||
+              (!Number.isInteger(node.taskBudget.maxTurns) ||
+                node.taskBudget.maxTurns < 1 ||
+                node.taskBudget.maxTurns > MAX_NODE_BUDGET_TURNS)) ||
             (node.taskBudget.maxDurationMs !== undefined &&
               (!Number.isInteger(node.taskBudget.maxDurationMs) ||
-                node.taskBudget.maxDurationMs < 1)) ||
+                node.taskBudget.maxDurationMs < 1 ||
+                node.taskBudget.maxDurationMs > MAX_NODE_BUDGET_DURATION_MS)) ||
             (node.taskBudget.maxCostUsd !== undefined &&
-              (!Number.isFinite(node.taskBudget.maxCostUsd) || node.taskBudget.maxCostUsd < 0))
+              (!Number.isFinite(node.taskBudget.maxCostUsd) ||
+                node.taskBudget.maxCostUsd < 0 ||
+                node.taskBudget.maxCostUsd > MAX_NODE_BUDGET_COST_USD))
           ) {
             issues.push({
               severity: "error",
               code: "invalid_budget",
               nodeId: node.nodeId,
-              message: `SendTask "${node.nodeId}" has invalid taskBudget limits.`,
+              message: `SendTask "${node.nodeId}" has invalid taskBudget limits (exceeds ceiling or non-positive).`,
             });
           }
           break;
         }
 
         case "branch": {
-          if (node.conditionExpr.trim().length === 0) {
+          // S3-24: Validate branch conditionExpr using the real declarative expression grammar.
+          const syntaxError = validateBranchExpressionSyntax(node.conditionExpr);
+          if (syntaxError !== null) {
             issues.push({
               severity: "error",
               code: "invalid_node_config",
               nodeId: node.nodeId,
-              message: `Branch "${node.nodeId}" must specify a non-empty conditionExpr.`,
+              message: `Branch "${node.nodeId}" has invalid conditionExpr: ${syntaxError}`,
             });
           }
           if (node.defaultEdgeTarget !== undefined && !nodesById.has(node.defaultEdgeTarget)) {
@@ -791,6 +917,49 @@ const makeWorkflowValidator = Effect.gen(function* () {
                 nodeId: baseNode.nodeId,
                 message: `Approval gate "${baseNode.nodeId}" was structurally bypassed by a new path to completion, but actor lacks remove_approval_gate permission.`,
               });
+              continue;
+            }
+          }
+
+          // S3-10: Check gate dominance over protected steps — rewiring a gate to run AFTER a previously protected step is forbidden!
+          if (nodesById.has(definition.entryNodeId)) {
+            for (const protectedNode of baseDefinition.nodes) {
+              if (
+                protectedNode.nodeId === baseNode.nodeId ||
+                !nodesById.has(protectedNode.nodeId)
+              ) {
+                continue;
+              }
+              const reachableInBase = canReachTarget(
+                baseDefinition.entryNodeId,
+                protectedNode.nodeId,
+                baseAdj.outgoing,
+              );
+              const dominatedInBase =
+                reachableInBase &&
+                !canReachTarget(
+                  baseDefinition.entryNodeId,
+                  protectedNode.nodeId,
+                  baseAdj.outgoing,
+                  baseNode.nodeId,
+                );
+              if (
+                dominatedInBase &&
+                canReachTarget(
+                  definition.entryNodeId,
+                  protectedNode.nodeId,
+                  outgoing,
+                  baseNode.nodeId,
+                )
+              ) {
+                issues.push({
+                  severity: "error",
+                  code: "approval_gate_removal_forbidden",
+                  nodeId: baseNode.nodeId,
+                  message: `Approval gate "${baseNode.nodeId}" no longer dominates protected node "${protectedNode.nodeId}", but actor lacks remove_approval_gate permission.`,
+                });
+                break;
+              }
             }
           }
         }

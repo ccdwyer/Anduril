@@ -1,5 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 hash chaining & export digests.
+// @effect-diagnostics nodeBuiltinImport:off -- Deterministic HMAC-SHA256 hash chaining, optional anchor file, & export digests.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import {
   AuditEventId,
@@ -27,39 +29,53 @@ import {
 } from "../../e/ports/AuditLogPort.ts";
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
+const DEFAULT_AUDIT_HMAC_KEY = "t3-factory-audit-chain-v2-hmac-key";
 
 const sha256Hex = (input: string): Sha256Hex =>
   NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
+
+const resolveDefaultAuditHmacKey = (): string =>
+  process.env.T3_FACTORY_AUDIT_HMAC_KEY?.trim() || DEFAULT_AUDIT_HMAC_KEY;
+
+const lengthPrefixField = (value: string): string => `${Buffer.byteLength(value, "utf8")}:${value}`;
 
 const encodeAuditRecordJson = Schema.encodeSync(Schema.fromJsonString(AuditEventRecord));
 const encodeAuditRecordArrayJson = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(AuditEventRecord)),
 );
 
-export const computeAuditRecordHash = (record: {
-  readonly seq: number;
-  readonly actorId: string;
-  readonly projectId: string | null;
-  readonly category: string;
-  readonly entityId: string;
-  readonly summary: string;
-  readonly payloadSha256: string;
-  readonly prevHash: string | null;
-  readonly createdAtMs: number;
-}): Sha256Hex =>
-  sha256Hex(
-    [
-      String(record.seq),
-      record.actorId,
-      record.projectId ?? "",
-      record.category,
-      record.entityId,
-      record.summary,
-      record.payloadSha256,
-      record.prevHash ?? "GENESIS",
-      String(record.createdAtMs),
-    ].join("|"),
-  );
+export interface AuditLogStoreOptions {
+  readonly hmacKey?: string | Uint8Array;
+  readonly anchorFilePath?: string;
+}
+
+export const computeAuditRecordHash = (
+  record: {
+    readonly seq: number;
+    readonly actorId: string;
+    readonly projectId: string | null;
+    readonly category: string;
+    readonly entityId: string;
+    readonly summary: string;
+    readonly payloadSha256: string;
+    readonly prevHash: string | null;
+    readonly createdAtMs: number;
+  },
+  hmacKey: string | Uint8Array = resolveDefaultAuditHmacKey(),
+): Sha256Hex => {
+  const canonicalPayload = [
+    lengthPrefixField(String(record.seq)),
+    lengthPrefixField(record.actorId),
+    lengthPrefixField(record.projectId === null ? "NULL" : `PROJ:${record.projectId}`),
+    lengthPrefixField(record.category),
+    lengthPrefixField(record.entityId),
+    lengthPrefixField(record.summary),
+    lengthPrefixField(record.payloadSha256),
+    lengthPrefixField(record.prevHash ?? "GENESIS"),
+    lengthPrefixField(String(record.createdAtMs)),
+  ].join("\n");
+  return NodeCrypto.createHmac("sha256", hmacKey).update(canonicalPayload, "utf8").digest("hex");
+};
 
 interface AuditRow {
   readonly seq: number;
@@ -134,13 +150,63 @@ export const exportAuditLog = Effect.fn("AuditLogStore.exportAuditLog")(function
   };
 });
 
+interface AuditAnchor {
+  readonly seq: number;
+  readonly recordHash: Sha256Hex;
+}
+
+const readAnchorFile = (anchorFilePath: string): AuditAnchor | null => {
+  if (!NodeFS.existsSync(anchorFilePath)) return null;
+  try {
+    const parsed = JSON.parse(NodeFS.readFileSync(anchorFilePath, "utf8")) as {
+      readonly seq?: unknown;
+      readonly recordHash?: unknown;
+    };
+    if (
+      typeof parsed.seq === "number" &&
+      Number.isInteger(parsed.seq) &&
+      parsed.seq >= 1 &&
+      typeof parsed.recordHash === "string" &&
+      SHA256_RE.test(parsed.recordHash)
+    ) {
+      return { seq: parsed.seq, recordHash: parsed.recordHash };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+const writeAnchorFile = (anchorFilePath: string, anchor: AuditAnchor): void => {
+  NodeFS.mkdirSync(NodePath.dirname(anchorFilePath), { recursive: true });
+  const tmp = `${anchorFilePath}.tmp.${process.pid}.${NodeCrypto.randomUUID()}`;
+  NodeFS.writeFileSync(tmp, JSON.stringify(anchor), "utf8");
+  NodeFS.renameSync(tmp, anchorFilePath);
+};
+
+const encodeStringArrayJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+
 /**
  * Live SQLite-backed implementation of `AuditLogPort` (`E-11`).
  * Persists every audit entry in `factory_audit_log` with monotonic `seq`, `payload_sha256`,
- * `prev_hash`, and `record_hash` forming a tamper-evident hash chain.
+ * `prev_hash`, and HMAC-SHA256 length-prefixed `record_hash` forming a tamper-evident hash chain.
  */
-const make = Effect.gen(function* () {
+const makeWith = Effect.fn("AuditLogStore.makeWith")(function* (
+  options: AuditLogStoreOptions = {},
+) {
   const sql = yield* SqlClient.SqlClient;
+  const hmacKey = options.hmacKey ?? resolveDefaultAuditHmacKey();
+  let highWaterAnchor: AuditAnchor | null =
+    options.anchorFilePath !== undefined ? readAnchorFile(options.anchorFilePath) : null;
+
+  const updateAnchor = (seq: number, recordHash: Sha256Hex): void => {
+    if (highWaterAnchor === null || seq >= highWaterAnchor.seq) {
+      highWaterAnchor = { seq, recordHash };
+      if (options.anchorFilePath !== undefined) {
+        writeAnchorFile(options.anchorFilePath, highWaterAnchor);
+      }
+    }
+  };
 
   const append: AuditLogPort["Service"]["append"] = Effect.fn("AuditLogStore.append")(function* (
     input: AppendAuditEventInput,
@@ -161,60 +227,63 @@ const make = Effect.gen(function* () {
     }
     const createdAtMs = input.createdAtMs ?? (yield* Clock.currentTimeMillis);
 
-    return yield* sql
+    const record = yield* sql
       .withTransaction(
         Effect.gen(function* () {
           const [tail] = yield* sql<{
             readonly seq: number;
             readonly record_hash: string;
           }>`
-            SELECT seq, record_hash
-            FROM factory_audit_log
-            ORDER BY seq DESC
-            LIMIT 1
-          `;
+              SELECT seq, record_hash
+              FROM factory_audit_log
+              ORDER BY seq DESC
+              LIMIT 1
+            `;
           const seq = (tail?.seq ?? 0) + 1;
           const prevHash: Sha256Hex | null = tail?.record_hash ?? null;
           const auditId = AuditEventId.make(`audit:${seq}`);
-          const recordHash = computeAuditRecordHash({
-            seq,
-            actorId: input.actorId,
-            projectId: input.projectId,
-            category: input.category,
-            entityId,
-            summary,
-            payloadSha256: input.payloadSha256,
-            prevHash,
-            createdAtMs,
-          });
+          const recordHash = computeAuditRecordHash(
+            {
+              seq,
+              actorId: input.actorId,
+              projectId: input.projectId,
+              category: input.category,
+              entityId,
+              summary,
+              payloadSha256: input.payloadSha256,
+              prevHash,
+              createdAtMs,
+            },
+            hmacKey,
+          );
 
           yield* sql`
-            INSERT INTO factory_audit_log (
-              seq,
-              audit_id,
-              actor_id,
-              project_id,
-              category,
-              entity_id,
-              summary,
-              payload_sha256,
-              prev_hash,
-              record_hash,
-              created_at_ms
-            ) VALUES (
-              ${seq},
-              ${auditId},
-              ${input.actorId},
-              ${input.projectId},
-              ${input.category},
-              ${entityId},
-              ${summary},
-              ${input.payloadSha256},
-              ${prevHash},
-              ${recordHash},
-              ${createdAtMs}
-            )
-          `;
+              INSERT INTO factory_audit_log (
+                seq,
+                audit_id,
+                actor_id,
+                project_id,
+                category,
+                entity_id,
+                summary,
+                payload_sha256,
+                prev_hash,
+                record_hash,
+                created_at_ms
+              ) VALUES (
+                ${seq},
+                ${auditId},
+                ${input.actorId},
+                ${input.projectId},
+                ${input.category},
+                ${entityId},
+                ${summary},
+                ${input.payloadSha256},
+                ${prevHash},
+                ${recordHash},
+                ${createdAtMs}
+              )
+            `;
 
           return {
             auditId,
@@ -232,67 +301,84 @@ const make = Effect.gen(function* () {
         }),
       )
       .pipe(Effect.mapError(storeError));
+
+    updateAnchor(record.seq, record.recordHash);
+    return record;
   });
 
   const query: AuditLogPort["Service"]["query"] = Effect.fn("AuditLogStore.query")(function* (
     filter?: QueryAuditLogFilter,
   ) {
+    if (filter?.allowedProjectIds !== undefined && filter.allowedProjectIds.length === 0) {
+      return [];
+    }
     const projectId = filter?.projectId ?? null;
+    const allowedProjectsJson =
+      filter?.allowedProjectIds !== undefined
+        ? encodeStringArrayJson(filter.allowedProjectIds)
+        : null;
     const actorId = filter?.actorId ?? null;
     const category = filter?.category ?? null;
     const entityId = filter?.entityId ?? null;
     const sinceMs = filter?.sinceMs ?? null;
     const untilMs = filter?.untilMs ?? null;
     const afterSeq = filter?.afterSeq ?? null;
-    const limit = filter?.limit ?? null;
+    const sqlLimit = filter?.limit !== undefined ? Math.max(0, Math.trunc(filter.limit)) : -1;
 
     const rows = yield* sql<AuditRow>`
-      SELECT
-        seq,
-        audit_id,
-        actor_id,
-        project_id,
-        category,
-        entity_id,
-        summary,
-        payload_sha256,
-        prev_hash,
-        record_hash,
-        created_at_ms
-      FROM factory_audit_log
-      WHERE (${projectId} IS NULL OR project_id = ${projectId})
-        AND (${actorId} IS NULL OR actor_id = ${actorId})
-        AND (${category} IS NULL OR category = ${category})
-        AND (${entityId} IS NULL OR entity_id = ${entityId})
-        AND (${sinceMs} IS NULL OR created_at_ms >= ${sinceMs})
-        AND (${untilMs} IS NULL OR created_at_ms <= ${untilMs})
-        AND (${afterSeq} IS NULL OR seq > ${afterSeq})
-      ORDER BY seq ASC
-    `.pipe(Effect.mapError(storeError));
+        SELECT
+          seq,
+          audit_id,
+          actor_id,
+          project_id,
+          category,
+          entity_id,
+          summary,
+          payload_sha256,
+          prev_hash,
+          record_hash,
+          created_at_ms
+        FROM factory_audit_log
+        WHERE (${projectId} IS NULL OR project_id = ${projectId})
+          AND (
+            ${allowedProjectsJson} IS NULL
+            OR (
+              project_id IS NOT NULL
+              AND project_id IN (SELECT value FROM json_each(${allowedProjectsJson}))
+            )
+          )
+          AND (${actorId} IS NULL OR actor_id = ${actorId})
+          AND (${category} IS NULL OR category = ${category})
+          AND (${entityId} IS NULL OR entity_id = ${entityId})
+          AND (${sinceMs} IS NULL OR created_at_ms >= ${sinceMs})
+          AND (${untilMs} IS NULL OR created_at_ms <= ${untilMs})
+          AND (${afterSeq} IS NULL OR seq > ${afterSeq})
+        ORDER BY seq ASC
+        LIMIT ${sqlLimit}
+      `.pipe(Effect.mapError(storeError));
 
-    const mapped = rows.map(rowToRecord);
-    return limit !== null ? mapped.slice(0, limit) : mapped;
+    return rows.map(rowToRecord);
   });
 
   const verifyHashChain: AuditLogPort["Service"]["verifyHashChain"] = Effect.fn(
     "AuditLogStore.verifyHashChain",
   )(function* (): Effect.fn.Return<AuditHashChainVerification, AuditLogPortError> {
     const rows = yield* sql<AuditRow>`
-      SELECT
-        seq,
-        audit_id,
-        actor_id,
-        project_id,
-        category,
-        entity_id,
-        summary,
-        payload_sha256,
-        prev_hash,
-        record_hash,
-        created_at_ms
-      FROM factory_audit_log
-      ORDER BY seq ASC
-    `.pipe(Effect.mapError(storeError));
+        SELECT
+          seq,
+          audit_id,
+          actor_id,
+          project_id,
+          category,
+          entity_id,
+          summary,
+          payload_sha256,
+          prev_hash,
+          record_hash,
+          created_at_ms
+        FROM factory_audit_log
+        ORDER BY seq ASC
+      `.pipe(Effect.mapError(storeError));
 
     let expectedPrevHash: Sha256Hex | null = null;
     for (let idx = 0; idx < rows.length; idx += 1) {
@@ -314,17 +400,20 @@ const make = Effect.gen(function* () {
           reason: `Broken prev_hash link at seq ${row.seq}.`,
         };
       }
-      const computed = computeAuditRecordHash({
-        seq: row.seq,
-        actorId: row.actor_id,
-        projectId: row.project_id,
-        category: row.category,
-        entityId: row.entity_id,
-        summary: row.summary,
-        payloadSha256: row.payload_sha256,
-        prevHash: row.prev_hash,
-        createdAtMs: row.created_at_ms,
-      });
+      const computed = computeAuditRecordHash(
+        {
+          seq: row.seq,
+          actorId: row.actor_id,
+          projectId: row.project_id,
+          category: row.category,
+          entityId: row.entity_id,
+          summary: row.summary,
+          payloadSha256: row.payload_sha256,
+          prevHash: row.prev_hash,
+          createdAtMs: row.created_at_ms,
+        },
+        hmacKey,
+      );
       if (row.record_hash !== computed) {
         return {
           valid: false,
@@ -334,6 +423,32 @@ const make = Effect.gen(function* () {
         };
       }
       expectedPrevHash = computed;
+    }
+
+    const persistedAnchor =
+      options.anchorFilePath !== undefined
+        ? (readAnchorFile(options.anchorFilePath) ?? highWaterAnchor)
+        : highWaterAnchor;
+
+    if (persistedAnchor !== null) {
+      const lastRow = rows.at(-1);
+      if (lastRow === undefined || lastRow.seq < persistedAnchor.seq) {
+        return {
+          valid: false,
+          checkedCount: rows.length,
+          brokenAtSeq: persistedAnchor.seq,
+          reason: `Tail truncation detected: ledger ends at seq ${lastRow?.seq ?? 0}, anchor expects >= seq ${persistedAnchor.seq}.`,
+        };
+      }
+      const anchorRow = rows[persistedAnchor.seq - 1];
+      if (anchorRow === undefined || anchorRow.record_hash !== persistedAnchor.recordHash) {
+        return {
+          valid: false,
+          checkedCount: rows.length,
+          brokenAtSeq: persistedAnchor.seq,
+          reason: `Audit log rewrite detected: hash at anchor seq ${persistedAnchor.seq} does not match anchored digest.`,
+        };
+      }
     }
 
     return {
@@ -351,7 +466,9 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer: Layer.Layer<AuditLogPort, never, SqlClient.SqlClient> = Layer.effect(
-  AuditLogPort,
-  make,
-);
+const layerWith = (
+  options: AuditLogStoreOptions = {},
+): Layer.Layer<AuditLogPort, never, SqlClient.SqlClient> =>
+  Layer.effect(AuditLogPort, makeWith(options));
+
+export const layer: Layer.Layer<AuditLogPort, never, SqlClient.SqlClient> = layerWith();

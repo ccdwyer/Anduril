@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import {
   type ActiveCredentialSessionRegistration,
@@ -38,8 +39,16 @@ import {
 
 const isCredentialStatusPortError = Schema.is(CredentialStatusPortError);
 
+const DEFAULT_FINGERPRINT_HMAC_KEY = "t3-factory-credential-fingerprint-v2-hmac-key";
+
 const sha256Hex = (value: string): Sha256Hex =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
+
+const computeCredentialFingerprint = (
+  secretValue: string,
+  hmacKey: string | Uint8Array = process.env.T3_FACTORY_CREDENTIAL_FINGERPRINT_KEY?.trim() ||
+    DEFAULT_FINGERPRINT_HMAC_KEY,
+): Sha256Hex => NodeCrypto.createHmac("sha256", hmacKey).update(secretValue, "utf8").digest("hex");
 
 const SecretMapSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const encodeSecretMapSync = Schema.encodeSync(SecretMapSchema);
@@ -156,7 +165,13 @@ export function makeEncryptedFileSecretBackend(
       ciphertextHex: ciphertext.toString("hex"),
     });
     const tmpPath = `${options.filePath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
-    NodeFS.writeFileSync(tmpPath, encoded, { encoding: "utf8", mode: 0o600 });
+    const fd = NodeFS.openSync(tmpPath, "w", 0o600);
+    try {
+      NodeFS.writeFileSync(fd, encoded, "utf8");
+      NodeFS.fsyncSync(fd);
+    } finally {
+      NodeFS.closeSync(fd);
+    }
     NodeFS.renameSync(tmpPath, options.filePath);
   };
 
@@ -196,6 +211,156 @@ export function makeEncryptedFileSecretBackend(
       }),
   };
 }
+
+/**
+ * Persists or loads a 32-byte AES-256-GCM master key in `<stateDir>/factory-vault.key` (mode 0600),
+ * or uses `T3_FACTORY_VAULT_MASTER_KEY_HEX` when configured, and returns a durable
+ * `EncryptedFileSecretBackend` storing encrypted secret material at `<stateDir>/factory-vault.enc.json`.
+ */
+function makeDurableEncryptedFileSecretBackend(options: {
+  readonly stateDir: string;
+  readonly masterKeyHex?: string;
+}): CredentialSecretBackend {
+  const vaultFilePath = NodePath.join(options.stateDir, "factory-vault.enc.json");
+  const keyFilePath = NodePath.join(options.stateDir, "factory-vault.key");
+
+  let masterKeyHex =
+    options.masterKeyHex?.trim() || process.env.T3_FACTORY_VAULT_MASTER_KEY_HEX?.trim() || "";
+  if (masterKeyHex.length === 0) {
+    NodeFS.mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
+    if (NodeFS.existsSync(keyFilePath)) {
+      masterKeyHex = NodeFS.readFileSync(keyFilePath, "utf8").trim();
+    } else {
+      masterKeyHex = NodeCrypto.randomBytes(32).toString("hex");
+      const tmpKeyPath = `${keyFilePath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
+      const fd = NodeFS.openSync(tmpKeyPath, "w", 0o600);
+      try {
+        NodeFS.writeFileSync(fd, masterKeyHex, "utf8");
+        NodeFS.fsyncSync(fd);
+      } finally {
+        NodeFS.closeSync(fd);
+      }
+      NodeFS.renameSync(tmpKeyPath, keyFilePath);
+    }
+  }
+
+  return makeEncryptedFileSecretBackend({
+    filePath: vaultFilePath,
+    masterKeyHex,
+  });
+}
+
+export interface SecretMaterialRefResolverOptions {
+  /** When true (default), rejects raw plaintext strings that lack `env:`, `file:`, or `vault:` prefix. */
+  readonly strictReferenceMode?: boolean;
+  /** Optional environment map override for `env:` references (defaults to `process.env`). */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Optional vault lookup for `vault:` references. */
+  readonly vaultLookup?: (
+    vaultKey: string,
+  ) => Effect.Effect<Option.Option<string>, CredentialStatusPortError>;
+}
+
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Resolves a credential reference (`env:<VAR>`, `file:<PATH>`, `vault:<KEY>`) strictly server-side.
+ * Rejects raw plaintext values when `strictReferenceMode` is enabled (S3-07).
+ */
+export const resolveSecretMaterialRef = Effect.fn(
+  "CredentialVaultManager.resolveSecretMaterialRef",
+)(function* (
+  ref: string,
+  options: SecretMaterialRefResolverOptions = {},
+): Effect.fn.Return<string, CredentialStatusPortError> {
+  const trimmed = ref.trim();
+  if (trimmed.length === 0) {
+    return yield* new CredentialStatusPortError({
+      reason: "invalid_input",
+      message: "secretMaterialRef must be non-empty.",
+    });
+  }
+
+  const strictReferenceMode = options.strictReferenceMode ?? true;
+
+  if (trimmed.startsWith("env:")) {
+    const varName = trimmed.slice(4).trim();
+    if (!ENV_VAR_NAME_RE.test(varName)) {
+      return yield* new CredentialStatusPortError({
+        reason: "invalid_input",
+        message: `Invalid environment variable reference "${trimmed}".`,
+      });
+    }
+    const envSource = options.env ?? process.env;
+    const resolved = envSource[varName];
+    if (resolved === undefined || resolved.length === 0) {
+      return yield* new CredentialStatusPortError({
+        reason: "not_found",
+        message: `Environment variable "${varName}" referenced by secretMaterialRef is unset or empty.`,
+      });
+    }
+    return resolved;
+  }
+
+  if (trimmed.startsWith("file:")) {
+    const filePath = trimmed.slice(5).trim();
+    if (filePath.length === 0) {
+      return yield* new CredentialStatusPortError({
+        reason: "invalid_input",
+        message: "file: secretMaterialRef requires a non-empty file path.",
+      });
+    }
+    const content = yield* Effect.try({
+      try: () => NodeFS.readFileSync(filePath, "utf8").replace(/\r?\n$/, ""),
+      catch: (cause) =>
+        new CredentialStatusPortError({
+          reason: "not_found",
+          message: `Failed reading file: secretMaterialRef at "${filePath}": ${String(cause)}`,
+        }),
+    });
+    if (content.length === 0) {
+      return yield* new CredentialStatusPortError({
+        reason: "invalid_input",
+        message: `Secret file at "${filePath}" is empty.`,
+      });
+    }
+    return content;
+  }
+
+  if (trimmed.startsWith("vault:")) {
+    const vaultKey = trimmed.slice(6).trim();
+    if (vaultKey.length === 0) {
+      return yield* new CredentialStatusPortError({
+        reason: "invalid_input",
+        message: "vault: secretMaterialRef requires a non-empty key.",
+      });
+    }
+    if (options.vaultLookup === undefined) {
+      return yield* new CredentialStatusPortError({
+        reason: "invalid_input",
+        message: `No external vault lookup configured to resolve "${trimmed}".`,
+      });
+    }
+    const foundOpt = yield* options.vaultLookup(vaultKey);
+    if (Option.isNone(foundOpt) || foundOpt.value.length === 0) {
+      return yield* new CredentialStatusPortError({
+        reason: "not_found",
+        message: `Vault key "${vaultKey}" referenced by secretMaterialRef was not found.`,
+      });
+    }
+    return foundOpt.value;
+  }
+
+  if (strictReferenceMode) {
+    return yield* new CredentialStatusPortError({
+      reason: "invalid_input",
+      message:
+        "Raw secret material is rejected in strict reference mode. Use an env:, file:, or vault: reference.",
+    });
+  }
+
+  return trimmed;
+});
 
 export function makeOsKeychainSecretBackend(options: {
   readonly serviceName?: string;
@@ -294,8 +459,16 @@ export interface CredentialRevocationRecord {
 }
 
 export interface CredentialVaultManagerOptions {
-  /** Pluggable backend storing secret bytes outside SQLite (defaults to in-memory backend). */
+  /** Pluggable backend storing secret bytes outside SQLite (defaults to encrypted file when `stateDir` is set, else in-memory). */
   readonly backend?: CredentialSecretBackend;
+  /** Optional state directory for durable AES-256-GCM `EncryptedFileSecretBackend`. */
+  readonly stateDir?: string;
+  /** Optional 64-char hex master key for `EncryptedFileSecretBackend` when `stateDir` is set. */
+  readonly masterKeyHex?: string;
+  /** Optional HMAC key for credential fingerprints (defaults to server HMAC key). */
+  readonly fingerprintHmacKey?: string | Uint8Array;
+  /** When true, refuses to initialize without a durable (non-in-memory) secret backend. */
+  readonly requireDurableBackend?: boolean;
   /** Optional hook triggered on revocation to reconcile in-flight `claimed`/`ambiguous` effects. */
   readonly onRevokeReconcile?: CredentialRevocationReconciler;
   /** Optional clock override for deterministic tests. */
@@ -373,6 +546,10 @@ export class CredentialVaultManager extends Context.Service<
     readonly getRevocationHistory: (
       projectId: ProjectId,
     ) => Effect.Effect<ReadonlyArray<CredentialRevocationRecord>, CredentialStatusPortError>;
+    readonly verifyActiveCredentialsMaterial: () => Effect.Effect<
+      ReadonlyArray<OrgCredentialId>,
+      CredentialStatusPortError
+    >;
   }
 >()("t3/factory/org/credentials/CredentialVaultManager") {}
 
@@ -380,8 +557,25 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
   options: CredentialVaultManagerOptions = {},
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const backend = options.backend ?? makeInMemorySecretBackend();
+  const backend =
+    options.backend ??
+    (options.stateDir !== undefined
+      ? makeDurableEncryptedFileSecretBackend({
+          stateDir: options.stateDir,
+          ...(options.masterKeyHex !== undefined ? { masterKeyHex: options.masterKeyHex } : {}),
+        })
+      : makeInMemorySecretBackend());
+  if (options.requireDurableBackend && backend.kind === "in_memory") {
+    return yield* Effect.die(
+      new CredentialStatusPortError({
+        reason: "store",
+        message:
+          "CredentialVaultManager requires a durable secret backend (encrypted_file, os_keychain, or operator_env).",
+      }),
+    );
+  }
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
 
   // Hot-swap active secret cache updated atomically on rotate and evicted immediately on revoke.
   const activeSecretCache = new Map<string, CachedHotSecret>();
@@ -574,14 +768,12 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
     }
 
     const nowMs = yield* currentTimeMs(input.nowMs);
-    const fingerprintSha256 = sha256Hex(input.secretValue);
-    const existing = yield* loadVersionsForSecret(input.projectId, secretName);
-    const previousVersion = existing.at(-1)?.version ?? null;
-    const nextVersion = (previousVersion ?? 0) + 1;
-    const credentialId = OrgCredentialId.make(
-      `cred:${input.projectId}:${secretName}:v${nextVersion}`,
+    const fingerprintSha256 = computeCredentialFingerprint(
+      input.secretValue,
+      options.fingerprintHmacKey,
     );
-    const backendKey = `${input.projectId}:${secretName}:v${nextVersion}`;
+    // S3-20: Use a globally unique staging key so concurrent rotations can NEVER collide or delete a winner's secret.
+    const backendKey = `${input.projectId}:${secretName}:${NodeCrypto.randomUUID()}`;
 
     // Write secret material into pluggable backend BEFORE committing metadata swap in SQLite.
     yield* backend.putSecret(backendKey, input.secretValue);
@@ -589,11 +781,29 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
     const priorNextStatus: CredentialStatus = gracePeriodMs > 0 ? "rotated_grace" : "revoked";
     const priorGraceUntilMs = gracePeriodMs > 0 ? nowMs + gracePeriodMs : null;
     const priorRevokedAtMs = gracePeriodMs > 0 ? null : nowMs;
-    const rotatedAtMs = previousVersion === null ? null : nowMs;
 
-    const insertedView = yield* sql
+    const { insertedView, previousVersion, priorActiveBackendKeys } = yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          // S3-20: Allocate version INSIDE the SQLite transaction so concurrent rotations serialize cleanly.
+          const existingInTx = yield* sql<CredentialVersionRow>`
+            SELECT credential_id, project_id, secret_name, version, status, fingerprint_sha256,
+                   backend_kind, backend_key, grace_until_ms, created_by, created_at_ms,
+                   rotated_at_ms, revoked_at_ms
+            FROM factory_org_credential_versions
+            WHERE project_id = ${input.projectId} AND secret_name = ${secretName}
+            ORDER BY version ASC
+          `;
+          const prevVer = existingInTx.at(-1)?.version ?? null;
+          const nextVersion = (prevVer ?? 0) + 1;
+          const credentialId = OrgCredentialId.make(
+            `cred:${input.projectId}:${secretName}:v${nextVersion}`,
+          );
+          const rotatedAtMs = prevVer === null ? null : nowMs;
+          const priorKeys = existingInTx
+            .filter((row) => row.status === "active")
+            .map((row) => row.backend_key);
+
           yield* sql`
             UPDATE factory_org_credential_versions
             SET status = ${priorNextStatus},
@@ -618,15 +828,19 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
           `;
 
           return {
-            credentialId,
-            projectId: input.projectId,
-            secretName: TrimmedNonEmptyString.make(secretName),
-            version: nextVersion,
-            status: "active" as const,
-            fingerprintSha256,
-            rotatedAtMs,
-            revokedAtMs: null,
-          } satisfies CredentialRecordView;
+            insertedView: {
+              credentialId,
+              projectId: input.projectId,
+              secretName: TrimmedNonEmptyString.make(secretName),
+              version: nextVersion,
+              status: "active" as const,
+              fingerprintSha256,
+              rotatedAtMs,
+              revokedAtMs: null,
+            } satisfies CredentialRecordView,
+            previousVersion: prevVer,
+            priorActiveBackendKeys: priorKeys,
+          };
         }),
       )
       .pipe(
@@ -636,28 +850,26 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
 
     // Atomic hot swap in memory so the very next call uses the rotated secret without restart.
     activeSecretCache.set(cacheKeyFor(input.projectId, secretName), {
-      credentialId,
+      credentialId: insertedView.credentialId,
       projectId: input.projectId,
       secretName,
-      version: nextVersion,
+      version: insertedView.version,
       secretValue: input.secretValue,
     });
 
     // If previous active version was revoked immediately (no grace period), wipe its secret from backend.
     if (gracePeriodMs === 0) {
-      for (const prior of existing) {
-        if (prior.status === "active") {
-          yield* backend.deleteSecret(prior.backend_key).pipe(Effect.ignore);
-        }
+      for (const priorKey of priorActiveBackendKeys) {
+        yield* backend.deleteSecret(priorKey).pipe(Effect.ignore);
       }
     }
 
     yield* appendAuditIfPresent({
       actorId: input.actorId,
       projectId: input.projectId,
-      entityId: credentialId,
-      summary: `Rotated credential ${secretName} to v${nextVersion} (previous=${previousVersion ?? "none"})`,
-      payloadText: `${credentialId}|${fingerprintSha256}|${nextVersion}`,
+      entityId: insertedView.credentialId,
+      summary: `Rotated credential ${secretName} to v${insertedView.version} (previous=${previousVersion ?? "none"})`,
+      payloadText: `${insertedView.credentialId}|${fingerprintSha256}|${insertedView.version}`,
       createdAtMs: nowMs,
     });
 
@@ -681,59 +893,76 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
 
     const nowMs = yield* currentTimeMs(input.nowMs);
 
-    const targetRow =
-      input.credentialId !== undefined
-        ? (yield* sql<CredentialVersionRow>`
-            SELECT credential_id, project_id, secret_name, version, status, fingerprint_sha256,
-                   backend_kind, backend_key, grace_until_ms, created_by, created_at_ms,
-                   rotated_at_ms, revoked_at_ms
-            FROM factory_org_credential_versions
-            WHERE credential_id = ${input.credentialId}
-            LIMIT 1
-          `.pipe(Effect.mapError(mapVaultStoreError("Lookup credential by id"))))[0]
-        : (() => {
-            return undefined;
-          })();
+    let targetsToRevoke: ReadonlyArray<CredentialVersionRow>;
+    let primaryTarget: CredentialVersionRow | undefined;
 
-    const resolvedTarget =
-      targetRow !== undefined
-        ? targetRow
-        : input.credentialId === undefined
-          ? yield* loadVersionsForSecret(input.projectId, secretName).pipe(
-              Effect.map(
-                (rows) =>
-                  [...rows].toReversed().find((row) => row.status !== "revoked") ?? rows.at(-1),
-              ),
-            )
-          : undefined;
+    if (input.credentialId !== undefined) {
+      const rows = yield* sql<CredentialVersionRow>`
+        SELECT credential_id, project_id, secret_name, version, status, fingerprint_sha256,
+               backend_kind, backend_key, grace_until_ms, created_by, created_at_ms,
+               rotated_at_ms, revoked_at_ms
+        FROM factory_org_credential_versions
+        WHERE credential_id = ${input.credentialId}
+        LIMIT 1
+      `.pipe(Effect.mapError(mapVaultStoreError("Lookup credential by id")));
+      primaryTarget = rows[0];
+      targetsToRevoke = primaryTarget !== undefined ? [primaryTarget] : [];
+    } else {
+      // S3-20: On revoke by name, revoke ALL non-revoked versions including rotated_grace!
+      const allVersions = yield* loadVersionsForSecret(input.projectId, secretName);
+      const nonRevoked = allVersions.filter((row) => row.status !== "revoked");
+      primaryTarget = nonRevoked.at(-1) ?? allVersions.at(-1);
+      targetsToRevoke =
+        nonRevoked.length > 0 ? nonRevoked : primaryTarget !== undefined ? [primaryTarget] : [];
+    }
 
-    if (resolvedTarget === undefined || resolvedTarget.project_id !== input.projectId) {
+    if (primaryTarget === undefined || primaryTarget.project_id !== input.projectId) {
       return yield* new CredentialStatusPortError({
         reason: "not_found",
         message: `Credential "${secretName}" for project ${input.projectId} not found.`,
       });
     }
 
-    const targetId = OrgCredentialId.make(resolvedTarget.credential_id);
+    const targetId = OrgCredentialId.make(primaryTarget.credential_id);
 
-    // 1. Mark revoked in SQLite immediately so OutboundDispatcher refuses any new claim.
-    yield* sql`
-      UPDATE factory_org_credential_versions
-      SET status = 'revoked',
-          revoked_at_ms = COALESCE(revoked_at_ms, ${nowMs}),
-          grace_until_ms = NULL
-      WHERE credential_id = ${targetId}
-    `.pipe(Effect.mapError(mapVaultStoreError("Mark credential revoked")));
-
-    // Evict from hot-swap cache and wipe secret material from backend.
-    const cached = activeSecretCache.get(cacheKeyFor(input.projectId, resolvedTarget.secret_name));
-    if (cached?.credentialId === targetId) {
-      activeSecretCache.delete(cacheKeyFor(input.projectId, resolvedTarget.secret_name));
+    // 1. Mark every target version revoked in SQLite immediately so OutboundDispatcher refuses any new claim.
+    if (input.credentialId !== undefined) {
+      yield* sql`
+        UPDATE factory_org_credential_versions
+        SET status = 'revoked',
+            revoked_at_ms = COALESCE(revoked_at_ms, ${nowMs}),
+            grace_until_ms = NULL
+        WHERE credential_id = ${targetId}
+      `.pipe(Effect.mapError(mapVaultStoreError("Mark credential revoked")));
+    } else {
+      yield* sql`
+        UPDATE factory_org_credential_versions
+        SET status = 'revoked',
+            revoked_at_ms = COALESCE(revoked_at_ms, ${nowMs}),
+            grace_until_ms = NULL
+        WHERE project_id = ${input.projectId}
+          AND secret_name = ${primaryTarget.secret_name}
+          AND status != 'revoked'
+      `.pipe(Effect.mapError(mapVaultStoreError("Mark all credential versions revoked")));
     }
-    yield* backend.deleteSecret(resolvedTarget.backend_key).pipe(Effect.ignore);
 
-    // 2. Terminate every active session registered under this credential.
-    const terminatedSessionsCount = yield* terminateActiveSessionsForCredential(targetId);
+    // Evict from hot-swap cache and wipe secret material from backend for all revoked versions.
+    const cacheKey = cacheKeyFor(input.projectId, primaryTarget.secret_name);
+    const cached = activeSecretCache.get(cacheKey);
+    if (
+      cached !== undefined &&
+      targetsToRevoke.some((row) => row.credential_id === cached.credentialId)
+    ) {
+      activeSecretCache.delete(cacheKey);
+    }
+
+    let terminatedSessionsCount = 0;
+    for (const target of targetsToRevoke) {
+      yield* backend.deleteSecret(target.backend_key).pipe(Effect.ignore);
+      terminatedSessionsCount += yield* terminateActiveSessionsForCredential(
+        OrgCredentialId.make(target.credential_id),
+      );
+    }
 
     // 3. Trigger optional reconciliation hook for any in-flight `claimed`/`ambiguous` effects.
     const reconciliationTriggeredCount =
@@ -742,7 +971,7 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
             .onRevokeReconcile({
               credentialId: targetId,
               projectId: input.projectId,
-              secretName: resolvedTarget.secret_name,
+              secretName: primaryTarget.secret_name,
               reason,
               actorId: input.actorId,
               revokedAtMs: nowMs,
@@ -756,7 +985,7 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
         credential_id, project_id, secret_name, reason, revoked_by, revoked_at_ms,
         terminated_sessions_count, reconciliation_triggered_count
       ) VALUES (
-        ${targetId}, ${input.projectId}, ${resolvedTarget.secret_name}, ${reason},
+        ${targetId}, ${input.projectId}, ${primaryTarget.secret_name}, ${reason},
         ${input.actorId}, ${nowMs}, ${terminatedSessionsCount}, ${reconciliationTriggeredCount}
       )
     `.pipe(Effect.mapError(mapVaultStoreError("Insert credential revocation record")));
@@ -765,7 +994,7 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
       actorId: input.actorId,
       projectId: input.projectId,
       entityId: targetId,
-      summary: `Revoked credential ${resolvedTarget.secret_name} v${resolvedTarget.version}: ${reason}`,
+      summary: `Revoked credential ${primaryTarget.secret_name} v${primaryTarget.version} (${targetsToRevoke.length} version(s)): ${reason}`,
       payloadText: `${targetId}|${reason}|${terminatedSessionsCount}|${reconciliationTriggeredCount}`,
       createdAtMs: nowMs,
     });
@@ -773,12 +1002,12 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
     const updatedView: CredentialRecordView = {
       credentialId: targetId,
       projectId: input.projectId,
-      secretName: TrimmedNonEmptyString.make(resolvedTarget.secret_name),
-      version: resolvedTarget.version,
+      secretName: TrimmedNonEmptyString.make(primaryTarget.secret_name),
+      version: primaryTarget.version,
       status: "revoked",
-      fingerprintSha256: resolvedTarget.fingerprint_sha256,
-      rotatedAtMs: resolvedTarget.rotated_at_ms,
-      revokedAtMs: resolvedTarget.revoked_at_ms ?? nowMs,
+      fingerprintSha256: primaryTarget.fingerprint_sha256,
+      rotatedAtMs: primaryTarget.rotated_at_ms,
+      revokedAtMs: primaryTarget.revoked_at_ms ?? nowMs,
     };
 
     return {
@@ -786,6 +1015,41 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
       terminatedSessionsCount,
       reconciliationTriggeredCount,
     } satisfies RevokeCredentialResult;
+  });
+
+  const resolveProjectForEffectRequest = Effect.fn(
+    "CredentialVaultManager.resolveProjectForEffectRequest",
+  )(function* (requestId: AssertCredentialForEffectInput["requestId"]) {
+    const rolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    if (Option.isSome(rolesOpt)) {
+      const bound = yield* rolesOpt.value
+        .getProjectForRequest(requestId)
+        .pipe(Effect.mapError(mapVaultStoreError("Resolve request project via ProjectRolePort")));
+      if (Option.isSome(bound)) return bound;
+    }
+
+    for (const tableName of ["factory_request_project_map", "factory_request_projects"] as const) {
+      const [hasTable] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${tableName}
+      `.pipe(Effect.mapError(mapVaultStoreError(`Check ${tableName} table`)));
+      if (hasTable === undefined) continue;
+      const rows =
+        tableName === "factory_request_project_map"
+          ? yield* sql<{ readonly project_id: string }>`
+              SELECT project_id FROM factory_request_project_map WHERE request_id = ${requestId} LIMIT 1
+            `.pipe(Effect.mapError(mapVaultStoreError("Lookup factory_request_project_map")))
+          : yield* sql<{ readonly project_id: string }>`
+              SELECT project_id FROM factory_request_projects WHERE request_id = ${requestId} LIMIT 1
+            `.pipe(Effect.mapError(mapVaultStoreError("Lookup factory_request_projects")));
+      if (rows[0] !== undefined) {
+        return Option.some(ProjectId.make(rows[0].project_id));
+      }
+    }
+
+    return Option.none<ProjectId>();
   });
 
   const assertNotRevokedForEffect: CredentialStatusPort["Service"]["assertNotRevokedForEffect"] =
@@ -829,13 +1093,26 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
         } satisfies CredentialEffectCheckResult;
       }
 
-      if (
-        input.projectId !== undefined &&
-        input.projectId !== null &&
-        input.secretName !== undefined &&
-        input.secretName !== null
-      ) {
-        const versions = yield* loadVersionsForSecret(input.projectId, input.secretName.trim());
+      // S3-03: Resolve requestId -> projectId when projectId is omitted; fail closed if unresolved!
+      let resolvedProjectId: ProjectId | null =
+        input.projectId !== undefined && input.projectId !== null ? input.projectId : null;
+      if (resolvedProjectId === null) {
+        const boundOpt = yield* resolveProjectForEffectRequest(input.requestId);
+        if (Option.isSome(boundOpt)) {
+          resolvedProjectId = boundOpt.value;
+        }
+      }
+
+      if (resolvedProjectId === null) {
+        return {
+          allowed: false,
+          credentialId: null,
+          reason: `Credential revocation check failed closed: unable to resolve project for request ${input.requestId}.`,
+        } satisfies CredentialEffectCheckResult;
+      }
+
+      if (input.secretName !== undefined && input.secretName !== null) {
+        const versions = yield* loadVersionsForSecret(resolvedProjectId, input.secretName.trim());
         const active = versions.find((row) => row.status === "active");
         if (active !== undefined) {
           return {
@@ -849,43 +1126,45 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
           return {
             allowed: false,
             credentialId: OrgCredentialId.make(latest.credential_id),
-            reason: `Credential "${input.secretName}" for project ${input.projectId} is revoked.`,
+            reason: `Credential "${input.secretName}" for project ${resolvedProjectId} is revoked.`,
           } satisfies CredentialEffectCheckResult;
         }
       }
 
-      if (input.projectId !== undefined && input.projectId !== null) {
-        const rows = yield* sql<CredentialVersionRow>`
-          SELECT credential_id, project_id, secret_name, version, status, fingerprint_sha256,
-                 backend_kind, backend_key, grace_until_ms, created_by, created_at_ms,
-                 rotated_at_ms, revoked_at_ms
-          FROM factory_org_credential_versions
-          WHERE project_id = ${input.projectId}
-          ORDER BY secret_name ASC, version ASC
-        `.pipe(Effect.mapError(mapVaultStoreError("Check project credentials for effect")));
+      const rows = yield* sql<CredentialVersionRow>`
+        SELECT credential_id, project_id, secret_name, version, status, fingerprint_sha256,
+               backend_kind, backend_key, grace_until_ms, created_by, created_at_ms,
+               rotated_at_ms, revoked_at_ms
+        FROM factory_org_credential_versions
+        WHERE project_id = ${resolvedProjectId}
+        ORDER BY secret_name ASC, version ASC
+      `.pipe(Effect.mapError(mapVaultStoreError("Check project credentials for effect")));
 
-        const bySecret = new Map<string, Array<CredentialVersionRow>>();
-        for (const row of rows) {
-          const list = bySecret.get(row.secret_name) ?? [];
-          list.push(row);
-          bySecret.set(row.secret_name, list);
+      const bySecret = new Map<string, Array<CredentialVersionRow>>();
+      for (const row of rows) {
+        const list = bySecret.get(row.secret_name) ?? [];
+        list.push(row);
+        bySecret.set(row.secret_name, list);
+      }
+      let firstActiveCredentialId: OrgCredentialId | null = null;
+      for (const [name, list] of bySecret.entries()) {
+        const activeEntry = list.find((entry) => entry.status === "active");
+        if (activeEntry !== undefined && firstActiveCredentialId === null) {
+          firstActiveCredentialId = OrgCredentialId.make(activeEntry.credential_id);
         }
-        for (const [name, list] of bySecret.entries()) {
-          const hasActive = list.some((entry) => entry.status === "active");
-          const latest = list.at(-1);
-          if (!hasActive && latest !== undefined && latest.status === "revoked") {
-            return {
-              allowed: false,
-              credentialId: OrgCredentialId.make(latest.credential_id),
-              reason: `Credential "${name}" for project ${input.projectId} is revoked.`,
-            } satisfies CredentialEffectCheckResult;
-          }
+        const latest = list.at(-1);
+        if (activeEntry === undefined && latest !== undefined && latest.status === "revoked") {
+          return {
+            allowed: false,
+            credentialId: OrgCredentialId.make(latest.credential_id),
+            reason: `Credential "${name}" for project ${resolvedProjectId} is revoked.`,
+          } satisfies CredentialEffectCheckResult;
         }
       }
 
       return {
         allowed: true,
-        credentialId: null,
+        credentialId: firstActiveCredentialId,
         reason: null,
       } satisfies CredentialEffectCheckResult;
     });
@@ -960,6 +1239,28 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
     }));
   });
 
+  const verifyActiveCredentialsMaterial: CredentialVaultManager["Service"]["verifyActiveCredentialsMaterial"] =
+    Effect.fn("CredentialVaultManager.verifyActiveCredentialsMaterial")(function* () {
+      const activeRows = yield* sql<{
+        readonly credential_id: string;
+        readonly backend_key: string;
+      }>`
+        SELECT credential_id, backend_key
+        FROM factory_org_credential_versions
+        WHERE status = 'active'
+        ORDER BY credential_id ASC
+      `.pipe(Effect.mapError(mapVaultStoreError("Load active credentials for material check")));
+
+      const missing: Array<OrgCredentialId> = [];
+      for (const row of activeRows) {
+        const secretOpt = yield* backend.getSecret(row.backend_key);
+        if (Option.isNone(secretOpt)) {
+          missing.push(OrgCredentialId.make(row.credential_id));
+        }
+      }
+      return missing;
+    });
+
   return CredentialVaultManager.of({
     resolveActiveSecret,
     listCredentials,
@@ -969,6 +1270,7 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
     registerActiveSession,
     terminateActiveSessionsForCredential,
     getRevocationHistory,
+    verifyActiveCredentialsMaterial,
   });
 });
 

@@ -124,7 +124,134 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
             assert.deepStrictEqual(restored.recovery?.pendingReconciliationRequestIds, [
               reqPending,
             ]);
+
+            // S3-04: Verify the restored SQLite DB file ITSELF has read_only_recovery stamped atomically before rename!
+            const checkDb = new NodeSqlite.DatabaseSync(restoredDbPath, { readOnly: true });
+            try {
+              const state = checkDb
+                .prepare(
+                  "SELECT mode, restored_from_backup_id FROM factory_restore_recovery_state WHERE singleton_id = 1",
+                )
+                .get() as { readonly mode: string; readonly restored_from_backup_id: string };
+              assert.strictEqual(state.mode, "read_only_recovery");
+              assert.strictEqual(state.restored_from_backup_id, "bkp-unit-1");
+            } finally {
+              checkDb.close();
+            }
           }).pipe(Effect.provide(testLayer));
+        },
+        (tmpDir) => Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+      ),
+  );
+
+  it.effect(
+    "S3-04 & S3-25: discovers non-terminal steering effects into staging DB before rename, fails closed without guard, and rejects tampered manifest digest",
+    () =>
+      Effect.acquireUseRelease(
+        Effect.sync(makeTempDir),
+        (tmpDir) => {
+          const recoveryGuard = makeFakeReadOnlyRecoveryGuardPort();
+          const creatorLayer = backupCreatorLayer;
+          const verifierWithGuard = restoreVerifierLayer.pipe(Layer.provide(recoveryGuard.layer));
+          const verifierNoGuard = restoreVerifierLayer;
+
+          return Effect.gen(function* () {
+            const srcDbPath = NodePath.join(tmpDir, "src-effects.sqlite");
+            const bundleDir = NodePath.join(tmpDir, "bundle-effects");
+            const restoredDbPath = NodePath.join(tmpDir, "restored-effects.sqlite");
+
+            const db = new NodeSqlite.DatabaseSync(srcDbPath);
+            try {
+              db.exec("PRAGMA journal_mode = WAL;");
+              db.exec(`
+                CREATE TABLE factory_steering_effects (
+                  effect_key TEXT PRIMARY KEY NOT NULL,
+                  request_id TEXT NOT NULL,
+                  state TEXT NOT NULL,
+                  readback_key TEXT
+                ) WITHOUT ROWID;
+                INSERT INTO factory_steering_effects VALUES
+                  ('eff-non-readback', 'req-uncertain-1', 'claimed', NULL),
+                  ('eff-confirmed', 'req-done-1', 'confirmed', NULL);
+              `);
+            } finally {
+              db.close();
+            }
+
+            const created = yield* Effect.gen(function* () {
+              const creator = yield* BackupBundleCreator;
+              return yield* creator.createBundle({
+                dbPath: srcDbPath,
+                bundleDir,
+                backupId: BackupId.make("bkp-effects-1"),
+                createdAtMs: 10_000,
+              });
+            }).pipe(Effect.provide(creatorLayer));
+
+            // Fail closed when ReadOnlyRecoveryGuardPort is absent
+            const noGuardExit = yield* Effect.exit(
+              Effect.gen(function* () {
+                const verifier = yield* RestoreVerifier;
+                return yield* verifier.restoreFromBundle({
+                  bundleDir,
+                  targetDbPath: restoredDbPath,
+                });
+              }).pipe(Effect.provide(verifierNoGuard)),
+            );
+            assert.isTrue(Exit.isFailure(noGuardExit));
+            assert.isFalse(NodeFS.existsSync(restoredDbPath));
+
+            // Reject bundle if manifest digest does not match off-host pinned digest (S3-25)
+            const badPinExit = yield* Effect.exit(
+              Effect.gen(function* () {
+                const verifier = yield* RestoreVerifier;
+                return yield* verifier.verifyBundle(bundleDir, {
+                  expectedManifestSha256: "0".repeat(64),
+                });
+              }).pipe(Effect.provide(verifierWithGuard)),
+            );
+            assert.isTrue(Exit.isFailure(badPinExit));
+
+            // Restore with guard discovers non-terminal 'eff-non-readback' automatically (without caller listing it)
+            const restored = yield* Effect.gen(function* () {
+              const verifier = yield* RestoreVerifier;
+              return yield* verifier.restoreFromBundle({
+                bundleDir,
+                targetDbPath: restoredDbPath,
+                expectedManifestSha256: created.manifest.manifestSha256,
+                enteredAtMs: 30_000,
+              });
+            }).pipe(Effect.provide(verifierWithGuard));
+
+            assert.strictEqual(restored.recovery?.mode, "read_only_recovery");
+            assert.deepStrictEqual(restored.recovery?.pendingReconciliationRequestIds, [
+              FactoryRequestId.make("req-uncertain-1"),
+            ]);
+
+            const restoredDb = new NodeSqlite.DatabaseSync(restoredDbPath, { readOnly: true });
+            try {
+              const queueRows = restoredDb
+                .prepare(
+                  "SELECT request_id, effect_key, readback_capable, status FROM factory_restore_reconciliation_queue",
+                )
+                .all() as unknown as ReadonlyArray<{
+                readonly request_id: string;
+                readonly effect_key: string;
+                readonly readback_capable: number;
+                readonly status: string;
+              }>;
+              assert.deepStrictEqual(queueRows, [
+                {
+                  request_id: "req-uncertain-1",
+                  effect_key: "eff-non-readback",
+                  readback_capable: 0,
+                  status: "pending",
+                },
+              ]);
+            } finally {
+              restoredDb.close();
+            }
+          });
         },
         (tmpDir) => Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
       ),

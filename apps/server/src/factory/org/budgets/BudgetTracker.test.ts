@@ -230,4 +230,44 @@ describe("BudgetTracker (E-7)", () => {
       );
     }).pipe(Effect.provide(Layer.mergeAll(sqliteLayer, ledgerLayer, trackerLayer)));
   });
+
+  it.effect(
+    "S3-06 & S3-19: persists pre-cap usage into durable ledger and folds it into newly created caps",
+    () => {
+      const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+      const ledgerLayer = RunOutcomeLedger.layer.pipe(Layer.provide(sqliteLayer));
+      const trackerLayer = BudgetTracker.layer.pipe(
+        Layer.provide(Layer.mergeAll(sqliteLayer, ledgerLayer)),
+      );
+
+      return Effect.gen(function* () {
+        yield* runOrgPolicyMigrations();
+        const port = yield* BudgetEnforcementPort;
+
+        // Record usage BEFORE any cap row exists
+        yield* port.recordUsage({
+          projectId: PROJ_A,
+          requestId: REQ_1,
+          turnsDelta: 3,
+          durationMsDelta: 2_000,
+          costUsdDelta: 1.5,
+        });
+
+        // Now set a cap of 2 turns -> pre-cap usage (3 turns) MUST immediately trip the cap!
+        const capped = yield* port.setBudgetCap({
+          scopeKind: "request",
+          scopeId: REQ_1,
+          projectId: PROJ_A,
+          requestId: REQ_1,
+          cap: { maxTurns: PositiveInt.make(2), maxCostUsd: 10 },
+        });
+        assert.strictEqual(capped.spentTurns, 3);
+        assert.isTrue(capped.exceeded);
+        assert.strictEqual(capped.exceededReason, "max_turns");
+
+        const check = yield* port.checkCanProceed({ projectId: PROJ_A, requestId: REQ_1 });
+        assert.isFalse(check.allowed);
+      }).pipe(Effect.provide(Layer.mergeAll(sqliteLayer, ledgerLayer, trackerLayer)));
+    },
+  );
 });

@@ -1,3 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Temporary workspace dir & SHA-256 verification tests for S3-12.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import {
   ProjectId,
   type Sha256Hex,
@@ -204,5 +210,62 @@ describe("TrustedActionRegistry (D-4 / N13)", () => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "S3-12: hashes on-disk script bytes during register and detects post-registration tampering in resolveVerified",
+    () => {
+      const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-trusted-action-s3-12-"));
+      const scriptDir = NodePath.join(tmpDir, "scripts", "trusted");
+      NodeFS.mkdirSync(scriptDir, { recursive: true });
+      const scriptPath = NodePath.join(scriptDir, "release.ts");
+      const originalBytes = "export const run = () => ({ ok: true });\n";
+      NodeFS.writeFileSync(scriptPath, originalBytes, "utf8");
+      const realSha = NodeCrypto.createHash("sha256").update(originalBytes, "utf8").digest("hex");
+
+      const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+      const regLayer = Layer.provideMerge(
+        trustedActionRegistryLayerWith({ workspaceDir: tmpDir }),
+        sqlLayer,
+      );
+
+      return Effect.ensuring(
+        Effect.gen(function* () {
+          yield* runAuthoringMigrations();
+          const registry = yield* TrustedActionRegistryPort;
+
+          // Caller-supplied wrong SHA is refused on register when workspaceDir is configured
+          const badRegErr = yield* Effect.flip(
+            registry.register({
+              actionId: ACTION_SIGN,
+              version: 1,
+              scriptRelPath: "scripts/trusted/release.ts",
+              contentSha256: SHA_WRONG,
+              displayLabel: "Release",
+            }),
+          );
+          assert.strictEqual(badRegErr.reason, "trusted_action_mismatch");
+
+          // Register with true on-disk SHA succeeds
+          yield* registry.register({
+            actionId: ACTION_SIGN,
+            version: 1,
+            scriptRelPath: "scripts/trusted/release.ts",
+            contentSha256: realSha,
+            displayLabel: "Release",
+          });
+
+          // resolveVerified passes while bytes match
+          const ok = yield* registry.resolveVerified(ACTION_SIGN, realSha);
+          assert.strictEqual(ok.contentSha256, realSha);
+
+          // Mutate script on disk -> resolveVerified MUST fail with trusted_action_mismatch!
+          NodeFS.writeFileSync(scriptPath, "export const run = () => ({ pwned: true });\n", "utf8");
+          const tamperedErr = yield* Effect.flip(registry.resolveVerified(ACTION_SIGN, realSha));
+          assert.strictEqual(tamperedErr.reason, "trusted_action_mismatch");
+        }).pipe(Effect.provide(regLayer)),
+        Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+      );
+    },
   );
 });
