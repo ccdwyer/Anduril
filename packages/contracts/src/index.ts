@@ -88,3 +88,6 @@ export * from "./factoryPlugins.ts";
 export * from "./factoryPreview.ts";
 export * from "./factoryDecisionsRpc.ts";
 export * from "./factoryConnector.ts";
+export * from "./factoryFleet.ts";
+export * from "./factoryRoles.ts";
+export * from "./factoryCheckpoints.ts";

@@ -245,6 +245,7 @@ const WAIT_UNBLOCKER: Readonly<Record<FactoryWaitClass, string>> = {
   tool: "a tool",
   approval: "you",
   user_input: "you",
+  scheduler_slot: "a worker slot",
   unclassified: "unknown work",
 };
 

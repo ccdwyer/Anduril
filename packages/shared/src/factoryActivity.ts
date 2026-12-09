@@ -46,6 +46,7 @@ export const FACTORY_WAIT_THRESHOLDS: Readonly<
   tool: { warnMs: FACTORY_UNCLASSIFIED_WARN_MS, deadlineMs: null },
   approval: { warnMs: FACTORY_UNCLASSIFIED_WARN_MS, deadlineMs: null },
   user_input: { warnMs: FACTORY_UNCLASSIFIED_WARN_MS, deadlineMs: null },
+  scheduler_slot: { warnMs: FACTORY_UNCLASSIFIED_WARN_MS, deadlineMs: null },
   unclassified: { warnMs: FACTORY_UNCLASSIFIED_WARN_MS, deadlineMs: null },
 };
 

@@ -30,6 +30,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { LeaseFenceVerifierPort } from "./c1/ports/LeaseFenceVerifierPort.ts";
+
 /**
  * The factory coordinator (B1-1): the durable owner of request, attempt, turn and emitter
  * identities, the per-request `seq`, deduplication and the N2 fencing rule. Every write joins the
@@ -233,6 +235,7 @@ const isCoordinatorEmitter = (emitterId: string) =>
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const constructedLeaseFenceVerifier = yield* Effect.serviceOption(LeaseFenceVerifierPort);
   const wallAtStart = yield* Clock.currentTimeMillis;
   const monotonicAtStart = yield* Clock.monotonicTimeNanos;
   const now = Clock.monotonicTimeNanos.pipe(
@@ -304,14 +307,28 @@ const make = Effect.gen(function* () {
     if (input.leaseFence === null || input.leaseFence !== attempt.lease_fence) return false;
     if (attempt.emitter_id !== input.emitterId) return false;
     if (input.emitterEpoch !== null && input.emitterEpoch !== attempt.epoch) return false;
-    if (input.requireOpenTurn) {
-      return (
-        input.turnEpoch !== null &&
+    const locallyCurrent = input.requireOpenTurn
+      ? input.turnEpoch !== null &&
         attempt.turn_open === 1 &&
         input.turnEpoch === attempt.turn_epoch
-      );
+      : input.turnEpoch === null || input.turnEpoch === attempt.turn_epoch;
+    if (!locallyCurrent) return false;
+    const leaseFenceVerifier = Option.orElse(
+      yield* Effect.serviceOption(LeaseFenceVerifierPort),
+      () => constructedLeaseFenceVerifier,
+    );
+    if (Option.isSome(leaseFenceVerifier)) {
+      const leaseCheck = yield* leaseFenceVerifier.value.verifyLeaseForEffect({
+        requestId: attempt.request_id as FactoryRequestId,
+        stepId: attempt.step_id as FactoryStepId,
+        attemptId: input.attemptId,
+        leaseFence: input.leaseFence,
+        emitterId: input.emitterId,
+        emitterEpoch: input.emitterEpoch,
+      });
+      if (!leaseCheck.valid) return false;
     }
-    return input.turnEpoch === null || input.turnEpoch === attempt.turn_epoch;
+    return true;
   });
 
   /** Plan 3.1 fencing: anything not current under N2 is stored late and changes nothing. */

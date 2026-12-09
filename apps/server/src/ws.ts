@@ -70,10 +70,13 @@ import {
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
   OrchestrationGetTurnDiffError,
+  FACTORY_CHECKPOINT_WS_METHODS,
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
+  FACTORY_FLEET_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
   FACTORY_PREVIEW_WS_METHODS,
+  FACTORY_ROLES_WS_METHODS,
   FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
   FACTORY_WS_METHODS,
@@ -154,6 +157,7 @@ import {
 } from "./factory/builder/ClientProvenance.ts";
 import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
 import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
+import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -1619,6 +1623,7 @@ export const layerWsRpc = (
       const factoryCoordinator = yield* FactoryCoordinator.FactoryCoordinator;
       const steeringRpc = yield* SteeringRpc.SteeringRpc;
       const b2Rpc = yield* B2Gateways.B2RpcGateway;
+      const c1Rpc = yield* C1Gateways.C1RpcGateway;
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2615,6 +2620,31 @@ export const layerWsRpc = (
         [FACTORY_DECISION_WS_METHODS.getDecision]: (input) =>
           b2Rpc.getDecision(input, currentSession),
         [FACTORY_DECISION_WS_METHODS.decide]: (input) => b2Rpc.decide(input, currentSession),
+        // C1 shared machine fleet, project roles, and checkpoints
+        [FACTORY_FLEET_WS_METHODS.listWorkers]: (input) => c1Rpc.listWorkers(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.enrollWorker]: (input) =>
+          c1Rpc.enrollWorker(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.updateLabels]: (input) =>
+          c1Rpc.updateLabels(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.drainWorker]: (input) => c1Rpc.drainWorker(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.revokeWorker]: (input) =>
+          c1Rpc.revokeWorker(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.listLeases]: (input) => c1Rpc.listLeases(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.getSchedulerState]: (input) =>
+          c1Rpc.getSchedulerState(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.getRequestPlacement]: (input) =>
+          c1Rpc.getRequestPlacement(input, currentSession),
+        [FACTORY_ROLES_WS_METHODS.whoami]: (input) => c1Rpc.whoami(input, currentSession),
+        [FACTORY_ROLES_WS_METHODS.listProjectMembers]: (input) =>
+          c1Rpc.listProjectMembers(input, currentSession),
+        [FACTORY_ROLES_WS_METHODS.setProjectRole]: (input) =>
+          c1Rpc.setProjectRole(input, currentSession),
+        [FACTORY_ROLES_WS_METHODS.revokeProjectRole]: (input) =>
+          c1Rpc.revokeProjectRole(input, currentSession),
+        [FACTORY_CHECKPOINT_WS_METHODS.listForRequest]: (input) =>
+          c1Rpc.listCheckpointsForRequest(input, currentSession),
+        [FACTORY_CHECKPOINT_WS_METHODS.getCheckpoint]: (input) =>
+          c1Rpc.getCheckpoint(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

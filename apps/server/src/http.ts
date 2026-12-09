@@ -4,7 +4,9 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  FactoryCheckpointId,
   SnapshotId,
+  WorkerId,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
@@ -62,6 +64,7 @@ import {
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
+import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -754,6 +757,213 @@ export const layerFactorySnapshotMediaRoute = HttpRouter.add(
 export const layerFactoryB2MediaRoutes = Layer.mergeAll(
   layerFactoryEvidenceMediaRoute,
   layerFactorySnapshotMediaRoute,
+);
+
+const FACTORY_FLEET_WORKERS_PREFIX = "/api/factory/fleet/workers/";
+const FACTORY_FLEET_CHECKPOINTS_PREFIX = "/api/factory/fleet/checkpoints/";
+const FACTORY_FLEET_CHECKIN_SUFFIX = "/checkin";
+const FACTORY_FLEET_LEASE_HEARTBEAT_SUFFIX = "/lease-heartbeat";
+const FACTORY_FLEET_BUNDLE_SUFFIX = "/bundle";
+
+const C1_FLEET_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const extractFactoryFleetSegment = (
+  request: HttpServerRequest.HttpServerRequest,
+  prefix: string,
+  suffix: string,
+): string | null => {
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return null;
+  const { pathname } = url.value;
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) {
+    return null;
+  }
+  const encodedId = pathname.slice(prefix.length, -suffix.length);
+  if (encodedId.length === 0 || encodedId.includes("/")) return null;
+  try {
+    const decoded = decodeURIComponent(encodedId).trim();
+    return decoded.length > 0 && !decoded.includes("/") && decoded !== ".." && decoded !== "."
+      ? decoded
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const respondC1WorkerHttp = (result: C1Gateways.C1WorkerHttpResult) => {
+  switch (result._tag) {
+    case "Json":
+      return HttpServerResponse.jsonUnsafe(result.body, {
+        status: result.status,
+        headers: C1_FLEET_HEADERS,
+      });
+    case "Bytes":
+      return HttpServerResponse.uint8Array(result.bytes, {
+        status: result.status,
+        contentType: result.mimeType,
+        headers: C1_FLEET_HEADERS,
+      });
+    case "Error":
+      return HttpServerResponse.jsonUnsafe(
+        { error: result.code, message: result.message },
+        { status: result.status, headers: C1_FLEET_HEADERS },
+      );
+  }
+};
+
+const headerValue = (
+  headers: HttpServerRequest.HttpServerRequest["headers"],
+  name: string,
+): string | null => {
+  const value = headers[name];
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+};
+
+const layerFactoryFleetWorkerCheckInRoute = HttpRouter.add(
+  "POST",
+  `${FACTORY_FLEET_WORKERS_PREFIX}:workerId${FACTORY_FLEET_CHECKIN_SUFFIX}`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawWorkerId = extractFactoryFleetSegment(
+      request,
+      FACTORY_FLEET_WORKERS_PREFIX,
+      FACTORY_FLEET_CHECKIN_SUFFIX,
+    );
+    if (rawWorkerId === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_worker_id", message: "Bad Request" },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const parsedBody = yield* request.json.pipe(
+      Effect.map((body) => ({ ok: true as const, body })),
+      Effect.orElseSucceed(() => ({ ok: false as const })),
+    );
+    if (!parsedBody.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_json", message: "Request body must be valid JSON." },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const gateway = yield* C1Gateways.C1WorkerHttpGateway;
+    const result = yield* gateway.workerCheckIn({
+      workerId: WorkerId.make(rawWorkerId),
+      authorizationHeader: headerValue(request.headers, "authorization"),
+      body: parsedBody.body,
+    });
+    return respondC1WorkerHttp(result);
+  }),
+);
+
+const layerFactoryFleetWorkerLeaseHeartbeatRoute = HttpRouter.add(
+  "POST",
+  `${FACTORY_FLEET_WORKERS_PREFIX}:workerId${FACTORY_FLEET_LEASE_HEARTBEAT_SUFFIX}`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawWorkerId = extractFactoryFleetSegment(
+      request,
+      FACTORY_FLEET_WORKERS_PREFIX,
+      FACTORY_FLEET_LEASE_HEARTBEAT_SUFFIX,
+    );
+    if (rawWorkerId === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_worker_id", message: "Bad Request" },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const parsedBody = yield* request.json.pipe(
+      Effect.map((body) => ({ ok: true as const, body })),
+      Effect.orElseSucceed(() => ({ ok: false as const })),
+    );
+    if (!parsedBody.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_json", message: "Request body must be valid JSON." },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const gateway = yield* C1Gateways.C1WorkerHttpGateway;
+    const result = yield* gateway.workerLeaseHeartbeat({
+      workerId: WorkerId.make(rawWorkerId),
+      authorizationHeader: headerValue(request.headers, "authorization"),
+      body: parsedBody.body,
+    });
+    return respondC1WorkerHttp(result);
+  }),
+);
+
+const layerFactoryFleetGetCheckpointBundleRoute = HttpRouter.add(
+  "GET",
+  `${FACTORY_FLEET_CHECKPOINTS_PREFIX}:checkpointId${FACTORY_FLEET_BUNDLE_SUFFIX}`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawCheckpointId = extractFactoryFleetSegment(
+      request,
+      FACTORY_FLEET_CHECKPOINTS_PREFIX,
+      FACTORY_FLEET_BUNDLE_SUFFIX,
+    );
+    if (rawCheckpointId === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_checkpoint_id", message: "Bad Request" },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const gateway = yield* C1Gateways.C1WorkerHttpGateway;
+    const result = yield* gateway.getCheckpointBundle({
+      checkpointId: FactoryCheckpointId.make(rawCheckpointId),
+      authorizationHeader: headerValue(request.headers, "authorization"),
+      workerIdHeader: headerValue(request.headers, "x-factory-worker-id"),
+      leaseTokenHeader: headerValue(request.headers, "x-factory-lease-token"),
+    });
+    return respondC1WorkerHttp(result);
+  }),
+);
+
+const layerFactoryFleetPutCheckpointBundleRoute = HttpRouter.add(
+  "PUT",
+  `${FACTORY_FLEET_CHECKPOINTS_PREFIX}:checkpointId${FACTORY_FLEET_BUNDLE_SUFFIX}`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawCheckpointId = extractFactoryFleetSegment(
+      request,
+      FACTORY_FLEET_CHECKPOINTS_PREFIX,
+      FACTORY_FLEET_BUNDLE_SUFFIX,
+    );
+    if (rawCheckpointId === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_checkpoint_id", message: "Bad Request" },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const parsedBody = yield* request.arrayBuffer.pipe(
+      Effect.map((buf) => ({ ok: true as const, bytes: new Uint8Array(buf) })),
+      Effect.orElseSucceed(() => ({ ok: false as const })),
+    );
+    if (!parsedBody.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_body", message: "Failed to read checkpoint bundle bytes." },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const gateway = yield* C1Gateways.C1WorkerHttpGateway;
+    const result = yield* gateway.putCheckpointBundle({
+      checkpointId: FactoryCheckpointId.make(rawCheckpointId),
+      authorizationHeader: headerValue(request.headers, "authorization"),
+      workerIdHeader: headerValue(request.headers, "x-factory-worker-id"),
+      leaseFenceHeader: headerValue(request.headers, "x-factory-lease-fence"),
+      body: parsedBody.bytes,
+    });
+    return respondC1WorkerHttp(result);
+  }),
+);
+
+export const layerFactoryC1FleetRoutes = Layer.mergeAll(
+  layerFactoryFleetWorkerCheckInRoute,
+  layerFactoryFleetWorkerLeaseHeartbeatRoute,
+  layerFactoryFleetGetCheckpointBundleRoute,
+  layerFactoryFleetPutCheckpointBundleRoute,
 );
 
 const decodeBuildManifest = Schema.decodeUnknownEffect(

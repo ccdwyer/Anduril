@@ -33,6 +33,7 @@ import {
   OutboundSenderRegistryPort,
   type RegisteredOutboundEffectHandler,
 } from "../b2/ports/OutboundSenderRegistryPort.ts";
+import { LeaseFenceVerifierPort } from "../c1/ports/LeaseFenceVerifierPort.ts";
 
 /** A send with no answer by then is ambiguous: it may or may not have happened. */
 export const DEFAULT_SEND_TIMEOUT_MS = 60_000;
@@ -241,6 +242,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   const appendEvent = yield* makeAppendSteeringEvent;
   const revisionsLeaveSteps = yield* makeRevisionsLeaveSteps;
   const control = yield* FactoryDrainControl.FactoryDrainControl;
+  const constructedLeaseFenceVerifier = yield* Effect.serviceOption(LeaseFenceVerifierPort);
 
   const store = <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -327,6 +329,21 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
         ...input.fence,
       });
       if (!fenceCurrent) return { refusal: "stale_fence", intentRevision } as const;
+      const leaseFenceVerifier = Option.orElse(
+        yield* Effect.serviceOption(LeaseFenceVerifierPort),
+        () => constructedLeaseFenceVerifier,
+      );
+      if (Option.isSome(leaseFenceVerifier)) {
+        const leaseCheck = yield* leaseFenceVerifier.value.verifyLeaseForEffect({
+          requestId: input.requestId,
+          stepId: input.stepId,
+          attemptId: input.attemptId,
+          leaseFence: input.fence.leaseFence,
+          emitterId: input.fence.emitterId,
+          emitterEpoch: input.fence.emitterEpoch,
+        });
+        if (!leaseCheck.valid) return { refusal: "stale_fence", intentRevision } as const;
+      }
     }
     return { refusal: null, intentRevision } as const;
   });

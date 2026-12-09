@@ -89,6 +89,46 @@ import {
   FactoryDecisionsListForRequestResult,
 } from "./factoryDecisionsRpc.ts";
 import {
+  FACTORY_FLEET_WS_METHODS,
+  FactoryFleetDrainWorkerInput,
+  FactoryFleetDrainWorkerResult,
+  FactoryFleetEnrollWorkerInput,
+  FactoryFleetEnrollWorkerResult,
+  FactoryFleetError,
+  FactoryFleetGetRequestPlacementInput,
+  FactoryFleetGetRequestPlacementResult,
+  FactoryFleetGetSchedulerStateInput,
+  FactoryFleetGetSchedulerStateResult,
+  FactoryFleetListLeasesInput,
+  FactoryFleetListLeasesResult,
+  FactoryFleetListWorkersInput,
+  FactoryFleetListWorkersResult,
+  FactoryFleetRevokeWorkerInput,
+  FactoryFleetRevokeWorkerResult,
+  FactoryFleetUpdateLabelsInput,
+  FactoryFleetUpdateLabelsResult,
+} from "./factoryFleet.ts";
+import {
+  FACTORY_ROLES_WS_METHODS,
+  FactoryRolesError,
+  FactoryRolesListProjectMembersInput,
+  FactoryRolesListProjectMembersResult,
+  FactoryRolesRevokeProjectRoleInput,
+  FactoryRolesRevokeProjectRoleResult,
+  FactoryRolesSetProjectRoleInput,
+  FactoryRolesSetProjectRoleResult,
+  FactoryRolesWhoamiInput,
+  FactoryRolesWhoamiResult,
+} from "./factoryRoles.ts";
+import {
+  FACTORY_CHECKPOINT_WS_METHODS,
+  FactoryCheckpointError,
+  FactoryCheckpointsGetInput,
+  FactoryCheckpointsGetResult,
+  FactoryCheckpointsListForRequestInput,
+  FactoryCheckpointsListForRequestResult,
+} from "./factoryCheckpoints.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -2893,6 +2933,91 @@ const WsFactoryDecisionsDecideRpc = Rpc.make(FACTORY_DECISION_WS_METHODS.decide,
   error: factoryDecisionError,
 });
 
+const factoryFleetError = Schema.Union([FactoryFleetError, EnvironmentAuthorizationError]);
+const WsFactoryFleetListWorkersRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.listWorkers, {
+  payload: FactoryFleetListWorkersInput,
+  success: FactoryFleetListWorkersResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetEnrollWorkerRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.enrollWorker, {
+  payload: FactoryFleetEnrollWorkerInput,
+  success: FactoryFleetEnrollWorkerResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetUpdateLabelsRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.updateLabels, {
+  payload: FactoryFleetUpdateLabelsInput,
+  success: FactoryFleetUpdateLabelsResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetDrainWorkerRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.drainWorker, {
+  payload: FactoryFleetDrainWorkerInput,
+  success: FactoryFleetDrainWorkerResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetRevokeWorkerRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.revokeWorker, {
+  payload: FactoryFleetRevokeWorkerInput,
+  success: FactoryFleetRevokeWorkerResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetListLeasesRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.listLeases, {
+  payload: FactoryFleetListLeasesInput,
+  success: FactoryFleetListLeasesResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetGetSchedulerStateRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.getSchedulerState, {
+  payload: FactoryFleetGetSchedulerStateInput,
+  success: FactoryFleetGetSchedulerStateResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetGetRequestPlacementRpc = Rpc.make(
+  FACTORY_FLEET_WS_METHODS.getRequestPlacement,
+  {
+    payload: FactoryFleetGetRequestPlacementInput,
+    success: FactoryFleetGetRequestPlacementResult,
+    error: factoryFleetError,
+  },
+);
+
+const factoryRolesError = Schema.Union([FactoryRolesError, EnvironmentAuthorizationError]);
+const WsFactoryRolesWhoamiRpc = Rpc.make(FACTORY_ROLES_WS_METHODS.whoami, {
+  payload: FactoryRolesWhoamiInput,
+  success: FactoryRolesWhoamiResult,
+  error: factoryRolesError,
+});
+const WsFactoryRolesListProjectMembersRpc = Rpc.make(FACTORY_ROLES_WS_METHODS.listProjectMembers, {
+  payload: FactoryRolesListProjectMembersInput,
+  success: FactoryRolesListProjectMembersResult,
+  error: factoryRolesError,
+});
+const WsFactoryRolesSetProjectRoleRpc = Rpc.make(FACTORY_ROLES_WS_METHODS.setProjectRole, {
+  payload: FactoryRolesSetProjectRoleInput,
+  success: FactoryRolesSetProjectRoleResult,
+  error: factoryRolesError,
+});
+const WsFactoryRolesRevokeProjectRoleRpc = Rpc.make(FACTORY_ROLES_WS_METHODS.revokeProjectRole, {
+  payload: FactoryRolesRevokeProjectRoleInput,
+  success: FactoryRolesRevokeProjectRoleResult,
+  error: factoryRolesError,
+});
+
+const factoryCheckpointError = Schema.Union([
+  FactoryCheckpointError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryCheckpointsListForRequestRpc = Rpc.make(
+  FACTORY_CHECKPOINT_WS_METHODS.listForRequest,
+  {
+    payload: FactoryCheckpointsListForRequestInput,
+    success: FactoryCheckpointsListForRequestResult,
+    error: factoryCheckpointError,
+  },
+);
+const WsFactoryCheckpointsGetRpc = Rpc.make(FACTORY_CHECKPOINT_WS_METHODS.getCheckpoint, {
+  payload: FactoryCheckpointsGetInput,
+  success: FactoryCheckpointsGetResult,
+  error: factoryCheckpointError,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3201,4 +3326,19 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryDecisionsListForRequestRpc,
   WsFactoryDecisionsGetDecisionRpc,
   WsFactoryDecisionsDecideRpc,
+  // C1 shared machine fleet, project roles, and checkpoints
+  WsFactoryFleetListWorkersRpc,
+  WsFactoryFleetEnrollWorkerRpc,
+  WsFactoryFleetUpdateLabelsRpc,
+  WsFactoryFleetDrainWorkerRpc,
+  WsFactoryFleetRevokeWorkerRpc,
+  WsFactoryFleetListLeasesRpc,
+  WsFactoryFleetGetSchedulerStateRpc,
+  WsFactoryFleetGetRequestPlacementRpc,
+  WsFactoryRolesWhoamiRpc,
+  WsFactoryRolesListProjectMembersRpc,
+  WsFactoryRolesSetProjectRoleRpc,
+  WsFactoryRolesRevokeProjectRoleRpc,
+  WsFactoryCheckpointsListForRequestRpc,
+  WsFactoryCheckpointsGetRpc,
 ).middleware(RpcScopeAuthorization);

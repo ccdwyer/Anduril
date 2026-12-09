@@ -3,12 +3,15 @@ import {
   type ArtifactBinding,
   type ArtifactId,
   type CommandId,
+  type FactoryLeaseFence,
   type FactoryRequestId,
   type FactoryRunId,
   type FactoryStepId,
+  type ProjectId,
   type SteeringAuthorId,
   type VerificationArtifact,
   type VerificationArtifactKind,
+  type WorkerId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -34,6 +37,10 @@ export interface RecordArtifactInput {
   readonly binding: ArtifactBinding;
   readonly bytes: Uint8Array;
   readonly recordedAtMs?: number;
+  /** Optional C1 fleet fencing context checked when `LeaseFenceVerifierPort` is active. */
+  readonly leaseFence?: FactoryLeaseFence;
+  readonly workerId?: WorkerId;
+  readonly projectId?: ProjectId;
 }
 
 export interface InvalidateArtifactsInput {

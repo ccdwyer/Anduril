@@ -1,8 +1,11 @@
 import {
+  FACTORY_CHECKPOINT_WS_METHODS,
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
+  FACTORY_FLEET_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
   FACTORY_PREVIEW_WS_METHODS,
+  FACTORY_ROLES_WS_METHODS,
   FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
   FACTORY_WS_METHODS,
@@ -325,6 +328,21 @@ const RPC_AGGREGATES = {
   [FACTORY_DECISION_WS_METHODS.listForRequest]: "factory",
   [FACTORY_DECISION_WS_METHODS.getDecision]: "factory",
   [FACTORY_DECISION_WS_METHODS.decide]: "factory",
+  // C1 shared machine fleet, project roles, and checkpoints
+  [FACTORY_FLEET_WS_METHODS.listWorkers]: "factory",
+  [FACTORY_FLEET_WS_METHODS.enrollWorker]: "factory",
+  [FACTORY_FLEET_WS_METHODS.updateLabels]: "factory",
+  [FACTORY_FLEET_WS_METHODS.drainWorker]: "factory",
+  [FACTORY_FLEET_WS_METHODS.revokeWorker]: "factory",
+  [FACTORY_FLEET_WS_METHODS.listLeases]: "factory",
+  [FACTORY_FLEET_WS_METHODS.getSchedulerState]: "factory",
+  [FACTORY_FLEET_WS_METHODS.getRequestPlacement]: "factory",
+  [FACTORY_ROLES_WS_METHODS.whoami]: "factory",
+  [FACTORY_ROLES_WS_METHODS.listProjectMembers]: "factory",
+  [FACTORY_ROLES_WS_METHODS.setProjectRole]: "factory",
+  [FACTORY_ROLES_WS_METHODS.revokeProjectRole]: "factory",
+  [FACTORY_CHECKPOINT_WS_METHODS.listForRequest]: "factory",
+  [FACTORY_CHECKPOINT_WS_METHODS.getCheckpoint]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

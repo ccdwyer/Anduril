@@ -26,6 +26,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../../config.ts";
 import { ArtifactStoreError, ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
+import { LeaseFenceVerifierPort } from "../../c1/ports/LeaseFenceVerifierPort.ts";
 
 const AMBIENT_ID_PREFIXES = ["snap:", "snapshot:", "ambient:"] as const;
 
@@ -121,6 +122,7 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const evidenceDir = path.resolve(options.evidenceDir);
+  const constructedLeaseFenceVerifier = yield* Effect.serviceOption(LeaseFenceVerifierPort);
 
   const storeError = (artifactId?: string) => (cause: unknown) =>
     isArtifactStoreError(cause)
@@ -191,6 +193,30 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
           ...(input.artifactId === undefined ? {} : { artifactId: input.artifactId }),
           message: `Content SHA-256 mismatch: expected ${binding.contentSha256}, computed ${actualSha}.`,
         });
+      }
+
+      const leaseFenceVerifier = Option.orElse(
+        yield* Effect.serviceOption(LeaseFenceVerifierPort),
+        () => constructedLeaseFenceVerifier,
+      );
+      if (Option.isSome(leaseFenceVerifier)) {
+        const leaseCheck = yield* leaseFenceVerifier.value.verifyWorkerAccessForArtifact({
+          requestId: input.requestId,
+          stepId: input.stepId,
+          attemptId: binding.attemptId,
+          leaseFence: input.leaseFence ?? null,
+          workerId: input.workerId ?? null,
+          projectId: input.projectId ?? null,
+        });
+        if (!leaseCheck.valid) {
+          return yield* new ArtifactStoreError({
+            reason: "not_permitted",
+            ...(input.artifactId === undefined ? {} : { artifactId: input.artifactId }),
+            message:
+              leaseCheck.message ??
+              `Verification artifact write rejected by lease fence (${leaseCheck.reason ?? "stale_fence"}).`,
+          });
+        }
       }
 
       const artifactId = input.artifactId ?? ArtifactId.make(`art:${NodeCrypto.randomUUID()}`);
