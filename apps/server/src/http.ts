@@ -6,6 +6,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  FACTORY_LIVE_VIEWING_HTTP_PREFIX,
   FactoryCheckpointId,
   ProjectId,
   SnapshotId,
@@ -74,6 +75,7 @@ import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EGateways from "./factory/e/ports/EGateways.ts";
+import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -1314,6 +1316,44 @@ const layerFactoryOpsRecoveryHealthRoute = HttpRouter.add(
 export const layerFactoryEOpsRoutes = Layer.mergeAll(
   layerFactoryOpsAuditExportRoute,
   layerFactoryOpsRecoveryHealthRoute,
+);
+
+const LIVE_VIEWING_HTTP_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const handleFactoryLiveViewingHttpRequest = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const gateway = yield* LiveViewingGateways.LiveViewingHttpGateway;
+  const maybeResponse = yield* gateway.handleRequest(request);
+  if (Option.isSome(maybeResponse)) {
+    return maybeResponse.value;
+  }
+  return HttpServerResponse.jsonUnsafe(
+    {
+      error: "not_found",
+      message: `No live viewing route matched ${request.method} ${request.url}.`,
+    },
+    { status: 404, headers: LIVE_VIEWING_HTTP_HEADERS },
+  );
+});
+
+const layerFactoryLiveViewingRootRoute = HttpRouter.add(
+  "*",
+  FACTORY_LIVE_VIEWING_HTTP_PREFIX,
+  handleFactoryLiveViewingHttpRequest,
+);
+
+const layerFactoryLiveViewingWildcardRoute = HttpRouter.add(
+  "*",
+  `${FACTORY_LIVE_VIEWING_HTTP_PREFIX}/*`,
+  handleFactoryLiveViewingHttpRequest,
+);
+
+export const layerFactoryLiveViewingRoutes = Layer.mergeAll(
+  layerFactoryLiveViewingRootRoute,
+  layerFactoryLiveViewingWildcardRoute,
 );
 
 const decodeBuildManifest = Schema.decodeUnknownEffect(

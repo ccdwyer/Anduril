@@ -38,6 +38,7 @@ import {
   FACTORY_FLEET_WS_METHODS,
   FACTORY_IMPROVEMENT_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
+  FACTORY_LIVE_VIEWING_WS_METHODS,
   FACTORY_MEMORY_WS_METHODS,
   FACTORY_ORG_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
@@ -385,6 +386,15 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_IMPROVEMENT_WS_METHODS.startCanary]: AuthOrchestrationOperateScope,
   [FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary]: AuthOrchestrationOperateScope,
   [FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport]: AuthOrchestrationReadScope,
+  // Optional Release · Live Viewing (LV-1..LV-5, off by default per project)
+  [FACTORY_LIVE_VIEWING_WS_METHODS.getProjectSetting]: AuthOrchestrationReadScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.revokeViewer]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.startSession]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.authorizeCaptureSource]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.reportStreamEvent]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState]: AuthOrchestrationReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

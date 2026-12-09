@@ -273,6 +273,26 @@ import {
   FactoryImprovementStartCanaryResult,
 } from "./factoryImprovement.ts";
 import {
+  FACTORY_LIVE_VIEWING_WS_METHODS,
+  FactoryLiveViewingAuthorizeCaptureSourceInput,
+  FactoryLiveViewingAuthorizeCaptureSourceResult,
+  FactoryLiveViewingError,
+  FactoryLiveViewingGetProjectSettingInput,
+  FactoryLiveViewingGetProjectSettingResult,
+  FactoryLiveViewingGetSessionStateInput,
+  FactoryLiveViewingGetSessionStateResult,
+  FactoryLiveViewingIssueViewerGrantInput,
+  FactoryLiveViewingIssueViewerGrantResult,
+  FactoryLiveViewingReportStreamEventInput,
+  FactoryLiveViewingReportStreamEventResult,
+  FactoryLiveViewingRevokeViewerInput,
+  FactoryLiveViewingRevokeViewerResult,
+  FactoryLiveViewingSetProjectEnabledInput,
+  FactoryLiveViewingSetProjectEnabledResult,
+  FactoryLiveViewingStartSessionInput,
+  FactoryLiveViewingStartSessionResult,
+} from "./factoryLiveViewing.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -3552,6 +3572,69 @@ const WsFactoryImprovementGetOutcomeReportRpc = Rpc.make(
   },
 );
 
+const factoryLiveViewingError = Schema.Union([
+  FactoryLiveViewingError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryLiveViewingGetProjectSettingRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.getProjectSetting,
+  {
+    payload: FactoryLiveViewingGetProjectSettingInput,
+    success: FactoryLiveViewingGetProjectSettingResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingSetProjectEnabledRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled,
+  {
+    payload: FactoryLiveViewingSetProjectEnabledInput,
+    success: FactoryLiveViewingSetProjectEnabledResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingIssueViewerGrantRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant,
+  {
+    payload: FactoryLiveViewingIssueViewerGrantInput,
+    success: FactoryLiveViewingIssueViewerGrantResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingRevokeViewerRpc = Rpc.make(FACTORY_LIVE_VIEWING_WS_METHODS.revokeViewer, {
+  payload: FactoryLiveViewingRevokeViewerInput,
+  success: FactoryLiveViewingRevokeViewerResult,
+  error: factoryLiveViewingError,
+});
+const WsFactoryLiveViewingStartSessionRpc = Rpc.make(FACTORY_LIVE_VIEWING_WS_METHODS.startSession, {
+  payload: FactoryLiveViewingStartSessionInput,
+  success: FactoryLiveViewingStartSessionResult,
+  error: factoryLiveViewingError,
+});
+const WsFactoryLiveViewingAuthorizeCaptureSourceRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.authorizeCaptureSource,
+  {
+    payload: FactoryLiveViewingAuthorizeCaptureSourceInput,
+    success: FactoryLiveViewingAuthorizeCaptureSourceResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingReportStreamEventRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.reportStreamEvent,
+  {
+    payload: FactoryLiveViewingReportStreamEventInput,
+    success: FactoryLiveViewingReportStreamEventResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingGetSessionStateRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState,
+  {
+    payload: FactoryLiveViewingGetSessionStateInput,
+    success: FactoryLiveViewingGetSessionStateResult,
+    error: factoryLiveViewingError,
+  },
+);
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3933,4 +4016,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryImprovementStartCanaryRpc,
   WsFactoryImprovementRollbackCanaryRpc,
   WsFactoryImprovementGetOutcomeReportRpc,
+  // Optional Release · Live Viewing (LV-1..LV-5, off by default per project)
+  WsFactoryLiveViewingGetProjectSettingRpc,
+  WsFactoryLiveViewingSetProjectEnabledRpc,
+  WsFactoryLiveViewingIssueViewerGrantRpc,
+  WsFactoryLiveViewingRevokeViewerRpc,
+  WsFactoryLiveViewingStartSessionRpc,
+  WsFactoryLiveViewingAuthorizeCaptureSourceRpc,
+  WsFactoryLiveViewingReportStreamEventRpc,
+  WsFactoryLiveViewingGetSessionStateRpc,
 ).middleware(RpcScopeAuthorization);

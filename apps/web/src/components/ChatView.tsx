@@ -9,6 +9,7 @@ import { FactoryC2Slot } from "../factory/c2/FactoryC2Slot";
 import { FactoryDSlot } from "../factory/d/FactoryDSlot";
 import { FactoryESlot } from "../factory/e/FactoryESlot";
 import { FactoryFSlot } from "../factory/f/FactoryFSlot";
+import { FactoryLiveViewingSlot } from "../factory/liveViewing/FactoryLiveViewingSlot";
 import { FactoryComposerSlot, usesFactoryComposer } from "../factory/steering/FactoryComposerSlot";
 import { FactoryLiftNotice } from "../factory/steering/FactoryLiftNotice";
 import { FactoryStopHolds } from "../factory/steering/FactoryStopHolds";
@@ -4122,6 +4123,10 @@ export default function ChatView(props: ChatViewProps) {
                           projectId={activeThread.projectId}
                         />
                         <FactoryFSlot
+                          environmentId={activeThread.environmentId}
+                          projectId={activeThread.projectId}
+                        />
+                        <FactoryLiveViewingSlot
                           environmentId={activeThread.environmentId}
                           projectId={activeThread.projectId}
                         />

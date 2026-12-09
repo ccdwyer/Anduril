@@ -78,6 +78,7 @@ import {
   FACTORY_FLEET_WS_METHODS,
   FACTORY_IMPROVEMENT_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
+  FACTORY_LIVE_VIEWING_WS_METHODS,
   FACTORY_MEMORY_WS_METHODS,
   FACTORY_ORG_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
@@ -171,6 +172,7 @@ import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EGateways from "./factory/e/ports/EGateways.ts";
 import * as FGateways from "./factory/f/ports/FGateways.ts";
+import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -884,9 +886,14 @@ type FactoryMemoryWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof FACTORY_MEMORY_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+const FACTORY_LIVE_VIEWING_WS_RPC_PREFIXES = ["factory.liveViewing"] as const;
+type FactoryLiveViewingWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof FACTORY_LIVE_VIEWING_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
 type FactoryWsRpc = Exclude<
   Extract<ServerWsRpc, { readonly _tag: `factory.${string}` }>,
-  FactoryOpsWsRpc | FactoryMemoryWsRpc
+  FactoryOpsWsRpc | FactoryMemoryWsRpc | FactoryLiveViewingWsRpc
 >;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
@@ -894,20 +901,32 @@ const isFactoryOpsWsRpc = (rpc: ServerWsRpc): rpc is FactoryOpsWsRpc =>
   FACTORY_OPS_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isFactoryMemoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryMemoryWsRpc =>
   FACTORY_MEMORY_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isFactoryLiveViewingWsRpc = (rpc: ServerWsRpc): rpc is FactoryLiveViewingWsRpc =>
+  FACTORY_LIVE_VIEWING_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isFactoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryWsRpc =>
-  rpc._tag.startsWith("factory.") && !isFactoryOpsWsRpc(rpc) && !isFactoryMemoryWsRpc(rpc);
+  rpc._tag.startsWith("factory.") &&
+  !isFactoryOpsWsRpc(rpc) &&
+  !isFactoryMemoryWsRpc(rpc) &&
+  !isFactoryLiveViewingWsRpc(rpc);
 const isOtherWsRpc = (
   rpc: ServerWsRpc,
-): rpc is Exclude<ServerWsRpc, SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc | FactoryMemoryWsRpc> =>
+): rpc is Exclude<
+  ServerWsRpc,
+  SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc | FactoryMemoryWsRpc | FactoryLiveViewingWsRpc
+> =>
   !isSplitWsRpc(rpc) &&
   !isFactoryWsRpc(rpc) &&
   !isFactoryOpsWsRpc(rpc) &&
-  !isFactoryMemoryWsRpc(rpc);
+  !isFactoryMemoryWsRpc(rpc) &&
+  !isFactoryLiveViewingWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const FactoryWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryWsRpc));
 const FactoryOpsWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryOpsWsRpc));
 const FactoryMemoryWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryMemoryWsRpc));
+const FactoryLiveViewingWsRpcGroup = RpcGroup.make(
+  ...serverWsRpcs.filter(isFactoryLiveViewingWsRpc),
+);
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -1673,6 +1692,7 @@ export const layerWsRpc = (
       const dRpc = yield* DGateways.DRpcGateway;
       const eRpc = yield* EGateways.ERpcGateway;
       const fRpc = yield* FGateways.FRpcGateway;
+      const liveViewingRpc = yield* LiveViewingGateways.LiveViewingRpcGateway;
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2801,6 +2821,22 @@ export const layerWsRpc = (
           fRpc.rollbackCanary(input, currentSession),
         [FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport]: (input) =>
           fRpc.getOutcomeReport(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.getProjectSetting]: (input) =>
+          liveViewingRpc.getProjectSetting(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled]: (input) =>
+          liveViewingRpc.setProjectEnabled(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant]: (input) =>
+          liveViewingRpc.issueViewerGrant(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.revokeViewer]: (input) =>
+          liveViewingRpc.revokeViewer(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.startSession]: (input) =>
+          liveViewingRpc.startSession(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.authorizeCaptureSource]: (input) =>
+          liveViewingRpc.authorizeCaptureSource(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.reportStreamEvent]: (input) =>
+          liveViewingRpc.reportStreamEvent(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState]: (input) =>
+          liveViewingRpc.getSessionState(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
@@ -4323,11 +4359,13 @@ export const layerWsRpc = (
       const factoryHandlers: Pick<typeof handlers, FactoryWsRpc["_tag"]> = handlers;
       const factoryOpsHandlers: Pick<typeof handlers, FactoryOpsWsRpc["_tag"]> = handlers;
       const factoryMemoryHandlers: Pick<typeof handlers, FactoryMemoryWsRpc["_tag"]> = handlers;
+      const factoryLiveViewingHandlers: Pick<typeof handlers, FactoryLiveViewingWsRpc["_tag"]> =
+        handlers;
       const otherHandlers: Pick<
         typeof handlers,
         Exclude<
           ServerWsRpc,
-          SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc | FactoryMemoryWsRpc
+          SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc | FactoryMemoryWsRpc | FactoryLiveViewingWsRpc
         >["_tag"]
       > = handlers;
       return Context.merge(
@@ -4340,7 +4378,10 @@ export const layerWsRpc = (
             yield* FactoryOpsWsRpcGroup.toHandlers(factoryOpsHandlers),
             yield* FactoryMemoryWsRpcGroup.toHandlers(factoryMemoryHandlers),
           ),
-          yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+          Context.merge(
+            yield* FactoryLiveViewingWsRpcGroup.toHandlers(factoryLiveViewingHandlers),
+            yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+          ),
         ),
       );
     }),

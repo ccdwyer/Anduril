@@ -13,6 +13,7 @@ import * as C2Runtime from "../factory/c2/C2Runtime.ts";
 import * as DRuntime from "../factory/d/DRuntime.ts";
 import * as ERuntime from "../factory/e/ERuntime.ts";
 import * as FRuntime from "../factory/f/FRuntime.ts";
+import * as LiveViewingRuntime from "../factory/liveViewing/LiveViewingRuntime.ts";
 import * as AuditLogStore from "../factory/ops/audit/AuditLogStore.ts";
 import * as OrgRolePolicyEngine from "../factory/org/policies/OrgRolePolicyEngine.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
@@ -522,6 +523,7 @@ export const layerProduction = Layer.mergeAll(
     layerFactoryD,
     layerFactoryE,
     layerFactoryF,
+    LiveViewingRuntime.layer,
   ),
   FactoryStockSendGate.layer.pipe(Layer.provide(layerSteeringDependencies)),
   FactoryMonitor.layer.pipe(

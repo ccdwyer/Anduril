@@ -7,6 +7,7 @@ import {
   FACTORY_FLEET_WS_METHODS,
   FACTORY_IMPROVEMENT_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
+  FACTORY_LIVE_VIEWING_WS_METHODS,
   FACTORY_MEMORY_WS_METHODS,
   FACTORY_ORG_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
@@ -410,6 +411,15 @@ const RPC_AGGREGATES = {
   [FACTORY_IMPROVEMENT_WS_METHODS.startCanary]: "factory",
   [FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary]: "factory",
   [FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport]: "factory",
+  // Optional Release · Live Viewing
+  [FACTORY_LIVE_VIEWING_WS_METHODS.getProjectSetting]: "factory",
+  [FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled]: "factory",
+  [FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant]: "factory",
+  [FACTORY_LIVE_VIEWING_WS_METHODS.revokeViewer]: "factory",
+  [FACTORY_LIVE_VIEWING_WS_METHODS.startSession]: "factory",
+  [FACTORY_LIVE_VIEWING_WS_METHODS.authorizeCaptureSource]: "factory",
+  [FACTORY_LIVE_VIEWING_WS_METHODS.reportStreamEvent]: "factory",
+  [FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";
