@@ -530,6 +530,9 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     }
 
     const payloadJson = buildEffectPayload(input, effectType, options);
+    const isEasEffect =
+      effectType === EAS_SUBMIT_EFFECT_TYPE || effectType === EAS_UPDATE_EFFECT_TYPE;
+    const readbackKey = isEasEffect ? computeEasReadbackKey(effectKey) : null;
 
     const claimOutcome = yield* dispatcher
       .claim({
@@ -540,6 +543,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
         attemptId: input.attemptId,
         fence: input.fence,
         payload: payloadJson,
+        readbackKey: readbackKey ?? effectKey,
       })
       .pipe(
         Effect.mapError(
@@ -570,10 +574,6 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           (error) => new FactoryPreviewError({ reason: "store", message: error.message }),
         ),
       );
-
-    const isEasEffect =
-      effectType === EAS_SUBMIT_EFFECT_TYPE || effectType === EAS_UPDATE_EFFECT_TYPE;
-    const readbackKey = isEasEffect ? computeEasReadbackKey(effectKey) : null;
 
     switch (dispatchOutcome._tag) {
       case "Confirmed": {

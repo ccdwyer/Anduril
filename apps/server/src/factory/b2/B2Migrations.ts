@@ -1,22 +1,41 @@
 import * as Effect from "effect/Effect";
-import type * as SqlClient from "effect/sql/SqlClient";
-import type * as SqlError from "effect/sql/SqlError";
+
+import {
+  hasPendingFactoryEvidenceMigrations,
+  runFactoryEvidenceMigrations,
+} from "../evidence/EvidenceMigrations.ts";
+import {
+  hasPendingFactorySnapshotMigrations,
+  runFactorySnapshotMigrations,
+} from "../evidence/snapshots/SnapshotMigrations.ts";
+import {
+  hasPendingFactoryPluginMigrations,
+  runFactoryPluginMigrations,
+} from "../plugins/host/PluginMigrations.ts";
+import {
+  hasPendingFactoryPreviewMigrations,
+  runFactoryPreviewMigrations,
+} from "../preview/PreviewMigrations.ts";
 
 /**
- * Wave 0 entry point for Milestone B2 independent migration ledgers
- * (`factory_evidence_sql_migrations`, `factory_snapshot_sql_migrations`,
- * `factory_plugin_sql_migrations`, `factory_preview_sql_migrations`).
- *
- * Wave 0 starts as a read-only/no-op seam; Wave 2 wires the live ledgers from Builders 1 and 3.
+ * Runs all 4 independent Milestone B2 migration ledgers (evidence, snapshots, plugins, preview).
+ * `hasPendingB2Migrations` stays read-only so `PRAGMA query_only = ON` never takes a write lock.
  */
-export const hasPendingB2Migrations = (): Effect.Effect<
-  boolean,
-  SqlError.SqlError,
-  SqlClient.SqlClient
-> => Effect.succeed(false);
+export const hasPendingB2Migrations = Effect.fn("B2Migrations.hasPendingB2Migrations")(
+  function* () {
+    if (yield* hasPendingFactoryEvidenceMigrations()) return true;
+    if (yield* hasPendingFactorySnapshotMigrations()) return true;
+    if (yield* hasPendingFactoryPluginMigrations()) return true;
+    if (yield* hasPendingFactoryPreviewMigrations()) return true;
+    return false;
+  },
+);
 
-export const runB2Migrations = (): Effect.Effect<
-  ReadonlyArray<readonly [id: number, name: string]>,
-  SqlError.SqlError,
-  SqlClient.SqlClient
-> => Effect.succeed([]);
+export const runB2Migrations = Effect.fn("B2Migrations.runB2Migrations")(function* () {
+  const applied: Array<readonly [id: number, name: string]> = [];
+  applied.push(...(yield* runFactoryEvidenceMigrations()));
+  applied.push(...(yield* runFactorySnapshotMigrations()));
+  applied.push(...(yield* runFactoryPluginMigrations()));
+  applied.push(...(yield* runFactoryPreviewMigrations()));
+  return applied;
+});

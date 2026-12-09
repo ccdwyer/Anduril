@@ -235,16 +235,3 @@ export const layerRpcStub = Layer.succeed(
     ),
   }),
 );
-
-/** Wave 0 stub layer; replaced in Wave 2 with live ArtifactHttpHandler + SnapshotHttpHandler. */
-export const layerMediaStub = Layer.succeed(
-  B2MediaGateway,
-  B2MediaGateway.of({
-    readEvidenceArtifact: Effect.fn("B2MediaGateway.readEvidenceArtifact")(() =>
-      Effect.succeed({ _tag: "NotFound", message: "Evidence media handler is not wired yet." }),
-    ),
-    readAmbientSnapshot: Effect.fn("B2MediaGateway.readAmbientSnapshot")(() =>
-      Effect.succeed({ _tag: "NotFound", message: "Snapshot media handler is not wired yet." }),
-    ),
-  }),
-);
