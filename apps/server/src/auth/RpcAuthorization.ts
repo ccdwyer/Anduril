@@ -34,11 +34,13 @@ import {
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
+  FACTORY_INTAKE_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
   FACTORY_PREVIEW_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
   FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
+  FACTORY_WORKFLOW_COMP_WS_METHODS,
   FACTORY_WS_METHODS,
   RpcScopeAuthorization,
   WS_METHODS,
@@ -318,6 +320,15 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_ROLES_WS_METHODS.revokeProjectRole]: AuthOrchestrationOperateScope,
   [FACTORY_CHECKPOINT_WS_METHODS.listForRequest]: AuthOrchestrationReadScope,
   [FACTORY_CHECKPOINT_WS_METHODS.getCheckpoint]: AuthOrchestrationReadScope,
+  // C2 intake plugins and reusable workflow composition
+  [FACTORY_INTAKE_WS_METHODS.listWorkItems]: AuthOrchestrationReadScope,
+  [FACTORY_INTAKE_WS_METHODS.getWorkItem]: AuthOrchestrationReadScope,
+  [FACTORY_INTAKE_WS_METHODS.submitManualPush]: AuthOrchestrationOperateScope,
+  [FACTORY_INTAKE_WS_METHODS.listCursors]: AuthOrchestrationReadScope,
+  [FACTORY_INTAKE_WS_METHODS.triggerPollNow]: AuthOrchestrationOperateScope,
+  [FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree]: AuthOrchestrationReadScope,
+  [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: AuthOrchestrationOperateScope,
+  [FACTORY_WORKFLOW_COMP_WS_METHODS.listPilotWorkflows]: AuthOrchestrationReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

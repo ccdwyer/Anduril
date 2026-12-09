@@ -17,6 +17,7 @@ import {
 } from "../factory/steering/SteeringMigrations.ts";
 import { hasPendingB2Migrations, runB2Migrations } from "../factory/b2/B2Migrations.ts";
 import { hasPendingC1Migrations, runC1Migrations } from "../factory/c1/C1Migrations.ts";
+import { hasPendingC2Migrations, runC2Migrations } from "../factory/c2/C2Migrations.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -363,7 +364,8 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     (yield* hasPendingFactoryMigrations()) ||
     (yield* hasPendingFactorySteeringMigrations()) ||
     (yield* hasPendingB2Migrations()) ||
-    (yield* hasPendingC1Migrations())
+    (yield* hasPendingC1Migrations()) ||
+    (yield* hasPendingC2Migrations())
   );
 });
 
@@ -454,6 +456,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     if (yield* hasPendingFactorySteeringMigrations()) yield* runFactorySteeringMigrations();
     if (yield* hasPendingB2Migrations()) yield* runB2Migrations();
     if (yield* hasPendingC1Migrations()) yield* runC1Migrations();
+    if (yield* hasPendingC2Migrations()) yield* runC2Migrations();
   }
   return executedMigrations;
 });

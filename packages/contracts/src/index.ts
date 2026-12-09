@@ -91,3 +91,5 @@ export * from "./factoryConnector.ts";
 export * from "./factoryFleet.ts";
 export * from "./factoryRoles.ts";
 export * from "./factoryCheckpoints.ts";
+export * from "./factoryIntake.ts";
+export * from "./factoryWorkflows.ts";

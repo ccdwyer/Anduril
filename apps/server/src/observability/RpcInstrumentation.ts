@@ -3,11 +3,13 @@ import {
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
+  FACTORY_INTAKE_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
   FACTORY_PREVIEW_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
   FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
+  FACTORY_WORKFLOW_COMP_WS_METHODS,
   FACTORY_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
@@ -343,6 +345,15 @@ const RPC_AGGREGATES = {
   [FACTORY_ROLES_WS_METHODS.revokeProjectRole]: "factory",
   [FACTORY_CHECKPOINT_WS_METHODS.listForRequest]: "factory",
   [FACTORY_CHECKPOINT_WS_METHODS.getCheckpoint]: "factory",
+  // C2 intake plugins and reusable workflow composition
+  [FACTORY_INTAKE_WS_METHODS.listWorkItems]: "factory",
+  [FACTORY_INTAKE_WS_METHODS.getWorkItem]: "factory",
+  [FACTORY_INTAKE_WS_METHODS.submitManualPush]: "factory",
+  [FACTORY_INTAKE_WS_METHODS.listCursors]: "factory",
+  [FACTORY_INTAKE_WS_METHODS.triggerPollNow]: "factory",
+  [FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree]: "factory",
+  [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: "factory",
+  [FACTORY_WORKFLOW_COMP_WS_METHODS.listPilotWorkflows]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

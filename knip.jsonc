@@ -48,7 +48,8 @@
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
       ],
-      "ignoreDependencies": ["esbuild"],
+      // `@t3tools/factory-intake-sdk` is pre-wired for C2 Wave 1 replay harnesses in scripts/factory/c2/.
+      "ignoreDependencies": ["esbuild", "@t3tools/factory-intake-sdk"],
       // The `t3` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
     },

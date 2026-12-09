@@ -74,11 +74,13 @@ import {
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
+  FACTORY_INTAKE_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
   FACTORY_PREVIEW_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
   FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
+  FACTORY_WORKFLOW_COMP_WS_METHODS,
   FACTORY_WS_METHODS,
   FactoryActivityError,
   ORCHESTRATION_V2_WS_METHODS,
@@ -158,6 +160,7 @@ import {
 import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
 import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
+import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -1624,6 +1627,7 @@ export const layerWsRpc = (
       const steeringRpc = yield* SteeringRpc.SteeringRpc;
       const b2Rpc = yield* B2Gateways.B2RpcGateway;
       const c1Rpc = yield* C1Gateways.C1RpcGateway;
+      const c2Rpc = yield* C2Gateways.C2RpcGateway;
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2645,6 +2649,23 @@ export const layerWsRpc = (
           c1Rpc.listCheckpointsForRequest(input, currentSession),
         [FACTORY_CHECKPOINT_WS_METHODS.getCheckpoint]: (input) =>
           c1Rpc.getCheckpoint(input, currentSession),
+        // C2 intake plugins and reusable workflow composition
+        [FACTORY_INTAKE_WS_METHODS.listWorkItems]: (input) =>
+          c2Rpc.listWorkItems(input, currentSession),
+        [FACTORY_INTAKE_WS_METHODS.getWorkItem]: (input) =>
+          c2Rpc.getWorkItem(input, currentSession),
+        [FACTORY_INTAKE_WS_METHODS.submitManualPush]: (input) =>
+          c2Rpc.submitManualPush(input, currentSession),
+        [FACTORY_INTAKE_WS_METHODS.listCursors]: (input) =>
+          c2Rpc.listCursors(input, currentSession),
+        [FACTORY_INTAKE_WS_METHODS.triggerPollNow]: (input) =>
+          c2Rpc.triggerPollNow(input, currentSession),
+        [FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree]: (input) =>
+          c2Rpc.getCompositionTree(input, currentSession),
+        [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: (input) =>
+          c2Rpc.cancelNode(input, currentSession),
+        [FACTORY_WORKFLOW_COMP_WS_METHODS.listPilotWorkflows]: (input) =>
+          c2Rpc.listPilotWorkflows(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

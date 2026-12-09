@@ -5,6 +5,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
   FactoryCheckpointId,
+  ProjectId,
   SnapshotId,
   WorkerId,
 } from "@t3tools/contracts";
@@ -29,6 +30,7 @@ import {
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -65,6 +67,7 @@ import {
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
+import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -965,6 +968,101 @@ export const layerFactoryC1FleetRoutes = Layer.mergeAll(
   layerFactoryFleetGetCheckpointBundleRoute,
   layerFactoryFleetPutCheckpointBundleRoute,
 );
+
+const FACTORY_INTAKE_WEBHOOKS_PREFIX = "/api/factory/intake/webhooks/";
+
+const C2_WEBHOOK_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const extractFactoryIntakeWebhookParams = (
+  request: HttpServerRequest.HttpServerRequest,
+): { readonly pluginName: string; readonly projectId: string } | null => {
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return null;
+  const { pathname } = url.value;
+  if (!pathname.startsWith(FACTORY_INTAKE_WEBHOOKS_PREFIX)) return null;
+  const remainder = pathname.slice(FACTORY_INTAKE_WEBHOOKS_PREFIX.length);
+  const parts = remainder.split("/");
+  if (parts.length !== 2) return null;
+  const [rawPluginName, rawProjectId] = parts;
+  if (
+    rawPluginName === undefined ||
+    rawProjectId === undefined ||
+    rawPluginName.length === 0 ||
+    rawProjectId.length === 0
+  ) {
+    return null;
+  }
+  try {
+    const pluginName = decodeURIComponent(rawPluginName).trim();
+    const projectId = decodeURIComponent(rawProjectId).trim();
+    const isSafeSegment = (segment: string) =>
+      segment.length > 0 && !segment.includes("/") && segment !== ".." && segment !== ".";
+    if (!isSafeSegment(pluginName) || !isSafeSegment(projectId)) return null;
+    return { pluginName, projectId };
+  } catch {
+    return null;
+  }
+};
+
+const respondC2WebhookHttp = (result: C2Gateways.C2WebhookHttpResult) => {
+  switch (result._tag) {
+    case "Json":
+      return HttpServerResponse.jsonUnsafe(result.body, {
+        status: result.status,
+        headers: C2_WEBHOOK_HEADERS,
+      });
+    case "Error":
+      return HttpServerResponse.jsonUnsafe(
+        { error: result.code, message: result.message },
+        { status: result.status, headers: C2_WEBHOOK_HEADERS },
+      );
+  }
+};
+
+const layerFactoryIntakeWebhookRoute = HttpRouter.add(
+  "POST",
+  `${FACTORY_INTAKE_WEBHOOKS_PREFIX}:pluginName/:projectId`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const params = extractFactoryIntakeWebhookParams(request);
+    if (params === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_webhook_route", message: "Bad Request" },
+        { status: 400, headers: C2_WEBHOOK_HEADERS },
+      );
+    }
+    // Pass raw body bytes straight to `C2WebhookGateway` before any JSON parsing or DB writes.
+    const rawBodyResult = yield* request.arrayBuffer.pipe(
+      Effect.map((buf) => ({ ok: true as const, bytes: new Uint8Array(buf) })),
+      Effect.orElseSucceed(() => ({ ok: false as const })),
+    );
+    if (!rawBodyResult.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_body", message: "Failed to read webhook body bytes." },
+        { status: 400, headers: C2_WEBHOOK_HEADERS },
+      );
+    }
+    const headers: Record<string, string | undefined> = {};
+    for (const [key, value] of Object.entries(request.headers)) {
+      headers[key] = typeof value === "string" ? value : undefined;
+    }
+    const gateway = yield* C2Gateways.C2WebhookGateway;
+    const receivedAtMs = yield* Clock.currentTimeMillis;
+    const result = yield* gateway.handleWebhook({
+      pluginName: params.pluginName,
+      projectId: ProjectId.make(params.projectId),
+      headers,
+      rawBody: rawBodyResult.bytes,
+      receivedAtMs,
+    });
+    return respondC2WebhookHttp(result);
+  }),
+);
+
+export const layerFactoryC2WebhookRoutes = layerFactoryIntakeWebhookRoute;
 
 const decodeBuildManifest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(

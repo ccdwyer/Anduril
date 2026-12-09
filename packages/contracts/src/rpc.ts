@@ -129,6 +129,30 @@ import {
   FactoryCheckpointsListForRequestResult,
 } from "./factoryCheckpoints.ts";
 import {
+  FACTORY_INTAKE_WS_METHODS,
+  FactoryIntakeError,
+  FactoryIntakeGetWorkItemInput,
+  FactoryIntakeGetWorkItemResult,
+  FactoryIntakeListCursorsInput,
+  FactoryIntakeListCursorsResult,
+  FactoryIntakeListWorkItemsInput,
+  FactoryIntakeListWorkItemsResult,
+  FactoryIntakeSubmitManualPushInput,
+  FactoryIntakeSubmitManualPushResult,
+  FactoryIntakeTriggerPollNowInput,
+  FactoryIntakeTriggerPollNowResult,
+} from "./factoryIntake.ts";
+import {
+  FACTORY_WORKFLOW_COMP_WS_METHODS,
+  FactoryWorkflowCompError,
+  FactoryWorkflowsCancelNodeInput,
+  FactoryWorkflowsCancelNodeResult,
+  FactoryWorkflowsGetCompositionTreeInput,
+  FactoryWorkflowsGetCompositionTreeResult,
+  FactoryWorkflowsListPilotWorkflowsInput,
+  FactoryWorkflowsListPilotWorkflowsResult,
+} from "./factoryWorkflows.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -3018,6 +3042,59 @@ const WsFactoryCheckpointsGetRpc = Rpc.make(FACTORY_CHECKPOINT_WS_METHODS.getChe
   error: factoryCheckpointError,
 });
 
+const factoryIntakeError = Schema.Union([FactoryIntakeError, EnvironmentAuthorizationError]);
+const WsFactoryIntakeListWorkItemsRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.listWorkItems, {
+  payload: FactoryIntakeListWorkItemsInput,
+  success: FactoryIntakeListWorkItemsResult,
+  error: factoryIntakeError,
+});
+const WsFactoryIntakeGetWorkItemRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.getWorkItem, {
+  payload: FactoryIntakeGetWorkItemInput,
+  success: FactoryIntakeGetWorkItemResult,
+  error: factoryIntakeError,
+});
+const WsFactoryIntakeSubmitManualPushRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.submitManualPush, {
+  payload: FactoryIntakeSubmitManualPushInput,
+  success: FactoryIntakeSubmitManualPushResult,
+  error: factoryIntakeError,
+});
+const WsFactoryIntakeListCursorsRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.listCursors, {
+  payload: FactoryIntakeListCursorsInput,
+  success: FactoryIntakeListCursorsResult,
+  error: factoryIntakeError,
+});
+const WsFactoryIntakeTriggerPollNowRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.triggerPollNow, {
+  payload: FactoryIntakeTriggerPollNowInput,
+  success: FactoryIntakeTriggerPollNowResult,
+  error: factoryIntakeError,
+});
+
+const factoryWorkflowCompError = Schema.Union([
+  FactoryWorkflowCompError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryWorkflowsGetCompositionTreeRpc = Rpc.make(
+  FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree,
+  {
+    payload: FactoryWorkflowsGetCompositionTreeInput,
+    success: FactoryWorkflowsGetCompositionTreeResult,
+    error: factoryWorkflowCompError,
+  },
+);
+const WsFactoryWorkflowsCancelNodeRpc = Rpc.make(FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode, {
+  payload: FactoryWorkflowsCancelNodeInput,
+  success: FactoryWorkflowsCancelNodeResult,
+  error: factoryWorkflowCompError,
+});
+const WsFactoryWorkflowsListPilotWorkflowsRpc = Rpc.make(
+  FACTORY_WORKFLOW_COMP_WS_METHODS.listPilotWorkflows,
+  {
+    payload: FactoryWorkflowsListPilotWorkflowsInput,
+    success: FactoryWorkflowsListPilotWorkflowsResult,
+    error: factoryWorkflowCompError,
+  },
+);
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3341,4 +3418,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryRolesRevokeProjectRoleRpc,
   WsFactoryCheckpointsListForRequestRpc,
   WsFactoryCheckpointsGetRpc,
+  // C2 intake plugins and reusable workflow composition
+  WsFactoryIntakeListWorkItemsRpc,
+  WsFactoryIntakeGetWorkItemRpc,
+  WsFactoryIntakeSubmitManualPushRpc,
+  WsFactoryIntakeListCursorsRpc,
+  WsFactoryIntakeTriggerPollNowRpc,
+  WsFactoryWorkflowsGetCompositionTreeRpc,
+  WsFactoryWorkflowsCancelNodeRpc,
+  WsFactoryWorkflowsListPilotWorkflowsRpc,
 ).middleware(RpcScopeAuthorization);
