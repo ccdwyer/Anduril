@@ -1,0 +1,251 @@
+{
+  "schemaVersion": 1,
+  "suiteVersion": "b2-7-v1",
+  "totalCases": 40,
+  "webBrokenCount": 10,
+  "webGoodCount": 10,
+  "iosBrokenCount": 10,
+  "iosGoodCount": 10,
+  "entries": [
+    {
+      "caseId": "case-web-01",
+      "platform": "web",
+      "commitmentSha256": "d9a232f46f30ff4433a702ca301e11039cf795ee0fbfd2f380f530b40cf3d0bc",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0wMSIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiIwM2FiNDdhOTA1MmM3NmQ0In0="
+    },
+    {
+      "caseId": "case-web-02",
+      "platform": "web",
+      "commitmentSha256": "da7edc6560177c980faa77d49fe5540946ce7f7ca60601c300cfdff9c30df12f",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0wMiIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6Indyb25nX3RleHRfdmFsdWUiLCJzYWx0IjoiZTQ3MDk3NzExNTgxZThjNSJ9"
+    },
+    {
+      "caseId": "case-web-03",
+      "platform": "web",
+      "commitmentSha256": "07f5c99eda31439016a43c1ed601b1d220efafbed19e4203233c76796c17f2f5",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0wMyIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImJyb2tlbl9pbnRlcmFjdGl2ZV9zdGF0ZSIsInNhbHQiOiJmNTkzNzI3MGU2ODMzNjk5In0="
+    },
+    {
+      "caseId": "case-web-04",
+      "platform": "web",
+      "commitmentSha256": "7d2fb8a3cdfbe58a8b63d1df882bffd4c8c4e7e7e75d7275ea61b6c09ef5db25",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0wNCIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiJhYTE4ODEyNTlmODRiY2IwIn0="
+    },
+    {
+      "caseId": "case-web-05",
+      "platform": "web",
+      "commitmentSha256": "0ba8bc8268c14b56d4b2e8e64542fda5929b78fbb1a7ee9871591c772035c8f5",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0wNSIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6Im1pc3NpbmdfcmVxdWlyZWRfZWxlbWVudCIsInNhbHQiOiJmMWRhMjM4ZjdiM2M4NTE3In0="
+    },
+    {
+      "caseId": "case-web-06",
+      "platform": "web",
+      "commitmentSha256": "21b7f9517f6686bff5064b4e0e406ebdd6266ef6e113dfbfdf2279e85117f803",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0wNiIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiJiZDM3ZmMzMTU2YzZkZTRkIn0="
+    },
+    {
+      "caseId": "case-web-07",
+      "platform": "web",
+      "commitmentSha256": "c9695648216786a968914d537ef261580ffc228a321525ef3ce86a7ab6f3a30c",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0wNyIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImJyb2tlbl9yb3V0ZV9uYXZpZ2F0aW9uIiwic2FsdCI6IjViYTRmZTg3Y2MyNTFjOTMifQ=="
+    },
+    {
+      "caseId": "case-web-08",
+      "platform": "web",
+      "commitmentSha256": "e0a57a05b8ea289a35064d3197c61c0a50b41fdbe9a51863bf8f51214e114f85",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0wOCIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiI3MDhjNTA2NThlZmE1ZjMzIn0="
+    },
+    {
+      "caseId": "case-web-09",
+      "platform": "web",
+      "commitmentSha256": "500b040ee4aabd7f1b7bf5682a3eeb79a437eb6b27942d08ed8f79f4dc372411",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0wOSIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImludmVydGVkX2Zvcm1fdmFsaWRhdGlvbiIsInNhbHQiOiJiYmUxNGUyZGYxYjJiNDM1In0="
+    },
+    {
+      "caseId": "case-web-10",
+      "platform": "web",
+      "commitmentSha256": "983ce87e383480a9fe0fab371d0da1c37916522e16e1d9e24c5d5f5c33ebb820",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0xMCIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiI0NDFkMDhkZjhjNWY0NzBkIn0="
+    },
+    {
+      "caseId": "case-web-11",
+      "platform": "web",
+      "commitmentSha256": "334910e2aff0207e7c95432a3b3a2179f15fbebebf6bb87e71fa599de89c4520",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0xMSIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6InVuaGFuZGxlZF9ydW50aW1lX2NyYXNoIiwic2FsdCI6ImVmNzQ5YzFjMWZiMmFhOTkifQ=="
+    },
+    {
+      "caseId": "case-web-12",
+      "platform": "web",
+      "commitmentSha256": "c706f73ac63606a1b10859d383a9b70182cd5110f8cb6e197f45e1463ffdca4d",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0xMiIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiI1NGU1OGEwMzU1YTNiZDAyIn0="
+    },
+    {
+      "caseId": "case-web-13",
+      "platform": "web",
+      "commitmentSha256": "5bbefe804e1de3269d5641c4fc7b5d1e5239a55653ef76311e4279c8bef365de",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0xMyIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6InN0YWxlX3dyb25nX2NhbGN1bGF0aW9uIiwic2FsdCI6IjAwYWY1OTc4NGRlODQxNjEifQ=="
+    },
+    {
+      "caseId": "case-web-14",
+      "platform": "web",
+      "commitmentSha256": "d2848d9cd8409beecf8109222851b6f9d034742f4da19a20bd153c896e3f2e0a",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0xNCIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiJjOWZhZDM5ZGM1MGZhZGU4In0="
+    },
+    {
+      "caseId": "case-web-15",
+      "platform": "web",
+      "commitmentSha256": "3acbf6669908575be54f4f3b6c8b4a52759461dc460c296b6f28ca0442a7a5a4",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0xNSIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImFjY2Vzc2liaWxpdHlfZGlzYWJsZWRfZGVmZWN0Iiwic2FsdCI6IjNkOTIxNjg4ZWU2NTk0NWYifQ=="
+    },
+    {
+      "caseId": "case-web-16",
+      "platform": "web",
+      "commitmentSha256": "2f5907dae2d5ba00a96b11720ad38ddd740234625bdbd5927f2b387ee0b2bcd9",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0xNiIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiJjMjg0YzFhMzkwYTMwYTZhIn0="
+    },
+    {
+      "caseId": "case-web-17",
+      "platform": "web",
+      "commitmentSha256": "e97b8e841c6cc13857839ad6c5e49dd3113c7faaf6e2720c7c65b98a147e5f6e",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0xNyIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImxheW91dF9vdmVyZmxvd19oaWRkZW5fY3RhIiwic2FsdCI6ImEyZGViMzQ0ZWI1Y2I5OTUifQ=="
+    },
+    {
+      "caseId": "case-web-18",
+      "platform": "web",
+      "commitmentSha256": "0d093bd43ae7ca614d1c10da0cf22e45a74e9fbff45135baa51d8fa3d92dc3fd",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0xOCIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiI0NTU5ZDkzZDIxZDYwNjIxIn0="
+    },
+    {
+      "caseId": "case-web-19",
+      "platform": "web",
+      "commitmentSha256": "5064d60fded0d47db8137dd41ef2da899ba16b7da37858fcb804a36ffb6c90ae",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0xOSIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImJyb2tlbl9wZXJzaXN0ZW5jZV9yZXNldCIsInNhbHQiOiIyZjVkNjM1YmVhNjczZjI5In0="
+    },
+    {
+      "caseId": "case-web-20",
+      "platform": "web",
+      "commitmentSha256": "b392e28ba4ccf87cfeaef7a4a59b94ef65bca49473a5e96e5440d7b27bdd583b",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLXdlYi0yMCIsInBsYXRmb3JtIjoid2ViIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiIxZjQ4OGM2ZGY2MDlhZmY5In0="
+    },
+    {
+      "caseId": "case-ios-01",
+      "platform": "ios",
+      "commitmentSha256": "755fc58561e9a2531c02a41aef11e14b63376ad4855d1f79210a1102a8b779a0",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0wMSIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6Indyb25nX3RleHRfdmFsdWUiLCJzYWx0IjoiOTljYTU3ZmViODdkOTI5ZCJ9"
+    },
+    {
+      "caseId": "case-ios-02",
+      "platform": "ios",
+      "commitmentSha256": "46af7dab8af7ad005aae91245b91d1d4266cef082d41d951399bee8e4ec88032",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0wMiIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiIzNDJlYzI2OGEwZTMyZjNlIn0="
+    },
+    {
+      "caseId": "case-ios-03",
+      "platform": "ios",
+      "commitmentSha256": "798aa65fa3c91e677fc2d6114f6241b0709169a94316b6e9d15af1ae32ffd01c",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0wMyIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiI4ZTkyMDlkMzMzMzE5YjA2In0="
+    },
+    {
+      "caseId": "case-ios-04",
+      "platform": "ios",
+      "commitmentSha256": "db31dc625b8c2312ff67d077fb874b35dd0b8cc66fc0f62ffae6f62a9046db8c",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0wNCIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImJyb2tlbl9pbnRlcmFjdGl2ZV9zdGF0ZSIsInNhbHQiOiIzZDkzOGUzNGE5NTRhYjZlIn0="
+    },
+    {
+      "caseId": "case-ios-05",
+      "platform": "ios",
+      "commitmentSha256": "352acc9765f77bc648f7e222ae7c6e969d7235b7b5951e429d899f0a4b288197",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0wNSIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6Im1pc3NpbmdfcmVxdWlyZWRfZWxlbWVudCIsInNhbHQiOiI1NjE2MDcwMWQ5NTkwMTA2In0="
+    },
+    {
+      "caseId": "case-ios-06",
+      "platform": "ios",
+      "commitmentSha256": "1d46c1bf890a0a2b6b4c8c35b01811f1d30c4513c7e84e62032f895119e24f92",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0wNiIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiI3ODExNjE4ZjIzZjc0ZTQ1In0="
+    },
+    {
+      "caseId": "case-ios-07",
+      "platform": "ios",
+      "commitmentSha256": "639537b23d80bc89213fed71fe1e2bb4528cf28aa38e039419e3b4f04e3cdf1b",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0wNyIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiJmNmQxNTUwNDAxMzczM2EzIn0="
+    },
+    {
+      "caseId": "case-ios-08",
+      "platform": "ios",
+      "commitmentSha256": "4fe56fa433f43237bc9b7c1323dd3a9909c17fdec377de265d368ce7c671cebd",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0wOCIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImJyb2tlbl9yb3V0ZV9uYXZpZ2F0aW9uIiwic2FsdCI6IjU1NTA1OTI1Zjk3MzgwYjcifQ=="
+    },
+    {
+      "caseId": "case-ios-09",
+      "platform": "ios",
+      "commitmentSha256": "e87443f03cdec4ee9ec159fe00cbde25814ee01ef971097638797c5a788d3417",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0wOSIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImludmVydGVkX2Zvcm1fdmFsaWRhdGlvbiIsInNhbHQiOiIyNmQwNTZhZjg4YzZmZDQyIn0="
+    },
+    {
+      "caseId": "case-ios-10",
+      "platform": "ios",
+      "commitmentSha256": "72e13cc8016350771069b391d7902b1f82252c59938c34ab1dc3d219f4f87a28",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0xMCIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiI5OTM5MWUyM2Q2N2MyYTljIn0="
+    },
+    {
+      "caseId": "case-ios-11",
+      "platform": "ios",
+      "commitmentSha256": "4e478ed40dcac1706021abf8ce75484cbebd9db3a0a3a4b9f539d4c2c2c63795",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0xMSIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6InVuaGFuZGxlZF9ydW50aW1lX2NyYXNoIiwic2FsdCI6IjVmOWYyNWYyMjdmM2UxODUifQ=="
+    },
+    {
+      "caseId": "case-ios-12",
+      "platform": "ios",
+      "commitmentSha256": "4034cea2b17ce188d3277d3c8b81430cb2bc0467eb43df06c279481d6aa656a7",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0xMiIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiI1OGQ1Y2Y4NTBkNGZhODRiIn0="
+    },
+    {
+      "caseId": "case-ios-13",
+      "platform": "ios",
+      "commitmentSha256": "2572e12aa448a94c0f1a7a138b3adfa2e3ab4f8f623a3c620365cbcd525710e2",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0xMyIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiJjNmQ3NWUxMmE1NmY2MzM5In0="
+    },
+    {
+      "caseId": "case-ios-14",
+      "platform": "ios",
+      "commitmentSha256": "b302b785ae290bc3957db84e8be351db1ba68b9661ab7aaf8b033c5119a3af98",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0xNCIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6InN0YWxlX3dyb25nX2NhbGN1bGF0aW9uIiwic2FsdCI6IjhhZGE5ZmQ2MWFlYmFmMmEifQ=="
+    },
+    {
+      "caseId": "case-ios-15",
+      "platform": "ios",
+      "commitmentSha256": "68eeb6dcc4f6d81e3efb9a83efe28e03b3ab311e9fa87d417910cd11e9157415",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0xNSIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImFjY2Vzc2liaWxpdHlfZGlzYWJsZWRfZGVmZWN0Iiwic2FsdCI6ImZkNjI4OTIwM2NiMTFkMDgifQ=="
+    },
+    {
+      "caseId": "case-ios-16",
+      "platform": "ios",
+      "commitmentSha256": "69efdc31bb0bcb4de79e7ded917065f2bf1da63d8393922cde536eb5b2e518ae",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0xNiIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiJmZDk1MGYyN2Q1YmE4MjA0In0="
+    },
+    {
+      "caseId": "case-ios-17",
+      "platform": "ios",
+      "commitmentSha256": "5a2161643eea48912e277a266a16093b656397e8793e0eced2de62ae22792937",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0xNyIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImxheW91dF9vdmVyZmxvd19oaWRkZW5fY3RhIiwic2FsdCI6ImU4MTM0ODY3N2Q2MDZhNTYifQ=="
+    },
+    {
+      "caseId": "case-ios-18",
+      "platform": "ios",
+      "commitmentSha256": "4b16edbb290b1a3b7f89de0dfce3f616d72c8e185311c9485b6e5d103afb8b5d",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0xOCIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiI4MTA5MmM0MWJjYTRlMTIwIn0="
+    },
+    {
+      "caseId": "case-ios-19",
+      "platform": "ios",
+      "commitmentSha256": "7b100235dc8c62d05dbba4b71a48709979b3f98cfa056c948d2d23c993d38ff2",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0xOSIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6Imdvb2QiLCJmYWlsdXJlQ2xhc3MiOm51bGwsInNhbHQiOiJhZWViZjdlNDE3ODdiMzYzIn0="
+    },
+    {
+      "caseId": "case-ios-20",
+      "platform": "ios",
+      "commitmentSha256": "4361bcdd0b3bed957beb755e2b962d33843f7038f0fe11c4f8f1c1744bd2e0ed",
+      "sealedPayloadBase64": "eyJjYXNlSWQiOiJjYXNlLWlvcy0yMCIsInBsYXRmb3JtIjoiaW9zIiwiZXhwZWN0ZWRMYWJlbCI6ImJyb2tlbiIsImZhaWx1cmVDbGFzcyI6ImJyb2tlbl9wZXJzaXN0ZW5jZV9yZXNldCIsInNhbHQiOiI5Mjk4ZWY0MGI2YzMyNzEwIn0="
+    }
+  ]
+}
