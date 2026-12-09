@@ -1,0 +1,255 @@
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  FactoryProvidersError,
+  type FactoryProvidersGetHarnessProfileInput,
+  type FactoryProvidersGetHarnessProfileResult,
+  type FactoryProvidersListMatrixInput,
+  type FactoryProvidersListMatrixResult,
+  type FactoryProvidersSetDeploymentEnabledInput,
+  type FactoryProvidersSetDeploymentEnabledResult,
+  NonNegativeInt,
+  SteeringAuthorId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import type { ERpcSession } from "../e/ports/EGateways.ts";
+import {
+  HarnessCapabilityPolicyPort,
+  type HarnessCapabilityPolicyPortError,
+} from "../e/ports/HarnessCapabilityPolicyPort.ts";
+import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
+
+/**
+ * Milestone E (`E-2` / `E-13`) WS RPC handler for `FACTORY_PROVIDERS_WS_METHODS`
+ * (`listCompatibilityMatrix`, `getHarnessProfile`, `setDeploymentProviderEnabled`).
+ */
+export class ProvidersRpc extends Context.Service<
+  ProvidersRpc,
+  {
+    readonly listCompatibilityMatrix: (
+      input: FactoryProvidersListMatrixInput,
+      session: ERpcSession,
+    ) => Effect.Effect<FactoryProvidersListMatrixResult, FactoryProvidersError>;
+    readonly getHarnessProfile: (
+      input: FactoryProvidersGetHarnessProfileInput,
+      session: ERpcSession,
+    ) => Effect.Effect<FactoryProvidersGetHarnessProfileResult, FactoryProvidersError>;
+    readonly setDeploymentProviderEnabled: (
+      input: FactoryProvidersSetDeploymentEnabledInput,
+      session: ERpcSession,
+    ) => Effect.Effect<FactoryProvidersSetDeploymentEnabledResult, FactoryProvidersError>;
+  }
+>()("t3/factory/providers/ProvidersRpc") {}
+
+const mapPolicyError = (err: HarnessCapabilityPolicyPortError): FactoryProvidersError => {
+  switch (err.reason) {
+    case "not_found":
+      return new FactoryProvidersError({ reason: "not_found", message: err.message });
+    case "noninteractive_builder_forbidden":
+      return new FactoryProvidersError({
+        reason: "noninteractive_builder_forbidden",
+        message: err.message,
+      });
+    case "provider_disabled":
+      return new FactoryProvidersError({ reason: "provider_disabled", message: err.message });
+    case "unsupported_role":
+    case "invalid_input":
+      return new FactoryProvidersError({ reason: "invalid_input", message: err.message });
+    case "store":
+      return new FactoryProvidersError({ reason: "store", message: err.message });
+  }
+};
+
+const hasOperateScope = (session: ERpcSession): boolean =>
+  session.scopes.includes(AuthOrchestrationOperateScope) ||
+  session.scopes.includes(AuthProvidersManageScope);
+
+const make = Effect.gen(function* () {
+  const policy = yield* HarnessCapabilityPolicyPort;
+  const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveOrgRolePolicy = () =>
+    Effect.serviceOption(OrgRolePolicyPort).pipe(
+      Effect.map((current) => Option.orElse(current, () => constructedOrgRolePolicy)),
+    );
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((current) => Option.orElse(current, () => constructedProjectRoles)),
+    );
+
+  const requireNonMcpSession = (session: ERpcSession) => {
+    if (session.subject === MCP_CLIENT_SUBJECT) {
+      return Effect.fail(
+        new FactoryProvidersError({
+          reason: "not_permitted",
+          message: "MCP client tokens are not permitted to access provider compatibility RPCs.",
+        }),
+      );
+    }
+    return Effect.void;
+  };
+
+  const requireProviderAdmin = Effect.fn("ProvidersRpc.requireProviderAdmin")(function* (
+    input: FactoryProvidersSetDeploymentEnabledInput,
+    session: ERpcSession,
+  ) {
+    yield* requireNonMcpSession(session);
+    if (!hasOperateScope(session)) {
+      return yield* new FactoryProvidersError({
+        reason: "not_permitted",
+        family: input.family,
+        ...(input.os !== undefined ? { os: input.os } : {}),
+        message:
+          "Operator or provider-management scope is required to toggle deployment providers.",
+      });
+    }
+
+    const projectRolesOpt = yield* resolveProjectRoles();
+    if (Option.isSome(projectRolesOpt)) {
+      const principalOpt = yield* projectRolesOpt.value.resolveActor(session).pipe(
+        Effect.mapError(
+          (err) =>
+            new FactoryProvidersError({
+              reason: "store",
+              message: `Failed to resolve caller principal: ${err.message}`,
+            }),
+        ),
+      );
+      if (Option.isSome(principalOpt)) {
+        const principal = principalOpt.value;
+        const isGlobalOrProjectAdmin =
+          principal.globalOperator ||
+          Object.values(principal.rolesByProject).some(
+            (roles) => roles.includes("operator") || roles.includes("owner"),
+          );
+        if (!isGlobalOrProjectAdmin) {
+          return yield* new FactoryProvidersError({
+            reason: "not_permitted",
+            family: input.family,
+            ...(input.os !== undefined ? { os: input.os } : {}),
+            message: `Actor ${principal.actorId} requires operator or owner role to modify deployment provider flags.`,
+          });
+        }
+      }
+    }
+
+    if (input.projectId !== undefined) {
+      const orgPolicyOpt = yield* resolveOrgRolePolicy();
+      if (Option.isSome(orgPolicyOpt)) {
+        const subject = session.subject.trim();
+        if (subject.length === 0) {
+          return yield* new FactoryProvidersError({
+            reason: "not_permitted",
+            family: input.family,
+            message:
+              "Authenticated subject is required for project-scoped provider policy changes.",
+          });
+        }
+        const decision = yield* orgPolicyOpt.value
+          .authorize({
+            actorId: SteeringAuthorId.make(subject),
+            projectId: input.projectId,
+            action: "manage_fleet",
+          })
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new FactoryProvidersError({
+                  reason: "store",
+                  message: `Org role authorization check failed: ${err.message}`,
+                }),
+            ),
+          );
+        if (!decision.allowed) {
+          return yield* new FactoryProvidersError({
+            reason: "not_permitted",
+            family: input.family,
+            ...(input.os !== undefined ? { os: input.os } : {}),
+            message:
+              decision.reason ??
+              `Actor ${subject} is not permitted to toggle deployment providers on project ${input.projectId}.`,
+          });
+        }
+      }
+    }
+  });
+
+  const listCompatibilityMatrix = Effect.fn("ProvidersRpc.listCompatibilityMatrix")(function* (
+    input: FactoryProvidersListMatrixInput,
+    session: ERpcSession,
+  ) {
+    yield* requireNonMcpSession(session);
+    const rows = yield* policy
+      .listMatrixRows({
+        ...(input.family !== undefined ? { family: input.family } : {}),
+        ...(input.os !== undefined ? { os: input.os } : {}),
+        ...(input.enabledOnly !== undefined ? { enabledOnly: input.enabledOnly } : {}),
+      })
+      .pipe(Effect.mapError(mapPolicyError));
+    const generatedAtMs = yield* Clock.currentTimeMillis;
+    return {
+      rows: [...rows],
+      generatedAtMs: NonNegativeInt.make(generatedAtMs),
+    } satisfies FactoryProvidersListMatrixResult;
+  });
+
+  const getHarnessProfile = Effect.fn("ProvidersRpc.getHarnessProfile")(function* (
+    input: FactoryProvidersGetHarnessProfileInput,
+    session: ERpcSession,
+  ) {
+    yield* requireNonMcpSession(session);
+    const rowOpt = yield* policy
+      .getHarnessProfile({
+        family: input.family,
+        os: input.os,
+        ...(input.harnessName !== undefined ? { harnessName: input.harnessName } : {}),
+      })
+      .pipe(Effect.mapError(mapPolicyError));
+    return {
+      row: Option.isSome(rowOpt) ? rowOpt.value : null,
+    } satisfies FactoryProvidersGetHarnessProfileResult;
+  });
+
+  const setDeploymentProviderEnabled = Effect.fn("ProvidersRpc.setDeploymentProviderEnabled")(
+    function* (input: FactoryProvidersSetDeploymentEnabledInput, session: ERpcSession) {
+      yield* requireProviderAdmin(input, session);
+      const updatedAtMs = yield* Clock.currentTimeMillis;
+      const updatedRows = yield* policy
+        .setDeploymentProviderEnabled({
+          family: input.family,
+          ...(input.os !== undefined ? { os: input.os } : {}),
+          enabled: input.enabled,
+          updatedAtMs,
+        })
+        .pipe(Effect.mapError(mapPolicyError));
+      return {
+        family: input.family,
+        os: input.os ?? null,
+        enabled: input.enabled,
+        updatedRows: [...updatedRows],
+        updatedAtMs: NonNegativeInt.make(updatedAtMs),
+      } satisfies FactoryProvidersSetDeploymentEnabledResult;
+    },
+  );
+
+  return ProvidersRpc.of({
+    listCompatibilityMatrix,
+    getHarnessProfile,
+    setDeploymentProviderEnabled,
+  });
+});
+
+/** Live `ProvidersRpc` Effect Layer for Milestone E Wave 2 `ERpcGateway` wiring. */
+export const layer: Layer.Layer<ProvidersRpc, never, HarnessCapabilityPolicyPort> = Layer.effect(
+  ProvidersRpc,
+  make,
+);
