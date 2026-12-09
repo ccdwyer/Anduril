@@ -29,6 +29,10 @@ import * as OutboundEffectSender from "./OutboundEffectSender.ts";
 import { makeRevisionsLeaveSteps } from "./revisionScope.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
+import {
+  OutboundSenderRegistryPort,
+  type RegisteredOutboundEffectHandler,
+} from "../b2/ports/OutboundSenderRegistryPort.ts";
 
 /** A send with no answer by then is ambiguous: it may or may not have happened. */
 export const DEFAULT_SEND_TIMEOUT_MS = 60_000;
@@ -74,6 +78,24 @@ export interface OutboundEffectRequest {
   /** The lease, emitter and turn the request came from. */
   readonly fence: OutboundFence;
   readonly payload: string;
+  /** Optional B2-10 durable readback lookup key recorded with the effect claim. */
+  readonly readbackKey?: string | null;
+}
+
+export interface OutboundEffectRecord {
+  readonly effectKey: SteeringEffectKey;
+  readonly effectType: string;
+  readonly requestId: FactoryRequestId;
+  readonly stepId: FactoryStepId;
+  readonly attemptId: FactoryAttemptId;
+  readonly intentRevision: FactoryIntentRevision;
+  readonly state: SteeringEffectState;
+  readonly claim: number;
+  readonly remoteRef: string | null;
+  readonly outcome: "sent" | "not_sent" | null;
+  readonly settledBy: "readback" | "remote_rejected" | "person" | "send_check" | null;
+  readonly readbackKey: string | null;
+  readonly readbackConfirmedAt: string | null;
 }
 
 export type OutboundClaimOutcome =
@@ -153,6 +175,16 @@ export class OutboundDispatcher extends Context.Service<
       readonly outcome: "sent" | "not_sent";
       readonly actor: SteeringAuthorId;
     }) => Effect.Effect<{ readonly resolved: boolean }, DispatchError | OutboundResolveRefused>;
+    /** B2-10: read the persisted effect record including `readbackKey` and `readbackConfirmedAt`. */
+    readonly getEffect: (
+      effectKey: SteeringEffectKey,
+    ) => Effect.Effect<Option.Option<OutboundEffectRecord>, DispatchError>;
+    /** B2-10: record or update the remote readback key (and optional confirmation timestamp). */
+    readonly recordReadbackKey: (input: {
+      readonly effectKey: SteeringEffectKey;
+      readonly readbackKey: string;
+      readonly confirmedAt?: string | null;
+    }) => Effect.Effect<boolean, DispatchError>;
   }
 >()("t3/factory/steering/OutboundDispatcher") {}
 
@@ -167,7 +199,12 @@ interface EffectRow {
   readonly payload_json: string;
   readonly state: SteeringEffectState;
   readonly claim: number;
+  readonly remote_ref: string | null;
+  readonly outcome: "sent" | "not_sent" | null;
+  readonly settled_by: "readback" | "remote_rejected" | "person" | "send_check" | null;
   readonly idempotent_retry: "pending" | "rejected" | null;
+  readonly readback_key: string | null;
+  readonly readback_confirmed_at: string | null;
 }
 
 const fenceJson = Schema.fromJsonString(OutboundFence);
@@ -219,9 +256,26 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   const readEffect = (effectKey: string) =>
     sql<EffectRow>`
       SELECT effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
-             fence_json, payload_json, state, claim, idempotent_retry
+             fence_json, payload_json, state, claim, remote_ref, outcome, settled_by,
+             idempotent_retry, readback_key, readback_confirmed_at
       FROM factory_steering_effects WHERE effect_key = ${effectKey}
     `.pipe(Effect.map(([row]) => row));
+
+  const recordOf = (row: EffectRow): OutboundEffectRecord => ({
+    effectKey: SteeringEffectKey.make(row.effect_key),
+    effectType: row.effect_type,
+    requestId: FactoryRequestId.make(row.request_id),
+    stepId: FactoryStepId.make(row.step_id),
+    attemptId: FactoryAttemptId.make(row.attempt_id),
+    intentRevision: FactoryIntentRevision.make(row.intent_revision),
+    state: row.state,
+    claim: row.claim,
+    remoteRef: row.remote_ref,
+    outcome: row.outcome,
+    settledBy: row.settled_by,
+    readbackKey: row.readback_key,
+    readbackConfirmedAt: row.readback_confirmed_at,
+  });
 
   const eventFor = (row: { readonly request_id: string; readonly step_id: string }) => ({
     requestId: FactoryRequestId.make(row.request_id),
@@ -334,10 +388,12 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     remoteRef: string | null,
   ) {
     const now = DateTime.formatIso(yield* DateTime.now);
+    const readbackConfirmedAt = settledBy === "readback" ? now : null;
     const changed = yield* sql`
         UPDATE factory_steering_effects
         SET state = 'reconciled', outcome = ${outcome}, settled_by = ${settledBy},
-            remote_ref = COALESCE(${remoteRef}, remote_ref), finished_at = ${now}
+            remote_ref = COALESCE(${remoteRef}, remote_ref), finished_at = ${now},
+            readback_confirmed_at = COALESCE(${readbackConfirmedAt}, readback_confirmed_at)
         WHERE effect_key = ${row.effect_key} AND state = ${from} AND claim = ${row.claim}
         RETURNING effect_key
       `;
@@ -409,14 +465,16 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
       return { _tag: "Refused", reason: refusal } as const;
     }
     const now = DateTime.formatIso(yield* DateTime.now);
+    const readbackKey = request.readbackKey ?? null;
     const inserted = yield* sql`
               INSERT INTO factory_steering_effects (
                 effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
-                fence_json, payload_json, state, claim, claimed_at
+                fence_json, payload_json, state, claim, claimed_at, readback_key
               ) VALUES (
                 ${request.effectKey}, ${request.effectType}, ${request.requestId},
                 ${request.stepId}, ${request.attemptId}, ${intentRevision},
-                ${encodeFenceJson(request.fence)}, ${request.payload}, 'claimed', 1, ${now}
+                ${encodeFenceJson(request.fence)}, ${request.payload}, 'claimed', 1, ${now},
+                ${readbackKey}
               )
               ON CONFLICT (effect_key) DO NOTHING
               RETURNING effect_key
@@ -524,7 +582,8 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
             UPDATE factory_steering_effects SET send_started_at = ${now}
             WHERE effect_key = ${effectKey} AND state = 'claimed' AND send_started_at IS NULL
             RETURNING effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
-                      fence_json, payload_json, state, claim, idempotent_retry
+                      fence_json, payload_json, state, claim, remote_ref, outcome, settled_by,
+                      idempotent_retry, readback_key, readback_confirmed_at
           `;
               if (row === undefined) {
                 const current = yield* readEffect(effectKey);
@@ -765,6 +824,26 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     );
   });
 
+  const getEffect: OutboundDispatcher["Service"]["getEffect"] = Effect.fn(
+    "OutboundDispatcher.getEffect",
+  )(function* (effectKey) {
+    const row = yield* store(readEffect(effectKey));
+    return row === undefined ? Option.none() : Option.some(recordOf(row));
+  });
+
+  const recordReadbackKey: OutboundDispatcher["Service"]["recordReadbackKey"] = Effect.fn(
+    "OutboundDispatcher.recordReadbackKey",
+  )(function* ({ effectKey, readbackKey, confirmedAt }) {
+    const rows = yield* store(sql<{ readonly effect_key: string }>`
+      UPDATE factory_steering_effects
+      SET readback_key = ${readbackKey},
+          readback_confirmed_at = COALESCE(${confirmedAt ?? null}, readback_confirmed_at)
+      WHERE effect_key = ${effectKey}
+      RETURNING effect_key
+    `);
+    return rows.length > 0;
+  });
+
   return OutboundDispatcher.of({
     claim,
     dispatch,
@@ -773,8 +852,83 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     reconcile,
     releaseFrozen,
     resolve,
+    getEffect,
+    recordReadbackKey,
   });
 });
 
 export const layerWith = (options: { readonly sendTimeoutMs: number }) =>
   Layer.effect(OutboundDispatcher, makeWith(options));
+
+export interface CompositeOutboundEffectSenderOptions {
+  readonly fallback?: OutboundEffectSender.OutboundEffectSender["Service"];
+  readonly initialHandlers?: ReadonlyArray<RegisteredOutboundEffectHandler>;
+}
+
+type OutboundSenderRegistryService = OutboundSenderRegistryPort["Service"];
+
+/**
+ * B2-9 / B2-10: routes per-`effectType` outbound sends and readbacks to registered handlers
+ * (e.g. `preview.web`, `preview.eas_update`, `build.eas_submit`) while implementing Wave 0
+ * `OutboundSenderRegistryPort` and exposing a single `OutboundEffectSender` service.
+ */
+export class CompositeOutboundEffectSender implements OutboundSenderRegistryService {
+  private readonly handlers = new Map<string, RegisteredOutboundEffectHandler>();
+  private readonly fallback: OutboundEffectSender.OutboundEffectSender["Service"] | undefined;
+  readonly sender: OutboundEffectSender.OutboundEffectSender["Service"];
+
+  constructor(options?: CompositeOutboundEffectSenderOptions) {
+    this.fallback = options?.fallback;
+    for (const handler of options?.initialHandlers ?? []) {
+      this.handlers.set(handler.effectType, handler);
+    }
+    this.sender = OutboundEffectSender.OutboundEffectSender.of({
+      capabilities: (effectType) =>
+        this.handlers.get(effectType)?.capabilities ??
+        this.fallback?.capabilities(effectType) ??
+        null,
+      send: Effect.fn("CompositeOutboundEffectSender.send")((effect) => {
+        const handler = this.handlers.get(effect.effectType);
+        if (handler !== undefined) return handler.send(effect);
+        if (this.fallback !== undefined) return this.fallback.send(effect);
+        return Effect.fail(
+          new OutboundEffectSender.OutboundSendError({
+            operation: `send:unregistered:${effect.effectType}`,
+          }),
+        );
+      }),
+      readback: Effect.fn("CompositeOutboundEffectSender.readback")((effect) => {
+        const handler = this.handlers.get(effect.effectType);
+        if (handler !== undefined) return handler.readback(effect);
+        if (this.fallback !== undefined) return this.fallback.readback(effect);
+        return Effect.succeed({ _tag: "Unknown" } as const);
+      }),
+    });
+  }
+
+  readonly register = (handler: RegisteredOutboundEffectHandler): Effect.Effect<void> =>
+    Effect.sync(() => {
+      this.handlers.set(handler.effectType, handler);
+    });
+
+  readonly unregister = (effectType: string): Effect.Effect<void> =>
+    Effect.sync(() => {
+      this.handlers.delete(effectType);
+    });
+
+  readonly get = (
+    effectType: string,
+  ): Effect.Effect<Option.Option<RegisteredOutboundEffectHandler>> =>
+    Effect.sync(() => Option.fromUndefinedOr(this.handlers.get(effectType)));
+
+  readonly listEffectTypes = (): Effect.Effect<ReadonlyArray<string>> =>
+    Effect.sync(() => [...this.handlers.keys()].toSorted());
+}
+
+export const compositeSenderRegistryLayer = (options?: CompositeOutboundEffectSenderOptions) =>
+  Layer.sync(OutboundSenderRegistryPort, () => new CompositeOutboundEffectSender(options));
+
+export const compositeSenderLayer = Layer.effect(
+  OutboundEffectSender.OutboundEffectSender,
+  Effect.map(OutboundSenderRegistryPort, (registry) => registry.sender),
+);

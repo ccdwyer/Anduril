@@ -1,0 +1,87 @@
+import { assert, it } from "@effect/vitest";
+import { ProjectId, TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
+import { runFactoryPluginMigrations } from "./PluginMigrations.ts";
+import * as PluginRegistry from "./PluginRegistry.ts";
+
+const PROJECT_ID = ProjectId.make("proj:plugin-test");
+
+const webManifest: PluginManifest = {
+  name: TrimmedNonEmptyString.make("factory.verifier.web"),
+  version: TrimmedNonEmptyString.make("1.0.0"),
+  kind: "verifier",
+  capabilities: [TrimmedNonEmptyString.make("browser.chromium")],
+  secretNames: [TrimmedNonEmptyString.make("TEST_USER_PASSWORD")],
+  configSchema: { targetUrl: "string" },
+};
+
+const testLayer = PluginRegistry.layer.pipe(
+  Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+);
+
+it.effect(
+  "validates manifests, binds project config & secret names only, and toggles enablement",
+  () =>
+    Effect.gen(function* () {
+      const host = yield* PluginHostPort;
+
+      // Invalid manifest rejected.
+      const invalid = yield* Effect.flip(
+        host.registerPlugin({
+          ...webManifest,
+          name: "" as typeof TrimmedNonEmptyString.Type,
+        }),
+      );
+      assert.strictEqual(invalid.reason, "invalid_manifest");
+
+      yield* host.registerPlugin(webManifest);
+      assert.strictEqual((yield* host.listPlugins({ kind: "verifier" })).length, 1);
+      assert.strictEqual((yield* host.listPlugins({ kind: "preview" })).length, 0);
+
+      // Binding undeclared secret name or raw secret value is rejected.
+      const undeclared = yield* Effect.flip(
+        host.bindProject({
+          projectId: PROJECT_ID,
+          pluginName: webManifest.name,
+          config: { targetUrl: "http://127.0.0.1:4173" },
+          secretBindings: { UNDECLARED_SECRET: "VAULT_REF" },
+        }),
+      );
+      assert.strictEqual(undeclared.reason, "invalid_config");
+
+      const rawSecret = yield* Effect.flip(
+        host.bindProject({
+          projectId: PROJECT_ID,
+          pluginName: webManifest.name,
+          config: { targetUrl: "http://127.0.0.1:4173" },
+          secretBindings: { TEST_USER_PASSWORD: "sk-live1234567890abcdef" },
+        }),
+      );
+      assert.strictEqual(rawSecret.reason, "invalid_config");
+
+      // Valid secret reference name binds cleanly.
+      const bound = yield* host.bindProject({
+        projectId: PROJECT_ID,
+        pluginName: webManifest.name,
+        config: { targetUrl: "http://127.0.0.1:4173" },
+        secretBindings: { TEST_USER_PASSWORD: "FACTORY_SECRET_DEMO_PW" },
+      });
+      assert.isTrue(bound.enabled);
+      assert.strictEqual(bound.secretBindings["TEST_USER_PASSWORD"], "FACTORY_SECRET_DEMO_PW");
+      assert.isTrue(yield* host.isEnabled(PROJECT_ID, webManifest.name));
+
+      // Toggle enablement off and back on.
+      const disabled = yield* host.setEnabled(PROJECT_ID, webManifest.name, false);
+      assert.isFalse(disabled.enabled);
+      assert.isFalse(yield* host.isEnabled(PROJECT_ID, webManifest.name));
+
+      const fetched = Option.getOrThrow(yield* host.getBinding(PROJECT_ID, webManifest.name));
+      assert.isFalse(fetched.enabled);
+    }).pipe(Effect.provide(testLayer)),
+);

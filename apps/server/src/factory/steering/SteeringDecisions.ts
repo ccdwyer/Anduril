@@ -1,4 +1,6 @@
 import {
+  type DecisionRecordView,
+  type FactoryRequestId,
   SteeringDecide,
   SteeringDecisionCard,
   SteeringDecisionId,
@@ -76,6 +78,14 @@ export class SteeringDecisions extends Context.Service<
     readonly get: (
       decisionId: SteeringDecisionId,
     ) => Effect.Effect<Option.Option<SteeringDecisionRecord>, DecisionError>;
+    /** B2-11: chronological list of reason-bearing decision records for a request. */
+    readonly listForRequest: (
+      requestId: FactoryRequestId,
+    ) => Effect.Effect<ReadonlyArray<DecisionRecordView>, DecisionError>;
+    /** B2-11: read one decision record in its PM-facing view with live `approvalValid`. */
+    readonly getDecisionView: (
+      decisionId: SteeringDecisionId,
+    ) => Effect.Effect<Option.Option<DecisionRecordView>, DecisionError>;
     /**
      * True only for an approval that is not superseded, whose head revision and build match, and
      * whose intent revision is current or changed since only by steps outside its scope.
@@ -96,10 +106,13 @@ const encodeDecideJson = Schema.encodeSync(decideJson);
 const decodeDecideJson = Schema.decodeSync(decideJson);
 
 interface DecisionRow {
+  readonly decision_id: string;
   readonly card_json: string;
   readonly state: "open" | "closed";
+  readonly opened_at: string;
   readonly action: "approve" | "reject" | "superseded" | null;
   readonly decide_json: string | null;
+  readonly decided_at: string | null;
   readonly superseded_by: string | null;
 }
 
@@ -116,9 +129,11 @@ const make = Effect.gen(function* () {
     new SteeringDecisionRefused({ decisionId, reason });
 
   const readRow = (decisionId: string) => sql<DecisionRow>`
-    SELECT card_json, state, action, decide_json, superseded_by
+    SELECT decision_id, card_json, state, opened_at, action, decide_json, decided_at, superseded_by
     FROM factory_steering_decisions WHERE decision_id = ${decisionId}
   `;
+
+  const epochMillis = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
 
   const revisionsLeaveSteps = yield* makeRevisionsLeaveSteps;
   const bindingCurrent = (card: SteeringDecisionCard) =>
@@ -143,8 +158,9 @@ const make = Effect.gen(function* () {
             }
             const now = DateTime.formatIso(yield* DateTime.now);
             yield* sql`
-              INSERT INTO factory_steering_decisions (decision_id, card_json, state, opened_at)
-              VALUES (${card.decisionId}, ${json}, 'open', ${now})
+              INSERT INTO factory_steering_decisions (
+                decision_id, request_id, card_json, state, opened_at
+              ) VALUES (${card.decisionId}, ${card.requestId}, ${json}, 'open', ${now})
             `;
             const event = { requestId: card.requestId, stepId: card.stepId, attemptId: null };
             if (card.supersedes !== null) {
@@ -258,6 +274,67 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const viewOfRow = Effect.fn("SteeringDecisions.viewOfRow")(function* (row: DecisionRow) {
+    const card = decodeCardJson(row.card_json);
+    const decide = row.decide_json === null ? null : decodeDecideJson(row.decide_json);
+    const isApprovalValid =
+      row.action === "approve" && row.superseded_by === null
+        ? yield* bindingCurrent(card).pipe(
+            Effect.catchTags({ SqlError: storeError(card.decisionId) }),
+          )
+        : false;
+    return {
+      decisionId: card.decisionId,
+      requestId: card.requestId,
+      project: card.projectId,
+      stepId: card.stepId,
+      title: card.title,
+      owner: card.owner,
+      permittedActions: card.permittedActions,
+      rationale: decide === null ? null : decide.rationale,
+      alternativesConsidered: decide === null ? [] : [...decide.alternativesConsidered],
+      scopeStepIds: card.scopeStepIds,
+      sourceThreadId: card.sourceThreadId,
+      intentRevision: card.binding.intentRevision,
+      headRevision: card.binding.headRevision,
+      build: card.binding.build,
+      supersedes: card.supersedes,
+      supersededBy: row.superseded_by === null ? null : SteeringDecisionId.make(row.superseded_by),
+      state: row.state,
+      action: row.action,
+      openedAtMs: epochMillis(row.opened_at),
+      decidedAt: row.decided_at === null ? null : epochMillis(row.decided_at),
+      approvalValid: isApprovalValid,
+    } satisfies DecisionRecordView;
+  });
+
+  const listForRequest: SteeringDecisions["Service"]["listForRequest"] = Effect.fn(
+    "SteeringDecisions.listForRequest",
+  )(function* (requestId) {
+    const rows = yield* sql<DecisionRow>`
+      SELECT decision_id, card_json, state, opened_at, action, decide_json, decided_at,
+             superseded_by
+      FROM factory_steering_decisions
+      WHERE request_id = ${requestId}
+      ORDER BY opened_at ASC, decision_id ASC
+    `.pipe(
+      Effect.catchTags({
+        SqlError: storeError(SteeringDecisionId.make(`request:${requestId}`)),
+      }),
+    );
+    return yield* Effect.forEach(rows, viewOfRow);
+  });
+
+  const getDecisionView: SteeringDecisions["Service"]["getDecisionView"] = Effect.fn(
+    "SteeringDecisions.getDecisionView",
+  )(function* (decisionId) {
+    const [row] = yield* readRow(decisionId).pipe(
+      Effect.catchTags({ SqlError: storeError(decisionId) }),
+    );
+    if (row === undefined) return Option.none();
+    return Option.some(yield* viewOfRow(row));
+  });
+
   const approvalValid: SteeringDecisions["Service"]["approvalValid"] = Effect.fn(
     "SteeringDecisions.approvalValid",
   )(function* (input) {
@@ -274,7 +351,14 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return SteeringDecisions.of({ open, decide, get, approvalValid });
+  return SteeringDecisions.of({
+    open,
+    decide,
+    get,
+    listForRequest,
+    getDecisionView,
+    approvalValid,
+  });
 });
 
 export const layer = Layer.effect(SteeringDecisions, make);

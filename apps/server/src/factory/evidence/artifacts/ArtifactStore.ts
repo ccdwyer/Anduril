@@ -1,0 +1,374 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 content addressing & random UUIDs.
+import * as NodeCrypto from "node:crypto";
+
+import {
+  ArtifactBinding,
+  ArtifactId,
+  CommandId,
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  SteeringAuthorId,
+  TrimmedNonEmptyString,
+  type VerificationArtifact,
+  type VerificationArtifactKind,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerConfig from "../../../config.ts";
+import { ArtifactStoreError, ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
+
+const AMBIENT_ID_PREFIXES = ["snap:", "snapshot:", "ambient:"] as const;
+
+export const isAmbientSnapshotId = (id: string): boolean => {
+  const normalized = id.trim().toLowerCase();
+  return AMBIENT_ID_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+};
+
+const sha256Hex = (bytes: Uint8Array): string =>
+  NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+
+const decodeArtifactBinding = Schema.decodeUnknownSync(ArtifactBinding);
+const viewersJsonSchema = Schema.fromJsonString(Schema.NonEmptyArray(SteeringAuthorId));
+const encodeViewersJson = Schema.encodeSync(viewersJsonSchema);
+const decodeViewersJson = Schema.decodeSync(viewersJsonSchema);
+const isArtifactStoreError = Schema.is(ArtifactStoreError);
+
+interface ArtifactRow {
+  readonly artifact_id: string;
+  readonly request_id: string;
+  readonly run_id: string;
+  readonly step_id: string;
+  readonly attempt_id: string;
+  readonly criterion_id: string;
+  readonly build_id: string;
+  readonly head_revision: string;
+  readonly tool_call_id: string;
+  readonly content_sha256: string;
+  readonly intent_revision: number;
+  readonly viewers_json: string;
+  readonly kind: VerificationArtifactKind;
+  readonly mime_type: string;
+  readonly bytes: number;
+  readonly rel_path: string;
+  readonly recorded_at_ms: number;
+  readonly invalidated_at_ms: number | null;
+  readonly invalidated_by_command_id: string | null;
+}
+
+const artifactOfRow = (row: ArtifactRow): VerificationArtifact => ({
+  artifactId: ArtifactId.make(row.artifact_id),
+  requestId: FactoryRequestId.make(row.request_id),
+  runId: FactoryRunId.make(row.run_id),
+  stepId: FactoryStepId.make(row.step_id),
+  store: "verification",
+  kind: row.kind,
+  mimeType: TrimmedNonEmptyString.make(row.mime_type),
+  bytes: row.bytes,
+  binding: {
+    buildId: TrimmedNonEmptyString.make(row.build_id),
+    headRevision: TrimmedNonEmptyString.make(row.head_revision),
+    attemptId: FactoryAttemptId.make(row.attempt_id),
+    criterionId: row.criterion_id as VerificationArtifact["binding"]["criterionId"],
+    toolCallId: TrimmedNonEmptyString.make(row.tool_call_id),
+    contentSha256: row.content_sha256,
+    intentRevision: FactoryIntentRevision.make(row.intent_revision),
+    viewers: decodeViewersJson(row.viewers_json),
+  },
+  recordedAtMs: row.recorded_at_ms,
+  invalidatedAtMs: row.invalidated_at_ms,
+  invalidatedByCommandId:
+    row.invalidated_by_command_id === null ? null : CommandId.make(row.invalidated_by_command_id),
+  valid: row.invalidated_at_ms === null,
+});
+
+const validateBinding = (rawBinding: unknown): ArtifactBinding => {
+  try {
+    return decodeArtifactBinding(rawBinding);
+  } catch (cause) {
+    const candidate =
+      rawBinding !== null && typeof rawBinding === "object"
+        ? (rawBinding as { readonly contentSha256?: unknown })
+        : {};
+    const reason =
+      typeof candidate.contentSha256 === "string" &&
+      candidate.contentSha256.length > 0 &&
+      !/^[a-f0-9]{64}$/.test(candidate.contentSha256)
+        ? ("invalid_sha256" as const)
+        : ("missing_binding" as const);
+    throw new ArtifactStoreError({
+      reason,
+      message: `Verification artifact binding rejected (${reason}): ${String(cause)}`,
+    });
+  }
+};
+
+export interface ArtifactStoreOptions {
+  readonly evidenceDir: string;
+}
+
+const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactStoreOptions) {
+  const sql = yield* SqlClient.SqlClient;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const evidenceDir = path.resolve(options.evidenceDir);
+
+  const storeError = (artifactId?: string) => (cause: unknown) =>
+    isArtifactStoreError(cause)
+      ? cause
+      : new ArtifactStoreError({
+          reason: "store",
+          ...(artifactId === undefined ? {} : { artifactId }),
+          message: `Verification artifact store failed: ${String(cause)}`,
+        });
+
+  const safeBlobPath = (relPath: string): string => {
+    if (!/^[a-f0-9]{64}$/.test(relPath)) {
+      throw new ArtifactStoreError({
+        reason: "store",
+        message: `Unsafe content-addressed artifact path: ${relPath}`,
+      });
+    }
+    return path.join(evidenceDir, relPath);
+  };
+
+  const writeContentAddressed = Effect.fn("ArtifactStore.writeContentAddressed")(function* (
+    sha256: string,
+    bytes: Uint8Array,
+  ) {
+    const destPath = safeBlobPath(sha256);
+    yield* fs.makeDirectory(evidenceDir, { recursive: true });
+    const exists = yield* fs.exists(destPath);
+    if (exists) return;
+    const tmpPath = path.join(evidenceDir, `.tmp-${sha256}-${NodeCrypto.randomUUID()}`);
+    yield* fs.writeFile(tmpPath, bytes);
+    yield* fs.rename(tmpPath, destPath).pipe(
+      Effect.catch(() =>
+        // Another writer may have raced to write the identical content-addressed blob.
+        Effect.gen(function* () {
+          yield* fs.remove(tmpPath, { force: true }).pipe(Effect.ignore);
+          if (!(yield* fs.exists(destPath))) {
+            yield* fs.writeFile(destPath, bytes);
+          }
+        }),
+      ),
+    );
+  });
+
+  const record: ArtifactStorePort["Service"]["record"] = Effect.fn("ArtifactStore.record")(
+    function* (input) {
+      if (input.artifactId !== undefined && isAmbientSnapshotId(input.artifactId)) {
+        return yield* new ArtifactStoreError({
+          reason: "ambient_snapshot_forbidden",
+          artifactId: input.artifactId,
+          message: `Ambient snapshot ID ${input.artifactId} cannot be stored in the verification artifact store.`,
+        });
+      }
+      const binding = yield* Effect.try({
+        try: () => validateBinding(input.binding),
+        catch: storeError(input.artifactId),
+      });
+      if (input.mimeType.trim().length === 0) {
+        return yield* new ArtifactStoreError({
+          reason: "missing_binding",
+          ...(input.artifactId === undefined ? {} : { artifactId: input.artifactId }),
+          message: "Verification artifact requires a non-empty mimeType.",
+        });
+      }
+      const actualSha = sha256Hex(input.bytes);
+      if (actualSha !== binding.contentSha256) {
+        return yield* new ArtifactStoreError({
+          reason: "sha256_mismatch",
+          ...(input.artifactId === undefined ? {} : { artifactId: input.artifactId }),
+          message: `Content SHA-256 mismatch: expected ${binding.contentSha256}, computed ${actualSha}.`,
+        });
+      }
+
+      const artifactId = input.artifactId ?? ArtifactId.make(`art:${NodeCrypto.randomUUID()}`);
+      const recordedAtMs = input.recordedAtMs ?? (yield* Clock.currentTimeMillis);
+      const mimeType = TrimmedNonEmptyString.make(input.mimeType.trim());
+      const viewersJson = encodeViewersJson(binding.viewers);
+
+      yield* writeContentAddressed(actualSha, input.bytes).pipe(
+        Effect.mapError(storeError(artifactId)),
+      );
+
+      yield* sql`
+        INSERT INTO factory_evidence_artifacts (
+          artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+          head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+          kind, mime_type, bytes, rel_path, recorded_at_ms
+        ) VALUES (
+          ${artifactId}, ${input.requestId}, ${input.runId}, ${input.stepId},
+          ${binding.attemptId}, ${binding.criterionId}, ${binding.buildId},
+          ${binding.headRevision}, ${binding.toolCallId}, ${binding.contentSha256},
+          ${binding.intentRevision}, ${viewersJson}, ${input.kind}, ${mimeType},
+          ${input.bytes.byteLength}, ${actualSha}, ${recordedAtMs}
+        )
+      `.pipe(Effect.mapError(storeError(artifactId)));
+
+      return {
+        artifactId,
+        requestId: input.requestId,
+        runId: input.runId,
+        stepId: input.stepId,
+        store: "verification",
+        kind: input.kind,
+        mimeType,
+        bytes: input.bytes.byteLength,
+        binding,
+        recordedAtMs,
+        invalidatedAtMs: null,
+        invalidatedByCommandId: null,
+        valid: true,
+      } satisfies VerificationArtifact;
+    },
+  );
+
+  const get: ArtifactStorePort["Service"]["get"] = Effect.fn("ArtifactStore.get")(
+    function* (artifactId, viewer) {
+      if (isAmbientSnapshotId(artifactId)) {
+        return yield* new ArtifactStoreError({
+          reason: "ambient_snapshot_forbidden",
+          artifactId,
+          message: `Ambient snapshot ID ${artifactId} is not a verification artifact.`,
+        });
+      }
+      const [row] = yield* sql<ArtifactRow>`
+      SELECT artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+             head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+             kind, mime_type, bytes, rel_path, recorded_at_ms, invalidated_at_ms,
+             invalidated_by_command_id
+      FROM factory_evidence_artifacts
+      WHERE artifact_id = ${artifactId}
+    `.pipe(Effect.mapError(storeError(artifactId)));
+      if (row === undefined) return Option.none();
+      const artifact = artifactOfRow(row);
+      if (!artifact.binding.viewers.includes(viewer)) {
+        return yield* new ArtifactStoreError({
+          reason: "not_permitted",
+          artifactId,
+          message: `Viewer ${viewer} is not permitted to access verification artifact ${artifactId}.`,
+        });
+      }
+      return Option.some(artifact);
+    },
+  );
+
+  const listByRequest: ArtifactStorePort["Service"]["listByRequest"] = Effect.fn(
+    "ArtifactStore.listByRequest",
+  )(function* (requestId, viewer, opts) {
+    const rows =
+      opts?.runId === undefined
+        ? yield* sql<ArtifactRow>`
+              SELECT artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+                     head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+                     kind, mime_type, bytes, rel_path, recorded_at_ms, invalidated_at_ms,
+                     invalidated_by_command_id
+              FROM factory_evidence_artifacts
+              WHERE request_id = ${requestId}
+              ORDER BY recorded_at_ms ASC, artifact_id ASC
+            `
+        : yield* sql<ArtifactRow>`
+              SELECT artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+                     head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+                     kind, mime_type, bytes, rel_path, recorded_at_ms, invalidated_at_ms,
+                     invalidated_by_command_id
+              FROM factory_evidence_artifacts
+              WHERE request_id = ${requestId} AND run_id = ${opts.runId}
+              ORDER BY recorded_at_ms ASC, artifact_id ASC
+            `;
+    return rows.map(artifactOfRow).filter((artifact) => artifact.binding.viewers.includes(viewer));
+  }, Effect.mapError(storeError()));
+
+  const readBytes: ArtifactStorePort["Service"]["readBytes"] = Effect.fn("ArtifactStore.readBytes")(
+    function* (artifactId, viewer) {
+      if (isAmbientSnapshotId(artifactId)) {
+        return yield* new ArtifactStoreError({
+          reason: "ambient_snapshot_forbidden",
+          artifactId,
+          message: `Ambient snapshot ID ${artifactId} cannot be served from the verification artifact store.`,
+        });
+      }
+      const [row] = yield* sql<ArtifactRow>`
+        SELECT artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+               head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+               kind, mime_type, bytes, rel_path, recorded_at_ms, invalidated_at_ms,
+               invalidated_by_command_id
+        FROM factory_evidence_artifacts
+        WHERE artifact_id = ${artifactId}
+      `.pipe(Effect.mapError(storeError(artifactId)));
+      if (row === undefined) {
+        return yield* new ArtifactStoreError({
+          reason: "not_found",
+          artifactId,
+          message: `Verification artifact ${artifactId} not found.`,
+        });
+      }
+      const artifact = artifactOfRow(row);
+      if (!artifact.binding.viewers.includes(viewer)) {
+        return yield* new ArtifactStoreError({
+          reason: "not_permitted",
+          artifactId,
+          message: `Viewer ${viewer} is not permitted to read verification artifact ${artifactId}.`,
+        });
+      }
+      const blobPath = yield* Effect.try({
+        try: () => safeBlobPath(row.rel_path),
+        catch: storeError(artifactId),
+      });
+      const bytes = yield* fs.readFile(blobPath).pipe(Effect.mapError(storeError(artifactId)));
+      const actualSha = sha256Hex(bytes);
+      if (actualSha !== artifact.binding.contentSha256) {
+        return yield* new ArtifactStoreError({
+          reason: "sha256_mismatch",
+          artifactId,
+          message: `Stored bytes for ${artifactId} failed SHA-256 verification.`,
+        });
+      }
+      return { artifact, bytes };
+    },
+  );
+
+  const invalidateForSteps: ArtifactStorePort["Service"]["invalidateForSteps"] = Effect.fn(
+    "ArtifactStore.invalidateForSteps",
+  )(function* ({ requestId, stepIds, commandId, invalidatedAtMs }) {
+    if (stepIds.length === 0) return 0;
+    const at = invalidatedAtMs ?? (yield* Clock.currentTimeMillis);
+    const updated = yield* sql<{ readonly artifact_id: string }>`
+      UPDATE factory_evidence_artifacts
+      SET invalidated_at_ms = ${at}, invalidated_by_command_id = ${commandId}
+      WHERE request_id = ${requestId}
+        AND step_id IN ${sql.in([...stepIds])}
+        AND invalidated_at_ms IS NULL
+      RETURNING artifact_id
+    `.pipe(Effect.mapError(storeError()));
+    return updated.length;
+  });
+
+  return ArtifactStorePort.of({
+    record,
+    get,
+    listByRequest,
+    readBytes,
+    invalidateForSteps,
+  });
+});
+
+export const layer = Layer.effect(
+  ArtifactStorePort,
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    return yield* makeWith({ evidenceDir: path.join(config.stateDir, "factory", "evidence") });
+  }),
+);

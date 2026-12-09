@@ -17,6 +17,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -846,3 +847,133 @@ it.effect("keeps a queued key for releaseFrozen when it is claimed again after t
     ]);
   }).pipe(Effect.provide(testLayer(sender)));
 });
+
+it.effect(
+  "B2-10: persists readback_key on claim, records readback_confirmed_at on readback settle",
+  () => {
+    const sender = fakeSender({
+      capabilities: { idempotent: false, readback: true },
+      sends: ["error"],
+      readback: { _tag: "Sent", remoteRef: "eas-build-999" },
+    });
+    return Effect.gen(function* () {
+      const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+      const key = SteeringEffectKey.make("eas:request:1:step:build:abc123");
+      assert.deepStrictEqual(
+        yield* dispatcher.claim(
+          request({
+            effectKey: key,
+            effectType: "build.eas_submit",
+            readbackKey: "factory-effect-0123456789abcdef",
+          }),
+        ),
+        { _tag: "Claimed" },
+      );
+
+      const before = Option.getOrThrow(yield* dispatcher.getEffect(key));
+      assert.strictEqual(before.readbackKey, "factory-effect-0123456789abcdef");
+      assert.isNull(before.readbackConfirmedAt);
+
+      assert.deepStrictEqual(yield* dispatcher.dispatch(key), { _tag: "Ambiguous" });
+      assert.isTrue(
+        yield* dispatcher.recordReadbackKey({
+          effectKey: key,
+          readbackKey: "factory-effect-updated-key",
+        }),
+      );
+
+      assert.deepStrictEqual(yield* dispatcher.reconcile(key), {
+        _tag: "Reconciled",
+        outcome: "sent",
+      });
+
+      const after = Option.getOrThrow(yield* dispatcher.getEffect(key));
+      assert.strictEqual(after.state, "reconciled");
+      assert.strictEqual(after.remoteRef, "eas-build-999");
+      assert.strictEqual(after.readbackKey, "factory-effect-updated-key");
+      assert.isNotNull(after.readbackConfirmedAt);
+    }).pipe(Effect.provide(testLayer(sender)));
+  },
+);
+
+it.effect("B2-9/B2-10: CompositeOutboundEffectSender routes per effectType via registry", () =>
+  Effect.gen(function* () {
+    const composite = new OutboundDispatcher.CompositeOutboundEffectSender();
+    yield* composite.register({
+      effectType: "preview.web",
+      capabilities: { idempotent: true, readback: true },
+      send: () => Effect.succeed({ _tag: "Confirmed", remoteRef: "https://preview.example/1" }),
+      readback: () => Effect.succeed({ _tag: "Sent", remoteRef: "https://preview.example/1" }),
+    });
+    yield* composite.register({
+      effectType: "build.eas_submit",
+      capabilities: { idempotent: false, readback: true },
+      send: () => Effect.succeed({ _tag: "Confirmed", remoteRef: "eas-build-1" }),
+      readback: () => Effect.succeed({ _tag: "NotSent" }),
+    });
+
+    assert.deepStrictEqual(yield* composite.listEffectTypes(), ["build.eas_submit", "preview.web"]);
+    assert.deepStrictEqual(composite.sender.capabilities("preview.web"), {
+      idempotent: true,
+      readback: true,
+    });
+    assert.isNull(composite.sender.capabilities("unknown.type"));
+
+    const webRes = yield* composite.sender.send({
+      effectKey,
+      effectType: "preview.web",
+      requestId,
+      stepId,
+      payload: "{}",
+    });
+    assert.deepStrictEqual(webRes, { _tag: "Confirmed", remoteRef: "https://preview.example/1" });
+
+    const easReadback = yield* composite.sender.readback({
+      effectKey,
+      effectType: "build.eas_submit",
+      requestId,
+      stepId,
+      payload: "{}",
+    });
+    assert.deepStrictEqual(easReadback, { _tag: "NotSent" });
+
+    yield* composite.unregister("preview.web");
+    assert.isTrue(Option.isNone(yield* composite.get("preview.web")));
+    const unknownSend = yield* Effect.flip(
+      composite.sender.send({
+        effectKey,
+        effectType: "preview.web",
+        requestId,
+        stepId,
+        payload: "{}",
+      }),
+    );
+    assert.strictEqual(unknownSend._tag, "OutboundSendError");
+
+    // Verify compositeSenderRegistryLayer + compositeSenderLayer compose cleanly for Wave 2.
+    const wiredLayer = OutboundDispatcher.compositeSenderLayer.pipe(
+      Layer.provideMerge(
+        OutboundDispatcher.compositeSenderRegistryLayer({
+          initialHandlers: [
+            {
+              effectType: "preview.web",
+              capabilities: { idempotent: true, readback: true },
+              send: () => Effect.succeed({ _tag: "Confirmed", remoteRef: "wired-ref" }),
+              readback: () => Effect.succeed({ _tag: "Sent", remoteRef: "wired-ref" }),
+            },
+          ],
+        }),
+      ),
+    );
+    const wired = yield* Effect.flatMap(OutboundEffectSender.OutboundEffectSender, (s) =>
+      s.send({
+        effectKey,
+        effectType: "preview.web",
+        requestId,
+        stepId,
+        payload: "{}",
+      }),
+    ).pipe(Effect.provide(wiredLayer));
+    assert.deepStrictEqual(wired, { _tag: "Confirmed", remoteRef: "wired-ref" });
+  }),
+);

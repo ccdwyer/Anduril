@@ -975,3 +975,54 @@ it.effect("another Send's unattested verdict is not applied by this Send's drain
     ),
   ),
 );
+
+it.effect(
+  "B2-2/B2-3: invokes EvidenceInvalidationHook only when a material verdict advances intent revision",
+  () => {
+    const seen: Array<SteeringClassification.MaterialRevisionEvent> = [];
+    const hookLayer = Layer.succeed(
+      SteeringClassification.EvidenceInvalidationHook,
+      SteeringClassification.EvidenceInvalidationHook.of({
+        onMaterialRevision: (event) =>
+          Effect.sync(() => {
+            seen.push(event);
+          }),
+      }),
+    );
+    const layerWithHook = Layer.mergeAll(SteeringClassification.layer, SteeringReceipts.layer).pipe(
+      Layer.provideMerge(hookLayer),
+      Layer.provideMerge(
+        Layer.succeed(
+          SteeringClassifierModel.SteeringClassifierModel,
+          FakeSteeringClassifierModel.make(() =>
+            Effect.succeed({
+              classification: "material",
+              confidence: 0.96,
+              affectedStepIds: [FactoryStepId.make("step:verify")],
+              constraints: [],
+            }),
+          ),
+        ),
+      ),
+      Layer.provideMerge(FactoryDrainControl.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+      Layer.provideMerge(
+        FakeSteeringCoordinator.layer({ step: { _tag: "Active", currentAttemptId: attempt1 } }),
+      ),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+
+    return Effect.gen(function* () {
+      const outcome = yield* receiveAndClassify();
+      assert.strictEqual(outcome.classification, "material");
+      assert.strictEqual(outcome.intentRevision, 1);
+      assert.strictEqual(seen.length, 1);
+      assert.deepStrictEqual(seen[0], {
+        requestId,
+        commandId: CommandId.make("command:a"),
+        intentRevision: FactoryIntentRevision.make(1),
+        affectedStepIds: [stepId, FactoryStepId.make("step:verify")],
+      });
+    }).pipe(Effect.provide(layerWithHook));
+  },
+);

@@ -29,11 +29,20 @@ const insertAttempt = (sql: SqlClient.SqlClient, attemptId: string, turnEpoch: n
     ) VALUES (${attemptId}, 'request:1', ${`run:${attemptId}`}, 'step:1', 1, ${turnEpoch}, 1, 'A', 0)
   `;
 
+const rollbackB2SteeringMigrations = (sql: SqlClient.SqlClient) =>
+  Effect.gen(function* () {
+    yield* sql`DROP INDEX IF EXISTS factory_steering_decisions_by_request`;
+    yield* sql`ALTER TABLE factory_steering_decisions DROP COLUMN request_id`;
+    yield* sql`ALTER TABLE factory_steering_effects DROP COLUMN readback_confirmed_at`;
+    yield* sql`ALTER TABLE factory_steering_effects DROP COLUMN readback_key`;
+  });
+
 // Sol R4-6 (Fable 00:21 UTC): a database from before migration 34, its first turn still open.
 it.effect("migration 34 binds first turns recorded before it, only where the epoch is known", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     // Back to the state migration 33 left.
+    yield* rollbackB2SteeringMigrations(sql);
     yield* sql`ALTER TABLE factory_steering_commands DROP COLUMN delivery_path`;
     yield* sql`ALTER TABLE factory_steering_revision_followups DROP COLUMN source_delivery_id`;
     yield* sql`ALTER TABLE factory_steering_stop_in_flight DROP COLUMN delivery_id`;
@@ -94,7 +103,8 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      // Roll back steering migrations 36 and 37 so the DB is in the exact state migration 35 left behind.
+      // Roll back steering migrations 36..39 so the DB is in the exact state migration 35 left behind.
+      yield* rollbackB2SteeringMigrations(sql);
       yield* sql`ALTER TABLE factory_steering_commands DROP COLUMN delivery_path`;
       yield* sql`ALTER TABLE factory_steering_revision_followups DROP COLUMN source_delivery_id`;
       yield* sql`DELETE FROM factory_steering_sql_migrations WHERE migration_id >= 36`;
@@ -114,7 +124,7 @@ it.effect(
       const [latest] = yield* sql<{ readonly id: number | null }>`
         SELECT MAX(migration_id) AS id FROM factory_steering_sql_migrations
       `;
-      assert.strictEqual(latest?.id, 37);
+      assert.strictEqual(latest?.id, 39);
       const afterCols = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(factory_steering_revision_followups)
       `;
@@ -137,6 +147,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      yield* rollbackB2SteeringMigrations(sql);
       yield* sql`ALTER TABLE factory_steering_commands DROP COLUMN delivery_path`;
       yield* sql`DELETE FROM factory_steering_sql_migrations WHERE migration_id >= 37`;
 
@@ -155,7 +166,7 @@ it.effect(
       const [latest] = yield* sql<{ readonly id: number | null }>`
         SELECT MAX(migration_id) AS id FROM factory_steering_sql_migrations
       `;
-      assert.strictEqual(latest?.id, 37);
+      assert.strictEqual(latest?.id, 39);
       const [row] = yield* sql<{
         readonly command_id: string;
         readonly delivery_path: string | null;
@@ -164,5 +175,90 @@ it.effect(
         WHERE command_id = 'command:pre37'
       `;
       assert.deepStrictEqual(row, { command_id: "command:pre37", delivery_path: null });
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect(
+  "migrations 38 and 39 upgrade from 37: add readback columns, backfill decision request_id, and stay idempotent",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* rollbackB2SteeringMigrations(sql);
+      yield* sql`DELETE FROM factory_steering_sql_migrations WHERE migration_id >= 38`;
+
+      yield* sql`
+        INSERT INTO factory_steering_effects (
+          effect_key, effect_type, request_id, step_id, attempt_id, intent_revision,
+          fence_json, payload_json, state, claim, claimed_at
+        ) VALUES (
+          'effect:pre38', 'preview.eas_internal', 'request:1', 'step:1', 'attempt:1', 0,
+          '{}', '{}', 'ambiguous', 1, '2026-12-08T00:00:00.000Z'
+        )
+      `;
+      yield* sql`
+        INSERT INTO factory_steering_decisions (
+          decision_id, card_json, state, opened_at
+        ) VALUES (
+          'decision:pre39',
+          ${JSON.stringify({ decisionId: "decision:pre39", requestId: "request:42" })},
+          'open',
+          '2026-12-08T00:00:00.000Z'
+        )
+      `;
+
+      assert.isTrue(yield* hasPendingFactorySteeringMigrations());
+      assert.isTrue(yield* hasPendingMigrations());
+
+      yield* runMigrations();
+
+      assert.isFalse(yield* hasPendingFactorySteeringMigrations());
+      assert.isFalse(yield* hasPendingMigrations());
+      const [latest] = yield* sql<{ readonly id: number | null }>`
+        SELECT MAX(migration_id) AS id FROM factory_steering_sql_migrations
+      `;
+      assert.strictEqual(latest?.id, 39);
+
+      const effectCols = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(factory_steering_effects)
+      `;
+      assert.isTrue(effectCols.some((col) => col.name === "readback_key"));
+      assert.isTrue(effectCols.some((col) => col.name === "readback_confirmed_at"));
+
+      const [effectRow] = yield* sql<{
+        readonly effect_key: string;
+        readonly readback_key: string | null;
+        readonly readback_confirmed_at: string | null;
+      }>`
+        SELECT effect_key, readback_key, readback_confirmed_at
+        FROM factory_steering_effects WHERE effect_key = 'effect:pre38'
+      `;
+      assert.deepStrictEqual(effectRow, {
+        effect_key: "effect:pre38",
+        readback_key: null,
+        readback_confirmed_at: null,
+      });
+
+      const [decisionRow] = yield* sql<{
+        readonly decision_id: string;
+        readonly request_id: string | null;
+      }>`
+        SELECT decision_id, request_id FROM factory_steering_decisions
+        WHERE decision_id = 'decision:pre39'
+      `;
+      assert.deepStrictEqual(decisionRow, {
+        decision_id: "decision:pre39",
+        request_id: "request:42",
+      });
+
+      const indexes = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'index' AND name = 'factory_steering_decisions_by_request'
+      `;
+      assert.strictEqual(indexes.length, 1);
+
+      // Idempotent re-run & read-only check.
+      assert.deepStrictEqual(yield* runFactorySteeringMigrations(), []);
+      yield* sql`PRAGMA query_only = ON`;
+      assert.deepStrictEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(Sqlite.layerMemory)),
 );

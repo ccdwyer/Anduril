@@ -1,0 +1,288 @@
+import {
+  PluginManifest,
+  type PluginKind,
+  type PluginProjectBinding,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { PluginHostError, PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
+
+const decodeManifest = Schema.decodeUnknownSync(PluginManifest);
+const trimmedArrayJson = Schema.fromJsonString(Schema.Array(TrimmedNonEmptyString));
+const encodeTrimmedArray = Schema.encodeSync(trimmedArrayJson);
+const decodeTrimmedArray = Schema.decodeSync(trimmedArrayJson);
+
+const jsonRecordSchema = Schema.Record(Schema.String, Schema.Json);
+const jsonRecordJson = Schema.fromJsonString(jsonRecordSchema);
+const encodeJsonRecord = Schema.encodeSync(jsonRecordJson);
+const decodeJsonRecord = Schema.decodeSync(jsonRecordJson);
+
+const secretBindingsJson = Schema.fromJsonString(
+  Schema.Record(Schema.String, TrimmedNonEmptyString),
+);
+const encodeSecretBindings = Schema.encodeSync(secretBindingsJson);
+const decodeSecretBindings = Schema.decodeSync(secretBindingsJson);
+const isPluginHostError = Schema.is(PluginHostError);
+
+const RAW_SECRET_VALUE_PATTERNS: ReadonlyArray<RegExp> = [
+  /^sk-[A-Za-z0-9_-]{12,}$/,
+  /^gh[pousr]_[A-Za-z0-9_]{12,}$/,
+  /^Bearer\s+\S+/i,
+  /^-----BEGIN\s+[A-Z ]+PRIVATE KEY-----/,
+];
+
+const isSafeSecretReferenceName = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  if (/\s/.test(trimmed)) return false;
+  return !RAW_SECRET_VALUE_PATTERNS.some((pattern) => pattern.test(trimmed));
+};
+
+interface PluginRow {
+  readonly name: string;
+  readonly version: string;
+  readonly kind: PluginKind;
+  readonly capabilities_json: string;
+  readonly secret_names_json: string;
+  readonly config_schema_json: string;
+}
+
+interface BindingRow {
+  readonly project_id: string;
+  readonly plugin_name: string;
+  readonly enabled: number;
+  readonly config_json: string;
+  readonly secret_bindings_json: string;
+  readonly updated_at_ms: number;
+}
+
+const manifestOfRow = (row: PluginRow): PluginManifest => ({
+  name: TrimmedNonEmptyString.make(row.name),
+  version: TrimmedNonEmptyString.make(row.version),
+  kind: row.kind,
+  capabilities: decodeTrimmedArray(row.capabilities_json),
+  secretNames: decodeTrimmedArray(row.secret_names_json),
+  configSchema: decodeJsonRecord(row.config_schema_json),
+});
+
+const bindingOfRow = (row: BindingRow): PluginProjectBinding => ({
+  projectId: ProjectId.make(row.project_id),
+  pluginName: TrimmedNonEmptyString.make(row.plugin_name),
+  enabled: row.enabled === 1,
+  config: decodeJsonRecord(row.config_json),
+  secretBindings: decodeSecretBindings(row.secret_bindings_json),
+  updatedAtMs: row.updated_at_ms,
+});
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const storeError = (cause: unknown): PluginHostError =>
+    isPluginHostError(cause)
+      ? cause
+      : new PluginHostError({
+          reason: "store",
+          message: `Plugin host store failed: ${String(cause)}`,
+        });
+
+  const registerPlugin: PluginHostPort["Service"]["registerPlugin"] = Effect.fn(
+    "PluginRegistry.registerPlugin",
+  )(function* (rawManifest) {
+    const manifest = yield* Effect.try({
+      try: () => decodeManifest(rawManifest),
+      catch: (cause) =>
+        new PluginHostError({
+          reason: "invalid_manifest",
+          message: `Invalid plugin manifest: ${String(cause)}`,
+        }),
+    });
+    const nowMs = yield* Clock.currentTimeMillis;
+
+    yield* sql`
+      INSERT INTO factory_plugins (
+        name, version, kind, capabilities_json, secret_names_json, config_schema_json,
+        registered_at_ms
+      ) VALUES (
+        ${manifest.name}, ${manifest.version}, ${manifest.kind},
+        ${encodeTrimmedArray(manifest.capabilities)},
+        ${encodeTrimmedArray(manifest.secretNames)},
+        ${encodeJsonRecord(manifest.configSchema)},
+        ${nowMs}
+      )
+      ON CONFLICT (name) DO UPDATE SET
+        version = excluded.version,
+        kind = excluded.kind,
+        capabilities_json = excluded.capabilities_json,
+        secret_names_json = excluded.secret_names_json,
+        config_schema_json = excluded.config_schema_json,
+        registered_at_ms = excluded.registered_at_ms
+    `.pipe(Effect.mapError(storeError));
+
+    return manifest;
+  });
+
+  const listPlugins: PluginHostPort["Service"]["listPlugins"] = Effect.fn(
+    "PluginRegistry.listPlugins",
+  )(function* (opts) {
+    const rows =
+      opts?.kind === undefined
+        ? yield* sql<PluginRow>`
+              SELECT name, version, kind, capabilities_json, secret_names_json, config_schema_json
+              FROM factory_plugins
+              ORDER BY name ASC
+            `
+        : yield* sql<PluginRow>`
+              SELECT name, version, kind, capabilities_json, secret_names_json, config_schema_json
+              FROM factory_plugins
+              WHERE kind = ${opts.kind}
+              ORDER BY name ASC
+            `;
+    return rows.map(manifestOfRow);
+  }, Effect.mapError(storeError));
+
+  const bindProject: PluginHostPort["Service"]["bindProject"] = Effect.fn(
+    "PluginRegistry.bindProject",
+  )(function* (input) {
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [pluginRow] = yield* sql<PluginRow>`
+            SELECT name, version, kind, capabilities_json, secret_names_json, config_schema_json
+            FROM factory_plugins
+            WHERE name = ${input.pluginName}
+          `;
+          if (pluginRow === undefined) {
+            return yield* new PluginHostError({
+              reason: "not_found",
+              message: `Plugin ${input.pluginName} is not registered.`,
+            });
+          }
+          const manifest = manifestOfRow(pluginRow);
+          const declaredSecrets = new Set<string>(manifest.secretNames);
+          const normalizedSecrets: Record<string, typeof TrimmedNonEmptyString.Type> = {};
+          for (const [secretKey, secretRef] of Object.entries(input.secretBindings ?? {})) {
+            if (!declaredSecrets.has(secretKey)) {
+              return yield* new PluginHostError({
+                reason: "invalid_config",
+                message: `Secret binding "${secretKey}" is not declared in ${manifest.name} manifest.secretNames.`,
+              });
+            }
+            if (!isSafeSecretReferenceName(secretRef)) {
+              return yield* new PluginHostError({
+                reason: "invalid_config",
+                message: `Secret binding "${secretKey}" must be a secret reference name, never a raw secret value.`,
+              });
+            }
+            normalizedSecrets[secretKey] = TrimmedNonEmptyString.make(secretRef.trim());
+          }
+
+          const updatedAtMs = input.updatedAtMs ?? (yield* Clock.currentTimeMillis);
+          const enabled = input.enabled ?? true;
+          const binding: PluginProjectBinding = {
+            projectId: input.projectId,
+            pluginName: manifest.name,
+            enabled,
+            config: { ...input.config },
+            secretBindings: normalizedSecrets,
+            updatedAtMs,
+          };
+
+          yield* sql`
+            INSERT INTO factory_plugin_project_bindings (
+              project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
+            ) VALUES (
+              ${binding.projectId}, ${binding.pluginName}, ${binding.enabled ? 1 : 0},
+              ${encodeJsonRecord(binding.config)},
+              ${encodeSecretBindings(binding.secretBindings)},
+              ${binding.updatedAtMs}
+            )
+            ON CONFLICT (project_id, plugin_name) DO UPDATE SET
+              enabled = excluded.enabled,
+              config_json = excluded.config_json,
+              secret_bindings_json = excluded.secret_bindings_json,
+              updated_at_ms = excluded.updated_at_ms
+          `;
+          return binding;
+        }),
+      )
+      .pipe(Effect.mapError(storeError));
+  });
+
+  const getBinding: PluginHostPort["Service"]["getBinding"] = Effect.fn(
+    "PluginRegistry.getBinding",
+  )(function* (projectId, pluginName) {
+    const [row] = yield* sql<BindingRow>`
+      SELECT project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
+      FROM factory_plugin_project_bindings
+      WHERE project_id = ${projectId} AND plugin_name = ${pluginName}
+    `.pipe(Effect.mapError(storeError));
+    return row === undefined ? Option.none() : Option.some(bindingOfRow(row));
+  });
+
+  const listBindings: PluginHostPort["Service"]["listBindings"] = Effect.fn(
+    "PluginRegistry.listBindings",
+  )(function* (projectId) {
+    const rows =
+      projectId === undefined
+        ? yield* sql<BindingRow>`
+              SELECT project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
+              FROM factory_plugin_project_bindings
+              ORDER BY project_id ASC, plugin_name ASC
+            `
+        : yield* sql<BindingRow>`
+              SELECT project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
+              FROM factory_plugin_project_bindings
+              WHERE project_id = ${projectId}
+              ORDER BY plugin_name ASC
+            `;
+    return rows.map(bindingOfRow);
+  }, Effect.mapError(storeError));
+
+  const setEnabled: PluginHostPort["Service"]["setEnabled"] = Effect.fn(
+    "PluginRegistry.setEnabled",
+  )(function* (projectId, pluginName, enabled) {
+    const updatedAtMs = yield* Clock.currentTimeMillis;
+    const [row] = yield* sql<BindingRow>`
+      UPDATE factory_plugin_project_bindings
+      SET enabled = ${enabled ? 1 : 0}, updated_at_ms = ${updatedAtMs}
+      WHERE project_id = ${projectId} AND plugin_name = ${pluginName}
+      RETURNING project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
+    `.pipe(Effect.mapError(storeError));
+    if (row === undefined) {
+      return yield* new PluginHostError({
+        reason: "not_found",
+        message: `No binding for plugin ${pluginName} on project ${projectId}.`,
+      });
+    }
+    return bindingOfRow(row);
+  });
+
+  const isEnabled: PluginHostPort["Service"]["isEnabled"] = Effect.fn("PluginRegistry.isEnabled")(
+    function* (projectId, pluginName) {
+      const [row] = yield* sql<{ readonly enabled: number }>`
+        SELECT enabled FROM factory_plugin_project_bindings
+        WHERE project_id = ${projectId} AND plugin_name = ${pluginName}
+      `.pipe(Effect.mapError(storeError));
+      return row?.enabled === 1;
+    },
+  );
+
+  return PluginHostPort.of({
+    registerPlugin,
+    listPlugins,
+    bindProject,
+    getBinding,
+    listBindings,
+    setEnabled,
+    isEnabled,
+  });
+});
+
+export const layer = Layer.effect(PluginHostPort, make);
