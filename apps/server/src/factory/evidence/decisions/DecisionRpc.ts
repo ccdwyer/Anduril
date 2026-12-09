@@ -212,13 +212,34 @@ const makeRpc = Effect.gen(function* () {
 
   const decide: DecisionRpc["Service"]["decide"] = Effect.fn("DecisionRpc.decide")(
     function* (input, session) {
-      const actor = identity.actorOf(session);
+      const projectRoles = yield* resolveProjectRoles();
+      let actor = identity.actorOf(session);
       if (actor === null) {
         return yield* new FactoryDecisionError({
           decisionId: input.decisionId,
           reason: "not_permitted",
           message: "Authenticated session has no permitted decision actor.",
         });
+      }
+      if (Option.isSome(projectRoles)) {
+        const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
+          Effect.mapError(
+            (error) =>
+              new FactoryDecisionError({
+                decisionId: input.decisionId,
+                reason: "not_permitted",
+                message: `Principal resolution failed: ${error.message}`,
+              }),
+          ),
+        );
+        if (Option.isNone(principalOpt)) {
+          return yield* new FactoryDecisionError({
+            decisionId: input.decisionId,
+            reason: "not_permitted",
+            message: "Authenticated session is not mapped to a registered project principal.",
+          });
+        }
+        actor = principalOpt.value.actorId;
       }
       return yield* port
         .decide({

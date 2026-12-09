@@ -125,8 +125,7 @@ const make = Effect.gen(function* () {
   const setSnapshotProjectConfig: SnapshotRpc["Service"]["setSnapshotProjectConfig"] = Effect.fn(
     "SnapshotRpc.setSnapshotProjectConfig",
   )(function* (input, session) {
-    const actor = identity.actorOf(session);
-    if (actor === null) {
+    if (identity.actorOf(session) === null) {
       return yield* new FactorySnapshotError({
         reason: "not_permitted",
         message: "Authenticated session is not permitted to modify snapshot project config.",
@@ -134,6 +133,22 @@ const make = Effect.gen(function* () {
     }
     const projectRoles = yield* resolveProjectRoles();
     if (Option.isSome(projectRoles)) {
+      const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
+        Effect.mapError(
+          (error) =>
+            new FactorySnapshotError({
+              reason: "not_permitted",
+              message: `Principal resolution failed: ${error.message}`,
+            }),
+        ),
+      );
+      if (Option.isNone(principalOpt)) {
+        return yield* new FactorySnapshotError({
+          reason: "not_permitted",
+          message: "Authenticated session is not mapped to a registered project principal.",
+        });
+      }
+      const actor = principalOpt.value.actorId;
       const allowed = yield* projectRoles.value
         .canAccessProject({
           actorId: actor,

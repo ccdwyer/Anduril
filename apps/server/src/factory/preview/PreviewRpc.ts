@@ -12,8 +12,10 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import type { B2RpcSession } from "../b2/ports/B2Gateways.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { PreviewPublisherService } from "./PreviewPublisherService.ts";
 
@@ -46,18 +48,42 @@ const canRead = (session: B2RpcSession): boolean =>
 const make = Effect.gen(function* () {
   const publisher = yield* PreviewPublisherService;
   const identity = yield* SteeringIdentity.SteeringIdentity;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
 
-  const requireOperate = (session: B2RpcSession, action: string) =>
-    Effect.suspend(() =>
-      identity.actorOf(session) === null
-        ? Effect.fail(
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
+
+  const requireOperate = Effect.fn("PreviewRpc.requireOperate")(function* (
+    session: B2RpcSession,
+    action: string,
+  ) {
+    if (identity.actorOf(session) === null) {
+      return yield* new FactoryPreviewError({
+        reason: "not_permitted",
+        message: `Session is not permitted to ${action} previews.`,
+      });
+    }
+    const projectRoles = yield* resolveProjectRoles();
+    if (Option.isSome(projectRoles)) {
+      const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
+        Effect.mapError(
+          (error) =>
             new FactoryPreviewError({
               reason: "not_permitted",
-              message: `Session is not permitted to ${action} previews.`,
+              message: `Principal resolution failed: ${error.message}`,
             }),
-          )
-        : Effect.void,
-    );
+        ),
+      );
+      if (Option.isNone(principalOpt)) {
+        return yield* new FactoryPreviewError({
+          reason: "not_permitted",
+          message: `Session is not mapped to a registered principal to ${action} previews.`,
+        });
+      }
+    }
+  });
 
   const listByRequest: PreviewRpc["Service"]["listByRequest"] = Effect.fn(
     "PreviewRpc.listByRequest",

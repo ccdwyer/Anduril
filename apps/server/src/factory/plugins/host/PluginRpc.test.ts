@@ -159,5 +159,41 @@ it.effect("S1-09: enforces ProjectRolePort isolation on listPlugins", () => {
     const aliceOwn = yield* rpc.listPlugins({ projectId: projectA }, aliceSession);
     assert.strictEqual(aliceOwn.bindings.length, 1);
     assert.strictEqual(aliceOwn.bindings[0]?.projectId, projectA);
+
+    // Live-test Bug 1 regression: bindPluginProject & setPluginEnabled must resolve the real principal
+    // via ProjectRolePort (not legacy SteeringIdentity's hardcoded "environment-owner").
+    const aliceBound = yield* rpc.bindPluginProject(
+      {
+        projectId: projectA,
+        pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
+        config: { targetUrl: "http://alice-updated.example" },
+      },
+      aliceSession,
+    );
+    assert.strictEqual(aliceBound.binding.projectId, projectA);
+
+    // Even if an "environment-owner" principal exists, an unregistered operate-scope session must
+    // fail closed and NEVER inherit "environment-owner" privileges.
+    roleStore.registerPrincipal({
+      subject: "real-env-owner-subject",
+      actorId: SteeringAuthorId.make("environment-owner"),
+      displayName: "Environment Owner",
+      globalOperator: true,
+    });
+    const unregisteredOperateSession = {
+      subject: "unregistered-stranger",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    };
+    const deniedStranger = yield* Effect.flip(
+      rpc.bindPluginProject(
+        {
+          projectId: projectA,
+          pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
+          config: { targetUrl: "http://evil.example" },
+        },
+        unregisteredOperateSession,
+      ),
+    );
+    assert.strictEqual(deniedStranger.reason, "not_permitted");
   }).pipe(Effect.provide(isolatedLayer));
 });

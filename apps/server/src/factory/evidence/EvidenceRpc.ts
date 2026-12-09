@@ -143,18 +143,35 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const requireViewer = (session: B2RpcSession) => {
+  const requireViewer = Effect.fn("EvidenceRpc.requireViewer")(function* (session: B2RpcSession) {
+    const projectRoles = yield* resolveProjectRoles();
+    if (Option.isSome(projectRoles)) {
+      const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
+        Effect.mapError(
+          (error) =>
+            new FactoryEvidenceError({
+              reason: "not_permitted",
+              message: `Principal resolution failed: ${error.message}`,
+            }),
+        ),
+      );
+      if (Option.isNone(principalOpt)) {
+        return yield* new FactoryEvidenceError({
+          reason: "not_permitted",
+          message: "Authenticated session is not mapped to a registered project principal.",
+        });
+      }
+      return principalOpt.value.actorId;
+    }
     const actor = identity.actorOf(session);
     if (actor === null) {
-      return Effect.fail(
-        new FactoryEvidenceError({
-          reason: "not_permitted",
-          message: "Authenticated session has no permitted viewer identity.",
-        }),
-      );
+      return yield* new FactoryEvidenceError({
+        reason: "not_permitted",
+        message: "Authenticated session has no permitted viewer identity.",
+      });
     }
-    return Effect.succeed(actor);
-  };
+    return actor;
+  });
 
   const requireRequestReadAccess = Effect.fn("EvidenceRpc.requireRequestReadAccess")(function* (
     requestId: FactoryEvidenceGetRunReportInput["requestId"],
@@ -265,15 +282,6 @@ const make = Effect.gen(function* () {
   const grantException: EvidenceRpc["Service"]["grantException"] = Effect.fn(
     "EvidenceRpc.grantException",
   )(function* (input, session) {
-    const actor = identity.actorOf(session);
-    const owner = identity.projectOwner(input.requestId);
-    if (actor === null || owner === null || actor !== owner) {
-      return yield* new FactoryEvidenceError({
-        reason: "owner_required",
-        message: "Only the projectOwner may grant a verification exception waiver.",
-      });
-    }
-
     if (Option.isNone(decisions)) {
       return yield* new FactoryEvidenceError({
         reason: "invalid_state",
@@ -283,8 +291,31 @@ const make = Effect.gen(function* () {
     }
 
     const projectRoles = yield* resolveProjectRoles();
+    let actor = identity.actorOf(session);
     let expectedProjectId: string | null = null;
     if (Option.isSome(projectRoles)) {
+      if (actor === null) {
+        return yield* new FactoryEvidenceError({
+          reason: "owner_required",
+          message: "Only an authorized project owner may grant a verification exception waiver.",
+        });
+      }
+      const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
+        Effect.mapError(
+          (error) =>
+            new FactoryEvidenceError({
+              reason: "not_permitted",
+              message: `Principal resolution failed: ${error.message}`,
+            }),
+        ),
+      );
+      if (Option.isNone(principalOpt)) {
+        return yield* new FactoryEvidenceError({
+          reason: "owner_required",
+          message: "Authenticated session is not mapped to a registered project principal.",
+        });
+      }
+      actor = principalOpt.value.actorId;
       const allowed = yield* projectRoles.value
         .canAccessRequest(actor, input.requestId, "approve")
         .pipe(
@@ -318,6 +349,14 @@ const make = Effect.gen(function* () {
         });
       }
       expectedProjectId = boundProject.value;
+    } else {
+      const owner = identity.projectOwner(input.requestId);
+      if (actor === null || owner === null || actor !== owner) {
+        return yield* new FactoryEvidenceError({
+          reason: "owner_required",
+          message: "Only the projectOwner may grant a verification exception waiver.",
+        });
+      }
     }
 
     const criteria = yield* verdicts
@@ -356,7 +395,7 @@ const make = Effect.gen(function* () {
       (expectedProjectId !== null && existingDecision.card.projectId !== expectedProjectId) ||
       existingDecision.action !== "approve" ||
       existingDecision.supersededBy !== null ||
-      existingDecision.card.owner !== owner ||
+      existingDecision.card.owner !== actor ||
       existingDecision.card.binding.intentRevision !== criterion.intentRevision ||
       existingDecision.decide === null ||
       existingDecision.decide.commandId === input.commandId

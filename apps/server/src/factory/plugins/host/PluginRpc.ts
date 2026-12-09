@@ -64,15 +64,30 @@ const make = Effect.gen(function* () {
     session: B2RpcSession,
     projectId: ProjectId,
   ) {
-    const actor = identity.actorOf(session);
-    if (actor === null) {
-      return yield* new FactoryPluginError({
-        reason: "not_permitted",
-        message: "Authenticated session is not permitted to modify plugin bindings.",
-      });
-    }
     const projectRoles = yield* resolveProjectRoles();
     if (Option.isSome(projectRoles)) {
+      if (identity.actorOf(session) === null) {
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "Authenticated session is not permitted to modify plugin bindings.",
+        });
+      }
+      const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
+        Effect.mapError(
+          (error) =>
+            new FactoryPluginError({
+              reason: "not_permitted",
+              message: `Principal resolution failed: ${error.message}`,
+            }),
+        ),
+      );
+      if (Option.isNone(principalOpt)) {
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "Authenticated session is not mapped to a registered project principal.",
+        });
+      }
+      const actor = principalOpt.value.actorId;
       const allowed = yield* projectRoles.value
         .canAccessProject({
           actorId: actor,
@@ -94,6 +109,15 @@ const make = Effect.gen(function* () {
           message: `Principal ${actor} is not permitted to manage plugins for project ${projectId}.`,
         });
       }
+      return actor;
+    }
+
+    const actor = identity.actorOf(session);
+    if (actor === null) {
+      return yield* new FactoryPluginError({
+        reason: "not_permitted",
+        message: "Authenticated session is not permitted to modify plugin bindings.",
+      });
     }
     return actor;
   });

@@ -2,9 +2,11 @@ import type { ArtifactId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
 import type { B2MediaResult, B2RpcSession } from "../../b2/ports/B2Gateways.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { factoryMediaResponseHeaders } from "../snapshots/SnapshotHttpHandler.ts";
 import { isAmbientSnapshotId } from "./ArtifactStore.ts";
@@ -42,6 +44,12 @@ export class ArtifactHttpHandler extends Context.Service<
 const make = Effect.gen(function* () {
   const store = yield* ArtifactStorePort;
   const identity = yield* SteeringIdentity.SteeringIdentity;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
 
   const readEvidenceArtifact: ArtifactHttpHandler["Service"]["readEvidenceArtifact"] = Effect.fn(
     "ArtifactHttpHandler.readEvidenceArtifact",
@@ -52,8 +60,20 @@ const make = Effect.gen(function* () {
         message: `Verification artifact ${artifactId} not found.`,
       } as const;
     }
-    const viewer = identity.actorOf(session);
-    if (viewer === null) {
+    const projectRoles = yield* resolveProjectRoles();
+    let viewer = identity.actorOf(session);
+    if (Option.isSome(projectRoles)) {
+      const principalOpt = yield* projectRoles.value
+        .resolveActor(session)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(principalOpt)) {
+        return {
+          _tag: "Forbidden",
+          message: "Authenticated session is not mapped to a registered project principal.",
+        } as const;
+      }
+      viewer = principalOpt.value.actorId;
+    } else if (viewer === null) {
       return {
         _tag: "Forbidden",
         message: "Authenticated session has no permitted viewer identity.",
