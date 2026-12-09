@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "milestone": "C2",
+  "handoffTarget": "Milestone D (R21)",
+  "compositeEffectKeyTemplate": "${runId}:${stepId}:${logicalEffectName}:${attemptIntentRevision}",
+  "workflows": [
+    {
+      "workflowName": "feature-verified-preview",
+      "version": 1,
+      "title": "Feature -> Validation Call -> Release Notes Send Task",
+      "description": "Implements a requested feature, invokes a version-pinned interactive preview validation Call with atomic slot transfer, and dispatches an independent detached release-notes Send Task.",
+      "requiresInteractiveSlot": true,
+      "triggerSources": ["manual"],
+      "calls": [
+        {
+          "stepId": "step:validate-preview",
+          "child": {
+            "workflowName": "factory.validation.verify-preview",
+            "version": 1
+          },
+          "timeoutMs": 180000,
+          "slotHandoff": "transfer_to_child",
+          "requiresInteractiveSlot": true,
+          "description": "Atomically transfers the parent interactive slot to the version-pinned preview validation workflow so a single Mac simulator or browser slot never deadlocks."
+        }
+      ],
+      "detachedTasks": [
+        {
+          "stepId": "step:publish-release-notes",
+          "target": {
+            "workflowName": "factory.release.publish-notes",
+            "version": 1
+          },
+          "cancellationPolicy": "independent",
+          "budget": {
+            "maxTurns": 8,
+            "maxDurationMs": 120000,
+            "maxCostUsd": 1.5
+          },
+          "description": "Detached release-notes publishing workflow with its own turns/duration/cost budget that finishes cleanly after the parent feature workflow completes."
+        }
+      ],
+      "replaySafeEffects": ["preview_publish", "validation_report_comment", "release_notes_publish"]
+    },
+    {
+      "workflowName": "incident-triage-verify",
+      "version": 1,
+      "title": "Incident Triage -> Fix -> Verify Call",
+      "description": "Consumes normalized Bugsnag, Sentry, or manual PM intake work items, prepares a targeted fix, and invokes a version-pinned verification Call after releasing the parent slot.",
+      "requiresInteractiveSlot": true,
+      "triggerSources": ["bugsnag", "sentry", "manual"],
+      "calls": [
+        {
+          "stepId": "step:verify-incident-fix",
+          "child": {
+            "workflowName": "factory.validation.verify-incident-fix",
+            "version": 1
+          },
+          "timeoutMs": 120000,
+          "slotHandoff": "release_before_call",
+          "requiresInteractiveSlot": true,
+          "description": "Releases the parent slot before invoking the pinned incident verification workflow so interactive verification acquires the slot without contention."
+        }
+      ],
+      "detachedTasks": [],
+      "replaySafeEffects": ["incident_fix_pr_create", "incident_verification_post"]
+    },
+    {
+      "workflowName": "timeout-cancel-recovery",
+      "version": 1,
+      "title": "Slot-Handoff Call + Budget/Cancel Recovery",
+      "description": "Reference recovery workflow exercising scarce simulator slot transfer, bounded Call timeout/cancellation cleanup, cascading cancel_with_parent diagnostics, and independent audit recording.",
+      "requiresInteractiveSlot": true,
+      "triggerSources": ["manual", "bugsnag", "sentry"],
+      "calls": [
+        {
+          "stepId": "step:simulator-smoke",
+          "child": {
+            "workflowName": "factory.validation.simulator-smoke",
+            "version": 1
+          },
+          "timeoutMs": 60000,
+          "slotHandoff": "transfer_to_child",
+          "requiresInteractiveSlot": true,
+          "description": "Transfers the sole interactive simulator slot to the pinned smoke-test child and guarantees zero leaked slots, leases, or holds on cancellation or timeout."
+        }
+      ],
+      "detachedTasks": [
+        {
+          "stepId": "step:diagnostics-sidecar",
+          "target": {
+            "workflowName": "factory.telemetry.capture-diagnostics",
+            "version": 1
+          },
+          "cancellationPolicy": "cancel_with_parent",
+          "budget": {
+            "maxTurns": 4,
+            "maxDurationMs": 45000,
+            "maxCostUsd": 0.5
+          },
+          "description": "Cascading diagnostics sidecar cancelled automatically if the parent workflow is cancelled."
+        },
+        {
+          "stepId": "step:audit-recovery",
+          "target": {
+            "workflowName": "factory.audit.record-recovery",
+            "version": 1
+          },
+          "cancellationPolicy": "independent",
+          "budget": {
+            "maxTurns": 3,
+            "maxDurationMs": 30000,
+            "maxCostUsd": 0.25
+          },
+          "description": "Independent audit recorder that survives parent cancellation to log recovery status."
+        }
+      ],
+      "replaySafeEffects": ["simulator_smoke_artifact", "recovery_audit_entry"]
+    }
+  ]
+}

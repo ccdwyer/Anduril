@@ -1,0 +1,278 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+  WorkerId,
+  type WorkflowCallSpec,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+
+import {
+  makeFakeLeaseStore,
+  makeFakeScheduler,
+  makeFakeWorkerRegistry,
+} from "../c1/fakes/FakeC1Ports.ts";
+import { LeasePort } from "../c1/ports/LeasePort.ts";
+import { SchedulerPort } from "../c1/ports/SchedulerPort.ts";
+import { makeFakeWorkflowStarter } from "../c2/fakes/FakeC2Ports.ts";
+import {
+  WorkflowStarterPort,
+  type InvokeChildWorkflowInput,
+} from "../c2/ports/WorkflowStarterPort.ts";
+import * as WorkflowCall from "./WorkflowCall.ts";
+import { runWorkflowCompositionMigrations } from "./WorkflowCompositionMigrations.ts";
+import * as WorkflowResourceManager from "./WorkflowResourceManager.ts";
+
+const PROJECT_ALPHA = ProjectId.make("project-alpha");
+
+const VerifyInputSchema = Schema.Struct({
+  previewUrl: Schema.String,
+  platform: Schema.Literals(["web", "ios"]),
+});
+
+const VerifyOutputSchema = Schema.Struct({
+  verdict: Schema.Literals(["pass", "fail"]),
+  checkedVersion: Schema.Number,
+});
+
+const makeEnv = (options?: {
+  readonly starterOverride?: WorkflowStarterPort["Service"];
+  readonly callOptions?: WorkflowCall.WorkflowCallOptions;
+}) => {
+  const registry = makeFakeWorkerRegistry();
+  const leaseStore = makeFakeLeaseStore({ workerRegistry: registry });
+  const scheduler = makeFakeScheduler({ workerRegistry: registry });
+  const fakeStarter = makeFakeWorkflowStarter();
+
+  const starterService = options?.starterOverride ?? fakeStarter.service;
+  const callLayer =
+    options?.callOptions === undefined
+      ? WorkflowCall.layer
+      : WorkflowCall.layerWith(options.callOptions);
+
+  const resourceLayer = WorkflowResourceManager.layer.pipe(
+    Layer.provideMerge(Layer.succeed(SchedulerPort, SchedulerPort.of(scheduler.service))),
+    Layer.provideMerge(Layer.succeed(LeasePort, LeasePort.of(leaseStore.service))),
+  );
+
+  const layer = callLayer.pipe(
+    Layer.provideMerge(resourceLayer),
+    Layer.provideMerge(Layer.succeed(WorkflowStarterPort, WorkflowStarterPort.of(starterService))),
+    Layer.provideMerge(Layer.effectDiscard(runWorkflowCompositionMigrations())),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
+
+  return { registry, leaseStore, scheduler, fakeStarter, layer };
+};
+
+describe("WorkflowCall (C2-9)", () => {
+  it.effect(
+    "pins exact child (workflowName, version) without floating to latest and validates typed input/output",
+    () => {
+      const env = makeEnv();
+      env.fakeStarter.registerChildWorkflow("factory.validation.verify-preview", 1, () => ({
+        verdict: "pass",
+        checkedVersion: 1,
+      }));
+      env.fakeStarter.registerChildWorkflow("factory.validation.verify-preview", 2, () => ({
+        verdict: "pass",
+        checkedVersion: 2,
+      }));
+
+      return Effect.gen(function* () {
+        const callSvc = yield* WorkflowCall.WorkflowCall;
+        yield* callSvc.registerContract({
+          pin: {
+            workflowName: TrimmedNonEmptyString.make("factory.validation.verify-preview"),
+            version: PositiveInt.make(1),
+          },
+          inputSchema: VerifyInputSchema,
+          outputSchema: VerifyOutputSchema,
+        });
+
+        const spec: WorkflowCallSpec = {
+          parentRunId: FactoryRunId.make("run:parent-v1"),
+          parentStepId: FactoryStepId.make("step:verify"),
+          projectId: PROJECT_ALPHA,
+          child: {
+            workflowName: TrimmedNonEmptyString.make("factory.validation.verify-preview"),
+            version: PositiveInt.make(1),
+          },
+          input: { previewUrl: "https://preview.example.test/1", platform: "web" },
+          timeoutMs: PositiveInt.make(5_000),
+          slotHandoff: "none",
+          slotId: null,
+        };
+
+        // Invokes pinned v1 even though v2 is registered.
+        const result = yield* callSvc.callTyped(spec, {
+          inputSchema: VerifyInputSchema,
+          outputSchema: VerifyOutputSchema,
+        });
+        assert.strictEqual(result.version, 1);
+        assert.strictEqual(result.output.verdict, "pass");
+        assert.strictEqual(result.output.checkedVersion, 1);
+        assert.strictEqual(result.status, "completed");
+
+        // Edge persisted in factory_workflow_calls.
+        const calls = yield* callSvc.listCallsForParent(FactoryRunId.make("run:parent-v1"));
+        assert.strictEqual(calls.length, 1);
+        assert.strictEqual(calls[0]?.childVersion, 1);
+        assert.strictEqual(calls[0]?.status, "completed");
+
+        // Rejects invalid typed input.
+        const badInput = yield* Effect.exit(
+          callSvc.callChild({
+            ...spec,
+            input: { previewUrl: 123, platform: "android" },
+          }),
+        );
+        assert.isTrue(Exit.isFailure(badInput));
+
+        // Rejects unpinned/unregistered version.
+        const badVersion = yield* Effect.exit(
+          callSvc.callChild({
+            ...spec,
+            child: {
+              workflowName: TrimmedNonEmptyString.make("factory.validation.verify-preview"),
+              version: PositiveInt.make(3),
+            },
+          }),
+        );
+        assert.isTrue(Exit.isFailure(badVersion));
+      }).pipe(Effect.provide(env.layer));
+    },
+  );
+
+  it.effect(
+    "propagates timeout and parent interruption immediately to child and cleans up transferred slots",
+    () => {
+      const cancelledRuns: Array<{ readonly runId: FactoryRunId; readonly reason: string }> = [];
+      let startedDeferred: Deferred.Deferred<void> | null = null;
+
+      const slowStarter: WorkflowStarterPort["Service"] = {
+        startWorkflow: () => Effect.die("unused"),
+        invokeChildWorkflow: (_input: InvokeChildWorkflowInput) =>
+          Effect.gen(function* () {
+            if (startedDeferred !== null) {
+              yield* Deferred.succeed(startedDeferred, undefined);
+            }
+            return yield* Effect.never;
+          }),
+        cancelRun: (runId, reason) =>
+          Effect.sync(() => {
+            cancelledRuns.push({ runId, reason });
+          }),
+        getRunStatus: () => Effect.succeedNone,
+      };
+
+      const env = makeEnv({ starterOverride: slowStarter });
+
+      return Effect.gen(function* () {
+        yield* env.registry.service.enroll({
+          workerId: WorkerId.make("mac-sole-01"),
+          hostName: TrimmedNonEmptyString.make("mac-sole-01.local"),
+          os: "macos",
+          capabilities: ["os.macos", "ios.simulator"],
+          interactiveSlotsTotal: NonNegativeInt.make(1),
+          headlessSlotsTotal: NonNegativeInt.make(0),
+        });
+
+        const parentRunId = FactoryRunId.make("run:parent-timeout");
+        const assigned = yield* env.scheduler.service.requestSlot({
+          requestId: FactoryRequestId.make("req:timeout"),
+          runId: parentRunId,
+          stepId: FactoryStepId.make("step:sim"),
+          projectId: PROJECT_ALPHA,
+          requiredPool: "interactive",
+          requiredCapabilities: ["os.macos", "ios.simulator"],
+        });
+        assert.strictEqual(assigned._tag, "Assigned");
+        if (assigned._tag !== "Assigned") return;
+
+        const callSvc = yield* WorkflowCall.WorkflowCall;
+        const resources = yield* WorkflowResourceManager.WorkflowResourceManager;
+
+        // 1. Timeout propagation + slot cleanup.
+        const timeoutFiber = yield* Effect.forkChild(
+          callSvc.callChild({
+            parentRunId,
+            parentStepId: FactoryStepId.make("step:sim"),
+            projectId: PROJECT_ALPHA,
+            child: {
+              workflowName: TrimmedNonEmptyString.make("factory.validation.simulator-smoke"),
+              version: PositiveInt.make(1),
+            },
+            input: { case: "timeout" },
+            timeoutMs: PositiveInt.make(1_000),
+            slotHandoff: "transfer_to_child",
+            slotId: assigned.slot.slotId,
+          }),
+        );
+        yield* TestClock.adjust(Duration.millis(1_500));
+        const timeoutExit = yield* Fiber.await(timeoutFiber);
+        assert.isTrue(Exit.isFailure(timeoutExit));
+        assert.isTrue(cancelledRuns.some((c) => c.reason === "call_timeout"));
+
+        const afterTimeout = yield* resources.inspectActiveResources();
+        assert.strictEqual(afterTimeout.activeSlots.length, 0);
+        assert.strictEqual(afterTimeout.activeLeases.length, 0);
+        assert.strictEqual(afterTimeout.activeHolds.length, 0);
+
+        // 2. Parent cancellation propagation + slot cleanup.
+        const parentRun2 = FactoryRunId.make("run:parent-cancel");
+        const assigned2 = yield* env.scheduler.service.requestSlot({
+          requestId: FactoryRequestId.make("req:cancel"),
+          runId: parentRun2,
+          stepId: FactoryStepId.make("step:sim2"),
+          projectId: PROJECT_ALPHA,
+          requiredPool: "interactive",
+          requiredCapabilities: ["os.macos", "ios.simulator"],
+        });
+        assert.strictEqual(assigned2._tag, "Assigned");
+        if (assigned2._tag !== "Assigned") return;
+
+        startedDeferred = yield* Deferred.make<void>();
+        const cancelFiber = yield* Effect.forkChild(
+          callSvc.callChild({
+            parentRunId: parentRun2,
+            parentStepId: FactoryStepId.make("step:sim2"),
+            projectId: PROJECT_ALPHA,
+            child: {
+              workflowName: TrimmedNonEmptyString.make("factory.validation.simulator-smoke"),
+              version: PositiveInt.make(1),
+            },
+            input: { case: "cancel" },
+            timeoutMs: PositiveInt.make(60_000),
+            slotHandoff: "transfer_to_child",
+            slotId: assigned2.slot.slotId,
+          }),
+        );
+        yield* Deferred.await(startedDeferred);
+        yield* Fiber.interrupt(cancelFiber);
+
+        assert.isTrue(cancelledRuns.some((c) => c.reason === "parent_cancelled"));
+        const calls2 = yield* callSvc.listCallsForParent(parentRun2);
+        assert.strictEqual(calls2[0]?.status, "cancelled");
+
+        const afterCancel = yield* resources.inspectActiveResources();
+        assert.strictEqual(afterCancel.activeSlots.length, 0);
+        assert.strictEqual(afterCancel.activeLeases.length, 0);
+        assert.strictEqual(afterCancel.activeHolds.length, 0);
+      }).pipe(Effect.provide(env.layer));
+    },
+  );
+});
