@@ -1,0 +1,444 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 content addressing & random UUIDs.
+import * as NodeCrypto from "node:crypto";
+
+import {
+  CheckpointManifest,
+  CheckpointOpenWait,
+  FactoryAttemptId,
+  FactoryCheckpointId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  ProjectId,
+  TrimmedNonEmptyString,
+  WorkerId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerConfig from "../../../config.ts";
+import {
+  CheckpointPort,
+  CheckpointPortError,
+  type RestoreCheckpointResult,
+} from "../../c1/ports/CheckpointPort.ts";
+import { LeasePort } from "../../c1/ports/LeasePort.ts";
+import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import * as CheckpointRestorer from "./CheckpointRestorer.ts";
+import * as CheckpointSecretScanner from "./CheckpointSecretScanner.ts";
+
+const sha256Hex = (bytes: Uint8Array): string =>
+  NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+
+const decodeCheckpointManifest = Schema.decodeUnknownSync(CheckpointManifest);
+const openWaitsJsonSchema = Schema.fromJsonString(Schema.Array(CheckpointOpenWait));
+const encodeOpenWaitsJson = Schema.encodeSync(openWaitsJsonSchema);
+const decodeOpenWaitsJson = Schema.decodeSync(openWaitsJsonSchema);
+
+interface CheckpointRow {
+  readonly checkpoint_id: string;
+  readonly project_id: string;
+  readonly request_id: string;
+  readonly run_id: string;
+  readonly step_id: string;
+  readonly attempt_id: string;
+  readonly source_worker_id: string;
+  readonly source_commit: string;
+  readonly dependency_lock_hash: string;
+  readonly uncommitted_diff_sha256: string;
+  readonly uncommitted_diff_bytes: number;
+  readonly intent_revision: number;
+  readonly turn_summary: string;
+  readonly open_waits_json: string;
+  readonly secret_scan_passed: number;
+  readonly diff_rel_path: string;
+  readonly created_at_ms: number;
+}
+
+const manifestOfRow = (row: CheckpointRow): CheckpointManifest => ({
+  checkpointId: FactoryCheckpointId.make(row.checkpoint_id),
+  projectId: ProjectId.make(row.project_id),
+  requestId: FactoryRequestId.make(row.request_id),
+  runId: FactoryRunId.make(row.run_id),
+  stepId: FactoryStepId.make(row.step_id),
+  attemptId: FactoryAttemptId.make(row.attempt_id),
+  sourceWorkerId: WorkerId.make(row.source_worker_id),
+  sourceCommit: TrimmedNonEmptyString.make(row.source_commit),
+  dependencyLockHash: row.dependency_lock_hash,
+  uncommittedDiffSha256: row.uncommitted_diff_sha256,
+  uncommittedDiffBytes: row.uncommitted_diff_bytes,
+  intentRevision: FactoryIntentRevision.make(row.intent_revision),
+  turnSummary: row.turn_summary,
+  openWaits: [...decodeOpenWaitsJson(row.open_waits_json)],
+  secretScanPassed: true,
+  createdAtMs: row.created_at_ms,
+});
+
+const storeError =
+  (checkpointId?: string) =>
+  (cause: unknown): CheckpointPortError =>
+    new CheckpointPortError({
+      reason: "store",
+      ...(checkpointId === undefined ? {} : { checkpointId }),
+      message: `Checkpoint store operation failed: ${String(cause)}`,
+    });
+
+export interface CheckpointStoreOptions {
+  readonly checkpointsDir: string;
+}
+
+const makeWith = Effect.fn("CheckpointStore.make")(function* (options: CheckpointStoreOptions) {
+  const sql = yield* SqlClient.SqlClient;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const scanner = yield* CheckpointSecretScanner.CheckpointSecretScanner;
+  const restorer = yield* CheckpointRestorer.CheckpointRestorer;
+  const workerRegistryOpt = yield* Effect.serviceOption(WorkerRegistryPort);
+  const leasePortOpt = yield* Effect.serviceOption(LeasePort);
+
+  const rootDir = path.resolve(options.checkpointsDir);
+
+  const safePatchPath = (relPath: string): string => {
+    const resolved = path.resolve(rootDir, relPath);
+    const relative = path.relative(rootDir, resolved);
+    if (relative.startsWith("..") || path.isAbsolute(relative)) {
+      throw new Error(`Invalid checkpoint diff path outside root: ${relPath}`);
+    }
+    return resolved;
+  };
+
+  const ensureWorkerNotRevoked = Effect.fn("CheckpointStore.ensureWorkerNotRevoked")(function* (
+    workerId: WorkerId,
+    action: "save" | "restore",
+    checkpointId?: string,
+  ) {
+    if (Option.isNone(workerRegistryOpt)) return;
+    const workerOpt = yield* workerRegistryOpt.value.getWorker(workerId).pipe(
+      Effect.mapError(
+        (err) =>
+          new CheckpointPortError({
+            reason: "store",
+            ...(checkpointId === undefined ? {} : { checkpointId }),
+            message: `Worker lookup failed: ${err.message}`,
+          }),
+      ),
+    );
+    if (Option.isSome(workerOpt) && workerOpt.value.status === "revoked") {
+      return yield* new CheckpointPortError({
+        reason: "worker_revoked",
+        ...(checkpointId === undefined ? {} : { checkpointId }),
+        message: `Revoked worker ${workerId} cannot ${action} checkpoints.`,
+      });
+    }
+  });
+
+  const save: CheckpointPort["Service"]["save"] = Effect.fn("CheckpointStore.save")(
+    function* (input) {
+      // 1. Refuse revoked source worker before scanning or persisting any bytes.
+      yield* ensureWorkerNotRevoked(input.sourceWorkerId, "save", input.checkpointId);
+
+      // 2. Enforce active lease fence when LeasePort is mounted.
+      if (Option.isSome(leasePortOpt)) {
+        const fenceCheck = yield* leasePortOpt.value
+          .verifyActiveFence({
+            stepId: input.stepId,
+            attemptId: input.attemptId,
+            fenceToken: input.leaseFence,
+            workerId: input.sourceWorkerId,
+          })
+          .pipe(Effect.mapError(storeError(input.checkpointId)));
+
+        if (!fenceCheck.valid) {
+          return yield* new CheckpointPortError({
+            reason: fenceCheck.reason === "worker_revoked" ? "worker_revoked" : "stale_fence",
+            ...(input.checkpointId === undefined ? {} : { checkpointId: input.checkpointId }),
+            message:
+              fenceCheck.message ??
+              `Lease fence ${input.leaseFence} rejected for checkpoint save on step ${input.stepId}.`,
+          });
+        }
+      }
+
+      // 3. Mandatory secret scan BEFORE any bytes are persisted to disk or SQLite.
+      yield* scanner.assertSecretFree(
+        {
+          sourceCommit: input.sourceCommit,
+          turnSummary: input.turnSummary,
+          openWaits: input.openWaits,
+          uncommittedDiffBytes: input.uncommittedDiffBytes,
+        },
+        input.checkpointId,
+      );
+
+      // 4. Validate complete CheckpointManifest contract.
+      const checkpointId =
+        input.checkpointId ?? FactoryCheckpointId.make(`ckpt:${NodeCrypto.randomUUID()}`);
+      const diffSha256 = sha256Hex(input.uncommittedDiffBytes);
+      const createdAtMs = input.createdAtMs ?? (yield* Clock.currentTimeMillis);
+
+      const manifest = yield* Effect.try({
+        try: () =>
+          decodeCheckpointManifest({
+            checkpointId,
+            projectId: input.projectId,
+            requestId: input.requestId,
+            runId: input.runId,
+            stepId: input.stepId,
+            attemptId: input.attemptId,
+            sourceWorkerId: input.sourceWorkerId,
+            sourceCommit: input.sourceCommit,
+            dependencyLockHash: input.dependencyLockHash,
+            uncommittedDiffSha256: diffSha256,
+            uncommittedDiffBytes: input.uncommittedDiffBytes.byteLength,
+            intentRevision: input.intentRevision,
+            turnSummary: input.turnSummary,
+            openWaits: [...input.openWaits],
+            secretScanPassed: true,
+            createdAtMs,
+          }),
+        catch: (cause) =>
+          new CheckpointPortError({
+            reason: "invalid_manifest",
+            checkpointId,
+            message: `Invalid checkpoint manifest: ${String(cause)}`,
+          }),
+      });
+
+      // 5. Persist content-addressed diff bundle atomically under `<checkpointsDir>/<sha256>.patch`.
+      const diffRelPath = `${diffSha256}.patch`;
+      const finalPath = yield* Effect.try({
+        try: () => safePatchPath(diffRelPath),
+        catch: storeError(checkpointId),
+      });
+      yield* fs
+        .makeDirectory(rootDir, { recursive: true })
+        .pipe(Effect.mapError(storeError(checkpointId)));
+
+      const tempPath = path.join(rootDir, `.tmp-${NodeCrypto.randomUUID()}.patch`);
+      yield* Effect.onError(
+        Effect.gen(function* () {
+          yield* fs.writeFile(tempPath, input.uncommittedDiffBytes);
+          yield* fs.rename(tempPath, finalPath);
+        }).pipe(Effect.mapError(storeError(checkpointId))),
+        () => fs.remove(tempPath, { force: true }).pipe(Effect.ignore),
+      );
+
+      // 6. Persist manifest row in `factory_checkpoints`.
+      const openWaitsJson = encodeOpenWaitsJson(manifest.openWaits);
+      yield* sql`
+        INSERT INTO factory_checkpoints (
+          checkpoint_id, project_id, request_id, run_id, step_id, attempt_id,
+          source_worker_id, source_commit, dependency_lock_hash, uncommitted_diff_sha256,
+          uncommitted_diff_bytes, intent_revision, turn_summary, open_waits_json,
+          secret_scan_passed, diff_rel_path, created_at_ms
+        ) VALUES (
+          ${manifest.checkpointId},
+          ${manifest.projectId},
+          ${manifest.requestId},
+          ${manifest.runId},
+          ${manifest.stepId},
+          ${manifest.attemptId},
+          ${manifest.sourceWorkerId},
+          ${manifest.sourceCommit},
+          ${manifest.dependencyLockHash},
+          ${manifest.uncommittedDiffSha256},
+          ${manifest.uncommittedDiffBytes},
+          ${manifest.intentRevision},
+          ${manifest.turnSummary},
+          ${openWaitsJson},
+          1,
+          ${diffRelPath},
+          ${manifest.createdAtMs}
+        )
+      `.pipe(Effect.mapError(storeError(checkpointId)));
+
+      return manifest;
+    },
+  );
+
+  const get: CheckpointPort["Service"]["get"] = Effect.fn("CheckpointStore.get")(
+    function* (checkpointId) {
+      const [row] = yield* sql<CheckpointRow>`
+        SELECT checkpoint_id, project_id, request_id, run_id, step_id, attempt_id,
+               source_worker_id, source_commit, dependency_lock_hash, uncommitted_diff_sha256,
+               uncommitted_diff_bytes, intent_revision, turn_summary, open_waits_json,
+               secret_scan_passed, diff_rel_path, created_at_ms
+        FROM factory_checkpoints
+        WHERE checkpoint_id = ${checkpointId}
+      `.pipe(Effect.mapError(storeError(checkpointId)));
+
+      return Option.fromNullishOr(row === undefined ? null : manifestOfRow(row));
+    },
+  );
+
+  const listByRequest: CheckpointPort["Service"]["listByRequest"] = Effect.fn(
+    "CheckpointStore.listByRequest",
+  )(function* (requestId, opts) {
+    const rows =
+      opts?.runId !== undefined
+        ? yield* sql<CheckpointRow>`
+              SELECT checkpoint_id, project_id, request_id, run_id, step_id, attempt_id,
+                     source_worker_id, source_commit, dependency_lock_hash, uncommitted_diff_sha256,
+                     uncommitted_diff_bytes, intent_revision, turn_summary, open_waits_json,
+                     secret_scan_passed, diff_rel_path, created_at_ms
+              FROM factory_checkpoints
+              WHERE request_id = ${requestId} AND run_id = ${opts.runId}
+              ORDER BY created_at_ms ASC, checkpoint_id ASC
+            `
+        : yield* sql<CheckpointRow>`
+              SELECT checkpoint_id, project_id, request_id, run_id, step_id, attempt_id,
+                     source_worker_id, source_commit, dependency_lock_hash, uncommitted_diff_sha256,
+                     uncommitted_diff_bytes, intent_revision, turn_summary, open_waits_json,
+                     secret_scan_passed, diff_rel_path, created_at_ms
+              FROM factory_checkpoints
+              WHERE request_id = ${requestId}
+              ORDER BY created_at_ms ASC, checkpoint_id ASC
+            `;
+
+    return rows.map(manifestOfRow);
+  }, Effect.mapError(storeError()));
+
+  const readDiffBundle: CheckpointPort["Service"]["readDiffBundle"] = Effect.fn(
+    "CheckpointStore.readDiffBundle",
+  )(function* (checkpointId) {
+    const [row] = yield* sql<CheckpointRow>`
+      SELECT checkpoint_id, project_id, request_id, run_id, step_id, attempt_id,
+             source_worker_id, source_commit, dependency_lock_hash, uncommitted_diff_sha256,
+             uncommitted_diff_bytes, intent_revision, turn_summary, open_waits_json,
+             secret_scan_passed, diff_rel_path, created_at_ms
+      FROM factory_checkpoints
+      WHERE checkpoint_id = ${checkpointId}
+    `.pipe(Effect.mapError(storeError(checkpointId)));
+
+    if (row === undefined) {
+      return yield* new CheckpointPortError({
+        reason: "not_found",
+        checkpointId,
+        message: `Checkpoint ${checkpointId} not found.`,
+      });
+    }
+
+    const manifest = manifestOfRow(row);
+    const patchPath = yield* Effect.try({
+      try: () => safePatchPath(row.diff_rel_path),
+      catch: storeError(checkpointId),
+    });
+
+    const diffBytes = yield* fs.readFile(patchPath).pipe(Effect.mapError(storeError(checkpointId)));
+    const actualSha = sha256Hex(diffBytes);
+    if (actualSha !== manifest.uncommittedDiffSha256) {
+      return yield* new CheckpointPortError({
+        reason: "sha256_mismatch",
+        checkpointId,
+        message: `Stored diff bundle for ${checkpointId} failed SHA-256 verification (expected ${manifest.uncommittedDiffSha256}, got ${actualSha}).`,
+      });
+    }
+
+    return { manifest, diffBytes };
+  });
+
+  const restoreToWorkspace: CheckpointPort["Service"]["restoreToWorkspace"] = Effect.fn(
+    "CheckpointStore.restoreToWorkspace",
+  )(function* (input) {
+    yield* ensureWorkerNotRevoked(input.targetWorkerId, "restore", input.checkpointId);
+
+    const { manifest, diffBytes } = yield* readDiffBundle(input.checkpointId);
+
+    // If LeasePort is present and the target worker holds an active lease on this step, verify the fence matches.
+    if (Option.isSome(leasePortOpt)) {
+      const activeLeaseOpt = yield* leasePortOpt.value
+        .getActiveLease(manifest.stepId)
+        .pipe(Effect.mapError(storeError(input.checkpointId)));
+      if (
+        Option.isSome(activeLeaseOpt) &&
+        activeLeaseOpt.value.workerId === input.targetWorkerId &&
+        activeLeaseOpt.value.fenceToken !== input.leaseFence
+      ) {
+        return yield* new CheckpointPortError({
+          reason: "stale_fence",
+          checkpointId: input.checkpointId,
+          message: `Stale lease fence ${input.leaseFence} for target worker ${input.targetWorkerId} on step ${manifest.stepId}.`,
+        });
+      }
+    }
+
+    const verified = yield* restorer.restoreWorkspace({
+      manifest,
+      diffBytes,
+      targetWorkspacePath: input.targetWorkspacePath,
+    });
+
+    const restoredAtMs = input.restoredAtMs ?? (yield* Clock.currentTimeMillis);
+    yield* sql`
+      INSERT INTO factory_checkpoint_restores (
+        checkpoint_id, target_worker_id, target_workspace_path, lease_fence,
+        verified_commit, verified_dependency_lock_hash, applied_diff_bytes, restored_at_ms
+      ) VALUES (
+        ${manifest.checkpointId},
+        ${input.targetWorkerId},
+        ${input.targetWorkspacePath},
+        ${input.leaseFence},
+        ${verified.verifiedCommit},
+        ${verified.verifiedDependencyLockHash},
+        ${verified.appliedDiffBytes},
+        ${restoredAtMs}
+      )
+    `.pipe(Effect.mapError(storeError(input.checkpointId)));
+
+    const result: RestoreCheckpointResult = {
+      manifest,
+      targetWorkerId: input.targetWorkerId,
+      targetWorkspacePath: input.targetWorkspacePath,
+      verifiedCommit: verified.verifiedCommit,
+      verifiedDependencyLockHash: verified.verifiedDependencyLockHash,
+      appliedDiffBytes: verified.appliedDiffBytes,
+      restoredAtMs,
+    };
+    return result;
+  });
+
+  return CheckpointPort.of({
+    save,
+    get,
+    listByRequest,
+    readDiffBundle,
+    restoreToWorkspace,
+  });
+});
+
+export const layerWith = (options: CheckpointStoreOptions) =>
+  Layer.effect(CheckpointPort, makeWith(options));
+
+/** Provides `CheckpointPort` using `<stateDir>/factory/checkpoints` from `ServerConfig`. */
+export const layer = Layer.effect(
+  CheckpointPort,
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    return yield* makeWith({
+      checkpointsDir: path.join(config.stateDir, "factory", "checkpoints"),
+    });
+  }),
+);
+
+/** Self-contained live layer providing `CheckpointPort`, `CheckpointSecretScanner`, and `CheckpointRestorer` for C1 Wave 2 wiring. */
+export const liveLayer = layer.pipe(
+  Layer.provideMerge(
+    CheckpointRestorer.layer.pipe(Layer.provideMerge(CheckpointSecretScanner.layer)),
+  ),
+);
+
+/** Self-contained live layer with an explicit `checkpointsDir` (useful for tests & custom harnesses). */
+export const liveLayerWith = (options: CheckpointStoreOptions) =>
+  layerWith(options).pipe(
+    Layer.provideMerge(
+      CheckpointRestorer.layer.pipe(Layer.provideMerge(CheckpointSecretScanner.layer)),
+    ),
+  );

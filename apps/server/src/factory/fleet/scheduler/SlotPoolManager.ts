@@ -1,0 +1,478 @@
+import {
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  ProjectId,
+  SlotId,
+  WorkerId,
+  type SlotPoolKind,
+  type WorkerDescriptor,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import {
+  SchedulerPortError,
+  type ListSlotsFilter,
+  type SlotRecord,
+  type TransferSlotInput,
+} from "../../c1/ports/SchedulerPort.ts";
+
+const isSchedulerPortError = Schema.is(SchedulerPortError);
+
+interface SlotRow {
+  readonly slot_id: string;
+  readonly worker_id: string;
+  readonly pool_kind: SlotPoolKind;
+  readonly occupied_by_request_id: string | null;
+  readonly occupied_by_run_id: string | null;
+  readonly occupied_by_step_id: string | null;
+  readonly occupied_by_project_id: string | null;
+  readonly assigned_at_ms: number | null;
+}
+
+const slotOfRow = (row: SlotRow): SlotRecord => ({
+  slotId: SlotId.make(row.slot_id),
+  workerId: WorkerId.make(row.worker_id),
+  poolKind: row.pool_kind,
+  occupiedByRequestId:
+    row.occupied_by_request_id === null ? null : FactoryRequestId.make(row.occupied_by_request_id),
+  occupiedByRunId:
+    row.occupied_by_run_id === null ? null : FactoryRunId.make(row.occupied_by_run_id),
+  occupiedByStepId:
+    row.occupied_by_step_id === null ? null : FactoryStepId.make(row.occupied_by_step_id),
+  occupiedByProjectId:
+    row.occupied_by_project_id === null ? null : ProjectId.make(row.occupied_by_project_id),
+  assignedAtMs: row.assigned_at_ms,
+});
+
+const storeError =
+  (slotId?: string) =>
+  (cause: unknown): SchedulerPortError =>
+    new SchedulerPortError({
+      reason: "store",
+      ...(slotId === undefined ? {} : { slotId }),
+      message: `Slot pool store operation failed: ${String(cause)}`,
+    });
+
+export interface ClaimSlotInput {
+  readonly slotId: SlotId;
+  readonly requiredPool: SlotPoolKind;
+  readonly requestId: FactoryRequestId;
+  readonly runId: FactoryRunId;
+  readonly stepId: FactoryStepId;
+  readonly projectId: ProjectId;
+  readonly assignedAtMs?: number;
+}
+
+export interface ClaimFirstAvailableSlotInput {
+  readonly candidateWorkerIds: ReadonlyArray<WorkerId>;
+  readonly requiredPool: SlotPoolKind;
+  readonly requestId: FactoryRequestId;
+  readonly runId: FactoryRunId;
+  readonly stepId: FactoryStepId;
+  readonly projectId: ProjectId;
+  readonly assignedAtMs?: number;
+}
+
+export interface PoolOccupancyCounts {
+  readonly interactiveOccupied: number;
+  readonly interactiveTotal: number;
+  readonly headlessOccupied: number;
+  readonly headlessTotal: number;
+}
+
+/**
+ * C1-2 / C2-11 slot pool manager backed by `factory_scheduler_slots`.
+ * Enforces strict partition between `interactive` (GUI/simulator) and `headless` (build/test)
+ * slot pools, plus atomic parent-to-child slot transfer for reusable workflow composition.
+ */
+export class SlotPoolManager extends Context.Service<
+  SlotPoolManager,
+  {
+    readonly syncWorkerSlots: (
+      workers: ReadonlyArray<WorkerDescriptor>,
+    ) => Effect.Effect<void, SchedulerPortError>;
+    readonly claimSlot: (input: ClaimSlotInput) => Effect.Effect<SlotRecord, SchedulerPortError>;
+    readonly claimFirstAvailableSlot: (
+      input: ClaimFirstAvailableSlotInput,
+    ) => Effect.Effect<Option.Option<SlotRecord>, SchedulerPortError>;
+    readonly releaseSlot: (
+      slotId: SlotId,
+      nowMs?: number,
+    ) => Effect.Effect<SlotRecord, SchedulerPortError>;
+    readonly transferSlot: (
+      input: TransferSlotInput,
+    ) => Effect.Effect<SlotRecord, SchedulerPortError>;
+    readonly listSlots: (
+      filter?: ListSlotsFilter,
+    ) => Effect.Effect<ReadonlyArray<SlotRecord>, SchedulerPortError>;
+    readonly findActiveSlotForRequest: (
+      requestId: FactoryRequestId,
+    ) => Effect.Effect<Option.Option<SlotRecord>, SchedulerPortError>;
+    readonly getPoolOccupancy: (filter?: {
+      readonly workerIds?: ReadonlyArray<WorkerId>;
+    }) => Effect.Effect<PoolOccupancyCounts, SchedulerPortError>;
+  }
+>()("t3/factory/fleet/scheduler/SlotPoolManager") {}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const syncWorkerSlots: SlotPoolManager["Service"]["syncWorkerSlots"] = Effect.fn(
+    "SlotPoolManager.syncWorkerSlots",
+  )(function* (workers) {
+    if (workers.length === 0) return;
+
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          for (const worker of workers) {
+            const desiredSlotIds: Array<string> = [];
+            for (let i = 1; i <= worker.interactiveSlotsTotal; i++) {
+              const slotId = `${worker.workerId}:interactive:${i}`;
+              desiredSlotIds.push(slotId);
+              yield* sql`
+                INSERT INTO factory_scheduler_slots (slot_id, worker_id, pool_kind)
+                VALUES (${slotId}, ${worker.workerId}, 'interactive')
+                ON CONFLICT (slot_id) DO NOTHING
+              `;
+            }
+            for (let i = 1; i <= worker.headlessSlotsTotal; i++) {
+              const slotId = `${worker.workerId}:headless:${i}`;
+              desiredSlotIds.push(slotId);
+              yield* sql`
+                INSERT INTO factory_scheduler_slots (slot_id, worker_id, pool_kind)
+                VALUES (${slotId}, ${worker.workerId}, 'headless')
+                ON CONFLICT (slot_id) DO NOTHING
+              `;
+            }
+
+            // Prune unoccupied slots beyond the worker's declared totals; occupied slots stay until released.
+            if (desiredSlotIds.length === 0) {
+              yield* sql`
+                DELETE FROM factory_scheduler_slots
+                WHERE worker_id = ${worker.workerId}
+                  AND occupied_by_request_id IS NULL
+              `;
+            } else {
+              yield* sql`
+                DELETE FROM factory_scheduler_slots
+                WHERE worker_id = ${worker.workerId}
+                  AND occupied_by_request_id IS NULL
+                  AND slot_id NOT IN ${sql.in(desiredSlotIds)}
+              `;
+            }
+          }
+        }),
+      )
+      .pipe(Effect.mapError(storeError()));
+  });
+
+  const claimSlot: SlotPoolManager["Service"]["claimSlot"] = Effect.fn("SlotPoolManager.claimSlot")(
+    function* (input) {
+      const assignedAtMs = input.assignedAtMs ?? (yield* Clock.currentTimeMillis);
+      const [existing] = yield* sql<SlotRow>`
+        SELECT slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+               occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+        FROM factory_scheduler_slots
+        WHERE slot_id = ${input.slotId}
+      `.pipe(Effect.mapError(storeError(input.slotId)));
+
+      if (existing === undefined) {
+        return yield* new SchedulerPortError({
+          reason: "not_found",
+          slotId: input.slotId,
+          message: `Slot ${input.slotId} not found.`,
+        });
+      }
+
+      // Hard invariant: headless jobs can NEVER claim an interactive slot (and vice versa).
+      if (existing.pool_kind !== input.requiredPool) {
+        return yield* new SchedulerPortError({
+          reason: "pool_mismatch",
+          slotId: input.slotId,
+          message: `Slot ${input.slotId} belongs to the '${existing.pool_kind}' pool and cannot be claimed by a '${input.requiredPool}' job.`,
+        });
+      }
+
+      const [claimed] = yield* sql<SlotRow>`
+        UPDATE factory_scheduler_slots
+        SET occupied_by_request_id = ${input.requestId},
+            occupied_by_run_id = ${input.runId},
+            occupied_by_step_id = ${input.stepId},
+            occupied_by_project_id = ${input.projectId},
+            assigned_at_ms = ${assignedAtMs}
+        WHERE slot_id = ${input.slotId}
+          AND pool_kind = ${input.requiredPool}
+          AND occupied_by_request_id IS NULL
+        RETURNING slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+                  occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+      `.pipe(Effect.mapError(storeError(input.slotId)));
+
+      if (claimed === undefined) {
+        return yield* new SchedulerPortError({
+          reason: "slot_unavailable",
+          slotId: input.slotId,
+          message: `Slot ${input.slotId} is already occupied.`,
+        });
+      }
+
+      return slotOfRow(claimed);
+    },
+  );
+
+  const claimFirstAvailableSlot: SlotPoolManager["Service"]["claimFirstAvailableSlot"] = Effect.fn(
+    "SlotPoolManager.claimFirstAvailableSlot",
+  )(function* (input) {
+    if (input.candidateWorkerIds.length === 0) return Option.none();
+    const assignedAtMs = input.assignedAtMs ?? (yield* Clock.currentTimeMillis);
+
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          // Probe candidate workers in strict caller-provided priority order (e.g., preferred worker first).
+          for (const workerId of input.candidateWorkerIds) {
+            const [candidate] = yield* sql<{ readonly slot_id: string }>`
+              SELECT slot_id
+              FROM factory_scheduler_slots
+              WHERE worker_id = ${workerId}
+                AND pool_kind = ${input.requiredPool}
+                AND occupied_by_request_id IS NULL
+              ORDER BY slot_id ASC
+              LIMIT 1
+            `;
+            if (candidate === undefined) continue;
+
+            const [claimed] = yield* sql<SlotRow>`
+              UPDATE factory_scheduler_slots
+              SET occupied_by_request_id = ${input.requestId},
+                  occupied_by_run_id = ${input.runId},
+                  occupied_by_step_id = ${input.stepId},
+                  occupied_by_project_id = ${input.projectId},
+                  assigned_at_ms = ${assignedAtMs}
+              WHERE slot_id = ${candidate.slot_id}
+                AND pool_kind = ${input.requiredPool}
+                AND occupied_by_request_id IS NULL
+              RETURNING slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+                        occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+            `;
+            if (claimed !== undefined) {
+              return Option.some(slotOfRow(claimed));
+            }
+          }
+          return Option.none();
+        }),
+      )
+      .pipe(Effect.mapError(storeError()));
+  });
+
+  const releaseSlot: SlotPoolManager["Service"]["releaseSlot"] = Effect.fn(
+    "SlotPoolManager.releaseSlot",
+  )(function* (slotId) {
+    const [released] = yield* sql<SlotRow>`
+      UPDATE factory_scheduler_slots
+      SET occupied_by_request_id = NULL,
+          occupied_by_run_id = NULL,
+          occupied_by_step_id = NULL,
+          occupied_by_project_id = NULL,
+          assigned_at_ms = NULL
+      WHERE slot_id = ${slotId}
+      RETURNING slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+                occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+    `.pipe(Effect.mapError(storeError(slotId)));
+
+    if (released === undefined) {
+      return yield* new SchedulerPortError({
+        reason: "not_found",
+        slotId,
+        message: `Slot ${slotId} not found.`,
+      });
+    }
+    return slotOfRow(released);
+  });
+
+  const transferSlot: SlotPoolManager["Service"]["transferSlot"] = Effect.fn(
+    "SlotPoolManager.transferSlot",
+  )(function* (input) {
+    const assignedAtMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [existing] = yield* sql<SlotRow>`
+            SELECT slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+                   occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+            FROM factory_scheduler_slots
+            WHERE slot_id = ${input.slotId}
+          `.pipe(Effect.mapError(storeError(input.slotId)));
+
+          if (existing === undefined) {
+            return yield* new SchedulerPortError({
+              reason: "not_found",
+              slotId: input.slotId,
+              message: `Slot ${input.slotId} not found.`,
+            });
+          }
+
+          if (existing.occupied_by_run_id !== input.fromRunId) {
+            return yield* new SchedulerPortError({
+              reason: "invalid_input",
+              slotId: input.slotId,
+              message: `Slot ${input.slotId} is not owned by run ${input.fromRunId}.`,
+            });
+          }
+
+          if (existing.occupied_by_project_id !== input.projectId) {
+            return yield* new SchedulerPortError({
+              reason: "project_not_allowed",
+              slotId: input.slotId,
+              message: `Cannot transfer slot ${input.slotId} across projects (${existing.occupied_by_project_id} -> ${input.projectId}).`,
+            });
+          }
+
+          const nextRequestId = input.toRequestId ?? existing.occupied_by_request_id;
+          const [transferred] = yield* sql<SlotRow>`
+            UPDATE factory_scheduler_slots
+            SET occupied_by_request_id = ${nextRequestId},
+                occupied_by_run_id = ${input.toRunId},
+                occupied_by_step_id = ${input.toStepId},
+                assigned_at_ms = ${assignedAtMs}
+            WHERE slot_id = ${input.slotId}
+              AND occupied_by_run_id = ${input.fromRunId}
+              AND occupied_by_project_id = ${input.projectId}
+            RETURNING slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+                      occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+          `.pipe(Effect.mapError(storeError(input.slotId)));
+
+          if (transferred === undefined) {
+            return yield* new SchedulerPortError({
+              reason: "invalid_input",
+              slotId: input.slotId,
+              message: `Atomic slot transfer failed for ${input.slotId}; ownership changed concurrently.`,
+            });
+          }
+
+          return slotOfRow(transferred);
+        }),
+      )
+      .pipe(
+        Effect.catchIf(
+          (err): err is Exclude<typeof err, SchedulerPortError> => !isSchedulerPortError(err),
+          (cause) => Effect.fail(storeError(input.slotId)(cause)),
+        ),
+      );
+  });
+
+  const listSlots: SlotPoolManager["Service"]["listSlots"] = Effect.fn("SlotPoolManager.listSlots")(
+    function* (filter) {
+      const rows = yield* sql<SlotRow>`
+      SELECT slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+             occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+      FROM factory_scheduler_slots
+      ORDER BY worker_id ASC, pool_kind ASC, slot_id ASC
+    `.pipe(Effect.mapError(storeError()));
+
+      return rows
+        .filter((row) => {
+          if (filter?.workerId !== undefined && row.worker_id !== filter.workerId) return false;
+          if (filter?.poolKind !== undefined && row.pool_kind !== filter.poolKind) return false;
+          if (filter?.occupiedOnly && row.occupied_by_request_id === null) return false;
+          return true;
+        })
+        .map(slotOfRow);
+    },
+  );
+
+  const findActiveSlotForRequest: SlotPoolManager["Service"]["findActiveSlotForRequest"] =
+    Effect.fn("SlotPoolManager.findActiveSlotForRequest")(function* (requestId) {
+      const [row] = yield* sql<SlotRow>`
+        SELECT slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+               occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+        FROM factory_scheduler_slots
+        WHERE occupied_by_request_id = ${requestId}
+        ORDER BY assigned_at_ms DESC, slot_id ASC
+        LIMIT 1
+      `.pipe(Effect.mapError(storeError()));
+      return Option.fromNullishOr(row === undefined ? null : slotOfRow(row));
+    });
+
+  const getPoolOccupancy: SlotPoolManager["Service"]["getPoolOccupancy"] = Effect.fn(
+    "SlotPoolManager.getPoolOccupancy",
+  )(function* (filter) {
+    if (filter?.workerIds !== undefined && filter.workerIds.length === 0) {
+      return {
+        interactiveOccupied: 0,
+        interactiveTotal: 0,
+        headlessOccupied: 0,
+        headlessTotal: 0,
+      };
+    }
+
+    const rows =
+      filter?.workerIds !== undefined
+        ? yield* sql<{
+            readonly pool_kind: SlotPoolKind;
+            readonly total: number;
+            readonly occupied: number;
+          }>`
+              SELECT pool_kind,
+                     COUNT(*) AS total,
+                     SUM(CASE WHEN occupied_by_request_id IS NOT NULL THEN 1 ELSE 0 END) AS occupied
+              FROM factory_scheduler_slots
+              WHERE worker_id IN ${sql.in([...filter.workerIds])}
+              GROUP BY pool_kind
+            `
+        : yield* sql<{
+            readonly pool_kind: SlotPoolKind;
+            readonly total: number;
+            readonly occupied: number;
+          }>`
+              SELECT pool_kind,
+                     COUNT(*) AS total,
+                     SUM(CASE WHEN occupied_by_request_id IS NOT NULL THEN 1 ELSE 0 END) AS occupied
+              FROM factory_scheduler_slots
+              GROUP BY pool_kind
+            `;
+
+    let interactiveOccupied = 0;
+    let interactiveTotal = 0;
+    let headlessOccupied = 0;
+    let headlessTotal = 0;
+
+    for (const row of rows) {
+      if (row.pool_kind === "interactive") {
+        interactiveTotal = Number(row.total);
+        interactiveOccupied = Number(row.occupied ?? 0);
+      } else {
+        headlessTotal = Number(row.total);
+        headlessOccupied = Number(row.occupied ?? 0);
+      }
+    }
+
+    return {
+      interactiveOccupied,
+      interactiveTotal,
+      headlessOccupied,
+      headlessTotal,
+    };
+  }, Effect.mapError(storeError()));
+
+  return SlotPoolManager.of({
+    syncWorkerSlots,
+    claimSlot,
+    claimFirstAvailableSlot,
+    releaseSlot,
+    transferSlot,
+    listSlots,
+    findActiveSlotForRequest,
+    getPoolOccupancy,
+  });
+});
+
+export const layer = Layer.effect(SlotPoolManager, make);
