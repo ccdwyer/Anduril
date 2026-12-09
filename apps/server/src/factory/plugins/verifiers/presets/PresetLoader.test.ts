@@ -104,6 +104,22 @@ it.effect(
       );
       assert.strictEqual(hardcodedPath.reason, "forbidden_host_path");
 
+      // S1-11: toolPaths rejects non-allowlisted executables like /tmp/x
+      const badToolPath = yield* Effect.flip(
+        loader.decode({
+          schemaVersion: 1,
+          presetId: "bad-tool-path",
+          platform: "ios",
+          buildCommand: "xcodebuild",
+          bundleId: "com.example.app",
+          appLinkSchemes: ["myapp"],
+          toolPaths: { xcrun: "/tmp/x" },
+          accountProvider: { mode: "none" },
+          login: { mode: "none" },
+        }),
+      );
+      assert.strictEqual(badToolPath.reason, "forbidden_host_path");
+
       const webFromFile = yield* PresetLoader.loadVerifierPresetFromFile(
         NodePath.join(REPO_ROOT, PresetLoader.BUILT_IN_PRESET_RELATIVE_PATHS["react-web-vite"]),
       );

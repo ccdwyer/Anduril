@@ -19,9 +19,10 @@ it.effect("applies 1_FactoryPreviewCards idempotently using its own ledger table
     assert.isTrue(yield* hasPendingFactoryPreviewMigrations());
 
     const first = yield* runFactoryPreviewMigrations();
-    assert.strictEqual(first.length, 1);
-    assert.strictEqual(first[0]?.[0], 1);
-    assert.strictEqual(first[0]?.[1], "FactoryPreviewCards");
+    assert.deepStrictEqual(first, [
+      [1, "FactoryPreviewCards"],
+      [2, "PreviewEffectKeyUnique"],
+    ]);
 
     assert.isFalse(yield* hasPendingFactoryPreviewMigrations());
 
@@ -39,6 +40,7 @@ it.effect("applies 1_FactoryPreviewCards idempotently using its own ledger table
       SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'factory_preview_cards'
     `;
     assert.isTrue(indexes.some((idx) => idx.name === "factory_preview_cards_by_request"));
+    assert.isTrue(indexes.some((idx) => idx.name === "factory_preview_cards_effect_key_unique"));
   }).pipe(Effect.provide(memSqlite)),
 );
 
@@ -89,5 +91,19 @@ it.effect("enforces CHECK constraints on artifact_kind and state", () =>
       SELECT card_id FROM factory_preview_cards WHERE card_id = 'card:ok'
     `;
     assert.strictEqual(rows.length, 1);
+
+    // S1-18: Duplicate effect_key on a second card_id is rejected by UNIQUE(effect_key).
+    const dupEffectKey = yield* Effect.exit(sql`
+      INSERT INTO factory_preview_cards (
+        card_id, request_id, run_id, step_id, intent_revision, artifact_kind,
+        artifact_identity, tested_head, build_id, binary_provenance_json, effect_key,
+        state, remote_ref, preview_url, expires_at_ms, edge_detail, created_at_ms, updated_at_ms
+      ) VALUES (
+        'card:dup-effect', 'req:1', 'run:1', 'step:1', 1, 'web_preview',
+        'web-1', 'abc123', 'build:1', '{"environment":"web","runtimeVersion":null,"nativeFingerprint":null,"verifiedOnBinaryId":"build:1"}', 'eff:1',
+        'ready', 'web-1', 'https://preview.example/1', 2000, NULL, 1000, 1000
+      )
+    `);
+    assert.isTrue(Exit.isFailure(dupEffectKey));
   }).pipe(Effect.provide(memSqlite)),
 );

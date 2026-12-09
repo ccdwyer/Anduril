@@ -44,6 +44,12 @@ import { PluginHostPort } from "./ports/PluginHostPort.ts";
 export interface B2RuntimeOptions {
   readonly webPreviewTransport?: WebPreviewTransport;
   readonly easTransport?: EasTransport;
+  /**
+   * S1-04: Explicit opt-in for loopback fake preview transports (tests/local dev only).
+   * Production default (`B2Runtime.layer`) leaves preview transports unconfigured so publish
+   * returns `blocked` (`unconfigured_transport`) rather than fake `state: "ready"` URLs.
+   */
+  readonly useLoopbackPreviewTransports?: boolean;
   readonly previewPublisher?: PreviewPublisherService.PreviewPublisherConfig;
   readonly sendTimeoutMs?: number;
 }
@@ -90,10 +96,41 @@ const layerMediaGateway = Layer.effect(
   }),
 );
 
+// Share exact B1/B2 layer references so Effect memoizes one store/coordinator/identity instance
+// across both `B2Runtime.layer` and `B2Runtime.invalidationHookLayer` (S1-01 / S1-04).
+const sharedSteeringCoordinatorLayer = SteeringCoordinatorAdapter.layer.pipe(
+  Layer.provide(Layer.mergeAll(FactoryCoordinator.layer, SteeringIdentity.layer)),
+);
+const sharedSteeringDecisionsLayer = SteeringDecisions.layer.pipe(
+  Layer.provide(sharedSteeringCoordinatorLayer),
+);
+const sharedDrainControlLayer = FactoryDrainControl.layer.pipe(
+  Layer.provide(sharedSteeringCoordinatorLayer),
+);
+const sharedArtifactsLayer = ArtifactStore.layer;
+const sharedVerdictsLayer = VerdictStore.layer.pipe(
+  Layer.provide(Layer.mergeAll(SteeringIdentity.layer, sharedSteeringDecisionsLayer)),
+);
+const sharedEvidenceInvalidationLayer = EvidenceInvalidation.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(sharedArtifactsLayer, sharedVerdictsLayer, sharedSteeringCoordinatorLayer),
+  ),
+);
+
 /**
- * Composes the Milestone B2 live runtime with configurable preview transports (loopback defaults
- * when EAS credentials are absent). Keeps `OutboundDispatcher` internal so `FactoryPublishFixture`
- * is unaffected, while sharing `FactoryCoordinator.layer` and `SteeringIdentity.layer` by reference.
+ * S1-01 / S1-04: Shared `EvidenceInvalidationHook` layer using the exact same SQLite artifact &
+ * verdict store layer references as `B2Runtime.layer`, ready for Wave B to provide into
+ * `layerSteeringDependencies`.
+ */
+export const invalidationHookLayer = EvidenceInvalidation.invalidationHookLayer.pipe(
+  Layer.provide(sharedEvidenceInvalidationLayer),
+);
+
+/**
+ * Composes the Milestone B2 live runtime with configurable preview transports.
+ * Production default (`B2Runtime.layer`) registers NO fake loopback transports so publishing
+ * without real transports blocks cleanly (`unconfigured_transport`). Tests/dev may opt in via
+ * `layerWith({ useLoopbackPreviewTransports: true })` or custom transport instances.
  */
 export const layerWith = (options: B2RuntimeOptions = {}) => {
   const layerTemplates = Layer.effectDiscard(
@@ -102,23 +139,29 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
     }),
   );
 
-  // Share the exact B1 layer references so Effect memoizes one coordinator & identity instance.
-  const layerSteeringCoordinator = SteeringCoordinatorAdapter.layer.pipe(
-    Layer.provide(Layer.mergeAll(FactoryCoordinator.layer, SteeringIdentity.layer)),
-  );
-  const layerSteeringDecisions = SteeringDecisions.layer.pipe(
-    Layer.provide(layerSteeringCoordinator),
-  );
-  const layerDrainControl = FactoryDrainControl.layer.pipe(Layer.provide(layerSteeringCoordinator));
+  const layerSteeringCoordinator = sharedSteeringCoordinatorLayer;
+  const layerSteeringDecisions = sharedSteeringDecisionsLayer;
+  const layerDrainControl = sharedDrainControlLayer;
 
   const layerSenderRegistry = OutboundDispatcher.compositeSenderRegistryLayer().pipe(
     Layer.tap((context) =>
       Effect.gen(function* () {
         const webTransport =
-          options.webPreviewTransport ?? makeLoopbackWebPreviewTransport().transport;
-        const easTransport = options.easTransport ?? makeLoopbackEasTransport().transport;
-        yield* registerWebPreviewSender(webTransport);
-        yield* registerEasPreviewSenders(easTransport);
+          options.webPreviewTransport ??
+          (options.useLoopbackPreviewTransports === true
+            ? makeLoopbackWebPreviewTransport().transport
+            : undefined);
+        const easTransport =
+          options.easTransport ??
+          (options.useLoopbackPreviewTransports === true
+            ? makeLoopbackEasTransport().transport
+            : undefined);
+        if (webTransport !== undefined) {
+          yield* registerWebPreviewSender(webTransport);
+        }
+        if (easTransport !== undefined) {
+          yield* registerEasPreviewSenders(easTransport);
+        }
       }).pipe(Effect.provide(context)),
     ),
   );
@@ -131,31 +174,21 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
     Layer.provide(layerSteeringCoordinator),
   );
 
+  // S1-17: Fail loudly if built-in verifier manifest registration fails (never swallow silently).
   const layerPlugins = PluginRegistry.layer.pipe(
     Layer.tap((context) =>
       Effect.gen(function* () {
         const host = yield* PluginHostPort;
         yield* host.registerPlugin(WEB_VERIFIER_MANIFEST);
         yield* host.registerPlugin(IOS_VERIFIER_MANIFEST);
-      }).pipe(
-        Effect.provide(context),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("factory.b2.builtin-plugin-registration-failed", { cause }),
-        ),
-      ),
+      }).pipe(Effect.provide(context)),
     ),
   );
 
-  const layerArtifacts = ArtifactStore.layer;
-  const layerVerdicts = VerdictStore.layer.pipe(
-    Layer.provide(Layer.mergeAll(SteeringIdentity.layer, layerSteeringDecisions)),
-  );
-  const layerEvidenceInvalidation = EvidenceInvalidation.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerArtifacts, layerVerdicts, layerSteeringCoordinator)),
-  );
-  const layerInvalidationHook = EvidenceInvalidation.invalidationHookLayer.pipe(
-    Layer.provide(layerEvidenceInvalidation),
-  );
+  const layerArtifacts = sharedArtifactsLayer;
+  const layerVerdicts = sharedVerdictsLayer;
+  const layerEvidenceInvalidation = sharedEvidenceInvalidationLayer;
+  const layerInvalidationHook = invalidationHookLayer;
 
   const layerSnapshots = SnapshotStore.layer;
   const layerSnapshotSampler = SnapshotSampler.layer.pipe(Layer.provide(layerSnapshots));

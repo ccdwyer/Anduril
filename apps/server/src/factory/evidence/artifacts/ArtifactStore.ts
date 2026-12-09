@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../../config.ts";
@@ -36,6 +37,31 @@ import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts"
 import { DeletionHooksPort } from "../../e/ports/RetentionDeletionPort.ts";
 
 const AMBIENT_ID_PREFIXES = ["snap:", "snapshot:", "ambient:"] as const;
+
+const ALLOWED_ARTIFACT_MIME_TYPES_BY_KIND: Readonly<
+  Record<VerificationArtifactKind, ReadonlySet<string>>
+> = {
+  screenshot: new Set(["image/png", "image/jpeg", "image/webp"]),
+  dom_snapshot: new Set(["text/html", "text/plain", "application/json"]),
+  console_log: new Set(["application/json", "text/plain"]),
+  accessibility_tree: new Set(["application/json", "text/plain"]),
+  network_trace: new Set(["application/json", "text/plain"]),
+  crash_log: new Set(["application/json", "text/plain"]),
+  other: new Set([
+    "application/json",
+    "text/plain",
+    "application/octet-stream",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+  ]),
+};
+
+const isAllowedArtifactMimeType = (kind: VerificationArtifactKind, mimeType: string): boolean => {
+  const baseMime = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (baseMime.length === 0) return false;
+  return ALLOWED_ARTIFACT_MIME_TYPES_BY_KIND[kind].has(baseMime);
+};
 
 export const isAmbientSnapshotId = (id: string): boolean => {
   const normalized = id.trim().toLowerCase();
@@ -132,6 +158,7 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
   const constructedLeaseFenceVerifier = yield* Effect.serviceOption(LeaseFenceVerifierPort);
   const constructedBlobBackend = yield* Effect.serviceOption(BlobStorageBackendPort);
   const constructedDeletionHooks = yield* Effect.serviceOption(DeletionHooksPort);
+  const blobLifecycleLock = yield* Semaphore.make(1);
 
   const storeError = (artifactId?: string) => (cause: unknown) =>
     isArtifactStoreError(cause)
@@ -203,6 +230,13 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
           message: "Verification artifact requires a non-empty mimeType.",
         });
       }
+      if (!isAllowedArtifactMimeType(input.kind, input.mimeType)) {
+        return yield* new ArtifactStoreError({
+          reason: "not_permitted",
+          ...(input.artifactId === undefined ? {} : { artifactId: input.artifactId }),
+          message: `MIME type "${input.mimeType.trim()}" is not permitted for verification artifact kind "${input.kind}".`,
+        });
+      }
       const actualSha = sha256Hex(input.bytes);
       if (actualSha !== binding.contentSha256) {
         return yield* new ArtifactStoreError({
@@ -210,6 +244,27 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
           ...(input.artifactId === undefined ? {} : { artifactId: input.artifactId }),
           message: `Content SHA-256 mismatch: expected ${binding.contentSha256}, computed ${actualSha}.`,
         });
+      }
+
+      // S1-10: Reject ambient snapshot frame bytes by SHA-256 regardless of artifactId prefix.
+      const snapshotsTable = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_snapshots'
+      `.pipe(Effect.mapError(storeError(input.artifactId)));
+      if (snapshotsTable.length > 0) {
+        const [matchingSnapshot] = yield* sql<{ readonly snapshot_id: string }>`
+          SELECT snapshot_id
+          FROM factory_snapshots
+          WHERE (request_id = ${input.requestId} OR run_id = ${input.runId})
+            AND frame_sha256 = ${actualSha}
+          LIMIT 1
+        `.pipe(Effect.mapError(storeError(input.artifactId)));
+        if (matchingSnapshot !== undefined) {
+          return yield* new ArtifactStoreError({
+            reason: "ambient_snapshot_forbidden",
+            ...(input.artifactId === undefined ? {} : { artifactId: input.artifactId }),
+            message: `Content SHA-256 ${actualSha} matches ambient snapshot ${matchingSnapshot.snapshot_id} and cannot be recorded as verification proof.`,
+          });
+        }
       }
 
       const leaseFenceVerifier = Option.orElse(
@@ -241,23 +296,27 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
       const mimeType = TrimmedNonEmptyString.make(input.mimeType.trim());
       const viewersJson = encodeViewersJson(binding.viewers);
 
-      yield* writeContentAddressed(actualSha, input.bytes).pipe(
-        Effect.mapError(storeError(artifactId)),
-      );
+      yield* blobLifecycleLock
+        .withPermits(1)(
+          Effect.gen(function* () {
+            yield* writeContentAddressed(actualSha, input.bytes);
 
-      yield* sql`
-        INSERT INTO factory_evidence_artifacts (
-          artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
-          head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
-          kind, mime_type, bytes, rel_path, recorded_at_ms
-        ) VALUES (
-          ${artifactId}, ${input.requestId}, ${input.runId}, ${input.stepId},
-          ${binding.attemptId}, ${binding.criterionId}, ${binding.buildId},
-          ${binding.headRevision}, ${binding.toolCallId}, ${binding.contentSha256},
-          ${binding.intentRevision}, ${viewersJson}, ${input.kind}, ${mimeType},
-          ${input.bytes.byteLength}, ${actualSha}, ${recordedAtMs}
+            yield* sql`
+              INSERT INTO factory_evidence_artifacts (
+                artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+                head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+                kind, mime_type, bytes, rel_path, recorded_at_ms
+              ) VALUES (
+                ${artifactId}, ${input.requestId}, ${input.runId}, ${input.stepId},
+                ${binding.attemptId}, ${binding.criterionId}, ${binding.buildId},
+                ${binding.headRevision}, ${binding.toolCallId}, ${binding.contentSha256},
+                ${binding.intentRevision}, ${viewersJson}, ${input.kind}, ${mimeType},
+                ${input.bytes.byteLength}, ${actualSha}, ${recordedAtMs}
+              )
+            `;
+          }),
         )
-      `.pipe(Effect.mapError(storeError(artifactId)));
+        .pipe(Effect.mapError(storeError(artifactId)));
 
       return {
         artifactId,
@@ -427,42 +486,62 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
         message: `Ambient snapshot ID ${input.artifactId} is not a verification artifact.`,
       });
     }
-    const [row] = yield* sql<{ readonly rel_path: string }>`
-      SELECT rel_path
-      FROM factory_evidence_artifacts
-      WHERE artifact_id = ${input.artifactId}
-    `.pipe(Effect.mapError(storeError(input.artifactId)));
-    if (row === undefined) {
-      return { deleted: false, purgedDerivedCount: 0 };
-    }
-    yield* sql`
-      DELETE FROM factory_evidence_artifacts
-      WHERE artifact_id = ${input.artifactId}
-    `.pipe(Effect.mapError(storeError(input.artifactId)));
+    const deleteOutcome = yield* blobLifecycleLock.withPermits(1)(
+      Effect.gen(function* () {
+        const txResult = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const [row] = yield* sql<{ readonly rel_path: string }>`
+                SELECT rel_path
+                FROM factory_evidence_artifacts
+                WHERE artifact_id = ${input.artifactId}
+              `;
+              if (row === undefined) {
+                return { deleted: false as const, relPath: null, remainingCount: 0 };
+              }
+              yield* sql`
+                DELETE FROM factory_evidence_artifacts
+                WHERE artifact_id = ${input.artifactId}
+              `;
+              const [remaining] = yield* sql<{ readonly count: number }>`
+                SELECT COUNT(*) AS count
+                FROM factory_evidence_artifacts
+                WHERE rel_path = ${row.rel_path}
+              `;
+              return {
+                deleted: true as const,
+                relPath: row.rel_path,
+                remainingCount: remaining?.count ?? 0,
+              };
+            }),
+          )
+          .pipe(Effect.mapError(storeError(input.artifactId)));
 
-    const [remaining] = yield* sql<{ readonly count: number }>`
-      SELECT COUNT(*) AS count
-      FROM factory_evidence_artifacts
-      WHERE rel_path = ${row.rel_path}
-    `.pipe(Effect.mapError(storeError(input.artifactId)));
-    if ((remaining?.count ?? 0) === 0) {
-      const blobBackend = Option.orElse(
-        yield* Effect.serviceOption(BlobStorageBackendPort),
-        () => constructedBlobBackend,
-      );
-      if (Option.isSome(blobBackend)) {
-        yield* blobBackend.value
-          .deleteBlob(row.rel_path)
-          .pipe(Effect.mapError(storeError(input.artifactId)));
-      } else {
-        const blobPath = yield* Effect.try({
-          try: () => safeBlobPath(row.rel_path),
-          catch: storeError(input.artifactId),
-        });
-        yield* fs
-          .remove(blobPath, { force: true })
-          .pipe(Effect.mapError(storeError(input.artifactId)));
-      }
+        if (txResult.deleted && txResult.relPath !== null && txResult.remainingCount === 0) {
+          const blobBackend = Option.orElse(
+            yield* Effect.serviceOption(BlobStorageBackendPort),
+            () => constructedBlobBackend,
+          );
+          if (Option.isSome(blobBackend)) {
+            yield* blobBackend.value
+              .deleteBlob(txResult.relPath)
+              .pipe(Effect.mapError(storeError(input.artifactId)));
+          } else {
+            const blobPath = yield* Effect.try({
+              try: () => safeBlobPath(txResult.relPath!),
+              catch: storeError(input.artifactId),
+            });
+            yield* fs
+              .remove(blobPath, { force: true })
+              .pipe(Effect.mapError(storeError(input.artifactId)));
+          }
+        }
+        return txResult;
+      }),
+    );
+
+    if (!deleteOutcome.deleted) {
+      return { deleted: false, purgedDerivedCount: 0 };
     }
 
     let purgedDerivedCount = 0;

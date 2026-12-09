@@ -21,6 +21,7 @@ import { PluginHostPort } from "../b2/ports/PluginHostPort.ts";
 import { PreviewStorePort } from "../b2/ports/PreviewStorePort.ts";
 import { VerdictPort } from "../b2/ports/VerdictPort.ts";
 import * as VerifierLauncher from "../plugins/host/VerifierLauncher.ts";
+import { WEB_VERIFIER_MANIFEST } from "../plugins/verifiers/web/manifest.ts";
 import {
   PilotConnectorError,
   PilotConnectorService,
@@ -31,17 +32,7 @@ import {
 const sha256 = (bytes: Uint8Array): string =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
-const SANITIZED_WEB_VERIFIER_MANIFEST: PluginManifest = {
-  name: TrimmedNonEmptyString.make("factory.verifier.web"),
-  version: TrimmedNonEmptyString.make("1.0.0"),
-  kind: "verifier",
-  capabilities: [
-    TrimmedNonEmptyString.make("browser.chromium"),
-    TrimmedNonEmptyString.make("evidence.write"),
-  ],
-  secretNames: [],
-  configSchema: { targetUrl: "string" },
-};
+const SANITIZED_WEB_VERIFIER_MANIFEST: PluginManifest = WEB_VERIFIER_MANIFEST;
 
 export const SANITIZED_PILOT_FIXTURE_CONFIG: PilotConnectorConfig = {
   connectorId: TrimmedNonEmptyString.make("connector:sanitized-fixture"),
@@ -146,7 +137,16 @@ const makeSanitizedPilotConnector = Effect.fn("makeSanitizedPilotConnector")(fun
               projectId: config.projectId,
               pluginName: SANITIZED_WEB_VERIFIER_MANIFEST.name,
               enabled: true,
-              config: { targetUrl: "http://127.0.0.1:4173" },
+              config: {
+                schemaVersion: 1,
+                presetId: "react-web-vite",
+                platform: "web",
+                buildCommand: "npm run build",
+                previewCommand: "npx vite preview --host 127.0.0.1 --port 4173",
+                targetUrl: "http://127.0.0.1:4173",
+                accountProvider: { mode: "none" },
+                login: { mode: "none" },
+              },
             })
             .pipe(
               Effect.mapError(

@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { PluginHostError, PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
+import { isAllowedToolPath } from "../verifiers/presets/PresetLoader.ts";
 
 const decodeManifest = Schema.decodeUnknownSync(PluginManifest);
 const trimmedArrayJson = Schema.fromJsonString(Schema.Array(TrimmedNonEmptyString));
@@ -37,6 +38,142 @@ const RAW_SECRET_VALUE_PATTERNS: ReadonlyArray<RegExp> = [
   /^Bearer\s+\S+/i,
   /^-----BEGIN\s+[A-Z ]+PRIVATE KEY-----/,
 ];
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const canonicalJsonString = (value: unknown): string => {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJsonString).join(",")}]`;
+  }
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJsonString(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+};
+
+const validateJsonSchemaNode = (
+  value: unknown,
+  schema: Record<string, unknown>,
+  path: string,
+): string | null => {
+  if ("const" in schema && value !== schema["const"]) {
+    return `${path} must equal ${JSON.stringify(schema["const"])}`;
+  }
+  if (Array.isArray(schema["enum"]) && !schema["enum"].includes(value)) {
+    return `${path} must be one of ${JSON.stringify(schema["enum"])}`;
+  }
+  const expectedType = schema["type"];
+  if (expectedType === "string") {
+    if (typeof value !== "string") return `${path} must be a string`;
+    if (typeof schema["minLength"] === "number" && value.length < schema["minLength"]) {
+      return `${path} must have length >= ${schema["minLength"]}`;
+    }
+    if (typeof schema["pattern"] === "string") {
+      const regex = new RegExp(schema["pattern"]);
+      if (!regex.test(value)) return `${path} must match pattern ${schema["pattern"]}`;
+    }
+    return null;
+  }
+  if (expectedType === "boolean") {
+    return typeof value === "boolean" ? null : `${path} must be a boolean`;
+  }
+  if (expectedType === "integer" || expectedType === "number") {
+    if (typeof value !== "number" || !Number.isFinite(value)) return `${path} must be a number`;
+    if (expectedType === "integer" && !Number.isInteger(value)) return `${path} must be an integer`;
+    if (typeof schema["minimum"] === "number" && value < schema["minimum"]) {
+      return `${path} must be >= ${schema["minimum"]}`;
+    }
+    return null;
+  }
+  if (expectedType === "array") {
+    if (!Array.isArray(value)) return `${path} must be an array`;
+    if (isPlainObject(schema["items"])) {
+      for (let i = 0; i < value.length; i += 1) {
+        const err = validateJsonSchemaNode(value[i], schema["items"], `${path}[${i}]`);
+        if (err !== null) return err;
+      }
+    }
+    return null;
+  }
+  if (expectedType === "object" || isPlainObject(schema["properties"])) {
+    if (!isPlainObject(value)) return `${path} must be an object`;
+    const required = Array.isArray(schema["required"]) ? schema["required"] : [];
+    for (const reqKey of required) {
+      if (typeof reqKey === "string" && !(reqKey in value)) {
+        return `${path}.${reqKey} is required`;
+      }
+    }
+    const properties = isPlainObject(schema["properties"]) ? schema["properties"] : {};
+    const additional = schema["additionalProperties"];
+    for (const [key, propValue] of Object.entries(value)) {
+      const propSchema = properties[key];
+      if (isPlainObject(propSchema)) {
+        const err = validateJsonSchemaNode(propValue, propSchema, `${path}.${key}`);
+        if (err !== null) return err;
+      } else if (additional === false) {
+        return `${path}.${key} is not allowed by manifest configSchema`;
+      } else if (isPlainObject(additional)) {
+        const err = validateJsonSchemaNode(propValue, additional, `${path}.${key}`);
+        if (err !== null) return err;
+      }
+    }
+  }
+  return null;
+};
+
+/**
+ * S1-11: Validates plugin project binding `config` against `manifest.configSchema` (supporting
+ * both standard JSON Schema objects and shorthand `{ field: "string" | "number" | "boolean" }`
+ * descriptors) and enforces the `toolPaths` allowlist.
+ */
+const validateConfigAgainstSchema = (
+  config: Readonly<Record<string, unknown>>,
+  configSchema: Readonly<Record<string, unknown>>,
+): string | null => {
+  if (Object.keys(configSchema).length > 0) {
+    const isJsonSchema =
+      "type" in configSchema ||
+      "properties" in configSchema ||
+      "required" in configSchema ||
+      "additionalProperties" in configSchema;
+    if (isJsonSchema) {
+      const err = validateJsonSchemaNode(config, configSchema, "config");
+      if (err !== null) return err;
+    } else {
+      for (const [key, expectedType] of Object.entries(configSchema)) {
+        if (typeof expectedType !== "string") continue;
+        if (!(key in config)) {
+          return `config.${key} is required (${expectedType})`;
+        }
+        const actual = config[key];
+        if (expectedType === "string" && typeof actual !== "string") {
+          return `config.${key} must be a string`;
+        }
+        if (expectedType === "number" && (typeof actual !== "number" || !Number.isFinite(actual))) {
+          return `config.${key} must be a number`;
+        }
+        if (expectedType === "boolean" && typeof actual !== "boolean") {
+          return `config.${key} must be a boolean`;
+        }
+      }
+    }
+  }
+
+  const rawToolPaths = config["toolPaths"];
+  if (rawToolPaths !== undefined) {
+    if (!isPlainObject(rawToolPaths)) {
+      return "config.toolPaths must be an object mapping tool names to executable paths";
+    }
+    for (const [toolName, toolPath] of Object.entries(rawToolPaths)) {
+      if (typeof toolPath !== "string" || !isAllowedToolPath(toolName, toolPath)) {
+        return `config.toolPaths.${toolName} ("${String(toolPath)}") is not in the allowed executable list`;
+      }
+    }
+  }
+  return null;
+};
 
 const isSafeSecretReferenceName = (value: string): boolean => {
   const trimmed = value.trim();
@@ -105,25 +242,56 @@ const make = Effect.gen(function* () {
     });
     const nowMs = yield* Clock.currentTimeMillis;
 
-    yield* sql`
-      INSERT INTO factory_plugins (
-        name, version, kind, capabilities_json, secret_names_json, config_schema_json,
-        registered_at_ms
-      ) VALUES (
-        ${manifest.name}, ${manifest.version}, ${manifest.kind},
-        ${encodeTrimmedArray(manifest.capabilities)},
-        ${encodeTrimmedArray(manifest.secretNames)},
-        ${encodeJsonRecord(manifest.configSchema)},
-        ${nowMs}
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          // S1-17: Refuse overwriting an existing manifest with a different body at the same version.
+          const [existing] = yield* sql<PluginRow>`
+            SELECT name, version, kind, capabilities_json, secret_names_json, config_schema_json
+            FROM factory_plugins
+            WHERE name = ${manifest.name}
+          `;
+          if (existing !== undefined && existing.version === manifest.version) {
+            const existingManifest = manifestOfRow(existing);
+            const sameBody =
+              existingManifest.kind === manifest.kind &&
+              canonicalJsonString(existingManifest.capabilities) ===
+                canonicalJsonString(manifest.capabilities) &&
+              canonicalJsonString(existingManifest.secretNames) ===
+                canonicalJsonString(manifest.secretNames) &&
+              canonicalJsonString(existingManifest.configSchema) ===
+                canonicalJsonString(manifest.configSchema);
+            if (!sameBody) {
+              return yield* new PluginHostError({
+                reason: "invalid_manifest",
+                message: `Refused to overwrite existing plugin "${manifest.name}@${manifest.version}" with a conflicting manifest body.`,
+              });
+            }
+            return;
+          }
+
+          yield* sql`
+            INSERT INTO factory_plugins (
+              name, version, kind, capabilities_json, secret_names_json, config_schema_json,
+              registered_at_ms
+            ) VALUES (
+              ${manifest.name}, ${manifest.version}, ${manifest.kind},
+              ${encodeTrimmedArray(manifest.capabilities)},
+              ${encodeTrimmedArray(manifest.secretNames)},
+              ${encodeJsonRecord(manifest.configSchema)},
+              ${nowMs}
+            )
+            ON CONFLICT (name) DO UPDATE SET
+              version = excluded.version,
+              kind = excluded.kind,
+              capabilities_json = excluded.capabilities_json,
+              secret_names_json = excluded.secret_names_json,
+              config_schema_json = excluded.config_schema_json,
+              registered_at_ms = excluded.registered_at_ms
+          `;
+        }),
       )
-      ON CONFLICT (name) DO UPDATE SET
-        version = excluded.version,
-        kind = excluded.kind,
-        capabilities_json = excluded.capabilities_json,
-        secret_names_json = excluded.secret_names_json,
-        config_schema_json = excluded.config_schema_json,
-        registered_at_ms = excluded.registered_at_ms
-    `.pipe(Effect.mapError(storeError));
+      .pipe(Effect.mapError(storeError));
 
     return manifest;
   });
@@ -165,6 +333,16 @@ const make = Effect.gen(function* () {
             });
           }
           const manifest = manifestOfRow(pluginRow);
+          const configValidationError = validateConfigAgainstSchema(
+            input.config,
+            manifest.configSchema,
+          );
+          if (configValidationError !== null) {
+            return yield* new PluginHostError({
+              reason: "invalid_config",
+              message: `Plugin "${manifest.name}" config rejected: ${configValidationError}.`,
+            });
+          }
           const declaredSecrets = new Set<string>(manifest.secretNames);
           const normalizedSecrets: Record<string, typeof TrimmedNonEmptyString.Type> = {};
           for (const [secretKey, secretRef] of Object.entries(input.secretBindings ?? {})) {

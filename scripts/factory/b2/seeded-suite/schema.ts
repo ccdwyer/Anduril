@@ -140,7 +140,7 @@ export const SeededSuiteRunRecord = Schema.Struct({
   manifestSha256: Sha256Hex,
   startedAtMs: NonNegativeInt,
   completedAtMs: NonNegativeInt,
-  resetVerified: Schema.Literal(true),
+  resetVerified: Schema.Boolean,
   isWholeSuite: Schema.Boolean,
   results: Schema.Array(SeededCaseVerdictRecord),
 });
@@ -155,11 +155,19 @@ export const SealedLabelPlaintext = Schema.Struct({
 });
 export type SealedLabelPlaintext = typeof SealedLabelPlaintext.Type;
 
+export const SealedLabelBox = Schema.Struct({
+  alg: Schema.Literal("aes-256-gcm"),
+  ivHex: Schema.String.check(Schema.isPattern(/^[a-f0-9]{24}$/)),
+  tagHex: Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/)),
+  ciphertextHex: Schema.String.check(Schema.isPattern(/^[a-f0-9]+$/)),
+});
+export type SealedLabelBox = typeof SealedLabelBox.Type;
+
 export const SealedLabelEntry = Schema.Struct({
   caseId: TrimmedNonEmptyString,
   platform: VerifierPlatform,
   commitmentSha256: Sha256Hex,
-  sealedPayloadBase64: TrimmedNonEmptyString,
+  sealedBox: SealedLabelBox,
 });
 export type SealedLabelEntry = typeof SealedLabelEntry.Type;
 

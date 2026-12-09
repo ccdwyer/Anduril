@@ -6,6 +6,44 @@ import * as Layer from "effect/Layer";
 import type { B2MediaResult, B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
 
+const INLINE_ALLOWED_MEDIA_MIME_TYPES = new Set<string>([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "application/json",
+]);
+
+const normalizeMediaMimeType = (mimeType: string): string =>
+  mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+
+/**
+ * Shared safe response headers for factory evidence and ambient snapshot media routes (S1-02).
+ * Only strictly allowlisted raster images and JSON may render inline; all other types (including
+ * HTML DOM snapshots, SVG, XML, text, and binary streams) are forced to download inside a
+ * `default-src 'none'; sandbox` CSP to eliminate stored same-origin XSS.
+ */
+export const factoryMediaResponseHeaders = (
+  mimeType: string,
+  extraHeaders?: Readonly<Record<string, string>>,
+): Record<string, string> => {
+  const trimmed = mimeType.trim();
+  const baseMime = normalizeMediaMimeType(trimmed);
+  const contentType = trimmed.length > 0 ? trimmed : "application/octet-stream";
+  const allowInline = INLINE_ALLOWED_MEDIA_MIME_TYPES.has(baseMime);
+  return {
+    ...extraHeaders,
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Type": contentType,
+    ...(allowInline
+      ? {}
+      : {
+          "Content-Disposition": "attachment",
+          "Content-Security-Policy": "default-src 'none'; sandbox",
+        }),
+  };
+};
+
 const SNAPSHOT_MEDIA_HEADERS = {
   "X-Factory-Evidence-Store": "ambient",
   "Cache-Control": "private, no-store",
@@ -69,10 +107,9 @@ const make = Effect.gen(function* () {
       case "Ok":
         return {
           status: 200,
-          headers: {
-            ...SNAPSHOT_MEDIA_HEADERS,
-            "Content-Type": result.mimeType,
-          },
+          headers: factoryMediaResponseHeaders(result.mimeType, {
+            "X-Factory-Evidence-Store": "ambient",
+          }),
           body: result.bytes,
         };
       case "Forbidden":

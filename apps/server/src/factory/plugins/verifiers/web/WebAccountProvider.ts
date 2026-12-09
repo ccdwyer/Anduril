@@ -95,21 +95,52 @@ const resolveLoginCredentials = (
   return Effect.succeed({ username, password });
 };
 
+const SECRET_REDACTION_PATTERNS: ReadonlyArray<RegExp> = [
+  /Bearer\s+[A-Za-z0-9._~+/-]+=*/gi,
+  /Authorization\s*:\s*[^\r\n]+/gi,
+  /(?:api[_-]?key|token|secret|password|cookie|session)\s*[=:]\s*[^\s,;'"&]+/gi,
+  /\bsk-[A-Za-z0-9_-]{8,}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9_]{8,}\b/g,
+];
+
+/** S1-11: Redacts secret values and common credential patterns before persisting error text. */
+export const redactSensitiveText = (
+  text: string,
+  secrets?: Readonly<Record<string, string>>,
+): string => {
+  let sanitized = text;
+  if (secrets !== undefined) {
+    for (const secretValue of Object.values(secrets)) {
+      if (secretValue.length >= 4) {
+        sanitized = sanitized.split(secretValue).join("[REDACTED]");
+      }
+    }
+  }
+  for (const pattern of SECRET_REDACTION_PATTERNS) {
+    sanitized = sanitized.replace(pattern, "[REDACTED]");
+  }
+  return sanitized.length > 240 ? `${sanitized.slice(0, 240)}...` : sanitized;
+};
+
 const runExecFile = (
   command: string,
   args: ReadonlyArray<string>,
   cwd: string,
   env: Readonly<Record<string, string>>,
   timeoutMs: number,
+  secrets?: Readonly<Record<string, string>>,
 ): Promise<string> =>
   new Promise((resolve, reject) => {
+    const safePath = process.env["PATH"] ?? "/usr/bin:/bin";
     NodeChildProcess.execFile(
       command,
       [...args],
-      { cwd, env: { ...env }, timeout: timeoutMs },
+      { cwd, env: { PATH: safePath, ...env }, timeout: timeoutMs },
       (error, stdout, stderr) => {
         if (error !== null) {
-          reject(new Error(`${error.message}${stderr ? ` (${stderr.trim()})` : ""}`));
+          const redactedStderr = stderr ? redactSensitiveText(stderr.trim(), secrets) : "";
+          const redactedMsg = redactSensitiveText(error.message, secrets);
+          reject(new Error(`${redactedMsg}${redactedStderr ? ` (${redactedStderr})` : ""}`));
           return;
         }
         resolve(stdout);
@@ -122,6 +153,7 @@ const requestHttpFixture = (
   method: "GET" | "POST",
   authHeader: string | undefined,
   timeoutMs: number,
+  secrets?: Readonly<Record<string, string>>,
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     const parsed = new URL(endpointUrl);
@@ -142,7 +174,8 @@ const requestHttpFixture = (
           const status = res.statusCode ?? 0;
           const body = Buffer.concat(chunks).toString("utf8");
           if (status < 200 || status >= 300) {
-            reject(new Error(`HTTP fixture returned status ${status}: ${body.slice(0, 200)}`));
+            const redacted = redactSensitiveText(body.slice(0, 200), secrets);
+            reject(new Error(`HTTP fixture returned status ${status}: ${redacted}`));
             return;
           }
           resolve(body);
@@ -152,7 +185,9 @@ const requestHttpFixture = (
     req.on("timeout", () => {
       req.destroy(new Error(`HTTP fixture timed out after ${timeoutMs}ms`));
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      reject(new Error(redactSensitiveText(String(err), secrets)));
+    });
     req.end();
   });
 
@@ -191,11 +226,12 @@ export const makeLiveWebAccountProvider = (): WebAccountProvider["Service"] => (
             input.repoPath,
             secretEnv,
             scriptConfig.timeoutMs ?? 15_000,
+            input.secrets,
           ),
         catch: (cause) =>
           new WebAccountProviderError({
             reason: "script_failed",
-            message: `Account setup script failed: ${String(cause)}`,
+            message: `Account setup script failed: ${redactSensitiveText(String(cause), input.secrets)}`,
           }),
       });
       const parsed = yield* decodeAccountPayloadJson(stdout.trim() || "{}").pipe(
@@ -240,11 +276,12 @@ export const makeLiveWebAccountProvider = (): WebAccountProvider["Service"] => (
           httpConfig.method ?? "POST",
           authToken,
           httpConfig.timeoutMs ?? 15_000,
+          input.secrets,
         ),
       catch: (cause) =>
         new WebAccountProviderError({
           reason: "http_failed",
-          message: `Account HTTP fixture failed: ${String(cause)}`,
+          message: `Account HTTP fixture failed: ${redactSensitiveText(String(cause), input.secrets)}`,
         }),
     });
     const parsed = yield* decodeAccountPayloadJson(body.trim() || "{}").pipe(

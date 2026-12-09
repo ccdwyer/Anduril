@@ -175,3 +175,34 @@ it.effect(
       assert.include(rerunReport.gateEvidenceMarkdown, "Current Run (`r13-whole-suite-rerun`)");
     }),
 );
+
+it.effect("S1-07: refuses runs with mismatched manifestSha256 or resetVerified=false", () =>
+  Effect.gen(function* () {
+    const verifiedManifest = yield* loadAndVerifySealedManifest();
+    const baseRun = yield* runSeededSuite({ runId: "r13-manifest-check" });
+
+    const badManifestErr = yield* Effect.flip(
+      scoreSeededSuiteRun({
+        run: {
+          ...baseRun,
+          manifestSha256: "0".repeat(64),
+        },
+        verifiedManifest,
+      }),
+    );
+    assert.strictEqual(badManifestErr._tag, "R13ScoringError");
+    assert.strictEqual(badManifestErr.reason, "commitment_mismatch");
+
+    const unverifiedResetErr = yield* Effect.flip(
+      scoreSeededSuiteRun({
+        run: {
+          ...baseRun,
+          resetVerified: false,
+        },
+        verifiedManifest,
+      }),
+    );
+    assert.strictEqual(unverifiedResetErr._tag, "R13ScoringError");
+    assert.strictEqual(unverifiedResetErr.reason, "invalid_run");
+  }),
+);

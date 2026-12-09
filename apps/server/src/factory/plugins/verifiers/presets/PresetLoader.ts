@@ -32,6 +32,37 @@ const FORBIDDEN_PATH_PATTERNS: ReadonlyArray<RegExp> = [
   /[A-Za-z]:\\Users\\[^\\\s"']+/i,
 ];
 
+const ALLOWED_TOOL_PATH_PATTERNS: Readonly<Record<string, ReadonlyArray<RegExp>>> = {
+  xcrun: [
+    /^xcrun$/,
+    /^\/usr\/bin\/xcrun$/,
+    /^\/Applications\/Xcode(?:[^/]*)\.app\/Contents\/Developer\/usr\/bin\/xcrun$/,
+  ],
+  xcodebuild: [
+    /^xcodebuild$/,
+    /^\/usr\/bin\/xcodebuild$/,
+    /^\/Applications\/Xcode(?:[^/]*)\.app\/Contents\/Developer\/usr\/bin\/xcodebuild$/,
+  ],
+  simctl: [/^simctl$/],
+  adb: [/^adb$/, /^\/usr\/local\/bin\/adb$/, /^\/opt\/homebrew\/bin\/adb$/],
+  emulator: [/^emulator$/],
+  argent: [/^argent$/, /^\/usr\/local\/bin\/argent$/, /^\/opt\/homebrew\/bin\/argent$/],
+};
+
+/**
+ * S1-11: Restricts preset `toolPaths` entries to a strict operator allowlist of safe executable
+ * names / canonical system paths (never `/tmp/*`, relative traversal, or arbitrary binaries).
+ */
+export const isAllowedToolPath = (toolName: string, rawPath: string): boolean => {
+  const trimmed = rawPath.trim();
+  if (trimmed.length === 0 || /\s/.test(trimmed) || trimmed.includes("..")) {
+    return false;
+  }
+  const patterns = ALLOWED_TOOL_PATH_PATTERNS[toolName];
+  if (patterns === undefined) return false;
+  return patterns.some((pattern) => pattern.test(trimmed));
+};
+
 const collectStrings = (value: unknown, out: Array<string>): void => {
   if (typeof value === "string") {
     out.push(value);
@@ -79,6 +110,17 @@ const validatePortablePresetRules = Effect.fn("PresetLoader.validatePortablePres
         });
       }
       return preset;
+    }
+
+    if (preset.toolPaths !== undefined) {
+      for (const [toolName, toolPath] of Object.entries(preset.toolPaths)) {
+        if (!isAllowedToolPath(toolName, toolPath)) {
+          return yield* new PresetLoadError({
+            reason: "forbidden_host_path",
+            message: `Preset "${preset.presetId}" specifies disallowed toolPaths.${toolName}="${toolPath}". Only allowlisted canonical tool executables are permitted.`,
+          });
+        }
+      }
     }
 
     if (preset.launchUrl !== undefined) {

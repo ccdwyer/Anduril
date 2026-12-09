@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationReadScope,
   FactoryDecisionError,
   type FactoryDecisionsDecideInput,
   type FactoryDecisionsDecideResult,
@@ -6,6 +7,7 @@ import {
   type FactoryDecisionsGetResult,
   type FactoryDecisionsListForRequestInput,
   type FactoryDecisionsListForRequestResult,
+  type FactoryRequestId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,6 +16,7 @@ import * as Option from "effect/Option";
 
 import type { B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import { DecisionReadPort, DecisionReadPortError } from "../../b2/ports/DecisionReadPort.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import type * as SteeringCoordinatorPort from "../../steering/SteeringCoordinatorPort.ts";
 import * as SteeringDecisions from "../../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
@@ -127,10 +130,63 @@ export const decisionReadPortLayer = Layer.effect(DecisionReadPort, makeDecision
 const makeRpc = Effect.gen(function* () {
   const port = yield* DecisionReadPort;
   const identity = yield* SteeringIdentity.SteeringIdentity;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
+
+  const requireRequestRead = Effect.fn("DecisionRpc.requireRequestRead")(function* (
+    requestId: FactoryRequestId,
+    session: B2RpcSession,
+  ) {
+    if (!session.scopes.includes(AuthOrchestrationReadScope)) {
+      return yield* new FactoryDecisionError({
+        reason: "not_permitted",
+        message: "Authenticated session lacks orchestration read scope.",
+      });
+    }
+    const projectRoles = yield* resolveProjectRoles();
+    if (Option.isNone(projectRoles)) return;
+    const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
+      Effect.mapError(
+        (error) =>
+          new FactoryDecisionError({
+            reason: "not_permitted",
+            message: `Project role resolution failed: ${error.message}`,
+          }),
+      ),
+    );
+    if (Option.isNone(principalOpt)) {
+      return yield* new FactoryDecisionError({
+        reason: "not_permitted",
+        message: "Authenticated session has no registered project principal.",
+      });
+    }
+    const allowed = yield* projectRoles.value
+      .canAccessRequest(principalOpt.value.actorId, requestId, "read_request")
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new FactoryDecisionError({
+              reason: "not_permitted",
+              message: `Project access check failed: ${error.message}`,
+            }),
+        ),
+      );
+    if (!allowed) {
+      return yield* new FactoryDecisionError({
+        reason: "not_permitted",
+        message: `Principal ${principalOpt.value.actorId} is not permitted to read decisions for request ${requestId}.`,
+      });
+    }
+  });
 
   const listDecisionsForRequest: DecisionRpc["Service"]["listDecisionsForRequest"] = Effect.fn(
     "DecisionRpc.listDecisionsForRequest",
-  )(function* (input, _session) {
+  )(function* (input, session) {
+    yield* requireRequestRead(input.requestId, session);
     const decisions = yield* port
       .listForRequest(input.requestId)
       .pipe(Effect.mapError(mapPortError));
@@ -138,8 +194,18 @@ const makeRpc = Effect.gen(function* () {
   });
 
   const getDecision: DecisionRpc["Service"]["getDecision"] = Effect.fn("DecisionRpc.getDecision")(
-    function* (input, _session) {
+    function* (input, session) {
+      if (!session.scopes.includes(AuthOrchestrationReadScope)) {
+        return yield* new FactoryDecisionError({
+          decisionId: input.decisionId,
+          reason: "not_permitted",
+          message: "Authenticated session lacks orchestration read scope.",
+        });
+      }
       const found = yield* port.getDecision(input.decisionId).pipe(Effect.mapError(mapPortError));
+      if (Option.isSome(found)) {
+        yield* requireRequestRead(found.value.requestId, session);
+      }
       return { decision: Option.getOrNull(found) };
     },
   );

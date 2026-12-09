@@ -5,14 +5,18 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  CommandId,
   CriterionId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  ProjectId,
   SteeringAuthorId,
   SteeringCommandId,
+  SteeringDecisionId,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -24,6 +28,8 @@ import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
 import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
 import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
@@ -145,10 +151,56 @@ it.effect(
       );
       assert.strictEqual(deniedWaive.reason, "owner_required");
 
-      // Owner grants exception -> creates SteeringDecision record and accepts the run.
+      // S1-09: Single-call self-approval without a pre-approved decision fails closed.
+      const unapprovedWaive = yield* Effect.flip(
+        rpc.grantException(
+          {
+            commandId: SteeringCommandId.make("cmd:waive-owner"),
+            requestId: REQUEST_ID,
+            runId: RUN_ID,
+            criterionId: crit1,
+            rationale: "Verified manually on staging",
+            alternativesConsidered: ["Re-run CI"],
+          },
+          ownerSession,
+        ),
+      );
+      assert.strictEqual(unapprovedWaive.reason, "invalid_state");
+
+      // Pre-open & pre-approve a deterministic commandId-derived decision bound to a real project.
+      const waiverCmdId = SteeringCommandId.make("cmd:waive-owner");
+      const deterministicDecisionId = SteeringDecisionId.make(`waiver:${waiverCmdId}`);
+      const waiverBinding = {
+        intentRevision: REV_0,
+        headRevision: TrimmedNonEmptyString.make("h1"),
+        build: TrimmedNonEmptyString.make("b1"),
+      };
+      yield* decisions.open({
+        decisionId: deterministicDecisionId,
+        requestId: REQUEST_ID,
+        projectId: TrimmedNonEmptyString.make("proj:real-storefront"),
+        stepId: STEP_A,
+        sourceThreadId: ThreadId.make(REQUEST_ID),
+        title: TrimmedNonEmptyString.make("Approve verification waiver"),
+        owner: OWNER,
+        permittedActions: ["approve", "reject"],
+        scopeStepIds: [STEP_A],
+        binding: waiverBinding,
+        supersedes: null,
+      });
+      yield* decisions.decide({
+        commandId: CommandId.make("cmd:approve-decision-separately"),
+        decisionId: deterministicDecisionId,
+        actor: OWNER,
+        action: "approve",
+        seenBinding: waiverBinding,
+        rationale: "Verified manually on staging",
+        alternativesConsidered: ["Re-run CI"],
+      });
+
       const waived = yield* rpc.grantException(
         {
-          commandId: SteeringCommandId.make("cmd:waive-owner"),
+          commandId: waiverCmdId,
           requestId: REQUEST_ID,
           runId: RUN_ID,
           criterionId: crit1,
@@ -159,6 +211,7 @@ it.effect(
       );
       assert.strictEqual(waived.verdict.verdict, "exception");
       assert.strictEqual(waived.waiver.grantedBy, OWNER);
+      assert.strictEqual(waived.waiver.decisionId, deterministicDecisionId);
 
       const decisionList = yield* decisions.listForRequest(REQUEST_ID);
       assert.strictEqual(decisionList.length, 1);
@@ -173,3 +226,61 @@ it.effect(
       assert.strictEqual(report.accounting.excepted, 1);
     }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("S1-09: enforces ProjectRolePort read isolation on getRunReport", () => {
+  const roleStore = makeFakeProjectRoleStore();
+  const projectA = ProjectId.make("proj:alpha");
+  const projectB = ProjectId.make("proj:beta");
+  const alice = SteeringAuthorId.make("pm:alice");
+  const bob = SteeringAuthorId.make("pm:bob");
+  const aliceSession = {
+    subject: "user:alice",
+    scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+  };
+  const bobSession = {
+    subject: "user:bob",
+    scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+  };
+
+  const roleLayer = Layer.succeed(ProjectRolePort, roleStore.service);
+  const isolatedLayer = EvidenceRpc.layer.pipe(
+    Layer.provideMerge(roleLayer),
+    Layer.provideMerge(VerdictStore.layer),
+    Layer.provideMerge(ArtifactStore.layer),
+    Layer.provideMerge(SteeringDecisions.layer),
+    Layer.provideMerge(SteeringIdentity.layer),
+    Layer.provideMerge(Layer.effectDiscard(runFactoryEvidenceMigrations())),
+    Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+    Layer.provideMerge(
+      FakeSteeringCoordinator.layer({ step: { _tag: "Active", currentAttemptId: ATTEMPT_1 } }),
+    ),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-ev-rpc-iso-" })),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    Layer.provideMerge(NodeServices.layer),
+  );
+
+  return Effect.gen(function* () {
+    roleStore.registerPrincipal({
+      subject: "user:alice",
+      actorId: alice,
+      displayName: "Alice",
+    });
+    roleStore.registerPrincipal({
+      subject: "user:bob",
+      actorId: bob,
+      displayName: "Bob",
+    });
+    yield* roleStore.service.setRole({ projectId: projectA, actorId: alice, role: "owner" });
+    yield* roleStore.service.setRole({ projectId: projectB, actorId: bob, role: "owner" });
+    yield* roleStore.service.bindRequestProject(REQUEST_ID, projectA);
+
+    const rpc = yield* EvidenceRpc.EvidenceRpc;
+    const denied = yield* Effect.flip(
+      rpc.getRunReport({ requestId: REQUEST_ID, runId: RUN_ID }, bobSession),
+    );
+    assert.strictEqual(denied.reason, "not_permitted");
+
+    const ok = yield* rpc.getRunReport({ requestId: REQUEST_ID, runId: RUN_ID }, aliceSession);
+    assert.strictEqual(ok.acceptance.requestId, REQUEST_ID);
+  }).pipe(Effect.provide(isolatedLayer));
+});

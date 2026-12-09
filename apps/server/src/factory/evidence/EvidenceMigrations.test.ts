@@ -58,6 +58,7 @@ it.effect("runs evidence migrations cleanly and stays idempotent under query_onl
       [1, "FactoryEvidenceArtifacts"],
       [2, "FactoryEvidenceVerdicts"],
       [3, "AndroidCriteriaPlatform"],
+      [4, "VerdictBuildHeadBinding"],
     ]);
     assert.isFalse(yield* hasPendingFactoryEvidenceMigrations());
 
@@ -191,7 +192,10 @@ it.effect("3_AndroidCriteriaPlatform preserves existing web/ios rows when upgrad
 
     assert.isTrue(yield* hasPendingFactoryEvidenceMigrations());
     const applied = yield* runFactoryEvidenceMigrations();
-    assert.deepStrictEqual(applied, [[3, "AndroidCriteriaPlatform"]]);
+    assert.deepStrictEqual(applied, [
+      [3, "AndroidCriteriaPlatform"],
+      [4, "VerdictBuildHeadBinding"],
+    ]);
     assert.isFalse(yield* hasPendingFactoryEvidenceMigrations());
 
     yield* sql`

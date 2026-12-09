@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationReadScope,
   FactorySnapshotError,
   type FactorySnapshotsListByRunInput,
   type FactorySnapshotsListByRunResult,
@@ -8,9 +9,11 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import type { B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import { SnapshotStorePort, type SnapshotStoreError } from "../../b2/ports/SnapshotStorePort.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 
 /**
@@ -51,13 +54,67 @@ const mapSnapshotError = (error: SnapshotStoreError): FactorySnapshotError => {
 const make = Effect.gen(function* () {
   const store = yield* SnapshotStorePort;
   const identity = yield* SteeringIdentity.SteeringIdentity;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
 
   const listSnapshotsByRun: SnapshotRpc["Service"]["listSnapshotsByRun"] = Effect.fn(
     "SnapshotRpc.listSnapshotsByRun",
-  )(function* (input, _session) {
+  )(function* (input, session) {
+    if (!session.scopes.includes(AuthOrchestrationReadScope)) {
+      return yield* new FactorySnapshotError({
+        reason: "not_permitted",
+        message: "Authenticated session lacks orchestration read scope.",
+      });
+    }
     const result = yield* store
       .listByRun(input.runId, input.limit === undefined ? undefined : { limit: input.limit })
       .pipe(Effect.mapError(mapSnapshotError));
+
+    const projectRoles = yield* resolveProjectRoles();
+    if (Option.isSome(projectRoles)) {
+      const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
+        Effect.mapError(
+          (error) =>
+            new FactorySnapshotError({
+              reason: "not_permitted",
+              message: `Project role resolution failed: ${error.message}`,
+            }),
+        ),
+      );
+      if (Option.isNone(principalOpt)) {
+        return yield* new FactorySnapshotError({
+          reason: "not_permitted",
+          message: "Authenticated session has no registered project principal.",
+        });
+      }
+      const projectId = result.snapshots[0]?.projectId ?? result.config.projectId;
+      const allowed = yield* projectRoles.value
+        .canAccessProject({
+          actorId: principalOpt.value.actorId,
+          projectId,
+          action: "read_snapshot",
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new FactorySnapshotError({
+                reason: "not_permitted",
+                message: `Project access check failed: ${error.message}`,
+              }),
+          ),
+        );
+      if (!allowed) {
+        return yield* new FactorySnapshotError({
+          reason: "not_permitted",
+          message: `Principal ${principalOpt.value.actorId} is not permitted to view snapshots for project ${projectId}.`,
+        });
+      }
+    }
+
     return {
       snapshots: [...result.snapshots],
       usage: result.usage,
@@ -74,6 +131,30 @@ const make = Effect.gen(function* () {
         reason: "not_permitted",
         message: "Authenticated session is not permitted to modify snapshot project config.",
       });
+    }
+    const projectRoles = yield* resolveProjectRoles();
+    if (Option.isSome(projectRoles)) {
+      const allowed = yield* projectRoles.value
+        .canAccessProject({
+          actorId: actor,
+          projectId: input.projectId,
+          action: "manage_fleet",
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new FactorySnapshotError({
+                reason: "not_permitted",
+                message: `Project access check failed: ${error.message}`,
+              }),
+          ),
+        );
+      if (!allowed) {
+        return yield* new FactorySnapshotError({
+          reason: "not_permitted",
+          message: `Principal ${actor} is not permitted to modify snapshot config for project ${input.projectId}.`,
+        });
+      }
     }
     const config = yield* store
       .setProjectCaptureEnabled({

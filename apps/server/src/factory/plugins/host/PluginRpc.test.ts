@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   ProjectId,
+  SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -11,6 +12,8 @@ import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
+import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactoryPluginMigrations } from "./PluginMigrations.ts";
 import * as PluginRegistry from "./PluginRegistry.ts";
@@ -87,3 +90,74 @@ it.effect(
       assert.isFalse(listed.bindings[0]?.enabled);
     }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("S1-09: enforces ProjectRolePort isolation on listPlugins", () => {
+  const roleStore = makeFakeProjectRoleStore();
+  const projectA = ProjectId.make("proj:plug-a");
+  const projectB = ProjectId.make("proj:plug-b");
+  const alice = SteeringAuthorId.make("pm:alice");
+  const bob = SteeringAuthorId.make("pm:bob");
+  const aliceSession = {
+    subject: "user:alice",
+    scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+  };
+  const bobSession = {
+    subject: "user:bob",
+    scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+  };
+
+  const isolatedLayer = PluginRpc.layer.pipe(
+    Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
+    Layer.provideMerge(PluginRegistry.layer),
+    Layer.provideMerge(SteeringIdentity.layer),
+    Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
+
+  return Effect.gen(function* () {
+    roleStore.registerPrincipal({
+      subject: "user:alice",
+      actorId: alice,
+      displayName: "Alice",
+    });
+    roleStore.registerPrincipal({
+      subject: "user:bob",
+      actorId: bob,
+      displayName: "Bob",
+    });
+    yield* roleStore.service.setRole({ projectId: projectA, actorId: alice, role: "owner" });
+    yield* roleStore.service.setRole({ projectId: projectB, actorId: bob, role: "owner" });
+
+    const host = yield* PluginHostPort;
+    const rpc = yield* PluginRpc.PluginRpc;
+    yield* host.registerPlugin({
+      name: TrimmedNonEmptyString.make("factory.verifier.web"),
+      version: TrimmedNonEmptyString.make("1.0.0"),
+      kind: "verifier",
+      capabilities: [TrimmedNonEmptyString.make("browser.chromium")],
+      secretNames: [],
+      configSchema: {},
+    });
+    yield* host.bindProject({
+      projectId: projectA,
+      pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
+      config: { targetUrl: "http://a.example" },
+    });
+    yield* host.bindProject({
+      projectId: projectB,
+      pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
+      config: { targetUrl: "http://b.example" },
+    });
+
+    const deniedForeign = yield* Effect.flip(rpc.listPlugins({ projectId: projectA }, bobSession));
+    assert.strictEqual(deniedForeign.reason, "not_permitted");
+
+    const filteredAll = yield* rpc.listPlugins({}, bobSession);
+    assert.strictEqual(filteredAll.bindings.length, 1);
+    assert.strictEqual(filteredAll.bindings[0]?.projectId, projectB);
+
+    const aliceOwn = yield* rpc.listPlugins({ projectId: projectA }, aliceSession);
+    assert.strictEqual(aliceOwn.bindings.length, 1);
+    assert.strictEqual(aliceOwn.bindings[0]?.projectId, projectA);
+  }).pipe(Effect.provide(isolatedLayer));
+});

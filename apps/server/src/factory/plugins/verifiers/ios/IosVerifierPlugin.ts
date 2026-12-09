@@ -256,8 +256,7 @@ const extractQuotedTokens = (text: string): ReadonlyArray<string> => {
  * accessibility tree, crash reports, console errors, and layout issues.
  */
 export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion, observation) => {
-  const assertionsExecuted = observation.assertionsExecuted ?? 0;
-  if (assertionsExecuted <= 0) {
+  if (observation.assertionsExecuted !== undefined && observation.assertionsExecuted <= 0) {
     return {
       verdict: "blocked",
       executed: false,
@@ -281,6 +280,7 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
   const visibleA11yLabels = observation.accessibilityTree
     .filter((node) => node.visible)
     .map((node) => `${node.label}${node.value ? ` ${node.value}` : ""}`);
+  const hasObservedUiContent = observation.visibleTexts.length > 0 || visibleA11yLabels.length > 0;
   const combinedObserved = [
     observation.activeScreen,
     ...observation.visibleTexts,
@@ -294,7 +294,22 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
     lowerExpectation.includes("does not show") ||
     lowerExpectation.includes("no longer displays");
 
+  // S1-05: Negative ("does not show") checks cannot pass vacuous empty UI observations.
+  if (forbidsQuoted && quotedTokens.length > 0 && !hasObservedUiContent) {
+    return {
+      verdict: "blocked",
+      executed: false,
+      expectedSummary: criterion.expectationText,
+      observedSummary:
+        "Cannot verify absence of forbidden text because no visibleTexts or accessibilityTree nodes were observed.",
+      blockedCause: "no_check_executed",
+    };
+  }
+
+  // S1-05: Count criterion-specific assertions actually executed (never vacuous pass).
+  let assertionsExecuted = 0;
   for (const token of quotedTokens) {
+    assertionsExecuted += 1;
     const present = combinedObserved.includes(token);
     if (forbidsQuoted && present) {
       failures.push(`forbidden label/text "${token}" was still visible`);
@@ -315,11 +330,22 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
     };
   }
 
+  if (assertionsExecuted <= 0) {
+    return {
+      verdict: "blocked",
+      executed: false,
+      expectedSummary: criterion.expectationText,
+      observedSummary:
+        "No criterion-specific verifiable iOS assertion could be executed for this criterion.",
+      blockedCause: "no_check_executed",
+    };
+  }
+
   return {
     verdict: "pass",
     executed: true,
     expectedSummary: criterion.expectationText,
-    observedSummary: `Verified on ios_simulator_build ${observation.bundleId} (${observation.simulatorUdid}, screen="${observation.activeScreen}", 0 crashes/console/layout issues).`,
+    observedSummary: `Verified on ios_simulator_build ${observation.bundleId} (${observation.simulatorUdid}, ${assertionsExecuted} criterion assertion(s), screen="${observation.activeScreen}", 0 crashes/console/layout issues).`,
     blockedCause: null,
   };
 };
@@ -374,6 +400,8 @@ const make = Effect.gen(function* () {
           runId: input.runId,
           attemptId: input.attemptId,
           intentRevision: input.intentRevision,
+          headRevision: input.headRevision,
+          buildId: input.buildId,
           pluginName: IOS_VERIFIER_PLUGIN_NAME,
           pluginVersion: IOS_VERIFIER_PLUGIN_VERSION,
           verdict: "blocked",
@@ -557,6 +585,8 @@ const make = Effect.gen(function* () {
                 runId: input.runId,
                 attemptId: input.attemptId,
                 intentRevision: input.intentRevision,
+                headRevision: input.headRevision,
+                buildId: input.buildId,
                 pluginName: IOS_VERIFIER_PLUGIN_NAME,
                 pluginVersion: IOS_VERIFIER_PLUGIN_VERSION,
                 verdict: "blocked",
@@ -669,6 +699,8 @@ const make = Effect.gen(function* () {
               runId: input.runId,
               attemptId: input.attemptId,
               intentRevision: input.intentRevision,
+              headRevision: input.headRevision,
+              buildId: input.buildId,
               pluginName: IOS_VERIFIER_PLUGIN_NAME,
               pluginVersion: IOS_VERIFIER_PLUGIN_VERSION,
               verdict: finalVerdict,

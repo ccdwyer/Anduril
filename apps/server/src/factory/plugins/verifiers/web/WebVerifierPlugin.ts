@@ -2,8 +2,8 @@
 import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 digests for verification artifacts and build IDs.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Inspects target build output directory to compute a deterministic buildId.
-import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Inspects target build output directory asynchronously to compute a deterministic buildId.
+import * as NodeFSP from "node:fs/promises";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins relative paths inside the target repo cleanly.
 import * as NodePath from "node:path";
 
@@ -93,33 +93,36 @@ const execGitRevParseHead = (repoPath: string): Promise<string> =>
     );
   });
 
-const computeDirectoryBuildId = (repoPath: string): string => {
+export const computeDirectoryBuildId = async (repoPath: string): Promise<string | null> => {
   const distDir = NodePath.join(repoPath, "dist");
+  let distStat;
+  try {
+    distStat = await NodeFSP.stat(distDir);
+  } catch {
+    return null;
+  }
+  if (!distStat.isDirectory()) return null;
+
   const hash = NodeCrypto.createHash("sha256");
-  const walk = (dir: string) => {
-    if (!NodeFS.existsSync(dir)) return;
-    const entries = NodeFS.readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+  let fileCount = 0;
+  const walk = async (dir: string): Promise<void> => {
+    const entries = (await NodeFSP.readdir(dir, { withFileTypes: true })).sort((a, b) =>
       a.name.localeCompare(b.name),
     );
     for (const entry of entries) {
       const fullPath = NodePath.join(dir, entry.name);
       const relPath = NodePath.relative(repoPath, fullPath);
       if (entry.isDirectory()) {
-        walk(fullPath);
+        await walk(fullPath);
       } else if (entry.isFile()) {
+        fileCount += 1;
         hash.update(relPath);
-        hash.update(NodeFS.readFileSync(fullPath));
+        hash.update(await NodeFSP.readFile(fullPath));
       }
     }
   };
-  if (NodeFS.existsSync(distDir)) {
-    walk(distDir);
-  } else {
-    const pkgPath = NodePath.join(repoPath, "package.json");
-    if (NodeFS.existsSync(pkgPath)) {
-      hash.update(NodeFS.readFileSync(pkgPath));
-    }
-  }
+  await walk(distDir);
+  if (fileCount === 0) return null;
   return `web-build:${hash.digest("hex").slice(0, 24)}`;
 };
 
@@ -133,7 +136,7 @@ export const layerLiveWebTargetInspector = Layer.succeed(WebTargetInspector, {
           message: `Failed to read git HEAD in ${repoPath}: ${String(cause)}`,
         }),
     });
-    const buildId = yield* Effect.try({
+    const buildId = yield* Effect.tryPromise({
       try: () => computeDirectoryBuildId(repoPath),
       catch: (cause) =>
         new WebVerifierError({
@@ -141,6 +144,10 @@ export const layerLiveWebTargetInspector = Layer.succeed(WebTargetInspector, {
           message: `Failed to compute web buildId in ${repoPath}: ${String(cause)}`,
         }),
     });
+    if (buildId === null) {
+      // S1-14: Missing dist/ must never fall back to package.json; return empty buildId so verify blocks with build_mismatch.
+      return { headRevision, buildId: "" };
+    }
     return { headRevision, buildId };
   }),
 });
@@ -185,8 +192,7 @@ const extractQuotedTokens = (text: string): ReadonlyArray<string> => {
  * expectations directly from the frozen criterion (never builder notes).
  */
 export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion, observation) => {
-  const assertionsExecuted = observation.assertionsExecuted ?? 0;
-  if (assertionsExecuted <= 0) {
+  if (observation.assertionsExecuted !== undefined && observation.assertionsExecuted <= 0) {
     return {
       verdict: "blocked",
       executed: false,
@@ -197,7 +203,8 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
   }
 
   const failures: Array<string> = [];
-  if (observation.httpStatus === 0 || observation.httpStatus >= 400) {
+  // S1-05: Treat 0 (null response), 3xx, 4xx, and 5xx HTTP responses as failures.
+  if (observation.httpStatus < 200 || observation.httpStatus >= 300) {
     failures.push(`HTTP status ${observation.httpStatus}`);
   }
   if (observation.consoleErrors.length > 0) {
@@ -218,7 +225,10 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
     lowerExpectation.includes("does not show") ||
     lowerExpectation.includes("no longer displays");
 
+  // S1-05: Count criterion-specific assertions actually executed (no vacuous pass).
+  let assertionsExecuted = 0;
   for (const token of quotedTokens) {
+    assertionsExecuted += 1;
     const present = combinedText.includes(token);
     if (forbidsQuoted && present) {
       failures.push(`forbidden text "${token}" was still rendered`);
@@ -237,11 +247,22 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
     };
   }
 
+  if (assertionsExecuted <= 0) {
+    return {
+      verdict: "blocked",
+      executed: false,
+      expectedSummary: criterion.expectationText,
+      observedSummary:
+        "No criterion-specific verifiable assertion could be executed for this criterion.",
+      blockedCause: "no_check_executed",
+    };
+  }
+
   return {
     verdict: "pass",
     executed: true,
     expectedSummary: criterion.expectationText,
-    observedSummary: `Verified at ${observation.url} (HTTP ${observation.httpStatus}, 0 console/network/layout errors, title="${observation.title}").`,
+    observedSummary: `Verified at ${observation.url} (${assertionsExecuted} criterion assertion(s), HTTP ${observation.httpStatus}, 0 console/network/layout errors, title="${observation.title}").`,
     blockedCause: null,
   };
 };
@@ -294,6 +315,8 @@ const make = Effect.gen(function* () {
           runId: input.runId,
           attemptId: input.attemptId,
           intentRevision: input.intentRevision,
+          headRevision: input.headRevision,
+          buildId: input.buildId,
           pluginName: WEB_VERIFIER_PLUGIN_NAME,
           pluginVersion: WEB_VERIFIER_PLUGIN_VERSION,
           verdict: "blocked",
@@ -352,12 +375,14 @@ const make = Effect.gen(function* () {
         recordedAtMs,
       );
     }
-    if (actualTarget.buildId !== input.buildId) {
+    if (actualTarget.buildId.length === 0 || actualTarget.buildId !== input.buildId) {
       return yield* submitBlockedForAll(
         input,
         webCriteria,
         "build_mismatch",
-        `Target web buildId mismatch: expected ${input.buildId}, observed ${actualTarget.buildId}.`,
+        actualTarget.buildId.length === 0
+          ? `Target web build output dist/ is missing in ${input.repoPath}; refusing to verify unbuilt target.`
+          : `Target web buildId mismatch: expected ${input.buildId}, observed ${actualTarget.buildId}.`,
         recordedAtMs,
       );
     }
@@ -433,6 +458,8 @@ const make = Effect.gen(function* () {
                 runId: input.runId,
                 attemptId: input.attemptId,
                 intentRevision: input.intentRevision,
+                headRevision: input.headRevision,
+                buildId: input.buildId,
                 pluginName: WEB_VERIFIER_PLUGIN_NAME,
                 pluginVersion: WEB_VERIFIER_PLUGIN_VERSION,
                 verdict: "blocked",
@@ -495,7 +522,10 @@ const make = Effect.gen(function* () {
           });
 
           if (evaluation.executed) {
-            yield* recordProof("screenshot", "image/png", pageObs.screenshotPng);
+            // S1-05: Only record a screenshot proof when a real screenshot was captured (never fake 1x1 PNG).
+            if (pageObs.screenshotPng !== null && pageObs.screenshotPng.byteLength > 0) {
+              yield* recordProof("screenshot", "image/png", pageObs.screenshotPng);
+            }
             yield* recordProof("dom_snapshot", "text/html", textBytes(pageObs.domHtml));
             const consolePayload = encodeConsoleArtifactJson({
               url: pageObs.url,
@@ -525,6 +555,8 @@ const make = Effect.gen(function* () {
               runId: input.runId,
               attemptId: input.attemptId,
               intentRevision: input.intentRevision,
+              headRevision: input.headRevision,
+              buildId: input.buildId,
               pluginName: WEB_VERIFIER_PLUGIN_NAME,
               pluginVersion: WEB_VERIFIER_PLUGIN_VERSION,
               verdict: finalVerdict,

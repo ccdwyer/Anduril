@@ -125,5 +125,32 @@ it.effect(
       assert.strictEqual(unknown.status, 404);
       const ambient = yield* handler.handleHttpRequest(ArtifactId.make("snap:99"), ownerSession);
       assert.strictEqual(ambient.status, 404);
+
+      // S1-02: dom_snapshot (text/html) gets attachment + sandbox CSP; image/png & application/json stay inline
+      const domBytes = new TextEncoder().encode("<html><script>alert('xss')</script></html>");
+      const domArtifact = yield* store.record({
+        requestId: FactoryRequestId.make("req:http"),
+        runId: FactoryRunId.make("run:1"),
+        stepId: FactoryStepId.make("step:1"),
+        kind: "dom_snapshot",
+        mimeType: "text/html",
+        binding: {
+          buildId: TrimmedNonEmptyString.make("build-1"),
+          headRevision: TrimmedNonEmptyString.make("abc123"),
+          attemptId: FactoryAttemptId.make("att:1"),
+          criterionId: CriterionId.make("crit:3"),
+          toolCallId: TrimmedNonEmptyString.make("tool-3"),
+          contentSha256: sha256(domBytes),
+          intentRevision: FactoryIntentRevision.make(1),
+          viewers: [OWNER],
+        },
+        bytes: domBytes,
+      });
+      const domResp = yield* handler.handleHttpRequest(domArtifact.artifactId, ownerSession);
+      assert.strictEqual(domResp.status, 200);
+      assert.strictEqual(domResp.headers["Content-Disposition"], "attachment");
+      assert.strictEqual(domResp.headers["Content-Security-Policy"], "default-src 'none'; sandbox");
+      assert.strictEqual(ok.headers["Content-Disposition"], undefined);
+      assert.strictEqual(ok.headers["Content-Security-Policy"], undefined);
     }).pipe(Effect.provide(testLayer)),
 );

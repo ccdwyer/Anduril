@@ -11,6 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { redactSensitiveText } from "../web/WebAccountProvider.ts";
+
 export class IosAccountProviderError extends Schema.TaggedError<IosAccountProviderError>()(
   "IosAccountProviderError",
   {
@@ -88,15 +90,19 @@ const runScript = (
   cwd: string,
   env: Readonly<Record<string, string>>,
   timeoutMs: number,
+  secrets?: Readonly<Record<string, string>>,
 ): Promise<string> =>
   new Promise((resolve, reject) => {
+    const safePath = process.env["PATH"] ?? "/usr/bin:/bin";
     NodeChildProcess.execFile(
       command,
       [...args],
-      { cwd, env: { ...env }, timeout: timeoutMs },
+      { cwd, env: { PATH: safePath, ...env }, timeout: timeoutMs },
       (error, stdout, stderr) => {
         if (error !== null) {
-          reject(new Error(`${error.message}${stderr ? ` (${stderr.trim()})` : ""}`));
+          const redactedStderr = stderr ? redactSensitiveText(stderr.trim(), secrets) : "";
+          const redactedMsg = redactSensitiveText(error.message, secrets);
+          reject(new Error(`${redactedMsg}${redactedStderr ? ` (${redactedStderr})` : ""}`));
           return;
         }
         resolve(stdout);
@@ -109,6 +115,7 @@ const callHttpFixture = (
   method: "GET" | "POST",
   authToken: string | undefined,
   timeoutMs: number,
+  secrets?: Readonly<Record<string, string>>,
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     const parsed = new URL(endpointUrl);
@@ -129,7 +136,8 @@ const callHttpFixture = (
           const status = res.statusCode ?? 0;
           const body = Buffer.concat(chunks).toString("utf8");
           if (status < 200 || status >= 300) {
-            reject(new Error(`iOS HTTP fixture returned status ${status}: ${body.slice(0, 200)}`));
+            const redacted = redactSensitiveText(body.slice(0, 200), secrets);
+            reject(new Error(`iOS HTTP fixture returned status ${status}: ${redacted}`));
             return;
           }
           resolve(body);
@@ -139,7 +147,9 @@ const callHttpFixture = (
     req.on("timeout", () => {
       req.destroy(new Error(`iOS HTTP fixture timed out after ${timeoutMs}ms`));
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      reject(new Error(redactSensitiveText(String(err), secrets)));
+    });
     req.end();
   });
 
@@ -178,11 +188,12 @@ export const makeLiveIosAccountProvider = (): IosAccountProvider["Service"] => (
             input.repoPath,
             secretEnv,
             cfg.timeoutMs ?? 15_000,
+            input.secrets,
           ),
         catch: (cause) =>
           new IosAccountProviderError({
             reason: "script_failed",
-            message: `iOS account provider script failed: ${String(cause)}`,
+            message: `iOS account provider script failed: ${redactSensitiveText(String(cause), input.secrets)}`,
           }),
       });
       const parsed = yield* decodeIosAccountPayloadJson(stdout.trim() || "{}").pipe(
@@ -220,11 +231,12 @@ export const makeLiveIosAccountProvider = (): IosAccountProvider["Service"] => (
           httpCfg.method ?? "POST",
           authToken,
           httpCfg.timeoutMs ?? 15_000,
+          input.secrets,
         ),
       catch: (cause) =>
         new IosAccountProviderError({
           reason: "http_failed",
-          message: `iOS HTTP fixture failed: ${String(cause)}`,
+          message: `iOS HTTP fixture failed: ${redactSensitiveText(String(cause), input.secrets)}`,
         }),
     });
     const parsed = yield* decodeIosAccountPayloadJson(body.trim() || "{}").pipe(

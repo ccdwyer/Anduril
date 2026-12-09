@@ -25,7 +25,11 @@ import * as Path from "effect/Path";
 
 import * as ServerConfig from "../../../config.ts";
 import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
+import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
+import { ProjectId } from "@t3tools/contracts";
 import { runFactoryEvidenceMigrations } from "../EvidenceMigrations.ts";
+import { runFactorySnapshotMigrations } from "../snapshots/SnapshotMigrations.ts";
+import * as SnapshotStore from "../snapshots/SnapshotStore.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
 
 const sha256 = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
@@ -202,4 +206,115 @@ it.effect(
       const ambientGet = yield* Effect.flip(store.get(ArtifactId.make("snap:123"), OWNER));
       assert.strictEqual(ambientGet.reason, "ambient_snapshot_forbidden");
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "S1-02 / S1-10 / S1-15: enforces per-kind MIME allowlist, rejects ambient frame SHA-256, and deletes atomically",
+  () => {
+    const combinedLayer = Layer.mergeAll(ArtifactStore.layer, SnapshotStore.layer).pipe(
+      Layer.provideMerge(
+        Layer.effectDiscard(
+          Effect.all([runFactoryEvidenceMigrations(), runFactorySnapshotMigrations()]),
+        ),
+      ),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-art-sec-" })),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+
+    return Effect.gen(function* () {
+      const store = yield* ArtifactStorePort;
+      const snapshots = yield* SnapshotStorePort;
+
+      // S1-02: screenshot rejects text/html and image/svg+xml
+      const htmlBytes = new TextEncoder().encode("<html><script>alert(1)</script></html>");
+      const badHtml = yield* Effect.flip(
+        store.record({
+          requestId: REQUEST_ID,
+          runId: RUN_ID,
+          stepId: STEP_A,
+          kind: "screenshot",
+          mimeType: "text/html",
+          binding: makeBinding(htmlBytes),
+          bytes: htmlBytes,
+        }),
+      );
+      assert.strictEqual(badHtml.reason, "not_permitted");
+
+      const svgBytes = new TextEncoder().encode("<svg onload='alert(1)'/>");
+      const badSvg = yield* Effect.flip(
+        store.record({
+          requestId: REQUEST_ID,
+          runId: RUN_ID,
+          stepId: STEP_A,
+          kind: "screenshot",
+          mimeType: "image/svg+xml",
+          binding: makeBinding(svgBytes),
+          bytes: svgBytes,
+        }),
+      );
+      assert.strictEqual(badSvg.reason, "not_permitted");
+
+      // S1-10: ambient frame bytes rejected even with a non-ambient artifactId prefix
+      const ambientFrameBytes = new TextEncoder().encode("ambient-frame-unique-bytes");
+      const snapRes = yield* snapshots.recordFrame({
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        projectId: ProjectId.make("proj:sec"),
+        trigger: "interaction",
+        sourceIdentity: "window:app",
+        mimeType: "image/png",
+        bytes: ambientFrameBytes,
+      });
+      assert.strictEqual(snapRes._tag, "Recorded");
+
+      const ambientBypass = yield* Effect.flip(
+        store.record({
+          artifactId: ArtifactId.make("art:disguised-ambient"),
+          requestId: REQUEST_ID,
+          runId: RUN_ID,
+          stepId: STEP_A,
+          kind: "screenshot",
+          mimeType: "image/png",
+          binding: makeBinding(ambientFrameBytes),
+          bytes: ambientFrameBytes,
+        }),
+      );
+      assert.strictEqual(ambientBypass.reason, "ambient_snapshot_forbidden");
+
+      // S1-15: interleaved delete + record of identical bytes preserves readable blob
+      const sharedBytes = new TextEncoder().encode("shared-proof-bytes-atomic");
+      const first = yield* store.record({
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        stepId: STEP_A,
+        kind: "screenshot",
+        mimeType: "image/png",
+        binding: makeBinding(sharedBytes, { toolCallId: TrimmedNonEmptyString.make("tool-a") }),
+        bytes: sharedBytes,
+      });
+      const [delResult, second] = yield* Effect.all(
+        [
+          store.deleteArtifact!({
+            artifactId: first.artifactId,
+            actorId: OWNER,
+            reason: "test-race",
+          }),
+          store.record({
+            requestId: REQUEST_ID,
+            runId: RUN_ID,
+            stepId: STEP_A,
+            kind: "screenshot",
+            mimeType: "image/png",
+            binding: makeBinding(sharedBytes, { toolCallId: TrimmedNonEmptyString.make("tool-b") }),
+            bytes: sharedBytes,
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.isTrue(delResult.deleted);
+      const readAfter = yield* store.readBytes(second.artifactId, OWNER);
+      assert.deepStrictEqual(readAfter.bytes, sharedBytes);
+    }).pipe(Effect.provide(combinedLayer));
+  },
 );

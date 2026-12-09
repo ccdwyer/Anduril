@@ -3,7 +3,12 @@ import * as Effect from "effect/Effect";
 
 import { resetAndBuildBlindedIosCase } from "./fixtures/ios/cases.ts";
 import { resetAndBuildBlindedWebCase } from "./fixtures/web/cases.ts";
-import { computeManifestSha256, runSeededSuite, verifyDoubleRunDeterminism } from "./runner.ts";
+import {
+  computeManifestSha256,
+  evaluateBlindedCase,
+  runSeededSuite,
+  verifyDoubleRunDeterminism,
+} from "./runner.ts";
 import type { BlindedCaseInput } from "./schema.ts";
 
 it.effect(
@@ -69,3 +74,14 @@ it.effect(
       assert.strictEqual(check.deterministic, true);
     }),
 );
+
+it("S1-07: returns blocked (no_check_executed) when a blinded case defines empty checks", () => {
+  const sample = resetAndBuildBlindedWebCase("case-web-01");
+  const verdict = evaluateBlindedCase({
+    ...sample,
+    checks: {},
+  });
+  assert.strictEqual(verdict.verdict, "blocked");
+  assert.strictEqual(verdict.executed, false);
+  assert.strictEqual(verdict.blockedCause, "no_check_executed");
+});

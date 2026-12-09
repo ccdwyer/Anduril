@@ -39,7 +39,7 @@ export interface WebBrowserPageObservation {
   readonly consoleErrors: ReadonlyArray<string>;
   readonly networkErrors: ReadonlyArray<string>;
   readonly layoutIssues: ReadonlyArray<string>;
-  readonly screenshotPng: Uint8Array;
+  readonly screenshotPng: Uint8Array | null;
   readonly elements: Readonly<Record<string, WebElementState>>;
   /** Count of concrete assertions/probes executed against the rendered page. */
   readonly assertionsExecuted?: number;
@@ -188,7 +188,9 @@ export const makeHttpDomWebBrowserDriver = (): WebBrowserDriver["Service"] => ({
         });
         const visibleText = stripHtmlTags(response.body);
         const networkErrors =
-          response.status >= 400 ? [`HTTP ${response.status} for ${inspectInput.url}`] : [];
+          response.status < 200 || response.status >= 300
+            ? [`HTTP ${response.status} for ${inspectInput.url}`]
+            : [];
         return {
           url: inspectInput.url,
           httpStatus: response.status,
@@ -198,9 +200,8 @@ export const makeHttpDomWebBrowserDriver = (): WebBrowserDriver["Service"] => ({
           consoleErrors: [],
           networkErrors,
           layoutIssues: [],
-          screenshotPng: MINIMAL_PNG_BYTES,
+          screenshotPng: null,
           elements: {},
-          assertionsExecuted: 1,
         };
       }),
       close: () => Effect.void,
@@ -303,10 +304,14 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
               const layoutIssues = await page.evaluate<Array<string>>(
                 "(() => { const out = []; if (document.documentElement.scrollWidth > window.innerWidth + 1) { out.push('Horizontal overflow: scrollWidth=' + document.documentElement.scrollWidth + ' > innerWidth=' + window.innerWidth); } return out; })()",
               );
+              const httpStatus = response === null ? 0 : response.status();
+              if (httpStatus < 200 || httpStatus >= 300) {
+                networkErrors.push(`HTTP ${httpStatus} ${inspectInput.url}`);
+              }
               const screenshotBuffer = await page.screenshot({ fullPage: true, type: "png" });
               return {
                 url: page.url(),
-                httpStatus: response?.status() ?? 200,
+                httpStatus,
                 title,
                 domHtml,
                 visibleText,
@@ -315,7 +320,6 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
                 layoutIssues,
                 screenshotPng: new Uint8Array(screenshotBuffer),
                 elements: {},
-                assertionsExecuted: 1,
               };
             } finally {
               await context.close();

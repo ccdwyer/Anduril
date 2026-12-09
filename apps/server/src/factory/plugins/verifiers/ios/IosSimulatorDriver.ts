@@ -1,10 +1,5 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs configurable xcrun simctl commands for local iOS Simulator verification.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads temporary screenshot files produced by simctl io screenshot.
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins OS temp paths portably without hardcoded host directories.
-import * as NodePath from "node:path";
 
 import type {
   CriterionSpec,
@@ -16,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { isAllowedToolPath } from "../presets/PresetLoader.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
 
 export class IosSimulatorDriverError extends Schema.TaggedError<IosSimulatorDriverError>()(
@@ -158,18 +154,49 @@ const execTool = (
     );
   });
 
+export interface SimctlIosSimulatorDriverOptions {
+  /**
+   * S1-11: Implicit `"booted"` fallback is disabled by default so verifiers never erase or
+   * uninstall apps from a developer's open simulator. Require an explicit `simulatorUdid`
+   * unless opted in here.
+   */
+  readonly allowBootedFallback?: boolean;
+}
+
 /**
  * Real local `xcrun simctl` simulator driver.
- * Uses configurable `preset.toolPaths?.xcrun ?? "xcrun"` and `preset.simulatorUdid ?? "booted"`.
+ * Enforces allowlisted `toolPaths.xcrun` and explicit `preset.simulatorUdid` (S1-11), and fails
+ * closed with `inspect_failed` when live accessibility/crash inspection is unavailable (S1-05).
  */
-export const makeSimctlIosSimulatorDriver = (): IosSimulatorDriver["Service"] => ({
+export const makeSimctlIosSimulatorDriver = (
+  options?: SimctlIosSimulatorDriverOptions,
+): IosSimulatorDriver["Service"] => ({
   openSession: Effect.fn("IosSimulatorDriver.simctl.openSession")(function* ({
     preset,
     timeoutMs,
   }) {
     yield* validateIosLaunchUrl(preset.launchUrl, preset.appLinkSchemes);
     const xcrunBin = preset.toolPaths?.["xcrun"] ?? "xcrun";
-    const udid = preset.simulatorUdid ?? "booted";
+    if (!isAllowedToolPath("xcrun", xcrunBin)) {
+      return yield* new IosSimulatorDriverError({
+        reason: "boot_failed",
+        message: `Disallowed xcrun tool path "${xcrunBin}". Only allowlisted canonical xcrun paths are permitted.`,
+      });
+    }
+    const rawUdid = preset.simulatorUdid?.trim();
+    const udid =
+      rawUdid !== undefined && rawUdid.length > 0
+        ? rawUdid
+        : options?.allowBootedFallback === true
+          ? "booted"
+          : null;
+    if (udid === null || (udid === "booted" && options?.allowBootedFallback !== true)) {
+      return yield* new IosSimulatorDriverError({
+        reason: "boot_failed",
+        message:
+          'iOS Simulator driver requires an explicit preset.simulatorUdid (implicit "booted" target is refused by default).',
+      });
+    }
 
     yield* Effect.tryPromise({
       try: () => execTool(xcrunBin, ["simctl", "bootstatus", udid, "-b"], timeoutMs),
@@ -258,40 +285,12 @@ export const makeSimctlIosSimulatorDriver = (): IosSimulatorDriver["Service"] =>
       }),
 
       inspect: Effect.fn("IosSimulatorDriver.simctl.inspect")(function* (inspectInput) {
-        const screenshotPng = yield* Effect.tryPromise({
-          try: async () => {
-            const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-ios-"));
-            const shotPath = NodePath.join(tmpDir, "screen.png");
-            try {
-              await execTool(
-                xcrunBin,
-                ["simctl", "io", udid, "screenshot", "--type=png", shotPath],
-                timeoutMs,
-              );
-              return new Uint8Array(NodeFS.readFileSync(shotPath));
-            } finally {
-              NodeFS.rmSync(tmpDir, { recursive: true, force: true });
-            }
-          },
-          catch: (cause) =>
-            new IosSimulatorDriverError({
-              reason: "inspect_failed",
-              message: `Failed to capture simulator screenshot on ${udid}: ${String(cause)}`,
-            }),
+        // S1-05: Raw `xcrun simctl` cannot read the live accessibility tree or crash logs;
+        // fail closed rather than fabricating activeScreen="Home" / assertionsExecuted=1.
+        return yield* new IosSimulatorDriverError({
+          reason: "inspect_failed",
+          message: `simctl driver on ${udid} cannot inspect accessibility tree or crash logs for ${inspectInput.bundleId}; configure an accessibility-capable iOS driver.`,
         });
-        return {
-          simulatorUdid: udid,
-          bundleId: inspectInput.bundleId,
-          launchUrl: inspectInput.launchUrl,
-          activeScreen: "Home",
-          visibleTexts: [],
-          accessibilityTree: [],
-          crashReports: [],
-          consoleErrors: [],
-          layoutIssues: [],
-          screenshotPng,
-          assertionsExecuted: 1,
-        };
       }),
 
       close: () =>

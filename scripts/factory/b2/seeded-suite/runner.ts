@@ -48,8 +48,7 @@ export const evaluateBlindedCase: BlindedCaseEvaluator = (input) => {
   const failures: Array<string> = [];
   let assertionsExecuted = 0;
 
-  // Always check for unhandled runtime exceptions/crashes.
-  assertionsExecuted += 1;
+  // Check for unhandled runtime exceptions/crashes without inflating criterion assertion count (S1-07).
   if (probe.runtimeExceptions.length > 0) {
     failures.push(`unhandled runtime exception(s): ${probe.runtimeExceptions.join("; ")}`);
   }
@@ -226,27 +225,59 @@ export const runSeededSuite = Effect.fn("seededSuite.runSeededSuite")(function* 
   const evaluator = options?.evaluator ?? evaluateBlindedCase;
   const results: Array<SeededCaseVerdictRecord> = [];
 
+  // S1-07: Derive resetVerified from an actual deterministic reset check (not hardcoded true).
+  let resetVerified = WEB_SEEDED_CASES.length === 20 && IOS_SEEDED_CASES.length === 20;
+  const seenBuildIds = new Set<string>();
+
+  if (WEB_SEEDED_CASES.length > 0 && IOS_SEEDED_CASES.length > 0) {
+    const webProbe1 = resetAndBuildBlindedWebCase(WEB_SEEDED_CASES[0]!.caseId);
+    const webProbe2 = resetAndBuildBlindedWebCase(WEB_SEEDED_CASES[0]!.caseId);
+    const iosProbe1 = resetAndBuildBlindedIosCase(IOS_SEEDED_CASES[0]!.caseId);
+    const iosProbe2 = resetAndBuildBlindedIosCase(IOS_SEEDED_CASES[0]!.caseId);
+    if (
+      webProbe1.probe.buildId !== webProbe2.probe.buildId ||
+      iosProbe1.probe.buildId !== iosProbe2.probe.buildId ||
+      encodeBlindedCaseJson(webProbe1) !== encodeBlindedCaseJson(webProbe2) ||
+      encodeBlindedCaseJson(iosProbe1) !== encodeBlindedCaseJson(iosProbe2)
+    ) {
+      resetVerified = false;
+    }
+  }
+
   for (const webCase of WEB_SEEDED_CASES) {
     const blindedInput = resetAndBuildBlindedWebCase(webCase.caseId);
+    if (blindedInput.probe.buildId.length === 0 || seenBuildIds.has(blindedInput.probe.buildId)) {
+      resetVerified = false;
+    }
+    seenBuildIds.add(blindedInput.probe.buildId);
     options?.onBlindedCaseInput?.(blindedInput);
     results.push(evaluator(blindedInput));
   }
 
   for (const iosCase of IOS_SEEDED_CASES) {
     const blindedInput = resetAndBuildBlindedIosCase(iosCase.caseId);
+    if (blindedInput.probe.buildId.length === 0 || seenBuildIds.has(blindedInput.probe.buildId)) {
+      resetVerified = false;
+    }
+    seenBuildIds.add(blindedInput.probe.buildId);
     options?.onBlindedCaseInput?.(blindedInput);
     results.push(evaluator(blindedInput));
   }
 
   const completedAtMs = yield* Clock.currentTimeMillis;
+  const isWholeSuite =
+    WEB_SEEDED_CASES.length === 20 &&
+    IOS_SEEDED_CASES.length === 20 &&
+    results.length === 40 &&
+    seenBuildIds.size === 40;
   const record: SeededSuiteRunRecord = {
     runId: TrimmedNonEmptyString.make(options?.runId ?? `seeded-run:${startedAtMs}`),
     suiteVersion: TrimmedNonEmptyString.make(SEEDED_SUITE_VERSION),
     manifestSha256,
     startedAtMs,
     completedAtMs,
-    resetVerified: true,
-    isWholeSuite: true,
+    resetVerified,
+    isWholeSuite,
     results,
   };
   return record;

@@ -1,7 +1,5 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- UUIDs for waiver decision cards.
-import * as NodeCrypto from "node:crypto";
-
 import {
+  AuthOrchestrationReadScope,
   FactoryEvidenceError,
   type FactoryEvidenceGetArtifactInput,
   type FactoryEvidenceGetArtifactResult,
@@ -12,7 +10,6 @@ import {
   type FactoryEvidenceListArtifactsInput,
   type FactoryEvidenceListArtifactsResult,
   SteeringDecisionId,
-  ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -23,6 +20,7 @@ import * as Option from "effect/Option";
 import { ArtifactStorePort, type ArtifactStoreError } from "../b2/ports/ArtifactStorePort.ts";
 import type { B2RpcSession } from "../b2/ports/B2Gateways.ts";
 import { VerdictPort, type VerdictPortError } from "../b2/ports/VerdictPort.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 
@@ -95,6 +93,12 @@ const make = Effect.gen(function* () {
   const verdicts = yield* VerdictPort;
   const identity = yield* SteeringIdentity.SteeringIdentity;
   const decisions = yield* Effect.serviceOption(SteeringDecisions.SteeringDecisions);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
 
   const requireViewer = (session: B2RpcSession) => {
     const actor = identity.actorOf(session);
@@ -109,10 +113,60 @@ const make = Effect.gen(function* () {
     return Effect.succeed(actor);
   };
 
+  const requireRequestReadAccess = Effect.fn("EvidenceRpc.requireRequestReadAccess")(function* (
+    requestId: FactoryEvidenceGetRunReportInput["requestId"],
+    session: B2RpcSession,
+    action: "read_request" | "read_artifact",
+  ) {
+    if (!session.scopes.includes(AuthOrchestrationReadScope)) {
+      return yield* new FactoryEvidenceError({
+        reason: "not_permitted",
+        message: "Authenticated session lacks orchestration read scope.",
+      });
+    }
+    const projectRoles = yield* resolveProjectRoles();
+    if (Option.isNone(projectRoles)) {
+      return;
+    }
+    const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
+      Effect.mapError(
+        (error) =>
+          new FactoryEvidenceError({
+            reason: "not_permitted",
+            message: `Project role resolution failed: ${error.message}`,
+          }),
+      ),
+    );
+    if (Option.isNone(principalOpt)) {
+      return yield* new FactoryEvidenceError({
+        reason: "not_permitted",
+        message: "Authenticated session has no registered project principal.",
+      });
+    }
+    const allowed = yield* projectRoles.value
+      .canAccessRequest(principalOpt.value.actorId, requestId, action)
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new FactoryEvidenceError({
+              reason: "not_permitted",
+              message: `Project access check failed: ${error.message}`,
+            }),
+        ),
+      );
+    if (!allowed) {
+      return yield* new FactoryEvidenceError({
+        reason: "not_permitted",
+        message: `Principal ${principalOpt.value.actorId} is not permitted to access request ${requestId}.`,
+      });
+    }
+  });
+
   const listArtifacts: EvidenceRpc["Service"]["listArtifacts"] = Effect.fn(
     "EvidenceRpc.listArtifacts",
   )(function* (input, session) {
     const viewer = yield* requireViewer(session);
+    yield* requireRequestReadAccess(input.requestId, session, "read_artifact");
     const list = yield* artifacts
       .listByRequest(
         input.requestId,
@@ -135,6 +189,7 @@ const make = Effect.gen(function* () {
           message: `Verification artifact ${input.artifactId} not found.`,
         });
       }
+      yield* requireRequestReadAccess(found.value.requestId, session, "read_artifact");
       return {
         artifact: found.value,
         contentPath: TrimmedNonEmptyString.make(
@@ -146,7 +201,8 @@ const make = Effect.gen(function* () {
 
   const getRunReport: EvidenceRpc["Service"]["getRunReport"] = Effect.fn(
     "EvidenceRpc.getRunReport",
-  )(function* (input, _session) {
+  )(function* (input, session) {
+    yield* requireRequestReadAccess(input.requestId, session, "read_request");
     const report = yield* verdicts
       .evaluateRun({
         requestId: input.requestId,
@@ -173,6 +229,52 @@ const make = Effect.gen(function* () {
       });
     }
 
+    if (Option.isNone(decisions)) {
+      return yield* new FactoryEvidenceError({
+        reason: "invalid_state",
+        message:
+          "SteeringDecisions service is unavailable; exception waivers fail closed without a verified decision record.",
+      });
+    }
+
+    const projectRoles = yield* resolveProjectRoles();
+    let expectedProjectId: string | null = null;
+    if (Option.isSome(projectRoles)) {
+      const allowed = yield* projectRoles.value
+        .canAccessRequest(actor, input.requestId, "approve")
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new FactoryEvidenceError({
+                reason: "not_permitted",
+                message: `Project approval access check failed: ${error.message}`,
+              }),
+          ),
+        );
+      if (!allowed) {
+        return yield* new FactoryEvidenceError({
+          reason: "not_permitted",
+          message: `Actor ${actor} is not permitted to approve waivers for request ${input.requestId}.`,
+        });
+      }
+      const boundProject = yield* projectRoles.value.getProjectForRequest(input.requestId).pipe(
+        Effect.mapError(
+          (error) =>
+            new FactoryEvidenceError({
+              reason: "invalid_state",
+              message: `Failed to resolve project for request ${input.requestId}: ${error.message}`,
+            }),
+        ),
+      );
+      if (Option.isNone(boundProject)) {
+        return yield* new FactoryEvidenceError({
+          reason: "invalid_state",
+          message: `Request ${input.requestId} is not bound to a real project.`,
+        });
+      }
+      expectedProjectId = boundProject.value;
+    }
+
     const criteria = yield* verdicts
       .listCriteria(input.requestId)
       .pipe(Effect.mapError(mapVerdictError));
@@ -184,57 +286,40 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const decisionId = SteeringDecisionId.make(
-      `waiver:${input.commandId}:${NodeCrypto.randomUUID().slice(0, 8)}`,
+    // S1-09: Deterministic commandId-derived waiver decision ID; require a pre-approved
+    // decision record bound to a real project (never self-open & self-approve in one call).
+    const decisionId = SteeringDecisionId.make(`waiver:${input.commandId}`);
+    const existingDecisionOpt = yield* decisions.value.get(decisionId).pipe(
+      Effect.mapError(
+        (error) =>
+          new FactoryEvidenceError({
+            reason: "invalid_state",
+            message: `Failed to read waiver decision record ${decisionId}: ${error.message}`,
+          }),
+      ),
     );
-    if (Option.isSome(decisions)) {
-      const binding = {
-        intentRevision: criterion.intentRevision,
-        headRevision: null,
-        build: null,
-      };
-      yield* decisions.value
-        .open({
-          decisionId,
-          requestId: input.requestId,
-          projectId: TrimmedNonEmptyString.make("factory"),
-          stepId: criterion.scopeStepIds[0],
-          sourceThreadId: ThreadId.make(input.requestId),
-          title: TrimmedNonEmptyString.make(`Exception waiver: ${criterion.title}`),
-          owner,
-          permittedActions: ["approve", "reject"],
-          scopeStepIds: criterion.scopeStepIds,
-          binding,
-          supersedes: null,
-        })
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new FactoryEvidenceError({
-                reason: "invalid_state",
-                message: `Failed to open waiver decision record: ${error.message}`,
-              }),
-          ),
-        );
-      yield* decisions.value
-        .decide({
-          commandId: input.commandId,
-          decisionId,
-          actor,
-          action: "approve",
-          seenBinding: binding,
-          rationale: input.rationale,
-          alternativesConsidered: [...input.alternativesConsidered],
-        })
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new FactoryEvidenceError({
-                reason: "invalid_state",
-                message: `Failed to record waiver decision: ${error.message}`,
-              }),
-          ),
-        );
+    if (Option.isNone(existingDecisionOpt)) {
+      return yield* new FactoryEvidenceError({
+        reason: "invalid_state",
+        message: `Exception waiver requires a pre-approved SteeringDecision record (${decisionId}); single-call self-approval is not permitted.`,
+      });
+    }
+    const existingDecision = existingDecisionOpt.value;
+    if (
+      existingDecision.card.requestId !== input.requestId ||
+      existingDecision.card.projectId === "factory" ||
+      (expectedProjectId !== null && existingDecision.card.projectId !== expectedProjectId) ||
+      existingDecision.action !== "approve" ||
+      existingDecision.supersededBy !== null ||
+      existingDecision.card.owner !== owner ||
+      existingDecision.card.binding.intentRevision !== criterion.intentRevision ||
+      existingDecision.decide === null ||
+      existingDecision.decide.commandId === input.commandId
+    ) {
+      return yield* new FactoryEvidenceError({
+        reason: "invalid_state",
+        message: `Pre-approved waiver decision ${decisionId} is invalid, superseded, bound to a placeholder project, or shares the same commandId as grantException.`,
+      });
     }
 
     return yield* verdicts
@@ -245,6 +330,8 @@ const make = Effect.gen(function* () {
         criterionId: input.criterionId,
         actor,
         decisionId,
+        headRevision: existingDecision.card.binding.headRevision,
+        buildId: existingDecision.card.binding.build,
         rationale: input.rationale,
         alternativesConsidered: input.alternativesConsidered,
       })

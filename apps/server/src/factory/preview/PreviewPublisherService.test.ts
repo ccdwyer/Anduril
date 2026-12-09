@@ -464,3 +464,185 @@ it.effect(
     }).pipe(Effect.provide(harness.layer));
   },
 );
+
+it.effect(
+  "S1-06 / S1-12 / S1-18: rejects head/build mismatch, computes link_expired read-only, rebuilds missing card from dispatcher, and keeps submission_ambiguous on Unknown readback",
+  () => {
+    const harness = makeHarness({ webTtlMs: 10_000, enforceAcceptance: true });
+    return Effect.gen(function* () {
+      const publisher = yield* PreviewPublisherService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* TestClock.adjust(Duration.millis(2_000_000));
+
+      const criterionId = CriterionId.make("crit:web-s1");
+      yield* harness.verdicts.freezeCriteria({
+        requestId,
+        intentRevision: FactoryIntentRevision.make(0),
+        criteria: [
+          {
+            criterionId,
+            requestId,
+            intentRevision: FactoryIntentRevision.make(0),
+            platform: "web",
+            title: TrimmedNonEmptyString.make("Verified head A"),
+            expectationText: TrimmedNonEmptyString.make("Displays 'Head A'"),
+            textSha256: sha256("Displays 'Head A'"),
+            scopeStepIds: [stepId],
+            createdAtMs: 1_000,
+          },
+        ],
+      });
+      const bytes = new TextEncoder().encode("head-a-proof");
+      const artifact = yield* harness.artifacts.service.record({
+        artifactId: ArtifactId.make("art:web-s1"),
+        requestId,
+        runId,
+        stepId,
+        kind: "screenshot",
+        mimeType: "image/png",
+        bytes,
+        binding: {
+          buildId: TrimmedNonEmptyString.make("build-A"),
+          headRevision: TrimmedNonEmptyString.make("head-A"),
+          attemptId,
+          criterionId,
+          toolCallId: TrimmedNonEmptyString.make("tool-s1"),
+          contentSha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+          intentRevision: FactoryIntentRevision.make(0),
+          viewers: [pm],
+        },
+      });
+      yield* harness.verdicts.submit({
+        criterionId,
+        requestId,
+        runId,
+        attemptId,
+        intentRevision: FactoryIntentRevision.make(0),
+        headRevision: "head-A",
+        buildId: "build-A",
+        pluginName: "factory.verifier.web",
+        pluginVersion: "1.0.0",
+        verdict: "pass",
+        executed: true,
+        expectedSummary: "Displays 'Head A'",
+        observedSummary: "Observed Head A",
+        artifactIds: [artifact.artifactId],
+      });
+
+      // S1-06: Pass on head-A cannot publish head-B -> not_accepted!
+      const wrongHead = yield* Effect.flip(
+        publisher.publish({
+          requestId,
+          runId,
+          stepId,
+          attemptId,
+          fence: baseFence,
+          targetKind: "web_preview",
+          testedHead: TrimmedNonEmptyString.make("head-B"),
+          buildId: TrimmedNonEmptyString.make("build-A"),
+          binaryProvenance: {
+            environment: "web",
+            runtimeVersion: null,
+            nativeFingerprint: null,
+            verifiedOnBinaryId: TrimmedNonEmptyString.make("build-A"),
+          },
+        }),
+      );
+      assert.strictEqual(wrongHead.reason, "not_accepted");
+
+      // Publish matching head-A / build-A succeeds.
+      const cardA = yield* publisher.publish({
+        requestId,
+        runId,
+        stepId,
+        attemptId,
+        fence: baseFence,
+        targetKind: "web_preview",
+        testedHead: TrimmedNonEmptyString.make("head-A"),
+        buildId: TrimmedNonEmptyString.make("build-A"),
+        binaryProvenance: {
+          environment: "web",
+          runtimeVersion: null,
+          nativeFingerprint: null,
+          verifiedOnBinaryId: TrimmedNonEmptyString.make("build-A"),
+        },
+      });
+      assert.strictEqual(cardA.state, "ready");
+
+      // S1-12: Simulate missing card after confirmed effect -> retry rebuilds from dispatcher.getEffect!
+      yield* sql`DELETE FROM factory_preview_cards WHERE card_id = ${cardA.cardId}`;
+      const rebuilt = yield* publisher.publish({
+        requestId,
+        runId,
+        stepId,
+        attemptId,
+        fence: baseFence,
+        targetKind: "web_preview",
+        testedHead: TrimmedNonEmptyString.make("head-A"),
+        buildId: TrimmedNonEmptyString.make("build-A"),
+        binaryProvenance: {
+          environment: "web",
+          runtimeVersion: null,
+          nativeFingerprint: null,
+          verifiedOnBinaryId: TrimmedNonEmptyString.make("build-A"),
+        },
+      });
+      assert.strictEqual(rebuilt.state, "ready");
+      assert.strictEqual(rebuilt.previewUrl, cardA.previewUrl);
+
+      // S1-18: listByRequest computes link_expired without mutating DB (safe under PRAGMA query_only = ON!).
+      yield* TestClock.adjust(Duration.millis(20_000));
+      yield* sql`PRAGMA query_only = ON`;
+      const readOnlyList = yield* publisher.listByRequest(requestId);
+      assert.strictEqual(readOnlyList[0]?.state, "link_expired");
+      yield* sql`PRAGMA query_only = OFF`;
+
+      // S1-18: Reconcile when readback returns Unknown keeps submission_ambiguous (never ready with null previewUrl).
+      const registry = yield* OutboundSenderRegistryPort;
+      let readbackCount = 0;
+      yield* registry.register({
+        effectType: "build.eas_submit",
+        capabilities: { readback: true, idempotent: false },
+        send: () =>
+          Effect.fail(
+            new OutboundEffectSender.OutboundSendError({
+              operation: "send",
+              cause: new Error("timeout"),
+            }),
+          ),
+        readback: () =>
+          Effect.sync(() => {
+            readbackCount += 1;
+            // First readback settles dispatcher as sent; second readback (metadata fetch) returns Unknown.
+            return readbackCount === 1
+              ? { _tag: "Sent" as const, remoteRef: "opaque-remote-ref" }
+              : { _tag: "Unknown" as const };
+          }),
+      });
+      const ambigCard = yield* publisher.publish(
+        {
+          requestId,
+          runId,
+          stepId,
+          attemptId,
+          fence: baseFence,
+          targetKind: "ios_device_build",
+          testedHead: TrimmedNonEmptyString.make("head-A"),
+          buildId: TrimmedNonEmptyString.make("build-A"),
+          binaryProvenance: {
+            environment: "simulator",
+            runtimeVersion: TrimmedNonEmptyString.make("1.0.0"),
+            nativeFingerprint: TrimmedNonEmptyString.make("fp-unk"),
+            verifiedOnBinaryId: TrimmedNonEmptyString.make("sim-bin-unk"),
+          },
+        },
+        { enforceAcceptance: false },
+      );
+      assert.strictEqual(ambigCard.state, "submission_ambiguous");
+      const recUnk = yield* publisher.reconcile(ambigCard.cardId);
+      assert.isFalse(recUnk.reconciled);
+      assert.strictEqual(recUnk.card.state, "submission_ambiguous");
+      assert.isNull(recUnk.card.previewUrl);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);

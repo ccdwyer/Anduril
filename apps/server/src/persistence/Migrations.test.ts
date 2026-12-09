@@ -14,6 +14,8 @@ import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+  DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
@@ -143,6 +145,51 @@ describe("runMigrations", () => {
 
       assert.deepStrictEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "S1-13: emits exactly one STARTED followed by one FINISHED after factory ledgers when only factory migrations are pending",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        // Bring the core ledger fully current while leaving factory ledgers pending.
+        const maxCoreId = Math.max(...migrationManifest.map(([id]) => id));
+        yield* runMigrations({ toMigrationInclusive: maxCoreId });
+
+        const messages: Array<string> = [];
+        const logger = Logger.make((options) => {
+          messages.push(String(options.message));
+        });
+
+        const appliedCore = yield* runMigrations().pipe(
+          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+        );
+        assert.deepStrictEqual(appliedCore, []);
+
+        const startedIndices = messages.flatMap((msg, idx) =>
+          msg === DATABASE_MIGRATIONS_STARTED_MESSAGE ? [idx] : [],
+        );
+        const finishedIndices = messages.flatMap((msg, idx) =>
+          msg === DATABASE_MIGRATIONS_FINISHED_MESSAGE ? [idx] : [],
+        );
+        assert.strictEqual(startedIndices.length, 1);
+        assert.strictEqual(finishedIndices.length, 1);
+        assert.isBelow(startedIndices[0]!, finishedIndices[0]!);
+
+        // Factory tables were actually created before FINISHED.
+        const b2Ledger = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_evidence_sql_migrations'
+        `;
+        assert.strictEqual(b2Ledger.length, 1);
+
+        // Subsequent no-op run emits neither STARTED nor FINISHED.
+        messages.length = 0;
+        yield* runMigrations().pipe(
+          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+        );
+        assert.notInclude(messages, DATABASE_MIGRATIONS_STARTED_MESSAGE);
+        assert.notInclude(messages, DATABASE_MIGRATIONS_FINISHED_MESSAGE);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
 

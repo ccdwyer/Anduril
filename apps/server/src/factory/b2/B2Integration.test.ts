@@ -592,6 +592,30 @@ describe("Milestone B2 Wave 2 end-to-end integration", () => {
           `;
           assert.strictEqual(webEffectRow?.readback_key, webPublish.card.effectKey);
 
+          // S1-06: Publishing with an unverified testedHead/buildId is rejected with not_accepted.
+          const unverifiedHeadErr = yield* Effect.flip(
+            rpc.publishPreview(
+              {
+                requestId,
+                runId,
+                stepId: stepVerify,
+                attemptId: attemptVerify,
+                targetKind: "web_preview",
+                testedHead: TrimmedNonEmptyString.make("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"),
+                buildId: BUILD_ID,
+                binaryProvenance: {
+                  environment: "web",
+                  runtimeVersion: null,
+                  nativeFingerprint: null,
+                  verifiedOnBinaryId: BUILD_ID,
+                },
+                fence,
+              },
+              OWNER_SESSION,
+            ),
+          );
+          assert.strictEqual(unverifiedHeadErr.reason, "not_accepted");
+
           // NativeChangeDetector refuses incompatible OTA with `needs_fresh_binary` BEFORE claim!
           const otaNeedsFresh = yield* previews.publish(
             {
@@ -601,7 +625,7 @@ describe("Milestone B2 Wave 2 end-to-end integration", () => {
               attemptId: attemptVerify,
               targetKind: "eas_compatible_update",
               testedHead: HEAD_REV,
-              buildId: TrimmedNonEmptyString.make("ios-ota:native-changed"),
+              buildId: BUILD_ID,
               binaryProvenance: {
                 environment: "simulator",
                 runtimeVersion: TrimmedNonEmptyString.make("1.0.0"),
@@ -618,7 +642,6 @@ describe("Milestone B2 Wave 2 end-to-end integration", () => {
           // EasPreviewSender timeout_after_accept -> submission_ambiguous + readback_key reconcile
           // with ZERO duplicate sends.
           easTransport.setFailureMode("timeout_after_accept");
-          const easBuildId = TrimmedNonEmptyString.make("ios-device-build:001");
           const easAmbiguous = yield* rpc.publishPreview(
             {
               requestId,
@@ -627,7 +650,7 @@ describe("Milestone B2 Wave 2 end-to-end integration", () => {
               attemptId: attemptVerify,
               targetKind: "ios_device_build",
               testedHead: HEAD_REV,
-              buildId: easBuildId,
+              buildId: BUILD_ID,
               binaryProvenance: {
                 environment: "simulator",
                 runtimeVersion: TrimmedNonEmptyString.make("1.0.0"),
@@ -785,6 +808,69 @@ describe("Milestone B2 Wave 2 end-to-end integration", () => {
           NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
       }).pipe(Effect.provide(testLayer));
+    },
+  );
+
+  it.effect(
+    "S1-04: default B2Runtime.layer blocks preview publish with unconfigured_transport (never fake ready) and exports shared invalidationHookLayer",
+    () => {
+      const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-b2-default-"));
+      const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+      const platformLayer = Layer.mergeAll(
+        sqliteLayer,
+        NodeServices.layer,
+        makeServerConfigLayer(stateDir),
+      );
+      const migrationsLayer = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(sqliteLayer));
+      const defaultB2Layer = B2Runtime.layer.pipe(Layer.provide(migrationsLayer));
+      const testLayer = Layer.mergeAll(
+        migrationsLayer,
+        FactoryCoordinator.layer,
+        SteeringIdentity.layer,
+        defaultB2Layer,
+        B2Runtime.invalidationHookLayer.pipe(Layer.provide(migrationsLayer)),
+      ).pipe(Layer.provideMerge(platformLayer));
+
+      return Effect.gen(function* () {
+        const previews = yield* PreviewPublisherService.PreviewPublisherService;
+        const hook = yield* SteeringClassification.EvidenceInvalidationHook;
+        assert.isDefined(hook.onMaterialRevision);
+
+        const card = yield* previews.publish(
+          {
+            requestId: FactoryRequestId.make("req:b2-no-transport"),
+            runId: FactoryRunId.make("run:b2-no-transport"),
+            stepId: FactoryStepId.make("step:no-transport"),
+            attemptId: FactoryAttemptId.make("attempt:no-transport"),
+            targetKind: "web_preview",
+            testedHead: HEAD_REV,
+            buildId: BUILD_ID,
+            binaryProvenance: {
+              environment: "web",
+              runtimeVersion: null,
+              nativeFingerprint: null,
+              verifiedOnBinaryId: BUILD_ID,
+            },
+            fence: {
+              leaseFence: FactoryCoordinator.FactoryCoordinator ? (1 as never) : (1 as never),
+              emitterId: FactoryEmitterId.make("runner:default"),
+              emitterEpoch: FactoryEmitterEpoch.make(1),
+              turnEpoch: 1 as never,
+            },
+          },
+          { enforceAcceptance: false },
+        );
+        assert.strictEqual(card.state, "blocked");
+        assert.isNull(card.previewUrl);
+        assert.include(card.edgeDetail ?? "", "unconfigured_transport");
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            NodeFS.rmSync(stateDir, { recursive: true, force: true });
+          }),
+        ),
+        Effect.provide(testLayer),
+      );
     },
   );
 });

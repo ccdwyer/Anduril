@@ -11,6 +11,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../../config.ts";
 import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
@@ -137,11 +139,63 @@ it.effect(
       });
       assert.deepStrictEqual(tooBig, { _tag: "Skipped", reason: "bounds_reached" });
 
-      // 7-day retention sweep deletes both DB rows and underlying files on disk.
+      // 7-day retention sweep deletes both DB rows and underlying files on disk, and decrements usage.
       const swept = yield* store.sweepExpired(t0 + 8 * 86_400_000);
       assert.strictEqual(swept.deletedSnapshots, 201);
       assert.isAbove(swept.freedBytes, 0);
       assert.isFalse(yield* fs.exists(firstFilePath));
-      assert.strictEqual((yield* store.listByRun(run200)).snapshots.length, 0);
+      const afterSweep = yield* store.listByRun(run200);
+      assert.strictEqual(afterSweep.snapshots.length, 0);
+      assert.strictEqual(afterSweep.usage.frames, 0);
+      assert.strictEqual(afterSweep.usage.bytes, 0);
+      assert.strictEqual(afterSweep.usage.pausedReason, null);
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "S1-16: hides expired frames before sweep and tolerates corrupt rel_path during sweepExpired",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* SnapshotStorePort;
+      const sql = yield* SqlClient.SqlClient;
+      const runExp = FactoryRunId.make("run:expiry-check");
+
+      const rec = yield* store.recordFrame({
+        requestId: REQUEST_ID,
+        runId: runExp,
+        projectId: PROJECT_ID,
+        trigger: "interaction",
+        sourceIdentity: "window:app",
+        mimeType: "image/png",
+        bytes: new TextEncoder().encode("expiring-frame"),
+        capturedAtMs: 1_000,
+      });
+      if (rec._tag !== "Recorded") {
+        assert.fail(`Expected Recorded, got ${rec._tag}`);
+      }
+
+      // Advance clock past 7-day expiry WITHOUT calling sweepExpired.
+      yield* TestClock.setTime(1_000 + 8 * 86_400_000);
+      const listed = yield* store.listByRun(runExp);
+      assert.strictEqual(listed.snapshots.length, 0);
+      const readErr = yield* Effect.flip(store.readBytes(rec.snapshot.snapshotId));
+      assert.strictEqual(readErr.reason, "not_found");
+
+      // Corrupt rel_path row must not throw an uncaught defect during sweepExpired.
+      yield* sql`
+        INSERT INTO factory_snapshots (
+          snapshot_id, request_id, run_id, project_id, captured_at_ms, trigger,
+          source_identity, frame_sha256, bytes, mime_type, rel_path, expires_at_ms
+        ) VALUES (
+          'snap:corrupt-path', ${REQUEST_ID}, ${runExp}, ${PROJECT_ID}, 1000,
+          'interaction', 'window:app', ${"a".repeat(64)}, 10, 'image/png',
+          '../../etc/passwd', 2000
+        )
+      `;
+      const swept = yield* store.sweepExpired(1_000 + 8 * 86_400_000);
+      assert.strictEqual(swept.deletedSnapshots, 2);
+      const usageAfter = (yield* store.listByRun(runExp)).usage;
+      assert.strictEqual(usageAfter.frames, 0);
+      assert.strictEqual(usageAfter.bytes, 0);
     }).pipe(Effect.provide(testLayer)),
 );

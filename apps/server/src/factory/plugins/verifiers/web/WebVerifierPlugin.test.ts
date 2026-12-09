@@ -1,7 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 hashes for test criteria.
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto/fs/http/os/path for deterministic test fixtures and loopback server.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Spins up an ephemeral loopback HTTP server to exercise the live HTTP-DOM web browser driver.
+import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import {
@@ -482,7 +484,10 @@ it.effect(
         }).pipe(Effect.provide(liveLayer));
 
         assert.strictEqual(output.observations[0]?.verdict, "pass");
-        assert.strictEqual(output.observations[0]?.artifactIds.length, 3);
+        // S1-05: HTTP-DOM records real dom_snapshot + console_log (no fake 1x1 MINIMAL_PNG_BYTES screenshot).
+        assert.strictEqual(output.observations[0]?.artifactIds.length, 2);
+        const kinds = fakeB2.handles.artifacts.snapshot().map((a) => a.kind);
+        assert.notInclude(kinds, "screenshot");
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
@@ -490,5 +495,61 @@ it.effect(
           }),
         ),
       );
+    }),
+);
+
+it.effect(
+  "S1-05 / S1-14: blocks vacuous criteria without verifiable assertions, fails 3xx/0 HTTP, and returns null buildId when dist/ is missing",
+  () =>
+    Effect.gen(function* () {
+      // Criterion with no quoted assertion must yield blocked (no_check_executed), never vacuous pass.
+      const vacuousCriterion = makeWebCriterion(
+        "crit:web:vacuous",
+        "Looks good",
+        "The application looks clean and responsive",
+      );
+      const vacuousEval = WebVerifierPlugin.evaluateWebCriterionObservation(vacuousCriterion, {
+        url: "http://127.0.0.1:4173/",
+        httpStatus: 200,
+        title: "App",
+        domHtml: "<html><body>App</body></html>",
+        visibleText: "App",
+        consoleErrors: [],
+        networkErrors: [],
+        layoutIssues: [],
+        screenshotPng: null,
+        elements: {},
+      });
+      assert.strictEqual(vacuousEval.verdict, "blocked");
+      assert.strictEqual(vacuousEval.blockedCause, "no_check_executed");
+      assert.isFalse(vacuousEval.executed);
+
+      // 3xx redirect and 0 (null response) are treated as failures.
+      const quotedCriterion = makeWebCriterion("crit:web:quoted", "Title", "Displays 'App'");
+      const redirectEval = WebVerifierPlugin.evaluateWebCriterionObservation(quotedCriterion, {
+        url: "http://127.0.0.1:4173/",
+        httpStatus: 302,
+        title: "App",
+        domHtml: "<html><body>App</body></html>",
+        visibleText: "App",
+        consoleErrors: [],
+        networkErrors: [],
+        layoutIssues: [],
+        screenshotPng: null,
+        elements: {},
+      });
+      assert.strictEqual(redirectEval.verdict, "fail");
+
+      // S1-14: computeDirectoryBuildId returns null when dist/ is missing (no package.json fallback).
+      const tmpRepo = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "web-nodist-"));
+      try {
+        NodeFS.writeFileSync(NodePath.join(tmpRepo, "package.json"), '{"name":"no-dist"}');
+        const buildId = yield* Effect.promise(() =>
+          WebVerifierPlugin.computeDirectoryBuildId(tmpRepo),
+        );
+        assert.isNull(buildId);
+      } finally {
+        NodeFS.rmSync(tmpRepo, { recursive: true, force: true });
+      }
     }),
 );

@@ -49,6 +49,8 @@ export interface SubmitVerdictInput {
   readonly runId: FactoryRunId;
   readonly attemptId: FactoryAttemptId;
   readonly intentRevision: FactoryIntentRevision;
+  readonly headRevision?: string | null;
+  readonly buildId?: string | null;
   readonly pluginName: string;
   readonly pluginVersion: string;
   readonly verdict: "pass" | "fail" | "blocked";
@@ -65,6 +67,8 @@ export interface GrantExceptionInput {
   readonly requestId: FactoryRequestId;
   readonly runId: FactoryRunId;
   readonly attemptId?: FactoryAttemptId;
+  readonly headRevision?: string | null;
+  readonly buildId?: string | null;
   readonly criterionId: CriterionId;
   readonly actor: SteeringAuthorId;
   readonly decisionId: SteeringDecisionId;
@@ -77,6 +81,9 @@ export interface EvaluateRunInput {
   readonly requestId: FactoryRequestId;
   readonly runId: FactoryRunId;
   readonly intentRevision?: FactoryIntentRevision;
+  readonly expectedIntentRevision?: FactoryIntentRevision;
+  readonly expectedHeadRevision?: string;
+  readonly expectedBuildId?: string;
   readonly disabledPlatforms?: ReadonlyArray<CriterionPlatform>;
   /** Set true in R13 scored runs where exception waivers are disallowed (0 allowed). */
   readonly disallowExceptions?: boolean;

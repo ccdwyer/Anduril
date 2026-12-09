@@ -57,11 +57,13 @@ it.effect("upserts, lists in chronological order, reads, and transitions edge st
 
     const first = sampleCard({
       cardId: PreviewCardId.make("card:1"),
+      effectKey: SteeringEffectKey.make("preview.web:req:1:deadbeef0001"),
       createdAtMs: 1_700_000_002_000,
       updatedAtMs: 1_700_000_002_000,
     });
     const second = sampleCard({
       cardId: PreviewCardId.make("card:2"),
+      effectKey: SteeringEffectKey.make("build.eas_submit:req:1:deadbeef0001"),
       artifactKind: "ios_device_build",
       artifactIdentity: TrimmedNonEmptyString.make("eas-build-abc"),
       binaryProvenance: {
@@ -77,6 +79,7 @@ it.effect("upserts, lists in chronological order, reads, and transitions edge st
     const otherReq = sampleCard({
       cardId: PreviewCardId.make("card:other"),
       requestId: FactoryRequestId.make("req:2"),
+      effectKey: SteeringEffectKey.make("preview.web:req:2:deadbeef0001"),
     });
 
     yield* store.upsertCard(first);

@@ -278,49 +278,45 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
       message: error.message,
     });
 
-  const refreshExpiryIfNeeded = Effect.fn("PreviewPublisherService.refreshExpiryIfNeeded")(
-    function* (card: PreviewCard) {
-      if (card.state !== "ready" || card.expiresAtMs === null) {
-        return card;
-      }
-      const nowMs = yield* Clock.currentTimeMillis;
-      if (nowMs < card.expiresAtMs) {
-        return card;
-      }
-      return yield* store
-        .markEdgeState({
-          cardId: card.cardId,
-          state: "link_expired",
-          detail: "Preview link expired. Request a fresh preview.",
-          updatedAtMs: nowMs,
-        })
-        .pipe(Effect.mapError(mapStoreError));
-    },
-  );
+  const applyExpiryView = (card: PreviewCard, nowMs: number): PreviewCard => {
+    if (card.state !== "ready" || card.expiresAtMs === null || nowMs < card.expiresAtMs) {
+      return card;
+    }
+    return {
+      ...card,
+      state: "link_expired",
+      edgeDetail: "Preview link expired. Request a fresh preview.",
+    };
+  };
 
+  // S1-18: Compute link_expired on read without mutating the database.
   const listByRequest: PreviewPublisherService["Service"]["listByRequest"] = Effect.fn(
     "PreviewPublisherService.listByRequest",
   )(function* (requestId) {
+    const nowMs = yield* Clock.currentTimeMillis;
     const cards = yield* store.listByRequest(requestId).pipe(Effect.mapError(mapStoreError));
-    const refreshed: Array<PreviewCard> = [];
-    for (const card of cards) {
-      refreshed.push(yield* refreshExpiryIfNeeded(card));
-    }
-    return refreshed;
+    return cards.map((card) => applyExpiryView(card, nowMs));
   });
 
   const getCard: PreviewPublisherService["Service"]["getCard"] = Effect.fn(
     "PreviewPublisherService.getCard",
   )(function* (cardId) {
+    const nowMs = yield* Clock.currentTimeMillis;
     const existing = yield* store.getCard(cardId).pipe(Effect.mapError(mapStoreError));
     if (Option.isNone(existing)) return Option.none();
-    return Option.some(yield* refreshExpiryIfNeeded(existing.value));
+    return Option.some(applyExpiryView(existing.value, nowMs));
   });
 
   const resolveIntentRevision = Effect.fn("PreviewPublisherService.resolveIntentRevision")(
     function* (input: PreviewPublishInput, enforceAcceptance: boolean) {
+      // S1-06: Pass testedHead and buildId into evaluateRun so stale passes cannot gate a different build.
       const evaluated = yield* verdicts
-        .evaluateRun({ requestId: input.requestId, runId: input.runId })
+        .evaluateRun({
+          requestId: input.requestId,
+          runId: input.runId,
+          expectedHeadRevision: input.testedHead,
+          expectedBuildId: input.buildId,
+        })
         .pipe(
           Effect.mapError(
             (error) => new FactoryPreviewError({ reason: "store", message: error.message }),
@@ -465,6 +461,32 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     const cardId = makeCardId(effectKey);
     const nowMs = yield* Clock.currentTimeMillis;
 
+    // S1-04: Fail/block cleanly when no real preview transport is configured (never fake ready).
+    const registeredSender = yield* senderRegistry.get(effectType);
+    if (Option.isNone(registeredSender)) {
+      const unconfiguredCard: PreviewCard = {
+        cardId,
+        requestId: input.requestId,
+        runId: input.runId,
+        stepId: input.stepId,
+        intentRevision,
+        artifactKind: input.targetKind,
+        artifactIdentity: TrimmedNonEmptyString.make(`unconfigured:${input.buildId}`),
+        testedHead: input.testedHead,
+        buildId: input.buildId,
+        binaryProvenance: input.binaryProvenance,
+        effectKey,
+        state: "blocked",
+        remoteRef: null,
+        previewUrl: null,
+        expiresAtMs: null,
+        edgeDetail: `unconfigured_transport: no preview transport is configured for ${effectType}.`,
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      };
+      return yield* store.upsertCard(unconfiguredCard).pipe(Effect.mapError(mapStoreError));
+    }
+
     let baseDeviceCard: PreviewCard | undefined;
     // B2-10 Edge Case 1: native changes refuse `preview.eas_update` BEFORE claim!
     if (input.targetKind === "eas_compatible_update") {
@@ -551,6 +573,108 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
         ),
       );
 
+    const makePendingAmbiguousCard = (detail: string): PreviewCard => ({
+      cardId,
+      requestId: input.requestId,
+      runId: input.runId,
+      stepId: input.stepId,
+      intentRevision,
+      artifactKind: input.targetKind,
+      artifactIdentity: TrimmedNonEmptyString.make(readbackKey ?? `ambiguous:${input.buildId}`),
+      testedHead: input.testedHead,
+      buildId: input.buildId,
+      binaryProvenance:
+        input.targetKind === "ios_device_build" || input.targetKind === "eas_compatible_update"
+          ? {
+              environment: "device",
+              runtimeVersion: input.binaryProvenance.runtimeVersion,
+              nativeFingerprint: input.binaryProvenance.nativeFingerprint,
+              verifiedOnBinaryId: input.binaryProvenance.verifiedOnBinaryId,
+              ...(baseDeviceCard?.binaryProvenance.installableBinaryId === undefined
+                ? {}
+                : { installableBinaryId: baseDeviceCard.binaryProvenance.installableBinaryId }),
+            }
+          : input.binaryProvenance,
+      effectKey,
+      state: "submission_ambiguous",
+      remoteRef: readbackKey === null ? null : TrimmedNonEmptyString.make(readbackKey),
+      previewUrl: null,
+      expiresAtMs: null,
+      edgeDetail: detail,
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs,
+    });
+
+    const rebuildMissingCardFromEffect = Effect.fn(
+      "PreviewPublisherService.rebuildMissingCardFromEffect",
+    )(function* () {
+      const effectOpt = yield* dispatcher
+        .getEffect(effectKey)
+        .pipe(
+          Effect.mapError(
+            (error) => new FactoryPreviewError({ reason: "store", message: error.message }),
+          ),
+        );
+      if (Option.isNone(effectOpt)) {
+        return Option.none<PreviewCard>();
+      }
+      const effect = effectOpt.value;
+      if (
+        (effect.state === "confirmed" ||
+          (effect.state === "reconciled" && effect.outcome === "sent")) &&
+        effect.remoteRef !== null
+      ) {
+        const parsed = parseRemoteRefMetadata(effect.remoteRef);
+        const normalizedProvenance = yield* buildNormalizedProvenance(
+          input.targetKind,
+          input.binaryProvenance,
+          parsed,
+          baseDeviceCard,
+        );
+        const rebuilt: PreviewCard = {
+          cardId,
+          requestId: input.requestId,
+          runId: input.runId,
+          stepId: input.stepId,
+          intentRevision,
+          artifactKind: input.targetKind,
+          artifactIdentity: TrimmedNonEmptyString.make(parsed.artifactIdentity ?? input.buildId),
+          testedHead: input.testedHead,
+          buildId: input.buildId,
+          binaryProvenance: normalizedProvenance,
+          effectKey,
+          state: "ready",
+          remoteRef: TrimmedNonEmptyString.make(parsed.remoteRef),
+          previewUrl:
+            parsed.previewUrl === null ? null : TrimmedNonEmptyString.make(parsed.previewUrl),
+          expiresAtMs: parsed.expiresAtMs,
+          edgeDetail: null,
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs,
+        };
+        const persisted = yield* store.upsertCard(rebuilt).pipe(Effect.mapError(mapStoreError));
+        return Option.some(applyExpiryView(persisted, nowMs));
+      }
+      if (effect.state === "reconciled" && effect.outcome === "not_sent") {
+        const blockedRebuilt: PreviewCard = {
+          ...makePendingAmbiguousCard("Outbound preview effect settled as not_sent."),
+          state: "blocked",
+          remoteRef: null,
+        };
+        const persisted = yield* store
+          .upsertCard(blockedRebuilt)
+          .pipe(Effect.mapError(mapStoreError));
+        return Option.some(persisted);
+      }
+      const ambigRebuilt = makePendingAmbiguousCard(
+        readbackKey !== null
+          ? `Recovered in-flight/ambiguous submission from outbound effect ledger; reconcile with readback key ${readbackKey}.`
+          : "Recovered in-flight/ambiguous submission from outbound effect ledger; run Reconcile.",
+      );
+      const persisted = yield* store.upsertCard(ambigRebuilt).pipe(Effect.mapError(mapStoreError));
+      return Option.some(persisted);
+    });
+
     if (claimOutcome._tag === "Refused") {
       return yield* mapDispatcherRefusal(claimOutcome.reason);
     }
@@ -563,9 +687,23 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     if (claimOutcome._tag === "Duplicate" && claimOutcome.state !== "claimed") {
       const existing = yield* store.getCard(cardId).pipe(Effect.mapError(mapStoreError));
       if (Option.isSome(existing)) {
-        return yield* refreshExpiryIfNeeded(existing.value);
+        return applyExpiryView(existing.value, nowMs);
+      }
+      const rebuilt = yield* rebuildMissingCardFromEffect();
+      if (Option.isSome(rebuilt)) {
+        return rebuilt.value;
       }
     }
+
+    // S1-12: Persist submission_ambiguous preview card BEFORE dispatch so a crash mid-send leaves
+    // a durable card that reconcile(cardId) can resolve without blind retry.
+    const preDispatchDetail =
+      readbackKey !== null
+        ? `Preview publish claimed and in progress; reconcile with readback key ${readbackKey} if interrupted.`
+        : "Preview publish claimed and in progress; run Reconcile if interrupted.";
+    yield* store
+      .upsertCard(makePendingAmbiguousCard(preDispatchDetail))
+      .pipe(Effect.mapError(mapStoreError));
 
     const dispatchOutcome = yield* dispatcher
       .dispatch(effectKey)
@@ -606,7 +744,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           updatedAtMs: nowMs,
         };
         const persisted = yield* store.upsertCard(card).pipe(Effect.mapError(mapStoreError));
-        return yield* refreshExpiryIfNeeded(persisted);
+        return applyExpiryView(persisted, nowMs);
       }
 
       case "Ambiguous": {
@@ -615,38 +753,9 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           readbackKey !== null
             ? `Submission timed out or was interrupted; do not retry blindly. Reconcile with readback key ${readbackKey}.`
             : "Preview publish timed out or was interrupted; run Reconcile to check remote status.";
-        const ambiguousCard: PreviewCard = {
-          cardId,
-          requestId: input.requestId,
-          runId: input.runId,
-          stepId: input.stepId,
-          intentRevision,
-          artifactKind: input.targetKind,
-          artifactIdentity: TrimmedNonEmptyString.make(readbackKey ?? `ambiguous:${input.buildId}`),
-          testedHead: input.testedHead,
-          buildId: input.buildId,
-          binaryProvenance:
-            input.targetKind === "ios_device_build" || input.targetKind === "eas_compatible_update"
-              ? {
-                  environment: "device",
-                  runtimeVersion: input.binaryProvenance.runtimeVersion,
-                  nativeFingerprint: input.binaryProvenance.nativeFingerprint,
-                  verifiedOnBinaryId: input.binaryProvenance.verifiedOnBinaryId,
-                  ...(baseDeviceCard?.binaryProvenance.installableBinaryId === undefined
-                    ? {}
-                    : { installableBinaryId: baseDeviceCard.binaryProvenance.installableBinaryId }),
-                }
-              : input.binaryProvenance,
-          effectKey,
-          state: "submission_ambiguous",
-          remoteRef: readbackKey === null ? null : TrimmedNonEmptyString.make(readbackKey),
-          previewUrl: null,
-          expiresAtMs: null,
-          edgeDetail: detail,
-          createdAtMs: nowMs,
-          updatedAtMs: nowMs,
-        };
-        return yield* store.upsertCard(ambiguousCard).pipe(Effect.mapError(mapStoreError));
+        return yield* store
+          .upsertCard(makePendingAmbiguousCard(detail))
+          .pipe(Effect.mapError(mapStoreError));
       }
 
       case "Refused":
@@ -679,7 +788,11 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
       case "NotDispatchable": {
         const existing = yield* store.getCard(cardId).pipe(Effect.mapError(mapStoreError));
         if (Option.isSome(existing)) {
-          return yield* refreshExpiryIfNeeded(existing.value);
+          return applyExpiryView(existing.value, nowMs);
+        }
+        const rebuilt = yield* rebuildMissingCardFromEffect();
+        if (Option.isSome(rebuilt)) {
+          return rebuilt.value;
         }
         return yield* new FactoryPreviewError({
           reason: "store",
@@ -729,7 +842,8 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
         message: `Preview card ${cardId} not found.`,
       });
     }
-    const card = yield* refreshExpiryIfNeeded(existingOpt.value);
+    const nowMsBefore = yield* Clock.currentTimeMillis;
+    const card = applyExpiryView(existingOpt.value, nowMsBefore);
     if (card.state !== "submission_ambiguous") {
       return { card, reconciled: false };
     }
@@ -753,6 +867,25 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           );
           const parsed =
             readback._tag === "Sent" ? parseRemoteRefMetadata(readback.remoteRef) : null;
+          const nextPreviewUrl =
+            parsed?.previewUrl === undefined || parsed.previewUrl === null
+              ? card.previewUrl
+              : TrimmedNonEmptyString.make(parsed.previewUrl);
+
+          // S1-18: When readback is Unknown (no previewUrl resolved), keep submission_ambiguous
+          // rather than marking ready with a null previewUrl.
+          if (readback._tag !== "Sent" && nextPreviewUrl === null) {
+            const stillAmbiguous = yield* store
+              .markEdgeState({
+                cardId: card.cardId,
+                state: "submission_ambiguous",
+                detail: `Remote readback returned ${readback._tag} without a preview URL for ${card.remoteRef ?? card.effectKey}; retry Reconcile once remote status is available.`,
+                updatedAtMs: nowMs,
+              })
+              .pipe(Effect.mapError(mapStoreError));
+            return { card: stillAmbiguous, reconciled: false };
+          }
+
           const nextProvenance: PreviewBinaryProvenance =
             parsed?.installableBinaryId !== undefined &&
             parsed.installableBinaryId !== card.binaryProvenance.verifiedOnBinaryId
@@ -770,10 +903,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
             state: "ready",
             remoteRef:
               parsed === null ? card.remoteRef : TrimmedNonEmptyString.make(parsed.remoteRef),
-            previewUrl:
-              parsed?.previewUrl === undefined || parsed.previewUrl === null
-                ? card.previewUrl
-                : TrimmedNonEmptyString.make(parsed.previewUrl),
+            previewUrl: nextPreviewUrl,
             expiresAtMs: parsed?.expiresAtMs ?? card.expiresAtMs,
             edgeDetail: null,
             updatedAtMs: nowMs,
@@ -781,7 +911,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           const persisted = yield* store
             .upsertCard(settledCard)
             .pipe(Effect.mapError(mapStoreError));
-          return { card: yield* refreshExpiryIfNeeded(persisted), reconciled: true };
+          return { card: applyExpiryView(persisted, nowMs), reconciled: true };
         }
         const notSent = yield* store
           .markEdgeState({
@@ -828,7 +958,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
             updatedAtMs: nowMs,
           };
           const persisted = yield* store.upsertCard(settled).pipe(Effect.mapError(mapStoreError));
-          return { card: yield* refreshExpiryIfNeeded(persisted), reconciled: true };
+          return { card: applyExpiryView(persisted, nowMs), reconciled: true };
         }
         const kept = yield* store
           .markEdgeState({

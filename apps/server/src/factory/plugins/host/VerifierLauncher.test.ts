@@ -246,5 +246,124 @@ it.effect(
       });
       assert.isFalse(report2.acceptance.accepted);
       assert.strictEqual(report2.accounting.blocked, 1);
+
+      // S1-11: Allowlist strips non-allowlisted secrets (AWS_ACCESS_KEY_ID, SSH_AUTH_SOCK, NODE_AUTH_TOKEN, etc.)
+      // and scoped facade blocks cross-request writes and privileged operations (freezeCriteria/invalidate/delete).
+      yield* plugins.setEnabled(PROJECT_ID, webManifest.name, true);
+      const envAllow = VerifierLauncher.stripPublicationCredentials({
+        PATH: "/usr/bin",
+        HOME: "/home/runner",
+        TMPDIR: "/tmp",
+        NODE_ENV: "test",
+        NODE_AUTH_TOKEN: "secret",
+        CLOUDFLARE_API_TOKEN: "secret",
+        AWS_ACCESS_KEY_ID: "AKIA1234",
+        SSH_AUTH_SOCK: "/tmp/ssh.sock",
+      });
+      assert.deepStrictEqual(envAllow, {
+        PATH: "/usr/bin",
+        HOME: "/home/runner",
+        TMPDIR: "/tmp",
+        NODE_ENV: "test",
+      });
+
+      const run3 = FactoryRunId.make("run:isolation");
+      let crossRequestArtDenied = false;
+      let freezeDenied = false;
+      let invalidateDenied = false;
+      yield* launcher.launch({
+        runInput: makeRunInput(run3),
+        runner: {
+          manifest: webManifest,
+          run: (input, ctx) =>
+            Effect.gen(function* () {
+              const bytes = new TextEncoder().encode("cross-req");
+              const crossRes = yield* Effect.result(
+                ctx.artifacts.record({
+                  requestId: FactoryRequestId.make("req:other"),
+                  runId: input.runId,
+                  stepId: input.stepId,
+                  kind: "screenshot",
+                  mimeType: "image/png",
+                  binding: {
+                    buildId: input.buildId,
+                    headRevision: input.headRevision,
+                    attemptId: input.attemptId,
+                    criterionId: criterion.criterionId,
+                    toolCallId: TrimmedNonEmptyString.make("tool:cross"),
+                    contentSha256: sha256(bytes),
+                    intentRevision: input.intentRevision,
+                    viewers: input.viewers,
+                  },
+                  bytes,
+                }),
+              );
+              crossRequestArtDenied =
+                crossRes._tag === "Failure" && crossRes.failure.reason === "not_permitted";
+
+              const freezeRes = yield* Effect.result(
+                ctx.verdicts.freezeCriteria({
+                  requestId: input.requestId,
+                  intentRevision: input.intentRevision,
+                  criteria: [],
+                }),
+              );
+              freezeDenied =
+                freezeRes._tag === "Failure" && freezeRes.failure.reason === "owner_required";
+
+              const invRes = yield* Effect.result(
+                ctx.verdicts.invalidateForSteps({
+                  requestId: input.requestId,
+                  stepIds: [STEP_A],
+                  commandId: TrimmedNonEmptyString.make("cmd:rogue") as never,
+                }),
+              );
+              invalidateDenied =
+                invRes._tag === "Failure" && invRes.failure.reason === "owner_required";
+
+              return {
+                pluginName: webManifest.name,
+                pluginVersion: webManifest.version,
+                platform: "web",
+                headRevision: input.headRevision,
+                buildId: input.buildId,
+                templateRef: TrimmedNonEmptyString.make(ctx.templateRef),
+                observations: [],
+                recordedAtMs: 1_700_000_002_000,
+              };
+            }),
+        },
+      });
+      assert.isTrue(crossRequestArtDenied);
+      assert.isTrue(freezeDenied);
+      assert.isTrue(invalidateDenied);
+
+      // S1-06: On runner_failed after a previous pass, launcher writes blocked verdicts so run is no longer accepted!
+      const failedRelaunch = yield* Effect.flip(
+        launcher.launch({
+          runInput: {
+            ...makeRunInput(run1),
+            attemptId: FactoryAttemptId.make("att:2-fail"),
+          },
+          runner: {
+            manifest: webManifest,
+            run: () =>
+              Effect.fail(
+                new VerifierLauncher.VerifierLauncherError({
+                  reason: "runner_failed",
+                  message: "Simulated runner crash",
+                }),
+              ),
+          },
+        }),
+      );
+      assert.strictEqual(failedRelaunch.reason, "runner_failed");
+      const reportAfterCrash = yield* verdicts.evaluateRun({
+        requestId: REQUEST_ID,
+        runId: run1,
+        intentRevision: REV_0,
+      });
+      assert.isFalse(reportAfterCrash.acceptance.accepted);
+      assert.strictEqual(reportAfterCrash.accounting.blocked, 1);
     }).pipe(Effect.provide(testLayer)),
 );

@@ -69,5 +69,23 @@ it.effect(
       );
       assert.strictEqual(missing.status, 404);
       assert.strictEqual(missing.headers["X-Factory-Evidence-Store"], "ambient");
+
+      // S1-02: factoryMediaResponseHeaders allows only safe inline types and sandboxes all others.
+      assert.strictEqual(ok.headers["Content-Disposition"], undefined);
+      assert.strictEqual(ok.headers["Content-Security-Policy"], undefined);
+
+      const jsonHeaders = SnapshotHttpHandler.factoryMediaResponseHeaders("application/json");
+      assert.strictEqual(jsonHeaders["Content-Disposition"], undefined);
+      assert.strictEqual(jsonHeaders["Content-Security-Policy"], undefined);
+
+      const htmlHeaders = SnapshotHttpHandler.factoryMediaResponseHeaders(
+        "text/html; charset=utf-8",
+      );
+      assert.strictEqual(htmlHeaders["Content-Disposition"], "attachment");
+      assert.strictEqual(htmlHeaders["Content-Security-Policy"], "default-src 'none'; sandbox");
+
+      const svgHeaders = SnapshotHttpHandler.factoryMediaResponseHeaders("image/svg+xml");
+      assert.strictEqual(svgHeaders["Content-Disposition"], "attachment");
+      assert.strictEqual(svgHeaders["Content-Security-Policy"], "default-src 'none'; sandbox");
     }).pipe(Effect.provide(testLayer)),
 );

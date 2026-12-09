@@ -352,7 +352,7 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
               SELECT snapshot_id, request_id, run_id, project_id, captured_at_ms, trigger,
                      source_identity, frame_sha256, bytes, mime_type, rel_path, expires_at_ms
               FROM factory_snapshots
-              WHERE run_id = ${runId}
+              WHERE run_id = ${runId} AND expires_at_ms > ${nowMs}
               ORDER BY captured_at_ms ASC, snapshot_id ASC
             `
             : yield* sql<SnapshotRow>`
@@ -362,7 +362,7 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
                 SELECT snapshot_id, request_id, run_id, project_id, captured_at_ms, trigger,
                        source_identity, frame_sha256, bytes, mime_type, rel_path, expires_at_ms
                 FROM factory_snapshots
-                WHERE run_id = ${runId}
+                WHERE run_id = ${runId} AND expires_at_ms > ${nowMs}
                 ORDER BY captured_at_ms DESC, snapshot_id DESC
                 LIMIT ${opts.limit}
               )
@@ -391,11 +391,12 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
 
   const readBytes: SnapshotStorePort["Service"]["readBytes"] = Effect.fn("SnapshotStore.readBytes")(
     function* (snapshotId) {
+      const nowMs = yield* Clock.currentTimeMillis;
       const [row] = yield* sql<SnapshotRow>`
       SELECT snapshot_id, request_id, run_id, project_id, captured_at_ms, trigger,
              source_identity, frame_sha256, bytes, mime_type, rel_path, expires_at_ms
       FROM factory_snapshots
-      WHERE snapshot_id = ${snapshotId}
+      WHERE snapshot_id = ${snapshotId} AND expires_at_ms > ${nowMs}
     `.pipe(Effect.mapError(storeError));
       if (row === undefined) {
         return yield* new SnapshotStoreError({
@@ -528,10 +529,11 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
         Effect.gen(function* () {
           const rows = yield* sql<{
             readonly snapshot_id: string;
+            readonly run_id: string;
             readonly rel_path: string;
             readonly bytes: number;
           }>`
-            SELECT snapshot_id, rel_path, bytes
+            SELECT snapshot_id, run_id, rel_path, bytes
             FROM factory_snapshots
             WHERE expires_at_ms <= ${nowMs}
           `;
@@ -541,6 +543,34 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
             DELETE FROM factory_snapshots
             WHERE expires_at_ms <= ${nowMs}
           `;
+
+          const decrementsByRun = new Map<string, { frames: number; bytes: number }>();
+          for (const row of rows) {
+            const current = decrementsByRun.get(row.run_id);
+            if (current === undefined) {
+              decrementsByRun.set(row.run_id, { frames: 1, bytes: row.bytes });
+            } else {
+              current.frames += 1;
+              current.bytes += row.bytes;
+            }
+          }
+          for (const [runId, dec] of decrementsByRun.entries()) {
+            yield* sql`
+              UPDATE factory_snapshot_run_usage
+              SET frames = MAX(0, frames - ${dec.frames}),
+                  bytes = MAX(0, bytes - ${dec.bytes}),
+                  last_frame_sha256 = CASE
+                    WHEN frames - ${dec.frames} <= 0 THEN NULL
+                    ELSE last_frame_sha256
+                  END,
+                  paused_reason = CASE
+                    WHEN paused_reason = 'bounds_reached' THEN NULL
+                    ELSE paused_reason
+                  END,
+                  updated_at_ms = ${nowMs}
+              WHERE run_id = ${runId}
+            `;
+          }
 
           const candidatePaths = [...new Set(rows.map((r) => r.rel_path))];
           const stillReferenced = yield* sql<{ readonly rel_path: string }>`
@@ -555,8 +585,13 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
       .pipe(Effect.mapError(storeError));
 
     for (const relPath of expired.unreferencedPaths) {
-      const filePath = resolveSnapshotPath(relPath);
-      yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
+      const filePathOpt = yield* Effect.try({
+        try: () => resolveSnapshotPath(relPath),
+        catch: storeError,
+      }).pipe(Effect.option);
+      if (filePathOpt._tag === "Some") {
+        yield* fs.remove(filePathOpt.value, { force: true }).pipe(Effect.ignore);
+      }
     }
 
     const freedBytes = expired.rows.reduce((sum, row) => sum + row.bytes, 0);

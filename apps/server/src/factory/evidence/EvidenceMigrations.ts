@@ -160,10 +160,83 @@ const migration0003 = Effect.gen(function* () {
   `;
 });
 
+const migration0004 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const existingVerdicts = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_evidence_verdicts'
+  `;
+  if (existingVerdicts.length === 0) return;
+
+  yield* sql`
+    CREATE TABLE factory_evidence_verdicts_v4 (
+      verdict_id TEXT NOT NULL UNIQUE CHECK (length(trim(verdict_id)) > 0),
+      criterion_id TEXT NOT NULL CHECK (length(trim(criterion_id)) > 0),
+      request_id TEXT NOT NULL CHECK (length(trim(request_id)) > 0),
+      run_id TEXT NOT NULL CHECK (length(trim(run_id)) > 0),
+      attempt_id TEXT NOT NULL CHECK (length(trim(attempt_id)) > 0),
+      intent_revision INTEGER NOT NULL CHECK (intent_revision >= 0),
+      head_revision TEXT,
+      build_id TEXT,
+      generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1),
+      plugin_name TEXT NOT NULL CHECK (length(trim(plugin_name)) > 0),
+      plugin_version TEXT NOT NULL CHECK (length(trim(plugin_version)) > 0),
+      verdict TEXT NOT NULL CHECK (verdict IN ('pass', 'fail', 'blocked', 'exception')),
+      executed INTEGER NOT NULL CHECK (executed IN (0, 1)),
+      expected_summary TEXT NOT NULL,
+      observed_summary TEXT NOT NULL,
+      blocked_cause TEXT,
+      waiver_id TEXT,
+      waiver_decision_id TEXT,
+      waiver_intent_revision INTEGER,
+      waiver_granted_by TEXT,
+      waiver_rationale TEXT,
+      waiver_alternatives_json TEXT,
+      waiver_granted_at_ms INTEGER,
+      artifact_ids_json TEXT NOT NULL CHECK (
+        json_valid(artifact_ids_json)
+        AND json_type(artifact_ids_json) = 'array'
+      ),
+      recorded_at_ms INTEGER NOT NULL CHECK (recorded_at_ms >= 0),
+      invalidated_at_ms INTEGER,
+      invalidated_by_command_id TEXT,
+      PRIMARY KEY (criterion_id, run_id, generation)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    INSERT INTO factory_evidence_verdicts_v4 (
+      verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
+      head_revision, build_id, generation,
+      plugin_name, plugin_version, verdict, executed, expected_summary, observed_summary,
+      blocked_cause, waiver_id, waiver_decision_id, waiver_intent_revision,
+      waiver_granted_by, waiver_rationale, waiver_alternatives_json, waiver_granted_at_ms,
+      artifact_ids_json, recorded_at_ms, invalidated_at_ms, invalidated_by_command_id
+    )
+    SELECT
+      verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
+      NULL, NULL, 1,
+      plugin_name, plugin_version, verdict, executed, expected_summary, observed_summary,
+      blocked_cause, waiver_id, waiver_decision_id, waiver_intent_revision,
+      waiver_granted_by, waiver_rationale, waiver_alternatives_json, waiver_granted_at_ms,
+      artifact_ids_json, recorded_at_ms, invalidated_at_ms, invalidated_by_command_id
+    FROM factory_evidence_verdicts
+  `;
+  yield* sql`DROP TABLE factory_evidence_verdicts`;
+  yield* sql`ALTER TABLE factory_evidence_verdicts_v4 RENAME TO factory_evidence_verdicts`;
+  yield* sql`
+    CREATE INDEX factory_evidence_verdicts_by_run
+    ON factory_evidence_verdicts (request_id, run_id)
+  `;
+  yield* sql`
+    CREATE INDEX factory_evidence_verdicts_by_criterion_run_gen
+    ON factory_evidence_verdicts (criterion_id, run_id, generation DESC)
+  `;
+});
+
 const EVIDENCE_MIGRATIONS = {
   "1_FactoryEvidenceArtifacts": migration0001,
   "2_FactoryEvidenceVerdicts": migration0002,
   "3_AndroidCriteriaPlatform": migration0003,
+  "4_VerdictBuildHeadBinding": migration0004,
 };
 
 const loader = Migrator.fromRecord(EVIDENCE_MIGRATIONS);

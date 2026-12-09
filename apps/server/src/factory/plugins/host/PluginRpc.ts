@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationReadScope,
   FactoryPluginError,
   type FactoryPluginsBindProjectInput,
   type FactoryPluginsBindProjectResult,
@@ -6,13 +7,17 @@ import {
   type FactoryPluginsListResult,
   type FactoryPluginsSetEnabledInput,
   type FactoryPluginsSetEnabledResult,
+  type PluginProjectBinding,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import type { B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import { PluginHostPort, type PluginHostError } from "../../b2/ports/PluginHostPort.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 
 /**
@@ -48,38 +53,150 @@ const mapPluginError = (error: PluginHostError): FactoryPluginError =>
 const make = Effect.gen(function* () {
   const host = yield* PluginHostPort;
   const identity = yield* SteeringIdentity.SteeringIdentity;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
 
-  const requireOperator = (session: B2RpcSession) => {
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
+
+  const requireOperator = Effect.fn("PluginRpc.requireOperator")(function* (
+    session: B2RpcSession,
+    projectId: ProjectId,
+  ) {
     const actor = identity.actorOf(session);
     if (actor === null) {
-      return Effect.fail(
-        new FactoryPluginError({
-          reason: "not_permitted",
-          message: "Authenticated session is not permitted to modify plugin bindings.",
-        }),
-      );
+      return yield* new FactoryPluginError({
+        reason: "not_permitted",
+        message: "Authenticated session is not permitted to modify plugin bindings.",
+      });
     }
-    return Effect.succeed(actor);
-  };
+    const projectRoles = yield* resolveProjectRoles();
+    if (Option.isSome(projectRoles)) {
+      const allowed = yield* projectRoles.value
+        .canAccessProject({
+          actorId: actor,
+          projectId,
+          action: "manage_fleet",
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new FactoryPluginError({
+                reason: "not_permitted",
+                message: `Project access check failed: ${error.message}`,
+              }),
+          ),
+        );
+      if (!allowed) {
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: `Principal ${actor} is not permitted to manage plugins for project ${projectId}.`,
+        });
+      }
+    }
+    return actor;
+  });
 
   const listPlugins: PluginRpc["Service"]["listPlugins"] = Effect.fn("PluginRpc.listPlugins")(
-    function* (input, _session) {
-      const plugins = yield* host.listPlugins(
-        input.kind === undefined ? undefined : { kind: input.kind },
-      );
-      const bindings = yield* host.listBindings(input.projectId);
+    function* (input, session) {
+      if (!session.scopes.includes(AuthOrchestrationReadScope)) {
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "Authenticated session lacks orchestration read scope.",
+        });
+      }
+
+      const projectRoles = yield* resolveProjectRoles();
+      let principalActorId: ReturnType<typeof identity.actorOf> = null;
+      if (Option.isSome(projectRoles)) {
+        const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
+          Effect.mapError(
+            (error) =>
+              new FactoryPluginError({
+                reason: "not_permitted",
+                message: `Project role resolution failed: ${error.message}`,
+              }),
+          ),
+        );
+        if (Option.isNone(principalOpt)) {
+          return yield* new FactoryPluginError({
+            reason: "not_permitted",
+            message: "Authenticated session has no registered project principal.",
+          });
+        }
+        principalActorId = principalOpt.value.actorId;
+        if (input.projectId !== undefined) {
+          const allowed = yield* projectRoles.value
+            .canAccessProject({
+              actorId: principalActorId,
+              projectId: input.projectId,
+              action: "read_request",
+            })
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new FactoryPluginError({
+                    reason: "not_permitted",
+                    message: `Project access check failed: ${error.message}`,
+                  }),
+              ),
+            );
+          if (!allowed) {
+            return yield* new FactoryPluginError({
+              reason: "not_permitted",
+              message: `Principal ${principalActorId} is not permitted to list plugin bindings for project ${input.projectId}.`,
+            });
+          }
+        }
+      }
+
+      const plugins = yield* host
+        .listPlugins(input.kind === undefined ? undefined : { kind: input.kind })
+        .pipe(Effect.mapError(mapPluginError));
+      const allBindings = yield* host
+        .listBindings(input.projectId)
+        .pipe(Effect.mapError(mapPluginError));
+
+      let bindings: ReadonlyArray<PluginProjectBinding> = allBindings;
+      if (
+        Option.isSome(projectRoles) &&
+        principalActorId !== null &&
+        input.projectId === undefined
+      ) {
+        const visible: Array<PluginProjectBinding> = [];
+        for (const binding of allBindings) {
+          const allowed = yield* projectRoles.value
+            .canAccessProject({
+              actorId: principalActorId,
+              projectId: binding.projectId,
+              action: "read_request",
+            })
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new FactoryPluginError({
+                    reason: "not_permitted",
+                    message: `Project access check failed: ${error.message}`,
+                  }),
+              ),
+            );
+          if (allowed) visible.push(binding);
+        }
+        bindings = visible;
+      }
+
       return {
         plugins: [...plugins],
         bindings: [...bindings],
       };
     },
-    Effect.mapError(mapPluginError),
   );
 
   const bindPluginProject: PluginRpc["Service"]["bindPluginProject"] = Effect.fn(
     "PluginRpc.bindPluginProject",
   )(function* (input, session) {
-    yield* requireOperator(session);
+    yield* requireOperator(session, input.projectId);
     const binding = yield* host
       .bindProject({
         projectId: input.projectId,
@@ -95,7 +212,7 @@ const make = Effect.gen(function* () {
   const setPluginEnabled: PluginRpc["Service"]["setPluginEnabled"] = Effect.fn(
     "PluginRpc.setPluginEnabled",
   )(function* (input, session) {
-    yield* requireOperator(session);
+    yield* requireOperator(session, input.projectId);
     const binding = yield* host
       .setEnabled(input.projectId, input.pluginName, input.enabled)
       .pipe(Effect.mapError(mapPluginError));

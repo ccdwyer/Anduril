@@ -228,6 +228,10 @@ export function makeFakeVerdictPort(options?: {
   const frozenSets = new Map<string, ReadonlyArray<CriterionSpec>>();
   const criteriaById = new Map<string, CriterionSpec>();
   const verdictsByKey = new Map<string, VerdictRecord>();
+  const verdictMetaByKey = new Map<
+    string,
+    { readonly headRevision: string | null; readonly buildId: string | null }
+  >();
 
   const setKey = (requestId: FactoryRequestId, intentRevision: FactoryIntentRevision) =>
     `${requestId}#${intentRevision}`;
@@ -283,7 +287,12 @@ export function makeFakeVerdictPort(options?: {
             }),
           );
         }
+        let resolvedHeadRevision: string | null = input.headRevision ?? null;
+        let resolvedBuildId: string | null = input.buildId ?? null;
         if (options?.artifacts !== undefined) {
+          const allArtifacts = new Map(
+            options.artifacts.snapshot().map((a) => [a.artifactId, a] as const),
+          );
           for (const artifactId of input.artifactIds) {
             if (!options.artifacts.hasValidArtifact(artifactId)) {
               return Effect.fail(
@@ -292,6 +301,11 @@ export function makeFakeVerdictPort(options?: {
                   message: `Artifact ${artifactId} is not a valid verification artifact.`,
                 }),
               );
+            }
+            const art = allArtifacts.get(artifactId);
+            if (art !== undefined) {
+              if (resolvedHeadRevision === null) resolvedHeadRevision = art.binding.headRevision;
+              if (resolvedBuildId === null) resolvedBuildId = art.binding.buildId;
             }
           }
         }
@@ -323,7 +337,12 @@ export function makeFakeVerdictPort(options?: {
           invalidatedByCommandId: null,
           valid: true,
         };
-        verdictsByKey.set(verdictKey(input.criterionId, input.runId), record);
+        const key = verdictKey(input.criterionId, input.runId);
+        verdictsByKey.set(key, record);
+        verdictMetaByKey.set(key, {
+          headRevision: resolvedHeadRevision,
+          buildId: resolvedBuildId,
+        });
         return Effect.succeed(record);
       }),
 
@@ -386,7 +405,16 @@ export function makeFakeVerdictPort(options?: {
         return Effect.succeed({ verdict, waiver });
       }),
 
-    evaluateRun: ({ requestId, runId, intentRevision, disabledPlatforms, disallowExceptions }) =>
+    evaluateRun: ({
+      requestId,
+      runId,
+      intentRevision,
+      expectedIntentRevision,
+      expectedHeadRevision,
+      expectedBuildId,
+      disabledPlatforms,
+      disallowExceptions,
+    }) =>
       Effect.sync(() => {
         const disabled = new Set(disabledPlatforms ?? []);
         let targetRevision = intentRevision;
@@ -408,6 +436,12 @@ export function makeFakeVerdictPort(options?: {
         let blocked = 0;
         let excepted = 0;
 
+        if (expectedIntentRevision !== undefined && targetRevision !== expectedIntentRevision) {
+          blockingReasons.push(
+            `Intent revision mismatch: expected revision ${expectedIntentRevision}, evaluated revision ${targetRevision}.`,
+          );
+        }
+
         if (criteria.length === 0) {
           blockingReasons.push("No frozen criteria defined for request/revision.");
         }
@@ -420,7 +454,9 @@ export function makeFakeVerdictPort(options?: {
             );
             continue;
           }
-          const recorded = verdictsByKey.get(verdictKey(criterion.criterionId, runId));
+          const key = verdictKey(criterion.criterionId, runId);
+          const recorded = verdictsByKey.get(key);
+          const meta = verdictMetaByKey.get(key);
           if (recorded === undefined) {
             blocked += 1;
             blockingReasons.push(
@@ -439,6 +475,23 @@ export function makeFakeVerdictPort(options?: {
           if (recorded.executed) executed += 1;
           switch (recorded.verdict) {
             case "pass": {
+              if (
+                expectedHeadRevision !== undefined &&
+                meta?.headRevision !== expectedHeadRevision
+              ) {
+                blocked += 1;
+                blockingReasons.push(
+                  `Criterion ${criterion.criterionId} blocked (head_mismatch): expected head ${expectedHeadRevision}, verdict bound to ${meta?.headRevision ?? "none"}.`,
+                );
+                break;
+              }
+              if (expectedBuildId !== undefined && meta?.buildId !== expectedBuildId) {
+                blocked += 1;
+                blockingReasons.push(
+                  `Criterion ${criterion.criterionId} blocked (build_mismatch): expected build ${expectedBuildId}, verdict bound to ${meta?.buildId ?? "none"}.`,
+                );
+                break;
+              }
               const hasValidProof =
                 recorded.executed &&
                 recorded.artifactIds.length > 0 &&

@@ -424,5 +424,63 @@ it.effect(
         assertionsExecuted: 1,
       });
       assert.strictEqual(result.verdict, "pass");
+
+      // S1-05: Negative criterion on empty observation & criterion without quoted tokens yield blocked.
+      const negativeCrit = makeIosCriterion(
+        "crit:ios:neg",
+        "No error shown",
+        "Cart does not show 'Error'",
+      );
+      const emptyObsNeg = IosVerifierPlugin.evaluateIosCriterionObservation(negativeCrit, {
+        simulatorUdid: "SIM-1",
+        bundleId: "com.example.expoblank",
+        launchUrl: null,
+        activeScreen: "Home",
+        visibleTexts: [],
+        accessibilityTree: [],
+        crashReports: [],
+        consoleErrors: [],
+        layoutIssues: [],
+        screenshotPng: MINIMAL_PNG_BYTES,
+      });
+      assert.strictEqual(emptyObsNeg.verdict, "blocked");
+      assert.strictEqual(emptyObsNeg.blockedCause, "no_check_executed");
+
+      const vacuousIos = IosVerifierPlugin.evaluateIosCriterionObservation(
+        makeIosCriterion("crit:ios:vac", "Looks good", "App renders cleanly"),
+        {
+          simulatorUdid: "SIM-1",
+          bundleId: "com.example.expoblank",
+          launchUrl: null,
+          activeScreen: "Home",
+          visibleTexts: ["Welcome"],
+          accessibilityTree: [],
+          crashReports: [],
+          consoleErrors: [],
+          layoutIssues: [],
+          screenshotPng: MINIMAL_PNG_BYTES,
+        },
+      );
+      assert.strictEqual(vacuousIos.verdict, "blocked");
+      assert.strictEqual(vacuousIos.blockedCause, "no_check_executed");
+
+      // S1-11: simctl driver refuses missing simulatorUdid (no implicit "booted") and disallowed toolPaths.
+      const simctlDriver = makeSimctlIosSimulatorDriver();
+      const missingUdidErr = yield* Effect.flip(
+        simctlDriver.openSession({ preset: PUBLIC_EXPO_PRESET, timeoutMs: 5_000 }),
+      );
+      assert.strictEqual(missingUdidErr.reason, "boot_failed");
+
+      const badXcrunErr = yield* Effect.flip(
+        simctlDriver.openSession({
+          preset: {
+            ...PUBLIC_EXPO_PRESET,
+            simulatorUdid: TrimmedNonEmptyString.make("SIM-UDID-1"),
+            toolPaths: { xcrun: TrimmedNonEmptyString.make("/tmp/x") },
+          },
+          timeoutMs: 5_000,
+        }),
+      );
+      assert.strictEqual(badXcrunErr.reason, "boot_failed");
     }),
 );

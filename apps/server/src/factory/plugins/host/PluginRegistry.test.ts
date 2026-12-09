@@ -83,5 +83,37 @@ it.effect(
 
       const fetched = Option.getOrThrow(yield* host.getBinding(PROJECT_ID, webManifest.name));
       assert.isFalse(fetched.enabled);
+
+      // S1-17: Re-registering identical manifest at same version is idempotent, but conflicting body is refused.
+      yield* host.registerPlugin(webManifest);
+      const conflictManifest = yield* Effect.flip(
+        host.registerPlugin({
+          ...webManifest,
+          configSchema: { targetUrl: "number" },
+        }),
+      );
+      assert.strictEqual(conflictManifest.reason, "invalid_manifest");
+
+      // S1-11: bindProject validates config against configSchema and rejects disallowed toolPaths.
+      const invalidConfig = yield* Effect.flip(
+        host.bindProject({
+          projectId: PROJECT_ID,
+          pluginName: webManifest.name,
+          config: { targetUrl: 12345 },
+        }),
+      );
+      assert.strictEqual(invalidConfig.reason, "invalid_config");
+
+      const badToolPath = yield* Effect.flip(
+        host.bindProject({
+          projectId: PROJECT_ID,
+          pluginName: webManifest.name,
+          config: {
+            targetUrl: "http://127.0.0.1:4173",
+            toolPaths: { xcrun: "/tmp/x" },
+          },
+        }),
+      );
+      assert.strictEqual(badToolPath.reason, "invalid_config");
     }).pipe(Effect.provide(testLayer)),
 );

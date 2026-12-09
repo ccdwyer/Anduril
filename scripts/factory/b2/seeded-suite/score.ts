@@ -35,6 +35,32 @@ const decodePlaintextJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Sea
 const sha256Hex = (input: string | Uint8Array): string =>
   NodeCrypto.createHash("sha256").update(input).digest("hex");
 
+const DEFAULT_OFFLINE_SCORING_KEY_MATERIAL = "t3-factory-b2-7-r13-offline-scoring-seal-v1";
+
+const deriveSealKey = (keyMaterial?: string): Buffer =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      keyMaterial ?? process.env["R13_SEALED_LABEL_KEY"] ?? DEFAULT_OFFLINE_SCORING_KEY_MATERIAL,
+    )
+    .digest();
+
+const unsealLabelBox = (
+  entry: SealedLabelsManifest["entries"][number],
+  keyMaterial?: string,
+): string => {
+  const key = deriveSealKey(keyMaterial);
+  const iv = Buffer.from(entry.sealedBox.ivHex, "hex");
+  const authTag = Buffer.from(entry.sealedBox.tagHex, "hex");
+  const ciphertext = Buffer.from(entry.sealedBox.ciphertextHex, "hex");
+  const decipher = NodeCrypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAAD(
+    Buffer.from(`${entry.caseId}:${entry.platform}:${entry.commitmentSha256}`, "utf8"),
+  );
+  decipher.setAuthTag(authTag);
+  const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  return plain.toString("utf8");
+};
+
 export interface VerifiedSealedManifest {
   readonly manifest: SealedLabelsManifest;
   readonly manifestSha256: string;
@@ -46,7 +72,7 @@ export interface VerifiedSealedManifest {
  * and asserts exact 20+20 stratification covering all 10 distinct failure classes on each platform.
  */
 export const loadAndVerifySealedManifest = Effect.fn("seededSuite.loadAndVerifySealedManifest")(
-  function* (manifestPath: string = DEFAULT_SEALED_MANIFEST_PATH) {
+  function* (manifestPath: string = DEFAULT_SEALED_MANIFEST_PATH, keyMaterial?: string) {
     const rawBytes = yield* Effect.try({
       try: () => NodeFS.readFileSync(manifestPath),
       catch: (cause) =>
@@ -89,11 +115,11 @@ export const loadAndVerifySealedManifest = Effect.fn("seededSuite.loadAndVerifyS
         });
       }
       const decodedJson = yield* Effect.try({
-        try: () => Buffer.from(entry.sealedPayloadBase64, "base64").toString("utf8"),
+        try: () => unsealLabelBox(entry, keyMaterial),
         catch: (cause) =>
           new R13ScoringError({
             reason: "commitment_mismatch",
-            message: `Invalid base64 sealed payload for ${entry.caseId}: ${String(cause)}`,
+            message: `Failed to unseal authenticated label box for ${entry.caseId}: ${String(cause)}`,
           }),
       });
       const plaintext = yield* decodePlaintextJson(decodedJson).pipe(
@@ -177,6 +203,20 @@ const evaluateSingleRun = Effect.fn("seededSuite.evaluateSingleRun")(function* (
   run: SeededSuiteRunRecord,
   verified: VerifiedSealedManifest,
 ) {
+  // S1-07: Refuse runs whose manifestSha256 does not match the verified sealed manifest.
+  if (run.manifestSha256 !== verified.manifestSha256) {
+    return yield* new R13ScoringError({
+      reason: "commitment_mismatch",
+      message: `Manifest SHA-256 mismatch for run "${run.runId}": run stamped ${run.manifestSha256}, expected ${verified.manifestSha256}.`,
+    });
+  }
+  if (!run.resetVerified) {
+    return yield* new R13ScoringError({
+      reason: "invalid_run",
+      message: `Run "${run.runId}" failed deterministic reset verification (resetVerified=false).`,
+    });
+  }
+
   // Strict R13 anti-cherry-picking rule: refuse partial reruns outright.
   if (!run.isWholeSuite || run.results.length !== 40) {
     return yield* new R13ScoringError({

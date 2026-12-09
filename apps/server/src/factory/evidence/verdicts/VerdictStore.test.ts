@@ -21,6 +21,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../../config.ts";
 import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
@@ -325,3 +326,244 @@ it.effect(
       assert.strictEqual(afterSupersede.accounting.blocked, 1);
     }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect(
+  "S1-06: binds verdicts to head/build/attempt, refuses mismatched evaluateRun, and preserves invalidation history across generations",
+  () =>
+    Effect.gen(function* () {
+      const artifacts = yield* ArtifactStorePort;
+      const verdicts = yield* VerdictPort;
+      const sql = yield* SqlClient.SqlClient;
+
+      const req = FactoryRequestId.make("req:s1-06");
+      const run = FactoryRunId.make("run:s1-06");
+      const att1 = FactoryAttemptId.make("att:s1-06-1");
+      const att2 = FactoryAttemptId.make("att:s1-06-2");
+      const crit: CriterionSpec = {
+        criterionId: CriterionId.make("crit:s1-06"),
+        requestId: req,
+        intentRevision: REV_0,
+        platform: "web",
+        title: TrimmedNonEmptyString.make("Head/build bound"),
+        expectationText: TrimmedNonEmptyString.make("Displays 'OK'"),
+        textSha256: sha256(new TextEncoder().encode("Displays 'OK'")),
+        scopeStepIds: [STEP_A],
+        createdAtMs: 1_700_000_000_000,
+      };
+      yield* verdicts.freezeCriteria({ requestId: req, intentRevision: REV_0, criteria: [crit] });
+
+      const bytesA = new TextEncoder().encode("head-a-proof");
+      const artA = yield* artifacts.record({
+        requestId: req,
+        runId: run,
+        stepId: STEP_A,
+        kind: "screenshot",
+        mimeType: "image/png",
+        binding: {
+          buildId: TrimmedNonEmptyString.make("build-A"),
+          headRevision: TrimmedNonEmptyString.make("head-A"),
+          attemptId: att1,
+          criterionId: crit.criterionId,
+          toolCallId: TrimmedNonEmptyString.make("tool-A"),
+          contentSha256: sha256(bytesA),
+          intentRevision: REV_0,
+          viewers: [OWNER],
+        },
+        bytes: bytesA,
+      });
+
+      // Mismatched headRevision in submit is refused.
+      const headMismatch = yield* Effect.flip(
+        verdicts.submit({
+          criterionId: crit.criterionId,
+          requestId: req,
+          runId: run,
+          attemptId: att1,
+          intentRevision: REV_0,
+          headRevision: "head-B",
+          buildId: "build-A",
+          pluginName: "factory.verifier.web",
+          pluginVersion: "1.0.0",
+          verdict: "pass",
+          executed: true,
+          expectedSummary: crit.expectationText,
+          observedSummary: "OK",
+          artifactIds: [artA.artifactId],
+        }),
+      );
+      assert.strictEqual(headMismatch.reason, "invalid_artifact_binding");
+
+      // Matching head/build succeeds.
+      yield* verdicts.submit({
+        criterionId: crit.criterionId,
+        requestId: req,
+        runId: run,
+        attemptId: att1,
+        intentRevision: REV_0,
+        headRevision: "head-A",
+        buildId: "build-A",
+        pluginName: "factory.verifier.web",
+        pluginVersion: "1.0.0",
+        verdict: "pass",
+        executed: true,
+        expectedSummary: crit.expectationText,
+        observedSummary: "OK",
+        artifactIds: [artA.artifactId],
+      });
+
+      // evaluateRun accepts for head-A/build-A and refuses head-B or build-B or wrong intentRevision.
+      assert.isTrue(
+        (yield* verdicts.evaluateRun({
+          requestId: req,
+          runId: run,
+          expectedHeadRevision: "head-A",
+          expectedBuildId: "build-A",
+          expectedIntentRevision: REV_0,
+        })).acceptance.accepted,
+      );
+      assert.isFalse(
+        (yield* verdicts.evaluateRun({
+          requestId: req,
+          runId: run,
+          expectedHeadRevision: "head-B",
+          expectedBuildId: "build-A",
+        })).acceptance.accepted,
+      );
+      assert.isFalse(
+        (yield* verdicts.evaluateRun({
+          requestId: req,
+          runId: run,
+          expectedHeadRevision: "head-A",
+          expectedBuildId: "build-B",
+        })).acceptance.accepted,
+      );
+      assert.isFalse(
+        (yield* verdicts.evaluateRun({
+          requestId: req,
+          runId: run,
+          expectedIntentRevision: FactoryIntentRevision.make(1),
+        })).acceptance.accepted,
+      );
+
+      // Invalidate step A, then re-submit for the SAME (rev0, att1) -> invalidation MUST persist!
+      yield* verdicts.invalidateForSteps({
+        requestId: req,
+        stepIds: [STEP_A],
+        commandId: CommandId.make("cmd:steer-inv"),
+        invalidatedAtMs: 5_000,
+      });
+      const resubmitted = yield* verdicts.submit({
+        criterionId: crit.criterionId,
+        requestId: req,
+        runId: run,
+        attemptId: att1,
+        intentRevision: REV_0,
+        headRevision: "head-A",
+        buildId: "build-A",
+        pluginName: "factory.verifier.web",
+        pluginVersion: "1.0.0",
+        verdict: "pass",
+        executed: true,
+        expectedSummary: crit.expectationText,
+        observedSummary: "Retried on invalidated attempt",
+        artifactIds: [artA.artifactId],
+      });
+      assert.isFalse(resubmitted.valid);
+      assert.strictEqual(resubmitted.invalidatedAtMs, 5_000);
+      assert.isFalse(
+        (yield* verdicts.evaluateRun({ requestId: req, runId: run })).acceptance.accepted,
+      );
+
+      // Explicit re-evaluation on a new attempt (att2) inserts a new generation while keeping history.
+      const bytesB = new TextEncoder().encode("head-b-proof");
+      const artB = yield* artifacts.record({
+        requestId: req,
+        runId: run,
+        stepId: STEP_A,
+        kind: "screenshot",
+        mimeType: "image/png",
+        binding: {
+          buildId: TrimmedNonEmptyString.make("build-B"),
+          headRevision: TrimmedNonEmptyString.make("head-B"),
+          attemptId: att2,
+          criterionId: crit.criterionId,
+          toolCallId: TrimmedNonEmptyString.make("tool-B"),
+          contentSha256: sha256(bytesB),
+          intentRevision: REV_0,
+          viewers: [OWNER],
+        },
+        bytes: bytesB,
+      });
+      const fresh = yield* verdicts.submit({
+        criterionId: crit.criterionId,
+        requestId: req,
+        runId: run,
+        attemptId: att2,
+        intentRevision: REV_0,
+        headRevision: "head-B",
+        buildId: "build-B",
+        pluginName: "factory.verifier.web",
+        pluginVersion: "1.0.0",
+        verdict: "pass",
+        executed: true,
+        expectedSummary: crit.expectationText,
+        observedSummary: "Fresh pass on att2",
+        artifactIds: [artB.artifactId],
+      });
+      assert.isTrue(fresh.valid);
+      assert.isTrue(
+        (yield* verdicts.evaluateRun({
+          requestId: req,
+          runId: run,
+          expectedHeadRevision: "head-B",
+          expectedBuildId: "build-B",
+        })).acceptance.accepted,
+      );
+      const historyRows = yield* sql<{
+        readonly generation: number;
+        readonly invalidated_at_ms: number | null;
+      }>`
+        SELECT generation, invalidated_at_ms
+        FROM factory_evidence_verdicts
+        WHERE criterion_id = ${crit.criterionId} AND run_id = ${run}
+        ORDER BY generation ASC
+      `;
+      assert.strictEqual(historyRows.length, 3);
+      assert.strictEqual(historyRows[0]?.invalidated_at_ms, 5_000);
+      assert.strictEqual(historyRows[1]?.invalidated_at_ms, 5_000);
+      assert.isNull(historyRows[2]?.invalidated_at_ms);
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("S1-09: verifyWaiverDecision fails closed when SteeringDecisions is absent", () => {
+  const noDecisionsLayer = VerdictStore.layer.pipe(
+    Layer.provideMerge(ArtifactStore.layer),
+    Layer.provideMerge(SteeringIdentity.layer),
+    Layer.provideMerge(Layer.effectDiscard(runFactoryEvidenceMigrations())),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-verdict-nodec-" })),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    Layer.provideMerge(NodeServices.layer),
+  );
+  return Effect.gen(function* () {
+    const verdicts = yield* VerdictPort;
+    const crit = makeCriterion("crit:no-dec", "web", STEP_A);
+    yield* verdicts.freezeCriteria({
+      requestId: REQUEST_ID,
+      intentRevision: REV_0,
+      criteria: [crit],
+    });
+    const err = yield* Effect.flip(
+      verdicts.grantException({
+        commandId: CommandId.make("cmd:no-dec"),
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        criterionId: crit.criterionId,
+        actor: OWNER,
+        decisionId: SteeringDecisionId.make("dec:fake"),
+        rationale: "Should fail closed",
+        alternativesConsidered: [],
+      }),
+    );
+    assert.strictEqual(err.reason, "invalid_state");
+  }).pipe(Effect.provide(noDecisionsLayer));
+});

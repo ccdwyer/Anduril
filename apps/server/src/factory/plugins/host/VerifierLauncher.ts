@@ -12,9 +12,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { ArtifactStorePort, type ArtifactStoreError } from "../../b2/ports/ArtifactStorePort.ts";
+import { ArtifactStoreError, ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
 import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { VerdictPort, type VerdictPortError } from "../../b2/ports/VerdictPort.ts";
+import { VerdictPort, VerdictPortError } from "../../b2/ports/VerdictPort.ts";
 import {
   getRegisteredTemplate,
   templateRef,
@@ -23,39 +23,32 @@ import {
 import * as SteeringTemplateUses from "../../steering/templates/SteeringTemplateUses.ts";
 
 /**
- * Env-var names and patterns holding publication, deployment, or signing credentials.
- * Stripped unconditionally from isolated verifier execution environments (§ 3.7).
+ * S1-11: Strict allowlist of non-secret process environment variables permitted in isolated
+ * verifier execution environments (§ 3.7). Everything else (including tokens, cloud keys,
+ * SSH_AUTH_SOCK, etc.) is stripped unconditionally.
  */
-const PUBLICATION_CREDENTIAL_ENV_PATTERNS: ReadonlyArray<RegExp> = [
-  /^EXPO_TOKEN$/i,
-  /^EAS_TOKEN$/i,
-  /^GH_TOKEN$/i,
-  /^GITHUB_TOKEN$/i,
-  /^NPM_TOKEN$/i,
-  /^VERCEL_TOKEN$/i,
-  /^NETLIFY_AUTH_TOKEN$/i,
-  /^ASANA_TOKEN$/i,
-  /^ASANA_ACCESS_TOKEN$/i,
-  /^AWS_SECRET_ACCESS_KEY$/i,
-  /^AWS_SESSION_TOKEN$/i,
-  /^APPLE_APP_SPECIFIC_PASSWORD$/i,
-  /^APP_STORE_CONNECT_/i,
-  /^FASTLANE_PASSWORD$/i,
-  /^MATCH_PASSWORD$/i,
-  /(PUBLISH|DEPLOY|SIGNING|PROVISIONING|EAS|EXPO|GITHUB|GH|NPM|ASANA)_.*(TOKEN|KEY|SECRET|PASSWORD)/i,
-];
+const ALLOWED_VERIFIER_ENV_KEYS: ReadonlySet<string> = new Set([
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "TZ",
+  "NODE_ENV",
+  "TERM",
+]);
 
 export const isPublicationCredentialEnvKey = (key: string): boolean =>
-  PUBLICATION_CREDENTIAL_ENV_PATTERNS.some((pattern) => pattern.test(key));
+  !ALLOWED_VERIFIER_ENV_KEYS.has(key);
 
-/** Returns a shallow copy of `env` with every publication/signing credential stripped. */
+/** Returns a shallow copy of `env` containing ONLY allowlisted non-secret keys. */
 export const stripPublicationCredentials = (
   env: Readonly<Record<string, string | undefined>>,
 ): Readonly<Record<string, string>> => {
   const clean: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) continue;
-    if (isPublicationCredentialEnvKey(key)) continue;
+    if (!ALLOWED_VERIFIER_ENV_KEYS.has(key)) continue;
     clean[key] = value;
   }
   return clean;
@@ -165,6 +158,96 @@ const make = Effect.gen(function* () {
         );
       const enabled = Option.isSome(bindingOpt) && bindingOpt.value.enabled;
 
+      const makeScopedArtifacts = (): ArtifactStorePort["Service"] => {
+        const allowedCriteria = new Set<string>(runInput.criteria.map((c) => c.criterionId));
+        const deny = (op: string) =>
+          Effect.fail(
+            new ArtifactStoreError({
+              reason: "not_permitted",
+              message: `Isolated verifier runner is not permitted to invoke artifacts.${op}.`,
+            }),
+          );
+        const scopedRecord: ArtifactStorePort["Service"]["record"] = Effect.fn(
+          "VerifierLauncher.scopedArtifacts.record",
+        )(function* (recInput) {
+          if (
+            recInput.requestId !== runInput.requestId ||
+            recInput.runId !== runInput.runId ||
+            recInput.binding.attemptId !== runInput.attemptId ||
+            recInput.binding.intentRevision !== runInput.intentRevision ||
+            !allowedCriteria.has(recInput.binding.criterionId)
+          ) {
+            return yield* new ArtifactStoreError({
+              reason: "not_permitted",
+              message: `Isolated verifier runner cannot record artifacts outside (${runInput.requestId}, ${runInput.runId}, ${runInput.attemptId}).`,
+            });
+          }
+          return yield* artifacts.record(recInput);
+        });
+        const denyGet: ArtifactStorePort["Service"]["get"] = () => deny("get");
+        const denyListByRequest: ArtifactStorePort["Service"]["listByRequest"] = () =>
+          deny("listByRequest");
+        const denyReadBytes: ArtifactStorePort["Service"]["readBytes"] = () => deny("readBytes");
+        const denyInvalidate: ArtifactStorePort["Service"]["invalidateForSteps"] = () =>
+          deny("invalidateForSteps");
+        const denyDelete: NonNullable<ArtifactStorePort["Service"]["deleteArtifact"]> = () =>
+          deny("deleteArtifact");
+        return ArtifactStorePort.of({
+          record: scopedRecord,
+          get: denyGet,
+          listByRequest: denyListByRequest,
+          readBytes: denyReadBytes,
+          invalidateForSteps: denyInvalidate,
+          deleteArtifact: denyDelete,
+        });
+      };
+
+      const makeScopedVerdicts = (): VerdictPort["Service"] => {
+        const allowedCriteria = new Set<string>(runInput.criteria.map((c) => c.criterionId));
+        const deny = (op: string) =>
+          Effect.fail(
+            new VerdictPortError({
+              reason: "owner_required",
+              message: `Isolated verifier runner is not permitted to invoke verdicts.${op}.`,
+            }),
+          );
+        const scopedSubmit: VerdictPort["Service"]["submit"] = Effect.fn(
+          "VerifierLauncher.scopedVerdicts.submit",
+        )(function* (subInput) {
+          if (
+            subInput.requestId !== runInput.requestId ||
+            subInput.runId !== runInput.runId ||
+            subInput.attemptId !== runInput.attemptId ||
+            subInput.intentRevision !== runInput.intentRevision ||
+            !allowedCriteria.has(subInput.criterionId)
+          ) {
+            return yield* new VerdictPortError({
+              reason: "owner_required",
+              message: `Isolated verifier runner cannot submit verdicts outside (${runInput.requestId}, ${runInput.runId}, ${runInput.attemptId}).`,
+            });
+          }
+          return yield* verdicts.submit({
+            ...subInput,
+            headRevision: subInput.headRevision ?? runInput.headRevision,
+            buildId: subInput.buildId ?? runInput.buildId,
+          });
+        });
+        const denyFreeze: VerdictPort["Service"]["freezeCriteria"] = () => deny("freezeCriteria");
+        const denyList: VerdictPort["Service"]["listCriteria"] = () => deny("listCriteria");
+        const denyGrant: VerdictPort["Service"]["grantException"] = () => deny("grantException");
+        const denyEvaluate: VerdictPort["Service"]["evaluateRun"] = () => deny("evaluateRun");
+        const denyInvalidate: VerdictPort["Service"]["invalidateForSteps"] = () =>
+          deny("invalidateForSteps");
+        return VerdictPort.of({
+          submit: scopedSubmit,
+          freezeCriteria: denyFreeze,
+          listCriteria: denyList,
+          grantException: denyGrant,
+          evaluateRun: denyEvaluate,
+          invalidateForSteps: denyInvalidate,
+        });
+      };
+
       if (!enabled) {
         const nowMs = yield* Clock.currentTimeMillis;
         const blockedVerdicts: Array<VerdictRecord> = [];
@@ -176,6 +259,8 @@ const make = Effect.gen(function* () {
               runId: runInput.runId,
               attemptId: runInput.attemptId,
               intentRevision: runInput.intentRevision,
+              headRevision: runInput.headRevision,
+              buildId: runInput.buildId,
               pluginName: runner.manifest.name,
               pluginVersion: runner.manifest.version,
               verdict: "blocked",
@@ -202,23 +287,46 @@ const make = Effect.gen(function* () {
       }
 
       const sanitizedEnv = stripPublicationCredentials(input.baseEnv ?? process.env);
-      const output = yield* runner
-        .run(runInput, {
+      const runnerExit = yield* Effect.result(
+        runner.run(runInput, {
           env: sanitizedEnv,
           templateRef: pinnedTemplateRef,
-          artifacts,
-          verdicts,
+          artifacts: makeScopedArtifacts(),
+          verdicts: makeScopedVerdicts(),
           secretBindings: bindingOpt.value.secretBindings,
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new VerifierLauncherError({
-                reason: "runner_failed",
-                message: `Verifier ${runner.manifest.name} failed: ${String(cause)}`,
-              }),
-          ),
-        );
+        }),
+      );
+      if (runnerExit._tag === "Failure") {
+        // S1-06: Write blocked verdicts for all criteria on runner_failed so prior passes cannot stay accepted.
+        const failedAtMs = yield* Clock.currentTimeMillis;
+        for (const criterion of runInput.criteria) {
+          yield* verdicts
+            .submit({
+              criterionId: criterion.criterionId,
+              requestId: runInput.requestId,
+              runId: runInput.runId,
+              attemptId: runInput.attemptId,
+              intentRevision: runInput.intentRevision,
+              headRevision: runInput.headRevision,
+              buildId: runInput.buildId,
+              pluginName: runner.manifest.name,
+              pluginVersion: runner.manifest.version,
+              verdict: "blocked",
+              executed: false,
+              expectedSummary: criterion.expectationText,
+              observedSummary: `Verifier runner ${runner.manifest.name} failed before completing verification.`,
+              blockedCause: "driver_unavailable",
+              artifactIds: [],
+              recordedAtMs: failedAtMs,
+            })
+            .pipe(Effect.ignore);
+        }
+        return yield* new VerifierLauncherError({
+          reason: "runner_failed",
+          message: `Verifier ${runner.manifest.name} failed: ${String(runnerExit.failure)}`,
+        });
+      }
+      const output = runnerExit.success;
 
       const submittedVerdicts: Array<VerdictRecord> = [];
       const observedByCriterion = new Map(
@@ -238,6 +346,8 @@ const make = Effect.gen(function* () {
               runId: runInput.runId,
               attemptId: runInput.attemptId,
               intentRevision: runInput.intentRevision,
+              headRevision: runInput.headRevision,
+              buildId: runInput.buildId,
               pluginName: output.pluginName,
               pluginVersion: output.pluginVersion,
               verdict: "blocked",
@@ -265,6 +375,8 @@ const make = Effect.gen(function* () {
               runId: runInput.runId,
               attemptId: runInput.attemptId,
               intentRevision: runInput.intentRevision,
+              headRevision: runInput.headRevision,
+              buildId: runInput.buildId,
               pluginName: output.pluginName,
               pluginVersion: output.pluginVersion,
               verdict: "blocked",
@@ -291,6 +403,8 @@ const make = Effect.gen(function* () {
             runId: runInput.runId,
             attemptId: runInput.attemptId,
             intentRevision: runInput.intentRevision,
+            headRevision: runInput.headRevision,
+            buildId: runInput.buildId,
             pluginName: TrimmedNonEmptyString.make(output.pluginName),
             pluginVersion: TrimmedNonEmptyString.make(output.pluginVersion),
             verdict: obs.verdict,

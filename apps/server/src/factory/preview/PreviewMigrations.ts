@@ -53,11 +53,20 @@ const Migration0001 = Effect.gen(function* () {
   `;
 });
 
+const Migration0002 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS factory_preview_cards_effect_key_unique
+    ON factory_preview_cards (effect_key)
+  `;
+});
+
 const migrations = {
   "1_FactoryPreviewCards": Migration0001,
+  "2_PreviewEffectKeyUnique": Migration0002,
 };
 
-const LATEST_PREVIEW_MIGRATION_ID = 1;
+const LATEST_PREVIEW_MIGRATION_ID = 2;
 
 const run = Migrator.make({});
 

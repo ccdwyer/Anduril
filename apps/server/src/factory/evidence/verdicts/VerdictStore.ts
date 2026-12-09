@@ -69,6 +69,9 @@ interface VerdictRow {
   readonly run_id: string;
   readonly attempt_id: string;
   readonly intent_revision: number;
+  readonly head_revision: string | null;
+  readonly build_id: string | null;
+  readonly generation: number;
   readonly plugin_name: string;
   readonly plugin_version: string;
   readonly verdict: CriterionVerdict;
@@ -174,7 +177,8 @@ const make = Effect.gen(function* () {
     readonly expectedOwner: SteeringAuthorId;
     readonly expectedIntentRevision: FactoryIntentRevision;
   }) {
-    if (Option.isNone(decisions)) return true;
+    // S1-09: fail closed when SteeringDecisions is absent.
+    if (Option.isNone(decisions)) return false;
     const recordOpt = yield* decisions.value.get(input.decisionId);
     if (Option.isNone(recordOpt)) return false;
     const record = recordOpt.value;
@@ -287,7 +291,21 @@ const make = Effect.gen(function* () {
               });
             }
 
-            // Every referenced proof artifact MUST exist in the verification store (never ambient).
+            // Every referenced proof artifact MUST exist in the verification store (never ambient)
+            // and match request, criterion, intentRevision, attemptId, headRevision, and buildId.
+            let resolvedHeadRevision: string | null =
+              input.headRevision !== undefined &&
+              input.headRevision !== null &&
+              input.headRevision.trim().length > 0
+                ? input.headRevision.trim()
+                : null;
+            let resolvedBuildId: string | null =
+              input.buildId !== undefined &&
+              input.buildId !== null &&
+              input.buildId.trim().length > 0
+                ? input.buildId.trim()
+                : null;
+
             for (const artifactId of input.artifactIds) {
               if (isAmbientSnapshotId(artifactId)) {
                 return yield* new VerdictPortError({
@@ -299,10 +317,14 @@ const make = Effect.gen(function* () {
                 readonly artifact_id: string;
                 readonly request_id: string;
                 readonly criterion_id: string;
+                readonly attempt_id: string;
+                readonly head_revision: string;
+                readonly build_id: string;
                 readonly intent_revision: number;
                 readonly invalidated_at_ms: number | null;
               }>`
-                SELECT artifact_id, request_id, criterion_id, intent_revision, invalidated_at_ms
+                SELECT artifact_id, request_id, criterion_id, attempt_id, head_revision,
+                       build_id, intent_revision, invalidated_at_ms
                 FROM factory_evidence_artifacts
                 WHERE artifact_id = ${artifactId}
               `;
@@ -315,11 +337,28 @@ const make = Effect.gen(function* () {
               if (
                 art.request_id !== input.requestId ||
                 art.criterion_id !== input.criterionId ||
-                art.intent_revision !== input.intentRevision
+                art.intent_revision !== input.intentRevision ||
+                art.attempt_id !== input.attemptId
               ) {
                 return yield* new VerdictPortError({
                   reason: "invalid_artifact_binding",
-                  message: `Artifact ${artifactId} binding does not match (${input.requestId}, ${input.criterionId}, r${input.intentRevision}).`,
+                  message: `Artifact ${artifactId} binding does not match (${input.requestId}, ${input.criterionId}, ${input.attemptId}, r${input.intentRevision}).`,
+                });
+              }
+              if (resolvedHeadRevision === null) {
+                resolvedHeadRevision = art.head_revision;
+              } else if (art.head_revision !== resolvedHeadRevision) {
+                return yield* new VerdictPortError({
+                  reason: "invalid_artifact_binding",
+                  message: `Artifact ${artifactId} headRevision (${art.head_revision}) does not match verdict headRevision (${resolvedHeadRevision}).`,
+                });
+              }
+              if (resolvedBuildId === null) {
+                resolvedBuildId = art.build_id;
+              } else if (art.build_id !== resolvedBuildId) {
+                return yield* new VerdictPortError({
+                  reason: "invalid_artifact_binding",
+                  message: `Artifact ${artifactId} buildId (${art.build_id}) does not match verdict buildId (${resolvedBuildId}).`,
                 });
               }
             }
@@ -337,42 +376,62 @@ const make = Effect.gen(function* () {
             const pluginVersion = TrimmedNonEmptyString.make(input.pluginVersion.trim());
             const artifactIds = [...input.artifactIds];
 
+            // S1-06: Monotonic generations; never silently clear invalidation on same revision/attempt.
+            const [latestRow] = yield* sql<VerdictRow>`
+              SELECT verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
+                     head_revision, build_id, generation,
+                     plugin_name, plugin_version, verdict, executed, expected_summary,
+                     observed_summary, blocked_cause, waiver_id, waiver_decision_id,
+                     waiver_intent_revision, waiver_granted_by, waiver_rationale,
+                     waiver_alternatives_json, waiver_granted_at_ms, artifact_ids_json,
+                     recorded_at_ms, invalidated_at_ms, invalidated_by_command_id
+              FROM factory_evidence_verdicts
+              WHERE criterion_id = ${input.criterionId} AND run_id = ${input.runId}
+              ORDER BY generation DESC
+              LIMIT 1
+            `;
+
+            const nextGeneration = (latestRow?.generation ?? 0) + 1;
+            const isExplicitNewEvaluation =
+              latestRow === undefined ||
+              input.intentRevision > latestRow.intent_revision ||
+              input.attemptId !== latestRow.attempt_id ||
+              (resolvedHeadRevision !== null &&
+                latestRow.head_revision !== null &&
+                resolvedHeadRevision !== latestRow.head_revision) ||
+              (resolvedBuildId !== null &&
+                latestRow.build_id !== null &&
+                resolvedBuildId !== latestRow.build_id);
+
+            const preservedInvalidatedAtMs =
+              latestRow !== undefined &&
+              latestRow.invalidated_at_ms !== null &&
+              !isExplicitNewEvaluation
+                ? latestRow.invalidated_at_ms
+                : null;
+            const preservedInvalidatedByCommandId =
+              preservedInvalidatedAtMs !== null
+                ? (latestRow?.invalidated_by_command_id ?? null)
+                : null;
+
             yield* sql`
               INSERT INTO factory_evidence_verdicts (
                 verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
+                head_revision, build_id, generation,
                 plugin_name, plugin_version, verdict, executed, expected_summary, observed_summary,
                 blocked_cause, waiver_id, waiver_decision_id, waiver_intent_revision,
                 waiver_granted_by, waiver_rationale, waiver_alternatives_json, waiver_granted_at_ms,
                 artifact_ids_json, recorded_at_ms, invalidated_at_ms, invalidated_by_command_id
               ) VALUES (
                 ${verdictId}, ${input.criterionId}, ${input.requestId}, ${input.runId},
-                ${input.attemptId}, ${input.intentRevision}, ${pluginName}, ${pluginVersion},
+                ${input.attemptId}, ${input.intentRevision},
+                ${resolvedHeadRevision}, ${resolvedBuildId}, ${nextGeneration},
+                ${pluginName}, ${pluginVersion},
                 ${effectiveVerdict}, ${input.executed ? 1 : 0}, ${input.expectedSummary},
                 ${input.observedSummary}, ${effectiveBlockedCause}, NULL, NULL, NULL, NULL, NULL,
-                NULL, NULL, ${encodeArtifactIdsJson(artifactIds)}, ${recordedAtMs}, NULL, NULL
+                NULL, NULL, ${encodeArtifactIdsJson(artifactIds)}, ${recordedAtMs},
+                ${preservedInvalidatedAtMs}, ${preservedInvalidatedByCommandId}
               )
-              ON CONFLICT (criterion_id, run_id) DO UPDATE SET
-                verdict_id = excluded.verdict_id,
-                attempt_id = excluded.attempt_id,
-                intent_revision = excluded.intent_revision,
-                plugin_name = excluded.plugin_name,
-                plugin_version = excluded.plugin_version,
-                verdict = excluded.verdict,
-                executed = excluded.executed,
-                expected_summary = excluded.expected_summary,
-                observed_summary = excluded.observed_summary,
-                blocked_cause = excluded.blocked_cause,
-                waiver_id = NULL,
-                waiver_decision_id = NULL,
-                waiver_intent_revision = NULL,
-                waiver_granted_by = NULL,
-                waiver_rationale = NULL,
-                waiver_alternatives_json = NULL,
-                waiver_granted_at_ms = NULL,
-                artifact_ids_json = excluded.artifact_ids_json,
-                recorded_at_ms = excluded.recorded_at_ms,
-                invalidated_at_ms = NULL,
-                invalidated_by_command_id = NULL
             `;
 
             return {
@@ -392,9 +451,12 @@ const make = Effect.gen(function* () {
               waiver: null,
               artifactIds,
               recordedAtMs,
-              invalidatedAtMs: null,
-              invalidatedByCommandId: null,
-              valid: true,
+              invalidatedAtMs: preservedInvalidatedAtMs,
+              invalidatedByCommandId:
+                preservedInvalidatedByCommandId === null
+                  ? null
+                  : CommandId.make(preservedInvalidatedByCommandId),
+              valid: preservedInvalidatedAtMs === null,
             } satisfies VerdictRecord;
           }),
         )
@@ -452,6 +514,7 @@ const make = Effect.gen(function* () {
 
           const [existingRow] = yield* sql<VerdictRow>`
             SELECT verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
+                   head_revision, build_id, generation,
                    plugin_name, plugin_version, verdict, executed, expected_summary,
                    observed_summary, blocked_cause, waiver_id, waiver_decision_id,
                    waiver_intent_revision, waiver_granted_by, waiver_rationale,
@@ -459,6 +522,8 @@ const make = Effect.gen(function* () {
                    recorded_at_ms, invalidated_at_ms, invalidated_by_command_id
             FROM factory_evidence_verdicts
             WHERE criterion_id = ${input.criterionId} AND run_id = ${input.runId}
+            ORDER BY generation DESC
+            LIMIT 1
           `;
           const existing = existingRow === undefined ? undefined : verdictOfRow(existingRow);
           const at = input.grantedAtMs ?? (yield* Clock.currentTimeMillis);
@@ -472,10 +537,12 @@ const make = Effect.gen(function* () {
             grantedAtMs: at,
           };
 
-          const verdictId =
-            existing?.verdictId ?? VerdictId.make(`verdict:${NodeCrypto.randomUUID()}`);
+          const nextGeneration = (existingRow?.generation ?? 0) + 1;
+          const verdictId = VerdictId.make(`verdict:${NodeCrypto.randomUUID()}`);
           const attemptId =
             input.attemptId ?? existing?.attemptId ?? FactoryAttemptId.make("attempt:waiver");
+          const headRevision = input.headRevision ?? existingRow?.head_revision ?? null;
+          const buildId = input.buildId ?? existingRow?.build_id ?? null;
           const pluginName =
             existing?.pluginName ?? TrimmedNonEmptyString.make("factory.exception");
           const pluginVersion = existing?.pluginVersion ?? TrimmedNonEmptyString.make("1.0.0");
@@ -488,34 +555,22 @@ const make = Effect.gen(function* () {
           yield* sql`
             INSERT INTO factory_evidence_verdicts (
               verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
+              head_revision, build_id, generation,
               plugin_name, plugin_version, verdict, executed, expected_summary, observed_summary,
               blocked_cause, waiver_id, waiver_decision_id, waiver_intent_revision,
               waiver_granted_by, waiver_rationale, waiver_alternatives_json, waiver_granted_at_ms,
               artifact_ids_json, recorded_at_ms, invalidated_at_ms, invalidated_by_command_id
             ) VALUES (
               ${verdictId}, ${input.criterionId}, ${input.requestId}, ${input.runId},
-              ${attemptId}, ${criterion.intentRevision}, ${pluginName}, ${pluginVersion},
+              ${attemptId}, ${criterion.intentRevision},
+              ${headRevision}, ${buildId}, ${nextGeneration},
+              ${pluginName}, ${pluginVersion},
               'exception', ${executed ? 1 : 0}, ${expectedSummary}, ${observedSummary},
               NULL, ${waiver.waiverId}, ${waiver.decisionId}, ${waiver.intentRevision},
               ${waiver.grantedBy}, ${waiver.rationale},
               ${encodeStringsJson(waiver.alternativesConsidered)}, ${waiver.grantedAtMs},
               ${encodeArtifactIdsJson(artifactIds)}, ${at}, NULL, NULL
             )
-            ON CONFLICT (criterion_id, run_id) DO UPDATE SET
-              attempt_id = excluded.attempt_id,
-              intent_revision = excluded.intent_revision,
-              verdict = 'exception',
-              blocked_cause = NULL,
-              waiver_id = excluded.waiver_id,
-              waiver_decision_id = excluded.waiver_decision_id,
-              waiver_intent_revision = excluded.waiver_intent_revision,
-              waiver_granted_by = excluded.waiver_granted_by,
-              waiver_rationale = excluded.waiver_rationale,
-              waiver_alternatives_json = excluded.waiver_alternatives_json,
-              waiver_granted_at_ms = excluded.waiver_granted_at_ms,
-              recorded_at_ms = excluded.recorded_at_ms,
-              invalidated_at_ms = NULL,
-              invalidated_by_command_id = NULL
           `;
 
           const verdict: VerdictRecord = {
@@ -547,7 +602,16 @@ const make = Effect.gen(function* () {
   });
 
   const evaluateRun: VerdictPort["Service"]["evaluateRun"] = Effect.fn("VerdictStore.evaluateRun")(
-    function* ({ requestId, runId, intentRevision, disabledPlatforms, disallowExceptions }) {
+    function* ({
+      requestId,
+      runId,
+      intentRevision,
+      expectedIntentRevision,
+      expectedHeadRevision,
+      expectedBuildId,
+      disabledPlatforms,
+      disallowExceptions,
+    }) {
       return yield* Effect.gen(function* () {
         const disabled = new Set(disabledPlatforms ?? []);
         const owner = identity.projectOwner(requestId);
@@ -572,6 +636,7 @@ const make = Effect.gen(function* () {
 
         const verdictRows = yield* sql<VerdictRow>`
           SELECT verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
+                 head_revision, build_id, generation,
                  plugin_name, plugin_version, verdict, executed, expected_summary,
                  observed_summary, blocked_cause, waiver_id, waiver_decision_id,
                  waiver_intent_revision, waiver_granted_by, waiver_rationale,
@@ -579,10 +644,13 @@ const make = Effect.gen(function* () {
                  recorded_at_ms, invalidated_at_ms, invalidated_by_command_id
           FROM factory_evidence_verdicts
           WHERE request_id = ${requestId} AND run_id = ${runId}
+          ORDER BY generation ASC
         `;
         const verdictsByCriterion = new Map<string, VerdictRecord>();
+        const verdictRowByCriterion = new Map<string, VerdictRow>();
         for (const row of verdictRows) {
           verdictsByCriterion.set(row.criterion_id, verdictOfRow(row));
+          verdictRowByCriterion.set(row.criterion_id, row);
         }
 
         const verdicts: Array<VerdictRecord> = [];
@@ -593,12 +661,19 @@ const make = Effect.gen(function* () {
         let blocked = 0;
         let excepted = 0;
 
+        if (expectedIntentRevision !== undefined && targetRevision !== expectedIntentRevision) {
+          blockingReasons.push(
+            `Intent revision mismatch: expected revision ${expectedIntentRevision}, evaluated revision ${targetRevision}.`,
+          );
+        }
+
         if (criteria.length === 0) {
           blockingReasons.push("No frozen criteria defined for request/revision.");
         }
 
         for (const criterion of criteria) {
           const recorded = verdictsByCriterion.get(criterion.criterionId);
+          const recordedRow = verdictRowByCriterion.get(criterion.criterionId);
           if (disabled.has(criterion.platform)) {
             blocked += 1;
             blockingReasons.push(
@@ -635,6 +710,24 @@ const make = Effect.gen(function* () {
 
           switch (recorded.verdict) {
             case "pass": {
+              if (
+                expectedHeadRevision !== undefined &&
+                recordedRow?.head_revision !== expectedHeadRevision
+              ) {
+                blocked += 1;
+                blockingReasons.push(
+                  `Criterion ${criterion.criterionId} blocked (head_mismatch): expected head ${expectedHeadRevision}, verdict bound to ${recordedRow?.head_revision ?? "none"}.`,
+                );
+                break;
+              }
+              if (expectedBuildId !== undefined && recordedRow?.build_id !== expectedBuildId) {
+                blocked += 1;
+                blockingReasons.push(
+                  `Criterion ${criterion.criterionId} blocked (build_mismatch): expected build ${expectedBuildId}, verdict bound to ${recordedRow?.build_id ?? "none"}.`,
+                );
+                break;
+              }
+
               let artifactsValid = recorded.executed && recorded.artifactIds.length > 0;
               if (artifactsValid) {
                 for (const artifactId of recorded.artifactIds) {
@@ -644,11 +737,28 @@ const make = Effect.gen(function* () {
                   }
                   const [art] = yield* sql<{
                     readonly invalidated_at_ms: number | null;
+                    readonly head_revision: string;
+                    readonly build_id: string;
+                    readonly attempt_id: string;
                   }>`
-                    SELECT invalidated_at_ms FROM factory_evidence_artifacts
+                    SELECT invalidated_at_ms, head_revision, build_id, attempt_id
+                    FROM factory_evidence_artifacts
                     WHERE artifact_id = ${artifactId}
                   `;
-                  if (art === undefined || art.invalidated_at_ms !== null) {
+                  if (
+                    art === undefined ||
+                    art.invalidated_at_ms !== null ||
+                    art.attempt_id !== recorded.attemptId ||
+                    (recordedRow?.head_revision !== null &&
+                      recordedRow?.head_revision !== undefined &&
+                      art.head_revision !== recordedRow.head_revision) ||
+                    (recordedRow?.build_id !== null &&
+                      recordedRow?.build_id !== undefined &&
+                      art.build_id !== recordedRow.build_id) ||
+                    (expectedHeadRevision !== undefined &&
+                      art.head_revision !== expectedHeadRevision) ||
+                    (expectedBuildId !== undefined && art.build_id !== expectedBuildId)
+                  ) {
                     artifactsValid = false;
                     break;
                   }
@@ -657,7 +767,7 @@ const make = Effect.gen(function* () {
               if (!artifactsValid) {
                 blocked += 1;
                 blockingReasons.push(
-                  `Criterion ${criterion.criterionId} blocked (missing_artifact): pass verdict lacks executed check or valid verification artifact.`,
+                  `Criterion ${criterion.criterionId} blocked (missing_artifact): pass verdict lacks executed check or valid bound verification artifact.`,
                 );
               } else {
                 passed += 1;
@@ -680,7 +790,15 @@ const make = Effect.gen(function* () {
                 waiver !== null &&
                 owner !== null &&
                 waiver.intentRevision === criterion.intentRevision &&
-                waiver.grantedBy === owner;
+                waiver.grantedBy === owner &&
+                (expectedHeadRevision === undefined ||
+                  recordedRow?.head_revision === null ||
+                  recordedRow?.head_revision === undefined ||
+                  recordedRow.head_revision === expectedHeadRevision) &&
+                (expectedBuildId === undefined ||
+                  recordedRow?.build_id === null ||
+                  recordedRow?.build_id === undefined ||
+                  recordedRow.build_id === expectedBuildId);
               const decisionStillValid = baseValid
                 ? yield* verifyWaiverDecision({
                     requestId,

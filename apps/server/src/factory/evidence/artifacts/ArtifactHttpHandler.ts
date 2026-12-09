@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
 import type { B2MediaResult, B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
+import { factoryMediaResponseHeaders } from "../snapshots/SnapshotHttpHandler.ts";
 import { isAmbientSnapshotId } from "./ArtifactStore.ts";
 
 const EVIDENCE_MEDIA_HEADERS = {
@@ -83,10 +84,7 @@ const make = Effect.gen(function* () {
       case "Ok":
         return {
           status: 200,
-          headers: {
-            ...EVIDENCE_MEDIA_HEADERS,
-            "Content-Type": result.mimeType,
-          },
+          headers: factoryMediaResponseHeaders(result.mimeType),
           body: result.bytes,
         };
       case "Forbidden":
