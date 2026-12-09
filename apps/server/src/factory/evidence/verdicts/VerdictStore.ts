@@ -711,6 +711,17 @@ const make = Effect.gen(function* () {
           switch (recorded.verdict) {
             case "pass": {
               if (
+                recorded.intentRevision !== criterion.intentRevision ||
+                (expectedIntentRevision !== undefined &&
+                  recorded.intentRevision !== expectedIntentRevision)
+              ) {
+                blocked += 1;
+                blockingReasons.push(
+                  `Criterion ${criterion.criterionId} blocked (intent_revision_mismatch): verdict recorded at revision ${recorded.intentRevision}, expected revision ${expectedIntentRevision ?? criterion.intentRevision}.`,
+                );
+                break;
+              }
+              if (
                 expectedHeadRevision !== undefined &&
                 recordedRow?.head_revision !== expectedHeadRevision
               ) {

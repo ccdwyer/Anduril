@@ -3,19 +3,23 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   FactoryImprovementError,
+  ManagedPromptTemplateId,
   type FactoryProjectRole,
   type ProjectId,
   type Sha256Hex,
   SteeringAuthorId,
+  WorkflowDefId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { ProjectRolePort, type ProjectRoleError } from "../../c1/ports/ProjectRolePort.ts";
+import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
+import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
 import { OrgRolePolicyPort, type OrgRolePolicyPortError } from "../../e/ports/OrgRolePolicyPort.ts";
 import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
 import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
@@ -45,6 +49,7 @@ const MUTATION_ROLES: ReadonlySet<FactoryProjectRole> = new Set([
   "workflow_admin",
 ]);
 const ROLLBACK_ROLES: ReadonlySet<FactoryProjectRole> = new Set(["owner", "operator"]);
+const decodePromptTemplateId = Schema.decodeUnknownOption(ManagedPromptTemplateId);
 const OWNER_ONLY_ROLES: ReadonlySet<FactoryProjectRole> = new Set(["owner"]);
 
 const serializeJsonDeterministic = (value: Schema.Json): string => {
@@ -98,6 +103,8 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
   const outcomeReport = yield* OutcomeReportPort;
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+  const constructedPromptTemplateStore = yield* Effect.serviceOption(PromptTemplateStorePort);
+  const constructedWorkflowDefStore = yield* Effect.serviceOption(WorkflowDefinitionStorePort);
 
   /**
    * Fail-closed server-side principal & project role resolution matching `MemoryRpc.ts` (`S4-04`).
@@ -382,9 +389,87 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
       }
 
       const candidateVersion = input.candidateVersion ?? input.rollbackPointer.previousVersion + 1;
-      const candidateContentSha256 =
+      if (candidateVersion <= input.rollbackPointer.previousVersion) {
+        return yield* new FactoryImprovementError({
+          reason: "invalid_input",
+          projectId: input.projectId,
+          message: `candidateVersion (${candidateVersion}) must be strictly greater than rollbackPointer.previousVersion (${input.rollbackPointer.previousVersion}).`,
+        });
+      }
+
+      // R6 (S4-05 residual): Bind candidateContentSha256 server-side when D-store holds the candidate version.
+      let resolvedCandidateSha256: Sha256Hex =
+        input.candidateContentSha256 ??
         proposal.sanitizationDigestSha256 ??
         sha256Hex(serializeJsonDeterministic(proposal.candidatePatchJson));
+
+      if (proposal.targetKind === "prompt_template") {
+        const promptStoreOpt = Option.orElse(
+          yield* Effect.serviceOption(PromptTemplateStorePort),
+          () => constructedPromptTemplateStore,
+        );
+        if (Option.isSome(promptStoreOpt)) {
+          const templateIdOpt = decodePromptTemplateId(proposal.targetRef.trim());
+          if (Option.isNone(templateIdOpt)) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `Invalid managed prompt template targetRef "${proposal.targetRef}".`,
+            });
+          }
+          const templateId = templateIdOpt.value;
+          let storedCandOpt = yield* promptStoreOpt.value
+            .getVersion(input.canaryProjectId, templateId, candidateVersion)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isNone(storedCandOpt) && input.canaryProjectId !== input.projectId) {
+            storedCandOpt = yield* promptStoreOpt.value
+              .getVersion(input.projectId, templateId, candidateVersion)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+          }
+          if (Option.isSome(storedCandOpt)) {
+            if (
+              input.candidateContentSha256 !== undefined &&
+              input.candidateContentSha256 !== storedCandOpt.value.contentSha256
+            ) {
+              return yield* new FactoryImprovementError({
+                reason: "invalid_input",
+                projectId: input.projectId,
+                message: `candidateContentSha256 does not match stored prompt template "${templateId}" v${candidateVersion}.`,
+              });
+            }
+            resolvedCandidateSha256 = storedCandOpt.value.contentSha256;
+          }
+        }
+      } else if (proposal.targetKind === "workflow_default") {
+        const workflowStoreOpt = Option.orElse(
+          yield* Effect.serviceOption(WorkflowDefinitionStorePort),
+          () => constructedWorkflowDefStore,
+        );
+        if (Option.isSome(workflowStoreOpt)) {
+          const workflowId = WorkflowDefId.make(proposal.targetRef.trim());
+          let storedCandOpt = yield* workflowStoreOpt.value
+            .getVersion(input.canaryProjectId, workflowId, candidateVersion)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isNone(storedCandOpt) && input.canaryProjectId !== input.projectId) {
+            storedCandOpt = yield* workflowStoreOpt.value
+              .getVersion(input.projectId, workflowId, candidateVersion)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+          }
+          if (Option.isSome(storedCandOpt)) {
+            if (
+              input.candidateContentSha256 !== undefined &&
+              input.candidateContentSha256 !== storedCandOpt.value.canonicalSha256
+            ) {
+              return yield* new FactoryImprovementError({
+                reason: "invalid_input",
+                projectId: input.projectId,
+                message: `candidateContentSha256 does not match stored workflow "${workflowId}" v${candidateVersion}.`,
+              });
+            }
+            resolvedCandidateSha256 = storedCandOpt.value.canonicalSha256;
+          }
+        }
+      }
 
       const rollout = yield* canaryOverride.startCanary({
         projectId: input.projectId,
@@ -392,7 +477,7 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
         canaryProjectId: input.canaryProjectId,
         rollbackPointer: input.rollbackPointer,
         candidateVersion,
-        candidateContentSha256,
+        candidateContentSha256: resolvedCandidateSha256,
         actorId: resolved.actorId,
       });
       return { rollout };

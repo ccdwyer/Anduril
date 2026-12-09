@@ -296,4 +296,78 @@ describe("CheckpointSecretScanner", () => {
         }
       }).pipe(Effect.provide(CheckpointSecretScanner.layer)),
   );
+
+  it.effect(
+    "R3: passes ordinary TypeScript code containing secret-like identifiers without false positives while still catching every S2-06 secret sample",
+    () =>
+      Effect.gen(function* () {
+        const scanner = yield* CheckpointSecretScanner.CheckpointSecretScanner;
+
+        const cleanCodeSamples: ReadonlyArray<{
+          readonly label: string;
+          readonly line: string;
+        }> = [
+          { label: "TS interface property type", line: "+  readonly accessToken: string;" },
+          { label: "Effect Schema field", line: "+  password: Schema.String," },
+          { label: "Function call assignment", line: "+  const secret = generateSecret();" },
+          { label: "Config property reference", line: "+  apiKey: config.apiKey," },
+          { label: "Response pagination token", line: "+  nextPageToken: response.next," },
+        ];
+
+        for (const sample of cleanCodeSamples) {
+          const diff = [
+            "diff --git a/src/auth.ts b/src/auth.ts",
+            "--- a/src/auth.ts",
+            "+++ b/src/auth.ts",
+            "@@ -1,1 +1,2 @@",
+            sample.line,
+            "",
+          ].join("\n");
+          const result = scanner.scan(cleanInput({ uncommittedDiffBytes: bytes(diff) }));
+          assert.isTrue(
+            result.passed,
+            `Expected ordinary TS code to pass (${sample.label}), got findings: ${result.findings.map((f) => `${f.rule}@${f.surface}`).join(", ")}`,
+          );
+        }
+
+        const realSecretSamples: ReadonlyArray<{
+          readonly label: string;
+          readonly diff: string;
+        }> = [
+          { label: "DB_PASSWORD literal", diff: "+DB_PASSWORD=s3cr3tP@ssw0rd!9\n" },
+          {
+            label: "STRIPE_WEBHOOK_SECRET literal",
+            diff: "+STRIPE_WEBHOOK_SECRET=whsec_abcdef1234567890\n",
+          },
+          { label: "PGPASSWORD literal", diff: "+PGPASSWORD=mySuperSecret123\n" },
+          {
+            label: "JSON password literal",
+            diff: '+{"password": "mySuperSecretPassword123!"}\n',
+          },
+          {
+            label: "40-char hex MY_SECRET",
+            diff: "+MY_SECRET=0123456789abcdef0123456789abcdef01234567\n",
+          },
+          {
+            label: "Bare JWT",
+            diff: "+eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\n",
+          },
+          {
+            label: "Credential URL",
+            diff: "+https://admin:SuperSecret@internal.example.com/api\n",
+          },
+          { label: ".envrc path", diff: "diff --git a/.envrc b/.envrc\n+++ b/.envrc\n" },
+          {
+            label: "config/prod.env path",
+            diff: "diff --git a/config/prod.env b/config/prod.env\n+++ b/config/prod.env\n",
+          },
+          { label: 'quoted "b/.env" path', diff: 'diff --git "a/.env" "b/.env"\n+++ "b/.env"\n' },
+        ];
+
+        for (const sample of realSecretSamples) {
+          const result = scanner.scan(cleanInput({ uncommittedDiffBytes: bytes(sample.diff) }));
+          assert.isFalse(result.passed, `Expected secret sample to be rejected (${sample.label})`);
+        }
+      }).pipe(Effect.provide(CheckpointSecretScanner.layer)),
+  );
 });

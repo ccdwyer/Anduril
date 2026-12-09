@@ -4,6 +4,8 @@ import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { PromptTemplateStorePort } from "../d/ports/PromptTemplateStorePort.ts";
+import { WorkflowDefinitionStorePort } from "../d/ports/WorkflowDefinitionStorePort.ts";
 import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
 import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
@@ -95,6 +97,22 @@ const forwardAmbientBudgetEnforcement = Layer.unwrap(
   Effect.serviceOption(BudgetEnforcementPort).pipe(
     Effect.map((opt) =>
       Option.isSome(opt) ? Layer.succeed(BudgetEnforcementPort, opt.value) : Layer.empty,
+    ),
+  ),
+);
+
+const forwardAmbientPromptTemplateStore = Layer.unwrap(
+  Effect.serviceOption(PromptTemplateStorePort).pipe(
+    Effect.map((opt) =>
+      Option.isSome(opt) ? Layer.succeed(PromptTemplateStorePort, opt.value) : Layer.empty,
+    ),
+  ),
+);
+
+const forwardAmbientWorkflowDefinitionStore = Layer.unwrap(
+  Effect.serviceOption(WorkflowDefinitionStorePort).pipe(
+    Effect.map((opt) =>
+      Option.isSome(opt) ? Layer.succeed(WorkflowDefinitionStorePort, opt.value) : Layer.empty,
     ),
   ),
 );
@@ -210,6 +228,8 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
         layerOfflineEval,
         forwardAmbientOrgRolePolicy,
         forwardAmbientAuditLog,
+        forwardAmbientPromptTemplateStore,
+        forwardAmbientWorkflowDefinitionStore,
       ),
     ),
   );
@@ -255,6 +275,8 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
         layerOutcomeReporter,
         forwardAmbientProjectRoles,
         forwardAmbientOrgRolePolicy,
+        forwardAmbientPromptTemplateStore,
+        forwardAmbientWorkflowDefinitionStore,
       ),
     ),
   );

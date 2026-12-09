@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ArtifactId,
+  AuthOrchestrationReadScope,
   CommandId,
   CriterionId,
   FactoryAttemptId,
@@ -15,6 +16,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  type OrchestrationV2StoredEvent,
   ProjectId,
   SteeringAuthorId,
   SteeringDecisionId,
@@ -23,15 +25,20 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { MCP_CLIENT_SUBJECT } from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
+import { ingestStoredEvent } from "./FactoryIngestor.ts";
+import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
 import * as B2Runtime from "./b2/B2Runtime.ts";
 import { ArtifactStorePort } from "./b2/ports/ArtifactStorePort.ts";
 import { VerdictPort } from "./b2/ports/VerdictPort.ts";
@@ -44,6 +51,7 @@ import {
   BudgetEnforcementPortError,
 } from "./e/ports/BudgetEnforcementPort.ts";
 import { CredentialStatusPort } from "./e/ports/CredentialStatusPort.ts";
+import * as EvidenceRpc from "./evidence/EvidenceRpc.ts";
 import * as FRuntime from "./f/FRuntime.ts";
 import { DecisionRetrievalPort } from "./f/ports/DecisionRetrievalPort.ts";
 import * as AuditLogStore from "./ops/audit/AuditLogStore.ts";
@@ -63,6 +71,30 @@ import * as SteeringRouting from "./steering/SteeringRouting.ts";
 
 const sha256Hex = (value: string) =>
   NodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
+
+const setInitialOwnerEnv = (subject: string, actorId: string) => {
+  const prevSubject = process.env.T3CODE_FACTORY_INITIAL_OWNER_SUBJECT;
+  const prevActorId = process.env.T3CODE_FACTORY_INITIAL_OWNER_ACTOR_ID;
+  process.env.T3CODE_FACTORY_INITIAL_OWNER_SUBJECT = subject;
+  process.env.T3CODE_FACTORY_INITIAL_OWNER_ACTOR_ID = actorId;
+  return { prevSubject, prevActorId };
+};
+
+const restoreInitialOwnerEnv = (saved: {
+  readonly prevSubject: string | undefined;
+  readonly prevActorId: string | undefined;
+}) => {
+  if (saved.prevSubject === undefined) {
+    delete process.env.T3CODE_FACTORY_INITIAL_OWNER_SUBJECT;
+  } else {
+    process.env.T3CODE_FACTORY_INITIAL_OWNER_SUBJECT = saved.prevSubject;
+  }
+  if (saved.prevActorId === undefined) {
+    delete process.env.T3CODE_FACTORY_INITIAL_OWNER_ACTOR_ID;
+  } else {
+    process.env.T3CODE_FACTORY_INITIAL_OWNER_ACTOR_ID = saved.prevActorId;
+  }
+};
 
 const makeMigratedBaseInfra = (prefix: string) =>
   Layer.effectDiscard(runMigrations()).pipe(
@@ -790,6 +822,366 @@ describe("Fable 5.2 Wave B — Production Seam & Cross-Slice Wiring Regressions"
           query: "SQLite WAL concurrent readers",
         });
         assert.strictEqual(afterSupersede.currentDecisions.length, 0);
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "R1 & S3-06: FactoryIngestor auto-binds requestId -> projectId without manual bindRequestProject and records turn usage so the (cap + 1)-th attempt is refused with budget_cap_reached",
+    () => {
+      const baseInfra = makeMigratedBaseInfra("t3-r1-s306-");
+      const c1Guards = C1Runtime.layerGuardPorts.pipe(Layer.provide(baseInfra));
+      const auditLog = AuditLogStore.layer.pipe(Layer.provide(baseInfra));
+      const eFoundation = Layer.mergeAll(
+        auditLog,
+        OrgRolePolicyEngine.layer.pipe(
+          Layer.provide(Layer.mergeAll(baseInfra, c1Guards, auditLog)),
+        ),
+      );
+      const fMemory = FRuntime.layerMemory.pipe(
+        Layer.provide(Layer.mergeAll(baseInfra, eFoundation)),
+      );
+      const eRuntime = ERuntime.layer.pipe(
+        Layer.provide(Layer.mergeAll(baseInfra, c1Guards, eFoundation, fMemory)),
+      );
+      const guardedCoordinator = FactoryCoordinator.layer.pipe(
+        Layer.provide(Layer.mergeAll(baseInfra, c1Guards, eRuntime)),
+      );
+      const fullLayer = Layer.mergeAll(
+        baseInfra,
+        c1Guards,
+        eRuntime,
+        guardedCoordinator,
+        FactoryTurnHooks.layerNoop,
+        FactoryAdmission.layerAdmitAll,
+      );
+
+      let seq = 0;
+      const makeStored = (type: string, threadId: string, payload: unknown, atMs: number) =>
+        ({
+          sequence: ++seq,
+          commandId: null,
+          event: { type, threadId, occurredAt: DateTime.makeUnsafe(atMs), payload },
+        }) as unknown as OrchestrationV2StoredEvent;
+
+      return Effect.gen(function* () {
+        const roles = yield* ProjectRolePort;
+        const budgets = yield* BudgetEnforcementPort;
+        const projectId = ProjectId.make("proj:r1-auto");
+        const threadId = "thread:r1-auto-1";
+        const requestId = FactoryRequestId.make(threadId);
+
+        // Configure a 1-turn budget cap on the request (NO manual roles.bindRequestProject call!).
+        yield* budgets.setBudgetCap({
+          scopeKind: "request",
+          scopeId: requestId,
+          projectId,
+          requestId,
+          cap: { maxTurns: 1, maxCostUsd: 10 },
+        });
+
+        // 1. Thread created with projectId -> FactoryIngestor binds requestId -> projectId automatically.
+        yield* ingestStoredEvent(
+          makeStored(
+            "thread.created",
+            threadId,
+            {
+              id: threadId,
+              projectId,
+              title: "R1 Auto-Bind Thread",
+              lineage: {
+                parentThreadId: null,
+                rootThreadId: threadId,
+                relationshipToParent: null,
+                workflowStep: false,
+              },
+            },
+            1_800_000_000_000,
+          ),
+          { replayed: false },
+        );
+
+        const boundProject = yield* roles.getProjectForRequest(requestId);
+        assert.isTrue(Option.isSome(boundProject));
+        assert.strictEqual(Option.getOrThrow(boundProject), projectId);
+
+        // 2. First attempt succeeds on guarded coordinator (credential check resolves project without manual bind!).
+        yield* ingestStoredEvent(
+          makeStored(
+            "run-attempt.created",
+            threadId,
+            { id: "attempt:r1-1", runId: "run:r1-1", status: "running" },
+            1_800_000_001_000,
+          ),
+          { replayed: false },
+        );
+
+        // Drive two completed turns so spentTurns = 2 > cap (1) and budget cap trips automatically!
+        for (const [idx, turnId] of ["turn-1", "turn-2"].entries()) {
+          yield* ingestStoredEvent(
+            makeStored(
+              "provider-turn.updated",
+              threadId,
+              {
+                id: turnId,
+                runAttemptId: "attempt:r1-1",
+                status: "running",
+                startedAt: DateTime.makeUnsafe(1_800_000_002_000 + idx * 2_000),
+                completedAt: null,
+              },
+              1_800_000_002_000 + idx * 2_000,
+            ),
+            { replayed: false },
+          );
+          yield* ingestStoredEvent(
+            makeStored(
+              "provider-turn.updated",
+              threadId,
+              {
+                id: turnId,
+                runAttemptId: "attempt:r1-1",
+                status: "completed",
+                startedAt: DateTime.makeUnsafe(1_800_000_002_000 + idx * 2_000),
+                completedAt: DateTime.makeUnsafe(1_800_000_003_000 + idx * 2_000),
+              },
+              1_800_000_003_000 + idx * 2_000,
+            ),
+            { replayed: false },
+          );
+        }
+
+        const usage = yield* budgets.getBudgetUsage({ projectId, requestId });
+        assert.strictEqual(usage.requestBudget?.spentTurns, 2);
+        assert.isTrue(usage.requestBudget?.exceeded);
+
+        // 3. The (cap + 1)-th attempt is refused with registerAttempt:budget_cap_reached!
+        const nextAttemptErr = yield* Effect.flip(
+          ingestStoredEvent(
+            makeStored(
+              "run-attempt.created",
+              threadId,
+              { id: "attempt:r1-2", runId: "run:r1-2", status: "running" },
+              1_800_000_010_000,
+            ),
+            { replayed: false },
+          ),
+        );
+        assert.strictEqual(nextAttemptErr._tag, "FactoryCoordinatorError");
+        if (nextAttemptErr._tag === "FactoryCoordinatorError") {
+          assert.strictEqual(nextAttemptErr.operation, "registerAttempt:budget_cap_reached");
+        }
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "R2: T3CODE_FACTORY_INITIAL_OWNER_SUBJECT bootstraps an owner principal cleanly in C1Runtime.layer while keeping unregistered subjects and MCP denied",
+    () =>
+      Effect.acquireRelease(
+        Effect.sync(() => setInitialOwnerEnv("desktop-owner-r2", "owner:r2-bootstrap")),
+        (saved) => Effect.sync(() => restoreInitialOwnerEnv(saved)),
+      ).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            const roles = yield* ProjectRolePort;
+            const ownerPrincipal = yield* roles.resolveActor({
+              subject: "desktop-owner-r2",
+              scopes: [AuthOrchestrationReadScope],
+            });
+            assert.isTrue(Option.isSome(ownerPrincipal));
+            assert.strictEqual(Option.getOrThrow(ownerPrincipal).actorId, "owner:r2-bootstrap");
+            assert.isTrue(Option.getOrThrow(ownerPrincipal).globalOperator);
+
+            const unregistered = yield* roles.resolveActor({
+              subject: "unregistered-stranger",
+              scopes: [AuthOrchestrationReadScope],
+            });
+            assert.isTrue(Option.isNone(unregistered));
+
+            const mcp = yield* roles.resolveActor({
+              subject: MCP_CLIENT_SUBJECT,
+              scopes: [AuthOrchestrationReadScope],
+            });
+            assert.isTrue(Option.isNone(mcp));
+          }).pipe(
+            Effect.provide(
+              (() => {
+                const baseInfra = makeMigratedBaseInfra("t3-r2-bootstrap-");
+                return C1Runtime.layer.pipe(Layer.provideMerge(baseInfra));
+              })(),
+            ),
+          ),
+        ),
+        Effect.scoped,
+      ),
+  );
+
+  it.effect(
+    "R5 (S1-01 residual): EvidenceRpc.getRunReport and PreviewPublisherService.publish reject stale-revision passes once coordinator intentRevision advances even without invalidation",
+    () => {
+      const baseInfra = makeMigratedBaseInfra("t3-r5-intent-rev-");
+      const coordinatorLayer = FactoryCoordinator.layer.pipe(Layer.provide(baseInfra));
+      const b2Layer = B2Runtime.layerWith({
+        useLoopbackPreviewTransports: true,
+        previewPublisher: { enforceAcceptance: true },
+      }).pipe(Layer.provide(Layer.mergeAll(baseInfra, coordinatorLayer)));
+      const fullLayer = Layer.mergeAll(baseInfra, coordinatorLayer, b2Layer);
+
+      return Effect.gen(function* () {
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+        const artifacts = yield* ArtifactStorePort;
+        const verdicts = yield* VerdictPort;
+        const evidenceRpc = yield* EvidenceRpc.EvidenceRpc;
+        const publisher = yield* PreviewPublisherService.PreviewPublisherService;
+
+        const requestId = FactoryRequestId.make("req:r5-stale-rev");
+        const runId = FactoryRunId.make("run:r5-stale-rev");
+        const stepId = FactoryStepId.make("step:r5-web");
+        const attemptId = FactoryAttemptId.make("attempt:r5-1");
+        const emitterId = FactoryEmitterId.make("session:r5");
+        const criterionId = CriterionId.make("crit:r5-1");
+        const head = TrimmedNonEmptyString.make("head-r5");
+        const buildId = TrimmedNonEmptyString.make("build-r5");
+
+        const fence = yield* coordinator.registerAttempt({
+          requestId,
+          runId,
+          stepId,
+          parentStepId: null,
+          attemptId,
+          label: "Builder",
+        });
+        yield* coordinator.bindEmitter({ attemptId, emitterId });
+        yield* coordinator.appendEvent({
+          eventId: FactoryEventId.make("ev:r5-hs"),
+          requestId,
+          runId,
+          stepId,
+          attemptId,
+          turnEpoch: null,
+          leaseFence: fence,
+          emitterId,
+          emitterEpoch: FactoryEmitterEpoch.make(1),
+          sourceSeq: 0,
+          observedAt: 1_000,
+          replayed: false,
+          kind: "liveness",
+          label: "Handshake",
+          payload: { type: "handshake", clockOffsetMs: 0, clockUncertaintyMs: 0 },
+        });
+        const turnEpoch = yield* coordinator.beginTurn(attemptId, "native-r5");
+
+        const rev0 = yield* coordinator.currentIntentRevision(requestId);
+        assert.strictEqual(rev0, 0);
+
+        const expectation = TrimmedNonEmptyString.make("R5 page renders checkout button");
+        yield* verdicts.freezeCriteria({
+          requestId,
+          intentRevision: rev0,
+          criteria: [
+            {
+              criterionId,
+              requestId,
+              intentRevision: rev0,
+              platform: "web",
+              title: TrimmedNonEmptyString.make("Checkout button"),
+              expectationText: expectation,
+              textSha256: sha256Hex(expectation),
+              scopeStepIds: [stepId],
+              createdAtMs: 1_765_000_000_000,
+            },
+          ],
+        });
+
+        const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        const recorded = yield* artifacts.record({
+          artifactId: ArtifactId.make("art:r5-proof"),
+          requestId,
+          runId,
+          stepId,
+          kind: "screenshot",
+          mimeType: "image/png",
+          binding: {
+            intentRevision: rev0,
+            headRevision: head,
+            buildId,
+            attemptId,
+            toolCallId: TrimmedNonEmptyString.make("tool:r5-shot"),
+            criterionId,
+            contentSha256: NodeCrypto.createHash("sha256").update(pngBytes).digest("hex"),
+            viewers: [SteeringAuthorId.make("environment-owner")],
+          },
+          bytes: pngBytes,
+          recordedAtMs: 1_765_000_001_000,
+        });
+
+        yield* verdicts.submit({
+          criterionId,
+          requestId,
+          runId,
+          attemptId,
+          intentRevision: rev0,
+          headRevision: head,
+          buildId,
+          pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
+          pluginVersion: TrimmedNonEmptyString.make("1.0.0"),
+          verdict: "pass",
+          executed: true,
+          expectedSummary: TrimmedNonEmptyString.make("Checkout button visible"),
+          observedSummary: TrimmedNonEmptyString.make("Rendered cleanly"),
+          artifactIds: [recorded.artifactId],
+          recordedAtMs: 1_765_000_002_000,
+        });
+
+        const ownerSession = {
+          subject: "environment-owner",
+          scopes: [AuthOrchestrationReadScope],
+        };
+        const reportBefore = yield* evidenceRpc.getRunReport({ requestId, runId }, ownerSession);
+        assert.isTrue(reportBefore.acceptance.accepted);
+
+        // Advance coordinator intentRevision directly WITHOUT running invalidation!
+        const rev1 = yield* coordinator.advanceIntentRevision({
+          requestId,
+          expected: rev0,
+          commandId: "cmd:r5-advance-no-invalidation",
+        });
+        assert.strictEqual(rev1, 1);
+
+        // EvidenceRpc.getRunReport passes expectedIntentRevision=1 -> accepted flips to false!
+        const reportAfter = yield* evidenceRpc.getRunReport({ requestId, runId }, ownerSession);
+        assert.isFalse(reportAfter.acceptance.accepted);
+        assert.isTrue(
+          reportAfter.acceptance.blockingReasons.some((r) =>
+            r.includes("Intent revision mismatch"),
+          ),
+        );
+
+        // PreviewPublisherService.publish also rejects with not_accepted!
+        const publishErr = yield* Effect.flip(
+          publisher.publish({
+            requestId,
+            runId,
+            stepId,
+            attemptId,
+            fence: {
+              leaseFence: fence,
+              emitterId,
+              emitterEpoch: FactoryEmitterEpoch.make(1),
+              turnEpoch,
+            },
+            targetKind: "web_preview",
+            testedHead: head,
+            buildId,
+            binaryProvenance: {
+              environment: "web",
+              runtimeVersion: null,
+              nativeFingerprint: null,
+              verifiedOnBinaryId: buildId,
+            },
+          }),
+        );
+        assert.strictEqual(publishErr.reason, "not_accepted");
       }).pipe(Effect.provide(fullLayer));
     },
   );

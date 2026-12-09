@@ -587,10 +587,10 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
             targetKind: "workflow_default",
             targetRef: TrimmedNonEmptyString.make(WF_ID),
             previousVersion: publishedCanaryV1.definition.version,
-            previousContentSha256: SHA_V1,
+            previousContentSha256: publishedCanaryV1.canonicalSha256,
           },
           candidateVersion: publishedCanaryV2.definition.version,
-          candidateContentSha256: SHA_V2,
+          candidateContentSha256: publishedCanaryV2.canonicalSha256,
           actorId: OWNER,
           nowMs: 5_000,
         });
@@ -856,6 +856,256 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           ),
         ),
       );
+    },
+  );
+
+  it.effect(
+    "R6 (S4-05 residual): validates rollbackPointer previousVersion/SHA-256 and candidateVersion/SHA-256 server-side against PromptTemplateStorePort & WorkflowDefinitionStorePort",
+    () => {
+      let clock = 1_700_000_000_000;
+      const now = () => (clock += 1_000);
+      const casesByProposal = new Map<ProposalId, ReadonlyArray<MatchedCaseOutcome>>();
+      const fakes = makeFakeFPorts();
+      const orgPolicy = makeFakeOrgRolePolicyPort();
+      orgPolicy.setActorRoles(PROJECT_MAIN, OWNER, ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_CANARY, OWNER, ["owner"]);
+      const auditLog = makeFakeAuditLogPort();
+      const acl = makeFakeAuthoringAcl();
+      acl.registerActor({
+        subject: OWNER_SESSION.subject,
+        actorId: OWNER,
+        rolesByProject: { [PROJECT_CANARY]: ["owner"] },
+      });
+      const validator = makeFakeWorkflowValidator();
+
+      const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+      const baseLayer = Layer.mergeAll(
+        sqlLayer,
+        Layer.succeed(DataSplitPort, fakes.dataSplit),
+        Layer.succeed(ProposalStorePort, fakes.proposalStore),
+        orgPolicy.layer,
+        auditLog.layer,
+        acl.layer,
+        validator.layer,
+      );
+      const evalLayer = Layer.provideMerge(
+        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        baseLayer,
+      );
+      const canaryLayer = Layer.provideMerge(canaryControllerLayer, evalLayer);
+      const templateLayer = Layer.provideMerge(promptTemplateStoreLayerWith({ now }), canaryLayer);
+      const draftsLayer = Layer.provideMerge(draftStoreLayerWith({ now }), templateLayer);
+      const defsLayer = Layer.provideMerge(definitionStoreLayerWith({ now }), draftsLayer);
+      const actionsLayer = Layer.provideMerge(trustedActionRegistryLayerWith({ now }), defsLayer);
+      const fullLayer = Layer.provideMerge(publishControllerLayer, actionsLayer);
+
+      return Effect.gen(function* () {
+        yield* runAuthoringMigrations();
+        yield* runEvaluationMigrations();
+
+        const dataSplit = yield* DataSplitPort;
+        const proposalStore = yield* ProposalStorePort;
+        const evaluator = yield* OfflineEvalPort;
+        const canary = yield* CanaryVersionOverridePort;
+        const templateStore = yield* PromptTemplateStorePort;
+        const actions = yield* TrustedActionRegistryPort;
+        const publish = yield* PublishController;
+
+        const tplPrev = yield* templateStore.createVersion({
+          projectId: PROJECT_CANARY,
+          templateId: "verifier",
+          body: "Baseline verifier v2: {{input}}",
+          authorId: OWNER,
+        });
+        const tplCand = yield* templateStore.createVersion({
+          projectId: PROJECT_CANARY,
+          templateId: "verifier",
+          body: "Candidate verifier v3: {{input}}",
+          authorId: OWNER,
+        });
+
+        const split = yield* dataSplit.createDisjointSplit({
+          projectId: PROJECT_MAIN,
+          proposalFormationRunIds: [FactoryRunId.make("run-r6-f1")],
+          heldOutEvalRunIds: [
+            FactoryRunId.make("run-eval-1"),
+            FactoryRunId.make("run-eval-2"),
+            FactoryRunId.make("run-eval-3"),
+            FactoryRunId.make("run-eval-4"),
+            FactoryRunId.make("run-eval-5"),
+          ],
+          canaryProjectIds: [PROJECT_CANARY],
+          nowMs: 1_000,
+        });
+
+        const tplProposal = yield* proposalStore.createProposal({
+          projectId: PROJECT_MAIN,
+          clusterId: FailureClusterId.make("cluster:r6-tpl"),
+          splitManifestId: split.splitManifestId,
+          targetKind: "prompt_template",
+          targetRef: "verifier",
+          candidatePatchJson: { templateVersion: tplCand.version },
+          sourceRunIds: [FactoryRunId.make("run-r6-f1")],
+          requestedScope: "cross_project_sanitized",
+          createdBy: OWNER,
+          nowMs: 2_000,
+        });
+        casesByProposal.set(tplProposal.proposalId, makePassingCases());
+        const tplEval = yield* evaluator.evaluateProposal({
+          proposalId: tplProposal.proposalId,
+          nowMs: 3_000,
+        });
+        yield* canary.recordOwnerDecision({
+          projectId: PROJECT_MAIN,
+          proposalId: tplProposal.proposalId,
+          evalId: tplEval.evalId,
+          ownerId: OWNER,
+          decision: "approve",
+          allowedScope: "cross_project_sanitized",
+          rationale: "R6 approval",
+          nowMs: 4_000,
+        });
+
+        // 1. Candidate version <= previousVersion is rejected.
+        const nonAdvancingErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: tplProposal.proposalId,
+            canaryProjectId: PROJECT_CANARY,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("verifier"),
+              previousVersion: tplPrev.version,
+              previousContentSha256: tplPrev.contentSha256,
+            },
+            candidateVersion: tplPrev.version,
+            candidateContentSha256: tplPrev.contentSha256,
+            actorId: OWNER,
+          }),
+        );
+        assert.strictEqual(nonAdvancingErr.reason, "invalid_input");
+
+        // 2. Forged previousContentSha256 is rejected.
+        const forgedPrevShaErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: tplProposal.proposalId,
+            canaryProjectId: PROJECT_CANARY,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("verifier"),
+              previousVersion: tplPrev.version,
+              previousContentSha256: SHA_V1,
+            },
+            candidateVersion: tplCand.version,
+            candidateContentSha256: tplCand.contentSha256,
+            actorId: OWNER,
+          }),
+        );
+        assert.strictEqual(forgedPrevShaErr.reason, "invalid_input");
+
+        // 3. Forged candidateContentSha256 is rejected.
+        const forgedCandShaErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: tplProposal.proposalId,
+            canaryProjectId: PROJECT_CANARY,
+            rollbackPointer: {
+              targetKind: "prompt_template",
+              targetRef: TrimmedNonEmptyString.make("verifier"),
+              previousVersion: tplPrev.version,
+              previousContentSha256: tplPrev.contentSha256,
+            },
+            candidateVersion: tplCand.version,
+            candidateContentSha256: SHA_V2,
+            actorId: OWNER,
+          }),
+        );
+        assert.strictEqual(forgedCandShaErr.reason, "invalid_input");
+
+        // 4. Workflow target with forged previousContentSha256 is also rejected.
+        yield* actions.register({
+          actionId: ACTION_CHECK,
+          version: 1,
+          scriptRelPath: "scripts/trusted/runChecks.ts",
+          contentSha256: SHA_ACTION,
+          displayLabel: "Run Checks",
+        });
+        const d1 = yield* publish.saveDraft(
+          {
+            projectId: PROJECT_CANARY,
+            expectedBaseVersion: 0,
+            definition: makeWorkflowDef(PROJECT_CANARY, 1, "R6 WF v1"),
+          },
+          OWNER_SESSION,
+        );
+        const wfV1 = yield* publish.publishDraft(
+          { projectId: PROJECT_CANARY, draftId: d1.draftId, expectedBaseVersion: 0 },
+          OWNER_SESSION,
+        );
+        const wfProposal = yield* proposalStore.createProposal({
+          projectId: PROJECT_MAIN,
+          clusterId: FailureClusterId.make("cluster:r6-wf"),
+          splitManifestId: split.splitManifestId,
+          targetKind: "workflow_default",
+          targetRef: WF_ID,
+          candidatePatchJson: { workflowVersion: 2 },
+          sourceRunIds: [FactoryRunId.make("run-r6-f1")],
+          requestedScope: "cross_project_sanitized",
+          createdBy: OWNER,
+          nowMs: 2_500,
+        });
+        casesByProposal.set(wfProposal.proposalId, makePassingCases());
+        const wfEval = yield* evaluator.evaluateProposal({
+          proposalId: wfProposal.proposalId,
+          nowMs: 3_500,
+        });
+        yield* canary.recordOwnerDecision({
+          projectId: PROJECT_MAIN,
+          proposalId: wfProposal.proposalId,
+          evalId: wfEval.evalId,
+          ownerId: OWNER,
+          decision: "approve",
+          allowedScope: "cross_project_sanitized",
+          rationale: "R6 WF approval",
+          nowMs: 4_500,
+        });
+
+        const forgedWfErr = yield* Effect.flip(
+          canary.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: wfProposal.proposalId,
+            canaryProjectId: PROJECT_CANARY,
+            rollbackPointer: {
+              targetKind: "workflow_default",
+              targetRef: TrimmedNonEmptyString.make(WF_ID),
+              previousVersion: wfV1.definition.version,
+              previousContentSha256: SHA_V1,
+            },
+            candidateVersion: 2,
+            candidateContentSha256: SHA_V2,
+            actorId: OWNER,
+          }),
+        );
+        assert.strictEqual(forgedWfErr.reason, "invalid_input");
+
+        // Matching real published workflow SHA-256 and next version v2 succeeds!
+        const okWf = yield* canary.startCanary({
+          projectId: PROJECT_MAIN,
+          proposalId: wfProposal.proposalId,
+          canaryProjectId: PROJECT_CANARY,
+          rollbackPointer: {
+            targetKind: "workflow_default",
+            targetRef: TrimmedNonEmptyString.make(WF_ID),
+            previousVersion: wfV1.definition.version,
+            previousContentSha256: wfV1.canonicalSha256,
+          },
+          candidateVersion: 2,
+          candidateContentSha256: SHA_V2,
+          actorId: OWNER,
+        });
+        assert.strictEqual(okWf.status, "active");
+      }).pipe(Effect.provide(fullLayer));
     },
   );
 });

@@ -602,6 +602,7 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(
       Layer.mergeAll(
         layerFactoryCoordinator,
+        layerFactoryCoordinatorGuards,
         SteeringRuntime.layerTurnHooks.pipe(Layer.provide(layerSteeringDependencies)),
         SteeringRuntime.layerAdmission.pipe(Layer.provide(layerSteeringDependencies)),
         layerEventSink,

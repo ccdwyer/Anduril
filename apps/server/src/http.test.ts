@@ -36,6 +36,7 @@ import {
   AuthOrchestrationReadScope,
   AuthSessionId,
   ORCHESTRATION_PROTOCOL_HEADER,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
@@ -48,6 +49,7 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
 import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
+import { WorkerRegistryError, WorkerRegistryPort } from "./factory/c1/ports/WorkerRegistryPort.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
@@ -1069,6 +1071,191 @@ describe("factory HTTP route security (S1-02, S1-08, S4-01)", () => {
       expect(fleetCalls).toBe(0);
       expect(webhookCalls).toBe(0);
       expect(lvCalls).toBe(0);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("R7 & S1-08: allows 100 KiB live-viewing frames (2 MiB cap, 64 KiB for other routes) and verifies WorkerRegistryPort credentials before buffering bodies", async () => {
+    let fleetCalls = 0;
+    let lvCalls = 0;
+    const mockFleet = Layer.succeed(
+      C1Gateways.C1WorkerHttpGateway,
+      C1Gateways.C1WorkerHttpGateway.of({
+        workerCheckIn: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        workerLeaseHeartbeat: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        getCheckpointBundle: () => {
+          fleetCalls += 1;
+          return Effect.succeed({
+            _tag: "Bytes" as const,
+            status: 200,
+            bytes: new Uint8Array(0),
+            mimeType: "application/octet-stream",
+          });
+        },
+        putCheckpointBundle: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+      }),
+    );
+    const mockWorkerRegistry = Layer.mock(WorkerRegistryPort, {
+      authenticateWorkerToken: (workerId, bearerToken) =>
+        workerId === "w-valid" && bearerToken === "good-worker-secret"
+          ? Effect.succeed({
+              workerId,
+              hostName: TrimmedNonEmptyString.make("worker-host"),
+              os: "linux" as const,
+              status: "active" as const,
+              labels: {},
+              allowedProjectIds: null,
+              capabilities: [],
+              interactiveSlotsTotal: 1,
+              headlessSlotsTotal: 1,
+              isolationMode: "os_user_and_exclusive_slot" as const,
+              enrolledAtMs: 1_000,
+              lastCheckInAtMs: 1_000,
+              clockOffsetMs: 0,
+              clockUncertaintyMs: 0,
+            })
+          : Effect.fail(
+              new WorkerRegistryError({
+                reason: "invalid_token",
+                message: "Invalid worker bearer credential.",
+                workerId,
+              }),
+            ),
+    });
+    const mockLv = Layer.succeed(
+      LiveViewingGateways.LiveViewingHttpGateway,
+      LiveViewingGateways.LiveViewingHttpGateway.of({
+        handleRequest: () => {
+          lvCalls += 1;
+          return Effect.succeedSome(HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200 }));
+        },
+      }),
+    );
+
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      Layer.mergeAll(
+        ServerHttp.layerFactoryC1FleetRoutes,
+        ServerHttp.layerFactoryLiveViewingRoutes,
+      ).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(mockFleet, mockWorkerRegistry, mockLv, makeTestAuthLayer()),
+        ),
+      ),
+      { disableLogger: true },
+    );
+
+    try {
+      // R7: 100 KiB live-viewing frame passes body limit (2 MiB cap for /frames).
+      const hundredKiBFrame = JSON.stringify({ payloadBase64: "A".repeat(100 * 1024) });
+      const okFrame = await handler(
+        new Request("http://localhost/api/factory/live-viewing/sessions/lv-1/frames", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer operate-token",
+            "content-type": "application/json",
+          },
+          body: hundredKiBFrame,
+        }),
+      );
+      expect(okFrame.status).toBe(200);
+      expect(lvCalls).toBe(1);
+
+      // R7: 100 KiB payload on non-frame live-viewing route (/input) still hits the 64 KiB cap (413).
+      const oversizedInput = await handler(
+        new Request("http://localhost/api/factory/live-viewing/sessions/lv-1/input", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer operate-token",
+            "content-type": "application/json",
+          },
+          body: hundredKiBFrame,
+        }),
+      );
+      expect(oversizedInput.status).toBe(413);
+      expect(lvCalls).toBe(1);
+
+      // R7: >2 MiB frame payload still returns 413.
+      const overTwoMiBFrame = JSON.stringify({
+        payloadBase64: "A".repeat(2 * 1024 * 1024 + 64),
+      });
+      const tooLargeFrame = await handler(
+        new Request("http://localhost/api/factory/live-viewing/sessions/lv-1/frames", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer operate-token",
+            "content-type": "application/json",
+          },
+          body: overTwoMiBFrame,
+        }),
+      );
+      expect(tooLargeFrame.status).toBe(413);
+      expect(lvCalls).toBe(1);
+
+      // S1-08: Invalid `Bearer x` on checkpoint PUT (32 MiB cap) returns 401 BEFORE reading/buffering body.
+      let checkpointBodyReads = 0;
+      const unreadCheckpointStream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            checkpointBodyReads += 1;
+            controller.enqueue(new Uint8Array(1024));
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const invalidCheckpointPut = await handler(
+        new Request("http://localhost/api/factory/fleet/checkpoints/ckpt-1/bundle", {
+          method: "PUT",
+          headers: {
+            authorization: "Bearer x",
+            "x-factory-worker-id": "w-valid",
+            "content-length": String(33 * 1024 * 1024),
+          },
+          body: unreadCheckpointStream,
+          duplex: "half",
+        }),
+      );
+      expect(invalidCheckpointPut.status).toBe(401);
+      expect(checkpointBodyReads).toBe(0);
+      expect(fleetCalls).toBe(0);
+
+      // S1-08: Invalid `Bearer x` on worker JSON checkin returns 401 BEFORE calling request.json.
+      const invalidCheckIn = await handler(
+        new Request("http://localhost/api/factory/fleet/workers/w-valid/checkin", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer x",
+            "content-type": "application/json",
+          },
+          body: "<<<not-json-should-never-be-parsed>>>",
+        }),
+      );
+      expect(invalidCheckIn.status).toBe(401);
+      expect(fleetCalls).toBe(0);
+
+      // Valid worker credential passes pre-body auth and reaches the gateway.
+      const validCheckpointPut = await handler(
+        new Request("http://localhost/api/factory/fleet/checkpoints/ckpt-1/bundle", {
+          method: "PUT",
+          headers: {
+            authorization: "Bearer good-worker-secret",
+            "x-factory-worker-id": "w-valid",
+          },
+          body: new Uint8Array([1, 2, 3, 4]),
+        }),
+      );
+      expect(validCheckpointPut.status).toBe(200);
+      expect(fleetCalls).toBe(1);
     } finally {
       await dispose();
     }

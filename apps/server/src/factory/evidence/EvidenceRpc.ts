@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationReadScope,
   FactoryEvidenceError,
+  FactoryIntentRevision,
   type FactoryEvidenceGetArtifactInput,
   type FactoryEvidenceGetArtifactResult,
   type FactoryEvidenceGetRunReportInput,
@@ -16,7 +17,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { ArtifactStorePort, type ArtifactStoreError } from "../b2/ports/ArtifactStorePort.ts";
 import type { B2RpcSession } from "../b2/ports/B2Gateways.ts";
 import { VerdictPort, type VerdictPortError } from "../b2/ports/VerdictPort.ts";
@@ -94,11 +97,51 @@ const make = Effect.gen(function* () {
   const identity = yield* SteeringIdentity.SteeringIdentity;
   const decisions = yield* Effect.serviceOption(SteeringDecisions.SteeringDecisions);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedCoordinator = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
+  const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
 
   const resolveProjectRoles = () =>
     Effect.serviceOption(ProjectRolePort).pipe(
       Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
     );
+
+  // R5 (S1-01 residual): Resolve current request intentRevision from FactoryCoordinator (or factory_requests)
+  // so evaluateRun always rejects stale-revision passes even if invalidation did not run.
+  const resolveExpectedIntentRevision = Effect.fn("EvidenceRpc.resolveExpectedIntentRevision")(
+    function* (requestId: FactoryEvidenceGetRunReportInput["requestId"]) {
+      const coordinatorOpt = Option.orElse(
+        yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator),
+        () => constructedCoordinator,
+      );
+      if (Option.isSome(coordinatorOpt)) {
+        return yield* coordinatorOpt.value.currentIntentRevision(requestId).pipe(
+          Effect.asSome,
+          Effect.orElseSucceed(() => Option.none<FactoryIntentRevision>()),
+        );
+      }
+      const sqlOpt = Option.orElse(
+        yield* Effect.serviceOption(SqlClient.SqlClient),
+        () => constructedSql,
+      );
+      if (Option.isSome(sqlOpt)) {
+        const sql = sqlOpt.value;
+        const [hasTable] = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_requests'
+        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly name: string }>));
+        if (hasTable !== undefined) {
+          const [row] = yield* sql<{ readonly intent_revision: number }>`
+            SELECT intent_revision FROM factory_requests WHERE request_id = ${requestId} LIMIT 1
+          `.pipe(
+            Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly intent_revision: number }>),
+          );
+          if (row !== undefined) {
+            return Option.some(FactoryIntentRevision.make(row.intent_revision));
+          }
+        }
+      }
+      return Option.none<FactoryIntentRevision>();
+    },
+  );
 
   const requireViewer = (session: B2RpcSession) => {
     const actor = identity.actorOf(session);
@@ -203,10 +246,12 @@ const make = Effect.gen(function* () {
     "EvidenceRpc.getRunReport",
   )(function* (input, session) {
     yield* requireRequestReadAccess(input.requestId, session, "read_request");
+    const expectedRevOpt = yield* resolveExpectedIntentRevision(input.requestId);
     const report = yield* verdicts
       .evaluateRun({
         requestId: input.requestId,
         runId: input.runId,
+        ...(Option.isSome(expectedRevOpt) ? { expectedIntentRevision: expectedRevOpt.value } : {}),
       })
       .pipe(Effect.mapError(mapVerdictError));
     return {

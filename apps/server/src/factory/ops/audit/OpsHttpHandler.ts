@@ -1,7 +1,8 @@
-import { ProjectId, SteeringAuthorId } from "@t3tools/contracts";
+import { type FactoryRequestId, ProjectId, SteeringAuthorId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
@@ -28,6 +29,7 @@ const make = Effect.gen(function* () {
   const recoveryGuard = yield* ReadOnlyRecoveryGuardPort;
   const constructedPolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
 
   const handleExportAuditLog: EHttpGateway["Service"]["exportAuditLog"] = Effect.fn(
     "OpsHttpHandler.exportAuditLog",
@@ -176,23 +178,171 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const resolveProjectForRecoveryRequest = Effect.fn(
+    "OpsHttpHandler.resolveProjectForRecoveryRequest",
+  )(function* (requestId: FactoryRequestId) {
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    if (Option.isSome(projectRolesOpt)) {
+      const bound = yield* projectRolesOpt.value
+        .getProjectForRequest(requestId)
+        .pipe(Effect.orElseSucceed(() => Option.none<ProjectId>()));
+      if (Option.isSome(bound)) return bound;
+    }
+    const sqlOpt = Option.orElse(
+      yield* Effect.serviceOption(SqlClient.SqlClient),
+      () => constructedSql,
+    );
+    if (Option.isSome(sqlOpt)) {
+      const sql = sqlOpt.value;
+      const [hasMapTable] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_request_project_map'
+      `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly name: string }>));
+      if (hasMapTable !== undefined) {
+        const [row] = yield* sql<{ readonly project_id: string }>`
+          SELECT project_id FROM factory_request_project_map WHERE request_id = ${requestId} LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+        if (row !== undefined && row.project_id.trim().length > 0) {
+          return Option.some(ProjectId.make(row.project_id.trim()));
+        }
+      }
+    }
+    return Option.none<ProjectId>();
+  });
+
   const handleGetRecoveryHealth: EHttpGateway["Service"]["getRecoveryHealth"] = Effect.fn(
     "OpsHttpHandler.getRecoveryHealth",
-  )(function* (_input: EHttpRecoveryHealthInput): Effect.fn.Return<EHttpRecoveryHealthResult> {
-    return yield* recoveryGuard.getRecoveryStatus().pipe(
-      Effect.map((recovery): EHttpRecoveryHealthResult => ({
-        _tag: "Ok",
-        recovery,
-      })),
+  )(function* (input: EHttpRecoveryHealthInput): Effect.fn.Return<EHttpRecoveryHealthResult> {
+    // R4 (S3-01 HTTP twin): Reject MCP sessions with 403 and strip/filter recovery details for non-operators.
+    if (input.session.subject === MCP_CLIENT_SUBJECT) {
+      return {
+        _tag: "Error" as const,
+        status: 403,
+        code: "not_permitted",
+        message: "MCP sessions are not permitted to inspect factory recovery health.",
+      };
+    }
+
+    const recoveryResult = yield* recoveryGuard.getRecoveryStatus().pipe(
+      Effect.map((recovery) => ({ ok: true as const, recovery })),
       Effect.catch((err) =>
-        Effect.succeed<EHttpRecoveryHealthResult>({
-          _tag: "Error",
-          status: 500,
-          code: err.reason,
-          message: err.message,
+        Effect.succeed({
+          ok: false as const,
+          error: {
+            _tag: "Error" as const,
+            status: 500,
+            code: err.reason,
+            message: err.message,
+          } satisfies EHttpRecoveryHealthResult,
         }),
       ),
     );
+    if (!recoveryResult.ok) {
+      return recoveryResult.error;
+    }
+    const recovery = recoveryResult.recovery;
+
+    const redactedRecovery = {
+      mode: recovery.mode,
+      restoredFromBackupId: null,
+      pendingReconciliationRequestIds: [] as ReadonlyArray<FactoryRequestId>,
+      missingBlobCount: 0,
+    };
+
+    const policyOpt = Option.orElse(
+      yield* Effect.serviceOption(OrgRolePolicyPort),
+      () => constructedPolicy,
+    );
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    const principalOpt = Option.isSome(projectRolesOpt)
+      ? yield* projectRolesOpt.value
+          .resolveActor({
+            subject: input.session.subject,
+            scopes: input.session.scopes,
+          })
+          .pipe(Effect.orElseSucceed(() => Option.none()))
+      : Option.none();
+
+    if (Option.isSome(principalOpt) && principalOpt.value.globalOperator) {
+      return { _tag: "Ok" as const, recovery };
+    }
+
+    if (Option.isNone(policyOpt)) {
+      return { _tag: "Ok" as const, recovery: redactedRecovery };
+    }
+
+    const subject = input.session.subject.trim();
+    const actorId = Option.isSome(principalOpt)
+      ? principalOpt.value.actorId
+      : SteeringAuthorId.make(subject.length > 0 ? subject : "system:unknown");
+
+    const isOwnerOrOperatorOnProject = Effect.fn("OpsHttpHandler.isOwnerOrOperatorOnProject")(
+      function* (projectId: ProjectId) {
+        if (Option.isSome(principalOpt)) {
+          const directRoles = principalOpt.value.rolesByProject[projectId] ?? [];
+          if (!directRoles.includes("owner") && !directRoles.includes("operator")) {
+            return false;
+          }
+        }
+        const decision = yield* policyOpt.value
+          .authorize({
+            actorId,
+            projectId,
+            action: "manage_fleet",
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              allowed: false,
+              matchedRoles: [] as ReadonlyArray<string>,
+            })),
+          );
+        return (
+          decision.allowed &&
+          decision.matchedRoles.some((role) => role === "owner" || role === "operator")
+        );
+      },
+    );
+
+    if (recovery.pendingReconciliationRequestIds.length > 0) {
+      const authorizedPending: Array<FactoryRequestId> = [];
+      for (const reqId of recovery.pendingReconciliationRequestIds) {
+        const projectOpt = yield* resolveProjectForRecoveryRequest(reqId);
+        if (Option.isNone(projectOpt)) continue;
+        if (yield* isOwnerOrOperatorOnProject(projectOpt.value)) {
+          authorizedPending.push(reqId);
+        }
+      }
+      if (authorizedPending.length === recovery.pendingReconciliationRequestIds.length) {
+        return { _tag: "Ok" as const, recovery };
+      }
+      if (authorizedPending.length > 0) {
+        return {
+          _tag: "Ok" as const,
+          recovery: {
+            mode: recovery.mode,
+            restoredFromBackupId: null,
+            pendingReconciliationRequestIds: authorizedPending,
+            missingBlobCount: 0,
+          },
+        };
+      }
+      return { _tag: "Ok" as const, recovery: redactedRecovery };
+    }
+
+    if (Option.isSome(principalOpt)) {
+      for (const rawProjectId of Object.keys(principalOpt.value.rolesByProject)) {
+        if (yield* isOwnerOrOperatorOnProject(ProjectId.make(rawProjectId))) {
+          return { _tag: "Ok" as const, recovery };
+        }
+      }
+    }
+
+    return { _tag: "Ok" as const, recovery: redactedRecovery };
   });
 
   return EHttpGateway.of({

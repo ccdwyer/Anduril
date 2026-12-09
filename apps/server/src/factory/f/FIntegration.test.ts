@@ -937,10 +937,10 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
             targetKind: "workflow_default",
             targetRef: wfBuildRetryId,
             previousVersion: canaryWfV1.definition.version,
-            previousContentSha256: sha256(JSON.stringify(canaryWfV1.definition)),
+            previousContentSha256: canaryWfV1.canonicalSha256,
           },
           candidateVersion: canaryWfV2.definition.version,
-          candidateContentSha256: sha256(JSON.stringify(canaryWfV2.definition)),
+          candidateContentSha256: canaryWfV2.canonicalSha256,
           actorId: OWNER_ALPHA,
         });
 

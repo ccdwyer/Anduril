@@ -285,6 +285,11 @@ export interface LiveViewingHttpHandlerOptions {
   ) => Effect.Effect<Option.Option<LiveViewingRpcSession>>;
   /** Optional SSE keep-alive heartbeat interval in milliseconds (default 15_000ms). */
   readonly heartbeatIntervalMs?: number;
+  /**
+   * R8: Opt-in test escape hatch allowing `POST .../frames` when neither `OrgRolePolicyPort` nor
+   * `ProjectRolePort` is mounted. Production MUST fail closed (`false` / omitted).
+   */
+  readonly allowMissingRolePolicyForTests?: boolean;
 }
 
 const makeHttpGateway = Effect.fn("LiveViewingHttpHandler.make")(function* (
@@ -516,9 +521,22 @@ const makeHttpGateway = Effect.fn("LiveViewingHttpHandler.make")(function* (
             { status: 403, headers: SECURITY_HEADERS },
           );
         }
+        return null;
       }
 
-      return null;
+      if (options.allowMissingRolePolicyForTests === true) {
+        return null;
+      }
+
+      // R8: Fail closed in production when no role policy service is mounted.
+      return HttpServerResponse.jsonUnsafe(
+        {
+          error: "unauthorized",
+          message:
+            "Frame publish refused: no OrgRolePolicyPort or ProjectRolePort is mounted (fail-closed).",
+        },
+        { status: 403, headers: SECURITY_HEADERS },
+      );
     },
   );
 

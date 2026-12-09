@@ -1,3 +1,4 @@
+import { SteeringAuthorId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -58,6 +59,28 @@ const layerRpcGateway = Layer.effect(
   }),
 );
 
+/**
+ * R2: Reads boot-time initial owner bootstrap configuration from environment variables
+ * (`T3CODE_FACTORY_INITIAL_OWNER_SUBJECT`, optional `T3CODE_FACTORY_INITIAL_OWNER_ACTOR_ID`,
+ * optional `T3CODE_FACTORY_INITIAL_OWNER_DISPLAY_NAME`). Applied strictly when zero principals
+ * exist in `factory_project_principals`, and never permits `MCP_CLIENT_SUBJECT`.
+ */
+const resolveInitialOwnerFromEnv = (): ProjectRoleStore.BootstrapInitialOwnerInput | undefined => {
+  const subject = process.env.T3CODE_FACTORY_INITIAL_OWNER_SUBJECT?.trim();
+  if (subject === undefined || subject.length === 0) return undefined;
+  const rawActorId = process.env.T3CODE_FACTORY_INITIAL_OWNER_ACTOR_ID?.trim();
+  const rawDisplayName = process.env.T3CODE_FACTORY_INITIAL_OWNER_DISPLAY_NAME?.trim();
+  return {
+    subject,
+    ...(rawActorId !== undefined && rawActorId.length > 0
+      ? { actorId: SteeringAuthorId.make(rawActorId) }
+      : {}),
+    ...(rawDisplayName !== undefined && rawDisplayName.length > 0
+      ? { displayName: rawDisplayName }
+      : {}),
+  };
+};
+
 // Share exact C1 guard-port layer references so Effect memoizes one instance across
 // `C1Runtime.layerGuardPorts` (provided into `FactoryCoordinator.layer` & `ERuntime.layer` in
 // `runtimeLayer.ts` without circularity) and `C1Runtime.layer` (S1-03).
@@ -66,7 +89,14 @@ const sharedLeaseStoreLayer = LeaseStore.layer.pipe(Layer.provide(sharedWorkerRe
 const sharedLeaseFenceVerifierLayer = LeaseFenceVerifier.layer.pipe(
   Layer.provide(Layer.mergeAll(sharedLeaseStoreLayer, sharedWorkerRegistryLayer)),
 );
-const sharedProjectRolesLayer = ProjectRoleStore.layer;
+const sharedProjectRolesLayer = Layer.unwrap(
+  Effect.sync(() => {
+    const initialOwner = resolveInitialOwnerFromEnv();
+    return initialOwner === undefined
+      ? ProjectRoleStore.layer
+      : ProjectRoleStore.layerWith({ initialOwner });
+  }),
+);
 
 /**
  * S1-03: Shared C1 guard-port layer (`WorkerRegistry`, `LeaseStore`, `LeaseFenceVerifierPort`,
@@ -121,7 +151,19 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
   const layerProjectRoles =
     options.projectRoleStore === undefined
       ? sharedProjectRolesLayer
-      : ProjectRoleStore.layerWith(options.projectRoleStore);
+      : Layer.unwrap(
+          Effect.sync(() => {
+            const envOwner =
+              options.projectRoleStore?.initialOwner === undefined
+                ? resolveInitialOwnerFromEnv()
+                : undefined;
+            const resolvedOptions =
+              envOwner === undefined
+                ? options.projectRoleStore
+                : { ...options.projectRoleStore, initialOwner: envOwner };
+            return ProjectRoleStore.layerWith(resolvedOptions);
+          }),
+        );
 
   const layerProjectAccessGuard = ProjectAccessGuard.layer.pipe(Layer.provide(layerProjectRoles));
 

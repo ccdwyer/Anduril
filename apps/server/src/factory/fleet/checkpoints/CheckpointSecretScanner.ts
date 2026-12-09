@@ -108,18 +108,74 @@ const TOKEN_AND_SECRET_RULES: ReadonlyArray<PatternRule> = [
     detail: "URL with embedded user:password credentials detected",
   },
   {
-    name: "secret_key_assignment",
-    regex:
-      /(?:^|[\s,+;({[])["']?[A-Za-z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL|CLIENT_SECRET|SIGNING_KEY|WEBHOOK_SECRET|AUTH_KEY|PGPASSWORD)["']?\s*[:=]\s*["']?(?!\$\{|\$[A-Z_]|process\.env\.|REDACTED|CHANGEME|YOUR_|EXAMPLE|PLACEHOLDER|<|\[REDACTED)[^\s"',;)\]}`]{6,}["']?/im,
-    detail: "Secret environment or config key assignment detected",
-  },
-  {
     name: "json_secret_field",
     regex:
       /"[^"\r\n]*(?:password|passwd|secret|token|api_?key|private_?key|access_?key|credential|auth_?key)"\s*:\s*"(?!\$\{|\$[A-Z_]|process\.env\.|REDACTED|CHANGEME|YOUR_|EXAMPLE|PLACEHOLDER|<|\[REDACTED)[^"\r\n]{6,}"/i,
     detail: "JSON secret property value detected",
   },
 ];
+
+// R3: Structured secret key assignment scanner that distinguishes real `.env`/quoted secret
+// literals from ordinary TypeScript declarations, type annotations, calls, and property accesses.
+const SECRET_ASSIGNMENT_SCAN_RE =
+  /(?:^|[\s,+;({[])(?:(const|let|var|readonly|public|private|protected|type|interface)\s+)?(["']?)([A-Za-z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL|CLIENT_SECRET|SIGNING_KEY|WEBHOOK_SECRET|AUTH_KEY|PGPASSWORD)[A-Za-z0-9_.-]*)\2\s*([:=])\s*(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s"',;)\]}`(<]{6,}))/gim;
+
+const TS_OR_CODE_KEYWORDS = new Set([
+  "string",
+  "number",
+  "boolean",
+  "unknown",
+  "undefined",
+  "null",
+  "never",
+  "object",
+  "symbol",
+  "bigint",
+  "void",
+  "any",
+  "true",
+  "false",
+  "readonly",
+  "typeof",
+  "keyof",
+  "infer",
+  "this",
+  "super",
+  "async",
+  "await",
+  "function",
+  "class",
+  "return",
+  "yield",
+]);
+
+const DOTTED_CODE_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/;
+const PLAIN_CODE_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+const isLikelyCodeExpression = (
+  value: string,
+  separator: string,
+  declKeyword: string | undefined,
+  keyName: string,
+  nextChar: string,
+): boolean => {
+  if (TS_OR_CODE_KEYWORDS.has(value.toLowerCase())) return true;
+  if (nextChar === "(" || nextChar === "<" || nextChar === "?") return true;
+  if (DOTTED_CODE_IDENTIFIER_RE.test(value)) return true;
+  if (declKeyword !== undefined) return true;
+  if (separator === ":") {
+    // Unquoted `key: value` in TS/JS object literals & type annotations is code when the value is a
+    // plain identifier (e.g. `accessToken: TokenType` or `apiKey: myKey`), whereas YAML secrets
+    // typically include digits/punctuation or high entropy.
+    if (PLAIN_CODE_IDENTIFIER_RE.test(value) && !/\d/.test(value)) {
+      return true;
+    }
+  }
+  if (separator === "=" && keyName.includes(".") && PLAIN_CODE_IDENTIFIER_RE.test(value)) {
+    return true;
+  }
+  return false;
+};
 
 // Matches any `*.env*` or `.envrc` path in diff headers (including quoted paths like `"b/.env"`),
 // permitting only explicit safe template filenames (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`, `.env.defaults`).
@@ -153,7 +209,7 @@ const SECRET_FILE_DIFF_PATH_RE =
 
 // High-entropy token detector scoped to secret-like identifiers (no hex exemption for secret-named keys).
 const SECRET_ASSIGNMENT_ENTROPY_RE =
-  /["']?([A-Za-z0-9_.-]*(?:secret|token|apikey|api_key|passwd|password|credential|private_key|auth)[A-Za-z0-9_.-]*)["']?\s*[:=]\s*['"]?([^\s"',;)\]}`]{16,})['"]?/gi;
+  /(?:^|[\s,+;({[])(?:(const|let|var|readonly|public|private|protected|type|interface)\s+)?(["']?)([A-Za-z0-9_.-]*(?:secret|token|apikey|api_key|passwd|password|credential|private_key|auth)[A-Za-z0-9_.-]*)\2\s*([:=])\s*(?:"([^"\r\n]{16,})"|'([^'\r\n]{16,})'|([^\s"',;)\]}`(<]{16,}))/gim;
 
 const PLACEHOLDER_RE =
   /^(?:placeholder|example|dummy|sample|test[_-]?only|redacted|changeme|your_|xxxx|\[redacted|\$\{|\$[A-Z_]|process\.env\.|<)/i;
@@ -244,15 +300,54 @@ const scanSurfaceText = (
     }
   }
 
+  SECRET_ASSIGNMENT_SCAN_RE.lastIndex = 0;
+  for (
+    let match = SECRET_ASSIGNMENT_SCAN_RE.exec(text);
+    match !== null;
+    match = SECRET_ASSIGNMENT_SCAN_RE.exec(text)
+  ) {
+    const declKeyword = match[1];
+    const keyName = match[3] ?? "";
+    const separator = match[4] ?? "=";
+    const quotedVal = match[5] ?? match[6];
+    const unquotedVal = match[7];
+    const candidate = quotedVal ?? unquotedVal ?? "";
+    if (candidate.length < 6 || PLACEHOLDER_RE.test(candidate)) continue;
+    if (quotedVal !== undefined) {
+      if (TS_OR_CODE_KEYWORDS.has(candidate.toLowerCase())) continue;
+    } else {
+      const nextChar = text[match.index + match[0].length] ?? "";
+      if (isLikelyCodeExpression(candidate, separator, declKeyword, keyName, nextChar)) {
+        continue;
+      }
+    }
+    findings.push({
+      rule: "secret_key_assignment",
+      surface,
+      detail: "Secret environment or config key assignment detected",
+    });
+    break;
+  }
+
   SECRET_ASSIGNMENT_ENTROPY_RE.lastIndex = 0;
   for (
     let match = SECRET_ASSIGNMENT_ENTROPY_RE.exec(text);
     match !== null;
     match = SECRET_ASSIGNMENT_ENTROPY_RE.exec(text)
   ) {
-    const keyName = match[1] ?? "secret";
-    const candidate = match[2] ?? "";
+    const declKeyword = match[1];
+    const keyName = match[3] ?? "secret";
+    const separator = match[4] ?? "=";
+    const quotedVal = match[5] ?? match[6];
+    const unquotedVal = match[7];
+    const candidate = quotedVal ?? unquotedVal ?? "";
     if (PLACEHOLDER_RE.test(candidate)) continue;
+    if (quotedVal === undefined) {
+      const nextChar = text[match.index + match[0].length] ?? "";
+      if (isLikelyCodeExpression(candidate, separator, declKeyword, keyName, nextChar)) {
+        continue;
+      }
+    }
     if (shannonEntropy(candidate) >= 3.5) {
       findings.push({
         rule: "high_entropy_secret",

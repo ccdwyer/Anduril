@@ -73,6 +73,7 @@ import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts
 import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import { factoryMediaResponseHeaders } from "./factory/evidence/snapshots/SnapshotHttpHandler.ts";
 import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
+import { WorkerRegistryPort } from "./factory/c1/ports/WorkerRegistryPort.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EGateways from "./factory/e/ports/EGateways.ts";
@@ -671,13 +672,27 @@ const FACTORY_EVIDENCE_CONTENT_PREFIX = "/api/factory/evidence/";
 const FACTORY_SNAPSHOT_CONTENT_PREFIX = "/api/factory/snapshots/";
 const FACTORY_MEDIA_CONTENT_SUFFIX = "/content";
 
-// S1-08: Explicit body-size caps for all raw `/api/factory/*` HTTP routes mounted outside HttpApi.
+// S1-08 & R7: Explicit body-size caps for all raw `/api/factory/*` HTTP routes mounted outside HttpApi.
 const FACTORY_JSON_MAX_BODY_BYTES = 64 * 1024;
+const FACTORY_LIVE_VIEWING_FRAME_MAX_BODY_BYTES = 2 * 1024 * 1024;
 const FACTORY_WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
 const FACTORY_CHECKPOINT_MAX_BODY_BYTES = 32 * 1024 * 1024;
 
 const withFactoryMaxBodySize = (maxBytes: number) =>
   Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(maxBytes));
+
+const isLiveViewingFramePushRequest = (request: HttpServerRequest.HttpServerRequest): boolean => {
+  if (request.method.toUpperCase() !== "POST") return false;
+  const url = requestUrl(request);
+  const rawPathname = Option.isSome(url)
+    ? url.value.pathname
+    : (request.url.split("?", 1)[0] ?? "");
+  const pathname =
+    rawPathname.endsWith("/") && rawPathname.length > 1 ? rawPathname.slice(0, -1) : rawPathname;
+  if (!pathname.startsWith(`${FACTORY_LIVE_VIEWING_HTTP_PREFIX}/`)) return false;
+  const segments = pathname.slice(FACTORY_LIVE_VIEWING_HTTP_PREFIX.length + 1).split("/");
+  return segments.length === 3 && segments[0] === "sessions" && segments[2] === "frames";
+};
 
 const isHttpBodyTooLargeError = (error: unknown): boolean => {
   if (typeof error !== "object" || error === null || !("reason" in error)) return false;
@@ -697,12 +712,69 @@ const isContentLengthOverLimit = (
   return Number.isFinite(parsed) && parsed > maxBytes;
 };
 
+const extractBearerToken = (
+  headers: HttpServerRequest.HttpServerRequest["headers"],
+): string | null => {
+  const raw = headerValue(headers, "authorization");
+  if (raw === null) return null;
+  const match = /^Bearer\s+(\S+)$/i.exec(raw.trim());
+  return match?.[1] ?? null;
+};
+
+// S1-08: Verify worker credential token via WorkerRegistryPort (headers only) BEFORE reading/buffering any request body.
+const verifyWorkerCredentialBeforeBody = Effect.fn("http.verifyWorkerCredentialBeforeBody")(
+  function* (
+    workerId: WorkerId,
+    headers: HttpServerRequest.HttpServerRequest["headers"],
+    options?: { readonly requiredKind?: "enrollment" | "short_lived" },
+  ): Effect.fn.Return<HttpServerResponse.HttpServerResponse | null> {
+    const bearerToken = extractBearerToken(headers);
+    if (bearerToken === null) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          error: "unauthorized",
+          message: "Missing or invalid worker Bearer authorization header.",
+        },
+        { status: 401, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const registryOpt = yield* Effect.serviceOption(WorkerRegistryPort);
+    if (Option.isNone(registryOpt)) {
+      return null;
+    }
+    return yield* registryOpt.value.authenticateWorkerToken(workerId, bearerToken, options).pipe(
+      Effect.as<HttpServerResponse.HttpServerResponse | null>(null),
+      Effect.catch((error) => {
+        if (error.reason === "worker_revoked") {
+          return Effect.succeed(
+            HttpServerResponse.jsonUnsafe(
+              { error: "worker_revoked", message: error.message },
+              { status: 403, headers: C1_FLEET_HEADERS },
+            ),
+          );
+        }
+        if (error.reason === "invalid_token" || error.reason === "not_found") {
+          return Effect.succeed(
+            HttpServerResponse.jsonUnsafe(
+              { error: "unauthorized", message: error.message },
+              { status: 401, headers: C1_FLEET_HEADERS },
+            ),
+          );
+        }
+        return Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { error: "worker_auth_error", message: error.message },
+            { status: 500, headers: C1_FLEET_HEADERS },
+          ),
+        );
+      }),
+    );
+  },
+);
+
 const hasBearerAuthorizationHeader = (
   headers: HttpServerRequest.HttpServerRequest["headers"],
-): boolean => {
-  const raw = headerValue(headers, "authorization");
-  return raw !== null && /^Bearer\s+\S+$/i.test(raw.trim());
-};
+): boolean => extractBearerToken(headers) !== null;
 
 const hasWebhookSignatureHeader = (
   headers: HttpServerRequest.HttpServerRequest["headers"],
@@ -917,15 +989,13 @@ const layerFactoryFleetWorkerCheckInRoute = HttpRouter.add(
         { status: 400, headers: C1_FLEET_HEADERS },
       );
     }
-    // S1-08: Verify worker bearer auth header BEFORE reading/buffering request body.
-    if (!hasBearerAuthorizationHeader(request.headers)) {
-      return HttpServerResponse.jsonUnsafe(
-        {
-          error: "unauthorized",
-          message: "Missing or invalid worker Bearer authorization header.",
-        },
-        { status: 401, headers: C1_FLEET_HEADERS },
-      );
+    // S1-08: Verify worker credential token via WorkerRegistryPort BEFORE reading/buffering request body.
+    const workerId = WorkerId.make(rawWorkerId);
+    const authFailure = yield* verifyWorkerCredentialBeforeBody(workerId, request.headers, {
+      requiredKind: "enrollment",
+    });
+    if (authFailure !== null) {
+      return authFailure;
     }
     if (isContentLengthOverLimit(request, FACTORY_JSON_MAX_BODY_BYTES)) {
       return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
@@ -947,7 +1017,7 @@ const layerFactoryFleetWorkerCheckInRoute = HttpRouter.add(
     }
     const gateway = yield* C1Gateways.C1WorkerHttpGateway;
     const result = yield* gateway.workerCheckIn({
-      workerId: WorkerId.make(rawWorkerId),
+      workerId,
       authorizationHeader: headerValue(request.headers, "authorization"),
       body: parsedBody.body,
     });
@@ -971,15 +1041,11 @@ const layerFactoryFleetWorkerLeaseHeartbeatRoute = HttpRouter.add(
         { status: 400, headers: C1_FLEET_HEADERS },
       );
     }
-    // S1-08: Verify worker bearer auth header BEFORE reading/buffering request body.
-    if (!hasBearerAuthorizationHeader(request.headers)) {
-      return HttpServerResponse.jsonUnsafe(
-        {
-          error: "unauthorized",
-          message: "Missing or invalid worker Bearer authorization header.",
-        },
-        { status: 401, headers: C1_FLEET_HEADERS },
-      );
+    // S1-08: Verify worker credential token via WorkerRegistryPort BEFORE reading/buffering request body.
+    const workerId = WorkerId.make(rawWorkerId);
+    const authFailure = yield* verifyWorkerCredentialBeforeBody(workerId, request.headers);
+    if (authFailure !== null) {
+      return authFailure;
     }
     if (isContentLengthOverLimit(request, FACTORY_JSON_MAX_BODY_BYTES)) {
       return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
@@ -1001,7 +1067,7 @@ const layerFactoryFleetWorkerLeaseHeartbeatRoute = HttpRouter.add(
     }
     const gateway = yield* C1Gateways.C1WorkerHttpGateway;
     const result = yield* gateway.workerLeaseHeartbeat({
-      workerId: WorkerId.make(rawWorkerId),
+      workerId,
       authorizationHeader: headerValue(request.headers, "authorization"),
       body: parsedBody.body,
     });
@@ -1061,22 +1127,30 @@ const layerFactoryFleetPutCheckpointBundleRoute = HttpRouter.add(
         { status: 400, headers: C1_FLEET_HEADERS },
       );
     }
-    // S1-08: Verify worker bearer auth & worker-id headers BEFORE reading/buffering bundle bytes.
-    if (!hasBearerAuthorizationHeader(request.headers)) {
-      return HttpServerResponse.jsonUnsafe(
-        {
-          error: "unauthorized",
-          message: "Missing or invalid worker Bearer authorization header.",
-        },
-        { status: 401, headers: C1_FLEET_HEADERS },
-      );
-    }
+    // S1-08: Verify worker-id header AND worker credential token via WorkerRegistryPort BEFORE
+    // reading/buffering up to 32 MiB of checkpoint bundle bytes.
     const workerIdHeader = headerValue(request.headers, "x-factory-worker-id");
     if (workerIdHeader === null) {
+      if (!hasBearerAuthorizationHeader(request.headers)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "unauthorized",
+            message: "Missing or invalid worker Bearer authorization header.",
+          },
+          { status: 401, headers: C1_FLEET_HEADERS },
+        );
+      }
       return HttpServerResponse.jsonUnsafe(
         { error: "missing_worker_id", message: "Missing x-factory-worker-id header." },
         { status: 401, headers: C1_FLEET_HEADERS },
       );
+    }
+    const authFailure = yield* verifyWorkerCredentialBeforeBody(
+      WorkerId.make(workerIdHeader),
+      request.headers,
+    );
+    if (authFailure !== null) {
+      return authFailure;
     }
     if (isContentLengthOverLimit(request, FACTORY_CHECKPOINT_MAX_BODY_BYTES)) {
       return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
@@ -1489,34 +1563,41 @@ const handleFactoryLiveViewingHttpRequest = Effect.gen(function* () {
       ? AuthOrchestrationReadScope
       : AuthOrchestrationOperateScope;
   const session = yield* authenticateRawRouteWithScope(requiredScope);
-  if (isContentLengthOverLimit(request, FACTORY_JSON_MAX_BODY_BYTES)) {
+  // R7: Dedicated 2 MiB body cap for POST /api/factory/live-viewing/sessions/:id/frames while
+  // preserving the 64 KiB cap for all other live-viewing JSON routes.
+  const maxBodyBytes = isLiveViewingFramePushRequest(request)
+    ? FACTORY_LIVE_VIEWING_FRAME_MAX_BODY_BYTES
+    : FACTORY_JSON_MAX_BODY_BYTES;
+  if (isContentLengthOverLimit(request, maxBodyBytes)) {
     return payloadTooLargeJsonResponse(LIVE_VIEWING_HTTP_HEADERS);
   }
-  if (method !== "GET" && method !== "HEAD") {
-    const bodyCheck = yield* request.arrayBuffer.pipe(
-      Effect.as({ ok: true as const }),
-      Effect.catch((error) =>
-        Effect.succeed({ ok: false as const, tooLarge: isHttpBodyTooLargeError(error) }),
-      ),
-    );
-    if (!bodyCheck.ok && bodyCheck.tooLarge) {
-      return payloadTooLargeJsonResponse(LIVE_VIEWING_HTTP_HEADERS);
+  const runWithBodyCap = Effect.gen(function* () {
+    if (method !== "GET" && method !== "HEAD") {
+      const bodyCheck = yield* request.arrayBuffer.pipe(
+        Effect.as({ ok: true as const }),
+        Effect.catch((error) =>
+          Effect.succeed({ ok: false as const, tooLarge: isHttpBodyTooLargeError(error) }),
+        ),
+      );
+      if (!bodyCheck.ok && bodyCheck.tooLarge) {
+        return payloadTooLargeJsonResponse(LIVE_VIEWING_HTTP_HEADERS);
+      }
     }
-  }
-  const gateway = yield* LiveViewingGateways.LiveViewingHttpGateway;
-  const maybeResponse = yield* gateway.handleRequest(request, session);
-  if (Option.isSome(maybeResponse)) {
-    return maybeResponse.value;
-  }
-  return HttpServerResponse.jsonUnsafe(
-    {
-      error: "not_found",
-      message: `No live viewing route matched ${request.method} ${request.url}.`,
-    },
-    { status: 404, headers: LIVE_VIEWING_HTTP_HEADERS },
-  );
+    const gateway = yield* LiveViewingGateways.LiveViewingHttpGateway;
+    const maybeResponse = yield* gateway.handleRequest(request, session);
+    if (Option.isSome(maybeResponse)) {
+      return maybeResponse.value;
+    }
+    return HttpServerResponse.jsonUnsafe(
+      {
+        error: "not_found",
+        message: `No live viewing route matched ${request.method} ${request.url}.`,
+      },
+      { status: 404, headers: LIVE_VIEWING_HTTP_HEADERS },
+    );
+  });
+  return yield* runWithBodyCap.pipe(withFactoryMaxBodySize(maxBodyBytes));
 }).pipe(
-  withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES),
   Effect.catchTags({
     EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
     EnvironmentInternalError: HttpServerRespondable.toResponse,

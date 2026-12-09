@@ -582,10 +582,11 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
     );
 
   const layerPayloadRedactor = PayloadRedactor.layer;
-  const layerIntakeStore =
+  const layerIntakeStore = (
     options.intakeStore === undefined
       ? IntakeStore.layer
-      : IntakeStore.layerWith(options.intakeStore);
+      : IntakeStore.layerWith(options.intakeStore)
+  ).pipe(Layer.provide(layerProjectRoles));
 
   // Register built-in adapters into the in-memory SDK registry infallibly, then mirror their
   // manifests into SQLite PluginHostPort (non-fatal if migrations have not run yet).

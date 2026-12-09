@@ -1,17 +1,18 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- a synchronous HMAC inside the ingest transaction; Effect's Mac is a service the ingestor does not take.
 import * as NodeCrypto from "node:crypto";
 
-import type {
-  FactoryAttemptId,
-  FactoryEmitterEpoch,
-  FactoryEmitterId,
-  FactoryEventId,
-  FactoryEventInput,
-  FactoryRequestId,
-  FactoryRunId,
-  FactoryStepId,
-  FactoryTurnEpoch,
-  OrchestrationV2StoredEvent,
+import {
+  ProjectId,
+  type FactoryAttemptId,
+  type FactoryEmitterEpoch,
+  type FactoryEmitterId,
+  type FactoryEventId,
+  type FactoryEventInput,
+  type FactoryRequestId,
+  type FactoryRunId,
+  type FactoryStepId,
+  type FactoryTurnEpoch,
+  type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
 import {
   FACTORY_COORDINATOR_EMITTER_PREFIX,
@@ -21,12 +22,15 @@ import {
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { forkParked } from "../serverActivation.ts";
+import { ProjectRolePort } from "./c1/ports/ProjectRolePort.ts";
+import { BudgetEnforcementPort } from "./e/ports/BudgetEnforcementPort.ts";
 import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
@@ -61,10 +65,131 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
   const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
   const turnHooks = yield* FactoryTurnHooks.FactoryTurnHooks;
   const admission = yield* FactoryAdmission.FactoryAdmission;
+  const projectRolesOpt = yield* Effect.serviceOption(ProjectRolePort);
+  const budgetEnforcementOpt = yield* Effect.serviceOption(BudgetEnforcementPort);
   let index = 0;
   // Status transitions are judged once per upstream event; one transition may map to several events.
   const itemDecisions = new Map<string, boolean>();
   const nextEventId = () => `ingest:${stored.sequence}:${index++}` as FactoryEventId;
+
+  const hasSqliteTable = (tableName: string) =>
+    sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${tableName}
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const resolveProjectIdForRequest = Effect.fn("FactoryIngestor.resolveProjectIdForRequest")(
+    function* (requestId: FactoryRequestId, threadId?: string, explicitProjectId?: string) {
+      const trimmedExplicit = explicitProjectId?.trim();
+      if (trimmedExplicit !== undefined && trimmedExplicit.length > 0) {
+        return ProjectId.make(trimmedExplicit);
+      }
+
+      if (Option.isSome(projectRolesOpt)) {
+        const boundOpt = yield* projectRolesOpt.value
+          .getProjectForRequest(requestId)
+          .pipe(Effect.orElseSucceed(() => Option.none<ProjectId>()));
+        if (Option.isSome(boundOpt)) return boundOpt.value;
+      }
+
+      if (yield* hasSqliteTable("orchestration_v2_projection_threads")) {
+        if (threadId !== undefined) {
+          const [direct] = yield* sql<{ readonly project_id: string }>`
+            SELECT project_id FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${threadId}
+            LIMIT 1
+          `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+          if (direct !== undefined && direct.project_id.trim().length > 0) {
+            return ProjectId.make(direct.project_id.trim());
+          }
+        }
+        const [byRequest] = yield* sql<{ readonly project_id: string }>`
+          SELECT project_id FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${requestId}
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+        if (byRequest !== undefined && byRequest.project_id.trim().length > 0) {
+          return ProjectId.make(byRequest.project_id.trim());
+        }
+        const [viaFactoryThreads] = yield* sql<{ readonly project_id: string }>`
+          SELECT p.project_id
+          FROM factory_threads ft
+          JOIN orchestration_v2_projection_threads p ON p.thread_id = ft.thread_id
+          WHERE ft.request_id = ${requestId}
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+        if (viaFactoryThreads !== undefined && viaFactoryThreads.project_id.trim().length > 0) {
+          return ProjectId.make(viaFactoryThreads.project_id.trim());
+        }
+      }
+
+      if (yield* hasSqliteTable("projection_threads")) {
+        const candidateThreadId = threadId ?? requestId;
+        const [directLegacy] = yield* sql<{ readonly project_id: string }>`
+          SELECT project_id FROM projection_threads
+          WHERE thread_id = ${candidateThreadId}
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+        if (directLegacy !== undefined && directLegacy.project_id.trim().length > 0) {
+          return ProjectId.make(directLegacy.project_id.trim());
+        }
+      }
+
+      if (yield* hasSqliteTable("factory_work_items")) {
+        const [fromWorkItem] = yield* sql<{ readonly project_id: string }>`
+          SELECT project_id FROM factory_work_items
+          WHERE request_id = ${requestId}
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+        if (fromWorkItem !== undefined && fromWorkItem.project_id.trim().length > 0) {
+          return ProjectId.make(fromWorkItem.project_id.trim());
+        }
+      }
+
+      return null;
+    },
+  );
+
+  // R1: Automatically bind requestId -> projectId idempotently before coordinator attempt registration.
+  const ensureRequestProjectBound = Effect.fn("FactoryIngestor.ensureRequestProjectBound")(
+    function* (requestId: FactoryRequestId, threadId?: string, explicitProjectId?: string) {
+      if (Option.isNone(projectRolesOpt)) return;
+      const existing = yield* projectRolesOpt.value
+        .getProjectForRequest(requestId)
+        .pipe(Effect.orElseSucceed(() => Option.none<ProjectId>()));
+      if (Option.isSome(existing)) return;
+      const projectId = yield* resolveProjectIdForRequest(requestId, threadId, explicitProjectId);
+      if (projectId === null) return;
+      yield* projectRolesOpt.value.bindRequestProject(requestId, projectId).pipe(Effect.ignore);
+    },
+  );
+
+  // S3-06: Record completed/interrupted turn usage so per-request & per-project caps actually trip.
+  const recordTurnUsage = Effect.fn("FactoryIngestor.recordTurnUsage")(function* (
+    requestId: FactoryRequestId,
+    threadId?: string,
+  ) {
+    if (Option.isNone(budgetEnforcementOpt)) return;
+    const projectId = yield* resolveProjectIdForRequest(requestId, threadId);
+    if (projectId === null) return;
+    yield* budgetEnforcementOpt.value
+      .recordUsage({
+        projectId,
+        requestId,
+        turnsDelta: 1,
+      })
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("FactoryIngestor failed to record turn budget usage", {
+            requestId,
+            projectId,
+            cause,
+          }),
+        ),
+      );
+  });
 
   /**
    * B1-18 drain: a thread that would start a request nobody has yet asks admission once; a refusal
@@ -137,14 +262,18 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
   const endOpenTurn = Effect.fn("FactoryIngestor.endOpenTurn")(function* (
     attemptId: FactoryAttemptId,
   ) {
-    const [open] = yield* sql<{ readonly turn_epoch: FactoryTurnEpoch }>`
-      SELECT turn_epoch FROM factory_attempts
+    const [open] = yield* sql<{
+      readonly request_id: FactoryRequestId;
+      readonly turn_epoch: FactoryTurnEpoch;
+    }>`
+      SELECT request_id, turn_epoch FROM factory_attempts
       WHERE attempt_id = ${attemptId} AND active = 1 AND turn_open = 1 AND turn_epoch IS NOT NULL
     `;
     if (open === undefined) return;
     const ended = { attemptId, turnEpoch: open.turn_epoch, reason: "interrupted" } as const;
     yield* coordinator.endTurn(ended);
     yield* turnHooks.turnEnded(ended);
+    yield* recordTurnUsage(open.request_id);
   });
 
   /** The runner's opening handshake for the attempt it now serves (a re-lease is a new epoch). */
@@ -307,6 +436,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           )
           ON CONFLICT (thread_id) DO UPDATE SET label = excluded.label
         `;
+        yield* ensureRequestProjectBound(requestId as FactoryRequestId, op.threadId, op.projectId);
         return;
       }
       case "attempt": {
@@ -331,6 +461,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         `;
         const supersedes = current !== undefined && registered.length === 0;
         if (supersedes) yield* endOpenTurn(current.attemptId);
+        yield* ensureRequestProjectBound(place.requestId, op.threadId);
         yield* coordinator.registerAttempt({
           requestId: place.requestId,
           runId: op.runId as FactoryRunId,
@@ -400,6 +531,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
             } as const;
             yield* coordinator.endTurn(ended);
             yield* turnHooks.turnEnded(ended);
+            yield* recordTurnUsage(place.requestId, op.threadId);
           }
           const turnEpoch = yield* coordinator.beginTurn(attemptId, op.nativeTurnRef);
           yield* marker(FACTORY_TURN_STARTED, op.label, turnEpoch);
@@ -411,6 +543,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         const ended = { attemptId, turnEpoch: epoch, reason: "completed" } as const;
         yield* coordinator.endTurn(ended);
         yield* turnHooks.turnEnded(ended);
+        yield* recordTurnUsage(place.requestId, op.threadId);
         return;
       }
       case "event": {

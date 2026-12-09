@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  FactoryIntentRevision,
   FactoryPreviewError,
   PreviewCardId,
   SteeringEffectKey,
@@ -18,7 +19,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
 import { PreviewStorePort } from "../b2/ports/PreviewStorePort.ts";
 import { VerdictPort } from "../b2/ports/VerdictPort.ts";
@@ -270,6 +273,8 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
   const senderRegistry = yield* OutboundSenderRegistryPort;
   const verdicts = yield* VerdictPort;
   const nativeDetector = yield* NativeChangeDetector;
+  const constructedCoordinator = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
+  const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const defaultEnforceAcceptance = config.enforceAcceptance ?? true;
 
   const mapStoreError = (error: { readonly reason?: string; readonly message: string }) =>
@@ -307,13 +312,54 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     return Option.some(applyExpiryView(existing.value, nowMs));
   });
 
+  const resolveCurrentExpectedIntentRevision = Effect.fn(
+    "PreviewPublisherService.resolveCurrentExpectedIntentRevision",
+  )(function* (requestId: FactoryRequestId) {
+    const coordinatorOpt = Option.orElse(
+      yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator),
+      () => constructedCoordinator,
+    );
+    if (Option.isSome(coordinatorOpt)) {
+      return yield* coordinatorOpt.value.currentIntentRevision(requestId).pipe(
+        Effect.asSome,
+        Effect.orElseSucceed(() => Option.none<FactoryIntentRevision>()),
+      );
+    }
+    const sqlOpt = Option.orElse(
+      yield* Effect.serviceOption(SqlClient.SqlClient),
+      () => constructedSql,
+    );
+    if (Option.isSome(sqlOpt)) {
+      const sql = sqlOpt.value;
+      const [hasTable] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_requests'
+      `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly name: string }>));
+      if (hasTable !== undefined) {
+        const [row] = yield* sql<{ readonly intent_revision: number }>`
+          SELECT intent_revision FROM factory_requests WHERE request_id = ${requestId} LIMIT 1
+        `.pipe(
+          Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly intent_revision: number }>),
+        );
+        if (row !== undefined) {
+          return Option.some(FactoryIntentRevision.make(row.intent_revision));
+        }
+      }
+    }
+    return Option.none<FactoryIntentRevision>();
+  });
+
   const resolveIntentRevision = Effect.fn("PreviewPublisherService.resolveIntentRevision")(
     function* (input: PreviewPublishInput, enforceAcceptance: boolean) {
-      // S1-06: Pass testedHead and buildId into evaluateRun so stale passes cannot gate a different build.
+      // R5 & S1-06: Pass current coordinator intentRevision, testedHead, and buildId into evaluateRun
+      // so stale passes from an earlier intent revision or build cannot gate publishing.
+      const expectedRevOpt = yield* resolveCurrentExpectedIntentRevision(input.requestId);
       const evaluated = yield* verdicts
         .evaluateRun({
           requestId: input.requestId,
           runId: input.runId,
+          ...(Option.isSome(expectedRevOpt)
+            ? { expectedIntentRevision: expectedRevOpt.value }
+            : {}),
           expectedHeadRevision: input.testedHead,
           expectedBuildId: input.buildId,
         })
@@ -332,7 +378,9 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           message: `Cannot publish preview before verification acceptance: ${detail}`,
         });
       }
-      return evaluated.acceptance.intentRevision;
+      return Option.isSome(expectedRevOpt)
+        ? expectedRevOpt.value
+        : evaluated.acceptance.intentRevision;
     },
   );
 

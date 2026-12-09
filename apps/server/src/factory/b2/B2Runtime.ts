@@ -266,6 +266,7 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
         layerSenderRegistry,
         layerVerdicts,
         layerNativeDetector,
+        forwardAmbientFactoryCoordinator,
       ),
     ),
   );
@@ -276,7 +277,13 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
 
   const layerEvidenceRpc = EvidenceRpc.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerArtifacts, layerVerdicts, SteeringIdentity.layer, layerSteeringDecisions),
+      Layer.mergeAll(
+        layerArtifacts,
+        layerVerdicts,
+        SteeringIdentity.layer,
+        layerSteeringDecisions,
+        forwardAmbientFactoryCoordinator,
+      ),
     ),
   );
   const layerSnapshotRpc = SnapshotRpc.layer.pipe(

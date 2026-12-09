@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import {
   IntakeStoreError,
   IntakeStorePort,
@@ -279,6 +280,7 @@ const validateBatchItem = (
 
 const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOptions = {}) {
   const sql = yield* SqlClient.SqlClient;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const defaultWorkflowName = options.defaultWorkflowName ?? DEFAULT_WORKFLOW_NAME;
   const defaultWorkflowVersion = options.defaultWorkflowVersion ?? DEFAULT_WORKFLOW_VERSION;
   const staleClaimTimeoutMs = Math.max(
@@ -709,7 +711,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
   )(function* (input) {
     const nowMs = yield* currentTimeMs(input.nowMs);
 
-    return yield* sql
+    const dispatched = yield* sql
       .withTransaction(
         Effect.gen(function* () {
           const rows = yield* sql<OutboxDbRow>`
@@ -788,6 +790,29 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
         }),
       )
       .pipe(Effect.mapError(mapStoreError("Mark outbox dispatched")));
+
+    // R1: Automatically bind dispatched intake request(s) -> projectId in ProjectRolePort.
+    const rolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    if (Option.isSome(rolesOpt)) {
+      const bindIdempotent = (requestId: FactoryRequestId) =>
+        rolesOpt.value.getProjectForRequest(requestId).pipe(
+          Effect.flatMap((existingProject) =>
+            Option.isSome(existingProject)
+              ? Effect.void
+              : rolesOpt.value.bindRequestProject(requestId, dispatched.projectId),
+          ),
+          Effect.ignore,
+        );
+      if (input.requestId !== undefined && input.requestId !== null) {
+        yield* bindIdempotent(input.requestId);
+      }
+      yield* bindIdempotent(FactoryRequestId.make(`workflow:${input.workflowRunId}`));
+    }
+
+    return dispatched;
   });
 
   const markOutboxFailed: NonNullable<IntakeStorePort["Service"]["markOutboxFailed"]> = Effect.fn(

@@ -1017,6 +1017,22 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
     } satisfies RevokeCredentialResult;
   });
 
+  const hasSqliteTable = (tableName: string) =>
+    sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${tableName}
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(mapVaultStoreError(`Check ${tableName} table`)),
+    );
+
+  const tableHasColumn = (tableName: string, columnName: string) =>
+    sql<{ readonly name: string }>`
+      SELECT name FROM pragma_table_info(${tableName}) WHERE name = ${columnName} LIMIT 1
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(mapVaultStoreError(`Check column ${tableName}.${columnName}`)),
+    );
+
   const resolveProjectForEffectRequest = Effect.fn(
     "CredentialVaultManager.resolveProjectForEffectRequest",
   )(function* (requestId: AssertCredentialForEffectInput["requestId"]) {
@@ -1032,10 +1048,7 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
     }
 
     for (const tableName of ["factory_request_project_map", "factory_request_projects"] as const) {
-      const [hasTable] = yield* sql<{ readonly name: string }>`
-        SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${tableName}
-      `.pipe(Effect.mapError(mapVaultStoreError(`Check ${tableName} table`)));
-      if (hasTable === undefined) continue;
+      if (!(yield* hasSqliteTable(tableName))) continue;
       const rows =
         tableName === "factory_request_project_map"
           ? yield* sql<{ readonly project_id: string }>`
@@ -1044,8 +1057,92 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
           : yield* sql<{ readonly project_id: string }>`
               SELECT project_id FROM factory_request_projects WHERE request_id = ${requestId} LIMIT 1
             `.pipe(Effect.mapError(mapVaultStoreError("Lookup factory_request_projects")));
-      if (rows[0] !== undefined) {
-        return Option.some(ProjectId.make(rows[0].project_id));
+      if (rows[0] !== undefined && rows[0].project_id.trim().length > 0) {
+        return Option.some(ProjectId.make(rows[0].project_id.trim()));
+      }
+    }
+
+    // R1: Fall back to thread/request projection tables when factory_request_project_map has no row yet,
+    // while still failing closed if the request has no project anywhere.
+    if (
+      (yield* hasSqliteTable("factory_requests")) &&
+      (yield* tableHasColumn("factory_requests", "project_id"))
+    ) {
+      const rows = yield* sql<{ readonly project_id: string | null }>`
+        SELECT project_id FROM factory_requests
+        WHERE request_id = ${requestId} AND project_id IS NOT NULL
+        LIMIT 1
+      `.pipe(Effect.mapError(mapVaultStoreError("Lookup factory_requests.project_id")));
+      const pid = rows[0]?.project_id?.trim();
+      if (pid !== undefined && pid.length > 0) {
+        return Option.some(ProjectId.make(pid));
+      }
+    }
+
+    const hasFactoryThreads = yield* hasSqliteTable("factory_threads");
+    if (yield* hasSqliteTable("orchestration_v2_projection_threads")) {
+      const direct = yield* sql<{ readonly project_id: string }>`
+        SELECT project_id FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${requestId}
+        LIMIT 1
+      `.pipe(Effect.mapError(mapVaultStoreError("Lookup orchestration_v2_projection_threads")));
+      if (direct[0] !== undefined && direct[0].project_id.trim().length > 0) {
+        return Option.some(ProjectId.make(direct[0].project_id.trim()));
+      }
+      if (hasFactoryThreads) {
+        const joined = yield* sql<{ readonly project_id: string }>`
+          SELECT p.project_id
+          FROM factory_threads ft
+          JOIN orchestration_v2_projection_threads p ON p.thread_id = ft.thread_id
+          WHERE ft.request_id = ${requestId}
+          LIMIT 1
+        `.pipe(
+          Effect.mapError(
+            mapVaultStoreError("Lookup orchestration_v2_projection_threads via factory_threads"),
+          ),
+        );
+        if (joined[0] !== undefined && joined[0].project_id.trim().length > 0) {
+          return Option.some(ProjectId.make(joined[0].project_id.trim()));
+        }
+      }
+    }
+
+    if (
+      (yield* hasSqliteTable("projection_threads")) &&
+      (yield* tableHasColumn("projection_threads", "project_id"))
+    ) {
+      const directLegacy = yield* sql<{ readonly project_id: string }>`
+        SELECT project_id FROM projection_threads
+        WHERE thread_id = ${requestId}
+        LIMIT 1
+      `.pipe(Effect.mapError(mapVaultStoreError("Lookup projection_threads")));
+      if (directLegacy[0] !== undefined && directLegacy[0].project_id.trim().length > 0) {
+        return Option.some(ProjectId.make(directLegacy[0].project_id.trim()));
+      }
+      if (hasFactoryThreads) {
+        const joinedLegacy = yield* sql<{ readonly project_id: string }>`
+          SELECT p.project_id
+          FROM factory_threads ft
+          JOIN projection_threads p ON p.thread_id = ft.thread_id
+          WHERE ft.request_id = ${requestId}
+          LIMIT 1
+        `.pipe(
+          Effect.mapError(mapVaultStoreError("Lookup projection_threads via factory_threads")),
+        );
+        if (joinedLegacy[0] !== undefined && joinedLegacy[0].project_id.trim().length > 0) {
+          return Option.some(ProjectId.make(joinedLegacy[0].project_id.trim()));
+        }
+      }
+    }
+
+    if (yield* hasSqliteTable("factory_work_items")) {
+      const workItemRows = yield* sql<{ readonly project_id: string }>`
+        SELECT project_id FROM factory_work_items
+        WHERE request_id = ${requestId}
+        LIMIT 1
+      `.pipe(Effect.mapError(mapVaultStoreError("Lookup factory_work_items.project_id")));
+      if (workItemRows[0] !== undefined && workItemRows[0].project_id.trim().length > 0) {
+        return Option.some(ProjectId.make(workItemRows[0].project_id.trim()));
       }
     }
 

@@ -7,6 +7,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { EHttpGateway, type ERpcSession } from "../../e/ports/EGateways.ts";
 import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
@@ -37,19 +38,31 @@ describe("OpsHttpHandler", () => {
     "serves GET /api/factory/ops/audit/export and GET /api/factory/ops/health/recovery cleanly",
     () => {
       const policy = makeFakeOrgRolePolicyPort();
+      const roles = makeFakeProjectRoleStore();
+      const rolesLayer = Layer.succeed(ProjectRolePort, roles.service);
       const proj = ProjectId.make("proj-http");
-      policy.setActorRoles(proj, SteeringAuthorId.make("ops-reader"), ["operator"]);
+      const opsReader = SteeringAuthorId.make("ops-reader");
+      policy.setActorRoles(proj, opsReader, ["operator"]);
+      roles.registerPrincipal({ subject: "ops-reader", actorId: opsReader, displayName: "Ops" });
 
       const recovery = makeFakeReadOnlyRecoveryGuardPort();
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
       const audit = auditLogLayer.pipe(Layer.provide(sqlite));
       const httpGateway = opsHttpHandlerLayer.pipe(
-        Layer.provide(Layer.mergeAll(audit, recovery.layer, policy.layer)),
+        Layer.provide(Layer.mergeAll(audit, recovery.layer, policy.layer, rolesLayer)),
       );
-      const testLayer = Layer.mergeAll(sqlite, audit, recovery.layer, policy.layer, httpGateway);
+      const testLayer = Layer.mergeAll(
+        sqlite,
+        audit,
+        recovery.layer,
+        policy.layer,
+        rolesLayer,
+        httpGateway,
+      );
 
       return Effect.gen(function* () {
         yield* runComplianceMigrations();
+        yield* roles.service.setRole({ projectId: proj, actorId: opsReader, role: "operator" });
         const gateway = yield* EHttpGateway;
         const auditLog = yield* AuditLogPort;
         const guard = yield* ReadOnlyRecoveryGuardPort;
@@ -103,6 +116,7 @@ describe("OpsHttpHandler", () => {
 
         // After entering read_only_recovery, health returns mode="read_only_recovery" (http.ts returns 503)
         const pendingReq = FactoryRequestId.make("req-pending-1");
+        yield* roles.service.bindRequestProject(pendingReq, proj);
         yield* guard.enterReadOnlyRecovery({
           backupId: BackupId.make("bkp-1"),
           pendingRequestIds: [pendingReq],
@@ -196,6 +210,117 @@ describe("OpsHttpHandler", () => {
         assert.strictEqual(outsiderRes._tag, "Error");
         if (outsiderRes._tag === "Error") {
           assert.strictEqual(outsiderRes.status, 403);
+        }
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
+
+  it.effect(
+    "R4 (S3-01 HTTP twin): rejects MCP_CLIENT_SUBJECT with 403 and redacts/filters recovery status for non-operators",
+    () => {
+      const policy = makeFakeOrgRolePolicyPort();
+      const roles = makeFakeProjectRoleStore();
+      const rolesLayer = Layer.succeed(ProjectRolePort, roles.service);
+      const projA = ProjectId.make("proj-rec-a");
+      const projB = ProjectId.make("proj-rec-b");
+      const opA = SteeringAuthorId.make("op-rec-a");
+      const viewerA = SteeringAuthorId.make("viewer-rec-a");
+      const globalOp = SteeringAuthorId.make("global-rec-op");
+
+      policy.setActorRoles(projA, opA, ["operator"]);
+      policy.setActorRoles(projA, viewerA, ["developer"]);
+      roles.registerPrincipal({ subject: "op-rec-a", actorId: opA, displayName: "Op A" });
+      roles.registerPrincipal({
+        subject: "viewer-rec-a",
+        actorId: viewerA,
+        displayName: "Viewer A",
+      });
+      roles.registerPrincipal({
+        subject: "global-rec-op",
+        actorId: globalOp,
+        displayName: "Global Op",
+        globalOperator: true,
+      });
+
+      const recovery = makeFakeReadOnlyRecoveryGuardPort();
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const audit = auditLogLayer.pipe(Layer.provide(sqlite));
+      const httpGateway = opsHttpHandlerLayer.pipe(
+        Layer.provide(Layer.mergeAll(audit, recovery.layer, policy.layer, rolesLayer)),
+      );
+      const testLayer = Layer.mergeAll(
+        sqlite,
+        audit,
+        recovery.layer,
+        policy.layer,
+        rolesLayer,
+        httpGateway,
+      );
+
+      return Effect.gen(function* () {
+        yield* runComplianceMigrations();
+        yield* roles.service.setRole({ projectId: projA, actorId: opA, role: "operator" });
+        yield* roles.service.setRole({ projectId: projA, actorId: viewerA, role: "developer" });
+
+        const reqA = FactoryRequestId.make("req-rec-a");
+        const reqB = FactoryRequestId.make("req-rec-b");
+        yield* roles.service.bindRequestProject(reqA, projA);
+        yield* roles.service.bindRequestProject(reqB, projB);
+
+        const gateway = yield* EHttpGateway;
+        const guard = yield* ReadOnlyRecoveryGuardPort;
+
+        yield* guard.enterReadOnlyRecovery({
+          backupId: BackupId.make("bkp-secret-1"),
+          pendingRequestIds: [reqA, reqB],
+          missingBlobCount: 3,
+        });
+
+        // 1. MCP session is rejected with 403.
+        const mcpRes = yield* gateway.getRecoveryHealth({
+          session: { subject: MCP_CLIENT_SUBJECT, scopes: ["orchestration:read"] },
+        });
+        assert.strictEqual(mcpRes._tag, "Error");
+        if (mcpRes._tag === "Error") {
+          assert.strictEqual(mcpRes.status, 403);
+        }
+
+        // 2. Non-operator / viewer receives only mode with pending request IDs and details redacted.
+        const viewerRes = yield* gateway.getRecoveryHealth({
+          session: { subject: "viewer-rec-a", scopes: ["orchestration:read"] },
+        });
+        assert.strictEqual(viewerRes._tag, "Ok");
+        if (viewerRes._tag === "Ok") {
+          assert.strictEqual(viewerRes.recovery.mode, "read_only_recovery");
+          assert.deepStrictEqual(viewerRes.recovery.pendingReconciliationRequestIds, []);
+          assert.isNull(viewerRes.recovery.restoredFromBackupId);
+          assert.strictEqual(viewerRes.recovery.missingBlobCount, 0);
+        }
+
+        // 3. Project A operator sees ONLY reqA, never reqB or backup details.
+        const opARes = yield* gateway.getRecoveryHealth({
+          session: { subject: "op-rec-a", scopes: ["orchestration:read"] },
+        });
+        assert.strictEqual(opARes._tag, "Ok");
+        if (opARes._tag === "Ok") {
+          assert.strictEqual(opARes.recovery.mode, "read_only_recovery");
+          assert.deepStrictEqual(opARes.recovery.pendingReconciliationRequestIds, [reqA]);
+          assert.isNull(opARes.recovery.restoredFromBackupId);
+        }
+
+        // 4. Global operator sees all pending request IDs and full recovery metadata.
+        const globalRes = yield* gateway.getRecoveryHealth({
+          session: { subject: "global-rec-op", scopes: ["orchestration:read"] },
+        });
+        assert.strictEqual(globalRes._tag, "Ok");
+        if (globalRes._tag === "Ok") {
+          assert.strictEqual(globalRes.recovery.mode, "read_only_recovery");
+          assert.deepStrictEqual(globalRes.recovery.pendingReconciliationRequestIds, [reqA, reqB]);
+          assert.strictEqual(
+            globalRes.recovery.restoredFromBackupId,
+            BackupId.make("bkp-secret-1"),
+          );
+          assert.strictEqual(globalRes.recovery.missingBlobCount, 3);
         }
       }).pipe(Effect.provide(testLayer));
     },

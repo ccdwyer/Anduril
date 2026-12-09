@@ -168,6 +168,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                 testEnvironmentAuthLayer,
                 httpHandlerLayerWith({
                   authenticateRequest: authenticateTestRequest,
+                  allowMissingRolePolicyForTests: true,
                 }).pipe(
                   Layer.provide(
                     Layer.mergeAll(
@@ -515,6 +516,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                 testEnvironmentAuthLayer,
                 httpHandlerLayerWith({
                   authenticateRequest: authenticateTestRequest,
+                  allowMissingRolePolicyForTests: true,
                 }).pipe(
                   Layer.provide(
                     Layer.mergeAll(
@@ -580,6 +582,98 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           assert.include(sseText, "event: frame\n");
           assert.include(sseText, "event: revoked\n");
           assert.include(sseText, '"state":"revoked"');
+        } finally {
+          yield* Effect.promise(() => webHandler.dispose());
+        }
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "R8: fails closed with HTTP 403 on POST .../frames when no OrgRolePolicyPort or ProjectRolePort is mounted",
+    () => {
+      const fake = makeFakeLiveViewingPorts();
+      const policyLayer = Layer.succeed(LiveViewingPolicyPort, fake.policy);
+      const streamLayer = sessionManagerLayer.pipe(Layer.provide(policyLayer));
+      const fullLayer = Layer.mergeAll(policyLayer, streamLayer, relayLayer);
+
+      return Effect.gen(function* () {
+        const policy = yield* LiveViewingPolicyPort;
+        const stream = yield* LiveViewingStreamPort;
+        const manager = yield* LiveViewingSessionManager;
+
+        yield* policy.setProjectEnabled({
+          projectId: PROJECT_ID,
+          enabled: true,
+          actorId: OWNER,
+          nowMs: 20_000,
+        });
+        yield* policy.grantRunViewerAccess({
+          projectId: PROJECT_ID,
+          runId: RUN_ID,
+          viewerId: VIEWER,
+          grantedBy: OWNER,
+        });
+        const grant = yield* policy.issueMediaGrant({
+          projectId: PROJECT_ID,
+          runId: RUN_ID,
+          viewerId: VIEWER,
+          networkPath: "local",
+          nowMs: 20_100,
+        });
+        const session = yield* stream.startSession({
+          grantId: grant.grantId,
+          accessToken: grant.accessToken,
+          captureSourceId: SOURCE_1,
+          nowMs: 20_200,
+        });
+
+        const webHandler = HttpRouter.toWebHandler(
+          ServerHttp.layerFactoryLiveViewingRoutes.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                testEnvironmentAuthLayer,
+                httpHandlerLayerWith({
+                  authenticateRequest: authenticateTestRequest,
+                }).pipe(
+                  Layer.provide(
+                    Layer.mergeAll(
+                      Layer.succeed(LiveViewingStreamPort, stream),
+                      Layer.succeed(LiveViewingSessionManager, manager),
+                      relayLayer,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          { disableLogger: true },
+        );
+
+        try {
+          const resp = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
+                {
+                  method: "POST",
+                  headers: {
+                    "x-test-auth": "producer",
+                    "content-type": "application/json",
+                  },
+                  body: JSON.stringify({
+                    frame: makeFrame({
+                      frameSeq: 1,
+                      payloadBytes: VALID_JPEG_BYTES,
+                      capturedAtMs: 20_300,
+                    }),
+                    payloadBase64: Buffer.from(VALID_JPEG_BYTES).toString("base64"),
+                  }),
+                },
+              ),
+            ),
+          );
+          assert.strictEqual(resp.status, 403);
         } finally {
           yield* Effect.promise(() => webHandler.dispose());
         }

@@ -6,12 +6,14 @@ import {
   type CanaryRolloutState,
   type CanaryRolloutStatus,
   FactoryImprovementError,
+  ManagedPromptTemplateId,
   ProjectId,
   type ProposalId,
   type ProposalTargetKind,
   RollbackPointer,
   type Sha256Hex,
   SteeringAuthorId,
+  WorkflowDefId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -20,6 +22,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
+import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
 import {
@@ -35,6 +39,7 @@ import { makeOwnerReviewGateService } from "./OwnerReviewGate.ts";
 
 const isFactoryImprovementError = Schema.is(FactoryImprovementError);
 
+const decodePromptTemplateId = Schema.decodeUnknownOption(ManagedPromptTemplateId);
 const encodeRollbackPointerJson = Schema.encodeSync(Schema.fromJsonString(RollbackPointer));
 const decodeRollbackPointerJson = Schema.decodeSync(Schema.fromJsonString(RollbackPointer));
 
@@ -164,6 +169,8 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
   const offlineEval = yield* OfflineEvalPort;
   const constructedOrgPolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+  const constructedPromptTemplateStore = yield* Effect.serviceOption(PromptTemplateStorePort);
+  const constructedWorkflowDefStore = yield* Effect.serviceOption(WorkflowDefinitionStorePort);
 
   const ownerGate = yield* makeOwnerReviewGateService(options);
 
@@ -418,6 +425,14 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
           "rollbackPointer must include a positive previousVersion and valid SHA-256 digest.",
       });
     }
+    // R6 (S4-05 residual): Candidate version must strictly advance past previousVersion.
+    if (input.candidateVersion <= input.rollbackPointer.previousVersion) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId: input.projectId,
+        message: `candidateVersion (${input.candidateVersion}) must be strictly greater than rollbackPointer.previousVersion (${input.rollbackPointer.previousVersion}).`,
+      });
+    }
 
     const proposalOpt = yield* proposalStore.getProposal(input.proposalId);
     if (Option.isNone(proposalOpt) || proposalOpt.value.projectId !== input.projectId) {
@@ -512,6 +527,230 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
             }),
         ),
       );
+
+    // R6 (S4-05 residual): Bind rollbackPointer.previousVersion/previousContentSha256 and
+    // candidateVersion/candidateContentSha256 against the authoritative D-store when mounted.
+    if (proposal.targetKind === "prompt_template") {
+      const promptStoreOpt = Option.orElse(
+        yield* Effect.serviceOption(PromptTemplateStorePort),
+        () => constructedPromptTemplateStore,
+      );
+      if (Option.isSome(promptStoreOpt)) {
+        const templateIdOpt = decodePromptTemplateId(proposal.targetRef.trim());
+        if (Option.isNone(templateIdOpt)) {
+          return yield* new FactoryImprovementError({
+            reason: "invalid_input",
+            projectId: input.projectId,
+            message: `Invalid managed prompt template targetRef "${proposal.targetRef}".`,
+          });
+        }
+        const templateId = templateIdOpt.value;
+        let versions = yield* promptStoreOpt.value
+          .listVersions(input.canaryProjectId, templateId)
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new FactoryImprovementError({
+                  reason: "store",
+                  projectId: input.projectId,
+                  message: `Failed reading prompt template versions for ${templateId}: ${err.message}`,
+                }),
+            ),
+          );
+        if (versions.length === 0 && input.canaryProjectId !== input.projectId) {
+          versions = yield* promptStoreOpt.value.listVersions(input.projectId, templateId).pipe(
+            Effect.mapError(
+              (err) =>
+                new FactoryImprovementError({
+                  reason: "store",
+                  projectId: input.projectId,
+                  message: `Failed reading prompt template versions for ${templateId}: ${err.message}`,
+                }),
+            ),
+          );
+        }
+
+        if (versions.length === 0) {
+          if (input.rollbackPointer.previousVersion !== 1) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `No custom prompt template versions exist for "${templateId}"; rollbackPointer.previousVersion must be built-in v1 (received v${input.rollbackPointer.previousVersion}).`,
+            });
+          }
+          if (input.candidateVersion !== 2) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `No custom prompt template versions exist for "${templateId}"; candidateVersion must be v2 (received v${input.candidateVersion}).`,
+            });
+          }
+        } else {
+          const sorted = [...versions].toSorted((a, b) => a.version - b.version);
+          const latest = sorted[sorted.length - 1]!;
+          const prevRecord = sorted.find(
+            (v) => v.version === input.rollbackPointer.previousVersion,
+          );
+          const candRecord = sorted.find((v) => v.version === input.candidateVersion);
+
+          if (prevRecord !== undefined) {
+            if (prevRecord.contentSha256 !== input.rollbackPointer.previousContentSha256) {
+              return yield* new FactoryImprovementError({
+                reason: "invalid_input",
+                projectId: input.projectId,
+                message: `rollbackPointer.previousContentSha256 does not match stored prompt template "${templateId}" v${prevRecord.version}.`,
+              });
+            }
+          } else if (input.rollbackPointer.previousVersion !== 1 || sorted[0]!.version !== 2) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `rollbackPointer.previousVersion v${input.rollbackPointer.previousVersion} does not match any stored prompt template version for "${templateId}".`,
+            });
+          }
+
+          if (candRecord !== undefined) {
+            if (candRecord.contentSha256 !== input.candidateContentSha256) {
+              return yield* new FactoryImprovementError({
+                reason: "invalid_input",
+                projectId: input.projectId,
+                message: `candidateContentSha256 does not match stored prompt template "${templateId}" v${candRecord.version}.`,
+              });
+            }
+            if (latest.version !== candRecord.version && latest.version !== prevRecord?.version) {
+              return yield* new FactoryImprovementError({
+                reason: "invalid_input",
+                projectId: input.projectId,
+                message: `rollbackPointer.previousVersion v${input.rollbackPointer.previousVersion} does not match active published prompt template "${templateId}" v${latest.version}.`,
+              });
+            }
+          } else {
+            if (input.rollbackPointer.previousVersion !== latest.version) {
+              return yield* new FactoryImprovementError({
+                reason: "invalid_input",
+                projectId: input.projectId,
+                message: `rollbackPointer.previousVersion v${input.rollbackPointer.previousVersion} does not match actual published prompt template "${templateId}" v${latest.version}.`,
+              });
+            }
+            if (input.candidateVersion !== latest.version + 1) {
+              return yield* new FactoryImprovementError({
+                reason: "invalid_input",
+                projectId: input.projectId,
+                message: `candidateVersion v${input.candidateVersion} must match stored version or next version v${latest.version + 1} for prompt template "${templateId}".`,
+              });
+            }
+          }
+        }
+      }
+    } else if (proposal.targetKind === "workflow_default") {
+      const workflowStoreOpt = Option.orElse(
+        yield* Effect.serviceOption(WorkflowDefinitionStorePort),
+        () => constructedWorkflowDefStore,
+      );
+      if (Option.isSome(workflowStoreOpt)) {
+        const workflowId = WorkflowDefId.make(proposal.targetRef.trim());
+        let targetProjectId = input.canaryProjectId;
+        let activeOpt = yield* workflowStoreOpt.value
+          .getPublished(targetProjectId, workflowId)
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new FactoryImprovementError({
+                  reason: "store",
+                  projectId: input.projectId,
+                  message: `Failed reading published workflow "${workflowId}": ${err.message}`,
+                }),
+            ),
+          );
+        if (Option.isNone(activeOpt) && input.canaryProjectId !== input.projectId) {
+          targetProjectId = input.projectId;
+          activeOpt = yield* workflowStoreOpt.value.getPublished(targetProjectId, workflowId).pipe(
+            Effect.mapError(
+              (err) =>
+                new FactoryImprovementError({
+                  reason: "store",
+                  projectId: input.projectId,
+                  message: `Failed reading published workflow "${workflowId}": ${err.message}`,
+                }),
+            ),
+          );
+        }
+        if (Option.isNone(activeOpt)) {
+          return yield* new FactoryImprovementError({
+            reason: "invalid_input",
+            projectId: input.projectId,
+            message: `Workflow "${workflowId}" has no active published version to bind canary rollbackPointer.`,
+          });
+        }
+        const active = activeOpt.value;
+        const versions = yield* workflowStoreOpt.value
+          .listVersions(targetProjectId, workflowId)
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new FactoryImprovementError({
+                  reason: "store",
+                  projectId: input.projectId,
+                  message: `Failed listing workflow versions for "${workflowId}": ${err.message}`,
+                }),
+            ),
+          );
+
+        const prevRecord = versions.find(
+          (v) => v.definition.version === input.rollbackPointer.previousVersion,
+        );
+        if (prevRecord === undefined) {
+          return yield* new FactoryImprovementError({
+            reason: "invalid_input",
+            projectId: input.projectId,
+            message: `rollbackPointer.previousVersion v${input.rollbackPointer.previousVersion} does not exist in WorkflowDefinitionStore for "${workflowId}".`,
+          });
+        }
+        if (prevRecord.canonicalSha256 !== input.rollbackPointer.previousContentSha256) {
+          return yield* new FactoryImprovementError({
+            reason: "invalid_input",
+            projectId: input.projectId,
+            message: `rollbackPointer.previousContentSha256 does not match published workflow "${workflowId}" v${prevRecord.definition.version}.`,
+          });
+        }
+
+        const candRecord = versions.find((v) => v.definition.version === input.candidateVersion);
+        if (candRecord !== undefined) {
+          if (candRecord.canonicalSha256 !== input.candidateContentSha256) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `candidateContentSha256 does not match stored workflow "${workflowId}" v${candRecord.definition.version}.`,
+            });
+          }
+          if (
+            active.definition.version !== candRecord.definition.version &&
+            active.definition.version !== prevRecord.definition.version
+          ) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `Canary versions (prev v${prevRecord.definition.version}, cand v${candRecord.definition.version}) do not match active published workflow "${workflowId}" v${active.definition.version}.`,
+            });
+          }
+        } else {
+          if (prevRecord.definition.version !== active.definition.version) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `rollbackPointer.previousVersion v${input.rollbackPointer.previousVersion} does not match active published workflow "${workflowId}" v${active.definition.version}.`,
+            });
+          }
+          if (input.candidateVersion !== active.definition.version + 1) {
+            return yield* new FactoryImprovementError({
+              reason: "invalid_input",
+              projectId: input.projectId,
+              message: `candidateVersion v${input.candidateVersion} must match stored version or next version v${active.definition.version + 1} for workflow "${workflowId}".`,
+            });
+          }
+        }
+      }
+    }
 
     const rollbackPointerJson = yield* serializeRollbackPointerOrFail(
       input.rollbackPointer,
