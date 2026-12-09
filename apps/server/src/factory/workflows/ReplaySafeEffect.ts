@@ -1,0 +1,271 @@
+import {
+  FactoryIntentRevision,
+  SteeringEffectKey,
+  type FactoryAttemptId,
+  type FactoryRequestId,
+  type FactoryRunId,
+  type FactoryStepId,
+  type SteeringEffectRefusal,
+  type SteeringEffectState,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import {
+  OutboundDispatcher,
+  type OutboundDispatchOutcome,
+  type OutboundFence,
+} from "../steering/OutboundDispatcher.ts";
+
+export interface CompositeEffectKeyParts {
+  readonly runId: FactoryRunId;
+  readonly stepId: FactoryStepId;
+  readonly logicalEffectName: string;
+  readonly attemptIntentRevision: FactoryIntentRevision;
+}
+
+/**
+ * Deterministic C2-12 composite effect key:
+ * `${runId}:${stepId}:${logicalEffectName}:${attemptIntentRevision}`.
+ * Guarantees every side effect across parent, child `Call`, and detached `Send Task` maps to
+ * exactly one claim key in B1 `OutboundDispatcher` (`factory_steering_effects`).
+ */
+export const buildCompositeEffectKey = (parts: CompositeEffectKeyParts): SteeringEffectKey => {
+  const logical = parts.logicalEffectName.trim();
+  if (logical.length === 0) {
+    throw new Error("logicalEffectName must be a non-empty string.");
+  }
+  return SteeringEffectKey.make(
+    `${parts.runId}:${parts.stepId}:${logical}:${parts.attemptIntentRevision}`,
+  );
+};
+
+export class ReplaySafeEffectError extends Schema.TaggedError<ReplaySafeEffectError>()(
+  "ReplaySafeEffectError",
+  {
+    reason: Schema.Literals(["key_conflict", "invalid_input", "dispatcher", "store"]),
+    message: Schema.String,
+    effectKey: Schema.optional(Schema.String),
+  },
+) {}
+
+export interface ReplaySafeEffectRequest {
+  readonly runId: FactoryRunId;
+  readonly requestId: FactoryRequestId;
+  readonly stepId: FactoryStepId;
+  readonly attemptId: FactoryAttemptId;
+  readonly attemptIntentRevision: FactoryIntentRevision;
+  readonly logicalEffectName: string;
+  readonly effectType: string;
+  readonly fence: OutboundFence;
+  readonly payload: Schema.Json;
+  readonly readbackKey?: string | null;
+}
+
+export type ReplaySafeEffectOutcome =
+  | {
+      readonly _tag: "Dispatched";
+      readonly effectKey: SteeringEffectKey;
+      readonly newClaimsCreated: 1;
+      readonly dispatchOutcome: OutboundDispatchOutcome;
+    }
+  | {
+      readonly _tag: "ReplayedDuplicate";
+      readonly effectKey: SteeringEffectKey;
+      readonly newClaimsCreated: 0;
+      readonly existingState: SteeringEffectState;
+      readonly remoteRef: string | null;
+    }
+  | {
+      readonly _tag: "Refused";
+      readonly effectKey: SteeringEffectKey;
+      readonly newClaimsCreated: 0;
+      readonly reason: SteeringEffectRefusal;
+    };
+
+export interface RunEffectClaimStats {
+  readonly totalRows: number;
+  readonly totalClaims: number;
+  readonly duplicateClaims: number;
+  readonly effectKeys: ReadonlyArray<SteeringEffectKey>;
+}
+
+/**
+ * C2-12 replay-safe outbound effect router for composed workflows.
+ * Routes every parent, child `Call`, and detached `Send Task` side effect through B1
+ * `OutboundDispatcher` under a deterministic composite key so replaying a completed or mid-crash
+ * composed workflow produces strictly `0` second claims in `factory_steering_effects`.
+ */
+export class ReplaySafeEffect extends Context.Service<
+  ReplaySafeEffect,
+  {
+    readonly executeEffect: (
+      input: ReplaySafeEffectRequest,
+    ) => Effect.Effect<ReplaySafeEffectOutcome, ReplaySafeEffectError>;
+    readonly inspectRunClaims: (
+      runIds: ReadonlyArray<FactoryRunId>,
+    ) => Effect.Effect<RunEffectClaimStats, ReplaySafeEffectError>;
+  }
+>()("t3/factory/workflows/ReplaySafeEffect") {}
+
+const encodeUnknownJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const make = Effect.gen(function* () {
+  const dispatcher = yield* OutboundDispatcher;
+  const sql = yield* SqlClient.SqlClient;
+
+  const executeEffect: ReplaySafeEffect["Service"]["executeEffect"] = Effect.fn(
+    "ReplaySafeEffect.executeEffect",
+  )(function* (input) {
+    if (input.logicalEffectName.trim().length === 0 || input.effectType.trim().length === 0) {
+      return yield* new ReplaySafeEffectError({
+        reason: "invalid_input",
+        message: "logicalEffectName and effectType must be non-empty.",
+      });
+    }
+
+    const effectKey = buildCompositeEffectKey({
+      runId: input.runId,
+      stepId: input.stepId,
+      logicalEffectName: input.logicalEffectName,
+      attemptIntentRevision: input.attemptIntentRevision,
+    });
+
+    const payloadJson = yield* encodeUnknownJsonString(input.payload).pipe(
+      Effect.mapError(
+        (err) =>
+          new ReplaySafeEffectError({
+            reason: "invalid_input",
+            effectKey,
+            message: `Failed to encode effect payload as JSON: ${String(err)}`,
+          }),
+      ),
+    );
+    const claimOutcome = yield* dispatcher
+      .claim({
+        effectKey,
+        effectType: input.effectType,
+        requestId: input.requestId,
+        stepId: input.stepId,
+        attemptId: input.attemptId,
+        fence: input.fence,
+        payload: payloadJson,
+        ...(input.readbackKey === undefined ? {} : { readbackKey: input.readbackKey }),
+      })
+      .pipe(
+        Effect.mapError(
+          (err) =>
+            new ReplaySafeEffectError({
+              reason: "dispatcher",
+              effectKey,
+              message: `OutboundDispatcher.claim failed for ${effectKey}: ${err.message}`,
+            }),
+        ),
+      );
+
+    switch (claimOutcome._tag) {
+      case "Duplicate": {
+        const existingOpt = yield* dispatcher.getEffect(effectKey).pipe(
+          Effect.mapError(
+            (err) =>
+              new ReplaySafeEffectError({
+                reason: "dispatcher",
+                effectKey,
+                message: `OutboundDispatcher.getEffect failed for ${effectKey}: ${err.message}`,
+              }),
+          ),
+        );
+        const remoteRef = Option.isSome(existingOpt) ? existingOpt.value.remoteRef : null;
+        return {
+          _tag: "ReplayedDuplicate" as const,
+          effectKey,
+          newClaimsCreated: 0 as const,
+          existingState: claimOutcome.state,
+          remoteRef,
+        };
+      }
+      case "KeyConflict":
+        return yield* new ReplaySafeEffectError({
+          reason: "key_conflict",
+          effectKey,
+          message: `Composite effect key "${effectKey}" collided with a different request/step/payload.`,
+        });
+      case "Refused":
+        return {
+          _tag: "Refused" as const,
+          effectKey,
+          newClaimsCreated: 0 as const,
+          reason: claimOutcome.reason,
+        };
+      case "Claimed": {
+        const dispatchOutcome = yield* dispatcher.dispatch(effectKey).pipe(
+          Effect.mapError(
+            (err) =>
+              new ReplaySafeEffectError({
+                reason: "dispatcher",
+                effectKey,
+                message: `OutboundDispatcher.dispatch failed for ${effectKey}: ${err.message}`,
+              }),
+          ),
+        );
+        return {
+          _tag: "Dispatched" as const,
+          effectKey,
+          newClaimsCreated: 1 as const,
+          dispatchOutcome,
+        };
+      }
+    }
+  });
+
+  const inspectRunClaims: ReplaySafeEffect["Service"]["inspectRunClaims"] = Effect.fn(
+    "ReplaySafeEffect.inspectRunClaims",
+  )(function* (runIds) {
+    const rows = yield* sql<{ readonly effect_key: string; readonly claim: number }>`
+      SELECT effect_key, claim
+      FROM factory_steering_effects
+      ORDER BY effect_key ASC
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ReplaySafeEffectError({
+            reason: "store",
+            message: `Failed to query factory_steering_effects: ${String(cause)}`,
+          }),
+      ),
+    );
+
+    const prefixes = runIds.map((id) => `${id}:`);
+    const matched =
+      prefixes.length === 0
+        ? rows
+        : rows.filter((row) => prefixes.some((prefix) => row.effect_key.startsWith(prefix)));
+
+    let totalClaims = 0;
+    let duplicateClaims = 0;
+    for (const row of matched) {
+      totalClaims += row.claim;
+      if (row.claim > 1) {
+        duplicateClaims += row.claim - 1;
+      }
+    }
+
+    return {
+      totalRows: matched.length,
+      totalClaims,
+      duplicateClaims,
+      effectKeys: matched.map((row) => SteeringEffectKey.make(row.effect_key)),
+    };
+  });
+
+  return ReplaySafeEffect.of({
+    executeEffect,
+    inspectRunClaims,
+  });
+});
+
+export const layer = Layer.effect(ReplaySafeEffect, make);
