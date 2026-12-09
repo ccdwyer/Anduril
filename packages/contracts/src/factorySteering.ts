@@ -354,6 +354,9 @@ export const SteeringEffectRefusal = Schema.Literals([
   "attempt_mismatch",
   "frozen",
   "unbound_turn",
+  "read_only_recovery",
+  "credential_revoked",
+  "budget_cap_reached",
 ]);
 export type SteeringEffectRefusal = typeof SteeringEffectRefusal.Type;
 

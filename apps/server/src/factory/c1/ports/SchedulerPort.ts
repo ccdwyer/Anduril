@@ -1,10 +1,12 @@
 import type {
   AffinityReassignmentReason,
+  FactoryAgentRole,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
   PlacementHistoryEntry,
   ProjectId,
+  ProviderFamily,
   RequestPlacementView,
   SchedulerQueueState,
   SlotId,
@@ -56,6 +58,10 @@ export interface RequestSlotInput {
   readonly preferredWorkerId?: WorkerId | null;
   readonly graceWindowMs?: number;
   readonly nowMs?: number;
+  /** Optional Milestone E harness qualification context checked when `HarnessCapabilityPolicyPort` is active. */
+  readonly harnessFamily?: ProviderFamily;
+  readonly harnessName?: string;
+  readonly agentRole?: FactoryAgentRole;
 }
 
 export type RequestSlotResult =

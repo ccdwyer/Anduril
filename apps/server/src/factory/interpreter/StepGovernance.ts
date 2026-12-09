@@ -1,10 +1,12 @@
 import {
+  FactoryAgentRole,
   FactoryAuthoringError,
   FactoryIntentRevision,
   FactoryRequestId,
   type FactoryRunId,
   FactoryStepId,
   type ProjectId,
+  type ProviderFamily,
   type SlotPoolKind,
   SteeringAuthorId,
   type SteeringDecisionBinding,
@@ -13,6 +15,7 @@ import {
   type StepBudgetSpec,
   ThreadId,
   type WorkerCapability,
+  type WorkerOs,
   type WorkflowApprovalGateNode,
   type WorkflowGraphNode,
   type WorkflowNodeId,
@@ -25,11 +28,18 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { HarnessCapabilityPolicyPort } from "../e/ports/HarnessCapabilityPolicyPort.ts";
 import { SteeringDecisions } from "../steering/SteeringDecisions.ts";
+
+const isFactoryAgentRole = Schema.is(FactoryAgentRole);
 
 export interface WorkerCapabilityProfile {
   readonly capabilities: ReadonlyArray<WorkerCapability>;
   readonly pool?: SlotPoolKind;
+  /** Optional Milestone E harness context checked when `HarnessCapabilityPolicyPort` is active. */
+  readonly os?: WorkerOs;
+  readonly harnessFamily?: ProviderFamily;
+  readonly harnessName?: string;
 }
 
 export type CapabilityCheckResult =
@@ -229,6 +239,7 @@ const evaluateBudgetBreach = (
 const makeStepGovernance = Effect.gen(function* () {
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
   const decisionsOpt = yield* Effect.serviceOption(SteeringDecisions);
+  const constructedHarnessPolicy = yield* Effect.serviceOption(HarnessCapabilityPolicyPort);
 
   // In-memory fallback stores used only when SQLite / SteeringDecisions are absent in lightweight tests.
   const memoryBudgets = new Map<string, StepBudgetSnapshot>();
@@ -238,38 +249,69 @@ const makeStepGovernance = Effect.gen(function* () {
 
   const checkCapabilities: StepGovernance["Service"]["checkCapabilities"] = Effect.fn(
     "StepGovernance.checkCapabilities",
-  )((node, worker) =>
-    Effect.sync(() => {
-      const available = new Set<string>(worker.capabilities);
-      const missingCapabilities = (node.requiredCapabilities ?? []).filter(
-        (cap) => !available.has(cap),
-      );
-      const poolMismatch =
-        node.requiredPool !== undefined &&
-        worker.pool !== undefined &&
-        worker.pool !== node.requiredPool;
+  )(function* (node, worker) {
+    const available = new Set<string>(worker.capabilities);
+    const missingCapabilities = (node.requiredCapabilities ?? []).filter(
+      (cap) => !available.has(cap),
+    );
+    const poolMismatch =
+      node.requiredPool !== undefined &&
+      worker.pool !== undefined &&
+      worker.pool !== node.requiredPool;
 
-      if (missingCapabilities.length === 0 && !poolMismatch) {
-        return { eligible: true as const };
-      }
+    const parts: Array<string> = [];
+    if (missingCapabilities.length > 0) {
+      parts.push(`missing capabilities [${missingCapabilities.join(", ")}]`);
+    }
+    if (poolMismatch) {
+      parts.push(`requires pool "${node.requiredPool}" but worker is in "${worker.pool}"`);
+    }
 
-      const parts: Array<string> = [];
-      if (missingCapabilities.length > 0) {
-        parts.push(`missing capabilities [${missingCapabilities.join(", ")}]`);
+    const harnessPolicy = Option.orElse(
+      yield* Effect.serviceOption(HarnessCapabilityPolicyPort),
+      () => constructedHarnessPolicy,
+    );
+    if (
+      Option.isSome(harnessPolicy) &&
+      worker.harnessFamily !== undefined &&
+      node.kind === "step"
+    ) {
+      const role: FactoryAgentRole =
+        node.role !== undefined && isFactoryAgentRole(node.role) ? node.role : "builder";
+      const interactiveRequired =
+        node.requiredPool === "interactive" || worker.pool === "interactive" || role === "builder";
+      const eligibility = yield* harnessPolicy.value
+        .assertEligibleForRole({
+          family: worker.harnessFamily,
+          os: worker.os ?? "macos",
+          role,
+          interactiveRequired,
+          ...(worker.harnessName === undefined ? {} : { harnessName: worker.harnessName }),
+        })
+        .pipe(
+          Effect.map((result) => ({ _tag: "Ok" as const, result })),
+          Effect.catch((error) => Effect.succeed({ _tag: "Err" as const, error })),
+        );
+      if (eligibility._tag === "Err") {
+        parts.push(eligibility.error.message);
+      } else if (!eligibility.result.eligible) {
+        parts.push(eligibility.result.reason ?? "harness ineligible for step role");
       }
-      if (poolMismatch) {
-        parts.push(`requires pool "${node.requiredPool}" but worker is in "${worker.pool}"`);
-      }
-      return {
-        eligible: false as const,
-        nodeId: node.nodeId,
-        missingCapabilities,
-        requiredPool: node.requiredPool ?? null,
-        actualPool: worker.pool ?? null,
-        reason: `Node "${node.nodeId}" cannot be scheduled: ${parts.join("; ")}.`,
-      };
-    }),
-  );
+    }
+
+    if (parts.length === 0) {
+      return { eligible: true as const };
+    }
+
+    return {
+      eligible: false as const,
+      nodeId: node.nodeId,
+      missingCapabilities,
+      requiredPool: node.requiredPool ?? null,
+      actualPool: worker.pool ?? null,
+      reason: `Node "${node.nodeId}" cannot be scheduled: ${parts.join("; ")}.`,
+    };
+  });
 
   const readBudgetSnapshot = Effect.fn("StepGovernance.readBudgetSnapshot")(function* (
     runId: FactoryRunId,

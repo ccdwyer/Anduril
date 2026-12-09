@@ -171,20 +171,30 @@ export interface WorkerAgentOptions {
   readonly onWipeWorkspace?: (workspaceDir: string) => boolean;
 }
 
-/** Enforces Linux web-only capability hygiene and degrades capabilities on host signals. */
+/** Enforces non-macOS capability hygiene and degrades capabilities on host signals. */
 export function normalizeWorkerCapabilities(
   os: WorkerOs,
   requested: ReadonlyArray<WorkerCapability>,
   signal: WorkerHealthSignal = "healthy",
 ): ReadonlyArray<WorkerCapability> {
   const base =
-    os === "linux" ? requested.filter((cap) => !MACOS_ONLY_CAPABILITIES.has(cap)) : [...requested];
+    os === "linux" || os === "windows"
+      ? requested.filter((cap) => !MACOS_ONLY_CAPABILITIES.has(cap))
+      : [...requested];
 
   const deduped = new Set<WorkerCapability>(
-    os === "linux" && base.length === 0 ? LINUX_WEB_ONLY_CAPABILITIES : base,
+    os === "linux" && base.length === 0
+      ? LINUX_WEB_ONLY_CAPABILITIES
+      : os === "windows" && base.length === 0
+        ? (["os.windows", "browser.chromium", "node.build"] as const)
+        : base,
   );
   if (os === "linux") {
     deduped.add("os.linux");
+    if (!deduped.has("browser.chromium")) deduped.add("browser.chromium");
+    if (!deduped.has("node.build")) deduped.add("node.build");
+  } else if (os === "windows") {
+    deduped.add("os.windows");
     if (!deduped.has("browser.chromium")) deduped.add("browser.chromium");
     if (!deduped.has("node.build")) deduped.add("node.build");
   }

@@ -189,6 +189,56 @@ import {
   FactoryTemplatesListResult,
 } from "./factoryPromptTemplates.ts";
 import {
+  FACTORY_ORG_WS_METHODS,
+  FactoryOrgError,
+  FactoryOrgGetBudgetUsageInput,
+  FactoryOrgGetBudgetUsageResult,
+  FactoryOrgGetRolePoliciesInput,
+  FactoryOrgGetRolePoliciesResult,
+  FactoryOrgListAttributableOutcomesInput,
+  FactoryOrgListAttributableOutcomesResult,
+  FactoryOrgListCredentialsInput,
+  FactoryOrgListCredentialsResult,
+  FactoryOrgRevokeCredentialInput,
+  FactoryOrgRevokeCredentialResult,
+  FactoryOrgRotateCredentialInput,
+  FactoryOrgRotateCredentialResult,
+  FactoryOrgSetBudgetCapInput,
+  FactoryOrgSetBudgetCapResult,
+  FactoryOrgSetProjectPolicyInput,
+  FactoryOrgSetProjectPolicyResult,
+} from "./factoryOrg.ts";
+import {
+  FACTORY_PROVIDERS_WS_METHODS,
+  FactoryProvidersError,
+  FactoryProvidersGetHarnessProfileInput,
+  FactoryProvidersGetHarnessProfileResult,
+  FactoryProvidersListMatrixInput,
+  FactoryProvidersListMatrixResult,
+  FactoryProvidersSetDeploymentEnabledInput,
+  FactoryProvidersSetDeploymentEnabledResult,
+} from "./factoryProviders.ts";
+import {
+  FACTORY_COMPLIANCE_WS_METHODS,
+  FactoryComplianceCreateLegalHoldInput,
+  FactoryComplianceCreateLegalHoldResult,
+  FactoryComplianceError,
+  FactoryComplianceExportAuditLogInput,
+  FactoryComplianceExportAuditLogResult,
+  FactoryComplianceGetRecoveryStatusInput,
+  FactoryComplianceGetRecoveryStatusResult,
+  FactoryComplianceMarkManualReconciliationCompleteInput,
+  FactoryComplianceMarkManualReconciliationCompleteResult,
+  FactoryComplianceQueryAuditLogInput,
+  FactoryComplianceQueryAuditLogResult,
+  FactoryComplianceReleaseLegalHoldInput,
+  FactoryComplianceReleaseLegalHoldResult,
+  FactoryComplianceRequestArtifactDeletionInput,
+  FactoryComplianceRequestArtifactDeletionResult,
+  FactoryComplianceSetRetentionPolicyInput,
+  FactoryComplianceSetRetentionPolicyResult,
+} from "./factoryCompliance.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -3226,6 +3276,143 @@ const WsFactoryTemplatesCreateVersionRpc = Rpc.make(
   },
 );
 
+const factoryOrgError = Schema.Union([FactoryOrgError, EnvironmentAuthorizationError]);
+const WsFactoryOrgGetRolePoliciesRpc = Rpc.make(FACTORY_ORG_WS_METHODS.getRolePolicies, {
+  payload: FactoryOrgGetRolePoliciesInput,
+  success: FactoryOrgGetRolePoliciesResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgSetProjectPolicyRpc = Rpc.make(FACTORY_ORG_WS_METHODS.setProjectPolicy, {
+  payload: FactoryOrgSetProjectPolicyInput,
+  success: FactoryOrgSetProjectPolicyResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgListCredentialsRpc = Rpc.make(FACTORY_ORG_WS_METHODS.listCredentials, {
+  payload: FactoryOrgListCredentialsInput,
+  success: FactoryOrgListCredentialsResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgRotateCredentialRpc = Rpc.make(FACTORY_ORG_WS_METHODS.rotateCredential, {
+  payload: FactoryOrgRotateCredentialInput,
+  success: FactoryOrgRotateCredentialResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgRevokeCredentialRpc = Rpc.make(FACTORY_ORG_WS_METHODS.revokeCredential, {
+  payload: FactoryOrgRevokeCredentialInput,
+  success: FactoryOrgRevokeCredentialResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgGetBudgetUsageRpc = Rpc.make(FACTORY_ORG_WS_METHODS.getBudgetUsage, {
+  payload: FactoryOrgGetBudgetUsageInput,
+  success: FactoryOrgGetBudgetUsageResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgSetBudgetCapRpc = Rpc.make(FACTORY_ORG_WS_METHODS.setBudgetCap, {
+  payload: FactoryOrgSetBudgetCapInput,
+  success: FactoryOrgSetBudgetCapResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgListAttributableOutcomesRpc = Rpc.make(
+  FACTORY_ORG_WS_METHODS.listAttributableOutcomes,
+  {
+    payload: FactoryOrgListAttributableOutcomesInput,
+    success: FactoryOrgListAttributableOutcomesResult,
+    error: factoryOrgError,
+  },
+);
+
+const factoryProvidersError = Schema.Union([FactoryProvidersError, EnvironmentAuthorizationError]);
+const WsFactoryProvidersListMatrixRpc = Rpc.make(
+  FACTORY_PROVIDERS_WS_METHODS.listCompatibilityMatrix,
+  {
+    payload: FactoryProvidersListMatrixInput,
+    success: FactoryProvidersListMatrixResult,
+    error: factoryProvidersError,
+  },
+);
+const WsFactoryProvidersGetHarnessProfileRpc = Rpc.make(
+  FACTORY_PROVIDERS_WS_METHODS.getHarnessProfile,
+  {
+    payload: FactoryProvidersGetHarnessProfileInput,
+    success: FactoryProvidersGetHarnessProfileResult,
+    error: factoryProvidersError,
+  },
+);
+const WsFactoryProvidersSetDeploymentEnabledRpc = Rpc.make(
+  FACTORY_PROVIDERS_WS_METHODS.setDeploymentProviderEnabled,
+  {
+    payload: FactoryProvidersSetDeploymentEnabledInput,
+    success: FactoryProvidersSetDeploymentEnabledResult,
+    error: factoryProvidersError,
+  },
+);
+
+const factoryComplianceError = Schema.Union([
+  FactoryComplianceError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryComplianceQueryAuditLogRpc = Rpc.make(FACTORY_COMPLIANCE_WS_METHODS.queryAuditLog, {
+  payload: FactoryComplianceQueryAuditLogInput,
+  success: FactoryComplianceQueryAuditLogResult,
+  error: factoryComplianceError,
+});
+const WsFactoryComplianceExportAuditLogRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.exportAuditLog,
+  {
+    payload: FactoryComplianceExportAuditLogInput,
+    success: FactoryComplianceExportAuditLogResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceSetRetentionPolicyRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.setRetentionPolicy,
+  {
+    payload: FactoryComplianceSetRetentionPolicyInput,
+    success: FactoryComplianceSetRetentionPolicyResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceRequestArtifactDeletionRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.requestArtifactDeletion,
+  {
+    payload: FactoryComplianceRequestArtifactDeletionInput,
+    success: FactoryComplianceRequestArtifactDeletionResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceCreateLegalHoldRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.createLegalHold,
+  {
+    payload: FactoryComplianceCreateLegalHoldInput,
+    success: FactoryComplianceCreateLegalHoldResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceReleaseLegalHoldRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.releaseLegalHold,
+  {
+    payload: FactoryComplianceReleaseLegalHoldInput,
+    success: FactoryComplianceReleaseLegalHoldResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceGetRecoveryStatusRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.getRecoveryStatus,
+  {
+    payload: FactoryComplianceGetRecoveryStatusInput,
+    success: FactoryComplianceGetRecoveryStatusResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceMarkManualReconciliationCompleteRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.markManualReconciliationComplete,
+  {
+    payload: FactoryComplianceMarkManualReconciliationCompleteInput,
+    success: FactoryComplianceMarkManualReconciliationCompleteResult,
+    error: factoryComplianceError,
+  },
+);
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3573,4 +3760,24 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryTemplatesListRpc,
   WsFactoryTemplatesGetVersionRpc,
   WsFactoryTemplatesCreateVersionRpc,
+  // E org policies, credentials, budgets, provider qualification, and compliance
+  WsFactoryOrgGetRolePoliciesRpc,
+  WsFactoryOrgSetProjectPolicyRpc,
+  WsFactoryOrgListCredentialsRpc,
+  WsFactoryOrgRotateCredentialRpc,
+  WsFactoryOrgRevokeCredentialRpc,
+  WsFactoryOrgGetBudgetUsageRpc,
+  WsFactoryOrgSetBudgetCapRpc,
+  WsFactoryOrgListAttributableOutcomesRpc,
+  WsFactoryProvidersListMatrixRpc,
+  WsFactoryProvidersGetHarnessProfileRpc,
+  WsFactoryProvidersSetDeploymentEnabledRpc,
+  WsFactoryComplianceQueryAuditLogRpc,
+  WsFactoryComplianceExportAuditLogRpc,
+  WsFactoryComplianceSetRetentionPolicyRpc,
+  WsFactoryComplianceRequestArtifactDeletionRpc,
+  WsFactoryComplianceCreateLegalHoldRpc,
+  WsFactoryComplianceReleaseLegalHoldRpc,
+  WsFactoryComplianceGetRecoveryStatusRpc,
+  WsFactoryComplianceMarkManualReconciliationCompleteRpc,
 ).middleware(RpcScopeAuthorization);

@@ -27,6 +27,7 @@ export interface WorkerAdminDrawerProps {
 const DEFAULT_MAC_CAPABILITIES =
   "os.macos, browser.chromium, ios.simulator, node.build, xcode.build, capture.window";
 const DEFAULT_LINUX_CAPABILITIES = "os.linux, browser.chromium, node.build";
+const DEFAULT_WINDOWS_CAPABILITIES = "os.windows, browser.chromium, node.build";
 
 function parseLabels(raw: string): Record<string, string> {
   const result: Record<string, string> = {};
@@ -83,7 +84,13 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
 
   const handleOsChange = (nextOs: WorkerOs) => {
     setOs(nextOs);
-    setCapabilitiesRaw(nextOs === "linux" ? DEFAULT_LINUX_CAPABILITIES : DEFAULT_MAC_CAPABILITIES);
+    setCapabilitiesRaw(
+      nextOs === "linux"
+        ? DEFAULT_LINUX_CAPABILITIES
+        : nextOs === "windows"
+          ? DEFAULT_WINDOWS_CAPABILITIES
+          : DEFAULT_MAC_CAPABILITIES,
+    );
   };
 
   const handleEnroll = async () => {
@@ -248,6 +255,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                     >
                       <option value="macos">macOS</option>
                       <option value="linux">{gt`Linux (React-Web only)`}</option>
+                      <option value="windows">{gt`Windows (Interactive Browser)`}</option>
                     </select>
                   </label>
                   <label className="space-y-1">

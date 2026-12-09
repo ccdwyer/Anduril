@@ -95,3 +95,6 @@ export * from "./factoryIntake.ts";
 export * from "./factoryWorkflows.ts";
 export * from "./factoryAuthoring.ts";
 export * from "./factoryPromptTemplates.ts";
+export * from "./factoryProviders.ts";
+export * from "./factoryOrg.ts";
+export * from "./factoryCompliance.ts";

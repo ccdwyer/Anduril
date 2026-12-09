@@ -19,8 +19,10 @@ import { TrustedActionNodeCard } from "./TrustedActionNodeCard";
 const KNOWN_CAPABILITIES: ReadonlyArray<KnownWorkerCapability> = [
   "os.macos",
   "os.linux",
+  "os.windows",
   "browser.chromium",
   "ios.simulator",
+  "android.emulator",
   "node.build",
   "xcode.build",
   "capture.window",

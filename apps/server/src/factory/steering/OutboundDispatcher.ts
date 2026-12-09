@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 payload digests for optional E-11 audit events.
+import * as NodeCrypto from "node:crypto";
+
 import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -7,9 +10,11 @@ import {
   FactoryRequestId,
   FactoryStepId,
   FactoryTurnEpoch,
+  type OrgCredentialId,
+  type ProjectId,
+  SteeringAuthorId,
   SteeringEffectKey,
   TrimmedNonEmptyString,
-  type SteeringAuthorId,
   type SteeringEffectRefusal,
   type SteeringEffectState,
   type SteeringUnboundCause,
@@ -34,6 +39,10 @@ import {
   type RegisteredOutboundEffectHandler,
 } from "../b2/ports/OutboundSenderRegistryPort.ts";
 import { LeaseFenceVerifierPort } from "../c1/ports/LeaseFenceVerifierPort.ts";
+import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
+import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import { CredentialStatusPort } from "../e/ports/CredentialStatusPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "../e/ports/ReadOnlyRecoveryGuardPort.ts";
 
 /** A send with no answer by then is ambiguous: it may or may not have happened. */
 export const DEFAULT_SEND_TIMEOUT_MS = 60_000;
@@ -81,6 +90,11 @@ export interface OutboundEffectRequest {
   readonly payload: string;
   /** Optional B2-10 durable readback lookup key recorded with the effect claim. */
   readonly readbackKey?: string | null;
+  /** Optional Milestone E enforcement context checked when E ports are provided. */
+  readonly projectId?: ProjectId | null;
+  readonly secretName?: string | null;
+  readonly credentialId?: OrgCredentialId | null;
+  readonly actorId?: SteeringAuthorId | null;
 }
 
 export interface OutboundEffectRecord {
@@ -243,6 +257,39 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   const revisionsLeaveSteps = yield* makeRevisionsLeaveSteps;
   const control = yield* FactoryDrainControl.FactoryDrainControl;
   const constructedLeaseFenceVerifier = yield* Effect.serviceOption(LeaseFenceVerifierPort);
+  const constructedCredentialStatus = yield* Effect.serviceOption(CredentialStatusPort);
+  const constructedBudgetEnforcement = yield* Effect.serviceOption(BudgetEnforcementPort);
+  const constructedRecoveryGuard = yield* Effect.serviceOption(ReadOnlyRecoveryGuardPort);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+
+  const appendAuditIfPresent = Effect.fn("OutboundDispatcher.appendAuditIfPresent")(
+    function* (input: {
+      readonly actorId: SteeringAuthorId;
+      readonly projectId: ProjectId | null;
+      readonly entityId: string;
+      readonly summary: string;
+      readonly payloadText: string;
+    }) {
+      const auditLog = Option.orElse(
+        yield* Effect.serviceOption(AuditLogPort),
+        () => constructedAuditLog,
+      );
+      if (Option.isNone(auditLog)) return;
+      const payloadSha256 = NodeCrypto.createHash("sha256").update(input.payloadText).digest("hex");
+      yield* sql.afterCommit(
+        auditLog.value
+          .append({
+            actorId: input.actorId,
+            projectId: input.projectId,
+            category: "effect",
+            entityId: input.entityId,
+            summary: input.summary,
+            payloadSha256,
+          })
+          .pipe(Effect.ignore),
+      );
+    },
+  );
 
   const store = <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -301,6 +348,10 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     readonly attemptId: FactoryAttemptId;
     readonly intentRevision: number | null;
     readonly fence: OutboundFence | null;
+    readonly effectType?: string;
+    readonly projectId?: ProjectId | null;
+    readonly secretName?: string | null;
+    readonly credentialId?: OrgCredentialId | null;
   }) {
     const binding = yield* coordinator.attemptBinding(input.attemptId);
     if (
@@ -311,6 +362,61 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
       return { refusal: "attempt_mismatch", intentRevision: 0 } as const;
     }
     const intentRevision = input.intentRevision ?? binding.intentRevision;
+    const recoveryGuard = Option.orElse(
+      yield* Effect.serviceOption(ReadOnlyRecoveryGuardPort),
+      () => constructedRecoveryGuard,
+    );
+    if (Option.isSome(recoveryGuard)) {
+      const recoveryCheck = yield* recoveryGuard.value.assertWriteAllowed(input.requestId).pipe(
+        Effect.orElseSucceed(() => ({
+          allowed: false,
+          mode: "read_only_recovery" as const,
+          reason: "Recovery guard check failed.",
+        })),
+      );
+      if (!recoveryCheck.allowed) {
+        return { refusal: "read_only_recovery", intentRevision } as const;
+      }
+    }
+    const credentialStatus = Option.orElse(
+      yield* Effect.serviceOption(CredentialStatusPort),
+      () => constructedCredentialStatus,
+    );
+    if (Option.isSome(credentialStatus)) {
+      const credCheck = yield* credentialStatus.value
+        .assertNotRevokedForEffect({
+          requestId: input.requestId,
+          effectType: input.effectType ?? "outbound.effect",
+          ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+          ...(input.secretName === undefined ? {} : { secretName: input.secretName }),
+          ...(input.credentialId === undefined ? {} : { credentialId: input.credentialId }),
+        })
+        .pipe(
+          Effect.orElseSucceed(() => ({
+            allowed: false,
+            credentialId: null,
+            reason: "Credential status check failed.",
+          })),
+        );
+      if (!credCheck.allowed) {
+        return { refusal: "credential_revoked", intentRevision } as const;
+      }
+    }
+    const budgetEnforcement = Option.orElse(
+      yield* Effect.serviceOption(BudgetEnforcementPort),
+      () => constructedBudgetEnforcement,
+    );
+    if (Option.isSome(budgetEnforcement)) {
+      const budgetCheck = yield* budgetEnforcement.value
+        .checkCanProceed({
+          requestId: input.requestId,
+          ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+        })
+        .pipe(Effect.orElseSucceed(() => ({ allowed: true as const })));
+      if (!budgetCheck.allowed) {
+        return { refusal: "budget_cap_reached", intentRevision } as const;
+      }
+    }
     const held = yield* sql`
       SELECT 1 AS held FROM factory_steering_holds
       WHERE request_id = ${input.requestId} AND step_id = ${input.stepId} AND state = 'held'
@@ -512,6 +618,13 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
         claim: 1,
       },
     });
+    yield* appendAuditIfPresent({
+      actorId: request.actorId ?? SteeringAuthorId.make("system:outbound-dispatcher"),
+      projectId: request.projectId ?? null,
+      entityId: request.effectKey,
+      summary: `Claimed outbound effect ${request.effectType} for request ${request.requestId}`,
+      payloadText: request.payload,
+    });
     return { _tag: "Claimed" } as const;
   });
 
@@ -613,6 +726,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
                 attemptId: FactoryAttemptId.make(row.attempt_id),
                 intentRevision: row.intent_revision,
                 fence: null,
+                effectType: row.effect_type,
               });
               if (refusal === null) return { _tag: "Send", row } as const;
               // A stopped resend leaves the earlier send's outcome as unknown as it was.
@@ -812,11 +926,24 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
         return yield* new OutboundResolveRefused({ effectKey, reason: "not_permitted" });
       }
       if (row.state !== "ambiguous") return { resolved: false };
-      return {
-        resolved: yield* store(
-          sql.withTransaction(settle(row, "ambiguous", outcome, "person", null)),
+      const resolved = yield* store(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const ok = yield* settle(row, "ambiguous", outcome, "person", null);
+            if (ok) {
+              yield* appendAuditIfPresent({
+                actorId: actor,
+                projectId: null,
+                entityId: effectKey,
+                summary: `Resolved ambiguous effect ${row.effect_type} as ${outcome}`,
+                payloadText: `${effectKey}|${outcome}|${actor}`,
+              });
+            }
+            return ok;
+          }),
         ),
-      };
+      );
+      return { resolved };
     },
   );
 

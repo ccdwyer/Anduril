@@ -72,12 +72,15 @@ import {
   OrchestrationGetTurnDiffError,
   FACTORY_AUTHORING_WS_METHODS,
   FACTORY_CHECKPOINT_WS_METHODS,
+  FACTORY_COMPLIANCE_WS_METHODS,
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
+  FACTORY_ORG_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
   FACTORY_PREVIEW_WS_METHODS,
+  FACTORY_PROVIDERS_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
   FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
@@ -164,6 +167,7 @@ import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
+import * as EGateways from "./factory/e/ports/EGateways.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -863,15 +867,33 @@ type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
-type FactoryWsRpc = Extract<ServerWsRpc, { readonly _tag: `factory.${string}` }>;
+const FACTORY_OPS_WS_RPC_PREFIXES = [
+  "factory.org",
+  "factory.providers",
+  "factory.compliance",
+] as const;
+type FactoryOpsWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof FACTORY_OPS_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
+type FactoryWsRpc = Exclude<
+  Extract<ServerWsRpc, { readonly _tag: `factory.${string}` }>,
+  FactoryOpsWsRpc
+>;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isFactoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryWsRpc => rpc._tag.startsWith("factory.");
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc | FactoryWsRpc> =>
-  !isSplitWsRpc(rpc) && !isFactoryWsRpc(rpc);
+const isFactoryOpsWsRpc = (rpc: ServerWsRpc): rpc is FactoryOpsWsRpc =>
+  FACTORY_OPS_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isFactoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryWsRpc =>
+  rpc._tag.startsWith("factory.") && !isFactoryOpsWsRpc(rpc);
+const isOtherWsRpc = (
+  rpc: ServerWsRpc,
+): rpc is Exclude<ServerWsRpc, SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc> =>
+  !isSplitWsRpc(rpc) && !isFactoryWsRpc(rpc) && !isFactoryOpsWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const FactoryWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryWsRpc));
+const FactoryOpsWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryOpsWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -1635,6 +1657,7 @@ export const layerWsRpc = (
       const c1Rpc = yield* C1Gateways.C1RpcGateway;
       const c2Rpc = yield* C2Gateways.C2RpcGateway;
       const dRpc = yield* DGateways.DRpcGateway;
+      const eRpc = yield* EGateways.ERpcGateway;
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2700,6 +2723,43 @@ export const layerWsRpc = (
           dRpc.getTemplateVersion(input, currentSession),
         [FACTORY_TEMPLATE_WS_METHODS.createTemplateVersion]: (input) =>
           dRpc.createTemplateVersion(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.getRolePolicies]: (input) =>
+          eRpc.getRolePolicies(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.setProjectPolicy]: (input) =>
+          eRpc.setProjectPolicy(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.listCredentials]: (input) =>
+          eRpc.listCredentials(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.rotateCredential]: (input) =>
+          eRpc.rotateCredential(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.revokeCredential]: (input) =>
+          eRpc.revokeCredential(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.getBudgetUsage]: (input) =>
+          eRpc.getBudgetUsage(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.setBudgetCap]: (input) => eRpc.setBudgetCap(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.listAttributableOutcomes]: (input) =>
+          eRpc.listAttributableOutcomes(input, currentSession),
+        [FACTORY_PROVIDERS_WS_METHODS.listCompatibilityMatrix]: (input) =>
+          eRpc.listCompatibilityMatrix(input, currentSession),
+        [FACTORY_PROVIDERS_WS_METHODS.getHarnessProfile]: (input) =>
+          eRpc.getHarnessProfile(input, currentSession),
+        [FACTORY_PROVIDERS_WS_METHODS.setDeploymentProviderEnabled]: (input) =>
+          eRpc.setDeploymentProviderEnabled(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.queryAuditLog]: (input) =>
+          eRpc.queryAuditLog(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.exportAuditLog]: (input) =>
+          eRpc.exportAuditLog(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.setRetentionPolicy]: (input) =>
+          eRpc.setRetentionPolicy(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.requestArtifactDeletion]: (input) =>
+          eRpc.requestArtifactDeletion(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.createLegalHold]: (input) =>
+          eRpc.createLegalHold(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.releaseLegalHold]: (input) =>
+          eRpc.releaseLegalHold(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.getRecoveryStatus]: (input) =>
+          eRpc.getRecoveryStatus(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.markManualReconciliationComplete]: (input) =>
+          eRpc.markManualReconciliationComplete(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
@@ -4220,16 +4280,20 @@ export const layerWsRpc = (
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const factoryHandlers: Pick<typeof handlers, FactoryWsRpc["_tag"]> = handlers;
+      const factoryOpsHandlers: Pick<typeof handlers, FactoryOpsWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<
         typeof handlers,
-        Exclude<ServerWsRpc, SplitWsRpc | FactoryWsRpc>["_tag"]
+        Exclude<ServerWsRpc, SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc>["_tag"]
       > = handlers;
       return Context.merge(
         Context.merge(
           yield* SplitWsRpcGroup.toHandlers(splitHandlers),
           yield* FactoryWsRpcGroup.toHandlers(factoryHandlers),
         ),
-        yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+        Context.merge(
+          yield* FactoryOpsWsRpcGroup.toHandlers(factoryOpsHandlers),
+          yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+        ),
       );
     }),
   );

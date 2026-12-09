@@ -31,6 +31,7 @@ import {
   type SlotRecord,
 } from "../../c1/ports/SchedulerPort.ts";
 import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { HarnessCapabilityPolicyPort } from "../../e/ports/HarnessCapabilityPolicyPort.ts";
 import * as AffinityPolicy from "./AffinityPolicy.ts";
 import * as SlotPoolManager from "./SlotPoolManager.ts";
 
@@ -140,6 +141,7 @@ const make = Effect.gen(function* () {
   const slotPools = yield* SlotPoolManager.SlotPoolManager;
   const affinity = yield* AffinityPolicy.AffinityPolicy;
   const coordinatorOpt = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
+  const constructedHarnessPolicy = yield* Effect.serviceOption(HarnessCapabilityPolicyPort);
 
   const emitCoordinatorEvent = Effect.fn("FleetScheduler.emitCoordinatorEvent")(function* (input: {
     readonly requestId: FactoryRequestId;
@@ -210,9 +212,45 @@ const make = Effect.gen(function* () {
     );
 
     // Zero forced fallback: ONLY active workers matching project allowlist and ALL required capabilities qualify.
-    const matchingWorkers = allWorkers.filter((worker) =>
+    let matchingWorkers = allWorkers.filter((worker) =>
       workerMatchesRequirements(worker, input.projectId, input.requiredCapabilities),
     );
+    const harnessPolicy = Option.orElse(
+      yield* Effect.serviceOption(HarnessCapabilityPolicyPort),
+      () => constructedHarnessPolicy,
+    );
+    if (Option.isSome(harnessPolicy) && input.harnessFamily !== undefined) {
+      const role = input.agentRole ?? "builder";
+      const interactiveRequired = input.requiredPool === "interactive";
+      const harnessFamily = input.harnessFamily;
+      const eligibleWorkers: Array<WorkerDescriptor> = [];
+      for (const worker of matchingWorkers) {
+        const check = yield* harnessPolicy.value
+          .assertEligibleForRole({
+            family: harnessFamily,
+            os: worker.os,
+            role,
+            interactiveRequired,
+            ...(input.harnessName === undefined ? {} : { harnessName: input.harnessName }),
+          })
+          .pipe(
+            Effect.map((result) => ({ _tag: "Ok" as const, result })),
+            Effect.catch((error) => Effect.succeed({ _tag: "Err" as const, error })),
+          );
+        if (check._tag === "Ok" && check.result.eligible) {
+          eligibleWorkers.push(worker);
+        } else if (
+          check._tag === "Err" &&
+          check.error.reason === "noninteractive_builder_forbidden"
+        ) {
+          return yield* new SchedulerPortError({
+            reason: "capability_mismatch",
+            message: check.error.message,
+          });
+        }
+      }
+      matchingWorkers = eligibleWorkers;
+    }
     const matchingWorkerIds = matchingWorkers.map((worker) => worker.workerId);
     const matchingWorkerIdSet = new Set<WorkerId>(matchingWorkerIds);
 

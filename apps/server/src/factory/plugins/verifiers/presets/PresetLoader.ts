@@ -88,7 +88,7 @@ const validatePortablePresetRules = Effect.fn("PresetLoader.validatePortablePres
       if (scheme.length === 0 || !allowed.has(scheme)) {
         return yield* new PresetLoadError({
           reason: "invalid_launch_scheme",
-          message: `iOS preset "${preset.presetId}" launchUrl "${preset.launchUrl}" scheme is not in appLinkSchemes [${preset.appLinkSchemes.join(", ")}].`,
+          message: `${preset.platform === "android" ? "Android" : "iOS"} preset "${preset.presetId}" launchUrl "${preset.launchUrl}" scheme is not in appLinkSchemes [${preset.appLinkSchemes.join(", ")}].`,
         });
       }
     }

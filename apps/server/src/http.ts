@@ -1,6 +1,8 @@
 import * as Mime from "effect/http/Mime";
 import {
   ArtifactId,
+  AuditEventCategory,
+  type AuditExportFormat,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
@@ -71,6 +73,7 @@ import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
+import * as EGateways from "./factory/e/ports/EGateways.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -1182,6 +1185,136 @@ const layerFactoryAuthoringExportRoute = HttpRouter.add(
 );
 
 export const layerFactoryDAuthoringRoutes = layerFactoryAuthoringExportRoute;
+
+const FACTORY_OPS_AUDIT_EXPORT_PATH = "/api/factory/ops/audit/export";
+const FACTORY_OPS_HEALTH_RECOVERY_PATH = "/api/factory/ops/health/recovery";
+
+const E_OPS_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const isAuditEventCategory = Schema.is(AuditEventCategory);
+
+const parseOptionalNonNegativeInt = (raw: string | null): number | null | undefined => {
+  if (raw === null || raw.trim().length === 0) return null;
+  if (!/^\d+$/.test(raw.trim())) return undefined;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+};
+
+const extractFactoryOpsAuditExportParams = (
+  request: HttpServerRequest.HttpServerRequest,
+): {
+  readonly projectId: ProjectId | null;
+  readonly category: AuditEventCategory | null;
+  readonly sinceMs: number | null;
+  readonly untilMs: number | null;
+  readonly format: AuditExportFormat;
+} | null => {
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return null;
+  const { searchParams } = url.value;
+  const rawFormat = searchParams.get("format")?.trim().toLowerCase() ?? "json";
+  if (rawFormat !== "json" && rawFormat !== "ndjson") return null;
+  const rawProjectId = searchParams.get("projectId")?.trim() ?? "";
+  const projectId = rawProjectId.length > 0 ? ProjectId.make(rawProjectId) : null;
+  const rawCategory = searchParams.get("category")?.trim() ?? "";
+  let category: AuditEventCategory | null = null;
+  if (rawCategory.length > 0) {
+    if (!isAuditEventCategory(rawCategory)) return null;
+    category = rawCategory;
+  }
+  const sinceMs = parseOptionalNonNegativeInt(searchParams.get("sinceMs"));
+  const untilMs = parseOptionalNonNegativeInt(searchParams.get("untilMs"));
+  if (sinceMs === undefined || untilMs === undefined) return null;
+  return { projectId, category, sinceMs, untilMs, format: rawFormat };
+};
+
+const respondEAuditExportHttp = (result: EGateways.EHttpAuditExportResult) => {
+  switch (result._tag) {
+    case "Ok":
+      return HttpServerResponse.text(result.content, {
+        status: 200,
+        contentType: result.contentType,
+        headers: {
+          ...E_OPS_HEADERS,
+          "Content-Disposition": downloadContentDisposition(result.filename),
+          "X-Factory-Audit-Sha256": result.digestSha256,
+          "X-Factory-Audit-Chain-Valid": String(result.chainValid),
+        },
+      });
+    case "Error":
+      return HttpServerResponse.jsonUnsafe(
+        { error: result.code, message: result.message },
+        { status: result.status, headers: E_OPS_HEADERS },
+      );
+  }
+};
+
+const layerFactoryOpsAuditExportRoute = HttpRouter.add(
+  "GET",
+  FACTORY_OPS_AUDIT_EXPORT_PATH,
+  Effect.gen(function* () {
+    const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const params = extractFactoryOpsAuditExportParams(request);
+    if (params === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_audit_export_request", message: "Bad Request" },
+        { status: 400, headers: E_OPS_HEADERS },
+      );
+    }
+    const gateway = yield* EGateways.EHttpGateway;
+    const result = yield* gateway.exportAuditLog({
+      ...params,
+      session,
+    });
+    return respondEAuditExportHttp(result);
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+const layerFactoryOpsRecoveryHealthRoute = HttpRouter.add(
+  "GET",
+  FACTORY_OPS_HEALTH_RECOVERY_PATH,
+  Effect.gen(function* () {
+    const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const gateway = yield* EGateways.EHttpGateway;
+    const result = yield* gateway.getRecoveryHealth({ session });
+    switch (result._tag) {
+      case "Ok":
+        return HttpServerResponse.jsonUnsafe(
+          { recovery: result.recovery },
+          {
+            status: result.recovery.mode === "read_only_recovery" ? 503 : 200,
+            headers: E_OPS_HEADERS,
+          },
+        );
+      case "Error":
+        return HttpServerResponse.jsonUnsafe(
+          { error: result.code, message: result.message },
+          { status: result.status, headers: E_OPS_HEADERS },
+        );
+    }
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerFactoryEOpsRoutes = Layer.mergeAll(
+  layerFactoryOpsAuditExportRoute,
+  layerFactoryOpsRecoveryHealthRoute,
+);
 
 const decodeBuildManifest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(

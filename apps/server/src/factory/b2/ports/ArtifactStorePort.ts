@@ -50,6 +50,19 @@ export interface InvalidateArtifactsInput {
   readonly invalidatedAtMs?: number;
 }
 
+export interface DeleteArtifactInput {
+  readonly artifactId: ArtifactId;
+  readonly actorId: SteeringAuthorId;
+  readonly reason: string;
+  readonly projectId?: ProjectId | null;
+  readonly deletedAtMs?: number;
+}
+
+export interface DeleteArtifactResult {
+  readonly deleted: boolean;
+  readonly purgedDerivedCount: number;
+}
+
 /**
  * B2-2 port: verification artifact store. Enforces all 8 required § 3.7 bindings, SHA-256 content
  * integrity, viewer ACL checks on every read, strict separation from ambient snapshots, and
@@ -80,5 +93,9 @@ export class ArtifactStorePort extends Context.Service<
     readonly invalidateForSteps: (
       input: InvalidateArtifactsInput,
     ) => Effect.Effect<number, ArtifactStoreError>;
+    /** Optional E-11 / F-2 cascading deletion seam; invokes `DeletionHooksPort` when active. */
+    readonly deleteArtifact?: (
+      input: DeleteArtifactInput,
+    ) => Effect.Effect<DeleteArtifactResult, ArtifactStoreError>;
   }
 >()("t3/factory/b2/ports/ArtifactStorePort") {}

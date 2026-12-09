@@ -31,7 +31,7 @@ export const WorkerCredentialId = TrimmedNonEmptyString.pipe(
 );
 export type WorkerCredentialId = typeof WorkerCredentialId.Type;
 
-export const WorkerOs = Schema.Literals(["macos", "linux"]);
+export const WorkerOs = Schema.Literals(["macos", "linux", "windows"]);
 export type WorkerOs = typeof WorkerOs.Type;
 
 export const WorkerStatus = Schema.Literals(["active", "draining", "revoked", "offline"]);
@@ -44,8 +44,10 @@ export type SlotPoolKind = typeof SlotPoolKind.Type;
 export const KnownWorkerCapability = Schema.Literals([
   "os.macos",
   "os.linux",
+  "os.windows",
   "browser.chromium",
   "ios.simulator",
+  "android.emulator",
   "node.build",
   "xcode.build",
   "capture.window",

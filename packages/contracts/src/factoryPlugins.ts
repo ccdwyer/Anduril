@@ -39,7 +39,7 @@ export const PluginProjectBinding = Schema.Struct({
 });
 export type PluginProjectBinding = typeof PluginProjectBinding.Type;
 
-export const VerifierPlatform = Schema.Literals(["web", "ios"]);
+export const VerifierPlatform = Schema.Literals(["web", "ios", "android"]);
 export type VerifierPlatform = typeof VerifierPlatform.Type;
 
 export const VerifierAccountProviderConfig = Schema.Union([
@@ -131,9 +131,33 @@ export const IosVerifierPresetConfig = Schema.Struct({
 });
 export type IosVerifierPresetConfig = typeof IosVerifierPresetConfig.Type;
 
+export const AndroidVerifierPresetConfig = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  presetId: TrimmedNonEmptyString,
+  platform: Schema.Literal("android"),
+  description: Schema.optional(Schema.String),
+  buildCommand: TrimmedNonEmptyString,
+  packageName: TrimmedNonEmptyString,
+  appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
+  launchUrl: Schema.optional(TrimmedNonEmptyString),
+  apkPath: Schema.optional(TrimmedNonEmptyString),
+  emulatorDriver: Schema.optional(Schema.Literals(["adb", "agent_device"])),
+  emulatorAvdName: Schema.optional(TrimmedNonEmptyString),
+  emulatorSerial: Schema.optional(TrimmedNonEmptyString),
+  hostId: Schema.optional(TrimmedNonEmptyString),
+  deviceId: Schema.optional(TrimmedNonEmptyString),
+  resetMode: Schema.optional(Schema.Literals(["uninstall_reinstall", "wipe_data"])),
+  toolPaths: Schema.optional(Schema.Record(Schema.String, TrimmedNonEmptyString)),
+  accountProvider: VerifierAccountProviderConfig,
+  login: VerifierLoginConfig,
+  timeoutMs: Schema.optional(PositiveInt),
+});
+export type AndroidVerifierPresetConfig = typeof AndroidVerifierPresetConfig.Type;
+
 export const VerifierPresetConfig = Schema.Union([
   WebVerifierPresetConfig,
   IosVerifierPresetConfig,
+  AndroidVerifierPresetConfig,
 ]);
 export type VerifierPresetConfig = typeof VerifierPresetConfig.Type;
 

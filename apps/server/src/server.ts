@@ -943,6 +943,7 @@ const layerMakeRoutes = Layer.mergeAll(
       ServerHttp.layerFactoryC1FleetRoutes,
       ServerHttp.layerFactoryC2WebhookRoutes,
       ServerHttp.layerFactoryDAuthoringRoutes,
+      ServerHttp.layerFactoryEOpsRoutes,
     ),
     GuestHttp.layer,
     LinkThreadHttp.layer,

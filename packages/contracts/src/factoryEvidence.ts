@@ -88,7 +88,7 @@ export const ArtifactRefusalReason = Schema.Literals([
 ]);
 export type ArtifactRefusalReason = typeof ArtifactRefusalReason.Type;
 
-export const CriterionPlatform = Schema.Literals(["web", "ios"]);
+export const CriterionPlatform = Schema.Literals(["web", "ios", "android"]);
 export type CriterionPlatform = typeof CriterionPlatform.Type;
 
 export const CriterionSpec = Schema.Struct({

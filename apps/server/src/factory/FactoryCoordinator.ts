@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 payload digests for optional E-11 audit events.
+import * as NodeCrypto from "node:crypto";
+
 import {
   FactoryActivityProjection,
   type FactoryActivityStreamItem,
@@ -12,6 +15,7 @@ import {
   type FactoryRunId,
   type FactoryStepId,
   type FactoryTurnEpoch,
+  SteeringAuthorId,
 } from "@t3tools/contracts";
 import {
   applyFactoryEvent,
@@ -31,6 +35,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { LeaseFenceVerifierPort } from "./c1/ports/LeaseFenceVerifierPort.ts";
+import { AuditLogPort } from "./e/ports/AuditLogPort.ts";
+import { BudgetEnforcementPort } from "./e/ports/BudgetEnforcementPort.ts";
+import { CredentialStatusPort } from "./e/ports/CredentialStatusPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "./e/ports/ReadOnlyRecoveryGuardPort.ts";
 
 /**
  * The factory coordinator (B1-1): the durable owner of request, attempt, turn and emitter
@@ -223,6 +231,7 @@ export class FactoryCoordinator extends Context.Service<
   FactoryCoordinatorShape
 >()("t3/factory/FactoryCoordinator") {}
 
+const isFactoryCoordinatorError = Schema.is(FactoryCoordinatorError);
 const decodeEvent = Schema.decodeUnknownEffect(Schema.fromJsonString(FactoryEvent));
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(FactoryEvent));
 const decodeProjection = Schema.decodeUnknownEffect(
@@ -236,6 +245,60 @@ const isCoordinatorEmitter = (emitterId: string) =>
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const constructedLeaseFenceVerifier = yield* Effect.serviceOption(LeaseFenceVerifierPort);
+  const constructedRecoveryGuard = yield* Effect.serviceOption(ReadOnlyRecoveryGuardPort);
+  const constructedCredentialStatus = yield* Effect.serviceOption(CredentialStatusPort);
+  const constructedBudgetEnforcement = yield* Effect.serviceOption(BudgetEnforcementPort);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+
+  const assertCoordinatorWriteAllowed = Effect.fn(
+    "FactoryCoordinator.assertCoordinatorWriteAllowed",
+  )(function* (requestId: FactoryRequestId, operation: string) {
+    const recoveryGuard = Option.orElse(
+      yield* Effect.serviceOption(ReadOnlyRecoveryGuardPort),
+      () => constructedRecoveryGuard,
+    );
+    if (Option.isNone(recoveryGuard)) return;
+    const check = yield* recoveryGuard.value.assertWriteAllowed(requestId).pipe(
+      Effect.orElseSucceed(() => ({
+        allowed: false,
+        mode: "read_only_recovery" as const,
+        reason: "Recovery guard check failed.",
+      })),
+    );
+    if (!check.allowed) {
+      return yield* new FactoryCoordinatorError({
+        operation: `${operation}:read_only_recovery`,
+        cause: check.reason ?? "Coordinator is in read-only recovery mode.",
+      });
+    }
+  });
+
+  const appendCoordinatorAuditIfPresent = Effect.fn(
+    "FactoryCoordinator.appendCoordinatorAuditIfPresent",
+  )(function* (input: {
+    readonly entityId: string;
+    readonly summary: string;
+    readonly payloadText: string;
+  }) {
+    const auditLog = Option.orElse(
+      yield* Effect.serviceOption(AuditLogPort),
+      () => constructedAuditLog,
+    );
+    if (Option.isNone(auditLog)) return;
+    const payloadSha256 = NodeCrypto.createHash("sha256").update(input.payloadText).digest("hex");
+    yield* sql.afterCommit(
+      auditLog.value
+        .append({
+          actorId: SteeringAuthorId.make("system:factory-coordinator"),
+          projectId: null,
+          category: "command",
+          entityId: input.entityId,
+          summary: input.summary,
+          payloadSha256,
+        })
+        .pipe(Effect.ignore),
+    );
+  });
   const wallAtStart = yield* Clock.currentTimeMillis;
   const monotonicAtStart = yield* Clock.monotonicTimeNanos;
   const now = Clock.monotonicTimeNanos.pipe(
@@ -395,6 +458,7 @@ const make = Effect.gen(function* () {
           if (existing[0] !== undefined) {
             return { event: yield* decodeEvent(existing[0].event_json), duplicate: true };
           }
+          yield* assertCoordinatorWriteAllowed(input.requestId, "appendEvent");
           const receivedAt = yield* now;
           yield* ensureRequest(input.requestId, receivedAt);
           const late = yield* fence(input);
@@ -442,7 +506,9 @@ const make = Effect.gen(function* () {
         }),
       )
       .pipe(
-        Effect.mapError(fail("appendEvent")),
+        Effect.mapError((cause) =>
+          isFactoryCoordinatorError(cause) ? cause : fail("appendEvent")(cause),
+        ),
         Effect.withSpan("FactoryCoordinator.appendEvent"),
       );
 
@@ -519,10 +585,12 @@ const make = Effect.gen(function* () {
   const advanceIntentRevision: FactoryCoordinatorShape["advanceIntentRevision"] = ({
     requestId,
     expected,
+    commandId,
   }) =>
     sql
       .withTransaction(
         Effect.gen(function* () {
+          yield* assertCoordinatorWriteAllowed(requestId, "advanceIntentRevision");
           yield* ensureRequest(requestId, yield* now);
           const rows = yield* sql<{ readonly intent_revision: number }>`
             UPDATE factory_requests SET intent_revision = intent_revision + 1
@@ -530,7 +598,14 @@ const make = Effect.gen(function* () {
             RETURNING intent_revision
           `;
           const advanced = rows[0];
-          if (advanced !== undefined) return advanced.intent_revision as FactoryIntentRevision;
+          if (advanced !== undefined) {
+            yield* appendCoordinatorAuditIfPresent({
+              entityId: requestId,
+              summary: `Advanced intent revision for ${requestId} to ${advanced.intent_revision}`,
+              payloadText: `${requestId}|${commandId}|${advanced.intent_revision}`,
+            });
+            return advanced.intent_revision as FactoryIntentRevision;
+          }
           const current = yield* currentIntentRevision(requestId);
           return yield* new FactoryStaleRevision({ requestId, expected, current });
         }),
@@ -549,6 +624,46 @@ const make = Effect.gen(function* () {
             SELECT lease_fence FROM factory_attempts WHERE attempt_id = ${input.attemptId}
           `;
           if (existing[0] !== undefined) return existing[0].lease_fence as FactoryLeaseFence;
+          yield* assertCoordinatorWriteAllowed(input.requestId, "registerAttempt");
+          const credentialStatus = Option.orElse(
+            yield* Effect.serviceOption(CredentialStatusPort),
+            () => constructedCredentialStatus,
+          );
+          if (Option.isSome(credentialStatus)) {
+            const credCheck = yield* credentialStatus.value
+              .assertNotRevokedForEffect({
+                requestId: input.requestId,
+                effectType: "coordinator.registerAttempt",
+              })
+              .pipe(
+                Effect.orElseSucceed(() => ({
+                  allowed: false,
+                  credentialId: null,
+                  reason: "Credential status check failed.",
+                })),
+              );
+            if (!credCheck.allowed) {
+              return yield* new FactoryCoordinatorError({
+                operation: "registerAttempt:credential_revoked",
+                cause: credCheck.reason ?? "Credential revoked.",
+              });
+            }
+          }
+          const budgetEnforcement = Option.orElse(
+            yield* Effect.serviceOption(BudgetEnforcementPort),
+            () => constructedBudgetEnforcement,
+          );
+          if (Option.isSome(budgetEnforcement)) {
+            const budgetCheck = yield* budgetEnforcement.value
+              .checkCanProceed({ requestId: input.requestId })
+              .pipe(Effect.orElseSucceed(() => ({ allowed: true as const })));
+            if (!budgetCheck.allowed) {
+              return yield* new FactoryCoordinatorError({
+                operation: "registerAttempt:budget_cap_reached",
+                cause: budgetCheck.message,
+              });
+            }
+          }
           const updatedAt = yield* now;
           const fences = yield* sql<{ readonly fence: number | null }>`
             SELECT MAX(lease_fence) AS fence FROM factory_attempts
@@ -582,7 +697,11 @@ const make = Effect.gen(function* () {
           return leaseFence;
         }),
       )
-      .pipe(Effect.mapError(fail("registerAttempt")));
+      .pipe(
+        Effect.mapError((cause) =>
+          isFactoryCoordinatorError(cause) ? cause : fail("registerAttempt")(cause),
+        ),
+      );
 
   const bindEmitter: FactoryCoordinatorShape["bindEmitter"] = ({ attemptId, emitterId }) =>
     sql`UPDATE factory_attempts SET emitter_id = ${emitterId} WHERE attempt_id = ${attemptId}`.pipe(

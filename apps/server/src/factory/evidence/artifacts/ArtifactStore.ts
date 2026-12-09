@@ -25,8 +25,15 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../../config.ts";
-import { ArtifactStoreError, ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
+import {
+  ArtifactStoreError,
+  ArtifactStorePort,
+  type DeleteArtifactInput,
+  type DeleteArtifactResult,
+} from "../../b2/ports/ArtifactStorePort.ts";
 import { LeaseFenceVerifierPort } from "../../c1/ports/LeaseFenceVerifierPort.ts";
+import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
+import { DeletionHooksPort } from "../../e/ports/RetentionDeletionPort.ts";
 
 const AMBIENT_ID_PREFIXES = ["snap:", "snapshot:", "ambient:"] as const;
 
@@ -123,6 +130,8 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
   const path = yield* Path.Path;
   const evidenceDir = path.resolve(options.evidenceDir);
   const constructedLeaseFenceVerifier = yield* Effect.serviceOption(LeaseFenceVerifierPort);
+  const constructedBlobBackend = yield* Effect.serviceOption(BlobStorageBackendPort);
+  const constructedDeletionHooks = yield* Effect.serviceOption(DeletionHooksPort);
 
   const storeError = (artifactId?: string) => (cause: unknown) =>
     isArtifactStoreError(cause)
@@ -147,6 +156,14 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
     sha256: string,
     bytes: Uint8Array,
   ) {
+    const blobBackend = Option.orElse(
+      yield* Effect.serviceOption(BlobStorageBackendPort),
+      () => constructedBlobBackend,
+    );
+    if (Option.isSome(blobBackend)) {
+      yield* blobBackend.value.putBlob(sha256, bytes);
+      return;
+    }
     const destPath = safeBlobPath(sha256);
     yield* fs.makeDirectory(evidenceDir, { recursive: true });
     const exists = yield* fs.exists(destPath);
@@ -348,11 +365,30 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
           message: `Viewer ${viewer} is not permitted to read verification artifact ${artifactId}.`,
         });
       }
-      const blobPath = yield* Effect.try({
-        try: () => safeBlobPath(row.rel_path),
-        catch: storeError(artifactId),
-      });
-      const bytes = yield* fs.readFile(blobPath).pipe(Effect.mapError(storeError(artifactId)));
+      const blobBackend = Option.orElse(
+        yield* Effect.serviceOption(BlobStorageBackendPort),
+        () => constructedBlobBackend,
+      );
+      let bytes: Uint8Array;
+      if (Option.isSome(blobBackend)) {
+        const blobOpt = yield* blobBackend.value
+          .getBlob(row.rel_path)
+          .pipe(Effect.mapError(storeError(artifactId)));
+        if (Option.isNone(blobOpt)) {
+          return yield* new ArtifactStoreError({
+            reason: "not_found",
+            artifactId,
+            message: `Verification artifact blob ${row.rel_path} not found in blob storage backend.`,
+          });
+        }
+        bytes = blobOpt.value;
+      } else {
+        const blobPath = yield* Effect.try({
+          try: () => safeBlobPath(row.rel_path),
+          catch: storeError(artifactId),
+        });
+        bytes = yield* fs.readFile(blobPath).pipe(Effect.mapError(storeError(artifactId)));
+      }
       const actualSha = sha256Hex(bytes);
       if (actualSha !== artifact.binding.contentSha256) {
         return yield* new ArtifactStoreError({
@@ -381,12 +417,83 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
     return updated.length;
   });
 
+  const deleteArtifact = Effect.fn("ArtifactStore.deleteArtifact")(function* (
+    input: DeleteArtifactInput,
+  ): Effect.fn.Return<DeleteArtifactResult, ArtifactStoreError> {
+    if (isAmbientSnapshotId(input.artifactId)) {
+      return yield* new ArtifactStoreError({
+        reason: "ambient_snapshot_forbidden",
+        artifactId: input.artifactId,
+        message: `Ambient snapshot ID ${input.artifactId} is not a verification artifact.`,
+      });
+    }
+    const [row] = yield* sql<{ readonly rel_path: string }>`
+      SELECT rel_path
+      FROM factory_evidence_artifacts
+      WHERE artifact_id = ${input.artifactId}
+    `.pipe(Effect.mapError(storeError(input.artifactId)));
+    if (row === undefined) {
+      return { deleted: false, purgedDerivedCount: 0 };
+    }
+    yield* sql`
+      DELETE FROM factory_evidence_artifacts
+      WHERE artifact_id = ${input.artifactId}
+    `.pipe(Effect.mapError(storeError(input.artifactId)));
+
+    const [remaining] = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count
+      FROM factory_evidence_artifacts
+      WHERE rel_path = ${row.rel_path}
+    `.pipe(Effect.mapError(storeError(input.artifactId)));
+    if ((remaining?.count ?? 0) === 0) {
+      const blobBackend = Option.orElse(
+        yield* Effect.serviceOption(BlobStorageBackendPort),
+        () => constructedBlobBackend,
+      );
+      if (Option.isSome(blobBackend)) {
+        yield* blobBackend.value
+          .deleteBlob(row.rel_path)
+          .pipe(Effect.mapError(storeError(input.artifactId)));
+      } else {
+        const blobPath = yield* Effect.try({
+          try: () => safeBlobPath(row.rel_path),
+          catch: storeError(input.artifactId),
+        });
+        yield* fs
+          .remove(blobPath, { force: true })
+          .pipe(Effect.mapError(storeError(input.artifactId)));
+      }
+    }
+
+    let purgedDerivedCount = 0;
+    const deletionHooks = Option.orElse(
+      yield* Effect.serviceOption(DeletionHooksPort),
+      () => constructedDeletionHooks,
+    );
+    if (Option.isSome(deletionHooks)) {
+      const deletedAtMs = input.deletedAtMs ?? (yield* Clock.currentTimeMillis);
+      const hookResult = yield* deletionHooks.value
+        .onArtifactDeleted({
+          artifactId: input.artifactId,
+          projectId: input.projectId ?? null,
+          actorId: input.actorId,
+          reason: input.reason,
+          deletedAtMs,
+        })
+        .pipe(Effect.mapError(storeError(input.artifactId)));
+      purgedDerivedCount = hookResult.purgedCount;
+    }
+
+    return { deleted: true, purgedDerivedCount };
+  });
+
   return ArtifactStorePort.of({
     record,
     get,
     listByRequest,
     readBytes,
     invalidateForSteps,
+    deleteArtifact,
   });
 });
 

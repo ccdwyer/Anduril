@@ -205,7 +205,7 @@ export function createNodeIsolationSystemAdapter(): IsolationSystemAdapter {
 }
 
 const detectWorkerOsFromPlatform = (platform: NodeJS.Platform): WorkerOs =>
-  platform === "darwin" ? "macos" : "linux";
+  platform === "darwin" ? "macos" : platform === "win32" ? "windows" : "linux";
 
 const sanitizeSlotSlug = (slotId: string): string =>
   slotId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "slot";
@@ -223,7 +223,7 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
   const probeHostSync = (os: WorkerOs): HostIsolationProbeResult => {
     const details: Array<string> = [`target_os=${os}`];
     const hostPlatform = adapter.platform();
-    const expectedPlatform = os === "macos" ? "darwin" : "linux";
+    const expectedPlatform = os === "macos" ? "darwin" : os === "windows" ? "win32" : "linux";
     const platformMatches = hostPlatform === expectedPlatform;
     details.push(`host_platform=${hostPlatform}`);
 
@@ -237,6 +237,9 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
       supportsOsUserPerProject = sudoCheck.exitCode === 0 && dsclCheck.exitCode === 0;
       details.push(`macos_sudo_noninteractive=${sudoCheck.exitCode === 0}`);
       details.push(`macos_dscl_available=${dsclCheck.exitCode === 0}`);
+    } else if (os === "windows") {
+      supportsOsUserPerProject = false;
+      details.push("windows_os_user_switching=unsupported_default_one_worker_per_project");
     } else {
       const runuserCheck = adapter.runCommand("runuser", ["--version"]);
       const sudoCheck = adapter.runCommand("sudo", ["-n", "-l"]);
@@ -258,7 +261,7 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
       const dirModeStrict = mode === PRIVATE_DIR_MODE;
       const clipboardOk = adapter.clearClipboard(os);
       const simulatorToolOk =
-        os === "linux" ? true : adapter.runCommand("xcrun", ["simctl", "help"]).exitCode === 0;
+        os === "macos" ? adapter.runCommand("xcrun", ["simctl", "help"]).exitCode === 0 : true;
       adapter.removePath(probeDir);
       const cleanupOk = !adapter.pathExists(probeDir);
       supportsExclusiveInteractiveSlot =
