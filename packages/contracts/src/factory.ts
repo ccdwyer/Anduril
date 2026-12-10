@@ -69,6 +69,7 @@ export const FactoryWaitClass = Schema.Literals([
   "tool",
   "approval",
   "user_input",
+  "scheduler_slot",
   "unclassified",
 ]);
 export type FactoryWaitClass = typeof FactoryWaitClass.Type;
@@ -148,6 +149,8 @@ export const FactoryLivenessPayload = Schema.Struct({
 export const FactoryEvidencePayload = Schema.Struct({
   type: Schema.Literal("evidence"),
   artifactRef: TrimmedNonEmptyString,
+  store: Schema.optional(Schema.Literals(["ambient", "verification"])),
+  snapshotId: Schema.optional(TrimmedNonEmptyString),
 });
 
 export const FactoryUnknownPayload = Schema.Struct({

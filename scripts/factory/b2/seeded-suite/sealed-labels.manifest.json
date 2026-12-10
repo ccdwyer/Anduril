@@ -1,0 +1,451 @@
+{
+  "schemaVersion": 1,
+  "suiteVersion": "b2-7-v1",
+  "totalCases": 40,
+  "webBrokenCount": 10,
+  "webGoodCount": 10,
+  "iosBrokenCount": 10,
+  "iosGoodCount": 10,
+  "entries": [
+    {
+      "caseId": "case-web-01",
+      "platform": "web",
+      "commitmentSha256": "d9a232f46f30ff4433a702ca301e11039cf795ee0fbfd2f380f530b40cf3d0bc",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "5c016933a91e8bc1221be548",
+        "tagHex": "2fda543205e02708d6220a66fa92842d",
+        "ciphertextHex": "e765a05e857445b8820852d77810adbdc39e5f7804b515ea5e74e26754eedd1fbbbedc6a836f524ed567ca42029cb959eb7b901aec892b45d58b88efe8563bd1cfca79e9723f6c1979565fdd70cacce38209afb0a410eeb4267a5ecbe5d0318c33a1049a1b7f32a1ff6b4e0d4c1c"
+      }
+    },
+    {
+      "caseId": "case-web-02",
+      "platform": "web",
+      "commitmentSha256": "da7edc6560177c980faa77d49fe5540946ce7f7ca60601c300cfdff9c30df12f",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "c7a762cb891373ea12c1aff6",
+        "tagHex": "ec36f4ce51dbb10830b65afac8aece33",
+        "ciphertextHex": "ba30eb331ef7d1ef8a48e5bc48fd49bff62d31d3349970b667d015960f8083f1783accd40c3d59436ca03d249fd32dfaedf4743e57ae830031e27efdcdc0397bfd4586ac307af79caf1372ea74c263d741a795a38c7b61d86522f273504aa5b915a46fa53f37a036de9a64385fd25c2a196f3440460d8c0bd07f22758219"
+      }
+    },
+    {
+      "caseId": "case-web-03",
+      "platform": "web",
+      "commitmentSha256": "07f5c99eda31439016a43c1ed601b1d220efafbed19e4203233c76796c17f2f5",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "9f385b548c150354e54fa8d6",
+        "tagHex": "f4e50299776df6dc03a8e2ca353c76ab",
+        "ciphertextHex": "cbbd872673b3dd85fab196fa091a7a98165900b18ee9c57c96da7daa0097823c0c932748e28105615f48438694c7653f9ff008ba644c7d5f24c60729a0c8513c05fbfae90e6feb167593b6625f12aadf8bf33ff549c31c0b3e08f60a380c0f01226a7647daffcaff2d7aa580921d4a73553d3528cca7ab40d8c7ea31765c211367c2ce1e695e"
+      }
+    },
+    {
+      "caseId": "case-web-04",
+      "platform": "web",
+      "commitmentSha256": "7d2fb8a3cdfbe58a8b63d1df882bffd4c8c4e7e7e75d7275ea61b6c09ef5db25",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "b19a2447f9cac924bba46938",
+        "tagHex": "ac327af22b2279e37f4fa16912a38c3e",
+        "ciphertextHex": "4d52524a3ceb51c46cb1e42e4ac8514329fc9b6a829af66f1f6d6cfc70c5ba7444992db9bf3086a523ec6db1c7e74076b932856601000ce3bd6da1da568620232e67f5dcc5c20bcd2d776cea4c5bcaef85f5a7a9d0f4cd07c57b0588152b486d9864ff4f6fb0c066ea0614d8c48e"
+      }
+    },
+    {
+      "caseId": "case-web-05",
+      "platform": "web",
+      "commitmentSha256": "0ba8bc8268c14b56d4b2e8e64542fda5929b78fbb1a7ee9871591c772035c8f5",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "8cebaa59b3a24359e12eeadb",
+        "tagHex": "4b9f8c51cac48285098264c25870c64a",
+        "ciphertextHex": "740f41e05cb5b677629bfcfc8ff980aaecbddb86756b7c03f0b5df5042ef5b1e4114d013f01047c209f58a625f73e7aa616a1949296819a9e7649cd95ba0bbf6a3e5611756db8e9cbd18cf9f861ae959a090ae29f64bcf827296eb05c6e9cf65cd6333142a35fd35cebd195bf724b341b42cec08510d8acfcd7d5171e666108947f7ff4e0865"
+      }
+    },
+    {
+      "caseId": "case-web-06",
+      "platform": "web",
+      "commitmentSha256": "21b7f9517f6686bff5064b4e0e406ebdd6266ef6e113dfbfdf2279e85117f803",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "9cdc9090dc36db5289d1e291",
+        "tagHex": "a59ce77c7737edb095bda956357b614e",
+        "ciphertextHex": "f8597a47ac8bcd2c5e76c22ecea7ac4b43b9fb49f4a1607b9311b2eaf5ac908aee4a9a9984cb52c47b7e491a532116fe40e93e9c4d8417993632af1cdedc79253f11e4932f1fde25beab4b5a481b0a7bdbe93ad92308481d3892008686dfe2944c40abba5be3c568149e3b33f7e0"
+      }
+    },
+    {
+      "caseId": "case-web-07",
+      "platform": "web",
+      "commitmentSha256": "c9695648216786a968914d537ef261580ffc228a321525ef3ce86a7ab6f3a30c",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "c4febdd66c26a9546241c572",
+        "tagHex": "cdff8711e8ba1c09b6650fd3abe7a020",
+        "ciphertextHex": "703c3ee2aab06b5f7a924395d476ba9a03aff37570c48bb903a6bcc490a822d7cab7b39b236206155f96f6a6dd804809ed4d12d3590437756bbb6cd5ba7858d8fb0e0eaac58aa967ee92aff3f8ea9639e6c0482b2be02af7254fd8bd0270e87800430c95a0bb926c96c616315044cdab7143be8f16c034c243bdea37a97784a3e46d8a0283"
+      }
+    },
+    {
+      "caseId": "case-web-08",
+      "platform": "web",
+      "commitmentSha256": "e0a57a05b8ea289a35064d3197c61c0a50b41fdbe9a51863bf8f51214e114f85",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "1c46dbdcb9f41608b30c4fe7",
+        "tagHex": "5223e5b4213f8b336816cf5ce352dfea",
+        "ciphertextHex": "40bb9df58bfc12dc76a81b956179c6102e6379941b20644aedcd552eeb9eb180aa6d690aa08eef2bd053cf6e74a564b8cce5d3f4fdb5c7023896a5ace39f10de0b8b4ab9ccadeaaaea6a204429099c77f7f186426f3456a58d7724f659af74e7e5bf744b85df00cc61cd2176c304"
+      }
+    },
+    {
+      "caseId": "case-web-09",
+      "platform": "web",
+      "commitmentSha256": "500b040ee4aabd7f1b7bf5682a3eeb79a437eb6b27942d08ed8f79f4dc372411",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "b4815bb6e23c7102f4411a18",
+        "tagHex": "63db0a571a318d779ea7afbfd86a6d87",
+        "ciphertextHex": "db48d2bc5c82525fddb61168d9e90128eb9ea4198010823945505988d161c01d36f8b8b16148468dfb5b16d8f2a318ac7ad6ba2e16f64e4beaca53f2563c0bb6143b06199a24b633ee7f4d8538b4e16c9dbb7d6c6c28a4815308aff8521f4c621b2b942ecf8ae686ce727d0964f4f5034d802a5e6df6c34d3744e1f6ac5d3100b15ed644a4bf"
+      }
+    },
+    {
+      "caseId": "case-web-10",
+      "platform": "web",
+      "commitmentSha256": "983ce87e383480a9fe0fab371d0da1c37916522e16e1d9e24c5d5f5c33ebb820",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "90a7c923e2d959c057965fd4",
+        "tagHex": "b70ee6f7b1a8c2bc2da55962514989d9",
+        "ciphertextHex": "9d0ea98361ad8ca752a5cfc8ec702d10d5a92a8fe1c000d12fa233b1e5f4d24764711dcb873b427c82058134ed15d97825be32b454e18fa41cec92231b7def16431587a64340e5d093667135c4b235372857faca2a33c635a2cff50496f5779e91e33ad2e8ce462e69892ad1a56d"
+      }
+    },
+    {
+      "caseId": "case-web-11",
+      "platform": "web",
+      "commitmentSha256": "334910e2aff0207e7c95432a3b3a2179f15fbebebf6bb87e71fa599de89c4520",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "2b5479634e14448acbfd31ad",
+        "tagHex": "76b3c42892bb21900c051b64cd9a845c",
+        "ciphertextHex": "bdb98a08347ac1a6729d229ff8ac64f2706e4dba786b372451f7cf68149513498237029cebf73fed9f2505bc07497a4572f1a4a23a09870bdb0c33af9255576695c3c5aba63cc8fe3d1f2faa29b331309aaff6a701b4fdd7f4b18c9c9ce0e2c1cee3799ccf557d00ecf2b88d8b29ae0002d41d1b3ebf33f0b0300b4991ae8eb4fa206773c8"
+      }
+    },
+    {
+      "caseId": "case-web-12",
+      "platform": "web",
+      "commitmentSha256": "c706f73ac63606a1b10859d383a9b70182cd5110f8cb6e197f45e1463ffdca4d",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "408723adc191b9542a05c531",
+        "tagHex": "0be6395e68d9424675fbace6c4ea12e2",
+        "ciphertextHex": "050f8e1ad6730ea97b698ddc092bcfff0392a79c292b95c28564e00ee1992da7445c5dd79fb3af05900fc0425ff054909587ed7384dc5f31014f3fad3244db77e9ce063dd1a06ffa0352ca723a896d58a9edc60ec7228131b0ec65dc89de4ec725cbab4be9f66241bbe8e2f328b3"
+      }
+    },
+    {
+      "caseId": "case-web-13",
+      "platform": "web",
+      "commitmentSha256": "5bbefe804e1de3269d5641c4fc7b5d1e5239a55653ef76311e4279c8bef365de",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "990cf580428098a3c9d51809",
+        "tagHex": "ab19f8baf16c85691bd51467f24789d7",
+        "ciphertextHex": "9925d705d36010f5fbb492eb78424db0a63d6c11d9c2ece977e4dee01fa95a22fe1e728b1342728d94d8ba6fe9aff456ab0428c997a51146080168656cf201a0f46cb177c912f634a74875f76e12235aa71ccaa75d6feebeb2ee9c1bc03d581048bfec8d3cf4f3950086dea7b3b591943beed4430e426dc1d608060b8aa8acff2b754ffd45"
+      }
+    },
+    {
+      "caseId": "case-web-14",
+      "platform": "web",
+      "commitmentSha256": "d2848d9cd8409beecf8109222851b6f9d034742f4da19a20bd153c896e3f2e0a",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "33fc3e8b4e025d76d7f15742",
+        "tagHex": "e3e9b2aec230d45b21d425514208cf1f",
+        "ciphertextHex": "dc6b3ad139eaccb5d24cc166dcfd52ab92d827f37aab706cec92571afeb087144d83164d8a6e698dc0cd0cbacf37aa8a4df3748173d110e4ec2ddce557752c16e39d4d301309210fb085eae0f8b69c7c84fce8e7e1290d92cf3cde678a7491d34552067e8b4cad80c9d02164c4b1"
+      }
+    },
+    {
+      "caseId": "case-web-15",
+      "platform": "web",
+      "commitmentSha256": "3acbf6669908575be54f4f3b6c8b4a52759461dc460c296b6f28ca0442a7a5a4",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "ca3799fed84c3c59da022a48",
+        "tagHex": "0629e70b8e110d581dd52b7000f076d2",
+        "ciphertextHex": "5cb5b68b37dfbd9ab9b6b987d6797b82f2c7a9031f32afffc38e9e5e02179ff68f5f35008ca977516c2a4380c8fd1c26fb82439e722e8073b033c919e1ad9bed055bdae2aaa248177ffe20136c8dd6733eda348bfbf9b2e7e97a2e08551d55e0a932395372cabd6127325c3fe63e03401c050f27b7a4d475cd6628390b815a1b4ee2a86954f636abf828e7"
+      }
+    },
+    {
+      "caseId": "case-web-16",
+      "platform": "web",
+      "commitmentSha256": "2f5907dae2d5ba00a96b11720ad38ddd740234625bdbd5927f2b387ee0b2bcd9",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "766b758ad3b2ace782976a03",
+        "tagHex": "77d32d83aae38046b19e640714c3da49",
+        "ciphertextHex": "41c7dc93dda801f3a581c05d6eeedc6ac03669b49995e4f5fb7260acdbe318ae51602465129d17959c2ef4801fbd57a0213c32f8952aa0cc834281ea522e28cbd353edbfef5818c452a74055b939da7d99b435d28346a9c4425690f5e6bd900cfb6b74564743a1c816a11e611138"
+      }
+    },
+    {
+      "caseId": "case-web-17",
+      "platform": "web",
+      "commitmentSha256": "e97b8e841c6cc13857839ad6c5e49dd3113c7faaf6e2720c7c65b98a147e5f6e",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "c4c3e0f0b901e96ae494f878",
+        "tagHex": "f14a233b67383209aa27899bb24e29a8",
+        "ciphertextHex": "9e613b3e16fedb40a532a72372e6b98ba6ba12b626517f4bedac117f8aa053e9d0f902fd39602d1dc4225b948a0defe18b8a8b2639e211f436af4628ec4934a8155451719d56c12f2a976501d5672e6c8a0bb62d9700ec767ee215ebb734d4338a02166dda962735376c015dfd79b8a8361575b42049604b2ce11151a1ebb3e572518a1b92664d43"
+      }
+    },
+    {
+      "caseId": "case-web-18",
+      "platform": "web",
+      "commitmentSha256": "0d093bd43ae7ca614d1c10da0cf22e45a74e9fbff45135baa51d8fa3d92dc3fd",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "07c4e0a233b8a1724f2926f0",
+        "tagHex": "4dd281e4facbdb8384baf65b5b28f771",
+        "ciphertextHex": "97933d28fd4492e56b53a33a992799b455ecf028e33b43ee87b2e66fe4c302c5d645e86ae39b313de2962f289b4949f2475c690092ebbc0db32f4e4f1b1dc040d44036632036f2b3905146afacd8c2f90adb5cd27f21ed29dd46364fdb3b57995d1f260fa08b70e6e9309155e5fb"
+      }
+    },
+    {
+      "caseId": "case-web-19",
+      "platform": "web",
+      "commitmentSha256": "5064d60fded0d47db8137dd41ef2da899ba16b7da37858fcb804a36ffb6c90ae",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "c2fc4dbdbf478d20d4e47504",
+        "tagHex": "aec00784b576b648faff800c68e5819f",
+        "ciphertextHex": "b4b03bd953d5db871f0c66aa722000dd8a2b53cc1c881b0f59f60a6401a5d6d9f8560d38685f1bf16e35efd917d711a34e25fab22558da1c57e590f5b2096b4d3bdb36aa1b4408a088044f576ed298ddb4d2ec08d51854cac68330aa2c0923020a2ffbee0d6c8044efd1b1c98e52ce103b15b157ba89960779eb5faf420784d4a413c619cde7"
+      }
+    },
+    {
+      "caseId": "case-web-20",
+      "platform": "web",
+      "commitmentSha256": "b392e28ba4ccf87cfeaef7a4a59b94ef65bca49473a5e96e5440d7b27bdd583b",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "68ba43a41dfb7f9e79ed8eae",
+        "tagHex": "6a271116a52a5736e3e4260263fb48f1",
+        "ciphertextHex": "41ca73ff635f156d0c628c9a2591fc432dd11da765cd236955968fa8badb75cdb9f93137c066c652ec0cad4c9c0442092bed7e4b80d96dfee42e89cfa72f6eee24db8552ef01b1673d5c4839f5c77442873884133f1db8d34babaa07bd645856a6259f21eae5e8e1ee96169c5371"
+      }
+    },
+    {
+      "caseId": "case-ios-01",
+      "platform": "ios",
+      "commitmentSha256": "755fc58561e9a2531c02a41aef11e14b63376ad4855d1f79210a1102a8b779a0",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "6c0e772e55c0a16037a0de8a",
+        "tagHex": "5919cb280fc3902c88e2683814a0d7c4",
+        "ciphertextHex": "922ec13209c6a6ab574763174bc6b475248851f7d077bbb2ee6f7935b16b69b8e7be641e642754df179f8d060c91f215352194a947f235cfc47de7b86df286dd0c3f51a4d8c9a0a50bb2763868f94a0a9421bdc2ff801e37ae8b93d3144bb58e6405a777e8c3073eeebb4b69c12b35d68b6d7af959b19a1da7682e3fb03b"
+      }
+    },
+    {
+      "caseId": "case-ios-02",
+      "platform": "ios",
+      "commitmentSha256": "46af7dab8af7ad005aae91245b91d1d4266cef082d41d951399bee8e4ec88032",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "e3cd17d21c600cbed927a5ad",
+        "tagHex": "2be0c76ce74b6f08a568780e02f9b6e8",
+        "ciphertextHex": "d40b75f96e2eb35713f58e87bfff27a6b78103508ce4c59c0c40bbb7f2f62c43fc58c60f49f613d8587f3546532bf01d1752021f573d636ecb451b0bb619a2e1ce30908fde36dc39c479a6896bfd55eadaff7c84d234bf9d43930ae539348306af7ac934921c5c434ac13c787068"
+      }
+    },
+    {
+      "caseId": "case-ios-03",
+      "platform": "ios",
+      "commitmentSha256": "798aa65fa3c91e677fc2d6114f6241b0709169a94316b6e9d15af1ae32ffd01c",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "1a772ce2e6db24ef81e87b7b",
+        "tagHex": "9e471acaa36023ec85e7a16371989faa",
+        "ciphertextHex": "b2d0f87289ce10a43c7e9ed48a732e137791ba9a34ab87a9925dd899e18b1d0c83ab4673ba5fe5bec5ea69ccd2349974358554a8bc9d515b3a16223d06a22875b2a72b20d7655255a760f6976aa0da8ec707df695ae170884b49b239d1c1a02dbf92066e4d0290eb5089c63588d0"
+      }
+    },
+    {
+      "caseId": "case-ios-04",
+      "platform": "ios",
+      "commitmentSha256": "db31dc625b8c2312ff67d077fb874b35dd0b8cc66fc0f62ffae6f62a9046db8c",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "d4d4f605edf70ace6cfe1bbd",
+        "tagHex": "c28cf977daebdc3e8c7ced69a475f02d",
+        "ciphertextHex": "eb1cda050bcbe1c8e3a65dde21597f2d265465fd80141705746e648877999cc13dcf3fa7c8cdf98ef2bf0f147af4bdd9ba6253a6b13e4f9f2949e9a471ea1b66f9342e30769c641eea75151619ebd74438836341235fee8d6871aa87a1e5380e5a8c0df8bbe1b53a49b567418d679c755f204fe5ffc1cb8073d2787cc13acb4ba3826181a3fa"
+      }
+    },
+    {
+      "caseId": "case-ios-05",
+      "platform": "ios",
+      "commitmentSha256": "352acc9765f77bc648f7e222ae7c6e969d7235b7b5951e429d899f0a4b288197",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "55f25b3f03870aee6594ca4e",
+        "tagHex": "bdea96aa413ca1b7e6c7ca7d551c4a83",
+        "ciphertextHex": "1f444c3c6628c6c77242b6cd246b061e8eb75e3bf6fb60ebfd312b4ee5ae255cb8f7320e827d8d8518b2fc8eaef5649b1695f6839a726c7ec671b5e2d7578c397a049bb9e3d9896a648f3f8623585fec765c98f27f4fc0a34a337b5d8b7aa6d7c7b68cbde7dc543e8c5c3e9e489ccfe1a0a45c7b95e0dc9e6965c22e9930af5ed9b50b420c3f"
+      }
+    },
+    {
+      "caseId": "case-ios-06",
+      "platform": "ios",
+      "commitmentSha256": "1d46c1bf890a0a2b6b4c8c35b01811f1d30c4513c7e84e62032f895119e24f92",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "e1490fab58be54b813ca2f12",
+        "tagHex": "9f64ef9a9d39233261d00109fc909a5d",
+        "ciphertextHex": "ddc38c52eaba9847e517c30581d22af3c0151c742222e80796168a121ae7721a9a58780804a3ec8810354744d255e6e71aec44323324c1431517c07616902cdbc9afff7c49cd9e6f7dc2e02190cf210e6028403cb94c141cd6899d37ea62e4b8c2dd4e67c4246c6cd7f1d397ae78"
+      }
+    },
+    {
+      "caseId": "case-ios-07",
+      "platform": "ios",
+      "commitmentSha256": "639537b23d80bc89213fed71fe1e2bb4528cf28aa38e039419e3b4f04e3cdf1b",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "c817269016fa3035de9a31c8",
+        "tagHex": "244c8009883f41e97ca25ba3c2512e64",
+        "ciphertextHex": "bf1a89d45220f6d4641f9312fe2e1adbebb63580fb4306a2bbbffca5f3ffcb6f334b5b174fdf48ff27cf8effdbde17f9200c06050a5083eedb2f53e647a955a0cdac2721b285cc39f09ab17dc255aabe3863ea44a153273d56fb8f98b3c85d6da2a95d5cf9c4400ec7210eb2bf7c"
+      }
+    },
+    {
+      "caseId": "case-ios-08",
+      "platform": "ios",
+      "commitmentSha256": "4fe56fa433f43237bc9b7c1323dd3a9909c17fdec377de265d368ce7c671cebd",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "f9346732f376303b446d3a8d",
+        "tagHex": "4fb206556694019d6a7c3cb83969ffea",
+        "ciphertextHex": "35c00668aa973b36d81bb940b4545f96f393dd91bd0189364b7cbf0a678b66509c1e2e590982eef44c419814fa63f0a6bcf8d746e92023beba686c6da8d2f80ebac81d905179b8cf62a20e11c922cc0e57500065b87cb17769f75219c7eba34a0880749d92e837ecd986ec222f46690f786be6061797d5b8b4ce1cbb1e46596eedbd8b5afe"
+      }
+    },
+    {
+      "caseId": "case-ios-09",
+      "platform": "ios",
+      "commitmentSha256": "e87443f03cdec4ee9ec159fe00cbde25814ee01ef971097638797c5a788d3417",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "2d0a81909c0350e2d0b1261b",
+        "tagHex": "31198ad48b067b037d49914ff3ab8392",
+        "ciphertextHex": "ff15149d13ac0f570cb34dd23ac038df5fc4c7bac7ff6f08216fa4856eaa0888ce0b003d0aece64792f1be97d90a4f8425c65ac1cd3d6f28dd024201b9f396549a49775c2177b7134e165006c23030382e2bc7966a508a83d3fa401cb9a00ba4188020cf5148bcacd1e8c20973f2abad804ac03ed8470a5a83e47d3f6f24bd0c506334a416b7"
+      }
+    },
+    {
+      "caseId": "case-ios-10",
+      "platform": "ios",
+      "commitmentSha256": "72e13cc8016350771069b391d7902b1f82252c59938c34ab1dc3d219f4f87a28",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "913f3ee2f42147096786dc80",
+        "tagHex": "7faba29e1f32d92411317e4af8db7798",
+        "ciphertextHex": "7b0532c52c4c0e56a86d45382d604173edbd379f10ed5345ae26e54d6e8b1e5ada27e5a117117f7a93cd925c19db29f043a0ce061b2262657697a29428fe74d0fa5dfbb0b2e7c638cc2a240c65721159a34d63e4abc5f92c00ef01f1cfc624648b1371cf5ae6fced5b53c113a635"
+      }
+    },
+    {
+      "caseId": "case-ios-11",
+      "platform": "ios",
+      "commitmentSha256": "4e478ed40dcac1706021abf8ce75484cbebd9db3a0a3a4b9f539d4c2c2c63795",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "aa1b53f8227ef5c5601ec50c",
+        "tagHex": "dee108dc2aff15593a85f49408bca237",
+        "ciphertextHex": "a26ad01ef8bc42e1ae2e15ea7dc07cc538034c1d80bc40dc6cccdd463ddfd8ed315a5139c159228c6d6313adc33c9dfbc1d1da659b3f075e47ac3d8c9d44f2da836866d96b40c5c60f5a64addce4c48292e177e1ce6f4119484f110cc7b4e77ea764b8709020b48c5ecb254b032812bfbb56a1ade7939ffdd327fe82261ae96d64059cb6c2"
+      }
+    },
+    {
+      "caseId": "case-ios-12",
+      "platform": "ios",
+      "commitmentSha256": "4034cea2b17ce188d3277d3c8b81430cb2bc0467eb43df06c279481d6aa656a7",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "e800b6c25f6d119921f389a1",
+        "tagHex": "f8e340b9654f24b958cfb431de100a08",
+        "ciphertextHex": "ced34009fc445fa64dbc851fa329a5807480add52994a87ce0bb9d0fc017469f402b548ef592112aaa4fe72715c6555e3998c69959c3291625be2aaed96044cead0258c812f5af56e3a7f20969130edc7f6c22903d2e55fb18923638f1a2ed44b1b1447999e455fb61275f7adce6"
+      }
+    },
+    {
+      "caseId": "case-ios-13",
+      "platform": "ios",
+      "commitmentSha256": "2572e12aa448a94c0f1a7a138b3adfa2e3ab4f8f623a3c620365cbcd525710e2",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "cc4398895969a6bb77e3dce5",
+        "tagHex": "b293bd97b546a2204e007931b44c082a",
+        "ciphertextHex": "48ada2d98a58ca3b22cdea3da11e2d17ba9292b29afd94c946f5d0c557ca476ab34783eca55c657d0479b32356ff0eaac156d50d3c97eb9d32e1dbefd59ecd7491945b0a52e9a461c58ce3f0f4869f89891f1b987f04e63e5a8a96c0c0c9ce8802a95b2cd312e09ea3bf306f1f11"
+      }
+    },
+    {
+      "caseId": "case-ios-14",
+      "platform": "ios",
+      "commitmentSha256": "b302b785ae290bc3957db84e8be351db1ba68b9661ab7aaf8b033c5119a3af98",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "321a4aaa9e5c8cfaf1d52e89",
+        "tagHex": "c0fd403bcb6575f6fdf698cd1912c305",
+        "ciphertextHex": "7d9a139b09b4b455626bc7376aef728b528a760e53315a659e9cd28ec92d55ec5c59792136ab736c9f9a95be3892325f7680ac12ec96ece7f369d728f10e626559c99e785bc442044bfae27436e55d3b24550b9d61f1d933e8ec2b12cc8964332b89a5bd4912b24c037d1ea1cd16849e5c3ddacf5b9e582a39029b981ee1d6b4d3e9fb6fb1"
+      }
+    },
+    {
+      "caseId": "case-ios-15",
+      "platform": "ios",
+      "commitmentSha256": "68eeb6dcc4f6d81e3efb9a83efe28e03b3ab311e9fa87d417910cd11e9157415",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "15ad87b24f407b5b1363c149",
+        "tagHex": "36d027946adef0cb146d3da7ff8dbfcf",
+        "ciphertextHex": "a0295f1f37114f64c2443d1df79a4573286015cb4d464ea796f8413998fb61a3f7d05aa684d516ae17fd8268517d327438358166ebe76827f3137c0da18871f21add4d24620a6629c27affa05a4078a18f5c19b391dc10be7f00ea2cc267c425b3a3f59d9cbbb84c4096d3a3f8f5b0ce6193357712ce1a5592363cc32dd44759857820540b31710426ef77"
+      }
+    },
+    {
+      "caseId": "case-ios-16",
+      "platform": "ios",
+      "commitmentSha256": "69efdc31bb0bcb4de79e7ded917065f2bf1da63d8393922cde536eb5b2e518ae",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "f77d130f5558b60c6a38b618",
+        "tagHex": "1f22e6cd6b45aa88e2a3d8afdf4443e6",
+        "ciphertextHex": "30e026dc8a4d56f22fe8c556189b73efe1f11e3d19824f6840f679775d08db31f54df14c8ee9410b70fc04ce655ed06cc0bdd0680c616aa13c69d58b10e83ee8871014406d1bfa0f3e28061a348e3be2cb6711b7dc47ded85a8a9db3c73ba19c06fe8f45896de577a8ffe84d0ea7"
+      }
+    },
+    {
+      "caseId": "case-ios-17",
+      "platform": "ios",
+      "commitmentSha256": "5a2161643eea48912e277a266a16093b656397e8793e0eced2de62ae22792937",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "96da3561100bb9d523209201",
+        "tagHex": "2033169c5ef40dbd6a4d6b789b3f907c",
+        "ciphertextHex": "5eba05f1edf14519638a2d9ca3f62c1fc32fb337211abcb0064dffdbc1ee5448c1d57038273ca0f503f7b4bf6fb7fbb03c5abb2263534e54aa0f92db7a8d5d469162b8bf2c2493e0126d1869d9d1812f1c58b801282f6b80a5e000b019e5606df823ea358ce201cc3fbb129c250b4a364745240743c570bd5640af784c3420c9d5feb0c2226ea3a1"
+      }
+    },
+    {
+      "caseId": "case-ios-18",
+      "platform": "ios",
+      "commitmentSha256": "4b16edbb290b1a3b7f89de0dfce3f616d72c8e185311c9485b6e5d103afb8b5d",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "147fd5127c5b8bb8fec696e4",
+        "tagHex": "487f057cb08e6c24178a2c4dcdbf72d4",
+        "ciphertextHex": "40effd0566ee563ebe27cd6216ded100cefec3534009a7f023545f9161eb04d6d169dc91c51f26bd46e47e9965e89abc89fab49f951669917360eba21767878687c8611e7fc3b1e4a45ef6c894142c4316c05b4111b13e2778d7a3de876e02c48c6b54515d01700d72486bcea9cc"
+      }
+    },
+    {
+      "caseId": "case-ios-19",
+      "platform": "ios",
+      "commitmentSha256": "7b100235dc8c62d05dbba4b71a48709979b3f98cfa056c948d2d23c993d38ff2",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "950d0298b857a0a617a169d3",
+        "tagHex": "c51b319b7050fa989654316c9ff2c40b",
+        "ciphertextHex": "8504686cc4af916dfe13b3494b11f993473bec84683cb9f0e6cc8abcaaeeb54457debf3924c3b663bca7a748b475e2c53207d55767555f44aa28e4d5f7cbbc26c9154c4ebb7484348751f763fd8367c781f227bc6cf30609a2e2a34f042c0fe59c2681f31b2ca25548e1939bedcb"
+      }
+    },
+    {
+      "caseId": "case-ios-20",
+      "platform": "ios",
+      "commitmentSha256": "4361bcdd0b3bed957beb755e2b962d33843f7038f0fe11c4f8f1c1744bd2e0ed",
+      "sealedBox": {
+        "alg": "aes-256-gcm",
+        "ivHex": "6bd50ca6725ae6dd67b20ba7",
+        "tagHex": "e7e776febabc18ed910053e7f90b6c5b",
+        "ciphertextHex": "c64e73b081d12ecae8d95c0a7ebdafbd604d5be0fbac1db0a634186b4416cd2321a44e99f2b552e59a52eeb3528c2c73c690da3441b4a7b4c07842d9164fadada89d7b4d21e4ab262ad824ebbe939f7038286a7642acd1c951cda58197a4a277d6ba7d53a835e4c319a5f7e58ca64a1cf05ae9121b7d8cba7d189d38415c107eb41585616683"
+      }
+    }
+  ]
+}

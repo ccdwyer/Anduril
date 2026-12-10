@@ -42,6 +42,8 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { FactoryTurnHooks } from "../FactoryTurnHooks.ts";
+import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import * as SteeringRpc from "./SteeringRpc.ts";
@@ -2745,3 +2747,118 @@ it.effect("shows unconfirmed continuations and a withdrawal that came too late",
     assert.isTrue(late?.status.withdrawnTooLate);
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
+
+it.effect(
+  "R2-S1-01: enforces ProjectRolePort isolation across all SteeringRpc methods and restricts setControl to globalOperator",
+  () => {
+    const { upstream } = harness();
+    const roleStore = makeFakeProjectRoleStore();
+    const projectA = ProjectId.make("proj:steer-a");
+    const projectB = ProjectId.make("proj:steer-b");
+    const pmAlpha = SteeringAuthorId.make("pm:alpha");
+    const pmBeta = SteeringAuthorId.make("pm:beta");
+    const globalOp = SteeringAuthorId.make("op:global");
+
+    const alphaSession = { subject: "user:alpha", scopes: operate };
+    const betaSession = { subject: "user:beta", scopes: operate };
+    const globalOpSession = { subject: "user:global-op", scopes: operate };
+    const unmappedSession = { subject: "user:stranger", scopes: operate };
+
+    const roleLayer = Layer.succeed(ProjectRolePort, roleStore.service);
+    const fullLayer = layerWith(SteeringIdentity.layer, upstream).pipe(
+      Layer.provideMerge(roleLayer),
+    );
+
+    return Effect.gen(function* () {
+      roleStore.registerPrincipal({
+        subject: "user:alpha",
+        actorId: pmAlpha,
+        displayName: "PM Alpha",
+      });
+      roleStore.registerPrincipal({
+        subject: "user:beta",
+        actorId: pmBeta,
+        displayName: "PM Beta",
+      });
+      roleStore.registerPrincipal({
+        subject: "user:global-op",
+        actorId: globalOp,
+        displayName: "Global Operator",
+        globalOperator: true,
+      });
+      yield* roleStore.service.setRole({ projectId: projectA, actorId: pmAlpha, role: "owner" });
+      yield* roleStore.service.setRole({ projectId: projectB, actorId: pmBeta, role: "owner" });
+      yield* roleStore.service.bindRequestProject(requestId, projectA);
+
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      yield* seed;
+
+      // Unmapped session and cross-project PM cannot read composer state or send/stop.
+      const unmappedStateErr = yield* Effect.flip(
+        rpc.getComposerState({ requestId }, unmappedSession),
+      );
+      assert.include(unmappedStateErr.message, "not_permitted");
+
+      const betaStateErr = yield* Effect.flip(rpc.getComposerState({ requestId }, betaSession));
+      assert.include(betaStateErr.message, "not_permitted");
+
+      const betaSendErr = yield* Effect.flip(rpc.send(sendTo("cmd:beta-inject"), betaSession));
+      assert.strictEqual(betaSendErr.reason, "not_permitted");
+
+      const betaStopErr = yield* Effect.flip(
+        rpc.stop(
+          { commandId: CommandId.make("cmd:beta-stop"), requestId, stepId: stepOf(root.thread) },
+          betaSession,
+        ),
+      );
+      assert.strictEqual(betaStopErr.reason, "not_permitted");
+
+      // Project A owner CAN read state and send.
+      const alphaState = yield* rpc.getComposerState({ requestId }, alphaSession);
+      assert.strictEqual(alphaState.author, pmAlpha);
+      const sent = yield* rpc.send(sendTo("cmd:alpha-ok"), alphaSession);
+      assert.strictEqual(sent.commandId, "cmd:alpha-ok");
+
+      // Project B PM cannot withdraw, confirm, clarify, or escalate Project A's command.
+      assert.strictEqual(
+        (yield* Effect.flip(rpc.withdraw({ commandId: sent.commandId }, betaSession))).reason,
+        "not_permitted",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(
+          rpc.confirm(
+            { commandId: sent.commandId, seenIntentRevision: FactoryIntentRevision.make(0) },
+            betaSession,
+          ),
+        )).reason,
+        "not_permitted",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(
+          rpc.clarify({ commandId: sent.commandId, classification: "immaterial" }, betaSession),
+        )).reason,
+        "not_permitted",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(rpc.escalate({ commandId: sent.commandId }, betaSession))).reason,
+        "not_permitted",
+      );
+
+      // setControl: even a project owner CANNOT freeze the whole deployment; only globalOperator can!
+      const alphaFreezeErr = yield* Effect.flip(
+        rpc.setControl(
+          { mode: "freeze", reason: TrimmedNonEmptyString.make("project owner freeze attempt") },
+          alphaSession,
+        ),
+      );
+      assert.strictEqual(alphaFreezeErr.reason, "not_permitted");
+
+      const globalFreeze = yield* rpc.setControl(
+        { mode: "freeze", reason: TrimmedNonEmptyString.make("deployment maintenance") },
+        globalOpSession,
+      );
+      assert.isTrue(globalFreeze.changed);
+      assert.strictEqual(globalFreeze.mode, "freeze");
+    }).pipe(Effect.provide(fullLayer));
+  },
+);

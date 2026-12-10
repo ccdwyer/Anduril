@@ -11,7 +11,11 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  OrgBudgetId,
+  ProjectId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -22,6 +26,14 @@ import * as Stream from "effect/Stream";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
+import { AuditLogPort } from "./e/ports/AuditLogPort.ts";
+import {
+  BudgetEnforcementPort,
+  BudgetEnforcementPortError,
+} from "./e/ports/BudgetEnforcementPort.ts";
+import { CredentialStatusPort } from "./e/ports/CredentialStatusPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "./e/ports/ReadOnlyRecoveryGuardPort.ts";
+import * as AuditLogStore from "./ops/audit/AuditLogStore.ts";
 
 const requestId = FactoryRequestId.make("thread-pm");
 // Coordinator-owned: open on first use and carry targets only for attribution.
@@ -429,5 +441,181 @@ it.layer(NodeServices.layer)("FactoryCoordinator restart", (it) => {
         ],
       );
     }),
+  );
+});
+
+it.layer(layer)("FactoryCoordinator S1-19 emitter & clock safety", (it) => {
+  it.effect(
+    "fails allocateSourceSeq with typed stale_emitter on unknown emitter or wrong epoch",
+    () =>
+      Effect.gen(function* () {
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+        const unknownErr = yield* Effect.flip(
+          coordinator.allocateSourceSeq(FactoryEmitterId.make("session:never-opened"), epoch(1)),
+        );
+        assert.strictEqual(unknownErr._tag, "FactoryStaleEmitter");
+        if (unknownErr._tag === "FactoryStaleEmitter") {
+          assert.strictEqual(unknownErr.reason, "stale_emitter");
+          assert.strictEqual(unknownErr.currentEpoch, null);
+        }
+
+        // Open epoch 1 for a bound runner attempt, then verify epoch 1 allocates and epoch 2 fails.
+        const seqAttempt = FactoryAttemptId.make("attempt-seq-check");
+        const seqEmitter = FactoryEmitterId.make("session:seq-check");
+        const seqStep = FactoryStepId.make("step:seq-check");
+        const fence = yield* coordinator.registerAttempt({
+          requestId,
+          runId: FactoryRunId.make("run-seq"),
+          stepId: seqStep,
+          parentStepId: null,
+          attemptId: seqAttempt,
+          label: "Builder",
+        });
+        yield* coordinator.bindEmitter({ attemptId: seqAttempt, emitterId: seqEmitter });
+        yield* coordinator.appendEvent(
+          handshake(1, 0, {
+            eventId: FactoryEventId.make("seq-check-hs-1"),
+            runId: FactoryRunId.make("run-seq"),
+            emitterId: seqEmitter,
+            stepId: seqStep,
+            attemptId: seqAttempt,
+            leaseFence: fence,
+          }),
+        );
+        assert.strictEqual(yield* coordinator.allocateSourceSeq(seqEmitter, epoch(1)), 1);
+        const wrongEpochErr = yield* Effect.flip(
+          coordinator.allocateSourceSeq(seqEmitter, epoch(2)),
+        );
+        assert.strictEqual(wrongEpochErr._tag, "FactoryStaleEmitter");
+        if (wrongEpochErr._tag === "FactoryStaleEmitter") {
+          assert.strictEqual(wrongEpochErr.reason, "stale_emitter");
+          assert.strictEqual(wrongEpochErr.currentEpoch, 1);
+        }
+      }),
+  );
+
+  it.effect(
+    "re-anchors coordinator.now when wall clock diverges > 5_000 ms from monotonic clock",
+    () =>
+      Effect.gen(function* () {
+        let wallMs = 1_700_000_000_000;
+        let monotonicNs = 10_000_000_000n;
+        const liveClock = yield* Clock.Clock;
+        const driftingClock: Clock.Clock = {
+          ...liveClock,
+          currentTimeMillis: Effect.sync(() => wallMs),
+          currentTimeMillisUnsafe: () => wallMs,
+          currentTimeNanos: Effect.sync(() => BigInt(wallMs) * 1_000_000n),
+          currentTimeNanosUnsafe: () => BigInt(wallMs) * 1_000_000n,
+          monotonicTimeNanos: Effect.sync(() => monotonicNs),
+          monotonicTimeNanosUnsafe: () => monotonicNs,
+        };
+        const coordLayer = FactoryCoordinator.layer.pipe(Layer.provide(Sqlite.layerMemory));
+        yield* Effect.gen(function* () {
+          const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+          assert.strictEqual(yield* coordinator.now, 1_700_000_000_000);
+          // Small wall skew (<= 5_000 ms) stays monotonic.
+          wallMs += 2_000;
+          monotonicNs += 100_000_000n;
+          assert.strictEqual(yield* coordinator.now, 1_700_000_000_100);
+          // Host sleep: wall clock advances by 60_000 ms while monotonic clock does not -> re-anchors.
+          wallMs += 60_000;
+          assert.strictEqual(yield* coordinator.now, wallMs);
+        }).pipe(Effect.provide(coordLayer), Effect.provideService(Clock.Clock, driftingClock));
+      }),
+  );
+});
+
+it.layer(Sqlite.layerMemory)("FactoryCoordinator S1-03 & S3-06 guard enforcement", (it) => {
+  it.effect(
+    "refuses registerAttempt fail-closed on budget exceeded or failing budget store and writes audit rows",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        let budgetMode: "exceeded" | "store_failure" | "allow" = "exceeded";
+        const stubBudget = Layer.mock(BudgetEnforcementPort, {
+          checkCanProceed: ({ requestId }) =>
+            budgetMode === "store_failure"
+              ? Effect.fail(
+                  new BudgetEnforcementPortError({
+                    reason: "store",
+                    message: "Simulated budget SQLite I/O failure",
+                  }),
+                )
+              : budgetMode === "exceeded"
+                ? Effect.succeed({
+                    allowed: false as const,
+                    scopeKind: "request" as const,
+                    scopeId: requestId,
+                    reason: "max_turns" as const,
+                    message: "Request turn budget exhausted.",
+                    usage: {
+                      budgetId: OrgBudgetId.make("budget:test-req"),
+                      scopeKind: "request" as const,
+                      scopeId: TrimmedNonEmptyString.make(requestId),
+                      projectId: ProjectId.make("proj:test-coord"),
+                      requestId,
+                      cap: { maxTurns: 1, maxCostUsd: 10 },
+                      spentTurns: 2,
+                      spentDurationMs: 1_000,
+                      spentCostUsd: 0,
+                      exceeded: true,
+                      exceededReason: "max_turns" as const,
+                      updatedAtMs: 1_000,
+                    },
+                  })
+                : Effect.succeed({ allowed: true as const }),
+        });
+        const stubRecovery = Layer.mock(ReadOnlyRecoveryGuardPort, {
+          assertWriteAllowed: () => Effect.succeed({ allowed: true, mode: "normal", reason: null }),
+        });
+        const stubCreds = Layer.mock(CredentialStatusPort, {
+          assertNotRevokedForEffect: () =>
+            Effect.succeed({ allowed: true, credentialId: null, reason: null }),
+        });
+
+        const sqlLayer = Layer.succeed(SqlClient.SqlClient, sql);
+        const auditLayer = AuditLogStore.layer.pipe(Layer.provide(sqlLayer));
+        const guardedCoordinatorLayer = FactoryCoordinator.layer.pipe(
+          Layer.provide(Layer.mergeAll(sqlLayer, auditLayer, stubBudget, stubRecovery, stubCreds)),
+        );
+
+        yield* Effect.gen(function* () {
+          const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+          const audit = yield* AuditLogPort;
+
+          const exceededErr = yield* Effect.flip(
+            coordinator.registerAttempt({
+              requestId: FactoryRequestId.make("req:budget-test"),
+              runId: FactoryRunId.make("run:budget-1"),
+              stepId: FactoryStepId.make("step:budget"),
+              parentStepId: null,
+              attemptId: FactoryAttemptId.make("attempt:budget-exceeded"),
+              label: "Builder",
+            }),
+          );
+          assert.strictEqual(exceededErr._tag, "FactoryCoordinatorError");
+          assert.strictEqual(exceededErr.operation, "registerAttempt:budget_cap_reached");
+
+          budgetMode = "store_failure";
+          const storeFailErr = yield* Effect.flip(
+            coordinator.registerAttempt({
+              requestId: FactoryRequestId.make("req:budget-test"),
+              runId: FactoryRunId.make("run:budget-2"),
+              stepId: FactoryStepId.make("step:budget"),
+              parentStepId: null,
+              attemptId: FactoryAttemptId.make("attempt:budget-store-fail"),
+              label: "Builder",
+            }),
+          );
+          assert.strictEqual(storeFailErr._tag, "FactoryCoordinatorError");
+          assert.strictEqual(storeFailErr.operation, "registerAttempt:budget_cap_reached");
+
+          const auditRows = yield* audit.query({ category: "command" });
+          assert.isAtLeast(auditRows.length, 2);
+          assert.isTrue(auditRows.some((e) => e.entityId === "attempt:budget-exceeded"));
+          assert.isTrue(auditRows.some((e) => e.entityId === "attempt:budget-store-fail"));
+        }).pipe(Effect.provide(Layer.mergeAll(guardedCoordinatorLayer, auditLayer)));
+      }),
   );
 });

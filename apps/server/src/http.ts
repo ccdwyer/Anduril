@@ -1,8 +1,18 @@
 import * as Mime from "effect/http/Mime";
 import {
+  ArtifactId,
+  AuditEventCategory,
+  type AuditExportFormat,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  FACTORY_LIVE_VIEWING_HTTP_PREFIX,
+  FactoryCheckpointId,
+  ProjectId,
+  SnapshotId,
+  WorkerId,
+  WorkflowDefId,
+  type WorkflowExportFormat,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
@@ -25,6 +35,7 @@ import {
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -59,6 +70,14 @@ import {
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
+import { factoryMediaResponseHeaders } from "./factory/evidence/snapshots/SnapshotHttpHandler.ts";
+import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
+import { WorkerRegistryPort } from "./factory/c1/ports/WorkerRegistryPort.ts";
+import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
+import * as DGateways from "./factory/d/ports/DGateways.ts";
+import * as EGateways from "./factory/e/ports/EGateways.ts";
+import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -417,6 +436,7 @@ const authenticateRawRouteWithScope =
     if (!session.scopes.includes(scope)) {
       return yield* failEnvironmentScopeRequired(scope);
     }
+    return session;
   });
 
 export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
@@ -646,6 +666,1064 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
       : HttpServerResponse.text(stored.detail, { status: stored.status });
   }),
   SIGNED_URL_ROUTE_OPTIONS,
+);
+
+const FACTORY_EVIDENCE_CONTENT_PREFIX = "/api/factory/evidence/";
+const FACTORY_SNAPSHOT_CONTENT_PREFIX = "/api/factory/snapshots/";
+const FACTORY_MEDIA_CONTENT_SUFFIX = "/content";
+
+// S1-08 & R7: Explicit body-size caps for all raw `/api/factory/*` HTTP routes mounted outside HttpApi.
+const FACTORY_JSON_MAX_BODY_BYTES = 64 * 1024;
+const FACTORY_LIVE_VIEWING_FRAME_MAX_BODY_BYTES = 2 * 1024 * 1024;
+const FACTORY_WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
+const FACTORY_CHECKPOINT_MAX_BODY_BYTES = 32 * 1024 * 1024;
+
+const withFactoryMaxBodySize = (maxBytes: number) =>
+  Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(maxBytes));
+
+const isLiveViewingFramePushRequest = (request: HttpServerRequest.HttpServerRequest): boolean => {
+  if (request.method.toUpperCase() !== "POST") return false;
+  const url = requestUrl(request);
+  const rawPathname = Option.isSome(url)
+    ? url.value.pathname
+    : (request.url.split("?", 1)[0] ?? "");
+  const pathname =
+    rawPathname.endsWith("/") && rawPathname.length > 1 ? rawPathname.slice(0, -1) : rawPathname;
+  if (!pathname.startsWith(`${FACTORY_LIVE_VIEWING_HTTP_PREFIX}/`)) return false;
+  const segments = pathname.slice(FACTORY_LIVE_VIEWING_HTTP_PREFIX.length + 1).split("/");
+  return segments.length === 3 && segments[0] === "sessions" && segments[2] === "frames";
+};
+
+const isHttpBodyTooLargeError = (error: unknown): boolean => {
+  if (typeof error !== "object" || error === null || !("reason" in error)) return false;
+  const reason = (error as { readonly reason?: unknown }).reason;
+  if (typeof reason !== "object" || reason === null) return false;
+  const parsed = reason as { readonly _tag?: unknown; readonly reason?: unknown };
+  return parsed._tag === "RequestParseError" && parsed.reason === "BodyTooLarge";
+};
+
+const isContentLengthOverLimit = (
+  request: HttpServerRequest.HttpServerRequest,
+  maxBytes: number,
+): boolean => {
+  const raw = request.headers["content-length"];
+  if (typeof raw !== "string") return false;
+  const parsed = Number(raw.trim());
+  return Number.isFinite(parsed) && parsed > maxBytes;
+};
+
+const extractBearerToken = (
+  headers: HttpServerRequest.HttpServerRequest["headers"],
+): string | null => {
+  const raw = headerValue(headers, "authorization");
+  if (raw === null) return null;
+  const match = /^Bearer\s+(\S+)$/i.exec(raw.trim());
+  return match?.[1] ?? null;
+};
+
+// S1-08: Verify worker credential token via WorkerRegistryPort (headers only) BEFORE reading/buffering any request body.
+const verifyWorkerCredentialBeforeBody = Effect.fn("http.verifyWorkerCredentialBeforeBody")(
+  function* (
+    workerId: WorkerId,
+    headers: HttpServerRequest.HttpServerRequest["headers"],
+    options?: {
+      readonly requiredKind?: "enrollment" | "short_lived";
+      readonly allowRevoked?: boolean;
+    },
+  ): Effect.fn.Return<HttpServerResponse.HttpServerResponse | null> {
+    const bearerToken = extractBearerToken(headers);
+    if (bearerToken === null) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          error: "unauthorized",
+          message: "Missing or invalid worker Bearer authorization header.",
+        },
+        { status: 401, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const registryOpt = yield* Effect.serviceOption(WorkerRegistryPort);
+    if (Option.isNone(registryOpt)) {
+      return null;
+    }
+    const authScope =
+      options?.requiredKind !== undefined || options?.allowRevoked !== undefined
+        ? {
+            ...(options.requiredKind === undefined ? {} : { requiredKind: options.requiredKind }),
+            ...(options.allowRevoked === undefined ? {} : { allowRevoked: options.allowRevoked }),
+          }
+        : undefined;
+    return yield* registryOpt.value.authenticateWorkerToken(workerId, bearerToken, authScope).pipe(
+      Effect.as<HttpServerResponse.HttpServerResponse | null>(null),
+      Effect.catch((error) => {
+        if (error.reason === "worker_revoked") {
+          return Effect.succeed(
+            HttpServerResponse.jsonUnsafe(
+              { error: "worker_revoked", message: error.message },
+              { status: 403, headers: C1_FLEET_HEADERS },
+            ),
+          );
+        }
+        if (error.reason === "invalid_token" || error.reason === "not_found") {
+          return Effect.succeed(
+            HttpServerResponse.jsonUnsafe(
+              { error: "unauthorized", message: error.message },
+              { status: 401, headers: C1_FLEET_HEADERS },
+            ),
+          );
+        }
+        return Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { error: "worker_auth_error", message: error.message },
+            { status: 500, headers: C1_FLEET_HEADERS },
+          ),
+        );
+      }),
+    );
+  },
+);
+
+const hasBearerAuthorizationHeader = (
+  headers: HttpServerRequest.HttpServerRequest["headers"],
+): boolean => extractBearerToken(headers) !== null;
+
+const hasWebhookSignatureHeader = (
+  headers: HttpServerRequest.HttpServerRequest["headers"],
+): boolean => {
+  for (const [key, value] of Object.entries(headers)) {
+    if (typeof value !== "string" || value.trim().length === 0) continue;
+    const normalized = key.toLowerCase();
+    if (
+      normalized.includes("signature") ||
+      normalized.includes("integrity") ||
+      normalized.includes("hmac")
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const payloadTooLargeJsonResponse = (headers: Readonly<Record<string, string>>) =>
+  HttpServerResponse.jsonUnsafe(
+    {
+      error: "payload_too_large",
+      message: "Request body exceeds maximum allowed size.",
+    },
+    { status: 413, headers },
+  );
+
+const extractFactoryMediaId = (
+  request: HttpServerRequest.HttpServerRequest,
+  prefix: string,
+): string | null => {
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return null;
+  const { pathname } = url.value;
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(FACTORY_MEDIA_CONTENT_SUFFIX)) {
+    return null;
+  }
+  const encodedId = pathname.slice(prefix.length, -FACTORY_MEDIA_CONTENT_SUFFIX.length);
+  if (encodedId.length === 0 || encodedId.includes("/")) return null;
+  try {
+    const decoded = decodeURIComponent(encodedId).trim();
+    return decoded.length > 0 && !decoded.includes("/") && decoded !== ".." && decoded !== "."
+      ? decoded
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+export const layerFactoryEvidenceMediaRoute = HttpRouter.add(
+  "GET",
+  `${FACTORY_EVIDENCE_CONTENT_PREFIX}:artifactId${FACTORY_MEDIA_CONTENT_SUFFIX}`,
+  Effect.gen(function* () {
+    const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawId = extractFactoryMediaId(request, FACTORY_EVIDENCE_CONTENT_PREFIX);
+    const baseHeaders = {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    };
+    if (rawId === null) {
+      return HttpServerResponse.text("Bad Request", { status: 400, headers: baseHeaders });
+    }
+    const media = yield* B2Gateways.B2MediaGateway;
+    const result = yield* media.readEvidenceArtifact(ArtifactId.make(rawId), session);
+    switch (result._tag) {
+      case "Ok": {
+        const headers = factoryMediaResponseHeaders(result.mimeType);
+        return HttpServerResponse.uint8Array(result.bytes, {
+          contentType: headers["Content-Type"] ?? result.mimeType,
+          headers,
+        });
+      }
+      case "Forbidden":
+        return HttpServerResponse.text(result.message, { status: 403, headers: baseHeaders });
+      case "NotFound":
+        return HttpServerResponse.text(result.message, { status: 404, headers: baseHeaders });
+    }
+  }).pipe(
+    withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES),
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerFactorySnapshotMediaRoute = HttpRouter.add(
+  "GET",
+  `${FACTORY_SNAPSHOT_CONTENT_PREFIX}:snapshotId${FACTORY_MEDIA_CONTENT_SUFFIX}`,
+  Effect.gen(function* () {
+    const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const baseHeaders = {
+      "X-Factory-Evidence-Store": "ambient",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    };
+    const rawId = extractFactoryMediaId(request, FACTORY_SNAPSHOT_CONTENT_PREFIX);
+    if (rawId === null) {
+      return HttpServerResponse.text("Bad Request", { status: 400, headers: baseHeaders });
+    }
+    const media = yield* B2Gateways.B2MediaGateway;
+    const result = yield* media.readAmbientSnapshot(SnapshotId.make(rawId), session);
+    switch (result._tag) {
+      case "Ok": {
+        const headers = factoryMediaResponseHeaders(result.mimeType, {
+          "X-Factory-Evidence-Store": "ambient",
+        });
+        return HttpServerResponse.uint8Array(result.bytes, {
+          contentType: headers["Content-Type"] ?? result.mimeType,
+          headers,
+        });
+      }
+      case "Forbidden":
+        return HttpServerResponse.text(result.message, { status: 403, headers: baseHeaders });
+      case "NotFound":
+        return HttpServerResponse.text(result.message, { status: 404, headers: baseHeaders });
+    }
+  }).pipe(
+    withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES),
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerFactoryB2MediaRoutes = Layer.mergeAll(
+  layerFactoryEvidenceMediaRoute,
+  layerFactorySnapshotMediaRoute,
+);
+
+const FACTORY_FLEET_WORKERS_PREFIX = "/api/factory/fleet/workers/";
+const FACTORY_FLEET_CHECKPOINTS_PREFIX = "/api/factory/fleet/checkpoints/";
+const FACTORY_FLEET_CHECKIN_SUFFIX = "/checkin";
+const FACTORY_FLEET_LEASE_HEARTBEAT_SUFFIX = "/lease-heartbeat";
+const FACTORY_FLEET_LEASES_ACQUIRE_SUFFIX = "/leases/acquire";
+const FACTORY_FLEET_LEASES_RELEASE_SUFFIX = "/leases/release";
+const FACTORY_FLEET_SLOTS_REQUEST_SUFFIX = "/slots/request";
+const FACTORY_FLEET_WIPE_CONFIRM_SUFFIX = "/wipe-confirm";
+const FACTORY_FLEET_BUNDLE_SUFFIX = "/bundle";
+
+const C1_FLEET_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const extractFactoryFleetSegment = (
+  request: HttpServerRequest.HttpServerRequest,
+  prefix: string,
+  suffix: string,
+): string | null => {
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return null;
+  const { pathname } = url.value;
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) {
+    return null;
+  }
+  const encodedId = pathname.slice(prefix.length, -suffix.length);
+  if (encodedId.length === 0 || encodedId.includes("/")) return null;
+  try {
+    const decoded = decodeURIComponent(encodedId).trim();
+    return decoded.length > 0 && !decoded.includes("/") && decoded !== ".." && decoded !== "."
+      ? decoded
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const respondC1WorkerHttp = (result: C1Gateways.C1WorkerHttpResult) => {
+  switch (result._tag) {
+    case "Json":
+      return HttpServerResponse.jsonUnsafe(result.body, {
+        status: result.status,
+        headers: C1_FLEET_HEADERS,
+      });
+    case "Bytes":
+      return HttpServerResponse.uint8Array(result.bytes, {
+        status: result.status,
+        contentType: result.mimeType,
+        headers: C1_FLEET_HEADERS,
+      });
+    case "Error":
+      return HttpServerResponse.jsonUnsafe(
+        { error: result.code, message: result.message },
+        { status: result.status, headers: C1_FLEET_HEADERS },
+      );
+  }
+};
+
+const headerValue = (
+  headers: HttpServerRequest.HttpServerRequest["headers"],
+  name: string,
+): string | null => {
+  const value = headers[name];
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+};
+
+const layerFactoryFleetWorkerCheckInRoute = HttpRouter.add(
+  "POST",
+  `${FACTORY_FLEET_WORKERS_PREFIX}:workerId${FACTORY_FLEET_CHECKIN_SUFFIX}`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawWorkerId = extractFactoryFleetSegment(
+      request,
+      FACTORY_FLEET_WORKERS_PREFIX,
+      FACTORY_FLEET_CHECKIN_SUFFIX,
+    );
+    if (rawWorkerId === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_worker_id", message: "Bad Request" },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    // S1-08: Verify worker credential token via WorkerRegistryPort BEFORE reading/buffering request body.
+    const workerId = WorkerId.make(rawWorkerId);
+    const authFailure = yield* verifyWorkerCredentialBeforeBody(workerId, request.headers, {
+      requiredKind: "enrollment",
+    });
+    if (authFailure !== null) {
+      return authFailure;
+    }
+    if (isContentLengthOverLimit(request, FACTORY_JSON_MAX_BODY_BYTES)) {
+      return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
+    }
+    const parsedBody = yield* request.json.pipe(
+      Effect.map((body) => ({ ok: true as const, body })),
+      Effect.catch((error) =>
+        Effect.succeed({ ok: false as const, tooLarge: isHttpBodyTooLargeError(error) }),
+      ),
+    );
+    if (!parsedBody.ok) {
+      if (parsedBody.tooLarge) {
+        return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
+      }
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_json", message: "Request body must be valid JSON." },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const gateway = yield* C1Gateways.C1WorkerHttpGateway;
+    const result = yield* gateway.workerCheckIn({
+      workerId,
+      authorizationHeader: headerValue(request.headers, "authorization"),
+      body: parsedBody.body,
+    });
+    return respondC1WorkerHttp(result);
+  }).pipe(withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES)),
+);
+
+const layerFactoryFleetWorkerLeaseHeartbeatRoute = HttpRouter.add(
+  "POST",
+  `${FACTORY_FLEET_WORKERS_PREFIX}:workerId${FACTORY_FLEET_LEASE_HEARTBEAT_SUFFIX}`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawWorkerId = extractFactoryFleetSegment(
+      request,
+      FACTORY_FLEET_WORKERS_PREFIX,
+      FACTORY_FLEET_LEASE_HEARTBEAT_SUFFIX,
+    );
+    if (rawWorkerId === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_worker_id", message: "Bad Request" },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    // S1-08: Verify worker credential token via WorkerRegistryPort BEFORE reading/buffering request body.
+    const workerId = WorkerId.make(rawWorkerId);
+    const authFailure = yield* verifyWorkerCredentialBeforeBody(workerId, request.headers);
+    if (authFailure !== null) {
+      return authFailure;
+    }
+    if (isContentLengthOverLimit(request, FACTORY_JSON_MAX_BODY_BYTES)) {
+      return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
+    }
+    const parsedBody = yield* request.json.pipe(
+      Effect.map((body) => ({ ok: true as const, body })),
+      Effect.catch((error) =>
+        Effect.succeed({ ok: false as const, tooLarge: isHttpBodyTooLargeError(error) }),
+      ),
+    );
+    if (!parsedBody.ok) {
+      if (parsedBody.tooLarge) {
+        return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
+      }
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_json", message: "Request body must be valid JSON." },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const gateway = yield* C1Gateways.C1WorkerHttpGateway;
+    const result = yield* gateway.workerLeaseHeartbeat({
+      workerId,
+      authorizationHeader: headerValue(request.headers, "authorization"),
+      body: parsedBody.body,
+    });
+    return respondC1WorkerHttp(result);
+  }).pipe(withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES)),
+);
+
+const layerFactoryFleetGetCheckpointBundleRoute = HttpRouter.add(
+  "GET",
+  `${FACTORY_FLEET_CHECKPOINTS_PREFIX}:checkpointId${FACTORY_FLEET_BUNDLE_SUFFIX}`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawCheckpointId = extractFactoryFleetSegment(
+      request,
+      FACTORY_FLEET_CHECKPOINTS_PREFIX,
+      FACTORY_FLEET_BUNDLE_SUFFIX,
+    );
+    if (rawCheckpointId === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_checkpoint_id", message: "Bad Request" },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    if (!hasBearerAuthorizationHeader(request.headers)) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          error: "unauthorized",
+          message: "Missing or invalid worker Bearer authorization header.",
+        },
+        { status: 401, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const gateway = yield* C1Gateways.C1WorkerHttpGateway;
+    const result = yield* gateway.getCheckpointBundle({
+      checkpointId: FactoryCheckpointId.make(rawCheckpointId),
+      authorizationHeader: headerValue(request.headers, "authorization"),
+      workerIdHeader: headerValue(request.headers, "x-factory-worker-id"),
+      leaseTokenHeader: headerValue(request.headers, "x-factory-lease-token"),
+    });
+    return respondC1WorkerHttp(result);
+  }).pipe(withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES)),
+);
+
+const layerFactoryFleetPutCheckpointBundleRoute = HttpRouter.add(
+  "PUT",
+  `${FACTORY_FLEET_CHECKPOINTS_PREFIX}:checkpointId${FACTORY_FLEET_BUNDLE_SUFFIX}`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawCheckpointId = extractFactoryFleetSegment(
+      request,
+      FACTORY_FLEET_CHECKPOINTS_PREFIX,
+      FACTORY_FLEET_BUNDLE_SUFFIX,
+    );
+    if (rawCheckpointId === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_checkpoint_id", message: "Bad Request" },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    // S1-08: Verify worker-id header AND worker credential token via WorkerRegistryPort BEFORE
+    // reading/buffering up to 32 MiB of checkpoint bundle bytes.
+    const workerIdHeader = headerValue(request.headers, "x-factory-worker-id");
+    if (workerIdHeader === null) {
+      if (!hasBearerAuthorizationHeader(request.headers)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "unauthorized",
+            message: "Missing or invalid worker Bearer authorization header.",
+          },
+          { status: 401, headers: C1_FLEET_HEADERS },
+        );
+      }
+      return HttpServerResponse.jsonUnsafe(
+        { error: "missing_worker_id", message: "Missing x-factory-worker-id header." },
+        { status: 401, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const authFailure = yield* verifyWorkerCredentialBeforeBody(
+      WorkerId.make(workerIdHeader),
+      request.headers,
+    );
+    if (authFailure !== null) {
+      return authFailure;
+    }
+    if (isContentLengthOverLimit(request, FACTORY_CHECKPOINT_MAX_BODY_BYTES)) {
+      return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
+    }
+    const parsedBody = yield* request.arrayBuffer.pipe(
+      Effect.map((buf) => ({ ok: true as const, bytes: new Uint8Array(buf) })),
+      Effect.catch((error) =>
+        Effect.succeed({ ok: false as const, tooLarge: isHttpBodyTooLargeError(error) }),
+      ),
+    );
+    if (!parsedBody.ok) {
+      if (parsedBody.tooLarge) {
+        return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
+      }
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_body", message: "Failed to read checkpoint bundle bytes." },
+        { status: 400, headers: C1_FLEET_HEADERS },
+      );
+    }
+    const gateway = yield* C1Gateways.C1WorkerHttpGateway;
+    const result = yield* gateway.putCheckpointBundle({
+      checkpointId: FactoryCheckpointId.make(rawCheckpointId),
+      authorizationHeader: headerValue(request.headers, "authorization"),
+      workerIdHeader,
+      leaseFenceHeader: headerValue(request.headers, "x-factory-lease-fence"),
+      body: parsedBody.bytes,
+    });
+    return respondC1WorkerHttp(result);
+  }).pipe(withFactoryMaxBodySize(FACTORY_CHECKPOINT_MAX_BODY_BYTES)),
+);
+
+const makeFactoryFleetWorkerJsonRoute = (
+  suffix: string,
+  invoke: (
+    gateway: C1Gateways.C1WorkerHttpGateway["Service"],
+    input: {
+      readonly workerId: WorkerId;
+      readonly authorizationHeader: string | null;
+      readonly body: unknown;
+    },
+  ) => Effect.Effect<C1Gateways.C1WorkerHttpResult>,
+  authOptions?: {
+    readonly requiredKind?: "enrollment" | "short_lived";
+    readonly allowRevoked?: boolean;
+  },
+) =>
+  HttpRouter.add(
+    "POST",
+    `${FACTORY_FLEET_WORKERS_PREFIX}:workerId${suffix}`,
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const rawWorkerId = extractFactoryFleetSegment(request, FACTORY_FLEET_WORKERS_PREFIX, suffix);
+      if (rawWorkerId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { error: "invalid_worker_id", message: "Bad Request" },
+          { status: 400, headers: C1_FLEET_HEADERS },
+        );
+      }
+      // S1-08 / R2-S2-01: Verify worker credential token BEFORE reading/buffering request body.
+      const workerId = WorkerId.make(rawWorkerId);
+      const authFailure = yield* verifyWorkerCredentialBeforeBody(
+        workerId,
+        request.headers,
+        authOptions,
+      );
+      if (authFailure !== null) {
+        return authFailure;
+      }
+      if (isContentLengthOverLimit(request, FACTORY_JSON_MAX_BODY_BYTES)) {
+        return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
+      }
+      const parsedBody = yield* request.json.pipe(
+        Effect.map((body) => ({ ok: true as const, body })),
+        Effect.catch((error) =>
+          Effect.succeed({ ok: false as const, tooLarge: isHttpBodyTooLargeError(error) }),
+        ),
+      );
+      if (!parsedBody.ok) {
+        if (parsedBody.tooLarge) {
+          return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
+        }
+        return HttpServerResponse.jsonUnsafe(
+          { error: "invalid_json", message: "Request body must be valid JSON." },
+          { status: 400, headers: C1_FLEET_HEADERS },
+        );
+      }
+      const gateway = yield* C1Gateways.C1WorkerHttpGateway;
+      const result = yield* invoke(gateway, {
+        workerId,
+        authorizationHeader: headerValue(request.headers, "authorization"),
+        body: parsedBody.body,
+      });
+      return respondC1WorkerHttp(result);
+    }).pipe(withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES)),
+  );
+
+const layerFactoryFleetWorkerAcquireLeaseRoute = makeFactoryFleetWorkerJsonRoute(
+  FACTORY_FLEET_LEASES_ACQUIRE_SUFFIX,
+  (gateway, input) => gateway.handleAcquireLease(input),
+);
+
+const layerFactoryFleetWorkerReleaseLeaseRoute = makeFactoryFleetWorkerJsonRoute(
+  FACTORY_FLEET_LEASES_RELEASE_SUFFIX,
+  (gateway, input) => gateway.handleReleaseLease(input),
+);
+
+const layerFactoryFleetWorkerRequestSlotRoute = makeFactoryFleetWorkerJsonRoute(
+  FACTORY_FLEET_SLOTS_REQUEST_SUFFIX,
+  (gateway, input) => gateway.handleRequestSlot(input),
+);
+
+const layerFactoryFleetWorkerConfirmWipeRoute = makeFactoryFleetWorkerJsonRoute(
+  FACTORY_FLEET_WIPE_CONFIRM_SUFFIX,
+  (gateway, input) => gateway.handleConfirmWipe(input),
+  { requiredKind: "enrollment", allowRevoked: true },
+);
+
+export const layerFactoryC1FleetRoutes = Layer.mergeAll(
+  layerFactoryFleetWorkerCheckInRoute,
+  layerFactoryFleetWorkerLeaseHeartbeatRoute,
+  layerFactoryFleetWorkerAcquireLeaseRoute,
+  layerFactoryFleetWorkerReleaseLeaseRoute,
+  layerFactoryFleetWorkerRequestSlotRoute,
+  layerFactoryFleetWorkerConfirmWipeRoute,
+  layerFactoryFleetGetCheckpointBundleRoute,
+  layerFactoryFleetPutCheckpointBundleRoute,
+);
+
+const FACTORY_INTAKE_WEBHOOKS_PREFIX = "/api/factory/intake/webhooks/";
+
+const C2_WEBHOOK_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const extractFactoryIntakeWebhookParams = (
+  request: HttpServerRequest.HttpServerRequest,
+): { readonly pluginName: string; readonly projectId: string } | null => {
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return null;
+  const { pathname } = url.value;
+  if (!pathname.startsWith(FACTORY_INTAKE_WEBHOOKS_PREFIX)) return null;
+  const remainder = pathname.slice(FACTORY_INTAKE_WEBHOOKS_PREFIX.length);
+  const parts = remainder.split("/");
+  if (parts.length !== 2) return null;
+  const [rawPluginName, rawProjectId] = parts;
+  if (
+    rawPluginName === undefined ||
+    rawProjectId === undefined ||
+    rawPluginName.length === 0 ||
+    rawProjectId.length === 0
+  ) {
+    return null;
+  }
+  try {
+    const pluginName = decodeURIComponent(rawPluginName).trim();
+    const projectId = decodeURIComponent(rawProjectId).trim();
+    const isSafeSegment = (segment: string) =>
+      segment.length > 0 && !segment.includes("/") && segment !== ".." && segment !== ".";
+    if (!isSafeSegment(pluginName) || !isSafeSegment(projectId)) return null;
+    return { pluginName, projectId };
+  } catch {
+    return null;
+  }
+};
+
+const respondC2WebhookHttp = (result: C2Gateways.C2WebhookHttpResult) => {
+  switch (result._tag) {
+    case "Json":
+      return HttpServerResponse.jsonUnsafe(result.body, {
+        status: result.status,
+        headers: C2_WEBHOOK_HEADERS,
+      });
+    case "Error":
+      return HttpServerResponse.jsonUnsafe(
+        { error: result.code, message: result.message },
+        { status: result.status, headers: C2_WEBHOOK_HEADERS },
+      );
+  }
+};
+
+const layerFactoryIntakeWebhookRoute = HttpRouter.add(
+  "POST",
+  `${FACTORY_INTAKE_WEBHOOKS_PREFIX}:pluginName/:projectId`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const params = extractFactoryIntakeWebhookParams(request);
+    if (params === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_webhook_route", message: "Bad Request" },
+        { status: 400, headers: C2_WEBHOOK_HEADERS },
+      );
+    }
+    // S1-08: Verify webhook signature header BEFORE reading/buffering raw body bytes.
+    if (!hasWebhookSignatureHeader(request.headers)) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_signature", message: "Missing required webhook signature header." },
+        { status: 401, headers: C2_WEBHOOK_HEADERS },
+      );
+    }
+    if (isContentLengthOverLimit(request, FACTORY_WEBHOOK_MAX_BODY_BYTES)) {
+      return payloadTooLargeJsonResponse(C2_WEBHOOK_HEADERS);
+    }
+    // Pass raw body bytes straight to `C2WebhookGateway` before any JSON parsing or DB writes.
+    const rawBodyResult = yield* request.arrayBuffer.pipe(
+      Effect.map((buf) => ({ ok: true as const, bytes: new Uint8Array(buf) })),
+      Effect.catch((error) =>
+        Effect.succeed({ ok: false as const, tooLarge: isHttpBodyTooLargeError(error) }),
+      ),
+    );
+    if (!rawBodyResult.ok) {
+      if (rawBodyResult.tooLarge) {
+        return payloadTooLargeJsonResponse(C2_WEBHOOK_HEADERS);
+      }
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_body", message: "Failed to read webhook body bytes." },
+        { status: 400, headers: C2_WEBHOOK_HEADERS },
+      );
+    }
+    const headers: Record<string, string | undefined> = {};
+    for (const [key, value] of Object.entries(request.headers)) {
+      headers[key] = typeof value === "string" ? value : undefined;
+    }
+    const gateway = yield* C2Gateways.C2WebhookGateway;
+    const receivedAtMs = yield* Clock.currentTimeMillis;
+    const result = yield* gateway.handleWebhook({
+      pluginName: params.pluginName,
+      projectId: ProjectId.make(params.projectId),
+      headers,
+      rawBody: rawBodyResult.bytes,
+      receivedAtMs,
+    });
+    return respondC2WebhookHttp(result);
+  }).pipe(withFactoryMaxBodySize(FACTORY_WEBHOOK_MAX_BODY_BYTES)),
+);
+
+export const layerFactoryC2WebhookRoutes = layerFactoryIntakeWebhookRoute;
+
+const FACTORY_AUTHORING_WORKFLOWS_PREFIX = "/api/factory/authoring/workflows/";
+const FACTORY_AUTHORING_EXPORT_SUFFIX = "/export";
+
+const D_AUTHORING_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const extractFactoryAuthoringExportParams = (
+  request: HttpServerRequest.HttpServerRequest,
+): {
+  readonly workflowId: string;
+  readonly version: number;
+  readonly projectId: string | null;
+  readonly format: WorkflowExportFormat;
+} | null => {
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return null;
+  const { pathname, searchParams } = url.value;
+  if (
+    !pathname.startsWith(FACTORY_AUTHORING_WORKFLOWS_PREFIX) ||
+    !pathname.endsWith(FACTORY_AUTHORING_EXPORT_SUFFIX)
+  ) {
+    return null;
+  }
+  const remainder = pathname.slice(
+    FACTORY_AUTHORING_WORKFLOWS_PREFIX.length,
+    -FACTORY_AUTHORING_EXPORT_SUFFIX.length,
+  );
+  // Expected: <workflowId>/versions/<version>
+  const parts = remainder.split("/");
+  if (parts.length !== 3 || parts[1] !== "versions") return null;
+  const [rawWorkflowId, , rawVersion] = parts;
+  if (
+    rawWorkflowId === undefined ||
+    rawVersion === undefined ||
+    rawWorkflowId.length === 0 ||
+    !/^[1-9]\d*$/.test(rawVersion)
+  ) {
+    return null;
+  }
+  try {
+    const workflowId = decodeURIComponent(rawWorkflowId).trim();
+    if (
+      workflowId.length === 0 ||
+      workflowId.includes("/") ||
+      workflowId === "." ||
+      workflowId === ".."
+    ) {
+      return null;
+    }
+    const version = Number.parseInt(rawVersion, 10);
+    if (!Number.isSafeInteger(version) || version < 1) return null;
+    const rawFormat = searchParams.get("format")?.trim().toLowerCase() ?? "json";
+    if (rawFormat !== "json" && rawFormat !== "yaml") return null;
+    const rawProjectId = searchParams.get("projectId")?.trim() ?? "";
+    const projectId = rawProjectId.length > 0 ? rawProjectId : null;
+    return { workflowId, version, projectId, format: rawFormat };
+  } catch {
+    return null;
+  }
+};
+
+const respondDAuthoringHttp = (result: DGateways.DHttpExportResult) => {
+  switch (result._tag) {
+    case "Ok":
+      return HttpServerResponse.text(result.content, {
+        status: 200,
+        contentType: result.contentType,
+        headers: {
+          ...D_AUTHORING_HEADERS,
+          "Content-Disposition": downloadContentDisposition(result.filename),
+          "X-Factory-Workflow-Sha256": result.canonicalSha256,
+        },
+      });
+    case "Error":
+      return HttpServerResponse.jsonUnsafe(
+        { error: result.code, message: result.message },
+        { status: result.status, headers: D_AUTHORING_HEADERS },
+      );
+  }
+};
+
+const layerFactoryAuthoringExportRoute = HttpRouter.add(
+  "GET",
+  `${FACTORY_AUTHORING_WORKFLOWS_PREFIX}:workflowId/versions/:version${FACTORY_AUTHORING_EXPORT_SUFFIX}`,
+  Effect.gen(function* () {
+    const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const params = extractFactoryAuthoringExportParams(request);
+    if (params === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_export_request", message: "Bad Request" },
+        { status: 400, headers: D_AUTHORING_HEADERS },
+      );
+    }
+    const gateway = yield* DGateways.DHttpGateway;
+    const result = yield* gateway.exportWorkflowVersion({
+      workflowId: WorkflowDefId.make(params.workflowId),
+      version: params.version,
+      projectId: params.projectId !== null ? ProjectId.make(params.projectId) : null,
+      format: params.format,
+      session,
+    });
+    return respondDAuthoringHttp(result);
+  }).pipe(
+    withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES),
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerFactoryDAuthoringRoutes = layerFactoryAuthoringExportRoute;
+
+const FACTORY_OPS_AUDIT_EXPORT_PATH = "/api/factory/ops/audit/export";
+const FACTORY_OPS_HEALTH_RECOVERY_PATH = "/api/factory/ops/health/recovery";
+
+const E_OPS_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const isAuditEventCategory = Schema.is(AuditEventCategory);
+
+const parseOptionalNonNegativeInt = (raw: string | null): number | null | undefined => {
+  if (raw === null || raw.trim().length === 0) return null;
+  if (!/^\d+$/.test(raw.trim())) return undefined;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+};
+
+const extractFactoryOpsAuditExportParams = (
+  request: HttpServerRequest.HttpServerRequest,
+): {
+  readonly projectId: ProjectId | null;
+  readonly category: AuditEventCategory | null;
+  readonly sinceMs: number | null;
+  readonly untilMs: number | null;
+  readonly format: AuditExportFormat;
+} | null => {
+  const url = requestUrl(request);
+  if (Option.isNone(url)) return null;
+  const { searchParams } = url.value;
+  const rawFormat = searchParams.get("format")?.trim().toLowerCase() ?? "json";
+  if (rawFormat !== "json" && rawFormat !== "ndjson") return null;
+  const rawProjectId = searchParams.get("projectId")?.trim() ?? "";
+  const projectId = rawProjectId.length > 0 ? ProjectId.make(rawProjectId) : null;
+  const rawCategory = searchParams.get("category")?.trim() ?? "";
+  let category: AuditEventCategory | null = null;
+  if (rawCategory.length > 0) {
+    if (!isAuditEventCategory(rawCategory)) return null;
+    category = rawCategory;
+  }
+  const sinceMs = parseOptionalNonNegativeInt(searchParams.get("sinceMs"));
+  const untilMs = parseOptionalNonNegativeInt(searchParams.get("untilMs"));
+  if (sinceMs === undefined || untilMs === undefined) return null;
+  return { projectId, category, sinceMs, untilMs, format: rawFormat };
+};
+
+const respondEAuditExportHttp = (result: EGateways.EHttpAuditExportResult) => {
+  switch (result._tag) {
+    case "Ok":
+      return HttpServerResponse.text(result.content, {
+        status: 200,
+        contentType: result.contentType,
+        headers: {
+          ...E_OPS_HEADERS,
+          "Content-Disposition": downloadContentDisposition(result.filename),
+          "X-Factory-Audit-Sha256": result.digestSha256,
+          "X-Factory-Audit-Chain-Valid": String(result.chainValid),
+        },
+      });
+    case "Error":
+      return HttpServerResponse.jsonUnsafe(
+        { error: result.code, message: result.message },
+        { status: result.status, headers: E_OPS_HEADERS },
+      );
+  }
+};
+
+const layerFactoryOpsAuditExportRoute = HttpRouter.add(
+  "GET",
+  FACTORY_OPS_AUDIT_EXPORT_PATH,
+  Effect.gen(function* () {
+    const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const params = extractFactoryOpsAuditExportParams(request);
+    if (params === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_audit_export_request", message: "Bad Request" },
+        { status: 400, headers: E_OPS_HEADERS },
+      );
+    }
+    const gateway = yield* EGateways.EHttpGateway;
+    const result = yield* gateway.exportAuditLog({
+      ...params,
+      session,
+    });
+    return respondEAuditExportHttp(result);
+  }).pipe(
+    withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES),
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+const layerFactoryOpsRecoveryHealthRoute = HttpRouter.add(
+  "GET",
+  FACTORY_OPS_HEALTH_RECOVERY_PATH,
+  Effect.gen(function* () {
+    const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const gateway = yield* EGateways.EHttpGateway;
+    const result = yield* gateway.getRecoveryHealth({ session });
+    switch (result._tag) {
+      case "Ok":
+        return HttpServerResponse.jsonUnsafe(
+          { recovery: result.recovery },
+          {
+            status: result.recovery.mode === "read_only_recovery" ? 503 : 200,
+            headers: E_OPS_HEADERS,
+          },
+        );
+      case "Error":
+        return HttpServerResponse.jsonUnsafe(
+          { error: result.code, message: result.message },
+          { status: result.status, headers: E_OPS_HEADERS },
+        );
+    }
+  }).pipe(
+    withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES),
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerFactoryEOpsRoutes = Layer.mergeAll(
+  layerFactoryOpsAuditExportRoute,
+  layerFactoryOpsRecoveryHealthRoute,
+);
+
+const LIVE_VIEWING_HTTP_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+const handleFactoryLiveViewingHttpRequest = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const method = request.method.toUpperCase();
+  // S4-01: Authenticate every live-viewing route with read scope on GET/HEAD and operate scope
+  // on mutating methods (POST/PUT/PATCH/DELETE) BEFORE reading body or invoking the gateway.
+  const requiredScope =
+    method === "GET" || method === "HEAD"
+      ? AuthOrchestrationReadScope
+      : AuthOrchestrationOperateScope;
+  const session = yield* authenticateRawRouteWithScope(requiredScope);
+  // R7: Dedicated 2 MiB body cap for POST /api/factory/live-viewing/sessions/:id/frames while
+  // preserving the 64 KiB cap for all other live-viewing JSON routes.
+  const maxBodyBytes = isLiveViewingFramePushRequest(request)
+    ? FACTORY_LIVE_VIEWING_FRAME_MAX_BODY_BYTES
+    : FACTORY_JSON_MAX_BODY_BYTES;
+  if (isContentLengthOverLimit(request, maxBodyBytes)) {
+    return payloadTooLargeJsonResponse(LIVE_VIEWING_HTTP_HEADERS);
+  }
+  const runWithBodyCap = Effect.gen(function* () {
+    if (method !== "GET" && method !== "HEAD") {
+      const bodyCheck = yield* request.arrayBuffer.pipe(
+        Effect.as({ ok: true as const }),
+        Effect.catch((error) =>
+          Effect.succeed({ ok: false as const, tooLarge: isHttpBodyTooLargeError(error) }),
+        ),
+      );
+      if (!bodyCheck.ok && bodyCheck.tooLarge) {
+        return payloadTooLargeJsonResponse(LIVE_VIEWING_HTTP_HEADERS);
+      }
+    }
+    const gateway = yield* LiveViewingGateways.LiveViewingHttpGateway;
+    const maybeResponse = yield* gateway.handleRequest(request, session);
+    if (Option.isSome(maybeResponse)) {
+      return maybeResponse.value;
+    }
+    return HttpServerResponse.jsonUnsafe(
+      {
+        error: "not_found",
+        message: `No live viewing route matched ${request.method} ${request.url}.`,
+      },
+      { status: 404, headers: LIVE_VIEWING_HTTP_HEADERS },
+    );
+  });
+  return yield* runWithBodyCap.pipe(withFactoryMaxBodySize(maxBodyBytes));
+}).pipe(
+  Effect.catchTags({
+    EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+    EnvironmentInternalError: HttpServerRespondable.toResponse,
+    EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+  }),
+);
+
+const layerFactoryLiveViewingRootRoute = HttpRouter.add(
+  "*",
+  FACTORY_LIVE_VIEWING_HTTP_PREFIX,
+  handleFactoryLiveViewingHttpRequest,
+);
+
+const layerFactoryLiveViewingWildcardRoute = HttpRouter.add(
+  "*",
+  `${FACTORY_LIVE_VIEWING_HTTP_PREFIX}/*`,
+  handleFactoryLiveViewingHttpRequest,
+);
+
+export const layerFactoryLiveViewingRoutes = Layer.mergeAll(
+  layerFactoryLiveViewingRootRoute,
+  layerFactoryLiveViewingWildcardRoute,
 );
 
 const decodeBuildManifest = Schema.decodeUnknownEffect(

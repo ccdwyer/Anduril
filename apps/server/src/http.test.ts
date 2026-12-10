@@ -33,8 +33,10 @@ import {
 } from "@t3tools/shared/mcpApp";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSessionId,
   ORCHESTRATION_PROTOCOL_HEADER,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
@@ -45,6 +47,11 @@ import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
+import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
+import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
+import { WorkerRegistryError, WorkerRegistryPort } from "./factory/c1/ports/WorkerRegistryPort.ts";
+import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
+import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
@@ -776,5 +783,513 @@ describe("downloadContentDisposition", () => {
   it("quotes plain names and strips quotes and control characters", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');
+  });
+});
+
+describe("factory HTTP route security (S1-02, S1-08, S4-01)", () => {
+  const makeTestAuthLayer = () =>
+    Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+      authenticateHttpRequest: (request) => {
+        const token = request.headers["authorization"];
+        if (token === "Bearer read-token") {
+          return Effect.succeed({
+            sessionId: AuthSessionId.make("sess-read"),
+            subject: "user:reader",
+            method: "bearer-access-token" as const,
+            scopes: [AuthOrchestrationReadScope],
+          });
+        }
+        if (token === "Bearer operate-token") {
+          return Effect.succeed({
+            sessionId: AuthSessionId.make("sess-operate"),
+            subject: "user:operator",
+            method: "bearer-access-token" as const,
+            scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+          });
+        }
+        return Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({}));
+      },
+    });
+
+  it("S4-01: returns 401 for unauthenticated /api/factory/live-viewing/* and enforces read vs operate scope", async () => {
+    let gatewayCalls = 0;
+    const mockGateway = Layer.succeed(
+      LiveViewingGateways.LiveViewingHttpGateway,
+      LiveViewingGateways.LiveViewingHttpGateway.of({
+        handleRequest: (_request, session) => {
+          gatewayCalls += 1;
+          return Effect.succeedSome(
+            HttpServerResponse.jsonUnsafe({ subject: session?.subject ?? null }, { status: 200 }),
+          );
+        },
+      }),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      ServerHttp.layerFactoryLiveViewingRoutes.pipe(
+        Layer.provideMerge(Layer.mergeAll(mockGateway, makeTestAuthLayer())),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      for (const [method, path] of [
+        ["GET", "/api/factory/live-viewing"],
+        ["GET", "/api/factory/live-viewing/sessions/lv-1/state"],
+        ["GET", "/api/factory/live-viewing/sessions/lv-1/last-frame"],
+        ["GET", "/api/factory/live-viewing/sessions/lv-1/stream"],
+        ["POST", "/api/factory/live-viewing/sessions/lv-1/frames"],
+      ] as const) {
+        const unauth = await handler(new Request(`http://localhost${path}`, { method }));
+        expect(unauth.status).toBe(401);
+      }
+      expect(gatewayCalls).toBe(0);
+
+      // Read-scope token cannot POST frames (403); operate-scope token passes and forwards session.
+      const readPost = await handler(
+        new Request("http://localhost/api/factory/live-viewing/sessions/lv-1/frames", {
+          method: "POST",
+          headers: { authorization: "Bearer read-token", "content-type": "application/json" },
+          body: JSON.stringify({}),
+        }),
+      );
+      expect(readPost.status).toBe(403);
+      expect(gatewayCalls).toBe(0);
+
+      const authGet = await handler(
+        new Request("http://localhost/api/factory/live-viewing/sessions/lv-1/state", {
+          method: "GET",
+          headers: { authorization: "Bearer read-token" },
+        }),
+      );
+      expect(authGet.status).toBe(200);
+      expect(await authGet.json()).toEqual({ subject: "user:reader" });
+      expect(gatewayCalls).toBe(1);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("S1-02: serves text/html evidence artifacts as sandboxed attachments while allowing image/png inline", async () => {
+    const mockMedia = Layer.succeed(
+      B2Gateways.B2MediaGateway,
+      B2Gateways.B2MediaGateway.of({
+        readEvidenceArtifact: (artifactId) =>
+          artifactId === "art-dom"
+            ? Effect.succeed({
+                _tag: "Ok" as const,
+                mimeType: "text/html",
+                bytes: new TextEncoder().encode("<html><script>alert(1)</script></html>"),
+              })
+            : Effect.succeed({
+                _tag: "Ok" as const,
+                mimeType: "image/png",
+                bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+              }),
+        readAmbientSnapshot: () =>
+          Effect.succeed({
+            _tag: "Ok" as const,
+            mimeType: "image/svg+xml",
+            bytes: new TextEncoder().encode("<svg onload='alert(1)'/>"),
+          }),
+      }),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      ServerHttp.layerFactoryB2MediaRoutes.pipe(
+        Layer.provideMerge(Layer.mergeAll(mockMedia, makeTestAuthLayer())),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      const htmlRes = await handler(
+        new Request("http://localhost/api/factory/evidence/art-dom/content", {
+          method: "GET",
+          headers: { authorization: "Bearer read-token" },
+        }),
+      );
+      expect(htmlRes.status).toBe(200);
+      expect(htmlRes.headers.get("content-disposition")).toBe("attachment");
+      expect(htmlRes.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+      expect(htmlRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+      const pngRes = await handler(
+        new Request("http://localhost/api/factory/evidence/art-png/content", {
+          method: "GET",
+          headers: { authorization: "Bearer read-token" },
+        }),
+      );
+      expect(pngRes.status).toBe(200);
+      expect(pngRes.headers.get("content-disposition")).toBeNull();
+      expect(pngRes.headers.get("content-security-policy")).toBeNull();
+
+      const svgSnapRes = await handler(
+        new Request("http://localhost/api/factory/snapshots/snap-svg/content", {
+          method: "GET",
+          headers: { authorization: "Bearer read-token" },
+        }),
+      );
+      expect(svgSnapRes.status).toBe(200);
+      expect(svgSnapRes.headers.get("content-disposition")).toBe("attachment");
+      expect(svgSnapRes.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+      expect(svgSnapRes.headers.get("x-factory-evidence-store")).toBe("ambient");
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("S1-08: enforces body-size caps (413) and verifies auth headers before buffering raw factory routes", async () => {
+    let fleetCalls = 0;
+    let webhookCalls = 0;
+    let lvCalls = 0;
+    const mockFleet = Layer.succeed(
+      C1Gateways.C1WorkerHttpGateway,
+      C1Gateways.C1WorkerHttpGateway.of({
+        workerCheckIn: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        workerLeaseHeartbeat: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        getCheckpointBundle: () => {
+          fleetCalls += 1;
+          return Effect.succeed({
+            _tag: "Bytes" as const,
+            status: 200,
+            bytes: new Uint8Array(0),
+            mimeType: "application/octet-stream",
+          });
+        },
+        putCheckpointBundle: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleAcquireLease: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleReleaseLease: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleRequestSlot: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleConfirmWipe: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+      }),
+    );
+    const mockWebhook = Layer.succeed(
+      C2Gateways.C2WebhookGateway,
+      C2Gateways.C2WebhookGateway.of({
+        handleWebhook: () => {
+          webhookCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 202, body: { ok: true } });
+        },
+      }),
+    );
+    const mockLv = Layer.succeed(
+      LiveViewingGateways.LiveViewingHttpGateway,
+      LiveViewingGateways.LiveViewingHttpGateway.of({
+        handleRequest: () => {
+          lvCalls += 1;
+          return Effect.succeedSome(HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200 }));
+        },
+      }),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      Layer.mergeAll(
+        ServerHttp.layerFactoryC1FleetRoutes,
+        ServerHttp.layerFactoryC2WebhookRoutes,
+        ServerHttp.layerFactoryLiveViewingRoutes,
+      ).pipe(
+        Layer.provideMerge(Layer.mergeAll(mockFleet, mockWebhook, mockLv, makeTestAuthLayer())),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      const twoMiBJson = JSON.stringify({ pad: "x".repeat(2 * 1024 * 1024) });
+      const oversizedWorker = await handler(
+        new Request("http://localhost/api/factory/fleet/workers/w-1/checkin", {
+          method: "POST",
+          headers: { authorization: "Bearer worker-tok", "content-type": "application/json" },
+          body: twoMiBJson,
+        }),
+      );
+      expect(oversizedWorker.status).toBe(413);
+
+      const oversizedHeartbeat = await handler(
+        new Request("http://localhost/api/factory/fleet/workers/w-1/lease-heartbeat", {
+          method: "POST",
+          headers: { authorization: "Bearer worker-tok", "content-type": "application/json" },
+          body: twoMiBJson,
+        }),
+      );
+      expect(oversizedHeartbeat.status).toBe(413);
+
+      const oversizedCheckpoint = await handler(
+        new Request("http://localhost/api/factory/fleet/checkpoints/ckpt-1/bundle", {
+          method: "PUT",
+          headers: {
+            authorization: "Bearer worker-tok",
+            "x-factory-worker-id": "w-1",
+            "content-length": String(33 * 1024 * 1024),
+          },
+          body: new Uint8Array([1, 2, 3]),
+        }),
+      );
+      expect(oversizedCheckpoint.status).toBe(413);
+
+      const oversizedWebhook = await handler(
+        new Request("http://localhost/api/factory/intake/webhooks/bugsnag/proj-1", {
+          method: "POST",
+          headers: {
+            "bugsnag-integrity": "sha256=deadbeef",
+            "content-type": "application/json",
+          },
+          body: twoMiBJson,
+        }),
+      );
+      expect(oversizedWebhook.status).toBe(413);
+
+      const oversizedLv = await handler(
+        new Request("http://localhost/api/factory/live-viewing/sessions/lv-1/frames", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer operate-token",
+            "content-type": "application/json",
+          },
+          body: twoMiBJson,
+        }),
+      );
+      expect(oversizedLv.status).toBe(413);
+
+      // Missing auth headers on worker checkin and webhook return 401 before invoking gateways.
+      const unauthWorker = await handler(
+        new Request("http://localhost/api/factory/fleet/workers/w-1/checkin", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "<<<not-even-json>>>",
+        }),
+      );
+      expect(unauthWorker.status).toBe(401);
+
+      const unsignedWebhook = await handler(
+        new Request("http://localhost/api/factory/intake/webhooks/bugsnag/proj-1", {
+          method: "POST",
+          body: "<<<not-even-json>>>",
+        }),
+      );
+      expect(unsignedWebhook.status).toBe(401);
+
+      expect(fleetCalls).toBe(0);
+      expect(webhookCalls).toBe(0);
+      expect(lvCalls).toBe(0);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("R7 & S1-08: allows 100 KiB live-viewing frames (2 MiB cap, 64 KiB for other routes) and verifies WorkerRegistryPort credentials before buffering bodies", async () => {
+    let fleetCalls = 0;
+    let lvCalls = 0;
+    const mockFleet = Layer.succeed(
+      C1Gateways.C1WorkerHttpGateway,
+      C1Gateways.C1WorkerHttpGateway.of({
+        workerCheckIn: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        workerLeaseHeartbeat: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        getCheckpointBundle: () => {
+          fleetCalls += 1;
+          return Effect.succeed({
+            _tag: "Bytes" as const,
+            status: 200,
+            bytes: new Uint8Array(0),
+            mimeType: "application/octet-stream",
+          });
+        },
+        putCheckpointBundle: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleAcquireLease: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleReleaseLease: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleRequestSlot: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleConfirmWipe: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+      }),
+    );
+    const mockWorkerRegistry = Layer.mock(WorkerRegistryPort, {
+      authenticateWorkerToken: (workerId, bearerToken) =>
+        workerId === "w-valid" && bearerToken === "good-worker-secret"
+          ? Effect.succeed({
+              workerId,
+              hostName: TrimmedNonEmptyString.make("worker-host"),
+              os: "linux" as const,
+              status: "active" as const,
+              labels: {},
+              allowedProjectIds: null,
+              capabilities: [],
+              interactiveSlotsTotal: 1,
+              headlessSlotsTotal: 1,
+              isolationMode: "os_user_and_exclusive_slot" as const,
+              enrolledAtMs: 1_000,
+              lastCheckInAtMs: 1_000,
+              clockOffsetMs: 0,
+              clockUncertaintyMs: 0,
+            })
+          : Effect.fail(
+              new WorkerRegistryError({
+                reason: "invalid_token",
+                message: "Invalid worker bearer credential.",
+                workerId,
+              }),
+            ),
+    });
+    const mockLv = Layer.succeed(
+      LiveViewingGateways.LiveViewingHttpGateway,
+      LiveViewingGateways.LiveViewingHttpGateway.of({
+        handleRequest: () => {
+          lvCalls += 1;
+          return Effect.succeedSome(HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200 }));
+        },
+      }),
+    );
+
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      Layer.mergeAll(
+        ServerHttp.layerFactoryC1FleetRoutes,
+        ServerHttp.layerFactoryLiveViewingRoutes,
+      ).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(mockFleet, mockWorkerRegistry, mockLv, makeTestAuthLayer()),
+        ),
+      ),
+      { disableLogger: true },
+    );
+
+    try {
+      // R7: 100 KiB live-viewing frame passes body limit (2 MiB cap for /frames).
+      const hundredKiBFrame = JSON.stringify({ payloadBase64: "A".repeat(100 * 1024) });
+      const okFrame = await handler(
+        new Request("http://localhost/api/factory/live-viewing/sessions/lv-1/frames", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer operate-token",
+            "content-type": "application/json",
+          },
+          body: hundredKiBFrame,
+        }),
+      );
+      expect(okFrame.status).toBe(200);
+      expect(lvCalls).toBe(1);
+
+      // R7: 100 KiB payload on non-frame live-viewing route (/input) still hits the 64 KiB cap (413).
+      const oversizedInput = await handler(
+        new Request("http://localhost/api/factory/live-viewing/sessions/lv-1/input", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer operate-token",
+            "content-type": "application/json",
+          },
+          body: hundredKiBFrame,
+        }),
+      );
+      expect(oversizedInput.status).toBe(413);
+      expect(lvCalls).toBe(1);
+
+      // R7: >2 MiB frame payload still returns 413.
+      const overTwoMiBFrame = JSON.stringify({
+        payloadBase64: "A".repeat(2 * 1024 * 1024 + 64),
+      });
+      const tooLargeFrame = await handler(
+        new Request("http://localhost/api/factory/live-viewing/sessions/lv-1/frames", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer operate-token",
+            "content-type": "application/json",
+          },
+          body: overTwoMiBFrame,
+        }),
+      );
+      expect(tooLargeFrame.status).toBe(413);
+      expect(lvCalls).toBe(1);
+
+      // S1-08: Invalid `Bearer x` on checkpoint PUT (32 MiB cap) returns 401 BEFORE reading/buffering body.
+      let checkpointBodyReads = 0;
+      const unreadCheckpointStream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            checkpointBodyReads += 1;
+            controller.enqueue(new Uint8Array(1024));
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const invalidCheckpointPut = await handler(
+        new Request("http://localhost/api/factory/fleet/checkpoints/ckpt-1/bundle", {
+          method: "PUT",
+          headers: {
+            authorization: "Bearer x",
+            "x-factory-worker-id": "w-valid",
+            "content-length": String(33 * 1024 * 1024),
+          },
+          body: unreadCheckpointStream,
+          duplex: "half",
+        }),
+      );
+      expect(invalidCheckpointPut.status).toBe(401);
+      expect(checkpointBodyReads).toBe(0);
+      expect(fleetCalls).toBe(0);
+
+      // S1-08: Invalid `Bearer x` on worker JSON checkin returns 401 BEFORE calling request.json.
+      const invalidCheckIn = await handler(
+        new Request("http://localhost/api/factory/fleet/workers/w-valid/checkin", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer x",
+            "content-type": "application/json",
+          },
+          body: "<<<not-json-should-never-be-parsed>>>",
+        }),
+      );
+      expect(invalidCheckIn.status).toBe(401);
+      expect(fleetCalls).toBe(0);
+
+      // Valid worker credential passes pre-body auth and reaches the gateway.
+      const validCheckpointPut = await handler(
+        new Request("http://localhost/api/factory/fleet/checkpoints/ckpt-1/bundle", {
+          method: "PUT",
+          headers: {
+            authorization: "Bearer good-worker-secret",
+            "x-factory-worker-id": "w-valid",
+          },
+          body: new Uint8Array([1, 2, 3, 4]),
+        }),
+      );
+      expect(validCheckpointPut.status).toBe(200);
+      expect(fleetCalls).toBe(1);
+    } finally {
+      await dispose();
+    }
   });
 });

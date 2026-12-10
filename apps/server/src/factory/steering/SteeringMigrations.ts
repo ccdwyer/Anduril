@@ -876,6 +876,29 @@ const migration0037 = Effect.gen(function* () {
   yield* sql`ALTER TABLE factory_steering_commands ADD COLUMN delivery_path TEXT`;
 });
 
+const migration0038 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B2-10: durable readback lookup key & confirmation timestamp on outbound effects so crash
+  // recovery and post-timeout reconciliation always know which remote key to query.
+  yield* sql`ALTER TABLE factory_steering_effects ADD COLUMN readback_key TEXT`;
+  yield* sql`ALTER TABLE factory_steering_effects ADD COLUMN readback_confirmed_at TEXT`;
+});
+
+const migration0039 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // B2-11: indexed request_id column on decision records for chronological per-request queries.
+  yield* sql`ALTER TABLE factory_steering_decisions ADD COLUMN request_id TEXT`;
+  yield* sql`
+    UPDATE factory_steering_decisions
+    SET request_id = json_extract(card_json, '$.requestId')
+    WHERE request_id IS NULL
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS factory_steering_decisions_by_request
+    ON factory_steering_decisions (request_id, opened_at)
+  `;
+});
+
 const STEERING_MIGRATIONS = {
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -914,6 +937,8 @@ const STEERING_MIGRATIONS = {
   "35_SteeringStopInFlightDelivery": migration0035,
   "36_SteeringRevisionFollowUpSourceDelivery": migration0036,
   "37_SteeringDeliveryPath": migration0037,
+  "38_SteeringEffectReadbackKey": migration0038,
+  "39_SteeringDecisionRequestIndex": migration0039,
 };
 
 const loader = Migrator.fromRecord(STEERING_MIGRATIONS);

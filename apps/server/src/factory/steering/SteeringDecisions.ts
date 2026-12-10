@@ -1,8 +1,14 @@
 import {
+  type DecisionRecordView,
+  type FactoryRequestId,
+  NonNegativeInt,
+  ProjectId,
+  type ScopedDecisionItem,
   SteeringDecide,
   SteeringDecisionCard,
   SteeringDecisionId,
   type SteeringDecisionBinding,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -13,6 +19,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
 import { makeRevisionsLeaveSteps } from "./revisionScope.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
@@ -76,6 +84,14 @@ export class SteeringDecisions extends Context.Service<
     readonly get: (
       decisionId: SteeringDecisionId,
     ) => Effect.Effect<Option.Option<SteeringDecisionRecord>, DecisionError>;
+    /** B2-11: chronological list of reason-bearing decision records for a request. */
+    readonly listForRequest: (
+      requestId: FactoryRequestId,
+    ) => Effect.Effect<ReadonlyArray<DecisionRecordView>, DecisionError>;
+    /** B2-11: read one decision record in its PM-facing view with live `approvalValid`. */
+    readonly getDecisionView: (
+      decisionId: SteeringDecisionId,
+    ) => Effect.Effect<Option.Option<DecisionRecordView>, DecisionError>;
     /**
      * True only for an approval that is not superseded, whose head revision and build match, and
      * whose intent revision is current or changed since only by steps outside its scope.
@@ -96,10 +112,13 @@ const encodeDecideJson = Schema.encodeSync(decideJson);
 const decodeDecideJson = Schema.decodeSync(decideJson);
 
 interface DecisionRow {
+  readonly decision_id: string;
   readonly card_json: string;
   readonly state: "open" | "closed";
+  readonly opened_at: string;
   readonly action: "approve" | "reject" | "superseded" | null;
   readonly decide_json: string | null;
+  readonly decided_at: string | null;
   readonly superseded_by: string | null;
 }
 
@@ -109,6 +128,35 @@ const sameBinding = (a: SteeringDecisionBinding, b: SteeringDecisionBinding) =>
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const appendEvent = yield* makeAppendSteeringEvent;
+  const constructedDecisionRetrieval = yield* Effect.serviceOption(DecisionRetrievalPort);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
+
+  const indexDecisionInMemoryAfterCommit = Effect.fn(
+    "SteeringDecisions.indexDecisionInMemoryAfterCommit",
+  )(function* (item: ScopedDecisionItem) {
+    const retrievalOpt = Option.orElse(
+      yield* Effect.serviceOption(DecisionRetrievalPort),
+      () => constructedDecisionRetrieval,
+    );
+    if (Option.isNone(retrievalOpt)) return;
+    yield* sql.afterCommit(
+      retrievalOpt.value.indexDecision(item).pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) =>
+          Effect.logWarning("factory.steering.decision-memory-index-failed", {
+            decisionId: item.decisionId,
+            projectId: item.projectId,
+            cause,
+          }),
+        ),
+      ),
+    );
+  });
 
   const storeError = (decisionId: SteeringDecisionId) => (cause: SqlError.SqlError) =>
     new SteeringDecisionStoreError({ decisionId, cause });
@@ -116,9 +164,11 @@ const make = Effect.gen(function* () {
     new SteeringDecisionRefused({ decisionId, reason });
 
   const readRow = (decisionId: string) => sql<DecisionRow>`
-    SELECT card_json, state, action, decide_json, superseded_by
+    SELECT decision_id, card_json, state, opened_at, action, decide_json, decided_at, superseded_by
     FROM factory_steering_decisions WHERE decision_id = ${decisionId}
   `;
+
+  const epochMillis = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
 
   const revisionsLeaveSteps = yield* makeRevisionsLeaveSteps;
   const bindingCurrent = (card: SteeringDecisionCard) =>
@@ -143,8 +193,9 @@ const make = Effect.gen(function* () {
             }
             const now = DateTime.formatIso(yield* DateTime.now);
             yield* sql`
-              INSERT INTO factory_steering_decisions (decision_id, card_json, state, opened_at)
-              VALUES (${card.decisionId}, ${json}, 'open', ${now})
+              INSERT INTO factory_steering_decisions (
+                decision_id, request_id, card_json, state, opened_at
+              ) VALUES (${card.decisionId}, ${card.requestId}, ${json}, 'open', ${now})
             `;
             const event = { requestId: card.requestId, stepId: card.stepId, attemptId: null };
             if (card.supersedes !== null) {
@@ -157,8 +208,8 @@ const make = Effect.gen(function* () {
                       action = CASE WHEN state = 'open' THEN 'superseded' ELSE action END
                   WHERE decision_id = ${card.supersedes}
                 `;
+                const olderCard = decodeCardJson(older.card_json);
                 if (older.state === "open") {
-                  const olderCard = decodeCardJson(older.card_json);
                   yield* appendEvent({
                     requestId: olderCard.requestId,
                     stepId: olderCard.stepId,
@@ -169,6 +220,32 @@ const make = Effect.gen(function* () {
                       action: "superseded",
                       commandId: null,
                     },
+                  });
+                }
+                if (older.decide_json !== null) {
+                  const olderDecide = decodeDecideJson(older.decide_json);
+                  const olderRationale =
+                    olderDecide.rationale.trim().length > 0
+                      ? olderDecide.rationale.trim()
+                      : olderCard.title.trim();
+                  const olderDecidedAtMs =
+                    older.decided_at !== null
+                      ? Math.max(0, epochMillis(older.decided_at))
+                      : Math.max(0, epochMillis(now));
+                  yield* indexDecisionInMemoryAfterCommit({
+                    decisionId: olderCard.decisionId,
+                    projectId: ProjectId.make(olderCard.projectId),
+                    ownerId: olderCard.owner,
+                    rationale: TrimmedNonEmptyString.make(olderRationale),
+                    alternativesConsidered: [...olderDecide.alternativesConsidered],
+                    scopeKeys: [...new Set([olderCard.stepId, ...olderCard.scopeStepIds])],
+                    sourceThreadId: olderCard.sourceThreadId,
+                    intentRevision: olderCard.binding.intentRevision,
+                    protectionLevel: "project_standard",
+                    state: "superseded",
+                    supersededBy: card.decisionId,
+                    conflictGroupKey: null,
+                    decidedAtMs: NonNegativeInt.make(olderDecidedAtMs),
                   });
                 }
               }
@@ -209,7 +286,29 @@ const make = Effect.gen(function* () {
             if (row === undefined) return yield* refuseThis("not_found");
             const card = decodeCardJson(row.card_json);
             if (row.state !== "open") return yield* refuseThis("not_open");
-            if (command.actor !== card.owner) return yield* refuseThis("not_permitted");
+            const projectRoles = yield* resolveProjectRoles();
+            if (Option.isSome(projectRoles)) {
+              let allowed = yield* projectRoles.value
+                .canAccessRequest(command.actor, card.requestId, "approve")
+                .pipe(Effect.orElseSucceed(() => false));
+              if (!allowed && card.projectId !== "factory") {
+                const boundProject = yield* projectRoles.value
+                  .getProjectForRequest(card.requestId)
+                  .pipe(Effect.orElseSucceed(() => Option.none<ProjectId>()));
+                if (Option.isNone(boundProject)) {
+                  allowed = yield* projectRoles.value
+                    .canAccessProject({
+                      actorId: command.actor,
+                      projectId: ProjectId.make(card.projectId),
+                      action: "approve",
+                    })
+                    .pipe(Effect.orElseSucceed(() => false));
+                }
+              }
+              if (!allowed) return yield* refuseThis("not_permitted");
+            } else if (command.actor !== card.owner) {
+              return yield* refuseThis("not_permitted");
+            }
             if (!card.permittedActions.includes(command.action)) {
               return yield* refuseThis("action_not_permitted");
             }
@@ -233,6 +332,24 @@ const make = Effect.gen(function* () {
                 action: command.action,
                 commandId: command.commandId,
               },
+            });
+            // S4-06: Index committed steering decision into Milestone F scoped decision memory.
+            const rationaleText =
+              command.rationale.trim().length > 0 ? command.rationale.trim() : card.title.trim();
+            yield* indexDecisionInMemoryAfterCommit({
+              decisionId: card.decisionId,
+              projectId: ProjectId.make(card.projectId),
+              ownerId: card.owner.startsWith("role:") ? command.actor : card.owner,
+              rationale: TrimmedNonEmptyString.make(rationaleText),
+              alternativesConsidered: [...command.alternativesConsidered],
+              scopeKeys: [...new Set([card.stepId, ...card.scopeStepIds])],
+              sourceThreadId: card.sourceThreadId,
+              intentRevision: card.binding.intentRevision,
+              protectionLevel: "project_standard",
+              state: "current",
+              supersededBy: null,
+              conflictGroupKey: null,
+              decidedAtMs: NonNegativeInt.make(Math.max(0, epochMillis(now))),
             });
             return { duplicate: false };
           }),
@@ -258,6 +375,67 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const viewOfRow = Effect.fn("SteeringDecisions.viewOfRow")(function* (row: DecisionRow) {
+    const card = decodeCardJson(row.card_json);
+    const decide = row.decide_json === null ? null : decodeDecideJson(row.decide_json);
+    const isApprovalValid =
+      row.action === "approve" && row.superseded_by === null
+        ? yield* bindingCurrent(card).pipe(
+            Effect.catchTags({ SqlError: storeError(card.decisionId) }),
+          )
+        : false;
+    return {
+      decisionId: card.decisionId,
+      requestId: card.requestId,
+      project: card.projectId,
+      stepId: card.stepId,
+      title: card.title,
+      owner: card.owner,
+      permittedActions: card.permittedActions,
+      rationale: decide === null ? null : decide.rationale,
+      alternativesConsidered: decide === null ? [] : [...decide.alternativesConsidered],
+      scopeStepIds: card.scopeStepIds,
+      sourceThreadId: card.sourceThreadId,
+      intentRevision: card.binding.intentRevision,
+      headRevision: card.binding.headRevision,
+      build: card.binding.build,
+      supersedes: card.supersedes,
+      supersededBy: row.superseded_by === null ? null : SteeringDecisionId.make(row.superseded_by),
+      state: row.state,
+      action: row.action,
+      openedAtMs: epochMillis(row.opened_at),
+      decidedAt: row.decided_at === null ? null : epochMillis(row.decided_at),
+      approvalValid: isApprovalValid,
+    } satisfies DecisionRecordView;
+  });
+
+  const listForRequest: SteeringDecisions["Service"]["listForRequest"] = Effect.fn(
+    "SteeringDecisions.listForRequest",
+  )(function* (requestId) {
+    const rows = yield* sql<DecisionRow>`
+      SELECT decision_id, card_json, state, opened_at, action, decide_json, decided_at,
+             superseded_by
+      FROM factory_steering_decisions
+      WHERE request_id = ${requestId}
+      ORDER BY opened_at ASC, decision_id ASC
+    `.pipe(
+      Effect.catchTags({
+        SqlError: storeError(SteeringDecisionId.make(`request:${requestId}`)),
+      }),
+    );
+    return yield* Effect.forEach(rows, viewOfRow);
+  });
+
+  const getDecisionView: SteeringDecisions["Service"]["getDecisionView"] = Effect.fn(
+    "SteeringDecisions.getDecisionView",
+  )(function* (decisionId) {
+    const [row] = yield* readRow(decisionId).pipe(
+      Effect.catchTags({ SqlError: storeError(decisionId) }),
+    );
+    if (row === undefined) return Option.none();
+    return Option.some(yield* viewOfRow(row));
+  });
+
   const approvalValid: SteeringDecisions["Service"]["approvalValid"] = Effect.fn(
     "SteeringDecisions.approvalValid",
   )(function* (input) {
@@ -274,7 +452,14 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return SteeringDecisions.of({ open, decide, get, approvalValid });
+  return SteeringDecisions.of({
+    open,
+    decide,
+    get,
+    listForRequest,
+    getDecisionView,
+    approvalValid,
+  });
 });
 
 export const layer = Layer.effect(SteeringDecisions, make);

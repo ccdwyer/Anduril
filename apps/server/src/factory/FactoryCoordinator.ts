@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 payload digests for optional E-11 audit events.
+import * as NodeCrypto from "node:crypto";
+
 import {
   FactoryActivityProjection,
   type FactoryActivityStreamItem,
@@ -12,6 +15,7 @@ import {
   type FactoryRunId,
   type FactoryStepId,
   type FactoryTurnEpoch,
+  SteeringAuthorId,
 } from "@t3tools/contracts";
 import {
   applyFactoryEvent,
@@ -29,6 +33,12 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+
+import { LeaseFenceVerifierPort } from "./c1/ports/LeaseFenceVerifierPort.ts";
+import { AuditLogPort } from "./e/ports/AuditLogPort.ts";
+import { BudgetEnforcementPort } from "./e/ports/BudgetEnforcementPort.ts";
+import { CredentialStatusPort } from "./e/ports/CredentialStatusPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "./e/ports/ReadOnlyRecoveryGuardPort.ts";
 
 /**
  * The factory coordinator (B1-1): the durable owner of request, attempt, turn and emitter
@@ -61,6 +71,20 @@ export class FactoryTurnStillOpen extends Schema.TaggedError<FactoryTurnStillOpe
 ) {
   override get message(): string {
     return `Turn ${this.turnEpoch} of ${this.attemptId} has not been confirmed ended or killed.`;
+  }
+}
+
+export class FactoryStaleEmitter extends Schema.TaggedError<FactoryStaleEmitter>()(
+  "FactoryStaleEmitter",
+  {
+    reason: Schema.Literal("stale_emitter"),
+    emitterId: Schema.String,
+    emitterEpoch: Schema.Number,
+    currentEpoch: Schema.NullOr(Schema.Number),
+  },
+) {
+  override get message(): string {
+    return `Emitter ${this.emitterId} epoch ${this.emitterEpoch} is stale (current: ${this.currentEpoch ?? "none"}).`;
   }
 }
 
@@ -118,7 +142,7 @@ export interface FactoryCoordinatorShape {
   readonly allocateSourceSeq: (
     emitterId: FactoryEmitterId,
     emitterEpoch: FactoryEmitterEpoch,
-  ) => Effect.Effect<number, FactoryCoordinatorError>;
+  ) => Effect.Effect<number, FactoryCoordinatorError | FactoryStaleEmitter>;
   /**
    * The epoch after any the emitter has used, opened or stored late, so a retried handshake never
    * reuses a key a rejected one consumed.
@@ -221,6 +245,9 @@ export class FactoryCoordinator extends Context.Service<
   FactoryCoordinatorShape
 >()("t3/factory/FactoryCoordinator") {}
 
+const isFactoryCoordinatorError = Schema.is(FactoryCoordinatorError);
+const isFactoryStaleEmitter = Schema.is(FactoryStaleEmitter);
+const CLOCK_REANCHOR_THRESHOLD_MS = 5_000;
 const decodeEvent = Schema.decodeUnknownEffect(Schema.fromJsonString(FactoryEvent));
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(FactoryEvent));
 const decodeProjection = Schema.decodeUnknownEffect(
@@ -233,11 +260,102 @@ const isCoordinatorEmitter = (emitterId: string) =>
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const wallAtStart = yield* Clock.currentTimeMillis;
-  const monotonicAtStart = yield* Clock.monotonicTimeNanos;
-  const now = Clock.monotonicTimeNanos.pipe(
-    Effect.map((nanos) => wallAtStart + Number((nanos - monotonicAtStart) / 1_000_000n)),
+  const constructedLeaseFenceVerifier = yield* Effect.serviceOption(LeaseFenceVerifierPort);
+  const constructedRecoveryGuard = yield* Effect.serviceOption(ReadOnlyRecoveryGuardPort);
+  const constructedCredentialStatus = yield* Effect.serviceOption(CredentialStatusPort);
+  const constructedBudgetEnforcement = yield* Effect.serviceOption(BudgetEnforcementPort);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+
+  const assertCoordinatorWriteAllowed = Effect.fn(
+    "FactoryCoordinator.assertCoordinatorWriteAllowed",
+  )(function* (requestId: FactoryRequestId, operation: string) {
+    const recoveryGuard = Option.orElse(
+      yield* Effect.serviceOption(ReadOnlyRecoveryGuardPort),
+      () => constructedRecoveryGuard,
+    );
+    if (Option.isNone(recoveryGuard)) return;
+    const check = yield* recoveryGuard.value.assertWriteAllowed(requestId).pipe(
+      Effect.orElseSucceed(() => ({
+        allowed: false,
+        mode: "read_only_recovery" as const,
+        reason: "Recovery guard check failed.",
+      })),
+    );
+    if (!check.allowed) {
+      return yield* new FactoryCoordinatorError({
+        operation: `${operation}:read_only_recovery`,
+        cause: check.reason ?? "Coordinator is in read-only recovery mode.",
+      });
+    }
+  });
+
+  const writeCoordinatorAuditRow = Effect.fn("FactoryCoordinator.writeCoordinatorAuditRow")(
+    function* (input: {
+      readonly entityId: string;
+      readonly summary: string;
+      readonly payloadText: string;
+    }) {
+      const auditLog = Option.orElse(
+        yield* Effect.serviceOption(AuditLogPort),
+        () => constructedAuditLog,
+      );
+      if (Option.isNone(auditLog)) return;
+      const payloadSha256 = NodeCrypto.createHash("sha256").update(input.payloadText).digest("hex");
+      yield* auditLog.value
+        .append({
+          actorId: SteeringAuthorId.make("system:factory-coordinator"),
+          projectId: null,
+          category: "command",
+          entityId: input.entityId,
+          summary: input.summary,
+          payloadSha256,
+        })
+        .pipe(Effect.ignore);
+    },
   );
+
+  const appendCoordinatorAuditIfPresent = Effect.fn(
+    "FactoryCoordinator.appendCoordinatorAuditIfPresent",
+  )(function* (input: {
+    readonly entityId: string;
+    readonly summary: string;
+    readonly payloadText: string;
+  }) {
+    const auditLog = Option.orElse(
+      yield* Effect.serviceOption(AuditLogPort),
+      () => constructedAuditLog,
+    );
+    if (Option.isNone(auditLog)) return;
+    const payloadSha256 = NodeCrypto.createHash("sha256").update(input.payloadText).digest("hex");
+    yield* sql.afterCommit(
+      auditLog.value
+        .append({
+          actorId: SteeringAuthorId.make("system:factory-coordinator"),
+          projectId: null,
+          category: "command",
+          entityId: input.entityId,
+          summary: input.summary,
+          payloadSha256,
+        })
+        .pipe(Effect.ignore),
+    );
+  });
+  let anchorWallMs = yield* Clock.currentTimeMillis;
+  let anchorMonotonicNs = yield* Clock.monotonicTimeNanos;
+  const now = Effect.gen(function* () {
+    const [wallMs, monotonicNs] = yield* Effect.all([
+      Clock.currentTimeMillis,
+      Clock.monotonicTimeNanos,
+    ]);
+    const derivedMs = anchorWallMs + Number((monotonicNs - anchorMonotonicNs) / 1_000_000n);
+    // S1-19: Re-anchor when wall clock and monotonic clock diverge beyond threshold (e.g. host sleep).
+    if (Math.abs(wallMs - derivedMs) > CLOCK_REANCHOR_THRESHOLD_MS) {
+      anchorWallMs = wallMs;
+      anchorMonotonicNs = monotonicNs;
+      return wallMs;
+    }
+    return derivedMs;
+  });
 
   // A nudge per committed append. Subscribers read the store, so an uncommitted or rolled-back
   // write in a caller's transaction is never delivered.
@@ -304,14 +422,28 @@ const make = Effect.gen(function* () {
     if (input.leaseFence === null || input.leaseFence !== attempt.lease_fence) return false;
     if (attempt.emitter_id !== input.emitterId) return false;
     if (input.emitterEpoch !== null && input.emitterEpoch !== attempt.epoch) return false;
-    if (input.requireOpenTurn) {
-      return (
-        input.turnEpoch !== null &&
+    const locallyCurrent = input.requireOpenTurn
+      ? input.turnEpoch !== null &&
         attempt.turn_open === 1 &&
         input.turnEpoch === attempt.turn_epoch
-      );
+      : input.turnEpoch === null || input.turnEpoch === attempt.turn_epoch;
+    if (!locallyCurrent) return false;
+    const leaseFenceVerifier = Option.orElse(
+      yield* Effect.serviceOption(LeaseFenceVerifierPort),
+      () => constructedLeaseFenceVerifier,
+    );
+    if (Option.isSome(leaseFenceVerifier)) {
+      const leaseCheck = yield* leaseFenceVerifier.value.verifyLeaseForEffect({
+        requestId: attempt.request_id as FactoryRequestId,
+        stepId: attempt.step_id as FactoryStepId,
+        attemptId: input.attemptId,
+        leaseFence: input.leaseFence,
+        emitterId: input.emitterId,
+        emitterEpoch: input.emitterEpoch,
+      });
+      if (!leaseCheck.valid) return false;
     }
-    return input.turnEpoch === null || input.turnEpoch === attempt.turn_epoch;
+    return true;
   });
 
   /** Plan 3.1 fencing: anything not current under N2 is stored late and changes nothing. */
@@ -378,6 +510,7 @@ const make = Effect.gen(function* () {
           if (existing[0] !== undefined) {
             return { event: yield* decodeEvent(existing[0].event_json), duplicate: true };
           }
+          yield* assertCoordinatorWriteAllowed(input.requestId, "appendEvent");
           const receivedAt = yield* now;
           yield* ensureRequest(input.requestId, receivedAt);
           const late = yield* fence(input);
@@ -425,7 +558,9 @@ const make = Effect.gen(function* () {
         }),
       )
       .pipe(
-        Effect.mapError(fail("appendEvent")),
+        Effect.mapError((cause) =>
+          isFactoryCoordinatorError(cause) ? cause : fail("appendEvent")(cause),
+        ),
         Effect.withSpan("FactoryCoordinator.appendEvent"),
       );
 
@@ -466,18 +601,55 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const allocateSourceSeq: FactoryCoordinatorShape["allocateSourceSeq"] = (
-    emitterId,
-    emitterEpoch,
-  ) =>
-    sql<{ readonly next_source_seq: number; readonly epoch: number }>`
-      UPDATE factory_emitters SET next_source_seq = next_source_seq + 1
-      WHERE emitter_id = ${emitterId} AND epoch = ${emitterEpoch}
-      RETURNING next_source_seq - 1 AS next_source_seq, epoch
-    `.pipe(
-      Effect.map((rows) => rows[0]?.next_source_seq ?? 0),
-      Effect.mapError(fail("allocateSourceSeq")),
-    );
+  const allocateSourceSeq: FactoryCoordinatorShape["allocateSourceSeq"] = Effect.fn(
+    "FactoryCoordinator.allocateSourceSeq",
+  )(
+    function* (emitterId, emitterEpoch) {
+      const updated = yield* sql<{ readonly next_source_seq: number; readonly epoch: number }>`
+        UPDATE factory_emitters SET next_source_seq = next_source_seq + 1
+        WHERE emitter_id = ${emitterId} AND epoch = ${emitterEpoch}
+        RETURNING next_source_seq - 1 AS next_source_seq, epoch
+      `;
+      if (updated[0] !== undefined) {
+        return updated[0].next_source_seq;
+      }
+      // Coordinator-owned emitters open implicitly at epoch 1 on first use.
+      if (isCoordinatorEmitter(emitterId) && emitterEpoch === 1) {
+        const opened = yield* sql<{ readonly next_source_seq: number }>`
+          INSERT INTO factory_emitters (emitter_id, epoch, next_source_seq)
+          VALUES (${emitterId}, 1, 1)
+          ON CONFLICT (emitter_id) DO NOTHING
+          RETURNING 0 AS next_source_seq
+        `;
+        if (opened[0] !== undefined) {
+          return opened[0].next_source_seq;
+        }
+        const retryUpdated = yield* sql<{
+          readonly next_source_seq: number;
+          readonly epoch: number;
+        }>`
+          UPDATE factory_emitters SET next_source_seq = next_source_seq + 1
+          WHERE emitter_id = ${emitterId} AND epoch = ${emitterEpoch}
+          RETURNING next_source_seq - 1 AS next_source_seq, epoch
+        `;
+        if (retryUpdated[0] !== undefined) {
+          return retryUpdated[0].next_source_seq;
+        }
+      }
+      const existing = yield* sql<{ readonly epoch: number }>`
+        SELECT epoch FROM factory_emitters WHERE emitter_id = ${emitterId} LIMIT 1
+      `;
+      return yield* new FactoryStaleEmitter({
+        reason: "stale_emitter",
+        emitterId,
+        emitterEpoch,
+        currentEpoch: existing[0]?.epoch ?? null,
+      });
+    },
+    Effect.mapError((cause) =>
+      isFactoryStaleEmitter(cause) ? cause : fail("allocateSourceSeq")(cause),
+    ),
+  );
 
   const nextEmitterEpoch: FactoryCoordinatorShape["nextEmitterEpoch"] = (emitterId) =>
     sql<{ readonly epoch: number | null }>`
@@ -502,10 +674,12 @@ const make = Effect.gen(function* () {
   const advanceIntentRevision: FactoryCoordinatorShape["advanceIntentRevision"] = ({
     requestId,
     expected,
+    commandId,
   }) =>
     sql
       .withTransaction(
         Effect.gen(function* () {
+          yield* assertCoordinatorWriteAllowed(requestId, "advanceIntentRevision");
           yield* ensureRequest(requestId, yield* now);
           const rows = yield* sql<{ readonly intent_revision: number }>`
             UPDATE factory_requests SET intent_revision = intent_revision + 1
@@ -513,7 +687,14 @@ const make = Effect.gen(function* () {
             RETURNING intent_revision
           `;
           const advanced = rows[0];
-          if (advanced !== undefined) return advanced.intent_revision as FactoryIntentRevision;
+          if (advanced !== undefined) {
+            yield* appendCoordinatorAuditIfPresent({
+              entityId: requestId,
+              summary: `Advanced intent revision for ${requestId} to ${advanced.intent_revision}`,
+              payloadText: `${requestId}|${commandId}|${advanced.intent_revision}`,
+            });
+            return advanced.intent_revision as FactoryIntentRevision;
+          }
           const current = yield* currentIntentRevision(requestId);
           return yield* new FactoryStaleRevision({ requestId, expected, current });
         }),
@@ -532,6 +713,51 @@ const make = Effect.gen(function* () {
             SELECT lease_fence FROM factory_attempts WHERE attempt_id = ${input.attemptId}
           `;
           if (existing[0] !== undefined) return existing[0].lease_fence as FactoryLeaseFence;
+          yield* assertCoordinatorWriteAllowed(input.requestId, "registerAttempt");
+          const credentialStatus = Option.orElse(
+            yield* Effect.serviceOption(CredentialStatusPort),
+            () => constructedCredentialStatus,
+          );
+          if (Option.isSome(credentialStatus)) {
+            const credCheck = yield* credentialStatus.value
+              .assertNotRevokedForEffect({
+                requestId: input.requestId,
+                effectType: "coordinator.registerAttempt",
+              })
+              .pipe(
+                Effect.orElseSucceed(() => ({
+                  allowed: false,
+                  credentialId: null,
+                  reason: "Credential status check failed.",
+                })),
+              );
+            if (!credCheck.allowed) {
+              return yield* new FactoryCoordinatorError({
+                operation: "registerAttempt:credential_revoked",
+                cause: credCheck.reason ?? "Credential revoked.",
+              });
+            }
+          }
+          const budgetEnforcement = Option.orElse(
+            yield* Effect.serviceOption(BudgetEnforcementPort),
+            () => constructedBudgetEnforcement,
+          );
+          if (Option.isSome(budgetEnforcement)) {
+            const budgetCheck = yield* budgetEnforcement.value
+              .checkCanProceed({ requestId: input.requestId })
+              .pipe(
+                Effect.orElseSucceed((cause) => ({
+                  allowed: false as const,
+                  message: `Budget enforcement check failed closed: ${String(cause)}`,
+                })),
+              );
+            if (!budgetCheck.allowed) {
+              return yield* new FactoryCoordinatorError({
+                operation: "registerAttempt:budget_cap_reached",
+                cause: budgetCheck.message,
+              });
+            }
+          }
           const updatedAt = yield* now;
           const fences = yield* sql<{ readonly fence: number | null }>`
             SELECT MAX(lease_fence) AS fence FROM factory_attempts
@@ -562,10 +788,28 @@ const make = Effect.gen(function* () {
                 WHERE request_id = ${input.requestId})
             )
           `;
+          yield* appendCoordinatorAuditIfPresent({
+            entityId: input.attemptId,
+            summary: `Registered attempt ${input.attemptId} for request ${input.requestId} (leaseFence=${leaseFence})`,
+            payloadText: `${input.requestId}|${input.stepId}|${input.attemptId}|${leaseFence}`,
+          });
           return leaseFence;
         }),
       )
-      .pipe(Effect.mapError(fail("registerAttempt")));
+      .pipe(
+        Effect.mapError((cause) =>
+          isFactoryCoordinatorError(cause) ? cause : fail("registerAttempt")(cause),
+        ),
+        Effect.tapError((error) =>
+          error.operation.startsWith("registerAttempt:")
+            ? writeCoordinatorAuditRow({
+                entityId: input.attemptId,
+                summary: `Refused attempt ${input.attemptId} for request ${input.requestId} (${error.operation})`,
+                payloadText: `${input.requestId}|${input.attemptId}|${error.operation}|${String(error.cause ?? "")}`,
+              })
+            : Effect.void,
+        ),
+      );
 
   const bindEmitter: FactoryCoordinatorShape["bindEmitter"] = ({ attemptId, emitterId }) =>
     sql`UPDATE factory_attempts SET emitter_id = ${emitterId} WHERE attempt_id = ${attemptId}`.pipe(

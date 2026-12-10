@@ -1,0 +1,137 @@
+import type { ArtifactId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
+import type { B2MediaResult, B2RpcSession } from "../../b2/ports/B2Gateways.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
+import { factoryMediaResponseHeaders } from "../snapshots/SnapshotHttpHandler.ts";
+import { isAmbientSnapshotId } from "./ArtifactStore.ts";
+
+const EVIDENCE_MEDIA_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+export interface EvidenceHttpResponse {
+  readonly status: 200 | 403 | 404;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: Uint8Array | string;
+}
+
+/**
+ * B2-2: viewer-authorized verification artifact media handler implementing the evidence half of
+ * Wave 0 `B2MediaGateway`. Never serves ambient snapshots (`404`); enforces `actor ∈ viewers`
+ * (`403`) and security headers (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`).
+ */
+export class ArtifactHttpHandler extends Context.Service<
+  ArtifactHttpHandler,
+  {
+    readonly readEvidenceArtifact: (
+      artifactId: ArtifactId,
+      session: B2RpcSession,
+    ) => Effect.Effect<B2MediaResult>;
+    readonly handleHttpRequest: (
+      artifactId: ArtifactId,
+      session: B2RpcSession,
+    ) => Effect.Effect<EvidenceHttpResponse>;
+  }
+>()("t3/factory/evidence/artifacts/ArtifactHttpHandler") {}
+
+const make = Effect.gen(function* () {
+  const store = yield* ArtifactStorePort;
+  const identity = yield* SteeringIdentity.SteeringIdentity;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
+
+  const readEvidenceArtifact: ArtifactHttpHandler["Service"]["readEvidenceArtifact"] = Effect.fn(
+    "ArtifactHttpHandler.readEvidenceArtifact",
+  )(function* (artifactId, session) {
+    if (isAmbientSnapshotId(artifactId)) {
+      return {
+        _tag: "NotFound",
+        message: `Verification artifact ${artifactId} not found.`,
+      } as const;
+    }
+    const projectRoles = yield* resolveProjectRoles();
+    let viewer = identity.actorOf(session);
+    if (Option.isSome(projectRoles)) {
+      const principalOpt = yield* projectRoles.value
+        .resolveActor(session)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(principalOpt)) {
+        return {
+          _tag: "Forbidden",
+          message: "Authenticated session is not mapped to a registered project principal.",
+        } as const;
+      }
+      viewer = principalOpt.value.actorId;
+    } else if (viewer === null) {
+      return {
+        _tag: "Forbidden",
+        message: "Authenticated session has no permitted viewer identity.",
+      } as const;
+    }
+    return yield* store.readBytes(artifactId, viewer).pipe(
+      Effect.map(({ artifact, bytes }): B2MediaResult => ({
+        _tag: "Ok",
+        bytes,
+        mimeType: artifact.mimeType,
+      })),
+      Effect.catchTags({
+        ArtifactStoreError: (error): Effect.Effect<B2MediaResult> => {
+          if (error.reason === "not_permitted") {
+            return Effect.succeed({ _tag: "Forbidden", message: error.message });
+          }
+          return Effect.succeed({ _tag: "NotFound", message: error.message });
+        },
+      }),
+    );
+  });
+
+  const handleHttpRequest: ArtifactHttpHandler["Service"]["handleHttpRequest"] = Effect.fn(
+    "ArtifactHttpHandler.handleHttpRequest",
+  )(function* (artifactId, session) {
+    const result = yield* readEvidenceArtifact(artifactId, session);
+    switch (result._tag) {
+      case "Ok":
+        return {
+          status: 200,
+          headers: factoryMediaResponseHeaders(result.mimeType),
+          body: result.bytes,
+        };
+      case "Forbidden":
+        return {
+          status: 403,
+          headers: {
+            ...EVIDENCE_MEDIA_HEADERS,
+            "Content-Type": "text/plain; charset=utf-8",
+          },
+          body: result.message,
+        };
+      case "NotFound":
+        return {
+          status: 404,
+          headers: {
+            ...EVIDENCE_MEDIA_HEADERS,
+            "Content-Type": "text/plain; charset=utf-8",
+          },
+          body: result.message,
+        };
+    }
+  });
+
+  return ArtifactHttpHandler.of({
+    readEvidenceArtifact,
+    handleHttpRequest,
+  });
+});
+
+export const layer = Layer.effect(ArtifactHttpHandler, make);

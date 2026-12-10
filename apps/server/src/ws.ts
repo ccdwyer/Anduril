@@ -70,9 +70,28 @@ import {
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
   OrchestrationGetTurnDiffError,
+  FACTORY_AUTHORING_WS_METHODS,
+  FACTORY_CHECKPOINT_WS_METHODS,
+  FACTORY_COMPLIANCE_WS_METHODS,
+  FACTORY_DECISION_WS_METHODS,
+  FACTORY_EVIDENCE_WS_METHODS,
+  FACTORY_FLEET_WS_METHODS,
+  FACTORY_IMPROVEMENT_WS_METHODS,
+  FACTORY_INTAKE_WS_METHODS,
+  FACTORY_LIVE_VIEWING_WS_METHODS,
+  FACTORY_MEMORY_WS_METHODS,
+  FACTORY_ORG_WS_METHODS,
+  FACTORY_PLUGIN_WS_METHODS,
+  FACTORY_PREVIEW_WS_METHODS,
+  FACTORY_PROVIDERS_WS_METHODS,
+  FACTORY_ROLES_WS_METHODS,
+  FACTORY_SNAPSHOT_WS_METHODS,
   FACTORY_STEERING_WS_METHODS,
+  FACTORY_TEMPLATE_WS_METHODS,
+  FACTORY_WORKFLOW_COMP_WS_METHODS,
   FACTORY_WS_METHODS,
   FactoryActivityError,
+  type FactorySubscribeActivityInput,
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
@@ -148,6 +167,14 @@ import {
   clientScheduledTasks,
 } from "./factory/builder/ClientProvenance.ts";
 import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
+import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
+import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
+import { ProjectRolePort } from "./factory/c1/ports/ProjectRolePort.ts";
+import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
+import * as DGateways from "./factory/d/ports/DGateways.ts";
+import * as EGateways from "./factory/e/ports/EGateways.ts";
+import * as FGateways from "./factory/f/ports/FGateways.ts";
+import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -833,7 +860,7 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Near 200 methods that
 // crosses TypeScript's instantiation limit and the layer's requirements degrade to
-// `any`, so the handlers are registered as two disjoint, smaller groups.
+// `any`, so the handlers are registered as disjoint, smaller groups.
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
 const SPLIT_WS_RPC_PREFIXES = [
   "server",
@@ -847,12 +874,61 @@ type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+const FACTORY_OPS_WS_RPC_PREFIXES = [
+  "factory.org",
+  "factory.providers",
+  "factory.compliance",
+] as const;
+type FactoryOpsWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof FACTORY_OPS_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
+const FACTORY_MEMORY_WS_RPC_PREFIXES = ["factory.memory", "factory.improvement"] as const;
+type FactoryMemoryWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof FACTORY_MEMORY_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
+const FACTORY_LIVE_VIEWING_WS_RPC_PREFIXES = ["factory.liveViewing"] as const;
+type FactoryLiveViewingWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof FACTORY_LIVE_VIEWING_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
+type FactoryWsRpc = Exclude<
+  Extract<ServerWsRpc, { readonly _tag: `factory.${string}` }>,
+  FactoryOpsWsRpc | FactoryMemoryWsRpc | FactoryLiveViewingWsRpc
+>;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+const isFactoryOpsWsRpc = (rpc: ServerWsRpc): rpc is FactoryOpsWsRpc =>
+  FACTORY_OPS_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isFactoryMemoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryMemoryWsRpc =>
+  FACTORY_MEMORY_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isFactoryLiveViewingWsRpc = (rpc: ServerWsRpc): rpc is FactoryLiveViewingWsRpc =>
+  FACTORY_LIVE_VIEWING_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isFactoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryWsRpc =>
+  rpc._tag.startsWith("factory.") &&
+  !isFactoryOpsWsRpc(rpc) &&
+  !isFactoryMemoryWsRpc(rpc) &&
+  !isFactoryLiveViewingWsRpc(rpc);
+const isOtherWsRpc = (
+  rpc: ServerWsRpc,
+): rpc is Exclude<
+  ServerWsRpc,
+  SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc | FactoryMemoryWsRpc | FactoryLiveViewingWsRpc
+> =>
+  !isSplitWsRpc(rpc) &&
+  !isFactoryWsRpc(rpc) &&
+  !isFactoryOpsWsRpc(rpc) &&
+  !isFactoryMemoryWsRpc(rpc) &&
+  !isFactoryLiveViewingWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
+const FactoryWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryWsRpc));
+const FactoryOpsWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryOpsWsRpc));
+const FactoryMemoryWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryMemoryWsRpc));
+const FactoryLiveViewingWsRpcGroup = RpcGroup.make(
+  ...serverWsRpcs.filter(isFactoryLiveViewingWsRpc),
+);
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -1557,6 +1633,61 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   },
 );
 
+/**
+ * R2-S1-02: Enforces per-project `read_request` ACL before streaming `factory.subscribeActivity`
+ * whenever `ProjectRolePort` is mounted, failing closed on unregistered or unauthorized sessions.
+ */
+export const subscribeFactoryActivityAuthorized = (
+  factoryCoordinator: FactoryCoordinator.FactoryCoordinator["Service"],
+  projectRolesOpt: Option.Option<ProjectRolePort["Service"]>,
+  currentSession: Pick<EnvironmentAuth.AuthenticatedSession, "subject" | "scopes"> & {
+    readonly sessionId?: EnvironmentAuth.AuthenticatedSession["sessionId"] | undefined;
+  },
+  input: FactorySubscribeActivityInput,
+) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const projectRoles = Option.orElse(
+        yield* Effect.serviceOption(ProjectRolePort),
+        () => projectRolesOpt,
+      );
+      if (Option.isSome(projectRoles)) {
+        const principalOpt = yield* projectRoles.value.resolveActor(currentSession).pipe(
+          Effect.mapError(
+            (cause) =>
+              new FactoryActivityError({
+                message: `not_permitted: Principal resolution failed for request ${input.requestId}: ${cause.message}`,
+              }),
+          ),
+        );
+        if (Option.isNone(principalOpt)) {
+          return yield* new FactoryActivityError({
+            message:
+              "not_permitted: Authenticated session is not mapped to a registered project principal.",
+          });
+        }
+        const allowed = yield* projectRoles.value
+          .canAccessRequest(principalOpt.value.actorId, input.requestId, "read_request")
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new FactoryActivityError({
+                  message: `not_permitted: Project access check failed for request ${input.requestId}: ${cause.message}`,
+                }),
+            ),
+          );
+        if (!allowed) {
+          return yield* new FactoryActivityError({
+            message: `not_permitted: Principal ${principalOpt.value.actorId} is not permitted to read request ${input.requestId}.`,
+          });
+        }
+      }
+      return factoryCoordinator
+        .subscribeActivity(input)
+        .pipe(Stream.mapError((cause) => new FactoryActivityError({ message: cause.message })));
+    }),
+  );
+
 export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
@@ -1611,7 +1742,15 @@ export const layerWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const factoryCoordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const factoryProjectRolesOpt = yield* Effect.serviceOption(ProjectRolePort);
       const steeringRpc = yield* SteeringRpc.SteeringRpc;
+      const b2Rpc = yield* B2Gateways.B2RpcGateway;
+      const c1Rpc = yield* C1Gateways.C1RpcGateway;
+      const c2Rpc = yield* C2Gateways.C2RpcGateway;
+      const dRpc = yield* DGateways.DRpcGateway;
+      const eRpc = yield* EGateways.ERpcGateway;
+      const fRpc = yield* FGateways.FRpcGateway;
+      const liveViewingRpc = yield* LiveViewingGateways.LiveViewingRpcGateway;
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2557,11 +2696,14 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
-        // B1 live progress
+        // B1 live progress (R2-S1-02: enforce per-project read_request ACL when ProjectRolePort is mounted)
         [FACTORY_WS_METHODS.subscribeActivity]: (input) =>
-          factoryCoordinator
-            .subscribeActivity(input)
-            .pipe(Stream.mapError((cause) => new FactoryActivityError({ message: cause.message }))),
+          subscribeFactoryActivityAuthorized(
+            factoryCoordinator,
+            factoryProjectRolesOpt,
+            currentSession,
+            input,
+          ),
         // B1 steering: the actor is always the authenticated session, never the payload.
         [FACTORY_STEERING_WS_METHODS.getComposerState]: (input) =>
           steeringRpc.getComposerState(input, currentSession),
@@ -2579,6 +2721,187 @@ export const layerWsRpc = (
           steeringRpc.releaseStop(input, currentSession),
         [FACTORY_STEERING_WS_METHODS.setControl]: (input) =>
           steeringRpc.setControl(input, currentSession),
+        // B2 evidence, snapshots, plugins, preview, and decisions
+        [FACTORY_EVIDENCE_WS_METHODS.listArtifacts]: (input) =>
+          b2Rpc.listArtifacts(input, currentSession),
+        [FACTORY_EVIDENCE_WS_METHODS.getArtifact]: (input) =>
+          b2Rpc.getArtifact(input, currentSession),
+        [FACTORY_EVIDENCE_WS_METHODS.getRunReport]: (input) =>
+          b2Rpc.getRunReport(input, currentSession),
+        [FACTORY_EVIDENCE_WS_METHODS.openWaiverDecision]: (input) =>
+          b2Rpc.openWaiverDecision(input, currentSession),
+        [FACTORY_EVIDENCE_WS_METHODS.grantException]: (input) =>
+          b2Rpc.grantException(input, currentSession),
+        [FACTORY_SNAPSHOT_WS_METHODS.listByRun]: (input) =>
+          b2Rpc.listSnapshotsByRun(input, currentSession),
+        [FACTORY_SNAPSHOT_WS_METHODS.setProjectConfig]: (input) =>
+          b2Rpc.setSnapshotProjectConfig(input, currentSession),
+        [FACTORY_PLUGIN_WS_METHODS.list]: (input) => b2Rpc.listPlugins(input, currentSession),
+        [FACTORY_PLUGIN_WS_METHODS.bindProject]: (input) =>
+          b2Rpc.bindPluginProject(input, currentSession),
+        [FACTORY_PLUGIN_WS_METHODS.setEnabled]: (input) =>
+          b2Rpc.setPluginEnabled(input, currentSession),
+        [FACTORY_PREVIEW_WS_METHODS.listByRequest]: (input) =>
+          b2Rpc.listPreviewsByRequest(input, currentSession),
+        [FACTORY_PREVIEW_WS_METHODS.publish]: (input) =>
+          b2Rpc.publishPreview(input, currentSession),
+        [FACTORY_PREVIEW_WS_METHODS.reconcile]: (input) =>
+          b2Rpc.reconcilePreview(input, currentSession),
+        [FACTORY_DECISION_WS_METHODS.listForRequest]: (input) =>
+          b2Rpc.listDecisionsForRequest(input, currentSession),
+        [FACTORY_DECISION_WS_METHODS.getDecision]: (input) =>
+          b2Rpc.getDecision(input, currentSession),
+        [FACTORY_DECISION_WS_METHODS.decide]: (input) => b2Rpc.decide(input, currentSession),
+        // C1 shared machine fleet, project roles, and checkpoints
+        [FACTORY_FLEET_WS_METHODS.listWorkers]: (input) => c1Rpc.listWorkers(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.enrollWorker]: (input) =>
+          c1Rpc.enrollWorker(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.updateLabels]: (input) =>
+          c1Rpc.updateLabels(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.drainWorker]: (input) => c1Rpc.drainWorker(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.revokeWorker]: (input) =>
+          c1Rpc.revokeWorker(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.listLeases]: (input) => c1Rpc.listLeases(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.getSchedulerState]: (input) =>
+          c1Rpc.getSchedulerState(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.getRequestPlacement]: (input) =>
+          c1Rpc.getRequestPlacement(input, currentSession),
+        [FACTORY_ROLES_WS_METHODS.whoami]: (input) => c1Rpc.whoami(input, currentSession),
+        [FACTORY_ROLES_WS_METHODS.listProjectMembers]: (input) =>
+          c1Rpc.listProjectMembers(input, currentSession),
+        [FACTORY_ROLES_WS_METHODS.setProjectRole]: (input) =>
+          c1Rpc.setProjectRole(input, currentSession),
+        [FACTORY_ROLES_WS_METHODS.revokeProjectRole]: (input) =>
+          c1Rpc.revokeProjectRole(input, currentSession),
+        [FACTORY_CHECKPOINT_WS_METHODS.listForRequest]: (input) =>
+          c1Rpc.listCheckpointsForRequest(input, currentSession),
+        [FACTORY_CHECKPOINT_WS_METHODS.getCheckpoint]: (input) =>
+          c1Rpc.getCheckpoint(input, currentSession),
+        // C2 intake plugins and reusable workflow composition
+        [FACTORY_INTAKE_WS_METHODS.listWorkItems]: (input) =>
+          c2Rpc.listWorkItems(input, currentSession),
+        [FACTORY_INTAKE_WS_METHODS.getWorkItem]: (input) =>
+          c2Rpc.getWorkItem(input, currentSession),
+        [FACTORY_INTAKE_WS_METHODS.submitManualPush]: (input) =>
+          c2Rpc.submitManualPush(input, currentSession),
+        [FACTORY_INTAKE_WS_METHODS.listCursors]: (input) =>
+          c2Rpc.listCursors(input, currentSession),
+        [FACTORY_INTAKE_WS_METHODS.triggerPollNow]: (input) =>
+          c2Rpc.triggerPollNow(input, currentSession),
+        [FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree]: (input) =>
+          c2Rpc.getCompositionTree(input, currentSession),
+        [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: (input) =>
+          c2Rpc.cancelNode(input, currentSession),
+        [FACTORY_WORKFLOW_COMP_WS_METHODS.listPilotWorkflows]: (input) =>
+          c2Rpc.listPilotWorkflows(input, currentSession),
+        // D admin workflow authoring and versioned prompt templates
+        [FACTORY_AUTHORING_WS_METHODS.listDefinitions]: (input) =>
+          dRpc.listDefinitions(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.getDefinition]: (input) =>
+          dRpc.getDefinition(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.exportDefinition]: (input) =>
+          dRpc.exportDefinition(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.listDrafts]: (input) =>
+          dRpc.listDrafts(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.saveDraft]: (input) => dRpc.saveDraft(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.validateDefinition]: (input) =>
+          dRpc.validateDefinition(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.publishDraft]: (input) =>
+          dRpc.publishDraft(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.rollbackVersion]: (input) =>
+          dRpc.rollbackVersion(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.runDryRun]: (input) => dRpc.runDryRun(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.listTrustedActions]: (input) =>
+          dRpc.listTrustedActions(input, currentSession),
+        [FACTORY_AUTHORING_WS_METHODS.listEditorRoles]: (input) =>
+          dRpc.listEditorRoles(input, currentSession),
+        [FACTORY_TEMPLATE_WS_METHODS.listTemplates]: (input) =>
+          dRpc.listTemplates(input, currentSession),
+        [FACTORY_TEMPLATE_WS_METHODS.getTemplateVersion]: (input) =>
+          dRpc.getTemplateVersion(input, currentSession),
+        [FACTORY_TEMPLATE_WS_METHODS.createTemplateVersion]: (input) =>
+          dRpc.createTemplateVersion(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.getRolePolicies]: (input) =>
+          eRpc.getRolePolicies(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.setProjectPolicy]: (input) =>
+          eRpc.setProjectPolicy(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.listCredentials]: (input) =>
+          eRpc.listCredentials(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.rotateCredential]: (input) =>
+          eRpc.rotateCredential(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.revokeCredential]: (input) =>
+          eRpc.revokeCredential(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.getBudgetUsage]: (input) =>
+          eRpc.getBudgetUsage(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.setBudgetCap]: (input) => eRpc.setBudgetCap(input, currentSession),
+        [FACTORY_ORG_WS_METHODS.listAttributableOutcomes]: (input) =>
+          eRpc.listAttributableOutcomes(input, currentSession),
+        [FACTORY_PROVIDERS_WS_METHODS.listCompatibilityMatrix]: (input) =>
+          eRpc.listCompatibilityMatrix(input, currentSession),
+        [FACTORY_PROVIDERS_WS_METHODS.getHarnessProfile]: (input) =>
+          eRpc.getHarnessProfile(input, currentSession),
+        [FACTORY_PROVIDERS_WS_METHODS.setDeploymentProviderEnabled]: (input) =>
+          eRpc.setDeploymentProviderEnabled(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.queryAuditLog]: (input) =>
+          eRpc.queryAuditLog(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.exportAuditLog]: (input) =>
+          eRpc.exportAuditLog(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.setRetentionPolicy]: (input) =>
+          eRpc.setRetentionPolicy(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.requestArtifactDeletion]: (input) =>
+          eRpc.requestArtifactDeletion(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.createLegalHold]: (input) =>
+          eRpc.createLegalHold(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.releaseLegalHold]: (input) =>
+          eRpc.releaseLegalHold(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.getRecoveryStatus]: (input) =>
+          eRpc.getRecoveryStatus(input, currentSession),
+        [FACTORY_COMPLIANCE_WS_METHODS.markManualReconciliationComplete]: (input) =>
+          eRpc.markManualReconciliationComplete(input, currentSession),
+        [FACTORY_MEMORY_WS_METHODS.retrieveDecisions]: (input) =>
+          fRpc.retrieveDecisions(input, currentSession),
+        [FACTORY_MEMORY_WS_METHODS.setProjectRetrievalEnabled]: (input) =>
+          fRpc.setProjectRetrievalEnabled(input, currentSession),
+        [FACTORY_MEMORY_WS_METHODS.deleteDecisionFromMemory]: (input) =>
+          fRpc.deleteDecisionFromMemory(input, currentSession),
+        [FACTORY_MEMORY_WS_METHODS.setDecisionProtection]: (input) =>
+          fRpc.setDecisionProtection(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.listFailureClusters]: (input) =>
+          fRpc.listFailureClusters(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.getClusterRuns]: (input) =>
+          fRpc.getClusterRuns(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.createDataSplit]: (input) =>
+          fRpc.createDataSplit(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.createProposal]: (input) =>
+          fRpc.createProposal(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.runOfflineEval]: (input) =>
+          fRpc.runOfflineEval(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.recordOwnerDecision]: (input) =>
+          fRpc.recordOwnerDecision(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.startCanary]: (input) =>
+          fRpc.startCanary(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary]: (input) =>
+          fRpc.rollbackCanary(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport]: (input) =>
+          fRpc.getOutcomeReport(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.getProjectSetting]: (input) =>
+          liveViewingRpc.getProjectSetting(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled]: (input) =>
+          liveViewingRpc.setProjectEnabled(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.grantRunViewer]: (input) =>
+          liveViewingRpc.grantRunViewer(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant]: (input) =>
+          liveViewingRpc.issueViewerGrant(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.revokeViewer]: (input) =>
+          liveViewingRpc.revokeViewer(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.startSession]: (input) =>
+          liveViewingRpc.startSession(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.authorizeCaptureSource]: (input) =>
+          liveViewingRpc.authorizeCaptureSource(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.reportStreamEvent]: (input) =>
+          liveViewingRpc.reportStreamEvent(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState]: (input) =>
+          liveViewingRpc.getSessionState(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
@@ -4098,11 +4421,33 @@ export const layerWsRpc = (
           ),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
+      const factoryHandlers: Pick<typeof handlers, FactoryWsRpc["_tag"]> = handlers;
+      const factoryOpsHandlers: Pick<typeof handlers, FactoryOpsWsRpc["_tag"]> = handlers;
+      const factoryMemoryHandlers: Pick<typeof handlers, FactoryMemoryWsRpc["_tag"]> = handlers;
+      const factoryLiveViewingHandlers: Pick<typeof handlers, FactoryLiveViewingWsRpc["_tag"]> =
         handlers;
+      const otherHandlers: Pick<
+        typeof handlers,
+        Exclude<
+          ServerWsRpc,
+          SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc | FactoryMemoryWsRpc | FactoryLiveViewingWsRpc
+        >["_tag"]
+      > = handlers;
       return Context.merge(
-        yield* SplitWsRpcGroup.toHandlers(splitHandlers),
-        yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+        Context.merge(
+          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+          yield* FactoryWsRpcGroup.toHandlers(factoryHandlers),
+        ),
+        Context.merge(
+          Context.merge(
+            yield* FactoryOpsWsRpcGroup.toHandlers(factoryOpsHandlers),
+            yield* FactoryMemoryWsRpcGroup.toHandlers(factoryMemoryHandlers),
+          ),
+          Context.merge(
+            yield* FactoryLiveViewingWsRpcGroup.toHandlers(factoryLiveViewingHandlers),
+            yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+          ),
+        ),
       );
     }),
   );

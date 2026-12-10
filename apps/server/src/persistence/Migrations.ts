@@ -15,6 +15,16 @@ import {
   hasPendingFactorySteeringMigrations,
   runFactorySteeringMigrations,
 } from "../factory/steering/SteeringMigrations.ts";
+import { hasPendingB2Migrations, runB2Migrations } from "../factory/b2/B2Migrations.ts";
+import { hasPendingC1Migrations, runC1Migrations } from "../factory/c1/C1Migrations.ts";
+import { hasPendingC2Migrations, runC2Migrations } from "../factory/c2/C2Migrations.ts";
+import { hasPendingDMigrations, runDMigrations } from "../factory/d/DMigrations.ts";
+import { hasPendingEMigrations, runEMigrations } from "../factory/e/EMigrations.ts";
+import { hasPendingFMigrations, runFMigrations } from "../factory/f/FMigrations.ts";
+import {
+  hasPendingLiveViewingMigrations,
+  runLiveViewingMigrations,
+} from "../factory/liveViewing/LiveViewingMigrations.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -357,7 +367,17 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
   const row = rows[0];
   if ((row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0) return true;
   // Factory tables keep their own ledger; pending ones also need the ownership lock.
-  return (yield* hasPendingFactoryMigrations()) || (yield* hasPendingFactorySteeringMigrations());
+  return (
+    (yield* hasPendingFactoryMigrations()) ||
+    (yield* hasPendingFactorySteeringMigrations()) ||
+    (yield* hasPendingB2Migrations()) ||
+    (yield* hasPendingC1Migrations()) ||
+    (yield* hasPendingC2Migrations()) ||
+    (yield* hasPendingDMigrations()) ||
+    (yield* hasPendingEMigrations()) ||
+    (yield* hasPendingFMigrations()) ||
+    (yield* hasPendingLiveViewingMigrations())
+  );
 });
 
 const run = Migrator.make({});
@@ -419,9 +439,6 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
-  yield* migrations.length === 0
-    ? Effect.logDebug("Database schema is current")
-    : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
 
   const recorded = yield* sql<{
     readonly migration_id: number;
@@ -442,9 +459,53 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
+  const factoryLedgers: Array<string> = [];
   if (toMigrationInclusive === undefined) {
-    yield* runFactoryMigrations();
-    if (yield* hasPendingFactorySteeringMigrations()) yield* runFactorySteeringMigrations();
+    if (yield* hasPendingFactoryMigrations()) {
+      yield* runFactoryMigrations();
+      factoryLedgers.push("factory");
+    }
+    if (yield* hasPendingFactorySteeringMigrations()) {
+      yield* runFactorySteeringMigrations();
+      factoryLedgers.push("steering");
+    }
+    if (yield* hasPendingB2Migrations()) {
+      yield* runB2Migrations();
+      factoryLedgers.push("b2");
+    }
+    if (yield* hasPendingC1Migrations()) {
+      yield* runC1Migrations();
+      factoryLedgers.push("c1");
+    }
+    if (yield* hasPendingC2Migrations()) {
+      yield* runC2Migrations();
+      factoryLedgers.push("c2");
+    }
+    if (yield* hasPendingDMigrations()) {
+      yield* runDMigrations();
+      factoryLedgers.push("d");
+    }
+    if (yield* hasPendingEMigrations()) {
+      yield* runEMigrations();
+      factoryLedgers.push("e");
+    }
+    if (yield* hasPendingFMigrations()) {
+      yield* runFMigrations();
+      factoryLedgers.push("f");
+    }
+    if (yield* hasPendingLiveViewingMigrations()) {
+      yield* runLiveViewingMigrations();
+      factoryLedgers.push("liveViewing");
+    }
   }
+  // S1-13: Emit FINISHED once after ALL core + factory ledgers complete whenever STARTED was logged.
+  yield* hasPending
+    ? Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(
+        Effect.annotateLogs({
+          migrations,
+          ...(factoryLedgers.length > 0 ? { factoryLedgers } : {}),
+        }),
+      )
+    : Effect.logDebug("Database schema is current");
   return executedMigrations;
 });

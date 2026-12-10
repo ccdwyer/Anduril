@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "presetId": "react-web-vite",
+  "platform": "web",
+  "description": "Config-only verifier preset for an unmodified create-vite react-ts web application (no repo code changes or private backend required).",
+  "buildCommand": "npm ci && npm run build",
+  "previewCommand": "npx vite preview --host 127.0.0.1 --port 4173 --strictPort",
+  "targetUrl": "http://127.0.0.1:4173",
+  "browserDriver": "chromium",
+  "headless": true,
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "readyCheckPath": "/",
+  "accountProvider": {
+    "mode": "none"
+  },
+  "login": {
+    "mode": "none"
+  },
+  "timeoutMs": 30000
+}

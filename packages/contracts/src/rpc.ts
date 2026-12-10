@@ -39,6 +39,264 @@ import {
 } from "./factorySteeringRpc.ts";
 import { SteeringReceipt } from "./factorySteering.ts";
 import {
+  FACTORY_EVIDENCE_WS_METHODS,
+  FactoryEvidenceError,
+  FactoryEvidenceGetArtifactInput,
+  FactoryEvidenceGetArtifactResult,
+  FactoryEvidenceGetRunReportInput,
+  FactoryEvidenceGetRunReportResult,
+  FactoryEvidenceGrantExceptionInput,
+  FactoryEvidenceGrantExceptionResult,
+  FactoryEvidenceListArtifactsInput,
+  FactoryEvidenceListArtifactsResult,
+  FactoryEvidenceOpenWaiverDecisionInput,
+  FactoryEvidenceOpenWaiverDecisionResult,
+} from "./factoryEvidence.ts";
+import {
+  FACTORY_SNAPSHOT_WS_METHODS,
+  FactorySnapshotError,
+  FactorySnapshotsListByRunInput,
+  FactorySnapshotsListByRunResult,
+  FactorySnapshotsSetProjectConfigInput,
+  FactorySnapshotsSetProjectConfigResult,
+} from "./factorySnapshots.ts";
+import {
+  FACTORY_PLUGIN_WS_METHODS,
+  FactoryPluginError,
+  FactoryPluginsBindProjectInput,
+  FactoryPluginsBindProjectResult,
+  FactoryPluginsListInput,
+  FactoryPluginsListResult,
+  FactoryPluginsSetEnabledInput,
+  FactoryPluginsSetEnabledResult,
+} from "./factoryPlugins.ts";
+import {
+  FACTORY_PREVIEW_WS_METHODS,
+  FactoryPreviewError,
+  FactoryPreviewListByRequestInput,
+  FactoryPreviewListByRequestResult,
+  FactoryPreviewPublishResult,
+  FactoryPreviewReconcileInput,
+  FactoryPreviewReconcileResult,
+  PreviewPublishInput,
+} from "./factoryPreview.ts";
+import {
+  FACTORY_DECISION_WS_METHODS,
+  FactoryDecisionError,
+  FactoryDecisionsDecideInput,
+  FactoryDecisionsDecideResult,
+  FactoryDecisionsGetInput,
+  FactoryDecisionsGetResult,
+  FactoryDecisionsListForRequestInput,
+  FactoryDecisionsListForRequestResult,
+} from "./factoryDecisionsRpc.ts";
+import {
+  FACTORY_FLEET_WS_METHODS,
+  FactoryFleetDrainWorkerInput,
+  FactoryFleetDrainWorkerResult,
+  FactoryFleetEnrollWorkerInput,
+  FactoryFleetEnrollWorkerResult,
+  FactoryFleetError,
+  FactoryFleetGetRequestPlacementInput,
+  FactoryFleetGetRequestPlacementResult,
+  FactoryFleetGetSchedulerStateInput,
+  FactoryFleetGetSchedulerStateResult,
+  FactoryFleetListLeasesInput,
+  FactoryFleetListLeasesResult,
+  FactoryFleetListWorkersInput,
+  FactoryFleetListWorkersResult,
+  FactoryFleetRevokeWorkerInput,
+  FactoryFleetRevokeWorkerResult,
+  FactoryFleetUpdateLabelsInput,
+  FactoryFleetUpdateLabelsResult,
+} from "./factoryFleet.ts";
+import {
+  FACTORY_ROLES_WS_METHODS,
+  FactoryRolesError,
+  FactoryRolesListProjectMembersInput,
+  FactoryRolesListProjectMembersResult,
+  FactoryRolesRevokeProjectRoleInput,
+  FactoryRolesRevokeProjectRoleResult,
+  FactoryRolesSetProjectRoleInput,
+  FactoryRolesSetProjectRoleResult,
+  FactoryRolesWhoamiInput,
+  FactoryRolesWhoamiResult,
+} from "./factoryRoles.ts";
+import {
+  FACTORY_CHECKPOINT_WS_METHODS,
+  FactoryCheckpointError,
+  FactoryCheckpointsGetInput,
+  FactoryCheckpointsGetResult,
+  FactoryCheckpointsListForRequestInput,
+  FactoryCheckpointsListForRequestResult,
+} from "./factoryCheckpoints.ts";
+import {
+  FACTORY_INTAKE_WS_METHODS,
+  FactoryIntakeError,
+  FactoryIntakeGetWorkItemInput,
+  FactoryIntakeGetWorkItemResult,
+  FactoryIntakeListCursorsInput,
+  FactoryIntakeListCursorsResult,
+  FactoryIntakeListWorkItemsInput,
+  FactoryIntakeListWorkItemsResult,
+  FactoryIntakeSubmitManualPushInput,
+  FactoryIntakeSubmitManualPushResult,
+  FactoryIntakeTriggerPollNowInput,
+  FactoryIntakeTriggerPollNowResult,
+} from "./factoryIntake.ts";
+import {
+  FACTORY_WORKFLOW_COMP_WS_METHODS,
+  FactoryWorkflowCompError,
+  FactoryWorkflowsCancelNodeInput,
+  FactoryWorkflowsCancelNodeResult,
+  FactoryWorkflowsGetCompositionTreeInput,
+  FactoryWorkflowsGetCompositionTreeResult,
+  FactoryWorkflowsListPilotWorkflowsInput,
+  FactoryWorkflowsListPilotWorkflowsResult,
+} from "./factoryWorkflows.ts";
+import {
+  FACTORY_AUTHORING_WS_METHODS,
+  FactoryAuthoringError,
+  FactoryAuthoringExportDefinitionInput,
+  FactoryAuthoringExportDefinitionResult,
+  FactoryAuthoringGetDefinitionInput,
+  FactoryAuthoringGetDefinitionResult,
+  FactoryAuthoringListDefinitionsInput,
+  FactoryAuthoringListDefinitionsResult,
+  FactoryAuthoringListDraftsInput,
+  FactoryAuthoringListDraftsResult,
+  FactoryAuthoringListEditorRolesInput,
+  FactoryAuthoringListEditorRolesResult,
+  FactoryAuthoringListTrustedActionsInput,
+  FactoryAuthoringListTrustedActionsResult,
+  FactoryAuthoringPublishDraftInput,
+  FactoryAuthoringPublishDraftResult,
+  FactoryAuthoringRollbackVersionInput,
+  FactoryAuthoringRollbackVersionResult,
+  FactoryAuthoringRunDryRunInput,
+  FactoryAuthoringRunDryRunResult,
+  FactoryAuthoringSaveDraftInput,
+  FactoryAuthoringSaveDraftResult,
+  FactoryAuthoringValidateDefinitionInput,
+  FactoryAuthoringValidateDefinitionResult,
+} from "./factoryAuthoring.ts";
+import {
+  FACTORY_TEMPLATE_WS_METHODS,
+  FactoryTemplateError,
+  FactoryTemplatesCreateVersionInput,
+  FactoryTemplatesCreateVersionResult,
+  FactoryTemplatesGetVersionInput,
+  FactoryTemplatesGetVersionResult,
+  FactoryTemplatesListInput,
+  FactoryTemplatesListResult,
+} from "./factoryPromptTemplates.ts";
+import {
+  FACTORY_ORG_WS_METHODS,
+  FactoryOrgError,
+  FactoryOrgGetBudgetUsageInput,
+  FactoryOrgGetBudgetUsageResult,
+  FactoryOrgGetRolePoliciesInput,
+  FactoryOrgGetRolePoliciesResult,
+  FactoryOrgListAttributableOutcomesInput,
+  FactoryOrgListAttributableOutcomesResult,
+  FactoryOrgListCredentialsInput,
+  FactoryOrgListCredentialsResult,
+  FactoryOrgRevokeCredentialInput,
+  FactoryOrgRevokeCredentialResult,
+  FactoryOrgRotateCredentialInput,
+  FactoryOrgRotateCredentialResult,
+  FactoryOrgSetBudgetCapInput,
+  FactoryOrgSetBudgetCapResult,
+  FactoryOrgSetProjectPolicyInput,
+  FactoryOrgSetProjectPolicyResult,
+} from "./factoryOrg.ts";
+import {
+  FACTORY_PROVIDERS_WS_METHODS,
+  FactoryProvidersError,
+  FactoryProvidersGetHarnessProfileInput,
+  FactoryProvidersGetHarnessProfileResult,
+  FactoryProvidersListMatrixInput,
+  FactoryProvidersListMatrixResult,
+  FactoryProvidersSetDeploymentEnabledInput,
+  FactoryProvidersSetDeploymentEnabledResult,
+} from "./factoryProviders.ts";
+import {
+  FACTORY_COMPLIANCE_WS_METHODS,
+  FactoryComplianceCreateLegalHoldInput,
+  FactoryComplianceCreateLegalHoldResult,
+  FactoryComplianceError,
+  FactoryComplianceExportAuditLogInput,
+  FactoryComplianceExportAuditLogResult,
+  FactoryComplianceGetRecoveryStatusInput,
+  FactoryComplianceGetRecoveryStatusResult,
+  FactoryComplianceMarkManualReconciliationCompleteInput,
+  FactoryComplianceMarkManualReconciliationCompleteResult,
+  FactoryComplianceQueryAuditLogInput,
+  FactoryComplianceQueryAuditLogResult,
+  FactoryComplianceReleaseLegalHoldInput,
+  FactoryComplianceReleaseLegalHoldResult,
+  FactoryComplianceRequestArtifactDeletionInput,
+  FactoryComplianceRequestArtifactDeletionResult,
+  FactoryComplianceSetRetentionPolicyInput,
+  FactoryComplianceSetRetentionPolicyResult,
+} from "./factoryCompliance.ts";
+import {
+  FACTORY_MEMORY_WS_METHODS,
+  FactoryMemoryDeleteDecisionInput,
+  FactoryMemoryDeleteDecisionResult,
+  FactoryMemoryError,
+  FactoryMemoryRetrieveDecisionsInput,
+  FactoryMemoryRetrieveDecisionsResult,
+  FactoryMemorySetDecisionProtectionInput,
+  FactoryMemorySetDecisionProtectionResult,
+  FactoryMemorySetProjectRetrievalEnabledInput,
+  FactoryMemorySetProjectRetrievalEnabledResult,
+} from "./factoryMemory.ts";
+import {
+  FACTORY_IMPROVEMENT_WS_METHODS,
+  FactoryImprovementCreateDataSplitInput,
+  FactoryImprovementCreateDataSplitResult,
+  FactoryImprovementCreateProposalInput,
+  FactoryImprovementCreateProposalResult,
+  FactoryImprovementError,
+  FactoryImprovementGetClusterRunsInput,
+  FactoryImprovementGetClusterRunsResult,
+  FactoryImprovementGetOutcomeReportInput,
+  FactoryImprovementGetOutcomeReportResult,
+  FactoryImprovementListFailureClustersInput,
+  FactoryImprovementListFailureClustersResult,
+  FactoryImprovementRecordOwnerDecisionInput,
+  FactoryImprovementRecordOwnerDecisionResult,
+  FactoryImprovementRollbackCanaryInput,
+  FactoryImprovementRollbackCanaryResult,
+  FactoryImprovementRunOfflineEvalInput,
+  FactoryImprovementRunOfflineEvalResult,
+  FactoryImprovementStartCanaryInput,
+  FactoryImprovementStartCanaryResult,
+} from "./factoryImprovement.ts";
+import {
+  FACTORY_LIVE_VIEWING_WS_METHODS,
+  FactoryLiveViewingAuthorizeCaptureSourceInput,
+  FactoryLiveViewingAuthorizeCaptureSourceResult,
+  FactoryLiveViewingError,
+  FactoryLiveViewingGetProjectSettingInput,
+  FactoryLiveViewingGetProjectSettingResult,
+  FactoryLiveViewingGetSessionStateInput,
+  FactoryLiveViewingGetSessionStateResult,
+  FactoryLiveViewingGrantRunViewerInput,
+  FactoryLiveViewingGrantRunViewerResult,
+  FactoryLiveViewingIssueViewerGrantInput,
+  FactoryLiveViewingIssueViewerGrantResult,
+  FactoryLiveViewingReportStreamEventInput,
+  FactoryLiveViewingReportStreamEventResult,
+  FactoryLiveViewingRevokeViewerInput,
+  FactoryLiveViewingRevokeViewerResult,
+  FactoryLiveViewingSetProjectEnabledInput,
+  FactoryLiveViewingSetProjectEnabledResult,
+  FactoryLiveViewingStartSessionInput,
+  FactoryLiveViewingStartSessionResult,
+} from "./factoryLiveViewing.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -2754,6 +3012,649 @@ const WsFactorySteeringSetControlRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.setC
   error: Schema.Union([FactorySteeringSetControlRefused, EnvironmentAuthorizationError]),
 });
 
+// B2 evidence, snapshots, plugins, preview, and decisions
+const factoryEvidenceError = Schema.Union([FactoryEvidenceError, EnvironmentAuthorizationError]);
+const WsFactoryEvidenceListArtifactsRpc = Rpc.make(FACTORY_EVIDENCE_WS_METHODS.listArtifacts, {
+  payload: FactoryEvidenceListArtifactsInput,
+  success: FactoryEvidenceListArtifactsResult,
+  error: factoryEvidenceError,
+});
+const WsFactoryEvidenceGetArtifactRpc = Rpc.make(FACTORY_EVIDENCE_WS_METHODS.getArtifact, {
+  payload: FactoryEvidenceGetArtifactInput,
+  success: FactoryEvidenceGetArtifactResult,
+  error: factoryEvidenceError,
+});
+const WsFactoryEvidenceGetRunReportRpc = Rpc.make(FACTORY_EVIDENCE_WS_METHODS.getRunReport, {
+  payload: FactoryEvidenceGetRunReportInput,
+  success: FactoryEvidenceGetRunReportResult,
+  error: factoryEvidenceError,
+});
+const WsFactoryEvidenceOpenWaiverDecisionRpc = Rpc.make(
+  FACTORY_EVIDENCE_WS_METHODS.openWaiverDecision,
+  {
+    payload: FactoryEvidenceOpenWaiverDecisionInput,
+    success: FactoryEvidenceOpenWaiverDecisionResult,
+    error: factoryEvidenceError,
+  },
+);
+const WsFactoryEvidenceGrantExceptionRpc = Rpc.make(FACTORY_EVIDENCE_WS_METHODS.grantException, {
+  payload: FactoryEvidenceGrantExceptionInput,
+  success: FactoryEvidenceGrantExceptionResult,
+  error: factoryEvidenceError,
+});
+
+const factorySnapshotError = Schema.Union([FactorySnapshotError, EnvironmentAuthorizationError]);
+const WsFactorySnapshotsListByRunRpc = Rpc.make(FACTORY_SNAPSHOT_WS_METHODS.listByRun, {
+  payload: FactorySnapshotsListByRunInput,
+  success: FactorySnapshotsListByRunResult,
+  error: factorySnapshotError,
+});
+const WsFactorySnapshotsSetProjectConfigRpc = Rpc.make(
+  FACTORY_SNAPSHOT_WS_METHODS.setProjectConfig,
+  {
+    payload: FactorySnapshotsSetProjectConfigInput,
+    success: FactorySnapshotsSetProjectConfigResult,
+    error: factorySnapshotError,
+  },
+);
+
+const factoryPluginError = Schema.Union([FactoryPluginError, EnvironmentAuthorizationError]);
+const WsFactoryPluginsListRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.list, {
+  payload: FactoryPluginsListInput,
+  success: FactoryPluginsListResult,
+  error: factoryPluginError,
+});
+const WsFactoryPluginsBindProjectRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.bindProject, {
+  payload: FactoryPluginsBindProjectInput,
+  success: FactoryPluginsBindProjectResult,
+  error: factoryPluginError,
+});
+const WsFactoryPluginsSetEnabledRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.setEnabled, {
+  payload: FactoryPluginsSetEnabledInput,
+  success: FactoryPluginsSetEnabledResult,
+  error: factoryPluginError,
+});
+
+const factoryPreviewError = Schema.Union([FactoryPreviewError, EnvironmentAuthorizationError]);
+const WsFactoryPreviewListByRequestRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.listByRequest, {
+  payload: FactoryPreviewListByRequestInput,
+  success: FactoryPreviewListByRequestResult,
+  error: factoryPreviewError,
+});
+const WsFactoryPreviewPublishRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.publish, {
+  payload: PreviewPublishInput,
+  success: FactoryPreviewPublishResult,
+  error: factoryPreviewError,
+});
+const WsFactoryPreviewReconcileRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.reconcile, {
+  payload: FactoryPreviewReconcileInput,
+  success: FactoryPreviewReconcileResult,
+  error: factoryPreviewError,
+});
+
+const factoryDecisionError = Schema.Union([FactoryDecisionError, EnvironmentAuthorizationError]);
+const WsFactoryDecisionsListForRequestRpc = Rpc.make(FACTORY_DECISION_WS_METHODS.listForRequest, {
+  payload: FactoryDecisionsListForRequestInput,
+  success: FactoryDecisionsListForRequestResult,
+  error: factoryDecisionError,
+});
+const WsFactoryDecisionsGetDecisionRpc = Rpc.make(FACTORY_DECISION_WS_METHODS.getDecision, {
+  payload: FactoryDecisionsGetInput,
+  success: FactoryDecisionsGetResult,
+  error: factoryDecisionError,
+});
+const WsFactoryDecisionsDecideRpc = Rpc.make(FACTORY_DECISION_WS_METHODS.decide, {
+  payload: FactoryDecisionsDecideInput,
+  success: FactoryDecisionsDecideResult,
+  error: factoryDecisionError,
+});
+
+const factoryFleetError = Schema.Union([FactoryFleetError, EnvironmentAuthorizationError]);
+const WsFactoryFleetListWorkersRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.listWorkers, {
+  payload: FactoryFleetListWorkersInput,
+  success: FactoryFleetListWorkersResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetEnrollWorkerRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.enrollWorker, {
+  payload: FactoryFleetEnrollWorkerInput,
+  success: FactoryFleetEnrollWorkerResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetUpdateLabelsRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.updateLabels, {
+  payload: FactoryFleetUpdateLabelsInput,
+  success: FactoryFleetUpdateLabelsResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetDrainWorkerRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.drainWorker, {
+  payload: FactoryFleetDrainWorkerInput,
+  success: FactoryFleetDrainWorkerResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetRevokeWorkerRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.revokeWorker, {
+  payload: FactoryFleetRevokeWorkerInput,
+  success: FactoryFleetRevokeWorkerResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetListLeasesRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.listLeases, {
+  payload: FactoryFleetListLeasesInput,
+  success: FactoryFleetListLeasesResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetGetSchedulerStateRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.getSchedulerState, {
+  payload: FactoryFleetGetSchedulerStateInput,
+  success: FactoryFleetGetSchedulerStateResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetGetRequestPlacementRpc = Rpc.make(
+  FACTORY_FLEET_WS_METHODS.getRequestPlacement,
+  {
+    payload: FactoryFleetGetRequestPlacementInput,
+    success: FactoryFleetGetRequestPlacementResult,
+    error: factoryFleetError,
+  },
+);
+
+const factoryRolesError = Schema.Union([FactoryRolesError, EnvironmentAuthorizationError]);
+const WsFactoryRolesWhoamiRpc = Rpc.make(FACTORY_ROLES_WS_METHODS.whoami, {
+  payload: FactoryRolesWhoamiInput,
+  success: FactoryRolesWhoamiResult,
+  error: factoryRolesError,
+});
+const WsFactoryRolesListProjectMembersRpc = Rpc.make(FACTORY_ROLES_WS_METHODS.listProjectMembers, {
+  payload: FactoryRolesListProjectMembersInput,
+  success: FactoryRolesListProjectMembersResult,
+  error: factoryRolesError,
+});
+const WsFactoryRolesSetProjectRoleRpc = Rpc.make(FACTORY_ROLES_WS_METHODS.setProjectRole, {
+  payload: FactoryRolesSetProjectRoleInput,
+  success: FactoryRolesSetProjectRoleResult,
+  error: factoryRolesError,
+});
+const WsFactoryRolesRevokeProjectRoleRpc = Rpc.make(FACTORY_ROLES_WS_METHODS.revokeProjectRole, {
+  payload: FactoryRolesRevokeProjectRoleInput,
+  success: FactoryRolesRevokeProjectRoleResult,
+  error: factoryRolesError,
+});
+
+const factoryCheckpointError = Schema.Union([
+  FactoryCheckpointError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryCheckpointsListForRequestRpc = Rpc.make(
+  FACTORY_CHECKPOINT_WS_METHODS.listForRequest,
+  {
+    payload: FactoryCheckpointsListForRequestInput,
+    success: FactoryCheckpointsListForRequestResult,
+    error: factoryCheckpointError,
+  },
+);
+const WsFactoryCheckpointsGetRpc = Rpc.make(FACTORY_CHECKPOINT_WS_METHODS.getCheckpoint, {
+  payload: FactoryCheckpointsGetInput,
+  success: FactoryCheckpointsGetResult,
+  error: factoryCheckpointError,
+});
+
+const factoryIntakeError = Schema.Union([FactoryIntakeError, EnvironmentAuthorizationError]);
+const WsFactoryIntakeListWorkItemsRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.listWorkItems, {
+  payload: FactoryIntakeListWorkItemsInput,
+  success: FactoryIntakeListWorkItemsResult,
+  error: factoryIntakeError,
+});
+const WsFactoryIntakeGetWorkItemRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.getWorkItem, {
+  payload: FactoryIntakeGetWorkItemInput,
+  success: FactoryIntakeGetWorkItemResult,
+  error: factoryIntakeError,
+});
+const WsFactoryIntakeSubmitManualPushRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.submitManualPush, {
+  payload: FactoryIntakeSubmitManualPushInput,
+  success: FactoryIntakeSubmitManualPushResult,
+  error: factoryIntakeError,
+});
+const WsFactoryIntakeListCursorsRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.listCursors, {
+  payload: FactoryIntakeListCursorsInput,
+  success: FactoryIntakeListCursorsResult,
+  error: factoryIntakeError,
+});
+const WsFactoryIntakeTriggerPollNowRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.triggerPollNow, {
+  payload: FactoryIntakeTriggerPollNowInput,
+  success: FactoryIntakeTriggerPollNowResult,
+  error: factoryIntakeError,
+});
+
+const factoryWorkflowCompError = Schema.Union([
+  FactoryWorkflowCompError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryWorkflowsGetCompositionTreeRpc = Rpc.make(
+  FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree,
+  {
+    payload: FactoryWorkflowsGetCompositionTreeInput,
+    success: FactoryWorkflowsGetCompositionTreeResult,
+    error: factoryWorkflowCompError,
+  },
+);
+const WsFactoryWorkflowsCancelNodeRpc = Rpc.make(FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode, {
+  payload: FactoryWorkflowsCancelNodeInput,
+  success: FactoryWorkflowsCancelNodeResult,
+  error: factoryWorkflowCompError,
+});
+const WsFactoryWorkflowsListPilotWorkflowsRpc = Rpc.make(
+  FACTORY_WORKFLOW_COMP_WS_METHODS.listPilotWorkflows,
+  {
+    payload: FactoryWorkflowsListPilotWorkflowsInput,
+    success: FactoryWorkflowsListPilotWorkflowsResult,
+    error: factoryWorkflowCompError,
+  },
+);
+
+const factoryAuthoringError = Schema.Union([FactoryAuthoringError, EnvironmentAuthorizationError]);
+const WsFactoryAuthoringListDefinitionsRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.listDefinitions,
+  {
+    payload: FactoryAuthoringListDefinitionsInput,
+    success: FactoryAuthoringListDefinitionsResult,
+    error: factoryAuthoringError,
+  },
+);
+const WsFactoryAuthoringGetDefinitionRpc = Rpc.make(FACTORY_AUTHORING_WS_METHODS.getDefinition, {
+  payload: FactoryAuthoringGetDefinitionInput,
+  success: FactoryAuthoringGetDefinitionResult,
+  error: factoryAuthoringError,
+});
+const WsFactoryAuthoringExportDefinitionRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.exportDefinition,
+  {
+    payload: FactoryAuthoringExportDefinitionInput,
+    success: FactoryAuthoringExportDefinitionResult,
+    error: factoryAuthoringError,
+  },
+);
+const WsFactoryAuthoringListDraftsRpc = Rpc.make(FACTORY_AUTHORING_WS_METHODS.listDrafts, {
+  payload: FactoryAuthoringListDraftsInput,
+  success: FactoryAuthoringListDraftsResult,
+  error: factoryAuthoringError,
+});
+const WsFactoryAuthoringSaveDraftRpc = Rpc.make(FACTORY_AUTHORING_WS_METHODS.saveDraft, {
+  payload: FactoryAuthoringSaveDraftInput,
+  success: FactoryAuthoringSaveDraftResult,
+  error: factoryAuthoringError,
+});
+const WsFactoryAuthoringValidateDefinitionRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.validateDefinition,
+  {
+    payload: FactoryAuthoringValidateDefinitionInput,
+    success: FactoryAuthoringValidateDefinitionResult,
+    error: factoryAuthoringError,
+  },
+);
+const WsFactoryAuthoringPublishDraftRpc = Rpc.make(FACTORY_AUTHORING_WS_METHODS.publishDraft, {
+  payload: FactoryAuthoringPublishDraftInput,
+  success: FactoryAuthoringPublishDraftResult,
+  error: factoryAuthoringError,
+});
+const WsFactoryAuthoringRollbackVersionRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.rollbackVersion,
+  {
+    payload: FactoryAuthoringRollbackVersionInput,
+    success: FactoryAuthoringRollbackVersionResult,
+    error: factoryAuthoringError,
+  },
+);
+const WsFactoryAuthoringRunDryRunRpc = Rpc.make(FACTORY_AUTHORING_WS_METHODS.runDryRun, {
+  payload: FactoryAuthoringRunDryRunInput,
+  success: FactoryAuthoringRunDryRunResult,
+  error: factoryAuthoringError,
+});
+const WsFactoryAuthoringListTrustedActionsRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.listTrustedActions,
+  {
+    payload: FactoryAuthoringListTrustedActionsInput,
+    success: FactoryAuthoringListTrustedActionsResult,
+    error: factoryAuthoringError,
+  },
+);
+const WsFactoryAuthoringListEditorRolesRpc = Rpc.make(
+  FACTORY_AUTHORING_WS_METHODS.listEditorRoles,
+  {
+    payload: FactoryAuthoringListEditorRolesInput,
+    success: FactoryAuthoringListEditorRolesResult,
+    error: factoryAuthoringError,
+  },
+);
+
+const factoryTemplateError = Schema.Union([FactoryTemplateError, EnvironmentAuthorizationError]);
+const WsFactoryTemplatesListRpc = Rpc.make(FACTORY_TEMPLATE_WS_METHODS.listTemplates, {
+  payload: FactoryTemplatesListInput,
+  success: FactoryTemplatesListResult,
+  error: factoryTemplateError,
+});
+const WsFactoryTemplatesGetVersionRpc = Rpc.make(FACTORY_TEMPLATE_WS_METHODS.getTemplateVersion, {
+  payload: FactoryTemplatesGetVersionInput,
+  success: FactoryTemplatesGetVersionResult,
+  error: factoryTemplateError,
+});
+const WsFactoryTemplatesCreateVersionRpc = Rpc.make(
+  FACTORY_TEMPLATE_WS_METHODS.createTemplateVersion,
+  {
+    payload: FactoryTemplatesCreateVersionInput,
+    success: FactoryTemplatesCreateVersionResult,
+    error: factoryTemplateError,
+  },
+);
+
+const factoryOrgError = Schema.Union([FactoryOrgError, EnvironmentAuthorizationError]);
+const WsFactoryOrgGetRolePoliciesRpc = Rpc.make(FACTORY_ORG_WS_METHODS.getRolePolicies, {
+  payload: FactoryOrgGetRolePoliciesInput,
+  success: FactoryOrgGetRolePoliciesResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgSetProjectPolicyRpc = Rpc.make(FACTORY_ORG_WS_METHODS.setProjectPolicy, {
+  payload: FactoryOrgSetProjectPolicyInput,
+  success: FactoryOrgSetProjectPolicyResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgListCredentialsRpc = Rpc.make(FACTORY_ORG_WS_METHODS.listCredentials, {
+  payload: FactoryOrgListCredentialsInput,
+  success: FactoryOrgListCredentialsResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgRotateCredentialRpc = Rpc.make(FACTORY_ORG_WS_METHODS.rotateCredential, {
+  payload: FactoryOrgRotateCredentialInput,
+  success: FactoryOrgRotateCredentialResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgRevokeCredentialRpc = Rpc.make(FACTORY_ORG_WS_METHODS.revokeCredential, {
+  payload: FactoryOrgRevokeCredentialInput,
+  success: FactoryOrgRevokeCredentialResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgGetBudgetUsageRpc = Rpc.make(FACTORY_ORG_WS_METHODS.getBudgetUsage, {
+  payload: FactoryOrgGetBudgetUsageInput,
+  success: FactoryOrgGetBudgetUsageResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgSetBudgetCapRpc = Rpc.make(FACTORY_ORG_WS_METHODS.setBudgetCap, {
+  payload: FactoryOrgSetBudgetCapInput,
+  success: FactoryOrgSetBudgetCapResult,
+  error: factoryOrgError,
+});
+const WsFactoryOrgListAttributableOutcomesRpc = Rpc.make(
+  FACTORY_ORG_WS_METHODS.listAttributableOutcomes,
+  {
+    payload: FactoryOrgListAttributableOutcomesInput,
+    success: FactoryOrgListAttributableOutcomesResult,
+    error: factoryOrgError,
+  },
+);
+
+const factoryProvidersError = Schema.Union([FactoryProvidersError, EnvironmentAuthorizationError]);
+const WsFactoryProvidersListMatrixRpc = Rpc.make(
+  FACTORY_PROVIDERS_WS_METHODS.listCompatibilityMatrix,
+  {
+    payload: FactoryProvidersListMatrixInput,
+    success: FactoryProvidersListMatrixResult,
+    error: factoryProvidersError,
+  },
+);
+const WsFactoryProvidersGetHarnessProfileRpc = Rpc.make(
+  FACTORY_PROVIDERS_WS_METHODS.getHarnessProfile,
+  {
+    payload: FactoryProvidersGetHarnessProfileInput,
+    success: FactoryProvidersGetHarnessProfileResult,
+    error: factoryProvidersError,
+  },
+);
+const WsFactoryProvidersSetDeploymentEnabledRpc = Rpc.make(
+  FACTORY_PROVIDERS_WS_METHODS.setDeploymentProviderEnabled,
+  {
+    payload: FactoryProvidersSetDeploymentEnabledInput,
+    success: FactoryProvidersSetDeploymentEnabledResult,
+    error: factoryProvidersError,
+  },
+);
+
+const factoryComplianceError = Schema.Union([
+  FactoryComplianceError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryComplianceQueryAuditLogRpc = Rpc.make(FACTORY_COMPLIANCE_WS_METHODS.queryAuditLog, {
+  payload: FactoryComplianceQueryAuditLogInput,
+  success: FactoryComplianceQueryAuditLogResult,
+  error: factoryComplianceError,
+});
+const WsFactoryComplianceExportAuditLogRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.exportAuditLog,
+  {
+    payload: FactoryComplianceExportAuditLogInput,
+    success: FactoryComplianceExportAuditLogResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceSetRetentionPolicyRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.setRetentionPolicy,
+  {
+    payload: FactoryComplianceSetRetentionPolicyInput,
+    success: FactoryComplianceSetRetentionPolicyResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceRequestArtifactDeletionRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.requestArtifactDeletion,
+  {
+    payload: FactoryComplianceRequestArtifactDeletionInput,
+    success: FactoryComplianceRequestArtifactDeletionResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceCreateLegalHoldRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.createLegalHold,
+  {
+    payload: FactoryComplianceCreateLegalHoldInput,
+    success: FactoryComplianceCreateLegalHoldResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceReleaseLegalHoldRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.releaseLegalHold,
+  {
+    payload: FactoryComplianceReleaseLegalHoldInput,
+    success: FactoryComplianceReleaseLegalHoldResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceGetRecoveryStatusRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.getRecoveryStatus,
+  {
+    payload: FactoryComplianceGetRecoveryStatusInput,
+    success: FactoryComplianceGetRecoveryStatusResult,
+    error: factoryComplianceError,
+  },
+);
+const WsFactoryComplianceMarkManualReconciliationCompleteRpc = Rpc.make(
+  FACTORY_COMPLIANCE_WS_METHODS.markManualReconciliationComplete,
+  {
+    payload: FactoryComplianceMarkManualReconciliationCompleteInput,
+    success: FactoryComplianceMarkManualReconciliationCompleteResult,
+    error: factoryComplianceError,
+  },
+);
+
+const factoryMemoryError = Schema.Union([FactoryMemoryError, EnvironmentAuthorizationError]);
+const WsFactoryMemoryRetrieveDecisionsRpc = Rpc.make(FACTORY_MEMORY_WS_METHODS.retrieveDecisions, {
+  payload: FactoryMemoryRetrieveDecisionsInput,
+  success: FactoryMemoryRetrieveDecisionsResult,
+  error: factoryMemoryError,
+});
+const WsFactoryMemorySetProjectRetrievalEnabledRpc = Rpc.make(
+  FACTORY_MEMORY_WS_METHODS.setProjectRetrievalEnabled,
+  {
+    payload: FactoryMemorySetProjectRetrievalEnabledInput,
+    success: FactoryMemorySetProjectRetrievalEnabledResult,
+    error: factoryMemoryError,
+  },
+);
+const WsFactoryMemoryDeleteDecisionRpc = Rpc.make(
+  FACTORY_MEMORY_WS_METHODS.deleteDecisionFromMemory,
+  {
+    payload: FactoryMemoryDeleteDecisionInput,
+    success: FactoryMemoryDeleteDecisionResult,
+    error: factoryMemoryError,
+  },
+);
+const WsFactoryMemorySetDecisionProtectionRpc = Rpc.make(
+  FACTORY_MEMORY_WS_METHODS.setDecisionProtection,
+  {
+    payload: FactoryMemorySetDecisionProtectionInput,
+    success: FactoryMemorySetDecisionProtectionResult,
+    error: factoryMemoryError,
+  },
+);
+
+const factoryImprovementError = Schema.Union([
+  FactoryImprovementError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryImprovementListFailureClustersRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.listFailureClusters,
+  {
+    payload: FactoryImprovementListFailureClustersInput,
+    success: FactoryImprovementListFailureClustersResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementGetClusterRunsRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.getClusterRuns,
+  {
+    payload: FactoryImprovementGetClusterRunsInput,
+    success: FactoryImprovementGetClusterRunsResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementCreateDataSplitRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.createDataSplit,
+  {
+    payload: FactoryImprovementCreateDataSplitInput,
+    success: FactoryImprovementCreateDataSplitResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementCreateProposalRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.createProposal,
+  {
+    payload: FactoryImprovementCreateProposalInput,
+    success: FactoryImprovementCreateProposalResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementRunOfflineEvalRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.runOfflineEval,
+  {
+    payload: FactoryImprovementRunOfflineEvalInput,
+    success: FactoryImprovementRunOfflineEvalResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementRecordOwnerDecisionRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.recordOwnerDecision,
+  {
+    payload: FactoryImprovementRecordOwnerDecisionInput,
+    success: FactoryImprovementRecordOwnerDecisionResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementStartCanaryRpc = Rpc.make(FACTORY_IMPROVEMENT_WS_METHODS.startCanary, {
+  payload: FactoryImprovementStartCanaryInput,
+  success: FactoryImprovementStartCanaryResult,
+  error: factoryImprovementError,
+});
+const WsFactoryImprovementRollbackCanaryRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary,
+  {
+    payload: FactoryImprovementRollbackCanaryInput,
+    success: FactoryImprovementRollbackCanaryResult,
+    error: factoryImprovementError,
+  },
+);
+const WsFactoryImprovementGetOutcomeReportRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport,
+  {
+    payload: FactoryImprovementGetOutcomeReportInput,
+    success: FactoryImprovementGetOutcomeReportResult,
+    error: factoryImprovementError,
+  },
+);
+
+const factoryLiveViewingError = Schema.Union([
+  FactoryLiveViewingError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryLiveViewingGetProjectSettingRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.getProjectSetting,
+  {
+    payload: FactoryLiveViewingGetProjectSettingInput,
+    success: FactoryLiveViewingGetProjectSettingResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingSetProjectEnabledRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled,
+  {
+    payload: FactoryLiveViewingSetProjectEnabledInput,
+    success: FactoryLiveViewingSetProjectEnabledResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingGrantRunViewerRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.grantRunViewer,
+  {
+    payload: FactoryLiveViewingGrantRunViewerInput,
+    success: FactoryLiveViewingGrantRunViewerResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingIssueViewerGrantRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant,
+  {
+    payload: FactoryLiveViewingIssueViewerGrantInput,
+    success: FactoryLiveViewingIssueViewerGrantResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingRevokeViewerRpc = Rpc.make(FACTORY_LIVE_VIEWING_WS_METHODS.revokeViewer, {
+  payload: FactoryLiveViewingRevokeViewerInput,
+  success: FactoryLiveViewingRevokeViewerResult,
+  error: factoryLiveViewingError,
+});
+const WsFactoryLiveViewingStartSessionRpc = Rpc.make(FACTORY_LIVE_VIEWING_WS_METHODS.startSession, {
+  payload: FactoryLiveViewingStartSessionInput,
+  success: FactoryLiveViewingStartSessionResult,
+  error: factoryLiveViewingError,
+});
+const WsFactoryLiveViewingAuthorizeCaptureSourceRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.authorizeCaptureSource,
+  {
+    payload: FactoryLiveViewingAuthorizeCaptureSourceInput,
+    success: FactoryLiveViewingAuthorizeCaptureSourceResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingReportStreamEventRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.reportStreamEvent,
+  {
+    payload: FactoryLiveViewingReportStreamEventInput,
+    success: FactoryLiveViewingReportStreamEventResult,
+    error: factoryLiveViewingError,
+  },
+);
+const WsFactoryLiveViewingGetSessionStateRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState,
+  {
+    payload: FactoryLiveViewingGetSessionStateInput,
+    success: FactoryLiveViewingGetSessionStateResult,
+    error: factoryLiveViewingError,
+  },
+);
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3046,4 +3947,104 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactorySteeringEscalateRpc,
   WsFactorySteeringReleaseStopRpc,
   WsFactorySteeringSetControlRpc,
+  // B2 evidence, snapshots, plugins, preview, and decisions
+  WsFactoryEvidenceListArtifactsRpc,
+  WsFactoryEvidenceGetArtifactRpc,
+  WsFactoryEvidenceGetRunReportRpc,
+  WsFactoryEvidenceOpenWaiverDecisionRpc,
+  WsFactoryEvidenceGrantExceptionRpc,
+  WsFactorySnapshotsListByRunRpc,
+  WsFactorySnapshotsSetProjectConfigRpc,
+  WsFactoryPluginsListRpc,
+  WsFactoryPluginsBindProjectRpc,
+  WsFactoryPluginsSetEnabledRpc,
+  WsFactoryPreviewListByRequestRpc,
+  WsFactoryPreviewPublishRpc,
+  WsFactoryPreviewReconcileRpc,
+  WsFactoryDecisionsListForRequestRpc,
+  WsFactoryDecisionsGetDecisionRpc,
+  WsFactoryDecisionsDecideRpc,
+  // C1 shared machine fleet, project roles, and checkpoints
+  WsFactoryFleetListWorkersRpc,
+  WsFactoryFleetEnrollWorkerRpc,
+  WsFactoryFleetUpdateLabelsRpc,
+  WsFactoryFleetDrainWorkerRpc,
+  WsFactoryFleetRevokeWorkerRpc,
+  WsFactoryFleetListLeasesRpc,
+  WsFactoryFleetGetSchedulerStateRpc,
+  WsFactoryFleetGetRequestPlacementRpc,
+  WsFactoryRolesWhoamiRpc,
+  WsFactoryRolesListProjectMembersRpc,
+  WsFactoryRolesSetProjectRoleRpc,
+  WsFactoryRolesRevokeProjectRoleRpc,
+  WsFactoryCheckpointsListForRequestRpc,
+  WsFactoryCheckpointsGetRpc,
+  // C2 intake plugins and reusable workflow composition
+  WsFactoryIntakeListWorkItemsRpc,
+  WsFactoryIntakeGetWorkItemRpc,
+  WsFactoryIntakeSubmitManualPushRpc,
+  WsFactoryIntakeListCursorsRpc,
+  WsFactoryIntakeTriggerPollNowRpc,
+  WsFactoryWorkflowsGetCompositionTreeRpc,
+  WsFactoryWorkflowsCancelNodeRpc,
+  WsFactoryWorkflowsListPilotWorkflowsRpc,
+  // D admin workflow authoring and versioned prompt templates
+  WsFactoryAuthoringListDefinitionsRpc,
+  WsFactoryAuthoringGetDefinitionRpc,
+  WsFactoryAuthoringExportDefinitionRpc,
+  WsFactoryAuthoringListDraftsRpc,
+  WsFactoryAuthoringSaveDraftRpc,
+  WsFactoryAuthoringValidateDefinitionRpc,
+  WsFactoryAuthoringPublishDraftRpc,
+  WsFactoryAuthoringRollbackVersionRpc,
+  WsFactoryAuthoringRunDryRunRpc,
+  WsFactoryAuthoringListTrustedActionsRpc,
+  WsFactoryAuthoringListEditorRolesRpc,
+  WsFactoryTemplatesListRpc,
+  WsFactoryTemplatesGetVersionRpc,
+  WsFactoryTemplatesCreateVersionRpc,
+  // E org policies, credentials, budgets, provider qualification, and compliance
+  WsFactoryOrgGetRolePoliciesRpc,
+  WsFactoryOrgSetProjectPolicyRpc,
+  WsFactoryOrgListCredentialsRpc,
+  WsFactoryOrgRotateCredentialRpc,
+  WsFactoryOrgRevokeCredentialRpc,
+  WsFactoryOrgGetBudgetUsageRpc,
+  WsFactoryOrgSetBudgetCapRpc,
+  WsFactoryOrgListAttributableOutcomesRpc,
+  WsFactoryProvidersListMatrixRpc,
+  WsFactoryProvidersGetHarnessProfileRpc,
+  WsFactoryProvidersSetDeploymentEnabledRpc,
+  WsFactoryComplianceQueryAuditLogRpc,
+  WsFactoryComplianceExportAuditLogRpc,
+  WsFactoryComplianceSetRetentionPolicyRpc,
+  WsFactoryComplianceRequestArtifactDeletionRpc,
+  WsFactoryComplianceCreateLegalHoldRpc,
+  WsFactoryComplianceReleaseLegalHoldRpc,
+  WsFactoryComplianceGetRecoveryStatusRpc,
+  WsFactoryComplianceMarkManualReconciliationCompleteRpc,
+  // F long-term scoped decision memory and reviewed improvement
+  WsFactoryMemoryRetrieveDecisionsRpc,
+  WsFactoryMemorySetProjectRetrievalEnabledRpc,
+  WsFactoryMemoryDeleteDecisionRpc,
+  WsFactoryMemorySetDecisionProtectionRpc,
+  WsFactoryImprovementListFailureClustersRpc,
+  WsFactoryImprovementGetClusterRunsRpc,
+  WsFactoryImprovementCreateDataSplitRpc,
+  WsFactoryImprovementCreateProposalRpc,
+  WsFactoryImprovementRunOfflineEvalRpc,
+  WsFactoryImprovementRecordOwnerDecisionRpc,
+  WsFactoryImprovementStartCanaryRpc,
+  WsFactoryImprovementRollbackCanaryRpc,
+  WsFactoryImprovementGetOutcomeReportRpc,
+  // Optional Release · Live Viewing (LV-1..LV-5, off by default per project)
+  WsFactoryLiveViewingGetProjectSettingRpc,
+  WsFactoryLiveViewingSetProjectEnabledRpc,
+  WsFactoryLiveViewingGrantRunViewerRpc,
+  WsFactoryLiveViewingIssueViewerGrantRpc,
+  WsFactoryLiveViewingRevokeViewerRpc,
+  WsFactoryLiveViewingStartSessionRpc,
+  WsFactoryLiveViewingAuthorizeCaptureSourceRpc,
+  WsFactoryLiveViewingReportStreamEventRpc,
+  WsFactoryLiveViewingGetSessionStateRpc,
 ).middleware(RpcScopeAuthorization);

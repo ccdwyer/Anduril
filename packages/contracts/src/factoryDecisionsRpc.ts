@@ -1,0 +1,103 @@
+import * as Schema from "effect/Schema";
+
+import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { FactoryIntentRevision, FactoryRequestId, FactoryStepId } from "./factory.ts";
+import {
+  SteeringAuthorId,
+  SteeringDecisionAction,
+  SteeringDecisionBinding,
+  SteeringDecisionId,
+} from "./factorySteering.ts";
+import { SteeringCommandId } from "./factorySteeringRpc.ts";
+
+/**
+ * B2-11: reason-bearing decision records surfaced in the PM thread, with typed approval /
+ * rejection commands whose actor is stamped from the authenticated session on the server.
+ */
+
+export const DecisionRecordView = Schema.Struct({
+  decisionId: SteeringDecisionId,
+  requestId: FactoryRequestId,
+  project: TrimmedNonEmptyString,
+  stepId: FactoryStepId,
+  title: TrimmedNonEmptyString,
+  owner: SteeringAuthorId,
+  permittedActions: Schema.NonEmptyArray(SteeringDecisionAction),
+  rationale: Schema.NullOr(Schema.String),
+  alternativesConsidered: Schema.Array(Schema.String),
+  scopeStepIds: Schema.NonEmptyArray(FactoryStepId),
+  sourceThreadId: ThreadId,
+  intentRevision: FactoryIntentRevision,
+  headRevision: Schema.NullOr(TrimmedNonEmptyString),
+  build: Schema.NullOr(TrimmedNonEmptyString),
+  supersedes: Schema.NullOr(SteeringDecisionId),
+  supersededBy: Schema.NullOr(SteeringDecisionId),
+  state: Schema.Literals(["open", "closed"]),
+  action: Schema.NullOr(Schema.Literals(["approve", "reject", "superseded"])),
+  openedAtMs: NonNegativeInt,
+  decidedAt: Schema.NullOr(NonNegativeInt),
+  approvalValid: Schema.Boolean,
+});
+export type DecisionRecordView = typeof DecisionRecordView.Type;
+
+export const FACTORY_DECISION_WS_METHODS = {
+  listForRequest: "factory.decisions.listForRequest",
+  getDecision: "factory.decisions.getDecision",
+  decide: "factory.decisions.decide",
+} as const;
+
+export const FactoryDecisionsListForRequestInput = Schema.Struct({
+  requestId: FactoryRequestId,
+});
+export type FactoryDecisionsListForRequestInput = typeof FactoryDecisionsListForRequestInput.Type;
+
+export const FactoryDecisionsListForRequestResult = Schema.Struct({
+  decisions: Schema.Array(DecisionRecordView),
+});
+export type FactoryDecisionsListForRequestResult = typeof FactoryDecisionsListForRequestResult.Type;
+
+export const FactoryDecisionsGetInput = Schema.Struct({
+  decisionId: SteeringDecisionId,
+});
+export type FactoryDecisionsGetInput = typeof FactoryDecisionsGetInput.Type;
+
+export const FactoryDecisionsGetResult = Schema.Struct({
+  decision: Schema.NullOr(DecisionRecordView),
+});
+export type FactoryDecisionsGetResult = typeof FactoryDecisionsGetResult.Type;
+
+/** Client-side SteeringDecide without actor; the server stamps actor from SteeringIdentity. */
+export const FactoryDecisionsDecideInput = Schema.Struct({
+  commandId: SteeringCommandId,
+  decisionId: SteeringDecisionId,
+  action: SteeringDecisionAction,
+  seenBinding: SteeringDecisionBinding,
+  rationale: Schema.String,
+  alternativesConsidered: Schema.Array(Schema.String),
+});
+export type FactoryDecisionsDecideInput = typeof FactoryDecisionsDecideInput.Type;
+
+export const FactoryDecisionsDecideResult = Schema.Struct({
+  duplicate: Schema.Boolean,
+  decision: DecisionRecordView,
+});
+export type FactoryDecisionsDecideResult = typeof FactoryDecisionsDecideResult.Type;
+
+export class FactoryDecisionError extends Schema.TaggedError<FactoryDecisionError>()(
+  "FactoryDecisionError",
+  {
+    decisionId: Schema.optional(SteeringDecisionId),
+    reason: Schema.Literals([
+      "not_found",
+      "card_conflict",
+      "command_id_reused",
+      "not_open",
+      "not_permitted",
+      "action_not_permitted",
+      "stale_binding",
+      "store",
+      "unimplemented",
+    ]),
+    message: Schema.String,
+  },
+) {}

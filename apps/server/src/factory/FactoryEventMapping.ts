@@ -24,6 +24,7 @@ export type FactoryMapOp =
       readonly workflowRunId: string | null;
       readonly parentThreadId: string | null;
       readonly label: string;
+      readonly projectId?: string;
     }
   | {
       readonly op: "attempt";
@@ -245,6 +246,7 @@ const WAIT_UNBLOCKER: Readonly<Record<FactoryWaitClass, string>> = {
   tool: "a tool",
   approval: "you",
   user_input: "you",
+  scheduler_slot: "a worker slot",
   unclassified: "unknown work",
 };
 
@@ -380,6 +382,10 @@ export function mapUpstreamEvent(stored: OrchestrationV2StoredEvent): FactoryMap
       // A workflow step starts as its own root with no parent; its run is the request.
       const workflowRunId =
         lineage.workflowStep === true ? (thread.workflowRun?.runId ?? null) : null;
+      const projectId =
+        typeof thread.projectId === "string" && thread.projectId.trim().length > 0
+          ? thread.projectId.trim()
+          : undefined;
       return [
         {
           op: "place_thread",
@@ -388,6 +394,7 @@ export function mapUpstreamEvent(stored: OrchestrationV2StoredEvent): FactoryMap
           workflowRunId,
           parentThreadId: subagent ? lineage.parentThreadId : null,
           label: truncate(thread.title || "Thread"),
+          ...(projectId !== undefined ? { projectId } : {}),
         },
       ];
     }

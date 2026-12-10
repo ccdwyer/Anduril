@@ -1,0 +1,70 @@
+import { TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
+
+export const IOS_VERIFIER_PLUGIN_NAME = TrimmedNonEmptyString.make("factory.verifier.ios");
+export const IOS_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.0.0");
+
+/**
+ * B2-6 plugin manifest for the independent Expo / iOS Simulator verifier.
+ * Runs exclusively against local simulator `.app` builds ($0 EAS credits) and never holds
+ * publication or EAS credentials.
+ */
+export const IOS_VERIFIER_MANIFEST: PluginManifest = {
+  name: IOS_VERIFIER_PLUGIN_NAME,
+  version: IOS_VERIFIER_PLUGIN_VERSION,
+  kind: "verifier",
+  capabilities: [
+    TrimmedNonEmptyString.make("ios.simulator"),
+    TrimmedNonEmptyString.make("evidence.write"),
+  ],
+  secretNames: [],
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "schemaVersion",
+      "presetId",
+      "platform",
+      "buildCommand",
+      "bundleId",
+      "appLinkSchemes",
+      "accountProvider",
+      "login",
+    ],
+    properties: {
+      schemaVersion: { const: 1 },
+      presetId: { type: "string", minLength: 1 },
+      platform: { const: "ios" },
+      description: { type: "string" },
+      buildCommand: { type: "string", minLength: 1 },
+      bundleId: { type: "string", minLength: 1 },
+      appLinkSchemes: { type: "array", items: { type: "string", minLength: 1 } },
+      launchUrl: { type: "string", minLength: 1 },
+      appPath: { type: "string", minLength: 1 },
+      simulatorDriver: { enum: ["simctl", "argent"] },
+      simulatorDeviceName: { type: "string", minLength: 1 },
+      simulatorUdid: { type: "string", minLength: 1 },
+      resetMode: { enum: ["uninstall_reinstall", "erase_boot"] },
+      derivedDataDir: { type: "string", minLength: 1 },
+      agentHome: { type: "string", minLength: 1 },
+      toolPaths: {
+        type: "object",
+        additionalProperties: { type: "string", minLength: 1 },
+      },
+      accountProvider: {
+        type: "object",
+        required: ["mode"],
+        properties: {
+          mode: { enum: ["none", "script", "http_fixture"] },
+        },
+      },
+      login: {
+        type: "object",
+        required: ["mode"],
+        properties: {
+          mode: { enum: ["none", "credentials", "custom"] },
+        },
+      },
+      timeoutMs: { type: "integer", minimum: 1 },
+    },
+  },
+};

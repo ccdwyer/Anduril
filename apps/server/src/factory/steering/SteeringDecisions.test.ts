@@ -251,3 +251,62 @@ it.effect("reusing a command id or a decision id for different content is refuse
     );
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect(
+  "B2-11: listForRequest and getDecisionView expose reason-bearing views and superseding chain",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* SteeringDecisions.SteeringDecisions;
+      const otherRequest = FactoryRequestId.make("request:2");
+      const decisionB = SteeringDecisionId.make("decision:b");
+      const decisionOther = SteeringDecisionId.make("decision:other");
+
+      yield* decisions.open(card());
+      yield* decisions.decide(decideA());
+      yield* decisions.open(
+        card({ decisionId: decisionB, supersedes: decisionA, title: "Publish build 43?" }),
+      );
+      yield* decisions.open(card({ decisionId: decisionOther, requestId: otherRequest }));
+
+      const list = yield* decisions.listForRequest(requestId);
+      assert.strictEqual(list.length, 2);
+      const [first, second] = list;
+      assert.isDefined(first);
+      assert.isDefined(second);
+
+      assert.strictEqual(first.decisionId, decisionA);
+      assert.strictEqual(first.project, "project:1");
+      assert.strictEqual(first.owner, alice);
+      assert.strictEqual(first.rationale, "Matches the brief.");
+      assert.deepStrictEqual(first.alternativesConsidered, ["Wait for the docs step"]);
+      assert.deepStrictEqual(first.scopeStepIds, [build]);
+      assert.strictEqual(first.sourceThreadId, "thread:child-build");
+      assert.strictEqual(first.intentRevision, 0);
+      assert.strictEqual(first.headRevision, "abc123");
+      assert.strictEqual(first.build, "42");
+      assert.isNull(first.supersedes);
+      assert.strictEqual(first.supersededBy, decisionB);
+      assert.strictEqual(first.state, "closed");
+      assert.strictEqual(first.action, "approve");
+      assert.isNotNull(first.decidedAt);
+      assert.isFalse(first.approvalValid);
+
+      assert.strictEqual(second.decisionId, decisionB);
+      assert.strictEqual(second.supersedes, decisionA);
+      assert.isNull(second.supersededBy);
+      assert.strictEqual(second.state, "open");
+      assert.isNull(second.action);
+      assert.isNull(second.rationale);
+      assert.deepStrictEqual(second.alternativesConsidered, []);
+      assert.isNull(second.decidedAt);
+      assert.isFalse(second.approvalValid);
+
+      const viewA = Option.getOrThrow(yield* decisions.getDecisionView(decisionA));
+      assert.deepStrictEqual(viewA, first);
+      assert.isTrue(
+        Option.isNone(
+          yield* decisions.getDecisionView(SteeringDecisionId.make("decision:missing")),
+        ),
+      );
+    }).pipe(Effect.provide(testLayer)),
+);

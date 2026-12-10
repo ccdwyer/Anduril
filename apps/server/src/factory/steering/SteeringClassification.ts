@@ -87,6 +87,28 @@ export type ClassifyError =
   | SteeringCoordinatorPort.SteeringCoordinatorError
   | FactoryDrainControl.FactoryDrainControlError;
 
+export interface MaterialRevisionEvent {
+  readonly requestId: FactoryRequestId;
+  readonly commandId: CommandId;
+  readonly intentRevision: FactoryIntentRevision;
+  readonly affectedStepIds: ReadonlyArray<FactoryStepId>;
+}
+
+/**
+ * Optional B2-2 / B2-3 hook invoked whenever a material verdict advances intent revision.
+ * Absent in B1-only layers; Wave 2 wires `EvidenceInvalidation` here.
+ */
+export class EvidenceInvalidationHook extends Context.Service<
+  EvidenceInvalidationHook,
+  {
+    readonly onMaterialRevision: (event: MaterialRevisionEvent) => Effect.Effect<void, unknown>;
+  }
+>()("t3/factory/steering/SteeringClassification/EvidenceInvalidationHook") {}
+
+export interface SteeringClassificationOptions {
+  readonly onMaterialRevision?: (event: MaterialRevisionEvent) => Effect.Effect<void, unknown>;
+}
+
 /**
  * B1-10: the publication track. Runs beside delivery, never before it: a hold protects
  * publication, not the conversation. A failure can hold a publication but never release one.
@@ -194,7 +216,9 @@ const decodeVerdict = Schema.decodeEffect(SteeringClassifierVerdict);
 
 const NOTHING: Applied = { outcome: undefined, reopened: [] };
 
-const make = Effect.gen(function* () {
+const makeWith = Effect.fn("SteeringClassification.make")(function* (
+  options?: SteeringClassificationOptions,
+) {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
   const model = yield* SteeringClassifierModel.SteeringClassifierModel;
@@ -203,6 +227,8 @@ const make = Effect.gen(function* () {
   const fibers = yield* FiberSet.make<void>();
   // Present where routing runs: a new revision's follow-up then goes at once (Fable 22:16 UTC).
   const routing = yield* Effect.serviceOption(SteeringRouting.SteeringRouting);
+  // Present where B2 evidence invalidation is wired: invalidates affected steps' proof.
+  const invalidationHook = yield* Effect.serviceOption(EvidenceInvalidationHook);
 
   const storeError = (commandId: CommandId) => (cause: SqlError.SqlError) =>
     new SteeringClassificationStoreError({ commandId, cause });
@@ -549,6 +575,29 @@ const make = Effect.gen(function* () {
     `;
     yield* setPending("released", "material");
     yield* released("material", advanced);
+    const materialEvent: MaterialRevisionEvent = {
+      requestId,
+      commandId,
+      intentRevision: advanced,
+      affectedStepIds: affected,
+    };
+    const notifyInvalidation =
+      options?.onMaterialRevision ??
+      (Option.isSome(invalidationHook) ? invalidationHook.value.onMaterialRevision : undefined);
+    if (notifyInvalidation !== undefined) {
+      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- EvidenceInvalidationHook error channel is intentionally open (unknown) and immediately wrapped into SteeringClassificationStoreError.
+      yield* notifyInvalidation(materialEvent).pipe(
+        Effect.tapCause((cause) =>
+          Effect.logWarning("factory.steering.evidence-invalidation-failed", {
+            requestId,
+            commandId,
+            intentRevision: advanced,
+            cause,
+          }),
+        ),
+        Effect.mapError((cause) => new SteeringClassificationStoreError({ commandId, cause })),
+      );
+    }
     // Fable 22:16 UTC (g): a hand-off already in an open turn gets this revision's follow-up now,
     // not at the next one-second sweep.
     if (Option.isSome(routing)) {
@@ -754,4 +803,4 @@ const make = Effect.gen(function* () {
   return SteeringClassification.of({ classify, start, classifyPending });
 });
 
-export const layer = Layer.effect(SteeringClassification, make);
+export const layer = Layer.effect(SteeringClassification, makeWith());

@@ -1,0 +1,121 @@
+import {
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryStepId,
+  SteeringAuthorId,
+  SteeringDecisionId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  type DecisionRecordView,
+} from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+import { DecisionRecordDrawer } from "./DecisionRecordDrawer";
+
+const requestId = FactoryRequestId.make("req:dec-1");
+const stepId = FactoryStepId.make("step:ios");
+const owner = SteeringAuthorId.make("environment-owner");
+const threadId = ThreadId.make("thread:root");
+
+const supersededDecision: DecisionRecordView = {
+  decisionId: SteeringDecisionId.make("dec:1"),
+  requestId,
+  project: TrimmedNonEmptyString.make("demo-app"),
+  stepId,
+  title: TrimmedNonEmptyString.make("Ship OTA update vs fresh iOS binary"),
+  owner,
+  permittedActions: ["approve", "reject"],
+  rationale: "Initially attempted JS-only OTA update before native plugin diff was spotted.",
+  alternativesConsidered: ["Full EAS ad-hoc build", "Defer iOS preview"],
+  scopeStepIds: [stepId],
+  sourceThreadId: threadId,
+  intentRevision: FactoryIntentRevision.make(1),
+  headRevision: TrimmedNonEmptyString.make("head1111"),
+  build: TrimmedNonEmptyString.make("build-1"),
+  supersedes: null,
+  supersededBy: SteeringDecisionId.make("dec:2"),
+  state: "closed",
+  action: "superseded",
+  openedAtMs: 1_700_000_000_000,
+  decidedAt: 1_700_000_010_000,
+  approvalValid: false,
+};
+
+const openDecision: DecisionRecordView = {
+  decisionId: SteeringDecisionId.make("dec:2"),
+  requestId,
+  project: TrimmedNonEmptyString.make("demo-app"),
+  stepId,
+  title: TrimmedNonEmptyString.make("Approve fresh EAS device build"),
+  owner,
+  permittedActions: ["approve", "reject"],
+  rationale: null,
+  alternativesConsidered: [],
+  scopeStepIds: [stepId],
+  sourceThreadId: threadId,
+  intentRevision: FactoryIntentRevision.make(2),
+  headRevision: TrimmedNonEmptyString.make("head2222"),
+  build: TrimmedNonEmptyString.make("build-2"),
+  supersedes: SteeringDecisionId.make("dec:1"),
+  supersededBy: null,
+  state: "open",
+  action: null,
+  openedAtMs: 1_700_000_020_000,
+  decidedAt: null,
+  approvalValid: false,
+};
+
+describe("DecisionRecordDrawer (B2-11)", () => {
+  it("shows rationale, rejected alternatives, superseded-by link, and invokes typed Approve/Reject", async () => {
+    const onDecide = vi.fn();
+
+    await using screen = await render(
+      <DecisionRecordDrawer decisions={[supersededDecision, openDecision]} onDecide={onDecide} />,
+    );
+
+    // First decision is expanded by default: verify rationale, alternatives, and superseded link.
+    await expect
+      .element(screen.getByTestId("decision-badge-dec:1"))
+      .toHaveTextContent("Superseded");
+    expect(screen.getByTestId("decision-rationale-dec:1").element().textContent).toContain(
+      "Initially attempted JS-only OTA update",
+    );
+    expect(screen.getByTestId("decision-alternatives-dec:1").element().textContent).toContain(
+      "Full EAS ad-hoc build",
+    );
+    expect(screen.getByTestId("decision-details-dec:1").element().textContent).toContain(
+      "head1111",
+    );
+
+    // Click Superseded-by link to jump directly to dec:2.
+    await userEvent.click(screen.getByTestId("decision-superseded-link-dec:1"));
+
+    expect(screen.getByTestId("decision-details-dec:2").element().textContent).toContain(
+      "head2222",
+    );
+
+    await userEvent.type(
+      screen.getByTestId("decision-rationale-input-dec:2"),
+      "Native camera plugin requires a fresh device binary.",
+    );
+    await userEvent.type(
+      screen.getByTestId("decision-alternatives-input-dec:2"),
+      "Skip device testing\nForce incompatible OTA",
+    );
+    await userEvent.click(screen.getByTestId("decision-approve-button-dec:2"));
+
+    expect(onDecide).toHaveBeenCalledWith({
+      decisionId: openDecision.decisionId,
+      action: "approve",
+      seenBinding: {
+        intentRevision: openDecision.intentRevision,
+        headRevision: openDecision.headRevision,
+        build: openDecision.build,
+      },
+      rationale: "Native camera plugin requires a fresh device binary.",
+      alternativesConsidered: ["Skip device testing", "Force incompatible OTA"],
+    });
+  });
+});

@@ -4,13 +4,17 @@ import { factoryActivityViewAt } from "@t3tools/shared/factoryActivity";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
+import { BudgetEnforcementPort } from "./e/ports/BudgetEnforcementPort.ts";
+import { CredentialStatusPort } from "./e/ports/CredentialStatusPort.ts";
 import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
-import { ingestStoredEvent, readIngestCursor } from "./FactoryIngestor.ts";
+import { ingestStoredEvent, readIngestCursor, runIngestFollowLoop } from "./FactoryIngestor.ts";
 import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
 
 const T0 = 1_800_000_000_000;
@@ -763,5 +767,113 @@ it.layer(layer)("FactoryIngestor", (it) => {
         assert.notInclude(stored, text);
       }
     }),
+  );
+
+  it.effect(
+    "R2-S1-07: budget_cap_reached and credential_revoked on registerAttempt record refusal outcomes and advance cursor",
+    () =>
+      Effect.gen(function* () {
+        yield* ingest(thread("guard-budget"));
+        const budgetAttempt = attempt("guard-budget", "att-budget-1");
+        yield* ingest(budgetAttempt).pipe(
+          Effect.provide(
+            Layer.mock(BudgetEnforcementPort, {
+              checkCanProceed: () =>
+                Effect.succeed({
+                  allowed: false as const,
+                  scopeKind: "request" as const,
+                  scopeId: "guard-budget",
+                  reason: "max_turns" as const,
+                  message: "Turn cap reached for request",
+                  usage: {
+                    budgetId: "budget:guard" as never,
+                    scopeKind: "request" as const,
+                    scopeId: "guard-budget" as never,
+                    projectId: "proj:guard-budget" as never,
+                    cap: {
+                      maxTurns: 1,
+                      maxDurationMs: null,
+                      maxCostUsd: null,
+                    } as never,
+                    spentTurns: 1,
+                    spentDurationMs: 0,
+                    spentCostUsd: 0,
+                    exceeded: true,
+                    exceededReason: "max_turns" as const,
+                    updatedAtMs: 0,
+                  },
+                }),
+              recordUsage: () =>
+                Effect.succeed({
+                  projectBudget: null,
+                  requestBudget: null,
+                  breached: false,
+                  breachReason: null,
+                }),
+            }),
+          ),
+        );
+        // Cursor advanced instead of rolling back and crashing the ingestor!
+        assert.strictEqual(yield* readIngestCursor(), budgetAttempt.sequence);
+        const budgetLabels = (yield* labels("guard-budget")) as Array<[string, boolean]>;
+        assert.isTrue(
+          budgetLabels.some(([label]) => label === "Attempt refused (budget cap reached)"),
+        );
+
+        yield* ingest(thread("guard-cred"));
+        const credAttempt = attempt("guard-cred", "att-cred-1");
+        yield* ingest(credAttempt).pipe(
+          Effect.provide(
+            Layer.mock(CredentialStatusPort, {
+              assertNotRevokedForEffect: () =>
+                Effect.succeed({
+                  allowed: false,
+                  credentialId: null,
+                  reason: "Credential revoked",
+                }),
+            }),
+          ),
+        );
+        assert.strictEqual(yield* readIngestCursor(), credAttempt.sequence);
+        const credLabels = (yield* labels("guard-cred")) as Array<[string, boolean]>;
+        assert.isTrue(
+          credLabels.some(([label]) => label === "Attempt refused (credential revoked)"),
+        );
+      }),
+  );
+
+  it.effect(
+    "R2-S1-07: runIngestFollowLoop backs off indefinitely on read_only_recovery and resumes once recovery ends",
+    () =>
+      Effect.gen(function* () {
+        let attempts = 0;
+        // Fail 8 times (> maxNonRecoveryRetries=2) with read_only_recovery, then succeed.
+        const fiber = yield* Effect.forkChild(
+          runIngestFollowLoop(
+            Effect.suspend(() => {
+              attempts += 1;
+              if (attempts <= 8) {
+                return Effect.fail(
+                  new FactoryCoordinator.FactoryCoordinatorError({
+                    operation: "registerAttempt:read_only_recovery",
+                    cause: "Coordinator in read-only recovery mode",
+                  }),
+                );
+              }
+              return Effect.void;
+            }),
+            {
+              maxNonRecoveryRetries: 2,
+              baseRetryDelayMs: 10,
+              maxRecoveryDelayMs: 20,
+            },
+          ),
+        );
+        for (let i = 0; i < 10; i += 1) {
+          yield* TestClock.adjust("50 millis");
+        }
+        yield* Fiber.join(fiber);
+        assert.strictEqual(attempts, 9);
+      }),
   );
 });

@@ -3,6 +3,13 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { FactoryActivityPanel } from "../factory/activity/FactoryActivityPanel";
+import { FactoryB2Slot } from "../factory/b2/FactoryB2Slot";
+import { FactoryC1Slot } from "../factory/c1/FactoryC1Slot";
+import { FactoryC2Slot } from "../factory/c2/FactoryC2Slot";
+import { FactoryDSlot } from "../factory/d/FactoryDSlot";
+import { FactoryESlot } from "../factory/e/FactoryESlot";
+import { FactoryFSlot } from "../factory/f/FactoryFSlot";
+import { FactoryLiveViewingSlot } from "../factory/liveViewing/FactoryLiveViewingSlot";
 import { FactoryComposerSlot, usesFactoryComposer } from "../factory/steering/FactoryComposerSlot";
 import { FactoryLiftNotice } from "../factory/steering/FactoryLiftNotice";
 import { FactoryStopHolds } from "../factory/steering/FactoryStopHolds";
@@ -85,6 +92,7 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
+  FactoryRunId,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
@@ -4086,10 +4094,52 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     {activeThread ? (
-                      <FactoryActivityPanel
-                        environmentId={activeThread.environmentId}
-                        requestId={activeThread.lineage.rootThreadId}
-                      />
+                      <>
+                        <FactoryActivityPanel
+                          environmentId={activeThread.environmentId}
+                          requestId={activeThread.lineage.rootThreadId}
+                        />
+                        <FactoryB2Slot
+                          key={`b2:${activeThread.environmentId}:${activeThread.projectId}`}
+                          environmentId={activeThread.environmentId}
+                          requestId={activeThread.lineage.rootThreadId}
+                          activeThreadId={activeThread.id}
+                          composerConnection={factoryComposer}
+                        />
+                        <FactoryC1Slot
+                          key={`c1:${activeThread.environmentId}:${activeThread.projectId}`}
+                          environmentId={activeThread.environmentId}
+                          requestId={activeThread.lineage.rootThreadId}
+                          projectId={activeThread.projectId}
+                        />
+                        <FactoryC2Slot
+                          key={`c2:${activeThread.environmentId}:${activeThread.projectId}`}
+                          environmentId={activeThread.environmentId}
+                          requestId={activeThread.lineage.rootThreadId}
+                          projectId={activeThread.projectId}
+                        />
+                        <FactoryDSlot
+                          key={`d:${activeThread.environmentId}:${activeThread.projectId}`}
+                          environmentId={activeThread.environmentId}
+                          projectId={activeThread.projectId}
+                        />
+                        <FactoryESlot
+                          key={`e:${activeThread.environmentId}:${activeThread.projectId}`}
+                          environmentId={activeThread.environmentId}
+                          projectId={activeThread.projectId}
+                        />
+                        <FactoryFSlot
+                          key={`f:${activeThread.environmentId}:${activeThread.projectId}`}
+                          environmentId={activeThread.environmentId}
+                          projectId={activeThread.projectId}
+                        />
+                        <FactoryLiveViewingSlot
+                          key={`lv:${activeThread.environmentId}:${activeThread.projectId}`}
+                          environmentId={activeThread.environmentId}
+                          projectId={activeThread.projectId}
+                          runId={FactoryRunId.make(activeThread.id)}
+                        />
+                      </>
                     ) : null}
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
