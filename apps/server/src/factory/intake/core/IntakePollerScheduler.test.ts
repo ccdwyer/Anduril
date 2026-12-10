@@ -13,7 +13,13 @@ import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
 import * as PayloadRedactor from "../redaction/PayloadRedactor.ts";
 import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import * as IntakePluginRegistry from "./IntakePluginRegistry.ts";
-import { IntakePollerScheduler, layer, layerWith } from "./IntakePollerScheduler.ts";
+import {
+  IntakePollerScheduler,
+  formatProjectIntakeSecretEnvPrefix,
+  isProjectScopedIntakeSecretEnvRef,
+  layer,
+  layerWith,
+} from "./IntakePollerScheduler.ts";
 import * as IntakeStore from "./IntakeStore.ts";
 
 const PROJECT_ALPHA = ProjectId.make("project-alpha");
@@ -317,13 +323,35 @@ describe("C2-3 IntakePollerScheduler", () => {
         assert.strictEqual(scopedErr.reason, "poll_failed");
         assert.include(scopedErr.message, "outside project scope");
 
-        // Rebind with project-scoped env ref -> allowed!
+        // R2-S2-04: Verify zero prefix/sanitization collisions across similar projectIds.
+        const webPrefix = formatProjectIntakeSecretEnvPrefix("project:web");
+        const webAdminPrefix = formatProjectIntakeSecretEnvPrefix("project:web-admin");
+        const aDashB = formatProjectIntakeSecretEnvPrefix("a-b");
+        const aUnderB = formatProjectIntakeSecretEnvPrefix("a_b");
+        const aDotB = formatProjectIntakeSecretEnvPrefix("a.b");
+        assert.isTrue(isProjectScopedIntakeSecretEnvRef("project:web", `${webPrefix}SENTRY_TOKEN`));
+        assert.isFalse(
+          isProjectScopedIntakeSecretEnvRef("project:web", `${webAdminPrefix}SENTRY_TOKEN`),
+        );
+        assert.isFalse(
+          isProjectScopedIntakeSecretEnvRef(
+            "project:web",
+            "FACTORY_INTAKE_PROJECT_WEB_ADMIN_SENTRY_TOKEN",
+          ),
+        );
+        assert.isTrue(isProjectScopedIntakeSecretEnvRef("a-b", `${aDashB}TOKEN`));
+        assert.isFalse(isProjectScopedIntakeSecretEnvRef("a-b", `${aUnderB}TOKEN`));
+        assert.isFalse(isProjectScopedIntakeSecretEnvRef("a-b", `${aDotB}TOKEN`));
+        assert.isFalse(isProjectScopedIntakeSecretEnvRef("a", `${aUnderB}TOKEN`));
+
+        // Rebind with unambiguous project-scoped env ref -> allowed!
+        const alphaPrefix = formatProjectIntakeSecretEnvPrefix(PROJECT_ALPHA);
         yield* host.bindProject({
           projectId: PROJECT_ALPHA,
           pluginName: "factory.intake.scoping-4xx",
           enabled: true,
           config: {},
-          secretBindings: { TOKEN: "FACTORY_INTAKE_PROJECT_ALPHA_TOKEN" },
+          secretBindings: { TOKEN: `${alphaPrefix}TOKEN` },
         });
 
         // Poll 1 commits a cursor with nextUrl.

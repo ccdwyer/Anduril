@@ -518,6 +518,30 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
         });
       }
 
+      if (invoked.status !== "completed") {
+        const rawStatus = invoked.status as string;
+        const errorReason =
+          invoked.status === "cancelled"
+            ? ("cancelled" as const)
+            : invoked.status === "timed_out"
+              ? ("timeout" as const)
+              : rawStatus === "budget_exceeded" || rawStatus === "budget_exhausted"
+                ? ("budget_exceeded" as const)
+                : ("store" as const);
+        const terminalStatus: WorkflowCompositionNodeStatus =
+          invoked.status === "cancelled"
+            ? "cancelled"
+            : invoked.status === "timed_out"
+              ? "timed_out"
+              : "failed";
+        const message = `Child workflow ${targetPinKey} (${invoked.runId}) did not complete (status=${rawStatus}).`;
+        yield* persistTerminal(terminalStatus, null, message);
+        return yield* new FactoryWorkflowCompError({
+          reason: errorReason,
+          message,
+        });
+      }
+
       let validatedOutput: Schema.Json = invoked.output;
       if (outputSchema !== undefined) {
         validatedOutput = (yield* decodeWithSchema(
@@ -527,18 +551,6 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
         ).pipe(
           Effect.tapError((err) => persistTerminal("failed", null, err.message)),
         )) as Schema.Json;
-      }
-
-      if (invoked.status === "cancelled") {
-        yield* persistTerminal(
-          "cancelled",
-          null,
-          `Child workflow ${targetPinKey} (${invoked.runId}) was cancelled.`,
-        );
-        return yield* new FactoryWorkflowCompError({
-          reason: "cancelled",
-          message: `Child workflow ${targetPinKey} (${invoked.runId}) was cancelled.`,
-        });
       }
 
       const encodedOutputJson = yield* encodeUnknownJsonString(validatedOutput).pipe(

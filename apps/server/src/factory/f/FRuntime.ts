@@ -218,14 +218,13 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
     Layer.provide(Layer.mergeAll(layerDataSplit, layerFailureMining)),
   );
 
-  // Builder 3: Matched-case offline eval (R2-S4-04: default case runner in production),
-  // owner review gate, single-project canary/rollback (R2-S4-15: requireTargetStore: true), outcomes.
+  // Builder 3: Matched-case offline eval (fail-closed OfflineEvaluator.layer when no real replay
+  // caseRunner is configured), owner review gate, single-project canary/rollback (R2-S4-15:
+  // requireTargetStore: true), outcomes.
   const layerOfflineEval = (
     options.offlineEvaluator === undefined
-      ? OfflineEvaluator.layerWithDefaultCaseRunner()
-      : options.offlineEvaluator.caseRunner === undefined
-        ? OfflineEvaluator.layerWithDefaultCaseRunner(options.offlineEvaluator)
-        : OfflineEvaluator.layerWith(options.offlineEvaluator)
+      ? OfflineEvaluator.layer
+      : OfflineEvaluator.layerWith(options.offlineEvaluator)
   ).pipe(Layer.provide(Layer.mergeAll(layerProposalStore, layerDataSplit)));
 
   const layerCanaryController = CanaryController.layerWith({

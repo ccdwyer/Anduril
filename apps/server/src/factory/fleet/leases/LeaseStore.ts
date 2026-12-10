@@ -685,16 +685,26 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
 
   const getActiveLease: LeasePort["Service"]["getActiveLease"] = Effect.fn(
     "LeaseStore.getActiveLease",
-  )(function* (stepId) {
+  )(function* (stepId, requestId) {
     const atMs = yield* currentTimeMs();
-    const rows = yield* sql<LeaseRow>`
-        SELECT
-          lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
-          slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
-          acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
-        FROM factory_fleet_leases
-        WHERE step_id = ${stepId} AND active = 1
-      `.pipe(Effect.mapError(mapLeaseStoreError("Get active lease")));
+    const rows =
+      requestId !== undefined
+        ? yield* sql<LeaseRow>`
+            SELECT
+              lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+              slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+              acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+            FROM factory_fleet_leases
+            WHERE request_id = ${requestId} AND step_id = ${stepId} AND active = 1
+          `.pipe(Effect.mapError(mapLeaseStoreError("Get active lease")))
+        : yield* sql<LeaseRow>`
+            SELECT
+              lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+              slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+              acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+            FROM factory_fleet_leases
+            WHERE step_id = ${stepId} AND active = 1
+          `.pipe(Effect.mapError(mapLeaseStoreError("Get active lease")));
 
     const row = rows[0];
     if (row === undefined || !isActiveAt(row, atMs)) return Option.none();

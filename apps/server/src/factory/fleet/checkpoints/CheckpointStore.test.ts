@@ -35,6 +35,9 @@ import { runCheckpointMigrations } from "./CheckpointMigrations.ts";
 import * as CheckpointRestorer from "./CheckpointRestorer.ts";
 import * as CheckpointSecretScanner from "./CheckpointSecretScanner.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
+import { runFleetMigrations } from "../registry/FleetMigrations.ts";
+import * as LeaseStore from "../leases/LeaseStore.ts";
+import * as WorkerRegistry from "../registry/WorkerRegistry.ts";
 
 const sha256 = (text: string) =>
   NodeCrypto.createHash("sha256").update(new TextEncoder().encode(text)).digest("hex");
@@ -300,5 +303,133 @@ describe("CheckpointStore", () => {
           }).pipe(Effect.provide(defaultLayer));
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "N-3: scopes checkpoint save and restore active-lease verification by (requestId, stepId) across concurrent requests sharing the same stepId",
+    () =>
+      Effect.gen(function* () {
+        const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+        const configLayer = ServerConfig.layerTest(process.cwd(), {
+          prefix: "t3-c1-ckpt-n3-",
+        }).pipe(Layer.provideMerge(NodeServices.layer));
+        const workersLayer = WorkerRegistry.layer.pipe(Layer.provideMerge(sqlite));
+        const leasesLayer = LeaseStore.layer.pipe(Layer.provideMerge(workersLayer));
+        const fullLayer = CheckpointStore.liveLayer.pipe(
+          Layer.provideMerge(Layer.mergeAll(sqlite, configLayer, workersLayer, leasesLayer)),
+        );
+
+        yield* Effect.gen(function* () {
+          yield* runFleetMigrations();
+          yield* runCheckpointMigrations();
+
+          const registry = yield* WorkerRegistryPort;
+          const leases = yield* LeasePort;
+          const checkpoints = yield* CheckpointPort;
+
+          const workerA = yield* registry.enroll({
+            workerId: WorkerId.make("worker-n3-a"),
+            hostName: TrimmedNonEmptyString.make("worker-n3-a.local"),
+            os: "macos",
+            capabilities: ["os.macos", "node.build"],
+            interactiveSlotsTotal: 1,
+            headlessSlotsTotal: 2,
+          });
+          const workerB = yield* registry.enroll({
+            workerId: WorkerId.make("worker-n3-b"),
+            hostName: TrimmedNonEmptyString.make("worker-n3-b.local"),
+            os: "macos",
+            capabilities: ["os.macos", "node.build"],
+            interactiveSlotsTotal: 1,
+            headlessSlotsTotal: 2,
+          });
+
+          const reqA = FactoryRequestId.make("req:n3-alpha");
+          const reqB = FactoryRequestId.make("req:n3-beta");
+          const sharedStep = FactoryStepId.make("step:shared-build");
+          const attA = FactoryAttemptId.make("att:n3-a");
+          const attB = FactoryAttemptId.make("att:n3-b");
+
+          const leaseA = yield* leases.acquire({
+            workerId: workerA.worker.workerId,
+            projectId: PROJECT_ALPHA,
+            requestId: reqA,
+            runId: RUN_1,
+            stepId: sharedStep,
+            attemptId: attA,
+            slotId: SlotId.make("worker-n3-a:headless:1"),
+            poolKind: "headless",
+            emitterId: FactoryEmitterId.make("runner:worker-n3-a"),
+            emitterEpoch: EPOCH_1,
+            ttlMs: 60_000,
+          });
+          const leaseB = yield* leases.acquire({
+            workerId: workerB.worker.workerId,
+            projectId: PROJECT_ALPHA,
+            requestId: reqB,
+            runId: RUN_2,
+            stepId: sharedStep,
+            attemptId: attB,
+            slotId: SlotId.make("worker-n3-b:headless:1"),
+            poolKind: "headless",
+            emitterId: FactoryEmitterId.make("runner:worker-n3-b"),
+            emitterEpoch: EPOCH_1,
+            ttlMs: 60_000,
+          });
+
+          const lockHash = sha256("pnpm-lock.yaml:n3");
+          const cleanDiff = new TextEncoder().encode(
+            "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-export const a = 1;\n+export const a = 2;\n",
+          );
+
+          // Both concurrent requests sharing `sharedStep` MUST save checkpoints cleanly with their own leases.
+          const savedA = yield* checkpoints.save({
+            checkpointId: FactoryCheckpointId.make("ckpt:n3-a"),
+            projectId: PROJECT_ALPHA,
+            requestId: reqA,
+            runId: RUN_1,
+            stepId: sharedStep,
+            attemptId: attA,
+            sourceWorkerId: workerA.worker.workerId,
+            leaseFence: leaseA.fenceToken,
+            sourceCommit: "0123456789abcdef0123456789abcdef01234567",
+            dependencyLockHash: lockHash,
+            intentRevision: REV_1,
+            turnSummary: "Saved request A checkpoint",
+            openWaits: [],
+            uncommittedDiffBytes: cleanDiff,
+          });
+          const savedB = yield* checkpoints.save({
+            checkpointId: FactoryCheckpointId.make("ckpt:n3-b"),
+            projectId: PROJECT_ALPHA,
+            requestId: reqB,
+            runId: RUN_2,
+            stepId: sharedStep,
+            attemptId: attB,
+            sourceWorkerId: workerB.worker.workerId,
+            leaseFence: leaseB.fenceToken,
+            sourceCommit: "0123456789abcdef0123456789abcdef01234567",
+            dependencyLockHash: lockHash,
+            intentRevision: REV_1,
+            turnSummary: "Saved request B checkpoint",
+            openWaits: [],
+            uncommittedDiffBytes: cleanDiff,
+          });
+
+          assert.strictEqual(savedA.requestId, reqA);
+          assert.strictEqual(savedB.requestId, reqB);
+
+          // Cross-request restore: workerB (holding lease for reqB) MUST NOT be allowed to restore reqA's checkpoint!
+          const crossRestoreErr = yield* Effect.flip(
+            checkpoints.restoreToWorkspace({
+              checkpointId: savedA.checkpointId,
+              targetWorkerId: workerB.worker.workerId,
+              targetWorkspacePath: "/tmp/nonexistent-n3-cross-restore",
+              leaseFence: leaseB.fenceToken,
+            }),
+          );
+          assert.strictEqual(crossRestoreErr.reason, "stale_fence");
+        }).pipe(Effect.provide(fullLayer));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

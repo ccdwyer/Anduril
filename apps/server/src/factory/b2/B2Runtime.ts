@@ -29,7 +29,6 @@ import type * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { CanaryVersionOverridePort } from "../f/ports/CanaryVersionOverridePort.ts";
 import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
 import * as EvidenceRpc from "../evidence/EvidenceRpc.ts";
 import * as ArtifactHttpHandler from "../evidence/artifacts/ArtifactHttpHandler.ts";
@@ -192,13 +191,6 @@ const forwardAmbientProjectRoles = Layer.unwrap(
     ),
   ),
 );
-const forwardAmbientCanaryOverride = Layer.unwrap(
-  Effect.serviceOption(CanaryVersionOverridePort).pipe(
-    Effect.map((opt) =>
-      Option.isSome(opt) ? Layer.succeed(CanaryVersionOverridePort, opt.value) : Layer.empty,
-    ),
-  ),
-);
 const forwardAmbientSteeringIdentity = Layer.unwrap(
   Effect.gen(function* () {
     const existing = yield* Effect.serviceOption(SteeringIdentity.SteeringIdentity);
@@ -253,7 +245,6 @@ const sharedVerdictsLayer = VerdictStore.layer.pipe(
       forwardAmbientSteeringIdentity,
       sharedSteeringDecisionsLayer,
       forwardAmbientProjectRoles,
-      forwardAmbientCanaryOverride,
     ),
   ),
 );

@@ -415,7 +415,7 @@ export function makeFakeWorkerRegistry(options?: {
               }),
       }),
 
-    authenticateWorkerToken: (workerId, bearerToken) =>
+    authenticateWorkerToken: (workerId, bearerToken, authOptions) =>
       Effect.try({
         try: () => {
           const worker = workers.get(workerId);
@@ -426,7 +426,7 @@ export function makeFakeWorkerRegistry(options?: {
               message: `Worker ${workerId} not found.`,
             });
           }
-          if (worker.status === "revoked") {
+          if (worker.status === "revoked" && authOptions?.allowRevoked !== true) {
             throw new WorkerRegistryError({
               reason: "worker_revoked",
               workerId,
@@ -782,9 +782,21 @@ export function makeFakeLeaseStore(options?: {
 
     verifyActiveFence: (input) => Effect.sync(() => verifyFenceSync(input)),
 
-    getActiveLease: (stepId) =>
+    getActiveLease: (stepId, requestId) =>
       Effect.sync(() => {
         const atMs = options?.now ? options.now() : currentNowMs;
+        if (requestId !== undefined) {
+          for (const lease of leases.values()) {
+            if (
+              lease.stepId === stepId &&
+              lease.requestId === requestId &&
+              isLeaseActive(lease, atMs)
+            ) {
+              return Option.some(lease);
+            }
+          }
+          return Option.none();
+        }
         const activeId = activeLeaseByStep.get(stepId);
         if (activeId === undefined) return Option.none();
         const lease = leases.get(activeId);

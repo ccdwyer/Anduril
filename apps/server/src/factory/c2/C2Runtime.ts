@@ -2,10 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
-  FactoryAttemptId,
-  FactoryRequestId,
   FactoryRunId,
-  FactoryStepId,
   TrimmedNonEmptyString,
   WorkflowDefId,
   type PluginManifest,
@@ -151,8 +148,6 @@ export const makeInProcessWorkflowStarterLayer = (
     Effect.gen(function* () {
       const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
       const bridgeOpt = yield* Effect.serviceOption(WorkflowExecutionBridge);
-      const coordinatorOpt = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
-      const projectRolesOpt = yield* Effect.serviceOption(ProjectRolePort);
       const runsById = new Map<FactoryRunId, WorkflowRunStatusRecord>();
       const runIdByWorkflowAndKey = new Map<string, FactoryRunId>();
       const childHandlers = new Map<string, Map<number, InProcessChildWorkflowHandler>>();
@@ -269,40 +264,9 @@ export const makeInProcessWorkflowStarterLayer = (
             }
           }
 
-          // R2-S2-02: When no published Milestone D workflow exists for workflowName (e.g. default
-          // factory.intake.triage), record a real FactoryCoordinator request & project binding.
-          if (Option.isSome(coordinatorOpt)) {
-            const requestId = FactoryRequestId.make(`req:${input.runId}`);
-            if (Option.isSome(projectRolesOpt) && input.projectId !== undefined) {
-              yield* projectRolesOpt.value
-                .bindRequestProject(requestId, input.projectId)
-                .pipe(Effect.ignore);
-            }
-            yield* coordinatorOpt.value
-              .registerAttempt({
-                requestId,
-                runId: input.runId,
-                stepId: FactoryStepId.make(`step:${input.workflowName}`),
-                parentStepId: null,
-                attemptId: FactoryAttemptId.make(`attempt:${input.runId}`),
-                label: `Intake workflow ${input.workflowName}`,
-              })
-              .pipe(
-                Effect.asVoid,
-                Effect.catchCause((cause) =>
-                  Effect.logWarning(
-                    "C2InProcessWorkflowStarter failed to register coordinator request",
-                    {
-                      runId: input.runId,
-                      workflowName: input.workflowName,
-                      projectId: input.projectId,
-                      cause,
-                    },
-                  ),
-                ),
-              );
-          }
-
+          // N-6: When no published Milestone D workflow exists for workflowName (e.g. default
+          // factory.intake.triage or detached send_task), keep the durable intake-run record in
+          // `factory_workflow_starter_runs` without registering a phantom coordinator attempt.
           return { version: input.requestedVersion };
         },
       );

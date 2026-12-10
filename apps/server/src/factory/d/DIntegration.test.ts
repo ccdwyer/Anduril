@@ -604,7 +604,34 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
         assert.strictEqual(completed.status, "completed");
         assert.include(completed.completedNodeIds, nodeId("n-gate"));
         assert.include(completed.completedNodeIds, nodeId("n-sign"));
-      }).pipe(Effect.provide(makeRealDRuntimeLayer({ now })));
+      }).pipe(
+        Effect.provide(
+          makeRealDRuntimeLayer({
+            now,
+            interpreterHooks: {
+              stepHandler: ({ node, pinnedTemplateVersion }) =>
+                Effect.succeed({
+                  output: { nodeId: node.nodeId, pinnedTemplateVersion },
+                  turnsUsed: 1,
+                  durationMs: 10,
+                  costUsd: 0.01,
+                }),
+              trustedActionHandler: ({ node, descriptor }) =>
+                Effect.succeed({
+                  output: {
+                    nodeId: node.nodeId,
+                    actionId: descriptor.actionId,
+                    version: descriptor.version,
+                    verified: true,
+                  },
+                  turnsUsed: 1,
+                  durationMs: 5,
+                  costUsd: 0,
+                }),
+            },
+          }),
+        ),
+      );
     },
   );
 
@@ -1024,6 +1051,18 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
                     durationMs: 10,
                     costUsd: 0.01,
                   };
+                }),
+              trustedActionHandler: ({ node, descriptor }) =>
+                Effect.succeed({
+                  output: {
+                    nodeId: node.nodeId,
+                    actionId: descriptor.actionId,
+                    version: descriptor.version,
+                    verified: true,
+                  },
+                  turnsUsed: 1,
+                  durationMs: 5,
+                  costUsd: 0,
                 }),
             },
           }),

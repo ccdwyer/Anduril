@@ -6,6 +6,7 @@ import {
   type FactoryLiveViewingGrantRunViewerInput,
   type FactoryLiveViewingGrantRunViewerResult,
   type FactoryProjectRole,
+  FactoryRequestId,
   type ProjectId,
   SteeringAuthorId,
 } from "@t3tools/contracts";
@@ -239,6 +240,23 @@ export const makeRpcGateway = Effect.fn("LiveViewingRpc.make")(function* (
       OWNER_OR_OPERATOR_ROLES,
       "grant live viewing viewer access",
     );
+    // R3-B-03: Verify via ProjectRolePort (when bound) that input.runId does not belong to another project.
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    if (Option.isSome(projectRolesOpt)) {
+      const boundProjectOpt = yield* projectRolesOpt.value
+        .getProjectForRequest(FactoryRequestId.make(input.runId))
+        .pipe(Effect.orElseSucceed(() => Option.none<ProjectId>()));
+      if (Option.isSome(boundProjectOpt) && boundProjectOpt.value !== input.projectId) {
+        return yield* new FactoryLiveViewingError({
+          reason: "unauthorized",
+          projectId: input.projectId,
+          message: `Run ${input.runId} belongs to project ${boundProjectOpt.value} and cannot be granted under project ${input.projectId}.`,
+        });
+      }
+    }
     const grantedAtMs = yield* Clock.currentTimeMillis;
     yield* policy.grantRunViewerAccess({
       projectId: input.projectId,

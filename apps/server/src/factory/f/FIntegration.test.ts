@@ -1328,7 +1328,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
   );
 
   it.effect(
-    "5. R2-S4-04: default production FRuntime.layer uses built-in matched-case runner and enforces minRequiredCases >= 5",
+    "5. R3-B-02: default production FRuntime.layer fails closed with inconclusive when no real held-out replay caseRunner is configured and enforces minRequiredCases >= 5",
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
@@ -1394,8 +1394,8 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           },
           ownerSession,
         );
-        assert.strictEqual(evalRes.report.verdict, "pass");
-        assert.strictEqual(evalRes.report.matchedCaseCount, 5);
+        assert.strictEqual(evalRes.report.verdict, "inconclusive");
+        assert.strictEqual(evalRes.report.matchedCaseCount, 0);
         assert.isAtLeast(evalRes.report.minRequiredCases, 5);
       }).pipe(Effect.provide(makeFullLiveStack())),
   );

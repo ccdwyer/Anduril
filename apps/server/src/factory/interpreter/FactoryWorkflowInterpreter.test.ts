@@ -115,7 +115,27 @@ describe("FactoryWorkflowInterpreter (D-1)", () => {
         const validatorLayer = WorkflowValidator.layer.pipe(
           Layer.provide(Layer.mergeAll(trustedRegistry.layer, templateStore.layer)),
         );
-        const hooksLayer = Layer.succeed(FactoryWorkflowInterpreter.FactoryInterpreterHooks, {});
+        const hooksLayer = Layer.succeed(FactoryWorkflowInterpreter.FactoryInterpreterHooks, {
+          stepHandler: ({ node, pinnedTemplateVersion }) =>
+            Effect.succeed({
+              output: { nodeId: node.nodeId, pinnedTemplateVersion },
+              turnsUsed: 1,
+              durationMs: 10,
+              costUsd: 0.01,
+            }),
+          trustedActionHandler: ({ node, descriptor }) =>
+            Effect.succeed({
+              output: {
+                nodeId: node.nodeId,
+                actionId: descriptor.actionId,
+                version: descriptor.version,
+                verified: true,
+              },
+              turnsUsed: 1,
+              durationMs: 5,
+              costUsd: 0,
+            }),
+        });
         const fullLayer = FactoryWorkflowInterpreter.layer.pipe(
           Layer.provideMerge(
             Layer.mergeAll(

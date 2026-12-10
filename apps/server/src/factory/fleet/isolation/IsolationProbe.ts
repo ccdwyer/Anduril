@@ -329,7 +329,7 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
     ),
 
     prepareProjectBoundary: Effect.fn("IsolationProbe.prepareProjectBoundary")(
-      (projectId: ProjectId, poolKind: SlotPoolKind) =>
+      (projectId: ProjectId, poolKind: SlotPoolKind, slotId?: SlotId) =>
         Effect.try({
           try: () => {
             if (projectId.trim().length === 0) {
@@ -348,6 +348,9 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
               adapter.removePath(NodePath.join(workspaceDir, "tmp"));
               adapter.eraseSimulatorData(probe.os, workspaceDir);
               adapter.clearClipboard(probe.os);
+              if (slotId !== undefined && slotId.trim().length > 0) {
+                interactiveDirBySlotId.set(slotId, workspaceDir);
+              }
             }
 
             adapter.ensureDir0700(workspaceDir);

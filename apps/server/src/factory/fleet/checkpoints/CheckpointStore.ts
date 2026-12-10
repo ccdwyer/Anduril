@@ -155,6 +155,7 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
         if (Option.isNone(leasePortOpt)) return;
         const fenceCheck = yield* leasePortOpt.value
           .verifyActiveFence({
+            requestId: input.requestId,
             stepId: input.stepId,
             attemptId: input.attemptId,
             fenceToken: input.leaseFence,
@@ -173,7 +174,7 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
         }
 
         const activeLeaseOpt = yield* leasePortOpt.value
-          .getActiveLease(input.stepId)
+          .getActiveLease(input.stepId, input.requestId)
           .pipe(Effect.mapError(storeError(input.checkpointId)));
         if (Option.isNone(activeLeaseOpt)) {
           return yield* new CheckpointPortError({
@@ -420,10 +421,12 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
 
     const { manifest, diffBytes } = yield* readDiffBundle(input.checkpointId);
 
-    // Require an active lease held by targetWorkerId on manifest.stepId with matching project & fenceToken.
+    // Require an active lease held by targetWorkerId on (manifest.requestId, manifest.stepId)
+    // with matching project, request & fenceToken (N-3).
     if (Option.isSome(leasePortOpt)) {
       const fenceCheck = yield* leasePortOpt.value
         .verifyActiveFence({
+          requestId: manifest.requestId,
           stepId: manifest.stepId,
           fenceToken: input.leaseFence,
           workerId: input.targetWorkerId,
@@ -441,13 +444,13 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
       }
 
       const activeLeaseOpt = yield* leasePortOpt.value
-        .getActiveLease(manifest.stepId)
+        .getActiveLease(manifest.stepId, manifest.requestId)
         .pipe(Effect.mapError(storeError(input.checkpointId)));
       if (Option.isNone(activeLeaseOpt)) {
         return yield* new CheckpointPortError({
           reason: "stale_fence",
           checkpointId: input.checkpointId,
-          message: `No active lease exists for step ${manifest.stepId} to restore checkpoint ${input.checkpointId}.`,
+          message: `No active lease exists for (${manifest.requestId}, ${manifest.stepId}) to restore checkpoint ${input.checkpointId}.`,
         });
       }
       const activeLease = activeLeaseOpt.value;
@@ -458,14 +461,17 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
         return yield* new CheckpointPortError({
           reason: "stale_fence",
           checkpointId: input.checkpointId,
-          message: `Stale lease fence ${input.leaseFence} or non-owner worker ${input.targetWorkerId} for step ${manifest.stepId}.`,
+          message: `Stale lease fence ${input.leaseFence} or non-owner worker ${input.targetWorkerId} for (${manifest.requestId}, ${manifest.stepId}).`,
         });
       }
-      if (activeLease.projectId !== manifest.projectId) {
+      if (
+        activeLease.projectId !== manifest.projectId ||
+        activeLease.requestId !== manifest.requestId
+      ) {
         return yield* new CheckpointPortError({
           reason: "not_permitted",
           checkpointId: input.checkpointId,
-          message: `Active lease project ${activeLease.projectId} does not match checkpoint project ${manifest.projectId}.`,
+          message: `Active lease scope (project=${activeLease.projectId}, request=${activeLease.requestId}) does not match checkpoint scope (project=${manifest.projectId}, request=${manifest.requestId}).`,
         });
       }
     }

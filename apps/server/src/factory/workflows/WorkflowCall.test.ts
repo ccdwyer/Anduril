@@ -316,4 +316,65 @@ describe("WorkflowCall (C2-9)", () => {
       }).pipe(Effect.provide(env.layer));
     },
   );
+
+  it.effect(
+    "N-1: rejects non-completed child statuses (failed, waiting/running) as failures instead of returning success",
+    () => {
+      const baseStarter = makeFakeWorkflowStarter().service;
+      const env = makeEnv({
+        starterOverride: WorkflowStarterPort.of({
+          ...baseStarter,
+          invokeChildWorkflow: (input) =>
+            Effect.succeed({
+              runId: input.childRunId ?? FactoryRunId.make("run:non-completed-child"),
+              version: input.child.version,
+              output: { partial: true },
+              status:
+                (input.input as { readonly forcedStatus: string }).forcedStatus === "failed"
+                  ? ("failed" as const)
+                  : ("waiting" as unknown as "running"),
+            }),
+        }),
+      });
+
+      return Effect.gen(function* () {
+        const callSvc = yield* WorkflowCall.WorkflowCall;
+        const failedErr = yield* Effect.flip(
+          callSvc.callChild({
+            parentRunId: FactoryRunId.make("run:n1-parent"),
+            parentStepId: FactoryStepId.make("step:n1-failed"),
+            projectId: PROJECT_ALPHA,
+            child: {
+              workflowName: TrimmedNonEmptyString.make("factory.child.fail"),
+              version: PositiveInt.make(1),
+            },
+            input: { forcedStatus: "failed" },
+            timeoutMs: PositiveInt.make(5_000),
+            slotHandoff: "none",
+            slotId: null,
+          }),
+        );
+        assert.strictEqual(failedErr.reason, "store");
+        assert.include(failedErr.message, "status=failed");
+
+        const waitingErr = yield* Effect.flip(
+          callSvc.callChild({
+            parentRunId: FactoryRunId.make("run:n1-parent"),
+            parentStepId: FactoryStepId.make("step:n1-waiting"),
+            projectId: PROJECT_ALPHA,
+            child: {
+              workflowName: TrimmedNonEmptyString.make("factory.child.wait"),
+              version: PositiveInt.make(1),
+            },
+            input: { forcedStatus: "waiting" },
+            timeoutMs: PositiveInt.make(5_000),
+            slotHandoff: "none",
+            slotId: null,
+          }),
+        );
+        assert.strictEqual(waitingErr.reason, "store");
+        assert.include(waitingErr.message, "status=waiting");
+      }).pipe(Effect.provide(env.layer));
+    },
+  );
 });

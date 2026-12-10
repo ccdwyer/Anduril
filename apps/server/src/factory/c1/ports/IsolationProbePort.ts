@@ -66,6 +66,7 @@ export class IsolationProbePort extends Context.Service<
     readonly prepareProjectBoundary: (
       projectId: ProjectId,
       poolKind: SlotPoolKind,
+      slotId?: SlotId,
     ) => Effect.Effect<PreparedProjectBoundary, IsolationProbeError>;
     readonly teardownInteractiveSlot: (
       slotId: SlotId,

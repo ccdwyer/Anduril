@@ -288,7 +288,7 @@ describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () 
   );
 
   it.effect(
-    "R2-S2-13: teardownInteractiveSlot wipes ONLY the target slot dir and never destroys other projects' interactive workspaces",
+    "R2-S2-13 & N-5: teardownInteractiveSlot removes the target slot's bound interactive dir while leaving sibling projects' interactive dirs intact",
     () =>
       Effect.gen(function* () {
         const rootDir = makeTempRoot();
@@ -299,8 +299,17 @@ describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () 
             adapter: makeFakeAdapter({ platform: "darwin" }),
           });
 
-          const alphaBoundary = yield* probe.prepareProjectBoundary(PROJECT_ALPHA, "interactive");
-          const betaBoundary = yield* probe.prepareProjectBoundary(PROJECT_BETA, "interactive");
+          const slotBeta = SlotId.make("mac-01:interactive:2");
+          const alphaBoundary = yield* probe.prepareProjectBoundary(
+            PROJECT_ALPHA,
+            "interactive",
+            SLOT_MAC_1,
+          );
+          const betaBoundary = yield* probe.prepareProjectBoundary(
+            PROJECT_BETA,
+            "interactive",
+            slotBeta,
+          );
           const alphaMarker = NodePath.join(alphaBoundary.workspaceDir, "active-session.txt");
           const betaMarker = NodePath.join(betaBoundary.workspaceDir, "active-session.txt");
           NodeFS.writeFileSync(alphaMarker, "alpha-in-use");
@@ -313,8 +322,11 @@ describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () 
           const report = yield* probe.teardownInteractiveSlot(SLOT_MAC_1);
           assert.isTrue(report.clean);
           assert.isFalse(NodeFS.existsSync(NodePath.join(slotDir, "tmp")));
-          // Other projects' active interactive workspaces MUST remain intact!
-          assert.isTrue(NodeFS.existsSync(alphaMarker));
+          // Target slot's bound interactive dir MUST be removed on teardown (N-5).
+          assert.isFalse(NodeFS.existsSync(alphaBoundary.workspaceDir));
+          assert.isFalse(NodeFS.existsSync(alphaMarker));
+          // Sibling project's active interactive workspace MUST remain intact (R2-S2-13).
+          assert.isTrue(NodeFS.existsSync(betaBoundary.workspaceDir));
           assert.isTrue(NodeFS.existsSync(betaMarker));
         } finally {
           NodeFS.rmSync(rootDir, { recursive: true, force: true });

@@ -361,6 +361,7 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
     scope?: {
       readonly requiredKind?: "enrollment" | "short_lived";
       readonly projectId?: ProjectId;
+      readonly allowRevoked?: boolean;
     },
   ) {
     const trimmedToken = bearerToken.trim();
@@ -374,7 +375,7 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
         message: `Worker ${workerId} not found.`,
       });
     }
-    if (row.status === "revoked") {
+    if (row.status === "revoked" && scope?.allowRevoked !== true) {
       return yield* new WorkerRegistryError({
         reason: "worker_revoked",
         workerId,
@@ -429,9 +430,10 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
             AND credential_id = ${parsed.payload.cid}
         `.pipe(Effect.mapError(mapStoreError("Lookup worker credential", workerId)));
     const cred = creds[0];
+    const credRevokedAllowed = scope?.allowRevoked === true && row.status === "revoked";
     if (
       cred === undefined ||
-      cred.revoked_at_ms !== null ||
+      (cred.revoked_at_ms !== null && !credRevokedAllowed) ||
       !timingSafeEqualString(cred.token_sha256, tokenHash)
     ) {
       return yield* new WorkerRegistryError({

@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 project scope digest for unambiguous intake secret env prefixes.
+import * as NodeCrypto from "node:crypto";
+
 import {
   TrimmedNonEmptyString,
   formatIntakeIdempotencyKey,
@@ -113,21 +116,40 @@ const sanitizeProjectIdForIntakeSecret = (projectId: string): string =>
     .replace(/[^A-Z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
 
+/**
+ * Computes the unambiguous canonical env-var prefix for project-scoped intake secrets:
+ * `FACTORY_INTAKE_<SANITIZED_PROJECT_ID>_<8_HEX_SHA256_OF_RAW_PROJECT_ID>__` (R2-S2-04).
+ * Including an 8-hex SHA-256 digest of the raw projectId plus a `__` delimiter eliminates both
+ * prefix collisions (`project:web` vs `project:web-admin`) and sanitization collisions (`a-b` vs `a_b` / `a.b`).
+ */
+export const formatProjectIntakeSecretEnvPrefix = (projectId: string): string => {
+  const trimmed = projectId.trim();
+  const sanitized = sanitizeProjectIdForIntakeSecret(trimmed);
+  if (sanitized.length === 0) return "";
+  const hash8 = NodeCrypto.createHash("sha256")
+    .update(trimmed, "utf8")
+    .digest("hex")
+    .slice(0, 8)
+    .toUpperCase();
+  return `${ALLOWED_INTAKE_SECRET_ENV_PREFIX}${sanitized}_${hash8}__`;
+};
+
 /** Validates that a secret environment variable reference belongs strictly to the `FACTORY_INTAKE_*` namespace. */
 export const isAllowedIntakeSecretEnvRef = (envRef: string): boolean =>
   ALLOWED_INTAKE_SECRET_ENV_RE.test(envRef.trim());
 
 /**
  * Validates that a secret environment variable reference is strictly scoped to the target project:
- * `FACTORY_INTAKE_<SANITIZED_PROJECT_ID>_*` (R2-S2-04).
+ * `FACTORY_INTAKE_<SANITIZED_PROJECT_ID>_<8_HEX_SHA256>__<SECRET>` (R2-S2-04).
  */
 export const isProjectScopedIntakeSecretEnvRef = (projectId: string, envRef: string): boolean => {
   const trimmed = envRef.trim();
   if (!ALLOWED_INTAKE_SECRET_ENV_RE.test(trimmed)) return false;
-  const sanitized = sanitizeProjectIdForIntakeSecret(projectId);
-  if (sanitized.length === 0) return false;
-  const requiredPrefix = `${ALLOWED_INTAKE_SECRET_ENV_PREFIX}${sanitized}_`;
-  return trimmed.startsWith(requiredPrefix) && trimmed.length > requiredPrefix.length;
+  const requiredPrefix = formatProjectIntakeSecretEnvPrefix(projectId);
+  if (requiredPrefix.length === 0) return false;
+  if (!trimmed.startsWith(requiredPrefix) || trimmed.length <= requiredPrefix.length) return false;
+  const suffix = trimmed.slice(requiredPrefix.length);
+  return suffix.length > 0 && !suffix.startsWith("_");
 };
 
 const isPermanent4xxPollError = (message: string): boolean =>
@@ -183,7 +205,7 @@ const defaultResolveSecrets = Effect.fn("IntakePollerScheduler.defaultResolveSec
     ) {
       return yield* new IntakePollerError({
         reason: "poll_failed",
-        message: `Secret binding "${secretName}" references env var "${envRef}" outside project scope (${ALLOWED_INTAKE_SECRET_ENV_PREFIX}${sanitizeProjectIdForIntakeSecret(input.projectId)}_*).`,
+        message: `Secret binding "${secretName}" references env var "${envRef}" outside project scope (${formatProjectIntakeSecretEnvPrefix(input.projectId)}*).`,
       });
     }
     const valueOpt = yield* Config.String(trimmedRef).pipe(

@@ -97,19 +97,6 @@ const STACK_FRAME_LINE_RE =
 
 const TEXT_REDACTION_RULES: ReadonlyArray<TextRedactionRule> = [
   {
-    category: "private_key",
-    regex:
-      /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g,
-    replace: () => "[REDACTED_PRIVATE_KEY]",
-    precheck: (t) => t.includes("PRIVATE KEY"),
-  },
-  {
-    category: "private_key",
-    regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g,
-    replace: () => "[REDACTED_PRIVATE_KEY]",
-    precheck: (t) => t.includes("PRIVATE KEY"),
-  },
-  {
     category: "authorization_header",
     regex:
       /\b((?:Proxy-)?Authorization|X-Api-Key|X-Auth-Token|Bugsnag-Api-Key|Sentry-Auth-Token)\s*:\s*([^\r\n;,]+)/gi,
@@ -133,12 +120,6 @@ const TEXT_REDACTION_RULES: ReadonlyArray<TextRedactionRule> = [
     category: "bearer_token",
     regex: /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
     replace: (_match, scheme = "Bearer") => `${scheme} [REDACTED_TOKEN]`,
-  },
-  {
-    category: "api_token",
-    regex: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
-    replace: () => "[REDACTED_TOKEN]",
-    precheck: (t) => t.includes("eyJ"),
   },
   {
     category: "api_token",
@@ -201,6 +182,194 @@ const isWordChar = (code: number): boolean =>
   (code >= 97 && code <= 122) ||
   (code >= 48 && code <= 57) ||
   code === 95;
+
+const isBase64UrlChar = (code: number): boolean =>
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  (code >= 48 && code <= 57) ||
+  code === 45 ||
+  code === 95;
+
+const MAX_JWT_TOKEN_LENGTH = 8_192;
+
+const PEM_PRIVATE_KEY_HEADERS: ReadonlyArray<string> = [
+  "-----BEGIN PRIVATE KEY-----",
+  "-----BEGIN RSA PRIVATE KEY-----",
+  "-----BEGIN EC PRIVATE KEY-----",
+  "-----BEGIN DSA PRIVATE KEY-----",
+  "-----BEGIN OPENSSH PRIVATE KEY-----",
+  "-----BEGIN PGP PRIVATE KEY-----",
+  "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+];
+
+const PEM_PRIVATE_KEY_FOOTERS: ReadonlyArray<string> = [
+  "-----END PRIVATE KEY-----",
+  "-----END RSA PRIVATE KEY-----",
+  "-----END EC PRIVATE KEY-----",
+  "-----END DSA PRIVATE KEY-----",
+  "-----END OPENSSH PRIVATE KEY-----",
+  "-----END PGP PRIVATE KEY-----",
+  "-----END ENCRYPTED PRIVATE KEY-----",
+];
+
+const matchPrefixAt = (
+  text: string,
+  pos: number,
+  prefixes: ReadonlyArray<string>,
+): string | null => {
+  for (const prefix of prefixes) {
+    if (text.startsWith(prefix, pos)) return prefix;
+  }
+  return null;
+};
+
+// Strictly O(N) linear-time PEM private key block/header redactor with zero quadratic rescanning.
+const redactPemPrivateKeysLinear = (
+  text: string,
+  categories: Set<RedactionCategory>,
+): { readonly text: string; readonly count: number } => {
+  if (!text.includes("PRIVATE KEY")) return { text, count: 0 };
+
+  let pos = text.indexOf("-----BEGIN ", 0);
+  if (pos === -1) return { text, count: 0 };
+
+  let out = "";
+  let cursor = 0;
+  let count = 0;
+  // Monotonic cached footer search state so `indexOf("-----END ", ...)` scans the string at most once.
+  let nextFooterStart = -2; // -2 = uninitialized, -1 = none left
+  let nextFooterEnd = -1;
+
+  const findNextFooterFrom = (minPos: number): { readonly start: number; readonly end: number } => {
+    if (nextFooterStart === -1) return { start: -1, end: -1 };
+    if (nextFooterStart >= minPos) return { start: nextFooterStart, end: nextFooterEnd };
+    let search = Math.max(minPos, nextFooterEnd > 0 ? nextFooterEnd : minPos);
+    while (search < text.length) {
+      const endPos = text.indexOf("-----END ", search);
+      if (endPos === -1) {
+        nextFooterStart = -1;
+        nextFooterEnd = -1;
+        return { start: -1, end: -1 };
+      }
+      const footer = matchPrefixAt(text, endPos, PEM_PRIVATE_KEY_FOOTERS);
+      if (footer !== null) {
+        nextFooterStart = endPos;
+        nextFooterEnd = endPos + footer.length;
+        return { start: nextFooterStart, end: nextFooterEnd };
+      }
+      search = endPos + 9;
+    }
+    nextFooterStart = -1;
+    nextFooterEnd = -1;
+    return { start: -1, end: -1 };
+  };
+
+  while (pos !== -1) {
+    const header = matchPrefixAt(text, pos, PEM_PRIVATE_KEY_HEADERS);
+    if (header === null) {
+      pos = text.indexOf("-----BEGIN ", pos + 11);
+      continue;
+    }
+    const headerEnd = pos + header.length;
+    const footer = findNextFooterFrom(headerEnd);
+    const replaceEnd = footer.end !== -1 ? footer.end : headerEnd;
+
+    out += text.slice(cursor, pos);
+    out += "[REDACTED_PRIVATE_KEY]";
+    cursor = replaceEnd;
+    count += 1;
+    categories.add("private_key");
+    pos = text.indexOf("-----BEGIN ", cursor);
+  }
+
+  if (count === 0) return { text, count: 0 };
+  out += text.slice(cursor);
+  return { text: out, count };
+};
+
+// Strictly O(N) linear-time JWT redactor with bounded max token length and zero regex backtracking.
+const redactJwtTokensLinear = (
+  text: string,
+  categories: Set<RedactionCategory>,
+): { readonly text: string; readonly count: number } => {
+  const len = text.length;
+  let searchFrom = 0;
+  let pos = text.indexOf("eyJ", searchFrom);
+  if (pos === -1) return { text, count: 0 };
+
+  let out = "";
+  let cursor = 0;
+  let count = 0;
+
+  while (pos !== -1) {
+    if (pos > 0 && isWordChar(text.charCodeAt(pos - 1))) {
+      searchFrom = pos + 3;
+      pos = text.indexOf("eyJ", searchFrom);
+      continue;
+    }
+
+    let i = pos + 3;
+    while (i < len && isBase64UrlChar(text.charCodeAt(i))) {
+      i += 1;
+    }
+
+    if (i >= len || text.charCodeAt(i) !== 46) {
+      searchFrom = i + 1;
+      pos = text.indexOf("eyJ", searchFrom);
+      continue;
+    }
+
+    let headerStart = pos;
+    if (i - headerStart > MAX_JWT_TOKEN_LENGTH) {
+      const windowStart = Math.max(pos, i - MAX_JWT_TOKEN_LENGTH);
+      const candidate = text.lastIndexOf("eyJ", i - 11);
+      if (
+        candidate < windowStart ||
+        (candidate > 0 && isWordChar(text.charCodeAt(candidate - 1)))
+      ) {
+        searchFrom = i + 1;
+        pos = text.indexOf("eyJ", searchFrom);
+        continue;
+      }
+      headerStart = candidate;
+    }
+
+    const headerLen = i - headerStart;
+    if (headerLen >= 11 && text.startsWith("eyJ", i + 1)) {
+      const tokenLimit = Math.min(len, headerStart + MAX_JWT_TOKEN_LENGTH);
+      let j = i + 4;
+      while (j < tokenLimit && isBase64UrlChar(text.charCodeAt(j))) {
+        j += 1;
+      }
+      const payloadLen = j - (i + 1);
+      if (payloadLen >= 11 && j < tokenLimit && text.charCodeAt(j) === 46) {
+        let k = j + 1;
+        while (k < tokenLimit && isBase64UrlChar(text.charCodeAt(k))) {
+          k += 1;
+        }
+        const sigLen = k - (j + 1);
+        const endBoundaryOk = k === len || !isWordChar(text.charCodeAt(k));
+        if (sigLen >= 8 && endBoundaryOk) {
+          out += text.slice(cursor, headerStart);
+          out += "[REDACTED_TOKEN]";
+          cursor = k;
+          count += 1;
+          categories.add("api_token");
+          searchFrom = k;
+          pos = text.indexOf("eyJ", searchFrom);
+          continue;
+        }
+      }
+    }
+
+    searchFrom = i + 1;
+    pos = text.indexOf("eyJ", searchFrom);
+  }
+
+  if (count === 0) return { text, count: 0 };
+  out += text.slice(cursor);
+  return { text: out, count };
+};
 
 // R2-S2-09: Strictly O(N) linear-time `@`-anchored email redactor with zero nested regex repetition.
 const redactEmailsLinear = (
@@ -433,6 +602,14 @@ const redactText = (
       },
     );
   }
+
+  const pemResult = redactPemPrivateKeysLinear(current, categories);
+  current = pemResult.text;
+  totalCount += pemResult.count;
+
+  const jwtResult = redactJwtTokensLinear(current, categories);
+  current = jwtResult.text;
+  totalCount += jwtResult.count;
 
   for (const rule of TEXT_REDACTION_RULES) {
     if (rule.precheck !== undefined && !rule.precheck(current)) continue;

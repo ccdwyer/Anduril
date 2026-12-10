@@ -286,8 +286,34 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
               WHERE decision_id = ${decisionId}
             `;
 
-            purgedCount += 1 + (ftsCountRow?.count ?? 0);
+            const decisionPurgedRows = 1 + (ftsCountRow?.count ?? 0);
+            purgedCount += decisionPurgedRows;
             purgedTargets.push({ decisionId, projectId });
+
+            // R3-B-04: Also record each artifact-purged decisionId with entity_kind = 'decision'
+            // so DecisionMemoryStore.indexDecision NEVER re-indexes decisions purged via artifact deletion.
+            const decisionPurgeId = `purge:art-dec:${input.artifactId}:${decisionId}:${NodeCrypto.randomUUID()}`;
+            yield* sql`
+              INSERT INTO factory_memory_purge_log (
+                purge_id,
+                entity_kind,
+                entity_id,
+                project_id,
+                actor_id,
+                reason,
+                purged_row_count,
+                purged_at_ms
+              ) VALUES (
+                ${decisionPurgeId},
+                'decision',
+                ${decisionId},
+                ${projectId},
+                ${input.actorId},
+                ${trimmedReason},
+                ${decisionPurgedRows},
+                ${input.deletedAtMs}
+              )
+            `;
           }
 
           const purgeId = `purge:art:${input.artifactId}:${NodeCrypto.randomUUID()}`;

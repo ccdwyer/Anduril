@@ -745,42 +745,40 @@ const verifyWorkerCredentialBeforeBody = Effect.fn("http.verifyWorkerCredentialB
     if (Option.isNone(registryOpt)) {
       return null;
     }
-    return yield* registryOpt.value
-      .authenticateWorkerToken(
-        workerId,
-        bearerToken,
-        options?.requiredKind === undefined ? undefined : { requiredKind: options.requiredKind },
-      )
-      .pipe(
-        Effect.as<HttpServerResponse.HttpServerResponse | null>(null),
-        Effect.catch((error) => {
-          if (error.reason === "worker_revoked") {
-            if (options?.allowRevoked === true) {
-              return Effect.succeed<HttpServerResponse.HttpServerResponse | null>(null);
-            }
-            return Effect.succeed(
-              HttpServerResponse.jsonUnsafe(
-                { error: "worker_revoked", message: error.message },
-                { status: 403, headers: C1_FLEET_HEADERS },
-              ),
-            );
+    const authScope =
+      options?.requiredKind !== undefined || options?.allowRevoked !== undefined
+        ? {
+            ...(options.requiredKind === undefined ? {} : { requiredKind: options.requiredKind }),
+            ...(options.allowRevoked === undefined ? {} : { allowRevoked: options.allowRevoked }),
           }
-          if (error.reason === "invalid_token" || error.reason === "not_found") {
-            return Effect.succeed(
-              HttpServerResponse.jsonUnsafe(
-                { error: "unauthorized", message: error.message },
-                { status: 401, headers: C1_FLEET_HEADERS },
-              ),
-            );
-          }
+        : undefined;
+    return yield* registryOpt.value.authenticateWorkerToken(workerId, bearerToken, authScope).pipe(
+      Effect.as<HttpServerResponse.HttpServerResponse | null>(null),
+      Effect.catch((error) => {
+        if (error.reason === "worker_revoked") {
           return Effect.succeed(
             HttpServerResponse.jsonUnsafe(
-              { error: "worker_auth_error", message: error.message },
-              { status: 500, headers: C1_FLEET_HEADERS },
+              { error: "worker_revoked", message: error.message },
+              { status: 403, headers: C1_FLEET_HEADERS },
             ),
           );
-        }),
-      );
+        }
+        if (error.reason === "invalid_token" || error.reason === "not_found") {
+          return Effect.succeed(
+            HttpServerResponse.jsonUnsafe(
+              { error: "unauthorized", message: error.message },
+              { status: 401, headers: C1_FLEET_HEADERS },
+            ),
+          );
+        }
+        return Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { error: "worker_auth_error", message: error.message },
+            { status: 500, headers: C1_FLEET_HEADERS },
+          ),
+        );
+      }),
+    );
   },
 );
 

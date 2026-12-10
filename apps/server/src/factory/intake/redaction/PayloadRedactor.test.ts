@@ -162,4 +162,34 @@ describe("C2-8 PayloadRedactor", () => {
     );
     assert.isFalse(res.redactedSummary.includes("alice@example.com"));
   });
+
+  it("R2-S2-09: redacts 160 KB adversarial JWT and PEM-BEGIN inputs in linear time (< 50 ms)", () => {
+    const jwtAdversarial = "eyJ-".repeat(40_000);
+    const pemAdversarial = "-----BEGIN PRIVATE KEY-----".repeat(6_000);
+    // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- R2-S2-09 linear JWT/PEM redaction timing bound
+    const t0 = performance.now();
+    const jwtRes = redactPayload({
+      summary: `${jwtAdversarial} eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c`,
+      sourceRecordUrl: null,
+      vendorEventId: null,
+      rawPayload: { jwt: jwtAdversarial },
+    });
+    const pemRes = redactPayload({
+      summary: pemAdversarial,
+      sourceRecordUrl: null,
+      vendorEventId: null,
+      rawPayload: { pem: pemAdversarial },
+    });
+    // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- R2-S2-09 linear JWT/PEM redaction timing bound
+    const elapsedMs = performance.now() - t0;
+    assert.isBelow(
+      elapsedMs,
+      50,
+      `Expected 160 KB JWT/PEM adversarial redaction in < 50 ms (took ${elapsedMs.toFixed(1)} ms)`,
+    );
+    assert.isFalse(jwtRes.redactedSummary.includes("SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"));
+    assert.include(jwtRes.redactedCategories, "api_token");
+    assert.isFalse(pemRes.redactedSummary.includes("-----BEGIN PRIVATE KEY-----"));
+    assert.include(pemRes.redactedCategories, "private_key");
+  });
 });

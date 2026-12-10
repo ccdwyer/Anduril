@@ -230,6 +230,41 @@ describe("ControlFlowExecutor (D-5)", () => {
         };
         const def = makeAll8NodeWorkflow();
 
+        const testStepHandler: ControlFlowExecutor.StepHandler = ({
+          node,
+          pinnedTemplateVersion,
+          input,
+        }) =>
+          Effect.succeed({
+            output: {
+              nodeId: node.nodeId,
+              kind: "step",
+              label: node.label,
+              templateId: node.templateId ?? null,
+              pinnedTemplateVersion,
+              echoedInput: input,
+            },
+            turnsUsed: 1,
+            durationMs: 10,
+            costUsd: 0.01,
+          });
+        const testTrustedActionHandler: ControlFlowExecutor.TrustedActionHandler = ({
+          node,
+          descriptor,
+        }) =>
+          Effect.succeed({
+            output: {
+              nodeId: node.nodeId,
+              kind: "trusted_action",
+              actionId: descriptor.actionId,
+              version: descriptor.version,
+              verified: true,
+            },
+            turnsUsed: 1,
+            durationMs: 5,
+            costUsd: 0,
+          });
+
         // Phase 1: executes step -> branch(true) -> fanout(3 branches, maxConcurrency=2) -> join -> pauses at approval_gate!
         const firstPass = yield* executor.executeGraph({
           runId,
@@ -239,6 +274,8 @@ describe("ControlFlowExecutor (D-5)", () => {
           requestId: FactoryRequestId.make("req-all-8"),
           approvalOwner: OWNER_ACTOR,
           approvalBinding: binding,
+          stepHandler: testStepHandler,
+          trustedActionHandler: testTrustedActionHandler,
         });
 
         assert.strictEqual(firstPass.status, "waiting_approval");
@@ -287,6 +324,8 @@ describe("ControlFlowExecutor (D-5)", () => {
           requestId: FactoryRequestId.make("req-all-8"),
           approvalOwner: OWNER_ACTOR,
           approvalBinding: binding,
+          stepHandler: testStepHandler,
+          trustedActionHandler: testTrustedActionHandler,
         });
 
         assert.strictEqual(secondPass.status, "completed");

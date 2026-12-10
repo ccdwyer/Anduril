@@ -547,6 +547,75 @@ describe("CheckpointSecretScanner", () => {
           50,
           `Expected 40 KB adversarial scanner input to complete in < 50 ms (took ${elapsedMs.toFixed(1)} ms)`,
         );
+
+        // N-7 & JWT linear scan regressions:
+        const n7MustFlag = [
+          "+RESET_PASSWORD_SECRET=0123456789abcdef0123456789abcdef",
+          '+const resetToken = "Ab3xK9mPq2wZ7vN4rT8yL5cJ6hF1dS0gQ3eU9iO2";',
+          '+  confirmPassword: "Ab3xK9mPq2wZ7v",',
+          '+  adminPasswordText: "Ab3xK9mPq2wZ7v",',
+        ];
+        for (const line of n7MustFlag) {
+          const res = scanner.scan(
+            cleanInput({
+              uncommittedDiffBytes: bytes(
+                `diff --git a/src/seed.ts b/src/seed.ts\n--- a/src/seed.ts\n+++ b/src/seed.ts\n@@ -1 +1,2 @@\n${line}\n`,
+              ),
+            }),
+          );
+          assert.isFalse(res.passed, `Expected N-7 secret line to be flagged: ${line}`);
+        }
+
+        const n7MustPass: ReadonlyArray<{
+          readonly file: string;
+          readonly lines: ReadonlyArray<string>;
+        }> = [
+          { file: "docker-compose.yml", lines: ["+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}"] },
+          {
+            file: ".github/workflows/ci.yml",
+            lines: ["+          GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}"],
+          },
+          {
+            file: "k8s/deploy.yaml",
+            lines: [
+              "+            password:",
+              "+              valueFrom:",
+              "+                secretKeyRef:",
+            ],
+          },
+          { file: "src/a.ts", lines: ["+const sessionKey = `session:${userId}`;"] },
+          {
+            file: "src/a.test.ts",
+            lines: [
+              '+const blobId = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";',
+            ],
+          },
+        ];
+        for (const sample of n7MustPass) {
+          const diff = [
+            `diff --git a/${sample.file} b/${sample.file}`,
+            `--- a/${sample.file}`,
+            `+++ b/${sample.file}`,
+            "@@ -1 +1,2 @@",
+            ...sample.lines,
+            "",
+          ].join("\n");
+          const res = scanner.scan(cleanInput({ uncommittedDiffBytes: bytes(diff) }));
+          assert.isTrue(
+            res.passed,
+            `Expected N-7 benign sample in ${sample.file} to pass, got: ${res.findings.map((f) => f.rule).join(",")}`,
+          );
+        }
+
+        // Linear JWT scan: 160 KB of repeated `eyJ-` must complete in < 50 ms.
+        const jwtAdversarial = `+${"eyJ-".repeat(40_000)}\n`;
+        // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- R2-S2-09 linear JWT scan timing bound
+        const tJwt0 = performance.now();
+        const jwtAdvRes = scanner.scan(cleanInput({ uncommittedDiffBytes: bytes(jwtAdversarial) }));
+        // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- R2-S2-09 linear JWT scan timing bound
+        const jwtElapsedMs = performance.now() - tJwt0;
+        assert.isTrue(jwtAdvRes.passed);
+        assert.isBelow(jwtElapsedMs, 50);
       }).pipe(Effect.provide(CheckpointSecretScanner.layer)),
   );
 });

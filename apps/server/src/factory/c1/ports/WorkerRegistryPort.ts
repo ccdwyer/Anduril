@@ -148,6 +148,7 @@ export class WorkerRegistryPort extends Context.Service<
       options?: {
         readonly requiredKind?: "enrollment" | "short_lived";
         readonly projectId?: ProjectId;
+        readonly allowRevoked?: boolean;
       },
     ) => Effect.Effect<WorkerDescriptor, WorkerRegistryError>;
   }

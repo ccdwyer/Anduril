@@ -66,6 +66,7 @@ export interface ReleaseLeaseInput {
 }
 
 export interface VerifyActiveFenceInput {
+  readonly requestId?: FactoryRequestId;
   readonly stepId: FactoryStepId;
   readonly attemptId?: FactoryAttemptId;
   readonly fenceToken: FactoryLeaseFence;
@@ -100,6 +101,7 @@ export class LeasePort extends Context.Service<
     ) => Effect.Effect<LeaseFenceVerificationResult, LeasePortError>;
     readonly getActiveLease: (
       stepId: FactoryStepId,
+      requestId?: FactoryRequestId,
     ) => Effect.Effect<Option.Option<LeaseRecord>, LeasePortError>;
     readonly listLeases: (
       filter?: ListLeasesFilter,

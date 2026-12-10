@@ -31,6 +31,8 @@ export interface C1LeaseReaperOptions {
   readonly enabled?: boolean;
   /** Interval between reaper passes in ms (default: 30_000). */
   readonly intervalMs?: number;
+  /** Max age (ms) for abandoned scheduler queue entries before pruning (default: 5 minutes, N-4). */
+  readonly staleQueueTtlMs?: number;
 }
 
 export interface C1RuntimeOptions {
@@ -295,15 +297,19 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
     layerWorkerHttpGateway,
   );
 
-  // R2-S2-12: Periodic background reaper for expired leases and orphaned slots (every 30 s).
+  // R2-S2-12 & N-4: Periodic background reaper for expired leases, orphaned slots, and stale queue entries (every 30 s).
   const reaperEnabled = options.leaseReaper?.enabled ?? true;
   const reaperIntervalMs = Math.max(100, Math.trunc(options.leaseReaper?.intervalMs ?? 30_000));
+  const reaperStaleQueueTtlMs =
+    options.leaseReaper?.staleQueueTtlMs ?? FleetScheduler.DEFAULT_STALE_QUEUE_TTL_MS;
   const layerLeaseReaper = reaperEnabled
     ? Layer.effectDiscard(
         Effect.gen(function* () {
           const reapLoop = Effect.sleep(Duration.millis(reaperIntervalMs)).pipe(
             Effect.andThen(
-              FleetScheduler.reapExpiredLeasesAndSlots().pipe(
+              FleetScheduler.reapExpiredLeasesAndSlots({
+                staleQueueTtlMs: reaperStaleQueueTtlMs,
+              }).pipe(
                 Effect.asVoid,
                 Effect.catchCause((cause) =>
                   Effect.logWarning("factory.c1.periodic-lease-reaper-failed", { cause }),

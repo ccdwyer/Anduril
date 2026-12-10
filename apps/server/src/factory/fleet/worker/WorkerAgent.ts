@@ -614,7 +614,7 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
         }
 
         const boundary = yield* isolation
-          .prepareProjectBoundary(input.projectId, input.poolKind)
+          .prepareProjectBoundary(input.projectId, input.poolKind, input.slotId)
           .pipe(Effect.mapError(mapIsolationError));
 
         const lease = yield* leases

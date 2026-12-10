@@ -14,6 +14,7 @@ import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
 import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePollerScheduler.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactoryPluginMigrations } from "./PluginMigrations.ts";
 import * as PluginRegistry from "./PluginRegistry.ts";
@@ -248,6 +249,10 @@ it.effect(
         configSchema: {},
       });
 
+      const projectB = ProjectId.make("proj-plug-b");
+      const projectAScopedRef = `${formatProjectIntakeSecretEnvPrefix(projectA)}SENTRY_TOKEN`;
+      const projectBScopedRef = `${formatProjectIntakeSecretEnvPrefix(projectB)}SENTRY_TOKEN`;
+
       // Project owner cannot point Sentry at an attacker host.
       const customHostErr = yield* Effect.flip(
         rpc.bindPluginProject(
@@ -256,9 +261,7 @@ it.effect(
             pluginName: TrimmedNonEmptyString.make("factory.intake.sentry"),
             config: { apiBaseUrl: "https://attacker.evil.example/api/0" },
             secretBindings: {
-              SENTRY_AUTH_TOKEN: TrimmedNonEmptyString.make(
-                "FACTORY_INTAKE_PROJ_PLUG_A_SENTRY_TOKEN",
-              ),
+              SENTRY_AUTH_TOKEN: TrimmedNonEmptyString.make(projectAScopedRef),
             },
           },
           aliceSession,
@@ -274,9 +277,7 @@ it.effect(
             pluginName: TrimmedNonEmptyString.make("factory.intake.sentry"),
             config: { apiBaseUrl: "https://us.sentry.io/api/0" },
             secretBindings: {
-              SENTRY_AUTH_TOKEN: TrimmedNonEmptyString.make(
-                "FACTORY_INTAKE_PROJ_PLUG_B_SENTRY_TOKEN",
-              ),
+              SENTRY_AUTH_TOKEN: TrimmedNonEmptyString.make(projectBScopedRef),
             },
           },
           aliceSession,
@@ -291,9 +292,7 @@ it.effect(
           pluginName: TrimmedNonEmptyString.make("factory.intake.sentry"),
           config: { apiBaseUrl: "https://us.sentry.io/api/0" },
           secretBindings: {
-            SENTRY_AUTH_TOKEN: TrimmedNonEmptyString.make(
-              "FACTORY_INTAKE_PROJ_PLUG_A_SENTRY_TOKEN",
-            ),
+            SENTRY_AUTH_TOKEN: TrimmedNonEmptyString.make(projectAScopedRef),
           },
         },
         aliceSession,

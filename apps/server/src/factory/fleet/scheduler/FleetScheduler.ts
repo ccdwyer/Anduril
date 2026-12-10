@@ -77,11 +77,15 @@ const storeError = (cause: unknown): SchedulerPortError =>
 
 const isSchedulerPortError = Schema.is(SchedulerPortError);
 
+export const DEFAULT_STALE_QUEUE_TTL_MS = 5 * 60 * 1_000;
+
 export interface FleetSchedulerOptions {
   /** Optional max age (ms) since last worker check-in before excluding a worker as stale (R2-S2-12). */
   readonly workerLivenessTimeoutMs?: number;
   /** When true (alongside `workerLivenessTimeoutMs`), workers that have never checked in are also excluded. */
   readonly requireCheckInForLiveness?: boolean;
+  /** Max age (ms) before abandoned FIFO queue rows are pruned/skipped during `requestSlot` (default: 5 minutes, N-4). */
+  readonly staleQueueTtlMs?: number;
 }
 
 export interface ReapExpiredLeasesAndSlotsOptions {
@@ -196,13 +200,13 @@ export const reapExpiredLeasesAndSlots = Effect.fn("FleetScheduler.reapExpiredLe
             }
           }
 
+          const effectiveStaleQueueTtlMs = options?.staleQueueTtlMs ?? DEFAULT_STALE_QUEUE_TTL_MS;
           if (
             tableSet.has("factory_scheduler_queue") &&
-            options?.staleQueueTtlMs !== undefined &&
-            Number.isFinite(options.staleQueueTtlMs) &&
-            options.staleQueueTtlMs > 0
+            Number.isFinite(effectiveStaleQueueTtlMs) &&
+            effectiveStaleQueueTtlMs > 0
           ) {
-            const cutoffMs = atMs - Math.trunc(options.staleQueueTtlMs);
+            const cutoffMs = atMs - Math.trunc(effectiveStaleQueueTtlMs);
             const prunedRows = yield* sql<{ readonly request_id: string }>`
               DELETE FROM factory_scheduler_queue
               WHERE enqueued_at_ms <= ${cutoffMs}
@@ -511,6 +515,19 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
           let reassignmentMessage: string | null = null;
           let movedFromWorkerId: WorkerId | null = null;
           let waitingForPreferredWithinGrace = false;
+
+          // N-4: Evict expired abandoned queue rows before FIFO evaluation so a single abandoned
+          // waiter can never block later requests for the pool forever.
+          const staleQueueTtlMs = options?.staleQueueTtlMs ?? DEFAULT_STALE_QUEUE_TTL_MS;
+          if (Number.isFinite(staleQueueTtlMs) && staleQueueTtlMs > 0) {
+            const staleCutoffMs = atMs - Math.trunc(staleQueueTtlMs);
+            yield* sql`
+              DELETE FROM factory_scheduler_queue
+              WHERE required_pool = ${input.requiredPool}
+                AND request_id != ${input.requestId}
+                AND enqueued_at_ms <= ${staleCutoffMs}
+            `.pipe(Effect.mapError(storeError));
+          }
 
           // R2-S2-12: Enforce FIFO queue ordering so later requests cannot jump ahead of earlier
           // queued requests waiting for the same matching pool/workers.

@@ -104,12 +104,6 @@ const TOKEN_AND_SECRET_RULES: ReadonlyArray<PatternRule> = [
     precheck: (t) => t.includes("Bearer ") || t.includes("Basic "),
   },
   {
-    name: "jwt_token",
-    regex: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/,
-    detail: "JSON Web Token (JWT) detected",
-    precheck: (t) => t.includes("eyJ"),
-  },
-  {
     name: "npm_auth_token",
     regex: /_authToken\s*=\s*[^\s"'$]{8,}/,
     detail: "npm registry _authToken detected",
@@ -123,6 +117,90 @@ const TOKEN_AND_SECRET_RULES: ReadonlyArray<PatternRule> = [
   },
 ];
 
+const MAX_JWT_TOKEN_LENGTH = 8_192;
+
+const isBase64UrlCode = (code: number): boolean =>
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  (code >= 48 && code <= 57) ||
+  code === 45 ||
+  code === 95;
+
+const isWordBoundaryCode = (code: number): boolean =>
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  (code >= 48 && code <= 57) ||
+  code === 95;
+
+// Strictly O(N) linear JWT detector (header.payload.signature starting with `eyJ...eyJ...`).
+// Avoids quadratic backtracking on repeated `eyJ-` runs while preserving bounded token length.
+const containsJwtTokenLinear = (text: string): boolean => {
+  const len = text.length;
+  let searchFrom = 0;
+
+  while (searchFrom < len) {
+    const pos = text.indexOf("eyJ", searchFrom);
+    if (pos === -1) return false;
+
+    if (pos > 0 && isWordBoundaryCode(text.charCodeAt(pos - 1))) {
+      searchFrom = pos + 3;
+      continue;
+    }
+
+    // Walk the entire contiguous base64url run starting at `pos` once so every character is visited O(1) times.
+    let i = pos + 3;
+    while (i < len && isBase64UrlCode(text.charCodeAt(i))) {
+      i += 1;
+    }
+
+    if (i >= len || text.charCodeAt(i) !== 46) {
+      // No `.` follows this contiguous base64url run, so no `eyJ` inside `[pos, i)` can start a JWT either.
+      searchFrom = i + 1;
+      continue;
+    }
+
+    // Find the start of the header within the last MAX_JWT_TOKEN_LENGTH chars before `.`.
+    let headerStart = pos;
+    if (i - headerStart > MAX_JWT_TOKEN_LENGTH) {
+      const windowStart = Math.max(pos, i - MAX_JWT_TOKEN_LENGTH);
+      const candidate = text.lastIndexOf("eyJ", i - 11);
+      if (
+        candidate < windowStart ||
+        (candidate > 0 && isWordBoundaryCode(text.charCodeAt(candidate - 1)))
+      ) {
+        searchFrom = i + 1;
+        continue;
+      }
+      headerStart = candidate;
+    }
+
+    const headerLen = i - headerStart;
+    if (headerLen >= 11 && text.startsWith("eyJ", i + 1)) {
+      const tokenLimit = Math.min(len, headerStart + MAX_JWT_TOKEN_LENGTH);
+      let j = i + 4;
+      while (j < tokenLimit && isBase64UrlCode(text.charCodeAt(j))) {
+        j += 1;
+      }
+      const payloadLen = j - (i + 1);
+      if (payloadLen >= 11 && j < tokenLimit && text.charCodeAt(j) === 46) {
+        let k = j + 1;
+        while (k < tokenLimit && isBase64UrlCode(text.charCodeAt(k))) {
+          k += 1;
+        }
+        const sigLen = k - (j + 1);
+        const endBoundaryOk = k === len || !isWordBoundaryCode(text.charCodeAt(k));
+        if (sigLen >= 8 && endBoundaryOk) {
+          return true;
+        }
+      }
+    }
+
+    searchFrom = i + 1;
+  }
+
+  return false;
+};
+
 // Word-level tokenizer for identifiers (`fooBar_baz-qux` -> `["foo", "bar", "baz", "qux"]`).
 const splitKeyTokens = (keyName: string): ReadonlyArray<string> => {
   const expanded = keyName
@@ -134,7 +212,7 @@ const splitKeyTokens = (keyName: string): ReadonlyArray<string> => {
     .filter((token) => token.length > 0);
 };
 
-// Non-secret metadata / UI / URL suffixes that indicate the value is metadata rather than a credential.
+// Non-secret structural metadata / URL suffixes that indicate the value is metadata rather than a credential.
 const NON_SECRET_TRAILING_TOKENS = new Set([
   "kind",
   "type",
@@ -163,6 +241,15 @@ const NON_SECRET_TRAILING_TOKENS = new Set([
   "url",
   "uri",
   "endpoint",
+  "path",
+  "route",
+  "schema",
+  "file",
+]);
+
+// UI-word suffixes/prefixes: ONLY exempt when the assigned VALUE itself looks like a UI phrase/label,
+// NEVER when the key ends in a strong secret suffix (`_SECRET`, `_TOKEN`) or the value is a credential token.
+const UI_TRAILING_TOKENS = new Set([
   "placeholder",
   "label",
   "hint",
@@ -172,12 +259,9 @@ const NON_SECRET_TRAILING_TOKENS = new Set([
   "description",
   "error",
   "text",
-  "path",
-  "route",
-  "schema",
 ]);
 
-const NON_SECRET_LEADING_UI_TOKENS = new Set([
+const UI_LEADING_TOKENS = new Set([
   "forgot",
   "reset",
   "confirm",
@@ -187,6 +271,17 @@ const NON_SECRET_LEADING_UI_TOKENS = new Set([
   "label",
   "hint",
   "placeholder",
+]);
+
+const STRONG_SECRET_TRAILING_TOKENS = new Set([
+  "secret",
+  "token",
+  "apikey",
+  "passwd",
+  "passphrase",
+  "pwd",
+  "credential",
+  "credentials",
 ]);
 
 const DIRECT_SECRET_TOKENS = new Set([
@@ -240,18 +335,35 @@ const NON_SECRET_HASH_KEY_TOKENS = new Set([
   "fingerprint",
 ]);
 
+const NON_SECRET_ID_TRAILING_TOKENS = new Set([
+  "id",
+  "oid",
+  "cid",
+  "ref",
+  "rev",
+  "revision",
+  "uuid",
+  "blob",
+]);
+
 const classifyKeyName = (
   keyName: string,
-): { readonly isSecretKey: boolean; readonly isEntropyKey: boolean } => {
+): {
+  readonly isSecretKey: boolean;
+  readonly isEntropyKey: boolean;
+  readonly isUiCandidateKey: boolean;
+} => {
   const tokens = splitKeyTokens(keyName);
-  if (tokens.length === 0) return { isSecretKey: false, isEntropyKey: false };
+  if (tokens.length === 0) {
+    return { isSecretKey: false, isEntropyKey: false, isUiCandidateKey: false };
+  }
 
   const last = tokens[tokens.length - 1]!;
   const secondLast = tokens.length >= 2 ? tokens[tokens.length - 2]! : null;
   const first = tokens[0]!;
 
   if (NON_SECRET_TRAILING_TOKENS.has(last)) {
-    return { isSecretKey: false, isEntropyKey: false };
+    return { isSecretKey: false, isEntropyKey: false, isUiCandidateKey: false };
   }
   // e.g. `AUTH_TOKEN_STORAGE_KEY`, `SESSION_CACHE_KEY`
   if (
@@ -261,32 +373,38 @@ const classifyKeyName = (
       secondLast === "map" ||
       secondLast === "sort")
   ) {
-    return { isSecretKey: false, isEntropyKey: false };
+    return { isSecretKey: false, isEntropyKey: false, isUiCandidateKey: false };
   }
-  if (NON_SECRET_LEADING_UI_TOKENS.has(first) && tokens.length >= 2) {
-    return { isSecretKey: false, isEntropyKey: false };
-  }
+
+  const hasStrongSecretSuffix =
+    STRONG_SECRET_TRAILING_TOKENS.has(last) ||
+    (last === "key" && secondLast !== null && KEY_PAIR_PREFIX_TOKENS.has(secondLast));
+  const isUiCandidateKey =
+    !hasStrongSecretSuffix && (UI_LEADING_TOKENS.has(first) || UI_TRAILING_TOKENS.has(last));
 
   for (let i = 0; i < tokens.length; i += 1) {
     const tok = tokens[i]!;
     if (DIRECT_SECRET_TOKENS.has(tok)) {
-      return { isSecretKey: true, isEntropyKey: true };
+      return { isSecretKey: true, isEntropyKey: true, isUiCandidateKey };
     }
     if (tok === "key" && i > 0 && KEY_PAIR_PREFIX_TOKENS.has(tokens[i - 1]!)) {
-      return { isSecretKey: true, isEntropyKey: true };
+      return { isSecretKey: true, isEntropyKey: true, isUiCandidateKey };
     }
   }
 
   // Exact word "auth" (NEVER "author", "authorization" alone unless paired with secret/token/key above)
   if (tokens.includes("auth")) {
-    return { isSecretKey: false, isEntropyKey: true };
+    return { isSecretKey: false, isEntropyKey: true, isUiCandidateKey };
   }
 
-  return { isSecretKey: false, isEntropyKey: false };
+  return { isSecretKey: false, isEntropyKey: false, isUiCandidateKey: false };
 };
 
 const isHashOrDigestKeyName = (keyName: string): boolean => {
   const tokens = splitKeyTokens(keyName);
+  if (tokens.length === 0) return false;
+  const last = tokens[tokens.length - 1]!;
+  if (NON_SECRET_ID_TRAILING_TOKENS.has(last)) return true;
   return tokens.some((tok) => NON_SECRET_HASH_KEY_TOKENS.has(tok));
 };
 
@@ -350,7 +468,8 @@ const isAnchoredPlaceholder = (value: string): boolean => {
   if (/^YOUR_[A-Z0-9_]{1,48}$/.test(trimmed)) return true;
   if (/^\[REDACTED(?:_[A-Z0-9_]+)?\]$/i.test(trimmed)) return true;
   if (/^<[A-Za-z0-9_.-]{1,40}>$/.test(trimmed)) return true;
-  if (/^\$\{[A-Za-z_][A-Za-z0-9_.-]*\}$/.test(trimmed)) return true;
+  if (/^\$\{[A-Za-z_][A-Za-z0-9_.-]*(?::?[-+?][^}\r\n]{0,64})?\}$/.test(trimmed)) return true;
+  if (/^\$\{\{\s*[A-Za-z_][A-Za-z0-9_.-]*(?:\s*[^}\r\n]{0,96})?\s*\}\}$/.test(trimmed)) return true;
   if (/^process\.env\.[A-Za-z_][A-Za-z0-9_]*$/.test(trimmed)) return true;
   if (
     /^(?:test|dummy|example|sample|mock)[-_](?:token|secret|key|password)[-_]\d{1,12}$/i.test(
@@ -362,13 +481,27 @@ const isAnchoredPlaceholder = (value: string): boolean => {
   return false;
 };
 
-// Benign quoted values (R2-S2-08): credential-less URLs, UI/i18n phrases, HTTP headers, storage keys, ALL_CAPS env var names.
+// Benign quoted values (R2-S2-08 / N-7): credential-less URLs, UI/i18n phrases, HTTP headers,
+// storage keys, ALL_CAPS env var names, and dynamic template-literal key prefixes (`session:${userId}`).
 const isBenignQuotedValue = (
   value: string,
   keyName: string,
   declKeyword: string | undefined,
+  isUiCandidateKey: boolean,
+  valueQuote: '"' | "'" | "`",
 ): boolean => {
   const trimmed = value.trim();
+  // 0. Dynamic JS/TS template literal containing `${...}` interpolation with only a short benign
+  // prefix/delimiter outside the interpolated expressions (e.g. `` `session:${userId}` ``).
+  if (valueQuote === "`" && trimmed.includes("${") && trimmed.includes("}")) {
+    const staticRemainder = trimmed.replace(/\$\{[^}\r\n]{1,128}\}/g, "").trim();
+    if (
+      staticRemainder.length === 0 ||
+      (staticRemainder.length < 12 && /^[A-Za-z0-9_.:/\s-]*$/.test(staticRemainder))
+    ) {
+      return true;
+    }
+  }
   // 1. Credential-less http:// or https:// URL (`authorizationUrl`, `tokenEndpoint`).
   if (/^https?:\/\/[^@\s]+$/i.test(trimmed)) {
     return true;
@@ -389,18 +522,39 @@ const isBenignQuotedValue = (
   ) {
     return true;
   }
-  // 5. Natural-language UI/i18n sentences (`Enter your password`, `Forgot your password?`).
-  const tokens = splitKeyTokens(keyName);
-  const isPassphraseKey = tokens.includes("passphrase");
+  // 5. Single Title-Case i18n label matching the key name itself (e.g. `"password": "Password"`).
   if (
-    !isPassphraseKey &&
-    /\s/.test(trimmed) &&
-    (/^(?:enter|forgot|reset|confirm|change|update|create|choose|re-enter|please|invalid|missing|incorrect|your|must|cannot|failed to)\s+[A-Za-z0-9\s'".,!?:-]+$/i.test(
-      trimmed,
-    ) ||
-      /^[A-Z][a-z]+(?:\s+[a-zA-Z']+){1,12}[?!.]$/.test(trimmed))
+    valueQuote === '"' &&
+    trimmed.toLowerCase() === keyName.toLowerCase() &&
+    /^[A-Z][a-z]{3,20}$/.test(trimmed)
   ) {
     return true;
+  }
+  // 6. Natural-language UI/i18n sentences (`Enter your password`, `Forgot your password?`, `At least 8 characters`).
+  const tokens = splitKeyTokens(keyName);
+  const isPassphraseKey = tokens.includes("passphrase");
+  if (!isPassphraseKey && /\s/.test(trimmed)) {
+    if (
+      /^(?:enter|forgot|reset|confirm|change|update|create|choose|re-enter|please|invalid|missing|incorrect|your|must|cannot|failed to)\s+[A-Za-z0-9\s'".,!?:-]+$/i.test(
+        trimmed,
+      ) ||
+      /^[A-Z][a-z]+(?:\s+[a-zA-Z']+){1,12}[?!.]$/.test(trimmed)
+    ) {
+      return true;
+    }
+    if (isUiCandidateKey) {
+      const words = trimmed.split(/\s+/);
+      const looksLikeUiProse =
+        words.length >= 2 &&
+        words.every(
+          (w) =>
+            /^[A-Za-z0-9][A-Za-z0-9'.,!?:-]{0,20}$/.test(w) &&
+            !(w.length >= 12 && /[a-z]/.test(w) && /[A-Z]/.test(w) && /\d/.test(w)),
+        );
+      if (looksLikeUiProse) {
+        return true;
+      }
+    }
   }
   return false;
 };
@@ -644,7 +798,13 @@ const extractAssignmentsFromLine = (line: string): ReadonlyArray<ExtractedAssign
       value = rightSlice.slice(valOffset + 1, endQuote);
       consumed = endQuote + 1;
     } else {
-      const unquotedMatch = /^[^\s"',;)\]}`]+/.exec(rightSlice.slice(valOffset));
+      const rest = rightSlice.slice(valOffset);
+      const exprMatch = rest.startsWith("${{")
+        ? /^\$\{\{[^}\r\n]{1,128}\}\}/.exec(rest)
+        : rest.startsWith("${")
+          ? /^\$\{[^}\r\n]{1,128}\}/.exec(rest)
+          : null;
+      const unquotedMatch = exprMatch ?? /^[^\s"',;)\]}`]+/.exec(rest);
       if (unquotedMatch === null) continue;
       value = unquotedMatch[0];
       consumed = valOffset + value.length;
@@ -681,6 +841,14 @@ const scanSurfaceText = (
         detail: rule.detail,
       });
     }
+  }
+
+  if (text.includes("eyJ") && containsJwtTokenLinear(text)) {
+    findings.push({
+      rule: "jwt_token",
+      surface,
+      detail: "JSON Web Token (JWT) detected",
+    });
   }
 
   if (surface === "diff") {
@@ -747,7 +915,8 @@ const scanSurfaceText = (
       continue;
     }
 
-    // Join multi-line continuations such as `SIGNING_SECRET =\n  "superSecretVal123"` (R2-S2-07).
+    // Join multi-line continuations such as `SIGNING_SECRET =\n  "superSecretVal123"` (R2-S2-07),
+    // but NEVER join nested YAML/object mapping keys such as `password:\n  valueFrom:` (N-7).
     let effectiveLine = rawLine;
     if (lineIdx + 1 < rawLines.length) {
       const trimmedRight = rawLine.trimEnd();
@@ -758,7 +927,16 @@ const scanSurfaceText = (
           isAddedDiff && nextRaw.startsWith("+")
             ? nextRaw.slice(1).trimStart()
             : nextRaw.trimStart();
-        if (nextContent.length >= 6 && !nextContent.startsWith("diff --git ")) {
+        const nextIsNestedMappingKey =
+          /^[A-Za-z_][A-Za-z0-9_.-]*\s*:/.test(nextContent) || nextContent.startsWith("- ");
+        const nextStartsWithQuote =
+          nextContent.startsWith('"') || nextContent.startsWith("'") || nextContent.startsWith("`");
+        const shouldJoin =
+          nextContent.length >= 6 &&
+          !nextContent.startsWith("diff --git ") &&
+          !nextIsNestedMappingKey &&
+          (!trimmedRight.endsWith(":") || nextStartsWithQuote);
+        if (shouldJoin) {
           effectiveLine = `${trimmedRight} ${nextContent}`;
         }
       }
@@ -770,7 +948,7 @@ const scanSurfaceText = (
       if (candidate.length < 6) continue;
       if (isAnchoredPlaceholder(candidate)) continue;
 
-      const { isSecretKey, isEntropyKey } = classifyKeyName(item.keyName);
+      const { isSecretKey, isEntropyKey, isUiCandidateKey } = classifyKeyName(item.keyName);
 
       // R2-S2-07: Bare 64-hex string constant (non-hash key) on diff/text surfaces.
       if (
@@ -795,7 +973,17 @@ const scanSurfaceText = (
 
       if (item.valueQuote !== null) {
         if (TS_OR_CODE_KEYWORDS.has(candidate.toLowerCase())) continue;
-        if (isBenignQuotedValue(candidate, item.keyName, item.declKeyword)) continue;
+        if (
+          isBenignQuotedValue(
+            candidate,
+            item.keyName,
+            item.declKeyword,
+            isUiCandidateKey,
+            item.valueQuote,
+          )
+        ) {
+          continue;
+        }
       } else {
         if (
           isLikelyCodeExpression(

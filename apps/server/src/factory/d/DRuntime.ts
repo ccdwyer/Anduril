@@ -1,9 +1,7 @@
-import { type ManagedPromptTemplateId, SteeringAuthorId } from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
+import { FactoryAuthoringError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
@@ -27,16 +25,11 @@ import { WorkflowInterpreterPort } from "./ports/WorkflowInterpreterPort.ts";
 import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
 import { CanaryVersionOverridePort } from "../f/ports/CanaryVersionOverridePort.ts";
-import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
 import * as FactoryWorkflowInterpreter from "../interpreter/FactoryWorkflowInterpreter.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
 import * as SteeringCoordinatorAdapter from "../steering/SteeringCoordinatorAdapter.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
-import {
-  PromptTemplateResolverPort,
-  resolveScopedMemoryContext,
-} from "../steering/templates/promptTemplates.ts";
 
 export interface DRuntimeOptions {
   /** Workspace root used by `TrustedActionRegistry` for on-disk SHA-256 verification (`R2-S3-04`). Defaults to `process.cwd()`. */
@@ -48,15 +41,6 @@ export interface DRuntimeOptions {
   readonly interpreterHooks?: FactoryWorkflowInterpreter.DeclarativeInterpreterHooks;
   readonly workflowComposition?: Layer.Layer<WorkflowCompositionPort, never, SqlClient.SqlClient>;
 }
-
-const MANAGED_PROMPT_TEMPLATE_IDS: ReadonlySet<string> = new Set([
-  "refiner",
-  "builder",
-  "steering-classifier",
-  "reviewer",
-  "verifier",
-  "planner",
-]);
 
 /**
  * Thin Milestone D target-store layer (`DraftStore`, `WorkflowDefinitionStore`, `PromptTemplateStore`)
@@ -197,14 +181,6 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
     ),
   );
 
-  const layerAmbientDecisionRetrieval = Layer.unwrap(
-    Effect.serviceOption(DecisionRetrievalPort).pipe(
-      Effect.map((opt) =>
-        Option.isSome(opt) ? Layer.succeed(DecisionRetrievalPort, opt.value) : Layer.empty,
-      ),
-    ),
-  );
-
   const layerAmbientWorkflowBridge = Layer.unwrap(
     Effect.serviceOption(WorkflowExecutionBridge).pipe(
       Effect.map((opt) =>
@@ -246,99 +222,36 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
 
   const layerDryRunSandbox = DryRunSandbox.layer;
 
-  // R2-S4-07: Wire real production interpreterHooks that resolve prompt templates (honoring canary
-  // overrides) via PromptTemplateResolverPort and inject scoped decision memory via resolveScopedMemoryContext.
-  const layerInterpreterHooks = Layer.effect(
-    FactoryWorkflowInterpreter.FactoryInterpreterHooks,
-    Effect.gen(function* () {
-      const templateResolver = yield* PromptTemplateResolverPort;
-      const decisionRetrievalOpt = yield* Effect.serviceOption(DecisionRetrievalPort);
-      const customHooks = options.interpreterHooks;
+  // N-2: Fail closed when no real step/trusted-action executor is supplied in production
+  // rather than fabricating synthetic completed steps or verified trusted actions.
+  const failClosedStepHandler: NonNullable<
+    FactoryWorkflowInterpreter.DeclarativeInterpreterHooks["stepHandler"]
+  > = ({ definition, node }) =>
+    Effect.fail(
+      new FactoryAuthoringError({
+        reason: "unimplemented",
+        message: `Step executor is not configured for workflow "${definition.workflowId}" node "${node.nodeId}". Provide an explicit interpreterHooks.stepHandler.`,
+      }),
+    );
 
-      const defaultStepHandler: NonNullable<
-        FactoryWorkflowInterpreter.DeclarativeInterpreterHooks["stepHandler"]
-      > = Effect.fn("DRuntime.defaultStepHandler")(function* (ctx) {
-        const startedAtMs = yield* Clock.currentTimeMillis;
-        const rawTemplateId = ctx.node.templateId;
-        let resolvedTemplate: {
-          readonly id: string;
-          readonly version: number;
-          readonly contentSha256: string;
-        } | null = null;
+  const failClosedTrustedActionHandler: NonNullable<
+    FactoryWorkflowInterpreter.DeclarativeInterpreterHooks["trustedActionHandler"]
+  > = ({ node, descriptor }) =>
+    Effect.fail(
+      new FactoryAuthoringError({
+        reason: "unimplemented",
+        message: `Trusted action executor is not configured for action "${descriptor.actionId}@v${descriptor.version}" at node "${node.nodeId}". Provide an explicit interpreterHooks.trustedActionHandler.`,
+      }),
+    );
 
-        if (rawTemplateId !== undefined && MANAGED_PROMPT_TEMPLATE_IDS.has(rawTemplateId)) {
-          const templateId = rawTemplateId as ManagedPromptTemplateId;
-          const resolvedOpt = yield* templateResolver
-            .resolveLatest(ctx.definition.projectId, templateId)
-            .pipe(Effect.option);
-          if (Option.isSome(resolvedOpt)) {
-            resolvedTemplate = {
-              id: resolvedOpt.value.id,
-              version: resolvedOpt.value.version,
-              contentSha256: resolvedOpt.value.contentSha256,
-            };
-          }
-        }
-
-        const memoryEffect = resolveScopedMemoryContext({
-          projectId: ctx.definition.projectId,
-          actorId: SteeringAuthorId.make("system:workflow-interpreter"),
-          actorRoles: ["workflow_admin"],
-          query: ctx.node.label,
-          scopeKeys: [ctx.definition.workflowId, ctx.node.nodeId],
-          limit: 5,
-        });
-        const memoryResult = yield* (
-          Option.isSome(decisionRetrievalOpt)
-            ? memoryEffect.pipe(
-                Effect.provideService(DecisionRetrievalPort, decisionRetrievalOpt.value),
-              )
-            : memoryEffect
-        ).pipe(
-          Effect.orElseSucceed(() => ({
-            projectId: ctx.definition.projectId,
-            currentDecisions: [],
-            conflicts: [],
-            retrievalEnabled: false,
-          })),
-        );
-
-        const finishedAtMs = yield* Clock.currentTimeMillis;
-        const output: Schema.Json = {
-          nodeId: ctx.node.nodeId,
-          status: "completed",
-          template: resolvedTemplate
-            ? {
-                id: resolvedTemplate.id,
-                version: resolvedTemplate.version,
-                contentSha256: resolvedTemplate.contentSha256,
-              }
-            : null,
-          memory: {
-            retrievalEnabled: memoryResult.retrievalEnabled,
-            decisionIds: memoryResult.currentDecisions.map((d) => d.decisionId),
-            conflictCount: memoryResult.conflicts.length,
-          },
-          recordedAtMs: finishedAtMs,
-        };
-        return {
-          output,
-          turnsUsed: 1,
-          durationMs: Math.max(0, finishedAtMs - startedAtMs),
-        };
-      });
-
-      return FactoryWorkflowInterpreter.FactoryInterpreterHooks.of({
-        stepHandler: customHooks?.stepHandler ?? defaultStepHandler,
-        ...(customHooks?.trustedActionHandler !== undefined
-          ? { trustedActionHandler: customHooks.trustedActionHandler }
-          : {}),
-        ...(customHooks?.workerProfile !== undefined
-          ? { workerProfile: customHooks.workerProfile }
-          : {}),
-      });
-    }),
-  ).pipe(Layer.provide(Layer.mergeAll(layerPromptTemplateResolver, layerAmbientDecisionRetrieval)));
+  const layerInterpreterHooks = Layer.succeed(FactoryWorkflowInterpreter.FactoryInterpreterHooks, {
+    stepHandler: options.interpreterHooks?.stepHandler ?? failClosedStepHandler,
+    trustedActionHandler:
+      options.interpreterHooks?.trustedActionHandler ?? failClosedTrustedActionHandler,
+    ...(options.interpreterHooks?.workerProfile !== undefined
+      ? { workerProfile: options.interpreterHooks.workerProfile }
+      : {}),
+  });
 
   const layerInterpreter = FactoryWorkflowInterpreter.layer.pipe(
     Layer.provide(

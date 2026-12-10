@@ -259,39 +259,24 @@ const selectBranchTarget = (
 };
 
 const defaultStepHandler: StepHandler = Effect.fn("ControlFlowExecutor.defaultStepHandler")(
-  ({ node, pinnedTemplateVersion, input }) =>
-    Effect.succeed({
-      output: {
-        nodeId: node.nodeId,
-        kind: "step",
-        label: node.label,
-        templateId: node.templateId ?? null,
-        pinnedTemplateVersion,
-        echoedInput: input,
-      },
-      turnsUsed: 1,
-      durationMs: 10,
-      costUsd: 0.01,
-    }),
+  ({ definition, node }) =>
+    Effect.fail(
+      new FactoryAuthoringError({
+        reason: "unimplemented",
+        message: `No step executor configured for workflow "${definition.workflowId}" node "${node.nodeId}". Provide an explicit stepHandler.`,
+      }),
+    ),
 );
 
 const defaultTrustedActionHandler: TrustedActionHandler = Effect.fn(
   "ControlFlowExecutor.defaultTrustedActionHandler",
 )(({ node, descriptor }) =>
-  Effect.succeed({
-    output: {
-      nodeId: node.nodeId,
-      kind: "trusted_action",
-      actionId: descriptor.actionId,
-      version: descriptor.version,
-      scriptRelPath: descriptor.scriptRelPath,
-      contentSha256: descriptor.contentSha256,
-      verified: true,
-    },
-    turnsUsed: 1,
-    durationMs: 5,
-    costUsd: 0,
-  }),
+  Effect.fail(
+    new FactoryAuthoringError({
+      reason: "unimplemented",
+      message: `No trusted action executor configured for action "${descriptor.actionId}@v${descriptor.version}" at node "${node.nodeId}". Provide an explicit trustedActionHandler.`,
+    }),
+  ),
 );
 
 const makeControlFlowExecutor = Effect.gen(function* () {
@@ -544,6 +529,18 @@ const makeControlFlowExecutor = Effect.gen(function* () {
                     }),
                 ),
               );
+
+            if (callResult.status !== "completed") {
+              const failureReason = `Child call "${node.nodeId}" (${callResult.childRunId}) did not complete (status=${callResult.status}).`;
+              yield* recordTrace(node.nodeId, node.kind, "failed", failureReason);
+              return {
+                status: "failed" as const,
+                currentNodeId: node.nodeId,
+                pendingDecisionId: null,
+                budgetExceededEvent: null,
+                failureReason,
+              };
+            }
 
             if (node.budget !== undefined) {
               const budgetCheck = yield* governance.recordAndCheckBudget({

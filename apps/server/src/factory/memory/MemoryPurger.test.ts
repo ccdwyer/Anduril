@@ -297,12 +297,21 @@ describe("MemoryPurger (F-2)", () => {
         assert.strictEqual(decFtsRemaining.length, 0);
 
         const purgeLogs = yield* sql<{ readonly entity_kind: string; readonly entity_id: string }>`
-          SELECT entity_kind, entity_id FROM factory_memory_purge_log ORDER BY purged_at_ms ASC
+          SELECT entity_kind, entity_id FROM factory_memory_purge_log ORDER BY purged_at_ms ASC, entity_kind DESC, entity_id ASC
         `;
         assert.deepStrictEqual(purgeLogs, [
+          { entity_kind: "decision", entity_id: decFromArtifact },
           { entity_kind: "artifact", entity_id: artId },
           { entity_kind: "decision", entity_id: decDirect },
         ]);
+
+        // R3-B-04: Decision purged via artifact deletion MUST be refused if re-indexed later.
+        const reindexErr = yield* Effect.flip(
+          store.indexDecision(
+            makeDecision(decFromArtifact, PROJECT_ALPHA, "Attempted re-index after artifact purge"),
+          ),
+        );
+        assert.strictEqual(reindexErr.reason, "invalid_input");
       }).pipe(Effect.provide(testLayer));
     },
   );
