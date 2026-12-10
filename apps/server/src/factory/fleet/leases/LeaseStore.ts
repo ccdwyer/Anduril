@@ -95,7 +95,9 @@ const isSqliteUniqueConflict = (cause: unknown): boolean => {
   const text = String(cause);
   return (
     text.includes("UNIQUE constraint failed") &&
-    (text.includes("factory_fleet_leases") || text.includes("step_id"))
+    (text.includes("factory_fleet_leases") ||
+      text.includes("step_id") ||
+      text.includes("request_id"))
   );
 };
 
@@ -227,7 +229,7 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
                   slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
                   acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
                 FROM factory_fleet_leases
-                WHERE step_id = ${input.stepId} AND active = 1
+                WHERE request_id = ${input.requestId} AND step_id = ${input.stepId} AND active = 1
               `;
             const existing = existingRows[0];
             if (existing !== undefined) {
@@ -235,7 +237,7 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
                 return yield* new LeasePortError({
                   reason: "lease_conflict",
                   leaseId: existing.lease_id,
-                  message: `Step ${input.stepId} already has active lease ${existing.lease_id} (fence ${existing.fence_token}).`,
+                  message: `Request ${input.requestId} step ${input.stepId} already has active lease ${existing.lease_id} (fence ${existing.fence_token}).`,
                 });
               }
               yield* sql`
@@ -259,15 +261,17 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
               coordMaxFence = coordRows[0]?.max_fence ?? 0;
             }
             const floorNextFence = coordMaxFence + 1;
-            const fenceRows = yield* sql<{ readonly last_fence_token: number }>`
-                INSERT INTO factory_fleet_lease_fences (step_id, last_fence_token, updated_at_ms)
-                VALUES (${input.stepId}, ${floorNextFence}, ${atMs})
-                ON CONFLICT(step_id) DO UPDATE SET
-                  last_fence_token = MAX(last_fence_token + 1, ${floorNextFence}),
+            const fenceRows = yield* sql<{ readonly current_fence: number }>`
+                INSERT INTO factory_fleet_request_step_fences (
+                  request_id, step_id, current_fence, updated_at_ms
+                )
+                VALUES (${input.requestId}, ${input.stepId}, ${floorNextFence}, ${atMs})
+                ON CONFLICT(request_id, step_id) DO UPDATE SET
+                  current_fence = MAX(current_fence + 1, ${floorNextFence}),
                   updated_at_ms = excluded.updated_at_ms
-                RETURNING last_fence_token
+                RETURNING current_fence
               `;
-            const nextFence = fenceRows[0]?.last_fence_token ?? 1;
+            const nextFence = fenceRows[0]?.current_fence ?? 1;
             const leaseId = LeaseId.make(`lease:${NodeCrypto.randomUUID()}`);
 
             yield* sql`
@@ -522,27 +526,70 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
       }
     }
 
-    const activeRows = yield* sql<LeaseRow>`
-        SELECT
-          lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
-          slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
-          acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
-        FROM factory_fleet_leases
-        WHERE step_id = ${input.stepId} AND active = 1
-      `.pipe(Effect.mapError(mapLeaseStoreError("Verify active fence")));
+    const scopedRequestId = (input as { readonly requestId?: FactoryRequestId }).requestId;
+    const activeRows =
+      scopedRequestId !== undefined
+        ? yield* sql<LeaseRow>`
+            SELECT
+              lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+              slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+              acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+            FROM factory_fleet_leases
+            WHERE request_id = ${scopedRequestId} AND step_id = ${input.stepId} AND active = 1
+          `.pipe(Effect.mapError(mapLeaseStoreError("Verify active fence")))
+        : yield* sql<LeaseRow>`
+            SELECT
+              lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+              slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+              acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+            FROM factory_fleet_leases
+            WHERE step_id = ${input.stepId} AND active = 1
+          `.pipe(Effect.mapError(mapLeaseStoreError("Verify active fence")));
 
-    const active = activeRows[0];
+    const active =
+      activeRows.length <= 1
+        ? activeRows[0]
+        : (activeRows.find(
+            (row) =>
+              (input.attemptId === undefined || row.attempt_id === input.attemptId) &&
+              (input.workerId === undefined || row.worker_id === input.workerId) &&
+              (input.emitterId === undefined || row.emitter_id === input.emitterId) &&
+              row.fence_token === input.fenceToken,
+          ) ??
+          activeRows.find(
+            (row) =>
+              (input.attemptId !== undefined && row.attempt_id === input.attemptId) ||
+              (input.workerId !== undefined && row.worker_id === input.workerId) ||
+              (input.emitterId !== undefined && row.emitter_id === input.emitterId),
+          ) ??
+          activeRows[0]);
+
     if (active === undefined) {
-      const historyRows = yield* sql<LeaseRow>`
-          SELECT
-            lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
-            slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
-            acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
-          FROM factory_fleet_leases
-          WHERE step_id = ${input.stepId} AND fence_token = ${input.fenceToken}
-        `.pipe(Effect.mapError(mapLeaseStoreError("Verify historical fence")));
+      const historyRows =
+        scopedRequestId !== undefined
+          ? yield* sql<LeaseRow>`
+              SELECT
+                lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+                slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+                acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+              FROM factory_fleet_leases
+              WHERE request_id = ${scopedRequestId} AND step_id = ${input.stepId} AND fence_token = ${input.fenceToken}
+            `.pipe(Effect.mapError(mapLeaseStoreError("Verify historical fence")))
+          : yield* sql<LeaseRow>`
+              SELECT
+                lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+                slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+                acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+              FROM factory_fleet_leases
+              WHERE step_id = ${input.stepId} AND fence_token = ${input.fenceToken}
+            `.pipe(Effect.mapError(mapLeaseStoreError("Verify historical fence")));
 
-      const historical = historyRows[0];
+      const historical =
+        historyRows.find(
+          (row) =>
+            (input.attemptId === undefined || row.attempt_id === input.attemptId) &&
+            (input.workerId === undefined || row.worker_id === input.workerId),
+        ) ?? historyRows[0];
       if (historical !== undefined) {
         if (historical.revoked_at_ms !== null) {
           return {
@@ -657,14 +704,80 @@ const make = Effect.fn("LeaseStore.make")(function* (options: LeaseStoreOptions 
   const listLeases: LeasePort["Service"]["listLeases"] = Effect.fn("LeaseStore.listLeases")(
     function* (filter) {
       const atMs = yield* currentTimeMs();
-      const rows = yield* sql<LeaseRow>`
-          SELECT
-            lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
-            slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
-            acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
-          FROM factory_fleet_leases
-          ORDER BY acquired_at_ms ASC, lease_id ASC
-        `.pipe(Effect.mapError(mapLeaseStoreError("List leases")));
+      let rows: ReadonlyArray<LeaseRow>;
+      if (filter?.requestId !== undefined) {
+        rows =
+          filter.activeOnly === true
+            ? yield* sql<LeaseRow>`
+                SELECT
+                  lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+                  slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+                  acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+                FROM factory_fleet_leases
+                WHERE request_id = ${filter.requestId} AND active = 1
+                ORDER BY acquired_at_ms ASC, lease_id ASC
+              `.pipe(Effect.mapError(mapLeaseStoreError("List leases")))
+            : yield* sql<LeaseRow>`
+                SELECT
+                  lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+                  slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+                  acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+                FROM factory_fleet_leases
+                WHERE request_id = ${filter.requestId}
+                ORDER BY acquired_at_ms ASC, lease_id ASC
+              `.pipe(Effect.mapError(mapLeaseStoreError("List leases")));
+      } else if (filter?.workerId !== undefined) {
+        rows =
+          filter.activeOnly === true
+            ? yield* sql<LeaseRow>`
+                SELECT
+                  lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+                  slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+                  acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+                FROM factory_fleet_leases
+                WHERE worker_id = ${filter.workerId} AND active = 1
+                ORDER BY acquired_at_ms ASC, lease_id ASC
+              `.pipe(Effect.mapError(mapLeaseStoreError("List leases")))
+            : yield* sql<LeaseRow>`
+                SELECT
+                  lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+                  slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+                  acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+                FROM factory_fleet_leases
+                WHERE worker_id = ${filter.workerId}
+                ORDER BY acquired_at_ms ASC, lease_id ASC
+              `.pipe(Effect.mapError(mapLeaseStoreError("List leases")));
+      } else if (filter?.projectId !== undefined) {
+        rows =
+          filter.activeOnly === true
+            ? yield* sql<LeaseRow>`
+                SELECT
+                  lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+                  slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+                  acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+                FROM factory_fleet_leases
+                WHERE project_id = ${filter.projectId} AND active = 1
+                ORDER BY acquired_at_ms ASC, lease_id ASC
+              `.pipe(Effect.mapError(mapLeaseStoreError("List leases")))
+            : yield* sql<LeaseRow>`
+                SELECT
+                  lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+                  slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+                  acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+                FROM factory_fleet_leases
+                WHERE project_id = ${filter.projectId}
+                ORDER BY acquired_at_ms ASC, lease_id ASC
+              `.pipe(Effect.mapError(mapLeaseStoreError("List leases")));
+      } else {
+        rows = yield* sql<LeaseRow>`
+            SELECT
+              lease_id, worker_id, project_id, request_id, run_id, step_id, attempt_id,
+              slot_id, pool_kind, fence_token, emitter_id, emitter_epoch,
+              acquired_at_ms, expires_at_ms, revoked_at_ms, released_at_ms, active
+            FROM factory_fleet_leases
+            ORDER BY acquired_at_ms ASC, lease_id ASC
+          `.pipe(Effect.mapError(mapLeaseStoreError("List leases")));
+      }
 
       return rows
         .filter((row) => {

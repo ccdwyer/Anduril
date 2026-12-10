@@ -20,6 +20,8 @@ import { HttpRouter } from "effect/http";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
 import * as ServerHttp from "../../../http.ts";
+import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { makeFakeLiveViewingPorts } from "../fakes/FakeLiveViewingPorts.ts";
 import type { LiveViewingRpcSession } from "../ports/LiveViewingGateways.ts";
 import { LiveViewingPolicyPort } from "../ports/LiveViewingPolicyPort.ts";
@@ -674,6 +676,143 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
             ),
           );
           assert.strictEqual(resp.status, 403);
+        } finally {
+          yield* Effect.promise(() => webHandler.dispose());
+        }
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S4-11 & R2-S4-18: rejects metadata-only frames when requirePayloadBytes is enabled and blocks removed project members on read/stream endpoints immediately",
+    () => {
+      const fake = makeFakeLiveViewingPorts();
+      const projectRoles = makeFakeProjectRoleStore();
+      const policyLayer = Layer.succeed(LiveViewingPolicyPort, fake.policy);
+      const streamLayer = sessionManagerLayer.pipe(Layer.provide(policyLayer));
+      const rolesLayer = Layer.succeed(ProjectRolePort, projectRoles.service);
+      const fullLayer = Layer.mergeAll(policyLayer, streamLayer, relayLayer, rolesLayer);
+
+      return Effect.gen(function* () {
+        const policy = yield* LiveViewingPolicyPort;
+        const stream = yield* LiveViewingStreamPort;
+        const manager = yield* LiveViewingSessionManager;
+
+        yield* projectRoles.service.setRole({
+          projectId: PROJECT_ID,
+          actorId: OWNER,
+          role: "owner",
+        });
+        yield* projectRoles.service.setRole({
+          projectId: PROJECT_ID,
+          actorId: VIEWER,
+          role: "pm",
+        });
+        yield* policy.setProjectEnabled({
+          projectId: PROJECT_ID,
+          enabled: true,
+          actorId: OWNER,
+          nowMs: 30_000,
+        });
+        yield* policy.grantRunViewerAccess({
+          projectId: PROJECT_ID,
+          runId: RUN_ID,
+          viewerId: VIEWER,
+          grantedBy: OWNER,
+        });
+        const grant = yield* policy.issueMediaGrant({
+          projectId: PROJECT_ID,
+          runId: RUN_ID,
+          viewerId: VIEWER,
+          networkPath: "local",
+          nowMs: 30_100,
+        });
+        const session = yield* stream.startSession({
+          grantId: grant.grantId,
+          accessToken: grant.accessToken,
+          captureSourceId: SOURCE_1,
+          nowMs: 30_200,
+        });
+
+        const webHandler = HttpRouter.toWebHandler(
+          ServerHttp.layerFactoryLiveViewingRoutes.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                testEnvironmentAuthLayer,
+                httpHandlerLayerWith({
+                  authenticateRequest: authenticateTestRequest,
+                  requirePayloadBytes: true,
+                }).pipe(
+                  Layer.provide(
+                    Layer.mergeAll(
+                      Layer.succeed(LiveViewingPolicyPort, policy),
+                      Layer.succeed(LiveViewingStreamPort, stream),
+                      Layer.succeed(LiveViewingSessionManager, manager),
+                      rolesLayer,
+                      relayLayer,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          { disableLogger: true },
+        );
+
+        try {
+          // R2-S4-18: Metadata-only frame push (no payloadBase64) is rejected with 400 invalid_input.
+          const metaOnlyRes = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
+                {
+                  method: "POST",
+                  headers: {
+                    "x-test-auth": "producer",
+                    "content-type": "application/json",
+                  },
+                  body: JSON.stringify({
+                    frame: makeFrame({
+                      frameSeq: 1,
+                      seed: "metadata-only",
+                      capturedAtMs: 30_300,
+                    }),
+                  }),
+                },
+              ),
+            ),
+          );
+          assert.strictEqual(metaOnlyRes.status, 400);
+          const metaOnlyBody = (yield* Effect.promise(() => metaOnlyRes.json())) as {
+            readonly error: string;
+          };
+          assert.strictEqual(metaOnlyBody.error, "invalid_input");
+
+          // R2-S4-11: Viewer can read /state while a project member...
+          const okStateRes = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/state`,
+                { method: "GET", headers: { "x-test-auth": "viewer" } },
+              ),
+            ),
+          );
+          assert.strictEqual(okStateRes.status, 200);
+
+          // ...and immediately loses access (403) when removed from the project.
+          yield* projectRoles.service.revokeRole({
+            projectId: PROJECT_ID,
+            actorId: VIEWER,
+          });
+          const deniedStateRes = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/state`,
+                { method: "GET", headers: { "x-test-auth": "viewer" } },
+              ),
+            ),
+          );
+          assert.strictEqual(deniedStateRes.status, 403);
         } finally {
           yield* Effect.promise(() => webHandler.dispose());
         }

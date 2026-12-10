@@ -2,9 +2,11 @@ import { AuthOrchestrationReadScope, type SnapshotId } from "@t3tools/contracts"
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import type { B2MediaResult, B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 
 const INLINE_ALLOWED_MEDIA_MIME_TYPES = new Set<string>([
   "image/png",
@@ -76,6 +78,12 @@ export class SnapshotHttpHandler extends Context.Service<
 
 const make = Effect.gen(function* () {
   const store = yield* SnapshotStorePort;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
 
   const readAmbientSnapshot: SnapshotHttpHandler["Service"]["readAmbientSnapshot"] = Effect.fn(
     "SnapshotHttpHandler.readAmbientSnapshot",
@@ -86,17 +94,55 @@ const make = Effect.gen(function* () {
         message: "Authenticated session lacks orchestration read scope.",
       } as const;
     }
-    return yield* store.readBytes(snapshotId).pipe(
-      Effect.map(({ snapshot, bytes }): B2MediaResult => ({
-        _tag: "Ok",
-        bytes,
-        mimeType: snapshot.mimeType,
-      })),
+
+    const projectRoles = yield* resolveProjectRoles();
+    let actorId: Parameters<ProjectRolePort["Service"]["canAccessProject"]>[0]["actorId"] | null =
+      null;
+    if (Option.isSome(projectRoles)) {
+      const principalOpt = yield* projectRoles.value
+        .resolveActor(session)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(principalOpt)) {
+        return {
+          _tag: "Forbidden",
+          message: "Authenticated session is not mapped to a registered project principal.",
+        } as const;
+      }
+      actorId = principalOpt.value.actorId;
+    }
+
+    const loaded = yield* store.readBytes(snapshotId).pipe(
+      Effect.map((value) => ({ _tag: "Loaded" as const, ...value })),
       Effect.catchTags({
-        SnapshotStoreError: (error): Effect.Effect<B2MediaResult> =>
-          Effect.succeed({ _tag: "NotFound", message: error.message }),
+        SnapshotStoreError: (error) =>
+          Effect.succeed({ _tag: "NotFound" as const, message: error.message }),
       }),
     );
+    if (loaded._tag === "NotFound") {
+      return loaded;
+    }
+
+    if (Option.isSome(projectRoles) && actorId !== null) {
+      const allowed = yield* projectRoles.value
+        .canAccessProject({
+          actorId,
+          projectId: loaded.snapshot.projectId,
+          action: "read_request",
+        })
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!allowed) {
+        return {
+          _tag: "Forbidden",
+          message: `Principal ${actorId} is not permitted to read snapshots for project ${loaded.snapshot.projectId}.`,
+        } as const;
+      }
+    }
+
+    return {
+      _tag: "Ok",
+      bytes: loaded.bytes,
+      mimeType: loaded.snapshot.mimeType,
+    } as const;
   });
 
   const handleHttpRequest: SnapshotHttpHandler["Service"]["handleHttpRequest"] = Effect.fn(

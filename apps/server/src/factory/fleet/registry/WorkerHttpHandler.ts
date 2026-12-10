@@ -1,18 +1,25 @@
 import {
   CheckpointOpenWait,
   FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
   FactoryIntentRevision,
   FactoryLeaseFence,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
   LeaseId,
+  NonNegativeInt,
   PositiveInt,
   ProjectId,
   Sha256Hex,
+  SlotId,
+  SlotPoolKind,
   TrimmedNonEmptyString,
   WorkerCapability,
   WorkerId,
+  WorkerIsolationMode,
+  type LeaseRecord,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -24,14 +31,26 @@ import {
   C1WorkerHttpGateway,
   type C1GetCheckpointBundleHttpInput,
   type C1PutCheckpointBundleHttpInput,
+  type C1WorkerAcquireLeaseHttpInput,
   type C1WorkerCheckInHttpInput,
+  type C1WorkerConfirmWipeHttpInput,
   type C1WorkerHttpResult,
   type C1WorkerLeaseHeartbeatHttpInput,
+  type C1WorkerReleaseLeaseHttpInput,
+  type C1WorkerRequestSlotHttpInput,
 } from "../../c1/ports/C1Gateways.ts";
 import { CheckpointPort, type CheckpointPortError } from "../../c1/ports/CheckpointPort.ts";
 import { LeasePort, type LeasePortError } from "../../c1/ports/LeasePort.ts";
+import { SchedulerPort, type SchedulerPortError } from "../../c1/ports/SchedulerPort.ts";
 import { WorkerRegistryPort, type WorkerRegistryError } from "../../c1/ports/WorkerRegistryPort.ts";
-import { WorkerAuthHttpError, WorkerAuthMiddleware } from "./WorkerAuthMiddleware.ts";
+import {
+  WorkerAuthHttpError,
+  WorkerAuthMiddleware,
+  extractBearerToken,
+  parseLeaseFenceHeader,
+  parseLeaseTokenHeader,
+} from "./WorkerAuthMiddleware.ts";
+import { WorkerRegistryAdmin, getWorkerRegistryAdmin } from "./WorkerRegistry.ts";
 
 const WorkerCheckInBody = Schema.Struct({
   clockOffsetMs: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -44,6 +63,41 @@ const WorkerLeaseHeartbeatBody = Schema.Struct({
   leaseId: LeaseId,
   fenceToken: FactoryLeaseFence,
   extendTtlMs: PositiveInt,
+});
+
+const WorkerAcquireLeaseBody = Schema.Struct({
+  projectId: ProjectId,
+  requestId: FactoryRequestId,
+  runId: FactoryRunId,
+  stepId: FactoryStepId,
+  attemptId: FactoryAttemptId,
+  slotId: SlotId,
+  poolKind: SlotPoolKind,
+  emitterId: FactoryEmitterId,
+  emitterEpoch: FactoryEmitterEpoch,
+  ttlMs: PositiveInt,
+});
+
+const WorkerReleaseLeaseBody = Schema.Struct({
+  leaseId: LeaseId,
+  fenceToken: FactoryLeaseFence,
+});
+
+const WorkerRequestSlotBody = Schema.Struct({
+  projectId: ProjectId,
+  requestId: FactoryRequestId,
+  runId: FactoryRunId,
+  stepId: FactoryStepId,
+  requiredPool: SlotPoolKind,
+  requiredCapabilities: Schema.Array(WorkerCapability),
+  preferredWorkerId: Schema.optional(Schema.NullOr(WorkerId)),
+  graceWindowMs: Schema.optional(NonNegativeInt),
+  requiredIsolationMode: Schema.optional(WorkerIsolationMode),
+});
+
+const WorkerConfirmWipeBody = Schema.Struct({
+  verifiedClean: Schema.Boolean,
+  note: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const PutCheckpointBundleBody = Schema.Struct({
@@ -63,9 +117,20 @@ const PutCheckpointBundleBody = Schema.Struct({
 
 const decodeCheckInBody = Schema.decodeUnknownEffect(WorkerCheckInBody);
 const decodeLeaseHeartbeatBody = Schema.decodeUnknownEffect(WorkerLeaseHeartbeatBody);
+const decodeAcquireLeaseBody = Schema.decodeUnknownEffect(WorkerAcquireLeaseBody);
+const decodeReleaseLeaseBody = Schema.decodeUnknownEffect(WorkerReleaseLeaseBody);
+const decodeRequestSlotBody = Schema.decodeUnknownEffect(WorkerRequestSlotBody);
+const decodeConfirmWipeBody = Schema.decodeUnknownEffect(WorkerConfirmWipeBody);
 const decodePutCheckpointBundleJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PutCheckpointBundleBody),
 );
+
+export type {
+  C1WorkerAcquireLeaseHttpInput,
+  C1WorkerConfirmWipeHttpInput,
+  C1WorkerReleaseLeaseHttpInput,
+  C1WorkerRequestSlotHttpInput,
+};
 
 const httpError = (status: number, code: string, message: string): C1WorkerHttpResult => ({
   _tag: "Error",
@@ -135,6 +200,24 @@ const fromCheckpointError = (error: CheckpointPortError): C1WorkerHttpResult => 
   }
 };
 
+const fromSchedulerError = (error: SchedulerPortError): C1WorkerHttpResult => {
+  switch (error.reason) {
+    case "not_found":
+      return httpError(404, "not_found", error.message);
+    case "project_not_allowed":
+      return httpError(403, "project_not_allowed", error.message);
+    case "pool_mismatch":
+    case "capability_mismatch":
+    case "slot_unavailable":
+    case "worker_unavailable":
+      return httpError(409, error.reason, error.message);
+    case "invalid_input":
+      return httpError(400, "invalid_input", error.message);
+    case "store":
+      return httpError(500, "store_error", error.message);
+  }
+};
+
 const parseWorkerIdHeader = (
   header: string | null,
 ): Effect.Effect<WorkerId, WorkerAuthHttpError> => {
@@ -151,7 +234,7 @@ const parseWorkerIdHeader = (
   return Effect.succeed(WorkerId.make(trimmed));
 };
 
-/** C1-1 / C1-3 HTTP handler implementing `C1WorkerHttpGateway` checkin, heartbeat, and checkpoint bundle routes. */
+/** C1-1 / C1-3 HTTP handler implementing `C1WorkerHttpGateway` plus lease, slot, and wipe routes. */
 export class WorkerHttpHandler extends Context.Service<
   WorkerHttpHandler,
   {
@@ -165,6 +248,18 @@ export class WorkerHttpHandler extends Context.Service<
     readonly putCheckpointBundle: (
       input: C1PutCheckpointBundleHttpInput,
     ) => Effect.Effect<C1WorkerHttpResult>;
+    readonly handleAcquireLease: (
+      input: C1WorkerAcquireLeaseHttpInput,
+    ) => Effect.Effect<C1WorkerHttpResult>;
+    readonly handleReleaseLease: (
+      input: C1WorkerReleaseLeaseHttpInput,
+    ) => Effect.Effect<C1WorkerHttpResult>;
+    readonly handleRequestSlot: (
+      input: C1WorkerRequestSlotHttpInput,
+    ) => Effect.Effect<C1WorkerHttpResult>;
+    readonly handleConfirmWipe: (
+      input: C1WorkerConfirmWipeHttpInput,
+    ) => Effect.Effect<C1WorkerHttpResult>;
   }
 >()("t3/factory/fleet/registry/WorkerHttpHandler") {}
 
@@ -173,6 +268,24 @@ const make = Effect.gen(function* () {
   const leases = yield* LeasePort;
   const checkpoints = yield* CheckpointPort;
   const auth = yield* WorkerAuthMiddleware;
+  const constructedScheduler = yield* Effect.serviceOption(SchedulerPort);
+  const constructedRegistryAdmin = yield* Effect.serviceOption(WorkerRegistryAdmin);
+
+  const resolveScheduler = () =>
+    Effect.serviceOption(SchedulerPort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedScheduler)),
+    );
+
+  const resolveRegistryAdmin = () =>
+    Effect.serviceOption(WorkerRegistryAdmin).pipe(
+      Effect.map((opt) =>
+        Option.orElse(opt, () =>
+          Option.orElse(constructedRegistryAdmin, () =>
+            Option.fromNullishOr(getWorkerRegistryAdmin(registry)),
+          ),
+        ),
+      ),
+    );
 
   const workerCheckIn: WorkerHttpHandler["Service"]["workerCheckIn"] = Effect.fn(
     "WorkerHttpHandler.workerCheckIn",
@@ -271,12 +384,93 @@ const make = Effect.gen(function* () {
       const manifest = manifestOpt.value;
 
       yield* auth.requireProjectAllowed(worker, manifest.projectId);
-      yield* auth.verifyActiveLeaseToken({
-        workerId,
-        projectId: manifest.projectId,
-        stepId: manifest.stepId,
-        leaseTokenHeader: input.leaseTokenHeader,
-      });
+
+      // R2-S2-06: Scope bundle GET active-lease verification strictly to (requestId, stepId, projectId).
+      const parsedToken = parseLeaseTokenHeader(input.leaseTokenHeader);
+      if (parsedToken === null) {
+        return yield* new WorkerAuthHttpError({
+          status: 401,
+          code: "missing_lease_token",
+          message: "Missing or invalid x-factory-lease-token header.",
+        });
+      }
+      const activeLeases = yield* leases
+        .listLeases({
+          workerId,
+          projectId: manifest.projectId,
+          requestId: manifest.requestId,
+          activeOnly: true,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new WorkerAuthHttpError({
+                status: 500,
+                code: "lease_store_error",
+                message: error.message,
+              }),
+          ),
+        );
+      let matchedLease: LeaseRecord | undefined;
+      switch (parsedToken.kind) {
+        case "lease_and_fence":
+          matchedLease = activeLeases.find(
+            (lease) =>
+              lease.requestId === manifest.requestId &&
+              lease.stepId === manifest.stepId &&
+              lease.leaseId === parsedToken.leaseId &&
+              lease.fenceToken === parsedToken.fenceToken,
+          );
+          break;
+        case "fence_only":
+          matchedLease = activeLeases.find(
+            (lease) =>
+              lease.requestId === manifest.requestId &&
+              lease.stepId === manifest.stepId &&
+              lease.fenceToken === parsedToken.fenceToken,
+          );
+          break;
+        case "lease_id_only":
+          matchedLease = activeLeases.find(
+            (lease) =>
+              lease.requestId === manifest.requestId &&
+              lease.stepId === manifest.stepId &&
+              lease.leaseId === parsedToken.leaseId,
+          );
+          break;
+      }
+      if (matchedLease === undefined) {
+        return yield* new WorkerAuthHttpError({
+          status: 403,
+          code: "invalid_lease_token",
+          message: `No active lease matches the provided lease token for worker ${workerId}, request ${manifest.requestId}, step ${manifest.stepId}.`,
+        });
+      }
+      const getFenceCheck = yield* leases
+        .verifyActiveFence({
+          stepId: matchedLease.stepId,
+          attemptId: matchedLease.attemptId,
+          fenceToken: matchedLease.fenceToken,
+          workerId,
+          ...({ requestId: manifest.requestId } as object),
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new WorkerAuthHttpError({
+                status: 500,
+                code: "lease_store_error",
+                message: error.message,
+              }),
+          ),
+        );
+      if (!getFenceCheck.valid) {
+        return yield* new WorkerAuthHttpError({
+          status: getFenceCheck.reason === "worker_revoked" ? 403 : 409,
+          code: getFenceCheck.reason ?? "stale_fence",
+          message: getFenceCheck.message ?? "Lease token is no longer active.",
+        });
+      }
 
       const bundle = yield* checkpoints.readDiffBundle(input.checkpointId);
       return {
@@ -312,12 +506,70 @@ const make = Effect.gen(function* () {
         ),
       );
 
-      const activeLease = yield* auth.verifyActiveLeaseForStep({
-        workerId,
-        stepId: body.stepId,
-        attemptId: body.attemptId,
-        leaseFenceHeader: input.leaseFenceHeader,
-      });
+      // R2-S2-06: Scope bundle PUT active-lease verification strictly to (requestId, stepId, attemptId, fenceToken).
+      const fenceToken = parseLeaseFenceHeader(input.leaseFenceHeader);
+      if (fenceToken === null) {
+        return yield* new WorkerAuthHttpError({
+          status: 400,
+          code: "invalid_lease_fence",
+          message: "Missing or invalid x-factory-lease-fence header (expected positive integer).",
+        });
+      }
+      const activePutLeases = yield* leases
+        .listLeases({
+          workerId,
+          ...(body.requestId === undefined ? {} : { requestId: body.requestId }),
+          activeOnly: true,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new WorkerAuthHttpError({
+                status: 500,
+                code: "lease_store_error",
+                message: error.message,
+              }),
+          ),
+        );
+      const activeLease = activePutLeases.find(
+        (lease) =>
+          lease.stepId === body.stepId &&
+          lease.attemptId === body.attemptId &&
+          lease.fenceToken === fenceToken &&
+          (body.requestId === undefined || lease.requestId === body.requestId),
+      );
+      if (activeLease === undefined) {
+        return yield* new WorkerAuthHttpError({
+          status: 409,
+          code: "stale_fence",
+          message: `No active lease found for worker ${workerId} on step ${body.stepId} with fence ${fenceToken}.`,
+        });
+      }
+      const putFenceCheck = yield* leases
+        .verifyActiveFence({
+          stepId: activeLease.stepId,
+          attemptId: activeLease.attemptId,
+          fenceToken,
+          workerId,
+          ...({ requestId: activeLease.requestId } as object),
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new WorkerAuthHttpError({
+                status: 500,
+                code: "lease_store_error",
+                message: error.message,
+              }),
+          ),
+        );
+      if (!putFenceCheck.valid) {
+        return yield* new WorkerAuthHttpError({
+          status: putFenceCheck.reason === "worker_revoked" ? 403 : 409,
+          code: putFenceCheck.reason ?? "stale_fence",
+          message: putFenceCheck.message ?? `Stale or inactive lease fence ${fenceToken}.`,
+        });
+      }
       yield* auth.requireProjectAllowed(worker, activeLease.projectId);
       if (
         (body.projectId !== undefined && body.projectId !== activeLease.projectId) ||
@@ -370,11 +622,196 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const handleAcquireLease: WorkerHttpHandler["Service"]["handleAcquireLease"] = Effect.fn(
+    "WorkerHttpHandler.handleAcquireLease",
+  )(function* (input) {
+    return yield* Effect.gen(function* () {
+      const { worker } = yield* auth.authenticateWorker(input.workerId, input.authorizationHeader);
+      const body = yield* decodeAcquireLeaseBody(input.body).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkerAuthHttpError({
+              status: 400,
+              code: "invalid_body",
+              message: `Invalid acquire lease payload: ${String(cause)}`,
+            }),
+        ),
+      );
+      yield* auth.requireProjectAllowed(worker, body.projectId);
+      const lease = yield* leases.acquire({
+        workerId: input.workerId,
+        projectId: body.projectId,
+        requestId: body.requestId,
+        runId: body.runId,
+        stepId: body.stepId,
+        attemptId: body.attemptId,
+        slotId: body.slotId,
+        poolKind: body.poolKind,
+        emitterId: body.emitterId,
+        emitterEpoch: body.emitterEpoch,
+        ttlMs: body.ttlMs,
+      });
+      return {
+        _tag: "Json" as const,
+        status: 200,
+        body: { lease },
+      };
+    }).pipe(
+      Effect.catchTags({
+        WorkerAuthHttpError: (error) => Effect.succeed(fromAuthError(error)),
+        LeasePortError: (error) => Effect.succeed(fromLeaseError(error)),
+      }),
+    );
+  });
+
+  const handleReleaseLease: WorkerHttpHandler["Service"]["handleReleaseLease"] = Effect.fn(
+    "WorkerHttpHandler.handleReleaseLease",
+  )(function* (input) {
+    return yield* Effect.gen(function* () {
+      yield* auth.authenticateWorker(input.workerId, input.authorizationHeader);
+      const body = yield* decodeReleaseLeaseBody(input.body).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkerAuthHttpError({
+              status: 400,
+              code: "invalid_body",
+              message: `Invalid release lease payload: ${String(cause)}`,
+            }),
+        ),
+      );
+      const lease = yield* leases.release({
+        leaseId: body.leaseId,
+        workerId: input.workerId,
+        fenceToken: body.fenceToken,
+      });
+      return {
+        _tag: "Json" as const,
+        status: 200,
+        body: { lease },
+      };
+    }).pipe(
+      Effect.catchTags({
+        WorkerAuthHttpError: (error) => Effect.succeed(fromAuthError(error)),
+        LeasePortError: (error) => Effect.succeed(fromLeaseError(error)),
+      }),
+    );
+  });
+
+  const handleRequestSlot: WorkerHttpHandler["Service"]["handleRequestSlot"] = Effect.fn(
+    "WorkerHttpHandler.handleRequestSlot",
+  )(function* (input) {
+    return yield* Effect.gen(function* () {
+      const { worker } = yield* auth.authenticateWorker(input.workerId, input.authorizationHeader);
+      const body = yield* decodeRequestSlotBody(input.body).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkerAuthHttpError({
+              status: 400,
+              code: "invalid_body",
+              message: `Invalid request slot payload: ${String(cause)}`,
+            }),
+        ),
+      );
+      yield* auth.requireProjectAllowed(worker, body.projectId);
+      const schedulerOpt = yield* resolveScheduler();
+      if (Option.isNone(schedulerOpt)) {
+        return httpError(503, "scheduler_unavailable", "Fleet scheduler is not mounted.");
+      }
+      const result = yield* schedulerOpt.value.requestSlot({
+        projectId: body.projectId,
+        requestId: body.requestId,
+        runId: body.runId,
+        stepId: body.stepId,
+        requiredPool: body.requiredPool,
+        requiredCapabilities: body.requiredCapabilities,
+        ...(body.preferredWorkerId === undefined
+          ? { preferredWorkerId: input.workerId }
+          : { preferredWorkerId: body.preferredWorkerId }),
+        ...(body.graceWindowMs === undefined ? {} : { graceWindowMs: body.graceWindowMs }),
+        ...(body.requiredIsolationMode === undefined
+          ? {}
+          : { requiredIsolationMode: body.requiredIsolationMode }),
+      });
+      return {
+        _tag: "Json" as const,
+        status: 200,
+        body: { result },
+      };
+    }).pipe(
+      Effect.catchTags({
+        WorkerAuthHttpError: (error) => Effect.succeed(fromAuthError(error)),
+        SchedulerPortError: (error) => Effect.succeed(fromSchedulerError(error)),
+      }),
+    );
+  });
+
+  const handleConfirmWipe: WorkerHttpHandler["Service"]["handleConfirmWipe"] = Effect.fn(
+    "WorkerHttpHandler.handleConfirmWipe",
+  )(function* (input) {
+    return yield* Effect.gen(function* () {
+      const bearerToken = extractBearerToken(input.authorizationHeader);
+      if (bearerToken === null) {
+        return yield* new WorkerAuthHttpError({
+          status: 401,
+          code: "unauthorized",
+          message: "Missing or malformed Authorization: Bearer <token> header.",
+        });
+      }
+      const body = yield* decodeConfirmWipeBody(input.body).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkerAuthHttpError({
+              status: 400,
+              code: "invalid_body",
+              message: `Invalid confirm wipe payload: ${String(cause)}`,
+            }),
+        ),
+      );
+      const adminOpt = yield* resolveRegistryAdmin();
+      if (Option.isSome(adminOpt)) {
+        const wipe = yield* adminOpt.value.confirmWorkspaceWipe({
+          workerId: input.workerId,
+          bearerToken,
+          verifiedClean: body.verifiedClean,
+          ...(body.note === undefined ? {} : { note: body.note }),
+        });
+        return {
+          _tag: "Json" as const,
+          status: 200,
+          body: { wipe },
+        };
+      }
+      // Fallback for fake registry implementations without admin handle: require valid non-revoked auth.
+      yield* auth.authenticateWorker(input.workerId, input.authorizationHeader, {
+        requiredKind: "enrollment",
+      });
+      const wipe = yield* registry.recordWorkspaceWipe({
+        workerId: input.workerId,
+        verifiedClean: body.verifiedClean,
+        ...(body.note === undefined ? {} : { note: body.note }),
+      });
+      return {
+        _tag: "Json" as const,
+        status: 200,
+        body: { wipe },
+      };
+    }).pipe(
+      Effect.catchTags({
+        WorkerAuthHttpError: (error) => Effect.succeed(fromAuthError(error)),
+        WorkerRegistryError: (error) => Effect.succeed(fromRegistryError(error)),
+      }),
+    );
+  });
+
   return WorkerHttpHandler.of({
     workerCheckIn,
     workerLeaseHeartbeat,
     getCheckpointBundle,
     putCheckpointBundle,
+    handleAcquireLease,
+    handleReleaseLease,
+    handleRequestSlot,
+    handleConfirmWipe,
   });
 });
 
@@ -394,6 +831,10 @@ export const gatewayLayer: Layer.Layer<C1WorkerHttpGateway, never, WorkerHttpHan
         workerLeaseHeartbeat: handler.workerLeaseHeartbeat,
         getCheckpointBundle: handler.getCheckpointBundle,
         putCheckpointBundle: handler.putCheckpointBundle,
+        handleAcquireLease: handler.handleAcquireLease,
+        handleReleaseLease: handler.handleReleaseLease,
+        handleRequestSlot: handler.handleRequestSlot,
+        handleConfirmWipe: handler.handleConfirmWipe,
       });
     }),
   );

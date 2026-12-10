@@ -53,6 +53,30 @@ const DEFAULT_ACTIONS_BY_ROLE = new Map<FactoryProjectRole, ReadonlyArray<Projec
   DEFAULT_ORG_ROLE_POLICIES.map((rule) => [rule.role, [...rule.allowedActions]]),
 );
 
+const CORE_OWNER_ACTIONS: ReadonlyArray<ProjectAccessAction> = [
+  "read_request",
+  "steer",
+  "approve",
+  "read_artifact",
+  "read_snapshot",
+  "manage_fleet",
+  "author_workflow",
+  "publish_workflow",
+  "remove_approval_gate",
+  "edit_prompt_templates",
+];
+
+export interface SetProjectPolicyEngineInput extends SetProjectPolicyInput {
+  /** Optional caller role to enforce non-escalation when delegating actions. */
+  readonly actorRole?: FactoryProjectRole;
+}
+
+/** Optional ambient caller role for policy-mutation non-escalation checks via `OrgRolePolicyPort`. */
+export class OrgPolicyActorRole extends Context.Reference<FactoryProjectRole | undefined>(
+  "t3/factory/org/policies/OrgRolePolicyEngine/OrgPolicyActorRole",
+  { defaultValue: () => undefined },
+) {}
+
 interface DefaultPolicyRow {
   readonly role: FactoryProjectRole;
   readonly allowed_actions_json: string;
@@ -97,7 +121,10 @@ const sha256Hex = (value: string): string =>
  */
 export class OrgRolePolicyEngine extends Context.Service<
   OrgRolePolicyEngine,
-  OrgRolePolicyPort["Service"] & {
+  Omit<OrgRolePolicyPort["Service"], "setProjectPolicy"> & {
+    readonly setProjectPolicy: (
+      input: SetProjectPolicyEngineInput,
+    ) => Effect.Effect<OrgProjectPolicyOverride, OrgRolePolicyPortError>;
     readonly getEffectiveRoleActions: (
       projectId: ProjectId,
       role: FactoryProjectRole,
@@ -314,9 +341,9 @@ const make = Effect.fn("OrgRolePolicyEngine.make")(function* (
     } satisfies AuthorizeOrgActionResult;
   });
 
-  const setProjectPolicy: OrgRolePolicyPort["Service"]["setProjectPolicy"] = Effect.fn(
+  const setProjectPolicy: OrgRolePolicyEngine["Service"]["setProjectPolicy"] = Effect.fn(
     "OrgRolePolicyEngine.setProjectPolicy",
-  )(function* (input: SetProjectPolicyInput) {
+  )(function* (input: SetProjectPolicyEngineInput) {
     if (!isFactoryProjectRole(input.role)) {
       return yield* new OrgRolePolicyPortError({
         reason: "invalid_input",
@@ -335,6 +362,65 @@ const make = Effect.fn("OrgRolePolicyEngine.make")(function* (
     const dedupedActions = [...new Set(input.allowedActions)].toSorted((a, b) =>
       a.localeCompare(b),
     );
+
+    // R2-S3-02: `remove_approval_gate` is strictly owner-only and non-delegable to any other role.
+    if (input.role !== "owner" && dedupedActions.includes("remove_approval_gate")) {
+      return yield* new OrgRolePolicyPortError({
+        reason: "not_permitted",
+        message: `Action "remove_approval_gate" is owner-only and cannot be granted to role "${input.role}".`,
+      });
+    }
+
+    // R2-S3-02: Core owner actions cannot be stripped from the `owner` role (prevents emptying owner).
+    if (input.role === "owner") {
+      const missingCore = CORE_OWNER_ACTIONS.filter((action) => !dedupedActions.includes(action));
+      if (missingCore.length > 0) {
+        return yield* new OrgRolePolicyPortError({
+          reason: "not_permitted",
+          message: `Cannot remove core owner actions from role "owner": ${missingCore.join(", ")}.`,
+        });
+      }
+    }
+
+    // R2-S3-02: Enforce non-escalation — callers cannot grant any action they do not hold themselves.
+    const explicitActorRole = input.actorRole ?? (yield* OrgPolicyActorRole);
+    if (explicitActorRole !== undefined) {
+      if (!isFactoryProjectRole(explicitActorRole)) {
+        return yield* new OrgRolePolicyPortError({
+          reason: "invalid_input",
+          message: `Unknown actorRole: ${String(explicitActorRole)}`,
+        });
+      }
+      const callerActions = new Set(
+        yield* getEffectiveRoleActions(input.projectId, explicitActorRole),
+      );
+      const unheld = dedupedActions.filter((action) => !callerActions.has(action));
+      if (unheld.length > 0) {
+        return yield* new OrgRolePolicyPortError({
+          reason: "not_permitted",
+          message: `Actor role "${explicitActorRole}" cannot grant actions it does not hold: ${unheld.join(", ")}.`,
+        });
+      }
+    } else {
+      const resolvedCaller = yield* resolveActorProjectRoles(input.actorId, input.projectId);
+      if (!resolvedCaller.globalOperator && resolvedCaller.roles.length > 0) {
+        const callerActions = new Set<ProjectAccessAction>();
+        for (const role of resolvedCaller.roles) {
+          const actions = yield* getEffectiveRoleActions(input.projectId, role);
+          for (const action of actions) {
+            callerActions.add(action);
+          }
+        }
+        const unheld = dedupedActions.filter((action) => !callerActions.has(action));
+        if (unheld.length > 0) {
+          return yield* new OrgRolePolicyPortError({
+            reason: "not_permitted",
+            message: `Actor ${input.actorId} cannot grant actions it does not hold on project ${input.projectId}: ${unheld.join(", ")}.`,
+          });
+        }
+      }
+    }
+
     const actionsJson = yield* encodeAllowedActionsJson(dedupedActions).pipe(
       Effect.mapError(mapPolicyStoreError("Encode project policy override actions")),
     );

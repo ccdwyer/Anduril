@@ -404,11 +404,15 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               LIMIT 1
             `;
 
-            // S2-13: Coalesce Sentry event webhooks (`initial:issue:<incidentKey>`) with Sentry poll
-            // items (`initial:<firstSeenIso>`) in either arrival order into a single work item.
+            // S2-13 & R2-S2-15: Source-agnostic poll/webhook coalescing for initial fallback keys
+            // (handles both Sentry `initial:issue:<incidentKey>` and Bugsnag `initial:error:<incidentKey>`)
+            // against timestamp-keyed `initial:<iso>` items in either arrival order.
             if (existingRows[0] === undefined && item.trigger === "first_seen") {
-              const issueFallbackOccurrenceKey = `initial:issue:${item.incidentKey}`;
-              if (item.occurrenceKey === issueFallbackOccurrenceKey) {
+              const issueFallbackKey = `initial:issue:${item.incidentKey}`;
+              const errorFallbackKey = `initial:error:${item.incidentKey}`;
+              const isFallbackKey =
+                item.occurrenceKey === issueFallbackKey || item.occurrenceKey === errorFallbackKey;
+              if (isFallbackKey) {
                 existingRows = yield* sql<WorkItemRow>`
                   SELECT
                     work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
@@ -434,7 +438,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
                   WHERE project_id = ${item.projectId}
                     AND source = ${item.source}
                     AND incident_key = ${item.incidentKey}
-                    AND occurrence_key = ${issueFallbackOccurrenceKey}
+                    AND occurrence_key IN (${issueFallbackKey}, ${errorFallbackKey})
                     AND trigger_kind = 'first_seen'
                   LIMIT 1
                 `;

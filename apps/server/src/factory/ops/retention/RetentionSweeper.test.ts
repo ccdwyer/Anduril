@@ -1,5 +1,8 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 test digests.
+// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 test digests & disk file removal verification.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { ArtifactId, ProjectId, SteeringAuthorId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
@@ -17,7 +20,11 @@ import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.
 import { runFactorySnapshotMigrations } from "../../evidence/snapshots/SnapshotMigrations.ts";
 import { layer as auditLogLayer } from "../audit/AuditLogStore.ts";
 import { runComplianceMigrations } from "../audit/ComplianceMigrations.ts";
-import { layer as retentionSweeperLayer, RetentionSweeper } from "./RetentionSweeper.ts";
+import {
+  layer as retentionSweeperLayer,
+  layerWith as retentionSweeperLayerWith,
+  RetentionSweeper,
+} from "./RetentionSweeper.ts";
 
 const sha = (input: string) => NodeCrypto.createHash("sha256").update(input).digest("hex");
 const MS_PER_DAY = 86_400_000;
@@ -209,6 +216,75 @@ describe("RetentionSweeper", () => {
         assert.isTrue(yield* blobController.service.hasBlob(shaA));
         assert.isTrue(yield* blobController.service.hasBlob(shaB));
       }).pipe(Effect.provide(testLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S3-03 & R2-S3-08: layerWith({ snapshotsDir, evidenceDir }) removes expired snapshot and artifact files on disk",
+    () => {
+      const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-sweep-disk-"));
+      const snapshotsDir = NodePath.join(tmpDir, "snapshots");
+      const evidenceDir = NodePath.join(tmpDir, "evidence");
+      NodeFS.mkdirSync(NodePath.join(snapshotsDir, "run-disk-1"), { recursive: true });
+      NodeFS.mkdirSync(evidenceDir, { recursive: true });
+
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const sweeper = retentionSweeperLayerWith({ snapshotsDir, evidenceDir }).pipe(
+        Layer.provide(sqlite),
+      );
+      const testLayer = Layer.mergeAll(sqlite, sweeper);
+
+      return Effect.ensuring(
+        Effect.gen(function* () {
+          yield* runComplianceMigrations();
+          yield* runFactorySnapshotMigrations();
+          yield* runFactoryEvidenceMigrations();
+
+          const sql = yield* SqlClient.SqlClient;
+          const service = yield* RetentionSweeper;
+          const proj = ProjectId.make("proj-disk-sweep");
+          const nowMs = 100 * MS_PER_DAY;
+
+          const snapSha = sha("disk-snap-bytes");
+          const snapRelPath = NodePath.join("run-disk-1", `${snapSha}.png`);
+          const snapFullPath = NodePath.join(snapshotsDir, snapRelPath);
+          NodeFS.writeFileSync(snapFullPath, new Uint8Array([1, 2, 3]));
+
+          const artSha = sha("disk-art-bytes");
+          const artFullPath = NodePath.join(evidenceDir, artSha);
+          NodeFS.writeFileSync(artFullPath, new Uint8Array([4, 5, 6]));
+
+          yield* sql`
+            INSERT INTO factory_snapshots (
+              snapshot_id, request_id, run_id, project_id, captured_at_ms, trigger,
+              source_identity, frame_sha256, bytes, mime_type, rel_path, expires_at_ms
+            ) VALUES (
+              'snap-disk-1', 'req-1', 'run-disk-1', ${proj}, ${nowMs - 20 * MS_PER_DAY}, 'sampler_30s',
+              'web', ${snapSha}, 3, 'image/png', ${snapRelPath}, ${nowMs - MS_PER_DAY}
+            )
+          `;
+          yield* sql`
+            INSERT INTO factory_evidence_artifacts (
+              artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+              head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+              kind, mime_type, bytes, rel_path, recorded_at_ms
+            ) VALUES (
+              'art-disk-1', 'req-1', 'run-disk-1', 'step-1', 'att-1', 'crit-1', 'b-1',
+              'rev-1', 'tc-1', ${artSha}, 1, '["pm-1"]', 'screenshot', 'image/png',
+              3, ${artSha}, ${nowMs - 100 * MS_PER_DAY}
+            )
+          `;
+
+          const snapRes = yield* service.sweepExpiredSnapshots(nowMs, proj);
+          assert.deepStrictEqual(snapRes.sweptSnapshotIds, ["snap-disk-1"]);
+          assert.isFalse(NodeFS.existsSync(snapFullPath));
+
+          const artRes = yield* service.sweepExpiredArtifacts({ projectId: proj, nowMs });
+          assert.deepStrictEqual(artRes.sweptArtifactIds, [ArtifactId.make("art-disk-1")]);
+          assert.isFalse(NodeFS.existsSync(artFullPath));
+        }).pipe(Effect.provide(testLayer)),
+        Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+      );
     },
   );
 });

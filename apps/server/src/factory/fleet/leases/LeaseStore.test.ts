@@ -270,3 +270,128 @@ it.effect(
     }).pipe(Effect.provide(makeTestLayer(() => currentMs)));
   },
 );
+
+it.effect(
+  "R2-S2-06: two concurrent requests running the same step:implement acquire independent leases and fences cleanly",
+  () => {
+    const currentMs = 1_700_000_000_000;
+    return Effect.gen(function* () {
+      yield* runFleetMigrations();
+      const registry = yield* WorkerRegistryPort;
+      const leases = yield* LeasePort;
+
+      const projectAlpha = ProjectId.make("project-alpha");
+      const projectBeta = ProjectId.make("project-beta");
+      const sharedStepId = FactoryStepId.make("step:implement");
+
+      const w1 = yield* registry.enroll({
+        workerId: WorkerId.make("worker-req-a"),
+        hostName: "mac-a.local",
+        os: "macos",
+        capabilities: ["os.macos"],
+        interactiveSlotsTotal: 1,
+        headlessSlotsTotal: 1,
+      });
+      const w2 = yield* registry.enroll({
+        workerId: WorkerId.make("worker-req-b"),
+        hostName: "mac-b.local",
+        os: "macos",
+        capabilities: ["os.macos"],
+        interactiveSlotsTotal: 1,
+        headlessSlotsTotal: 1,
+      });
+
+      const reqA = FactoryRequestId.make("req:concurrent-a");
+      const reqB = FactoryRequestId.make("req:concurrent-b");
+
+      const leaseA = yield* leases.acquire({
+        workerId: w1.worker.workerId,
+        projectId: projectAlpha,
+        requestId: reqA,
+        runId: FactoryRunId.make("run:a"),
+        stepId: sharedStepId,
+        attemptId: FactoryAttemptId.make("att:a:1"),
+        slotId: SlotId.make("slot:a:1"),
+        poolKind: "headless",
+        emitterId: FactoryEmitterId.make("emit:a"),
+        emitterEpoch: FactoryEmitterEpoch.make(1),
+        ttlMs: 30_000,
+      });
+      const leaseB = yield* leases.acquire({
+        workerId: w2.worker.workerId,
+        projectId: projectBeta,
+        requestId: reqB,
+        runId: FactoryRunId.make("run:b"),
+        stepId: sharedStepId,
+        attemptId: FactoryAttemptId.make("att:b:1"),
+        slotId: SlotId.make("slot:b:1"),
+        poolKind: "headless",
+        emitterId: FactoryEmitterId.make("emit:b"),
+        emitterEpoch: FactoryEmitterEpoch.make(1),
+        ttlMs: 30_000,
+      });
+
+      // Both requests hold independent active leases with fence 1!
+      assert.strictEqual(leaseA.fenceToken, 1);
+      assert.strictEqual(leaseB.fenceToken, 1);
+      assert.notStrictEqual(leaseA.leaseId, leaseB.leaseId);
+
+      // Same request still enforces at-most-1 active lease on step:implement.
+      const dupA = yield* leases
+        .acquire({
+          workerId: w2.worker.workerId,
+          projectId: projectAlpha,
+          requestId: reqA,
+          runId: FactoryRunId.make("run:a"),
+          stepId: sharedStepId,
+          attemptId: FactoryAttemptId.make("att:a:2"),
+          slotId: SlotId.make("slot:a:2"),
+          poolKind: "headless",
+          emitterId: FactoryEmitterId.make("emit:a2"),
+          emitterEpoch: FactoryEmitterEpoch.make(1),
+          ttlMs: 30_000,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(dupA.reason, "lease_conflict");
+
+      // Releasing reqA and re-acquiring increments ONLY reqA's fence to 2 while reqB stays at 1.
+      yield* leases.release({
+        leaseId: leaseA.leaseId,
+        workerId: w1.worker.workerId,
+        fenceToken: leaseA.fenceToken,
+      });
+      const leaseA2 = yield* leases.acquire({
+        workerId: w1.worker.workerId,
+        projectId: projectAlpha,
+        requestId: reqA,
+        runId: FactoryRunId.make("run:a"),
+        stepId: sharedStepId,
+        attemptId: FactoryAttemptId.make("att:a:2"),
+        slotId: SlotId.make("slot:a:1"),
+        poolKind: "headless",
+        emitterId: FactoryEmitterId.make("emit:a"),
+        emitterEpoch: FactoryEmitterEpoch.make(2),
+        ttlMs: 30_000,
+      });
+      assert.strictEqual(leaseA2.fenceToken, 2);
+
+      // Both active fences verify cleanly when scoped by request/attempt.
+      const checkA2 = yield* leases.verifyActiveFence({
+        stepId: sharedStepId,
+        attemptId: leaseA2.attemptId,
+        fenceToken: leaseA2.fenceToken,
+        workerId: w1.worker.workerId,
+        ...({ requestId: reqA } as object),
+      });
+      const checkB1 = yield* leases.verifyActiveFence({
+        stepId: sharedStepId,
+        attemptId: leaseB.attemptId,
+        fenceToken: leaseB.fenceToken,
+        workerId: w2.worker.workerId,
+        ...({ requestId: reqB } as object),
+      });
+      assert.isTrue(checkA2.valid);
+      assert.isTrue(checkB1.valid);
+    }).pipe(Effect.provide(makeTestLayer(() => currentMs)));
+  },
+);

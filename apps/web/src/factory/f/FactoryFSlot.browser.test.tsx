@@ -28,7 +28,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { FactoryFSlot } from "./FactoryFSlot";
+import { canRollbackImprovementCanary, FactoryFSlot } from "./FactoryFSlot";
 
 const queryState = vi.hoisted(() => ({
   calls: 0,
@@ -389,5 +389,67 @@ describe("FactoryFSlot (Wave 2 integration)", () => {
     );
     expect(screen.getByTestId("improvement-rollback-status").query()).toBeNull();
     expect(screen.container.textContent).not.toContain("Manual canary rollback submitted.");
+  });
+
+  it("R2-S4-24 & R2-S4-25: restricts manual rollback to owner/operator and resets local state on projectId change", async () => {
+    expect(canRollbackImprovementCanary(["owner"])).toBe(true);
+    expect(canRollbackImprovementCanary(["operator"])).toBe(true);
+    expect(canRollbackImprovementCanary(["workflow_admin"])).toBe(false);
+    expect(canRollbackImprovementCanary(["pm"])).toBe(false);
+    expect(canRollbackImprovementCanary(undefined)).toBe(false);
+
+    resetMockState();
+    queryState.clustersData = { clusters: SAMPLE_CLUSTERS };
+    improvementRpcMocks.rollbackImprovementCanary.mockResolvedValue(
+      AsyncResult.success({
+        rollout: {
+          ...SAMPLE_ROLLOUT,
+          status: "manual_rolled_back",
+          rollbackReason: "Rolled back on project alpha",
+          endedAtMs: 7_500,
+        },
+      }),
+    );
+
+    const screen = await render(
+      <FactoryFSlot
+        environmentId={ENV_ID}
+        projectId={PROJECT_ID}
+        actorRoles={["owner"]}
+        defaultOpen
+        defaultTab="improvement"
+        proposal={SAMPLE_PROPOSAL}
+        evalReport={SAMPLE_EVAL}
+        rollout={SAMPLE_ROLLOUT}
+      />,
+    );
+
+    await userEvent.type(
+      screen.getByTestId("improvement-rollback-reason-input"),
+      "Rolled back on project alpha",
+    );
+    await userEvent.click(screen.getByTestId("improvement-rollback-button"));
+    await expect
+      .element(screen.getByTestId("improvement-canary-status-badge"))
+      .toHaveTextContent("manual_rolled_back");
+
+    // Switching projectId resets updatedRollout so stale project-alpha state does not leak!
+    const projectBeta = ProjectId.make("project-beta");
+    await screen.rerender(
+      <FactoryFSlot
+        environmentId={ENV_ID}
+        projectId={projectBeta}
+        actorRoles={["owner"]}
+        defaultOpen
+        defaultTab="improvement"
+        proposal={SAMPLE_PROPOSAL}
+        evalReport={SAMPLE_EVAL}
+        rollout={SAMPLE_ROLLOUT}
+      />,
+    );
+    await expect
+      .element(screen.getByTestId("improvement-canary-status-badge"))
+      .toHaveTextContent("active");
+    await screen.unmount();
   });
 });

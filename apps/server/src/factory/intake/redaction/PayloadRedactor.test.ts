@@ -142,4 +142,24 @@ describe("C2-8 PayloadRedactor", () => {
       assert.isAbove(viaService.externalPayloadRef.redactedFieldCount, 0);
     }).pipe(Effect.provide(layer)),
   );
+
+  it("R2-S2-09: redacts 40 KB adversarial dotted input in linear time (< 50 ms)", () => {
+    const adversarial = "a.".repeat(20_000);
+    // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- R2-S2-09 ReDoS regression timing bound (< 50 ms on 40 KB input)
+    const t0 = performance.now();
+    const res = redactPayload({
+      summary: `${adversarial} alice@example.com`,
+      sourceRecordUrl: null,
+      vendorEventId: null,
+      rawPayload: { blob: adversarial },
+    });
+    // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- R2-S2-09 ReDoS regression timing bound (< 50 ms on 40 KB input)
+    const elapsedMs = performance.now() - t0;
+    assert.isBelow(
+      elapsedMs,
+      50,
+      `Expected 40 KB adversarial redaction to complete in < 50 ms (took ${elapsedMs.toFixed(1)} ms)`,
+    );
+    assert.isFalse(res.redactedSummary.includes("alice@example.com"));
+  });
 });

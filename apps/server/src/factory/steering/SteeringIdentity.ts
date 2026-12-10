@@ -20,14 +20,16 @@ import type { FactoryControlRole } from "./FactoryDrainControl.ts";
  */
 const ENVIRONMENT_OWNER = SteeringAuthorId.make("environment-owner");
 
+export type SteeringIdentitySession = Pick<AuthenticatedSession, "scopes" | "subject"> & {
+  readonly sessionId?: AuthenticatedSession["sessionId"] | undefined;
+};
+
 /** Who acts in steering. The one lookup a per-person identity replaces; never the client's word. */
 export class SteeringIdentity extends Context.Service<
   SteeringIdentity,
   {
     /** Null: the session may read but not send, resolve or stop. */
-    readonly actorOf: (
-      session: Pick<AuthenticatedSession, "scopes" | "subject">,
-    ) => SteeringAuthorId | null;
+    readonly actorOf: (session: SteeringIdentitySession) => SteeringAuthorId | null;
     readonly projectOwner: (requestId: FactoryRequestId) => SteeringAuthorId | null;
     readonly requestPm: (requestId: FactoryRequestId) => SteeringAuthorId | null;
     /** Fable Q5 (b): who may set the factory-wide control; null may not. */
@@ -52,9 +54,7 @@ export const layer = Layer.succeed(
 
 export interface LayerFromProjectRolesOptions {
   /** Optional synchronous overrides backed by an in-memory role cache for async SQLite stores. */
-  readonly resolvePrincipalSync?: (
-    session: Pick<AuthenticatedSession, "scopes" | "subject">,
-  ) => ProjectPrincipal | null;
+  readonly resolvePrincipalSync?: (session: SteeringIdentitySession) => ProjectPrincipal | null;
   readonly resolveProjectOwnerSync?: (requestId: FactoryRequestId) => SteeringAuthorId | null;
   readonly resolveRequestPmSync?: (requestId: FactoryRequestId) => SteeringAuthorId | null;
   readonly resolveControlRoleSync?: (actor: SteeringAuthorId) => FactoryControlRole | null;

@@ -27,6 +27,16 @@ export interface PreviewRevisionContext {
   readonly buildId: string;
 }
 
+function isSafeHttpPreviewUrl(rawUrl: string | null | undefined): rawUrl is string {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export interface PreviewCardListProps {
   readonly cards: ReadonlyArray<PreviewCard>;
   readonly onReconcile?: (cardId: PreviewCardId) => void | Promise<void>;
@@ -116,14 +126,15 @@ export function PreviewCardList(props: PreviewCardListProps) {
       ) : (
         <div className="space-y-2.5">
           {cards.map((card) => {
+            const safePreviewUrl = isSafeHttpPreviewUrl(card.previewUrl) ? card.previewUrl : null;
             const isDeviceInstallable =
               card.state === "ready" &&
-              card.previewUrl !== null &&
+              safePreviewUrl !== null &&
               (card.artifactKind === "ios_device_build" ||
                 card.artifactKind === "eas_compatible_update");
             const isWebReady =
               card.state === "ready" &&
-              card.previewUrl !== null &&
+              safePreviewUrl !== null &&
               card.artifactKind === "web_preview";
             const isReconciling = reconcilingCardId === card.cardId;
 
@@ -226,10 +237,10 @@ export function PreviewCardList(props: PreviewCardListProps) {
                 </dl>
 
                 {/* Ready links & QR code for eligible iOS device preview */}
-                {isWebReady ? (
+                {isWebReady && safePreviewUrl !== null ? (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <a
-                      href={card.previewUrl!}
+                      href={safePreviewUrl}
                       target="_blank"
                       rel="noreferrer"
                       data-testid={`preview-open-link-${card.cardId}`}
@@ -238,18 +249,18 @@ export function PreviewCardList(props: PreviewCardListProps) {
                       {gt`Open web preview`}
                     </a>
                     <span className="truncate font-mono text-3xs text-muted-foreground">
-                      {card.previewUrl}
+                      {safePreviewUrl}
                     </span>
                   </div>
                 ) : null}
 
-                {isDeviceInstallable ? (
+                {isDeviceInstallable && safePreviewUrl !== null ? (
                   <div
                     data-testid={`preview-device-install-${card.cardId}`}
                     className="flex flex-wrap items-center gap-3 rounded border border-border bg-background p-2"
                   >
                     <QRCodeSvg
-                      value={card.previewUrl!}
+                      value={safePreviewUrl}
                       size={84}
                       marginSize={2}
                       title={gt`Scan to install iOS device preview`}
@@ -259,7 +270,7 @@ export function PreviewCardList(props: PreviewCardListProps) {
                         {gt`Eligible iOS device install`}
                       </p>
                       <a
-                        href={card.previewUrl!}
+                        href={safePreviewUrl}
                         target="_blank"
                         rel="noreferrer"
                         data-testid={`preview-install-link-${card.cardId}`}

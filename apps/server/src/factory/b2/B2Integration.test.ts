@@ -41,6 +41,7 @@ import { hasPendingMigrations, runMigrations } from "../../persistence/Migration
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import * as ArtifactHttpHandler from "../evidence/artifacts/ArtifactHttpHandler.ts";
 import * as DecisionRpc from "../evidence/decisions/DecisionRpc.ts";
+import { ANDROID_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/android/manifest.ts";
 import { IOS_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/ios/manifest.ts";
 import { WEB_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/web/manifest.ts";
 import { layerLiveWebAccountProvider } from "../plugins/verifiers/web/WebAccountProvider.ts";
@@ -275,7 +276,8 @@ describe("Milestone B2 Wave 2 end-to-end integration", () => {
         const pluginNames = pluginList.plugins.map((manifest) => manifest.name);
         assert.include(pluginNames, WEB_VERIFIER_PLUGIN_NAME);
         assert.include(pluginNames, IOS_VERIFIER_PLUGIN_NAME);
-        assert.strictEqual((yield* plugins.listPlugins({ kind: "verifier" })).length, 2);
+        assert.include(pluginNames, ANDROID_VERIFIER_PLUGIN_NAME);
+        assert.strictEqual((yield* plugins.listPlugins({ kind: "verifier" })).length, 3);
 
         // 3. WebVerifierPlugin against live loopback HTTP server -> 8-binding artifacts + acceptance
         const requestId = FactoryRequestId.make("req:b2-e2e");

@@ -208,4 +208,57 @@ describe("DryRunSandbox (D-8)", () => {
         }
       }),
   );
+
+  it.effect(
+    "R2-S3-20: passes sampleInput into sandbox branch evaluation and follows defaultEdgeTarget when condition is false",
+    () =>
+      Effect.gen(function* () {
+        const branchWorkflow: WorkflowDefinitionV1 = {
+          schemaVersion: 1,
+          workflowId: WF_ID,
+          version: 1,
+          projectId: PROJECT_A,
+          name: "Branch Dry Run",
+          entryNodeId: nodeId("n-branch"),
+          pinnedTemplates: {},
+          nodes: [
+            {
+              nodeId: nodeId("n-branch"),
+              kind: "branch",
+              label: "Fast Path?",
+              conditionExpr: "mode === 'fast'",
+              defaultEdgeTarget: nodeId("n-slow"),
+            },
+            { nodeId: nodeId("n-fast"), kind: "step", label: "Fast Step" },
+            { nodeId: nodeId("n-slow"), kind: "step", label: "Slow Step" },
+          ],
+          edges: [{ edgeId: "e-fast", fromNodeId: nodeId("n-branch"), toNodeId: nodeId("n-fast") }],
+          layout: {},
+        };
+
+        const sandbox = yield* DryRunSandboxPort;
+
+        const fastReport = yield* sandbox.executeDryRun({
+          definition: branchWorkflow,
+          draftOrVersion: { kind: "version", version: 1 },
+          sampleInput: { mode: "fast" },
+        });
+        assert.strictEqual(fastReport.status, "passed");
+        assert.deepStrictEqual(
+          fastReport.stepTraces.map((t) => t.nodeId),
+          [nodeId("n-branch"), nodeId("n-fast")],
+        );
+
+        const slowReport = yield* sandbox.executeDryRun({
+          definition: branchWorkflow,
+          draftOrVersion: { kind: "version", version: 1 },
+          sampleInput: { mode: "thorough" },
+        });
+        assert.strictEqual(slowReport.status, "passed");
+        assert.deepStrictEqual(
+          slowReport.stepTraces.map((t) => t.nodeId),
+          [nodeId("n-branch"), nodeId("n-slow")],
+        );
+      }).pipe(Effect.provide(DryRunSandbox.layer)),
+  );
 });

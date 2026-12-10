@@ -23,8 +23,32 @@ const LOCKFILE_CANDIDATES = [
   "Podfile.lock",
 ] as const;
 
+const FULL_COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
+
 const sha256Hex = (bytes: Uint8Array): string =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+
+const diffTouchesLockfile = (diffBytes: Uint8Array): boolean => {
+  if (diffBytes.byteLength === 0) return false;
+  const text = new TextDecoder().decode(diffBytes);
+  const lockNames: ReadonlyArray<string> = [...LOCKFILE_CANDIDATES, "package.json"];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith("diff --git ") && !line.startsWith("+++ ") && !line.startsWith("--- ")) {
+      continue;
+    }
+    for (const candidate of lockNames) {
+      if (
+        line.includes(` a/${candidate}`) ||
+        line.includes(` b/${candidate}`) ||
+        line.includes(`"a/${candidate}"`) ||
+        line.includes(`"b/${candidate}"`)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
 
 export interface CapturedWorkspaceState {
   readonly sourceCommit: string;
@@ -112,13 +136,19 @@ const make = Effect.gen(function* () {
     cwd: string,
     args: ReadonlyArray<string>,
     checkpointId?: string,
+    env?: Readonly<Record<string, string>>,
   ): Effect.Effect<
     { readonly stdout: Uint8Array; readonly stderr: string; readonly exitCode: number },
     CheckpointPortError
   > =>
     Effect.scoped(
       Effect.gen(function* () {
-        const handle = yield* spawner.spawn(ChildProcess.make("git", [...args], { cwd }));
+        const handle = yield* spawner.spawn(
+          ChildProcess.make("git", [...args], {
+            cwd,
+            ...(env === undefined ? {} : { env, extendEnv: true }),
+          }),
+        );
         const [chunks, stderr, exitCode] = yield* Effect.all(
           [
             Stream.runCollect(handle.stdout),
@@ -246,13 +276,20 @@ const make = Effect.gen(function* () {
           checkpointId,
           tempEnv,
         );
-        return yield* runGitOrFail(
+        const diffRes = yield* runGitBytes(
           workspacePath,
           ["diff", "--binary", "HEAD"],
-          "store",
           checkpointId,
           tempEnv,
         );
+        if (diffRes.exitCode !== 0) {
+          return yield* new CheckpointPortError({
+            reason: "store",
+            ...(checkpointId === undefined ? {} : { checkpointId }),
+            message: `git diff --binary HEAD exited with code ${diffRes.exitCode}: ${diffRes.stderr.trim()}`,
+          });
+        }
+        return diffRes.stdout;
       }),
       fs.remove(tempIndexPath, { force: true }).pipe(Effect.ignore),
     );
@@ -313,11 +350,11 @@ const make = Effect.gen(function* () {
     const headRaw = yield* runGitOrFail(workspacePath, ["rev-parse", "HEAD"], "store");
     const sourceCommit = headRaw.trim();
     const dependencyLockHash = yield* computeDependencyLockHash(workspacePath);
-    const diffRaw = yield* captureDiffIncludingUntracked(workspacePath);
+    const uncommittedDiffBytes = yield* captureDiffIncludingUntracked(workspacePath);
     return {
       sourceCommit,
       dependencyLockHash,
-      uncommittedDiffBytes: new TextEncoder().encode(diffRaw),
+      uncommittedDiffBytes,
     };
   });
 
@@ -326,6 +363,15 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const { manifest, diffBytes, targetWorkspacePath } = input;
     const checkpointId = manifest.checkpointId;
+
+    // 0. R2-S2-11: Validate `sourceCommit` is a full 40-char hex SHA BEFORE running any git command.
+    if (!FULL_COMMIT_SHA_RE.test(manifest.sourceCommit)) {
+      return yield* new CheckpointPortError({
+        reason: "invalid_manifest",
+        checkpointId,
+        message: `Checkpoint ${checkpointId} sourceCommit must be a full 40-character hex commit SHA (got "${manifest.sourceCommit}").`,
+      });
+    }
 
     // 1. Verify diff SHA-256 matches manifest before touching target workspace.
     const actualDiffSha = sha256Hex(diffBytes);
@@ -364,25 +410,35 @@ const make = Effect.gen(function* () {
       });
     }
 
-    // 4. Verify `sourceCommit` exists and lockfile hash + bundle integrity BEFORE any destructive command.
+    // 4. Verify `sourceCommit` exists and lockfile hash + bundle applyability BEFORE any destructive command.
     const resolvedCommit = (yield* runGitOrFail(
       targetWorkspacePath,
       ["rev-parse", "--verify", `${manifest.sourceCommit}^{commit}`],
       "invalid_manifest",
       checkpointId,
     )).trim();
-
-    const commitLockHash = yield* computeDependencyLockHashAtCommit(
-      targetWorkspacePath,
-      resolvedCommit,
-      checkpointId,
-    );
-    if (commitLockHash !== manifest.dependencyLockHash) {
+    if (resolvedCommit.toLowerCase() !== manifest.sourceCommit.toLowerCase()) {
       return yield* new CheckpointPortError({
-        reason: "sha256_mismatch",
+        reason: "invalid_manifest",
         checkpointId,
-        message: `Dependency lock hash mismatch at commit ${manifest.sourceCommit} restoring ${checkpointId} (expected ${manifest.dependencyLockHash}, got ${commitLockHash}).`,
+        message: `Resolved commit ${resolvedCommit} does not match expected full commit ${manifest.sourceCommit}.`,
       });
+    }
+
+    const patchTouchesLockfile = diffTouchesLockfile(diffBytes);
+    if (!patchTouchesLockfile) {
+      const commitLockHash = yield* computeDependencyLockHashAtCommit(
+        targetWorkspacePath,
+        resolvedCommit,
+        checkpointId,
+      );
+      if (commitLockHash !== manifest.dependencyLockHash) {
+        return yield* new CheckpointPortError({
+          reason: "sha256_mismatch",
+          checkpointId,
+          message: `Dependency lock hash mismatch at commit ${manifest.sourceCommit} restoring ${checkpointId} (expected ${manifest.dependencyLockHash}, got ${commitLockHash}).`,
+        });
+      }
     }
 
     const gitDirRaw = (yield* runGitOrFail(
@@ -395,6 +451,10 @@ const make = Effect.gen(function* () {
       ? gitDirRaw
       : path.resolve(targetWorkspacePath, gitDirRaw);
     const patchFile = path.join(gitDirAbs, `factory-restore-${NodeCrypto.randomUUID()}.patch`);
+    const checkIndexFile = path.join(
+      gitDirAbs,
+      `factory-restore-check-index-${NodeCrypto.randomUUID()}`,
+    );
 
     return yield* Effect.ensuring(
       Effect.gen(function* () {
@@ -409,12 +469,22 @@ const make = Effect.gen(function* () {
                 }),
             ),
           );
-          // Validate patch bundle integrity BEFORE running checkout --force / git clean -fd.
+          // R2-S2-11: Run `git apply --check --cached` against a temporary index populated from
+          // `resolvedCommit` BEFORE any destructive `checkout --force` / `clean -fd`.
+          const checkEnv = { GIT_INDEX_FILE: checkIndexFile } as const;
           yield* runGitOrFail(
             targetWorkspacePath,
-            ["apply", "--stat", patchFile],
+            ["read-tree", resolvedCommit],
+            "store",
+            checkpointId,
+            checkEnv,
+          );
+          yield* runGitOrFail(
+            targetWorkspacePath,
+            ["apply", "--check", "--cached", "--whitespace=nowarn", patchFile],
             "invalid_manifest",
             checkpointId,
+            checkEnv,
           );
         }
 
@@ -433,23 +503,11 @@ const make = Effect.gen(function* () {
           "store",
           checkpointId,
         )).trim();
-        if (
-          headAfterCheckout !== resolvedCommit ||
-          !headAfterCheckout.startsWith(manifest.sourceCommit)
-        ) {
+        if (headAfterCheckout.toLowerCase() !== resolvedCommit.toLowerCase()) {
           return yield* new CheckpointPortError({
             reason: "invalid_manifest",
             checkpointId,
             message: `Target workspace HEAD ${headAfterCheckout} does not match expected commit ${manifest.sourceCommit}.`,
-          });
-        }
-
-        const verifiedDependencyLockHash = yield* computeDependencyLockHash(targetWorkspacePath);
-        if (verifiedDependencyLockHash !== manifest.dependencyLockHash) {
-          return yield* new CheckpointPortError({
-            reason: "sha256_mismatch",
-            checkpointId,
-            message: `Dependency lock hash mismatch restoring ${checkpointId} (expected ${manifest.dependencyLockHash}, got ${verifiedDependencyLockHash}).`,
           });
         }
 
@@ -463,7 +521,7 @@ const make = Effect.gen(function* () {
           );
 
           // 7. Re-verify restored working tree (including untracked files) contains zero credentials.
-          const appliedDiff = yield* captureDiffIncludingUntracked(
+          const appliedDiffBytes = yield* captureDiffIncludingUntracked(
             targetWorkspacePath,
             checkpointId,
           );
@@ -473,10 +531,20 @@ const make = Effect.gen(function* () {
               dependencyLockHash: manifest.dependencyLockHash,
               turnSummary: manifest.turnSummary,
               openWaits: manifest.openWaits,
-              uncommittedDiffBytes: new TextEncoder().encode(appliedDiff),
+              uncommittedDiffBytes: appliedDiffBytes,
             },
             checkpointId,
           );
+        }
+
+        // 8. Verify post-apply working-tree lockfile hash matches manifest (works for both unchanged and diff-modified lockfiles).
+        const verifiedDependencyLockHash = yield* computeDependencyLockHash(targetWorkspacePath);
+        if (verifiedDependencyLockHash !== manifest.dependencyLockHash) {
+          return yield* new CheckpointPortError({
+            reason: "sha256_mismatch",
+            checkpointId,
+            message: `Dependency lock hash mismatch restoring ${checkpointId} (expected ${manifest.dependencyLockHash}, got ${verifiedDependencyLockHash}).`,
+          });
         }
 
         return {
@@ -485,7 +553,10 @@ const make = Effect.gen(function* () {
           appliedDiffBytes: diffBytes.byteLength,
         };
       }),
-      fs.remove(patchFile, { force: true }).pipe(Effect.ignore),
+      Effect.all([
+        fs.remove(patchFile, { force: true }).pipe(Effect.ignore),
+        fs.remove(checkIndexFile, { force: true }).pipe(Effect.ignore),
+      ]),
     );
   });
 

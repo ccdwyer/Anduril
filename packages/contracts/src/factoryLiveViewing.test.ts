@@ -428,9 +428,9 @@ describe("Optional Release · Live Viewing contracts (LV-1..LV-5)", () => {
     expect(Exit.isSuccess(decodeGetSessionStateResult({ session }))).toBe(true);
   });
 
-  it("registers all 8 Live Viewing WS RPC methods in WsRpcGroup", () => {
+  it("registers all 9 Live Viewing WS RPC methods in WsRpcGroup", () => {
     const lvMethods = Object.values(FACTORY_LIVE_VIEWING_WS_METHODS);
-    expect(lvMethods).toHaveLength(8);
+    expect(lvMethods).toHaveLength(9);
     const registered = new Set(WsRpcGroup.requests.keys());
     for (const method of lvMethods) {
       expect(registered.has(method)).toBe(true);

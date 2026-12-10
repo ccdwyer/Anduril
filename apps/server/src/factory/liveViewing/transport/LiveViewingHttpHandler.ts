@@ -33,6 +33,7 @@ import {
   LiveViewingHttpGateway,
   type LiveViewingRpcSession,
 } from "../ports/LiveViewingGateways.ts";
+import { LiveViewingPolicyPort } from "../ports/LiveViewingPolicyPort.ts";
 import { LiveViewingRelayPort } from "../ports/LiveViewingRelayPort.ts";
 import { LiveViewingStreamPort } from "../ports/LiveViewingStreamPort.ts";
 import {
@@ -290,6 +291,11 @@ export interface LiveViewingHttpHandlerOptions {
    * `ProjectRolePort` is mounted. Production MUST fail closed (`false` / omitted).
    */
   readonly allowMissingRolePolicyForTests?: boolean;
+  /**
+   * R2-S4-18: Require `payloadBase64` frame bytes on `POST .../frames` so MIME, magic-byte, and
+   * SHA-256 verification always run. Production `layer` defaults to `true`.
+   */
+  readonly requirePayloadBytes?: boolean;
 }
 
 const makeHttpGateway = Effect.fn("LiveViewingHttpHandler.make")(function* (
@@ -297,11 +303,13 @@ const makeHttpGateway = Effect.fn("LiveViewingHttpHandler.make")(function* (
 ) {
   const stream = yield* LiveViewingStreamPort;
   const relay = yield* LiveViewingRelayPort;
+  const constructedPolicy = yield* Effect.serviceOption(LiveViewingPolicyPort);
   const constructedManager = yield* Effect.serviceOption(LiveViewingSessionManager);
   const constructedEnvAuth = yield* Effect.serviceOption(EnvironmentAuth.EnvironmentAuth);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_SSE_HEARTBEAT_INTERVAL_MS;
+  const requirePayloadBytes = options.requirePayloadBytes === true;
 
   const resolveManager = Effect.gen(function* () {
     return Option.orElse(
@@ -478,6 +486,78 @@ const makeHttpGateway = Effect.fn("LiveViewingHttpHandler.make")(function* (
     }
 
     if (auth.actorId === sessionView.viewerId) {
+      // R2-S4-11: Re-check run authorization and project membership on active sessions so revoked
+      // or removed members lose read/stream access immediately.
+      if (!isTerminalStreamState(sessionView.state)) {
+        const policyOpt = Option.orElse(
+          yield* Effect.serviceOption(LiveViewingPolicyPort),
+          () => constructedPolicy,
+        );
+        if (Option.isSome(policyOpt)) {
+          const stillAuthorized = yield* policyOpt.value
+            .isViewerAuthorizedForRun({
+              projectId: sessionView.projectId,
+              runId: sessionView.runId,
+              viewerId: auth.actorId,
+            })
+            .pipe(Effect.orElseSucceed(() => false));
+          if (!stillAuthorized) {
+            return HttpServerResponse.jsonUnsafe(
+              {
+                error: "unauthorized",
+                message: `Viewer ${auth.actorId} is no longer authorized for run ${sessionView.runId}.`,
+              },
+              { status: 403, headers: SECURITY_HEADERS },
+            );
+          }
+        }
+
+        const orgRolePolicyOpt = Option.orElse(
+          yield* Effect.serviceOption(OrgRolePolicyPort),
+          () => constructedOrgRolePolicy,
+        );
+        if (Option.isSome(orgRolePolicyOpt)) {
+          const decision = yield* orgRolePolicyOpt.value
+            .authorize({
+              actorId: auth.actorId,
+              projectId: sessionView.projectId,
+              action: "read_request",
+            })
+            .pipe(Effect.orElseSucceed(() => ({ allowed: false })));
+          if (!decision.allowed) {
+            return HttpServerResponse.jsonUnsafe(
+              {
+                error: "unauthorized",
+                message: `Viewer ${auth.actorId} is no longer a member of project ${sessionView.projectId}.`,
+              },
+              { status: 403, headers: SECURITY_HEADERS },
+            );
+          }
+        } else {
+          const projectRolesOpt = Option.orElse(
+            yield* Effect.serviceOption(ProjectRolePort),
+            () => constructedProjectRoles,
+          );
+          if (Option.isSome(projectRolesOpt)) {
+            const canAccess = yield* projectRolesOpt.value
+              .canAccessProject({
+                actorId: auth.actorId,
+                projectId: sessionView.projectId,
+                action: "read_request",
+              })
+              .pipe(Effect.orElseSucceed(() => false));
+            if (!canAccess) {
+              return HttpServerResponse.jsonUnsafe(
+                {
+                  error: "unauthorized",
+                  message: `Viewer ${auth.actorId} is no longer a member of project ${sessionView.projectId}.`,
+                },
+                { status: 403, headers: SECURITY_HEADERS },
+              );
+            }
+          }
+        }
+      }
       return null;
     }
 
@@ -813,6 +893,16 @@ const makeHttpGateway = Effect.fn("LiveViewingHttpHandler.make")(function* (
       }
 
       let payloadBytes: Uint8Array | undefined;
+      if (body.payloadBase64 === undefined && requirePayloadBytes) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            error: "invalid_input",
+            message:
+              "Frame payload bytes (payloadBase64) are required for MIME and SHA-256 verification.",
+          },
+          { status: 400, headers: SECURITY_HEADERS },
+        );
+      }
       if (body.payloadBase64 !== undefined) {
         const decodedBytes = decodeStrictBase64(body.payloadBase64);
         if (decodedBytes === null || !matchesMagicBytes(normalizedMimeType, decodedBytes)) {
@@ -1004,4 +1094,4 @@ export const layer: Layer.Layer<
   LiveViewingHttpGateway,
   never,
   LiveViewingStreamPort | LiveViewingRelayPort
-> = layerWith();
+> = layerWith({ requirePayloadBytes: true });

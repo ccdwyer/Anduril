@@ -31,6 +31,7 @@ export interface FRuntimeOptions {
   readonly failureClusterer?: FailureSignatureClusterer.FailureSignatureClustererOptions;
   readonly offlineEvaluator?: OfflineEvaluator.OfflineEvaluatorOptions;
   readonly canaryController?: CanaryController.CanaryControllerOptions;
+  readonly improvementRpc?: ImprovementRpc.ImprovementRpcOptions;
   readonly outcomeReporter?: OutcomeReporter.OutcomeReporterOptions;
 }
 
@@ -130,6 +131,8 @@ export const layerMemoryWith = (
   never,
   SqlClient.SqlClient
 > => {
+  // R2-S4-14: Forward AuditLogPort into both DecisionMemoryStore & MemoryPurger so purges,
+  // protection changes, and retrieval toggles are audited.
   const layerDecisionMemory: Layer.Layer<
     DecisionMemoryStore.DecisionMemoryStore | DecisionRetrievalPort,
     never,
@@ -138,13 +141,13 @@ export const layerMemoryWith = (
     options.decisionMemoryStore === undefined
       ? DecisionMemoryStore.layer
       : DecisionMemoryStore.layerWith(options.decisionMemoryStore)
-  ).pipe(Layer.provide(forwardAmbientOrgRolePolicy));
+  ).pipe(Layer.provide(Layer.mergeAll(forwardAmbientOrgRolePolicy, forwardAmbientAuditLog)));
 
   const layerMemoryPurger: Layer.Layer<MemoryDeletionSubscriberPort, never, SqlClient.SqlClient> = (
     options.memoryPurger === undefined
       ? MemoryPurger.layer
       : MemoryPurger.layerWith(options.memoryPurger)
-  ).pipe(Layer.provide(layerDecisionMemory));
+  ).pipe(Layer.provide(Layer.mergeAll(layerDecisionMemory, forwardAmbientAuditLog)));
 
   return Layer.mergeAll(layerDecisionMemory, layerMemoryPurger);
 };
@@ -167,7 +170,7 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
   > =
     options.decisionMemoryStore !== undefined
       ? DecisionMemoryStore.layerWith(options.decisionMemoryStore).pipe(
-          Layer.provide(forwardAmbientOrgRolePolicy),
+          Layer.provide(Layer.mergeAll(forwardAmbientOrgRolePolicy, forwardAmbientAuditLog)),
         )
       : Layer.unwrap(
           Effect.gen(function* () {
@@ -179,19 +182,25 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
                 Layer.succeed(DecisionRetrievalPort, portOpt.value),
               );
             }
-            return DecisionMemoryStore.layer.pipe(Layer.provide(forwardAmbientOrgRolePolicy));
+            return DecisionMemoryStore.layer.pipe(
+              Layer.provide(Layer.mergeAll(forwardAmbientOrgRolePolicy, forwardAmbientAuditLog)),
+            );
           }),
         );
 
   const layerMemoryPurger: Layer.Layer<MemoryDeletionSubscriberPort, never, SqlClient.SqlClient> =
     options.memoryPurger !== undefined
-      ? MemoryPurger.layerWith(options.memoryPurger).pipe(Layer.provide(layerDecisionMemory))
+      ? MemoryPurger.layerWith(options.memoryPurger).pipe(
+          Layer.provide(Layer.mergeAll(layerDecisionMemory, forwardAmbientAuditLog)),
+        )
       : Layer.unwrap(
           Effect.serviceOption(MemoryDeletionSubscriberPort).pipe(
             Effect.map((opt) =>
               Option.isSome(opt)
                 ? Layer.succeed(MemoryDeletionSubscriberPort, opt.value)
-                : MemoryPurger.layer.pipe(Layer.provide(layerDecisionMemory)),
+                : MemoryPurger.layer.pipe(
+                    Layer.provide(Layer.mergeAll(layerDecisionMemory, forwardAmbientAuditLog)),
+                  ),
             ),
           ),
         );
@@ -209,18 +218,20 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
     Layer.provide(Layer.mergeAll(layerDataSplit, layerFailureMining)),
   );
 
-  // Builder 3: Matched-case offline eval, owner review gate, single-project canary/rollback, outcomes
+  // Builder 3: Matched-case offline eval (R2-S4-04: default case runner in production),
+  // owner review gate, single-project canary/rollback (R2-S4-15: requireTargetStore: true), outcomes.
   const layerOfflineEval = (
     options.offlineEvaluator === undefined
-      ? OfflineEvaluator.layer
-      : OfflineEvaluator.layerWith(options.offlineEvaluator)
+      ? OfflineEvaluator.layerWithDefaultCaseRunner()
+      : options.offlineEvaluator.caseRunner === undefined
+        ? OfflineEvaluator.layerWithDefaultCaseRunner(options.offlineEvaluator)
+        : OfflineEvaluator.layerWith(options.offlineEvaluator)
   ).pipe(Layer.provide(Layer.mergeAll(layerProposalStore, layerDataSplit)));
 
-  const layerCanaryController = (
-    options.canaryController === undefined
-      ? CanaryController.layer
-      : CanaryController.layerWith(options.canaryController)
-  ).pipe(
+  const layerCanaryController = CanaryController.layerWith({
+    requireTargetStore: true,
+    ...options.canaryController,
+  }).pipe(
     Layer.provide(
       Layer.mergeAll(
         layerProposalStore,
@@ -264,7 +275,10 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
     ),
   );
 
-  const layerImprovementRpc = ImprovementRpc.layer.pipe(
+  const layerImprovementRpc = ImprovementRpc.layerWith({
+    requireTargetStore: true,
+    ...options.improvementRpc,
+  }).pipe(
     Layer.provide(
       Layer.mergeAll(
         layerFailureMining,

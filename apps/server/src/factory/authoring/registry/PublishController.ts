@@ -16,6 +16,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { AuthoringAclPort, type CallerEditorAccess } from "../../d/ports/AuthoringAclPort.ts";
 import type { DRpcSession } from "../../d/ports/DGateways.ts";
@@ -103,6 +105,8 @@ const assertNoInlineCodeInDefinition = Effect.fn(
   }
 });
 
+const isFactoryAuthoringError = Schema.is(FactoryAuthoringError);
+
 const make = Effect.gen(function* () {
   const acl = yield* AuthoringAclPort;
   const definitionStore = yield* WorkflowDefinitionStorePort;
@@ -110,6 +114,29 @@ const make = Effect.gen(function* () {
   const trustedActions = yield* TrustedActionRegistryPort;
   const constructedCanaryOverride = yield* Effect.serviceOption(CanaryVersionOverridePort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+  const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+
+  const withPointerTransaction = Effect.fn("PublishController.withPointerTransaction")(function* <
+    A,
+  >(effect: Effect.Effect<A, FactoryAuthoringError>): Effect.fn.Return<A, FactoryAuthoringError> {
+    const sqlOpt = Option.orElse(
+      yield* Effect.serviceOption(SqlClient.SqlClient),
+      () => constructedSql,
+    );
+    if (Option.isNone(sqlOpt)) {
+      return yield* effect;
+    }
+    return yield* sqlOpt.value.withTransaction(effect).pipe(
+      Effect.mapError((cause) =>
+        isFactoryAuthoringError(cause)
+          ? cause
+          : new FactoryAuthoringError({
+              reason: "store",
+              message: `Workflow pointer transaction failed: ${String(cause)}`,
+            }),
+      ),
+    );
+  });
 
   const appendAuthoringAudit = Effect.fn("PublishController.appendAuthoringAudit")(
     function* (input: {
@@ -177,13 +204,30 @@ const make = Effect.gen(function* () {
             input.expectedBaseVersion,
           )
         : Option.none<PublishedWorkflowRecord>();
+    const activeOpt = yield* definitionStore.getPublished(
+      input.projectId,
+      input.definition.workflowId,
+    );
 
+    // R2-S3-06: Diff approval gates against BOTH base version AND currently active version.
     yield* assertApprovalGatesPermitted(
       session,
       input.projectId,
       Option.isSome(baseOpt) ? baseOpt.value.definition : null,
       input.definition,
     );
+    if (
+      Option.isSome(activeOpt) &&
+      (!Option.isSome(baseOpt) ||
+        activeOpt.value.definition.version !== baseOpt.value.definition.version)
+    ) {
+      yield* assertApprovalGatesPermitted(
+        session,
+        input.projectId,
+        activeOpt.value.definition,
+        input.definition,
+      );
+    }
 
     const saved = yield* definitionStore.saveDraftCas({
       projectId: input.projectId,
@@ -246,19 +290,33 @@ const make = Effect.gen(function* () {
     }
 
     const baseDefinition = latestRecord?.definition ?? null;
+    const activeOpt = yield* definitionStore.getPublished(input.projectId, draft.workflowId);
+    const activeDefinition = Option.isSome(activeOpt) ? activeOpt.value.definition : null;
     const expectedNextVersion = currentLatestVersion + 1;
 
-    // 1. Approval-gate removal/weakening guard (`D-6`).
+    // 1. Approval-gate removal/weakening guard (`D-6`, `R2-S3-06`): check BOTH base AND active versions.
     yield* assertApprovalGatesPermitted(session, input.projectId, baseDefinition, draft.definition);
+    if (
+      activeDefinition !== null &&
+      (baseDefinition === null || activeDefinition.version !== baseDefinition.version)
+    ) {
+      yield* assertApprovalGatesPermitted(
+        session,
+        input.projectId,
+        activeDefinition,
+        draft.definition,
+      );
+    }
 
     // 2. Trusted action SHA-256 verification & inline code refusal (`D-4`).
     yield* verifyDefinitionTrustedActions(draft.definition, trustedActions);
 
-    // 3. Static graph & semantic validation (`D-1`, `D-5`, `D-6`).
+    // 3. Static graph & semantic validation (`D-1`, `D-5`, `D-6`) against BOTH base and active definitions.
     const access = yield* acl.getCallerEditorAccess(session, input.projectId);
+    const actorPermissions = actorPermissionsFromAccess(access);
     const validation = yield* validator.validate({
       definition: draft.definition,
-      actorPermissions: actorPermissionsFromAccess(access),
+      actorPermissions,
       baseDefinition,
       expectedNextVersion,
     });
@@ -277,16 +335,71 @@ const make = Effect.gen(function* () {
         validation,
       });
     }
+    if (
+      activeDefinition !== null &&
+      (baseDefinition === null || activeDefinition.version !== baseDefinition.version)
+    ) {
+      const activeValidation = yield* validator.validate({
+        definition: draft.definition,
+        actorPermissions,
+        baseDefinition: activeDefinition,
+        expectedNextVersion,
+      });
+      if (!activeValidation.valid) {
+        const gateOnlyError =
+          activeValidation.issues.length > 0 &&
+          activeValidation.issues.every(
+            (issue) =>
+              issue.severity !== "error" || issue.code === "approval_gate_removal_forbidden",
+          );
+        return yield* new FactoryAuthoringError({
+          reason: gateOnlyError ? "approval_gate_removal_forbidden" : "validation_failed",
+          message: activeValidation.issues
+            .filter((issue) => issue.severity === "error")
+            .map((issue) => `${issue.code}: ${issue.message}`)
+            .join("; "),
+          validation: activeValidation,
+        });
+      }
+    }
 
-    // 4. Atomic immutable version insert + active pointer flip (`D-9`) bound to the validated draft revision & SHA-256 (S3-08).
-    const published = yield* definitionStore.publishDraft({
-      projectId: input.projectId,
-      draftId: input.draftId,
-      expectedBaseVersion: input.expectedBaseVersion,
-      expectedDraftRevision: draft.draftRevision,
-      expectedCanonicalSha256: validatedCanonicalSha,
-      authorId,
-    });
+    // 4. Atomic immutable version insert + active pointer flip (`D-9`) bound to validated draft revision & SHA-256 (S3-08),
+    // re-checking approval-gate regressions against BOTH base and currently active version INSIDE the pointer transaction (`R2-S3-06` / `R2-S3-23`).
+    const published = yield* withPointerTransaction(
+      Effect.gen(function* () {
+        const versionsInTx = yield* definitionStore.listVersions(input.projectId, draft.workflowId);
+        const latestInTx =
+          versionsInTx.length > 0 ? versionsInTx[versionsInTx.length - 1] : undefined;
+        const activeInTxOpt = yield* definitionStore.getPublished(
+          input.projectId,
+          draft.workflowId,
+        );
+
+        yield* assertApprovalGatesPermitted(
+          session,
+          input.projectId,
+          latestInTx?.definition ?? null,
+          draft.definition,
+        );
+        if (Option.isSome(activeInTxOpt)) {
+          yield* assertApprovalGatesPermitted(
+            session,
+            input.projectId,
+            activeInTxOpt.value.definition,
+            draft.definition,
+          );
+        }
+
+        return yield* definitionStore.publishDraft({
+          projectId: input.projectId,
+          draftId: input.draftId,
+          expectedBaseVersion: input.expectedBaseVersion,
+          expectedDraftRevision: draft.draftRevision,
+          expectedCanonicalSha256: validatedCanonicalSha,
+          authorId,
+        });
+      }),
+    );
 
     yield* appendAuthoringAudit({
       actorId: authorId,
@@ -304,29 +417,54 @@ const make = Effect.gen(function* () {
   )(function* (input, session) {
     const authorId = yield* acl.assertCanPublish(session, input.projectId);
 
-    // S3-09: Diff current active version against rollback target and require owner-only remove_approval_gate on any regression!
-    const currentActiveOpt = yield* definitionStore.getPublished(input.projectId, input.workflowId);
-    const targetVersionOpt = yield* definitionStore.getVersion(
-      input.projectId,
-      input.workflowId,
-      input.targetVersion,
-    );
-    if (Option.isSome(currentActiveOpt) && Option.isSome(targetVersionOpt)) {
-      yield* assertApprovalGatesPermitted(
-        session,
-        input.projectId,
-        currentActiveOpt.value.definition,
-        targetVersionOpt.value.definition,
-      );
-    }
+    // R2-S3-06 & R2-S3-23: Re-read BOTH current active version AND latest base version and diff
+    // approval gates INSIDE the pointer transaction so concurrent publishes cannot bypass the guard.
+    const rolledBack = yield* withPointerTransaction(
+      Effect.gen(function* () {
+        const currentActiveOpt = yield* definitionStore.getPublished(
+          input.projectId,
+          input.workflowId,
+        );
+        const versions = yield* definitionStore.listVersions(input.projectId, input.workflowId);
+        const latestVersion = versions.length > 0 ? versions[versions.length - 1] : undefined;
+        const targetVersionOpt = yield* definitionStore.getVersion(
+          input.projectId,
+          input.workflowId,
+          input.targetVersion,
+        );
 
-    const rolledBack = yield* definitionStore.rollbackPointer({
-      projectId: input.projectId,
-      workflowId: input.workflowId,
-      targetVersion: input.targetVersion,
-      reason: input.reason,
-      authorId,
-    });
+        if (Option.isSome(targetVersionOpt)) {
+          if (Option.isSome(currentActiveOpt)) {
+            yield* assertApprovalGatesPermitted(
+              session,
+              input.projectId,
+              currentActiveOpt.value.definition,
+              targetVersionOpt.value.definition,
+            );
+          }
+          if (
+            latestVersion !== undefined &&
+            (!Option.isSome(currentActiveOpt) ||
+              latestVersion.definition.version !== currentActiveOpt.value.definition.version)
+          ) {
+            yield* assertApprovalGatesPermitted(
+              session,
+              input.projectId,
+              latestVersion.definition,
+              targetVersionOpt.value.definition,
+            );
+          }
+        }
+
+        return yield* definitionStore.rollbackPointer({
+          projectId: input.projectId,
+          workflowId: input.workflowId,
+          targetVersion: input.targetVersion,
+          reason: input.reason,
+          authorId,
+        });
+      }),
+    );
 
     yield* appendAuthoringAudit({
       actorId: authorId,

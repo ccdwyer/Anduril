@@ -5,6 +5,7 @@ import {
   FactoryRunId,
   ProjectId,
   SnapshotId,
+  SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -13,6 +14,8 @@ import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../../../config.ts";
 import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
+import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import * as SnapshotHttpHandler from "./SnapshotHttpHandler.ts";
 import { runFactorySnapshotMigrations } from "./SnapshotMigrations.ts";
 import * as SnapshotStore from "./SnapshotStore.ts";
@@ -88,4 +91,69 @@ it.effect(
       assert.strictEqual(svgHeaders["Content-Disposition"], "attachment");
       assert.strictEqual(svgHeaders["Content-Security-Policy"], "default-src 'none'; sandbox");
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "R2-S1-08: enforces ProjectRolePort authorization on ambient snapshot HTTP reads (fail closed -> 403)",
+  () => {
+    const roleStore = makeFakeProjectRoleStore();
+    const projectA = ProjectId.make("proj:http-a");
+    const projectB = ProjectId.make("proj:http-b");
+    const alice = SteeringAuthorId.make("pm:alice");
+    const bob = SteeringAuthorId.make("pm:bob");
+
+    const isolatedLayer = SnapshotHttpHandler.layer.pipe(
+      Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
+      Layer.provideMerge(SnapshotStore.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactorySnapshotMigrations())),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-snap-http-iso-" })),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+
+    return Effect.gen(function* () {
+      roleStore.registerPrincipal({ subject: "user:alice", actorId: alice, displayName: "Alice" });
+      roleStore.registerPrincipal({ subject: "user:bob", actorId: bob, displayName: "Bob" });
+      yield* roleStore.service.setRole({ projectId: projectA, actorId: alice, role: "pm" });
+      yield* roleStore.service.setRole({ projectId: projectB, actorId: bob, role: "pm" });
+
+      const store = yield* SnapshotStorePort;
+      const handler = yield* SnapshotHttpHandler.SnapshotHttpHandler;
+      const bytes = new TextEncoder().encode("project-a-frame");
+      const recorded = yield* store.recordFrame({
+        requestId: FactoryRequestId.make("req:snap-a"),
+        runId: FactoryRunId.make("run:snap-a"),
+        projectId: projectA,
+        trigger: "interaction",
+        sourceIdentity: "window:app",
+        mimeType: "image/png",
+        bytes,
+      });
+      if (recorded._tag !== "Recorded") {
+        assert.fail(`Expected Recorded outcome, got ${recorded._tag}`);
+      }
+
+      // Unmapped session -> 403.
+      const unmapped = yield* handler.handleHttpRequest(recorded.snapshot.snapshotId, {
+        subject: "user:stranger",
+        scopes: [AuthOrchestrationReadScope],
+      });
+      assert.strictEqual(unmapped.status, 403);
+
+      // Cross-project member -> 403 (never returns bytes).
+      const crossProject = yield* handler.handleHttpRequest(recorded.snapshot.snapshotId, {
+        subject: "user:bob",
+        scopes: [AuthOrchestrationReadScope],
+      });
+      assert.strictEqual(crossProject.status, 403);
+
+      // Authorized project-a member -> 200 with bytes.
+      const authorized = yield* handler.handleHttpRequest(recorded.snapshot.snapshotId, {
+        subject: "user:alice",
+        scopes: [AuthOrchestrationReadScope],
+      });
+      assert.strictEqual(authorized.status, 200);
+      assert.deepStrictEqual(authorized.body, bytes);
+    }).pipe(Effect.provide(isolatedLayer));
+  },
 );

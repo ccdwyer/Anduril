@@ -142,6 +142,17 @@ const contractKey = (pin: WorkflowPin): string => `${pin.workflowName}@v${pin.ve
 const sha256Prefix = (value: string, length = 24): string =>
   NodeCrypto.createHash("sha256").update(value, "utf8").digest("hex").slice(0, length);
 
+const canonicalJsonString = (value: unknown): string => {
+  if (value === null || value === undefined) return "null";
+  if (typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJsonString).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJsonString(obj[k])}`).join(",")}}`;
+};
+
 const encodeUnknownJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeUnknownJsonString = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 
@@ -185,9 +196,7 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
 
   const registerContract: WorkflowCall["Service"]["registerContract"] = Effect.fn(
     "WorkflowCall.registerContract",
-  )(function* (contract) {
-    addContract(contract);
-  });
+  )((contract) => Effect.sync(() => addContract(contract)));
 
   const inspectAncestry = Effect.fn("WorkflowCall.inspectAncestry")(function* (
     spec: WorkflowCallInput,
@@ -322,8 +331,11 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
       );
     }
 
-    // S2-10: Deterministic replay-stable logical key, edge ID, and pre-allocated childRunId (no process-local counters).
-    const idempotencyKey = `${encodeURIComponent(spec.parentRunId)}/${encodeURIComponent(spec.parentStepId)}/${encodeURIComponent(targetPinKey)}`;
+    // S2-10 & R2-S2-16: Deterministic replay-stable logical key including a canonical SHA-256 digest
+    // of `spec.input` so loop re-entry or retries with different inputs execute fresh while identical
+    // replays remain idempotent.
+    const inputDigest = sha256Prefix(canonicalJsonString(spec.input), 16);
+    const idempotencyKey = `${encodeURIComponent(spec.parentRunId)}/${encodeURIComponent(spec.parentStepId)}/${encodeURIComponent(targetPinKey)}/${inputDigest}`;
     const existingRows = yield* sql<CallRow & { readonly output_json: string | null }>`
       SELECT edge_id, parent_run_id, parent_step_id, project_id, child_run_id,
              child_workflow_name, child_version, idempotency_key, output_json, timeout_ms,
@@ -515,6 +527,18 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
         ).pipe(
           Effect.tapError((err) => persistTerminal("failed", null, err.message)),
         )) as Schema.Json;
+      }
+
+      if (invoked.status === "cancelled") {
+        yield* persistTerminal(
+          "cancelled",
+          null,
+          `Child workflow ${targetPinKey} (${invoked.runId}) was cancelled.`,
+        );
+        return yield* new FactoryWorkflowCompError({
+          reason: "cancelled",
+          message: `Child workflow ${targetPinKey} (${invoked.runId}) was cancelled.`,
+        });
       }
 
       const encodedOutputJson = yield* encodeUnknownJsonString(validatedOutput).pipe(

@@ -37,7 +37,11 @@ export const ANDROID_VERIFIER_MANIFEST: PluginManifest = {
       platform: { const: "android" },
       description: { type: "string" },
       buildCommand: { type: "string", minLength: 1 },
-      packageName: { type: "string", minLength: 1 },
+      packageName: {
+        type: "string",
+        minLength: 3,
+        pattern: "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+      },
       appLinkSchemes: { type: "array", items: { type: "string", minLength: 1 } },
       launchUrl: { type: "string", minLength: 1 },
       apkPath: { type: "string", minLength: 1 },

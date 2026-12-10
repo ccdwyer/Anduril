@@ -53,13 +53,16 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
     if (Option.isNone(sqlOpt)) return false;
     const sql = sqlOpt.value;
 
-    // Only allow local-only coordinator reconciliation when NO C1 lease has EVER been issued for this step.
+    // Only allow local-only coordinator reconciliation when NO C1 lease has EVER been issued for this (request_id, step_id).
     const leaseTable = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_fleet_leases'
       `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly name: string }>));
     if (leaseTable.length > 0) {
       const leaseRows = yield* sql<{ readonly lease_id: string }>`
-          SELECT lease_id FROM factory_fleet_leases WHERE step_id = ${input.stepId} LIMIT 1
+          SELECT lease_id
+          FROM factory_fleet_leases
+          WHERE request_id = ${input.requestId} AND step_id = ${input.stepId}
+          LIMIT 1
         `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly lease_id: string }>));
       if (leaseRows.length > 0) {
         return false;
@@ -125,6 +128,7 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
         fenceToken: input.leaseFence,
         emitterId: input.emitterId,
         ...(nowMs === undefined ? {} : { nowMs }),
+        ...({ requestId: input.requestId } as object),
       })
       .pipe(
         Effect.catch((error) =>
@@ -157,13 +161,16 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
       return fenceCheck;
     }
 
-    const activeOpt = yield* leases
-      .getActiveLease(input.stepId)
-      .pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isNone(activeOpt)) {
-      return failClosed("not_found", `No active lease found for step ${input.stepId}.`);
+    const activeForRequest = yield* leases
+      .listLeases({ requestId: input.requestId, activeOnly: true })
+      .pipe(Effect.orElseSucceed(() => []));
+    const active = activeForRequest.find((lease) => lease.stepId === input.stepId);
+    if (active === undefined) {
+      return failClosed(
+        "not_found",
+        `No active lease found for request ${input.requestId} step ${input.stepId}.`,
+      );
     }
-    const active = activeOpt.value;
 
     if (active.requestId !== input.requestId) {
       return failClosed(
@@ -238,14 +245,17 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
       }
 
       const nowMs = nowMsOpt();
-      const activeOpt = yield* leases.getActiveLease(input.stepId).pipe(
-        Effect.map((opt) => ({ ok: true as const, opt })),
-        Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
-      );
-      if (!activeOpt.ok) {
-        return failClosed("stale_fence", activeOpt.error.message);
+      const activeListResult = yield* leases
+        .listLeases({ requestId: input.requestId, activeOnly: true })
+        .pipe(
+          Effect.map((list) => ({ ok: true as const, list })),
+          Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+        );
+      if (!activeListResult.ok) {
+        return failClosed("stale_fence", activeListResult.error.message);
       }
-      if (Option.isNone(activeOpt.opt)) {
+      const active = activeListResult.list.find((lease) => lease.stepId === input.stepId);
+      if (active === undefined) {
         return yield* leases
           .verifyActiveFence({
             stepId: input.stepId,
@@ -253,11 +263,10 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
             fenceToken: input.leaseFence,
             workerId: input.workerId,
             ...(nowMs === undefined ? {} : { nowMs }),
+            ...({ requestId: input.requestId } as object),
           })
           .pipe(Effect.catch((error) => Effect.succeed(failClosed("stale_fence", error.message))));
       }
-
-      const active = activeOpt.opt.value;
       if (active.requestId !== input.requestId) {
         return failClosed(
           "project_mismatch",
@@ -285,6 +294,7 @@ const make = Effect.fn("LeaseFenceVerifier.make")(function* (
           fenceToken: input.leaseFence,
           workerId: input.workerId,
           ...(nowMs === undefined ? {} : { nowMs }),
+          ...({ requestId: input.requestId } as object),
         })
         .pipe(
           Effect.catch((error) =>

@@ -140,7 +140,7 @@ describe("OutcomeReporter (F-10)", () => {
           candidatePatchJson: { selectorWaitMs: 3_000 },
           sourceRunIds: [FactoryRunId.make("run-base-1"), FactoryRunId.make("run-base-2")],
           requestedScope: "cross_project_sanitized",
-          createdBy: OWNER,
+          createdBy: SteeringAuthorId.make("wfadmin-1"),
           nowMs: 5_000,
         });
 

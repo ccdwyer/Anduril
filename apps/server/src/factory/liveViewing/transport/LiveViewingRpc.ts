@@ -1,19 +1,35 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 payload digest for audited viewer grants.
+import * as NodeCrypto from "node:crypto";
+
 import {
   FactoryLiveViewingError,
+  type FactoryLiveViewingGrantRunViewerInput,
+  type FactoryLiveViewingGrantRunViewerResult,
   type FactoryProjectRole,
   type ProjectId,
   SteeringAuthorId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
 import { LiveViewingRpcGateway, type LiveViewingRpcSession } from "../ports/LiveViewingGateways.ts";
 import { LiveViewingPolicyPort } from "../ports/LiveViewingPolicyPort.ts";
 import { LiveViewingStreamPort } from "../ports/LiveViewingStreamPort.ts";
+import { isTerminalStreamState } from "../stream/StreamStateMachine.ts";
+
+const sha256Hex = (input: string): string =>
+  NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
+
+export type GrantRunViewerRpcInput = FactoryLiveViewingGrantRunViewerInput;
+export type GrantRunViewerRpcResult = FactoryLiveViewingGrantRunViewerResult;
+
+export type LiveViewingRpcService = LiveViewingRpcGateway["Service"];
 
 const OWNER_OR_OPERATOR_ROLES: ReadonlySet<FactoryProjectRole> = new Set(["owner", "operator"]);
 const PROJECT_ADMIN_ROLES: ReadonlySet<FactoryProjectRole> = new Set([
@@ -55,13 +71,14 @@ const requireActorId = Effect.fn("LiveViewingRpc.requireActorId")(function* (
   return SteeringAuthorId.make(subject);
 });
 
-const makeRpcGateway = Effect.fn("LiveViewingRpc.make")(function* (
+export const makeRpcGateway = Effect.fn("LiveViewingRpc.make")(function* (
   options: LiveViewingRpcOptions = {},
-) {
+): Effect.fn.Return<LiveViewingRpcService, never, LiveViewingPolicyPort | LiveViewingStreamPort> {
   const policy = yield* LiveViewingPolicyPort;
   const stream = yield* LiveViewingStreamPort;
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
 
   const resolveProjectActorRoles = Effect.fn("LiveViewingRpc.resolveProjectActorRoles")(function* (
     session: LiveViewingRpcSession,
@@ -180,9 +197,84 @@ const makeRpcGateway = Effect.fn("LiveViewingRpc.make")(function* (
   const getProjectSetting: LiveViewingRpcGateway["Service"]["getProjectSetting"] = Effect.fn(
     "LiveViewingRpc.getProjectSetting",
   )(function* (input, session) {
-    yield* requireActorId(session, input.projectId);
+    const resolved = yield* resolveProjectActorRoles(session, input.projectId);
+    // R2-S4-16: Require project membership (read_request) before returning live viewing settings.
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    if (options.resolveActorRoles === undefined && Option.isSome(projectRolesOpt)) {
+      const canAccess = yield* projectRolesOpt.value
+        .canAccessProject({
+          actorId: resolved.actorId,
+          projectId: input.projectId,
+          action: "read_request",
+        })
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!canAccess) {
+        return yield* new FactoryLiveViewingError({
+          reason: "unauthorized",
+          projectId: input.projectId,
+          message: `Actor ${resolved.actorId} is not a member of project ${input.projectId}.`,
+        });
+      }
+    } else if (resolved.hasPolicySource && resolved.roles.length === 0) {
+      return yield* new FactoryLiveViewingError({
+        reason: "unauthorized",
+        projectId: input.projectId,
+        message: `Actor ${resolved.actorId} is not permitted to inspect live viewing settings for project ${input.projectId}.`,
+      });
+    }
     const setting = yield* policy.getProjectSetting(input.projectId);
     return { setting };
+  });
+
+  const grantRunViewer: LiveViewingRpcService["grantRunViewer"] = Effect.fn(
+    "LiveViewingRpc.grantRunViewer",
+  )(function* (input, session) {
+    // R2-S4-01: Only project owner or operator may grant per-run live viewing access.
+    const resolved = yield* requireProjectRole(
+      session,
+      input.projectId,
+      OWNER_OR_OPERATOR_ROLES,
+      "grant live viewing viewer access",
+    );
+    const grantedAtMs = yield* Clock.currentTimeMillis;
+    yield* policy.grantRunViewerAccess({
+      projectId: input.projectId,
+      runId: input.runId,
+      viewerId: input.viewerId,
+      grantedBy: resolved.actorId,
+      grantedAtMs,
+    });
+
+    const auditLog = Option.orElse(
+      yield* Effect.serviceOption(AuditLogPort),
+      () => constructedAuditLog,
+    );
+    if (Option.isSome(auditLog)) {
+      yield* auditLog.value
+        .append({
+          actorId: resolved.actorId,
+          projectId: input.projectId,
+          category: "role",
+          entityId: `${input.runId}:${input.viewerId}`,
+          summary: `Granted live viewing access to viewer ${input.viewerId} for run ${input.runId} on project ${input.projectId}`,
+          payloadSha256: sha256Hex(
+            `grant_run_viewer|${input.projectId}|${input.runId}|${input.viewerId}|${resolved.actorId}|${grantedAtMs}`,
+          ),
+          createdAtMs: grantedAtMs,
+        })
+        .pipe(Effect.ignore);
+    }
+
+    return {
+      projectId: input.projectId,
+      runId: input.runId,
+      viewerId: input.viewerId,
+      grantedBy: resolved.actorId,
+      grantedAtMs,
+    };
   });
 
   const setProjectEnabled: LiveViewingRpcGateway["Service"]["setProjectEnabled"] = Effect.fn(
@@ -348,40 +440,79 @@ const makeRpcGateway = Effect.fn("LiveViewingRpc.make")(function* (
       });
     }
 
-    // S4-09: Restrict session state reads to session.viewerId or project admin.
+    // S4-09 & R2-S4-11: Restrict session state reads to an authorized session.viewerId or project admin.
     const existingSession = found.value;
     const resolved = yield* resolveProjectActorRoles(session, existingSession.projectId);
     const isViewer = resolved.actorId === existingSession.viewerId;
     const isProjectAdmin =
       resolved.hasPolicySource && resolved.roles.some((role) => PROJECT_ADMIN_ROLES.has(role));
-    if (!isViewer && !isProjectAdmin) {
-      return yield* new FactoryLiveViewingError({
-        reason: "unauthorized",
-        projectId: existingSession.projectId,
-        sessionId: existingSession.sessionId,
-        message: `Actor ${resolved.actorId} is not permitted to inspect live viewing session ${existingSession.sessionId}.`,
-      });
+
+    if (!isProjectAdmin) {
+      if (!isViewer) {
+        return yield* new FactoryLiveViewingError({
+          reason: "unauthorized",
+          projectId: existingSession.projectId,
+          sessionId: existingSession.sessionId,
+          message: `Actor ${resolved.actorId} is not permitted to inspect live viewing session ${existingSession.sessionId}.`,
+        });
+      }
+
+      if (!isTerminalStreamState(existingSession.state)) {
+        const stillAuthorized = yield* policy.isViewerAuthorizedForRun({
+          projectId: existingSession.projectId,
+          runId: existingSession.runId,
+          viewerId: resolved.actorId,
+        });
+        const projectRolesOpt = Option.orElse(
+          yield* Effect.serviceOption(ProjectRolePort),
+          () => constructedProjectRoles,
+        );
+        const stillMember =
+          options.resolveActorRoles === undefined && Option.isSome(projectRolesOpt)
+            ? yield* projectRolesOpt.value
+                .canAccessProject({
+                  actorId: resolved.actorId,
+                  projectId: existingSession.projectId,
+                  action: "read_request",
+                })
+                .pipe(Effect.orElseSucceed(() => false))
+            : !resolved.hasPolicySource || resolved.roles.length > 0;
+
+        if (!stillAuthorized || !stillMember) {
+          return yield* new FactoryLiveViewingError({
+            reason: "unauthorized",
+            projectId: existingSession.projectId,
+            sessionId: existingSession.sessionId,
+            message: `Viewer ${resolved.actorId} is no longer authorized for live viewing session ${existingSession.sessionId}.`,
+          });
+        }
+      }
     }
 
     return { session: existingSession };
   });
 
-  return LiveViewingRpcGateway.of({
+  const service: LiveViewingRpcService = {
     getProjectSetting,
     setProjectEnabled,
+    grantRunViewer,
     issueViewerGrant,
     revokeViewer,
     startSession,
     authorizeCaptureSource,
     reportStreamEvent,
     getSessionState,
-  });
+  };
+  return service;
 });
 
 export const layerWith = (
   options: LiveViewingRpcOptions = {},
 ): Layer.Layer<LiveViewingRpcGateway, never, LiveViewingPolicyPort | LiveViewingStreamPort> =>
-  Layer.effect(LiveViewingRpcGateway, makeRpcGateway(options));
+  Layer.effect(
+    LiveViewingRpcGateway,
+    makeRpcGateway(options).pipe(Effect.map((service) => LiveViewingRpcGateway.of(service))),
+  );
 
 export const layer: Layer.Layer<
   LiveViewingRpcGateway,

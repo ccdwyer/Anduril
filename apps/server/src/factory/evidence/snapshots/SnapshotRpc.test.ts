@@ -137,5 +137,19 @@ it.effect("S1-09: enforces ProjectRolePort read isolation on listSnapshotsByRun"
 
     const ok = yield* rpc.listSnapshotsByRun({ runId }, aliceSession);
     assert.strictEqual(ok.snapshots.length, 1);
+
+    // R2-S1-20: If a run contains a snapshot from another project (row 1+), access to EVERY
+    // distinct projectId is checked rather than only row 0!
+    yield* store.recordFrame({
+      requestId: FactoryRequestId.make("req:snap-b"),
+      runId,
+      projectId: projectB,
+      trigger: "interaction",
+      sourceIdentity: "window:app",
+      mimeType: "image/png",
+      bytes: new TextEncoder().encode("frame-b-in-same-run"),
+    });
+    const mixedDenied = yield* Effect.flip(rpc.listSnapshotsByRun({ runId }, aliceSession));
+    assert.strictEqual(mixedDenied.reason, "not_permitted");
   }).pipe(Effect.provide(isolatedLayer));
 });

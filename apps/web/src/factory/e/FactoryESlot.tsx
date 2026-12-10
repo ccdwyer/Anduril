@@ -11,6 +11,7 @@ import {
   OrgOperatorPanels,
   type OrgOperatorTab,
 } from "../org/OrgOperatorPanels";
+import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRoles";
 
 export interface FactoryESlotProps {
   readonly environmentId: EnvironmentId;
@@ -21,13 +22,53 @@ export interface FactoryESlotProps {
   readonly defaultTab?: OrgOperatorTab;
 }
 
+function FactoryESlotWithResolvedRoles(props: Omit<FactoryESlotProps, "actorRoles">) {
+  const { environmentId, projectId, requestId, defaultOpen, defaultTab } = props;
+  const resolvedRoles = useResolvedFactoryProjectRoles({ environmentId, projectId });
+
+  if (!isOrgProjectOperator(resolvedRoles)) {
+    return null;
+  }
+
+  return (
+    <div data-testid="factory-e-slot" className="space-y-2">
+      <OrgOperatorPanels
+        environmentId={environmentId}
+        projectId={projectId}
+        {...(requestId !== undefined ? { requestId } : {})}
+        actorRoles={resolvedRoles}
+        {...(defaultOpen !== undefined ? { defaultOpen } : {})}
+        {...(defaultTab !== undefined ? { defaultTab } : {})}
+      />
+      <ConnectedCompatibilityMatrixPanel
+        environmentId={environmentId}
+        projectId={projectId}
+        canToggleDeployment
+      />
+    </div>
+  );
+}
+
 /**
  * Milestone E Wave 2 UI seam mounted beside `FactoryDSlot` in `ChatView`.
- * Returns `null` with zero org/provider RPC queries when `actorRoles` is absent or non-operator,
- * and mounts `<OrgOperatorPanels />` + `<ConnectedCompatibilityMatrixPanel />` for operator/owner roles.
+ * Resolves caller roles via `factory.roles.whoami` when `actorRoles` is omitted (`R2-S4-02`),
+ * returns `null` with zero org/provider RPC queries for non-operator roles, and mounts
+ * `<OrgOperatorPanels />` + `<ConnectedCompatibilityMatrixPanel />` for operator/owner roles.
  */
 export function FactoryESlot(props: FactoryESlotProps) {
   const { environmentId, projectId, requestId, actorRoles, defaultOpen, defaultTab } = props;
+
+  if (actorRoles === undefined) {
+    return (
+      <FactoryESlotWithResolvedRoles
+        environmentId={environmentId}
+        projectId={projectId}
+        {...(requestId !== undefined ? { requestId } : {})}
+        {...(defaultOpen !== undefined ? { defaultOpen } : {})}
+        {...(defaultTab !== undefined ? { defaultTab } : {})}
+      />
+    );
+  }
 
   if (!isOrgProjectOperator(actorRoles)) {
     return null;
@@ -39,7 +80,7 @@ export function FactoryESlot(props: FactoryESlotProps) {
         environmentId={environmentId}
         projectId={projectId}
         {...(requestId !== undefined ? { requestId } : {})}
-        {...(actorRoles !== undefined ? { actorRoles } : {})}
+        actorRoles={actorRoles}
         {...(defaultOpen !== undefined ? { defaultOpen } : {})}
         {...(defaultTab !== undefined ? { defaultTab } : {})}
       />

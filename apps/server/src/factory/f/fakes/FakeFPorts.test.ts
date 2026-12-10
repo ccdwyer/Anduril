@@ -1,3 +1,5 @@
+import * as NodeOS from "node:os";
+
 import {
   ArtifactId,
   type AttributableRunOutcome,
@@ -19,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { runAuthoringMigrations } from "../../authoring/registry/AuthoringMigrations.ts";
 import { layer as promptTemplateStoreLayer } from "../../authoring/templates/PromptTemplateStore.ts";
@@ -27,7 +30,7 @@ import { RetentionDeletionPort } from "../../e/ports/RetentionDeletionPort.ts";
 import { runComplianceMigrations } from "../../ops/audit/ComplianceMigrations.ts";
 import {
   deleteDecisionCascade,
-  layer as cascadingDeleterLayer,
+  layerWith as cascadingDeleterLayerWith,
 } from "../../ops/retention/CascadingDeleter.ts";
 import { resolveScopedMemoryContext } from "../../steering/templates/promptTemplates.ts";
 import { makeFakeFPorts, makeFakeMemoryPorts } from "./FakeFPorts.ts";
@@ -687,13 +690,23 @@ describe("Milestone F Wave 0 FakeFPorts & Thin Hooks", () => {
       const testLayer = Layer.mergeAll(
         sqlite,
         fakes.layer,
-        cascadingDeleterLayer.pipe(Layer.provide(Layer.mergeAll(sqlite, fakes.layer))),
+        cascadingDeleterLayerWith({ evidenceDir: NodeOS.tmpdir() }).pipe(
+          Layer.provide(Layer.mergeAll(sqlite, fakes.layer)),
+        ),
         promptTemplateStoreLayer.pipe(Layer.provide(Layer.mergeAll(sqlite, fakes.layer))),
       );
 
       return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
         yield* runComplianceMigrations();
         yield* runAuthoringMigrations();
+        yield* sql`
+          CREATE TABLE IF NOT EXISTS factory_evidence_artifacts (
+            artifact_id TEXT PRIMARY KEY,
+            request_id TEXT NOT NULL,
+            content_sha256 TEXT NOT NULL
+          )
+        `;
 
         // 1. CascadingDeleter -> MemoryDeletionSubscriberPort synchronous purge
         const dec1 = makeDecision({
@@ -709,6 +722,10 @@ describe("Milestone F Wave 0 FakeFPorts & Thin Hooks", () => {
         yield* fakes.memory.decisionRetrieval.indexDecision(dec1);
         yield* fakes.memory.decisionRetrieval.indexDecision(dec2);
         const artId = ArtifactId.make("art-hook-1");
+        yield* sql`
+          INSERT INTO factory_evidence_artifacts (artifact_id, request_id, content_sha256)
+          VALUES (${artId}, ${"req-hook-1"}, ${SHA_V1})
+        `;
         fakes.memory.linkArtifactToDecision(artId, dec2.decisionId);
 
         const decDeleteRes = yield* deleteDecisionCascade({

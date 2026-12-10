@@ -1,5 +1,8 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 test digests.
+// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 test digests & temp stateDir anchor/key persistence tests.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { ProjectId, SteeringAuthorId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
@@ -15,6 +18,7 @@ import {
   exportAuditLog,
   formatAuditExportContent,
   layer as auditLogStoreLayer,
+  layerWith as auditLogStoreLayerWith,
 } from "./AuditLogStore.ts";
 import { runComplianceMigrations } from "./ComplianceMigrations.ts";
 
@@ -229,5 +233,71 @@ describe("AuditLogStore", () => {
         assert.strictEqual(truncated.brokenAtSeq, 2);
         assert.include(truncated.reason ?? "", "Tail truncation");
       }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "R2-S3-09: persists mode-0600 deployment HMAC key & high-water anchor in stateDir and detects tail truncation across restarts",
+    () => {
+      const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-audit-r2s309-"));
+      const dbPath = NodePath.join(tmpDir, "audit.sqlite");
+      const stateDir = NodePath.join(tmpDir, "state");
+
+      const run = Effect.gen(function* () {
+        // Boot 1: write two audit rows using stateDir (persists key + anchor)
+        const sql1 = NodeSqliteClient.layer({ filename: dbPath });
+        const audit1 = auditLogStoreLayerWith({ stateDir }).pipe(Layer.provide(sql1));
+        yield* Effect.gen(function* () {
+          yield* runComplianceMigrations();
+          const audit = yield* AuditLogPort;
+          yield* audit.append({
+            actorId: SteeringAuthorId.make("op-1"),
+            projectId: ProjectId.make("proj-1"),
+            category: "command",
+            entityId: "e-1",
+            summary: "Boot 1 event 1",
+            payloadSha256: sha("b1-1"),
+            createdAtMs: 1_000,
+          });
+          yield* audit.append({
+            actorId: SteeringAuthorId.make("op-1"),
+            projectId: ProjectId.make("proj-1"),
+            category: "command",
+            entityId: "e-2",
+            summary: "Boot 1 event 2",
+            payloadSha256: sha("b1-2"),
+            createdAtMs: 2_000,
+          });
+        }).pipe(Effect.provide(Layer.mergeAll(sql1, audit1)));
+
+        const keyPath = NodePath.join(stateDir, "factory-audit-hmac.key");
+        const anchorPath = NodePath.join(stateDir, "factory-audit-anchor.json");
+        assert.isTrue(NodeFS.existsSync(keyPath));
+        assert.isTrue(NodeFS.existsSync(anchorPath));
+        assert.strictEqual(NodeFS.statSync(keyPath).mode & 0o777, 0o600);
+
+        // Boot 2: fresh instance loads persisted key & anchor -> verifies cleanly, then detects tail truncation!
+        const sql2 = NodeSqliteClient.layer({ filename: dbPath });
+        const audit2 = auditLogStoreLayerWith({ stateDir }).pipe(Layer.provide(sql2));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const audit = yield* AuditLogPort;
+          const okCheck = yield* audit.verifyHashChain();
+          assert.isTrue(okCheck.valid);
+          assert.strictEqual(okCheck.checkedCount, 2);
+
+          yield* sql`DROP TRIGGER factory_audit_log_no_delete`;
+          yield* sql`DELETE FROM factory_audit_log WHERE seq = 2`;
+
+          const afterTruncate = yield* audit.verifyHashChain();
+          assert.isFalse(afterTruncate.valid);
+          assert.include(afterTruncate.reason ?? "", "Tail truncation");
+        }).pipe(Effect.provide(Layer.mergeAll(sql2, audit2)));
+      });
+
+      return Effect.ensuring(
+        run,
+        Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+      );
+    },
   );
 });

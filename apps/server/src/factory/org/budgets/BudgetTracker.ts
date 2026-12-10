@@ -110,11 +110,13 @@ export const evaluateBudgetBreach = (
   cap: BudgetCapSpec,
   spent: { readonly turns: number; readonly durationMs: number; readonly costUsd: number },
 ): BudgetBreachReason | null => {
-  if (cap.maxTurns !== undefined && spent.turns > cap.maxTurns) return "max_turns";
-  if (cap.maxDurationMs !== undefined && spent.durationMs > cap.maxDurationMs) {
+  if (cap.maxTurns !== undefined && spent.turns >= cap.maxTurns) return "max_turns";
+  if (cap.maxDurationMs !== undefined && spent.durationMs >= cap.maxDurationMs) {
     return "max_duration_ms";
   }
-  if (spent.costUsd > cap.maxCostUsd) return "max_cost_usd";
+  if (spent.costUsd >= cap.maxCostUsd && (cap.maxCostUsd > 0 || spent.costUsd > 0)) {
+    return "max_cost_usd";
+  }
   return null;
 };
 

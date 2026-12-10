@@ -696,18 +696,29 @@ describe("Fable Slice 2 Remediation — Milestone C1 (S2-01..S2-07, S2-16..S2-19
           assert.isTrue(wipeResult.verifiedClean);
           assert.isFalse(NodeFS.existsSync(workspaceDir));
 
-          // S2-04: IsolationProbe teardownInteractiveSlot removes the actual rootDir/projects/<slug>/interactive directory.
+          // S2-04 & R2-S2-13: IsolationProbe teardownInteractiveSlot removes the target slot's
+          // browser-profile/tmp directories without glob-deleting unrelated project directories.
           const probeRoot = NodePath.join(tmpDir, "iso-root");
           const probe = makeIsolationProbe({
             rootDir: probeRoot,
             hostOs: "linux",
           });
           const boundary = yield* probe.prepareProjectBoundary(PROJECT_A, "interactive");
-          const markerFile = NodePath.join(boundary.workspaceDir, "cookies.db");
+          const unrelatedProjectFile = NodePath.join(boundary.workspaceDir, "other-project.txt");
+          NodeFS.writeFileSync(unrelatedProjectFile, "must-survive");
+          const slotBrowserDir = NodePath.join(
+            probeRoot,
+            "slots",
+            "w_interactive_1",
+            "browser-profile",
+          );
+          NodeFS.mkdirSync(slotBrowserDir, { recursive: true });
+          const markerFile = NodePath.join(slotBrowserDir, "cookies.db");
           NodeFS.writeFileSync(markerFile, "session-data");
           const teardown = yield* probe.teardownInteractiveSlot(SlotId.make("w:interactive:1"));
           assert.isTrue(teardown.clean);
           assert.isFalse(NodeFS.existsSync(markerFile));
+          assert.isTrue(NodeFS.existsSync(unrelatedProjectFile));
         } finally {
           NodeFS.rmSync(tmpDir, { recursive: true, force: true });
         }

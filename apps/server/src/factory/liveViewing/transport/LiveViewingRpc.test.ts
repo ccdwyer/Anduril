@@ -15,11 +15,14 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
+import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { makeFakeAuditLogPort } from "../../e/fakes/FakeEPorts.ts";
 import { makeFakeLiveViewingPorts } from "../fakes/FakeLiveViewingPorts.ts";
 import { LiveViewingRpcGateway, type LiveViewingRpcSession } from "../ports/LiveViewingGateways.ts";
 import { LiveViewingPolicyPort } from "../ports/LiveViewingPolicyPort.ts";
 import { layer as sessionManagerLayer } from "../stream/LiveViewingSessionManager.ts";
-import { layerWith as rpcLayerWith } from "./LiveViewingRpc.ts";
+import { makeRpcGateway, layerWith as rpcLayerWith } from "./LiveViewingRpc.ts";
 
 const PROJECT_ID = ProjectId.make("proj-lv-rpc");
 const RUN_ID = FactoryRunId.make("run-lv-rpc-1");
@@ -334,5 +337,95 @@ describe("LiveViewingRpc (all 8 factory.liveViewing.* WS RPC methods)", () => {
         );
         assert.strictEqual(stillStopped.session.state, "source_change_stopped");
       }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "R2-S4-01, R2-S4-11, R2-S4-16: grantRunViewer authorizes owner/operator with audit, getProjectSetting enforces membership, and getSessionState rejects removed members immediately",
+    () => {
+      const fake = makeFakeLiveViewingPorts();
+      const projectRoles = makeFakeProjectRoleStore();
+      const auditLog = makeFakeAuditLogPort();
+      const policyLayer = Layer.succeed(LiveViewingPolicyPort, fake.policy);
+      const streamLayer = sessionManagerLayer.pipe(Layer.provide(policyLayer));
+      const rolesLayer = Layer.succeed(ProjectRolePort, projectRoles.service);
+      const envLayer = Layer.mergeAll(policyLayer, streamLayer, rolesLayer, auditLog.layer);
+
+      return Effect.gen(function* () {
+        const rpc = yield* makeRpcGateway();
+        const outsiderSession: LiveViewingRpcSession = {
+          subject: "outsider:rpc",
+          scopes: [AuthOrchestrationReadScope],
+        };
+
+        yield* projectRoles.service.setRole({
+          projectId: PROJECT_ID,
+          actorId: OWNER_ID,
+          role: "owner",
+        });
+        yield* projectRoles.service.setRole({
+          projectId: PROJECT_ID,
+          actorId: VIEWER_ID,
+          role: "pm",
+        });
+
+        // R2-S4-16: Outsider cannot read project live viewing setting.
+        assertReason(
+          yield* Effect.exit(rpc.getProjectSetting({ projectId: PROJECT_ID }, outsiderSession)),
+          "unauthorized",
+        );
+        // Project member can read setting.
+        const settingRes = yield* rpc.getProjectSetting({ projectId: PROJECT_ID }, VIEWER_SESSION);
+        assert.strictEqual(settingRes.setting.enabled, false);
+
+        yield* rpc.setProjectEnabled({ projectId: PROJECT_ID, enabled: true }, OWNER_SESSION);
+
+        // R2-S4-01: Non-owner/operator cannot call grantRunViewer.
+        assertReason(
+          yield* Effect.exit(
+            rpc.grantRunViewer(
+              { projectId: PROJECT_ID, runId: RUN_ID, viewerId: VIEWER_ID },
+              VIEWER_SESSION,
+            ),
+          ),
+          "unauthorized",
+        );
+
+        // Owner grants viewer access via grantRunViewer and an audit record is written.
+        const granted = yield* rpc.grantRunViewer(
+          { projectId: PROJECT_ID, runId: RUN_ID, viewerId: VIEWER_ID },
+          OWNER_SESSION,
+        );
+        assert.strictEqual(granted.viewerId, VIEWER_ID);
+        assert.strictEqual(granted.grantedBy, OWNER_ID);
+        const auditRows = yield* auditLog.service.query({ projectId: PROJECT_ID });
+        assert.isAtLeast(auditRows.length, 1);
+
+        // Granted viewer issues grant and starts session.
+        const issued = yield* rpc.issueViewerGrant(
+          { projectId: PROJECT_ID, runId: RUN_ID, networkPath: "local" },
+          VIEWER_SESSION,
+        );
+        const started = yield* rpc.startSession(
+          {
+            grantId: issued.grant.grantId,
+            accessToken: issued.grant.accessToken,
+            captureSourceId: SOURCE_1,
+          },
+          VIEWER_SESSION,
+        );
+
+        // R2-S4-11: Removing VIEWER_ID from project immediately blocks getSessionState on active session.
+        yield* projectRoles.service.revokeRole({
+          projectId: PROJECT_ID,
+          actorId: VIEWER_ID,
+        });
+        assertReason(
+          yield* Effect.exit(
+            rpc.getSessionState({ sessionId: started.session.sessionId }, VIEWER_SESSION),
+          ),
+          "unauthorized",
+        );
+      }).pipe(Effect.provide(envLayer));
+    },
   );
 });

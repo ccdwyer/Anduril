@@ -12,6 +12,7 @@ import {
   WorkflowNodeId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 
 import {
@@ -703,5 +704,68 @@ describe("WorkflowValidator (D-5)", () => {
         assert.isTrue(badRes.issues.some((i) => i.code === "invalid_budget"));
         assert.isTrue(badRes.issues.some((i) => i.code === "invalid_node_config"));
       }),
+  );
+
+  it.effect(
+    "R2-S3-22: rejects deep graphs (>128 nodes/depth) and deeply nested extensions with validation errors instead of stack overflow",
+    () =>
+      Effect.gen(function* () {
+        const validator = yield* WorkflowValidatorPort;
+        const deepNodes = Array.from({ length: 150 }, (_, idx) => ({
+          nodeId: nodeId(`n-${idx}`),
+          kind: "step" as const,
+          label: `Step ${idx}`,
+        }));
+        const deepEdges = Array.from({ length: 149 }, (_, idx) => ({
+          edgeId: `e-${idx}`,
+          fromNodeId: nodeId(`n-${idx}`),
+          toNodeId: nodeId(`n-${idx + 1}`),
+        }));
+
+        const deepDef: WorkflowDefinitionV1 = {
+          schemaVersion: 1,
+          workflowId: WF_ID,
+          projectId: PROJECT_A,
+          version: 1,
+          entryNodeId: nodeId("n-0"),
+          pinnedTemplates: {},
+          nodes: deepNodes,
+          edges: deepEdges,
+          layout: {},
+        };
+
+        const deepRes = yield* validator.validate({
+          definition: deepDef,
+          actorPermissions: ["author_workflow"],
+          baseDefinition: null,
+        });
+        assert.isFalse(deepRes.valid);
+        assert.isTrue(deepRes.issues.some((i) => i.code === "invalid_node_config"));
+
+        // Deeply nested extensions object (200 levels) must not overflow the stack
+        let nested: Record<string, Schema.Json> = { leaf: "ok" };
+        for (let i = 0; i < 200; i += 1) {
+          nested = { child: nested };
+        }
+        const nestedDef: WorkflowDefinitionV1 = {
+          schemaVersion: 1,
+          workflowId: WF_ID,
+          projectId: PROJECT_A,
+          version: 1,
+          entryNodeId: nodeId("n-only"),
+          pinnedTemplates: {},
+          nodes: [{ nodeId: nodeId("n-only"), kind: "step", label: "Only" }],
+          edges: [],
+          layout: {},
+          extensions: nested,
+        };
+        const nestedRes = yield* validator.validate({
+          definition: nestedDef,
+          actorPermissions: ["author_workflow"],
+          baseDefinition: null,
+        });
+        assert.isFalse(nestedRes.valid);
+        assert.isTrue(nestedRes.issues.some((i) => i.code === "inline_code_forbidden"));
+      }).pipe(Effect.provide(WorkflowValidator.layer)),
   );
 });

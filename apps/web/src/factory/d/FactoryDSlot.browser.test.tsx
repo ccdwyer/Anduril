@@ -1,4 +1,10 @@
-import { EnvironmentId, ProjectId, type FactoryProjectRole } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  SteeringAuthorId,
+  type FactoryProjectRole,
+  type ProjectPrincipal,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -7,12 +13,23 @@ import { FactoryDSlot } from "./FactoryDSlot";
 
 const queryTracker = vi.hoisted(() => ({
   calls: 0,
+  principal: null as ProjectPrincipal | null,
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => {
-    queryTracker.calls += 1;
+  useEnvironmentQuery: ((atom: { readonly __kind?: string } | null) => {
+    if (atom !== null) {
+      queryTracker.calls += 1;
+    }
+    if (atom?.__kind === "whoami") {
+      return {
+        data: queryTracker.principal ? { principal: queryTracker.principal } : null,
+        failure: null,
+        error: null,
+        refresh: vi.fn(),
+      };
+    }
     return {
       data: null,
       failure: null,
@@ -22,13 +39,19 @@ vi.mock(import("../../state/query"), async (original) => ({
   }) as never,
 }));
 
+vi.mock(import("../fleet/fleetRpc"), async (original) => ({
+  ...(await original()),
+  factoryRolesEnvironment: {
+    whoami: () => ({ __kind: "whoami" }) as never,
+  } as never,
+}));
+
 const ENV_ID = EnvironmentId.make("env:d-slot");
 const PROJECT_ID = ProjectId.make("project-alpha");
 
 describe("FactoryDSlot (Wave 2 integration)", () => {
-  it("returns null with zero authoring RPC queries when actorRoles is omitted or non-admin", async () => {
-    const nonAdminCases: ReadonlyArray<ReadonlyArray<FactoryProjectRole> | undefined> = [
-      undefined,
+  it("returns null with zero authoring RPC queries when explicit actorRoles are non-admin", async () => {
+    const nonAdminCases: ReadonlyArray<ReadonlyArray<FactoryProjectRole>> = [
       [],
       ["pm"],
       ["developer"],
@@ -38,19 +61,44 @@ describe("FactoryDSlot (Wave 2 integration)", () => {
 
     for (const actorRoles of nonAdminCases) {
       queryTracker.calls = 0;
+      queryTracker.principal = null;
 
       await using screen = await render(
-        <FactoryDSlot
-          environmentId={ENV_ID}
-          projectId={PROJECT_ID}
-          {...(actorRoles !== undefined ? { actorRoles } : {})}
-        />,
+        <FactoryDSlot environmentId={ENV_ID} projectId={PROJECT_ID} actorRoles={actorRoles} />,
       );
 
       expect(screen.container.querySelector('[data-testid="factory-d-panels"]')).toBeNull();
       expect(screen.container.querySelector('[data-testid="workflow-canvas-editor"]')).toBeNull();
       expect(queryTracker.calls).toBe(0);
     }
+  });
+
+  it("auto-resolves caller roles via factory.roles.whoami when actorRoles is omitted (R2-S4-02)", async () => {
+    queryTracker.calls = 0;
+    queryTracker.principal = {
+      actorId: SteeringAuthorId.make("pm-auto"),
+      displayName: "PM",
+      globalOperator: false,
+      rolesByProject: { [PROJECT_ID]: ["pm"] },
+    };
+
+    await using nonAdminScreen = await render(
+      <FactoryDSlot environmentId={ENV_ID} projectId={PROJECT_ID} />,
+    );
+    expect(nonAdminScreen.container.querySelector('[data-testid="factory-d-panels"]')).toBeNull();
+
+    queryTracker.calls = 0;
+    queryTracker.principal = {
+      actorId: SteeringAuthorId.make("owner-auto"),
+      displayName: "Owner",
+      globalOperator: false,
+      rolesByProject: { [PROJECT_ID]: ["workflow_admin"] },
+    };
+
+    await using adminScreen = await render(
+      <FactoryDSlot environmentId={ENV_ID} projectId={PROJECT_ID} />,
+    );
+    await expect.element(adminScreen.getByTestId("factory-d-panels")).toBeVisible();
   });
 
   it("mounts FactoryDPanels and unlocks WorkflowCanvasEditor for workflow_admin, operator, and owner roles", async () => {

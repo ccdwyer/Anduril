@@ -393,6 +393,47 @@ describe("CheckpointRestorer (cross-host git repo restore)", () => {
             yield* fs.readFileString(sentinelPath),
             "must-survive-corrupt-restore",
           );
+
+          // R2-S2-11: Non-40-hex sourceCommit ("HEAD") is rejected BEFORE any git command or reset.
+          const refCommitErr = yield* Effect.flip(
+            restorer.restoreWorkspace({
+              manifest: { ...manifest, sourceCommit: TrimmedNonEmptyString.make("HEAD") },
+              diffBytes: captured.uncommittedDiffBytes,
+              targetWorkspacePath: targetRepo,
+            }),
+          );
+          assert.strictEqual(refCommitErr.reason, "invalid_manifest");
+          assert.isTrue(yield* fs.exists(sentinelPath));
+
+          // R2-S2-11: Checkpoint whose uncommitted diff modifies pnpm-lock.yaml restores cleanly!
+          yield* fs.writeFileString(
+            path.join(sourceRepo, "pnpm-lock.yaml"),
+            "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      zod: 3.24.0\n",
+          );
+          const lockCaptured = yield* restorer.captureWorkspaceState(sourceRepo);
+          const lockManifest = {
+            ...manifest,
+            checkpointId: FactoryCheckpointId.make("ckpt:s211-lockfile"),
+            sourceCommit: TrimmedNonEmptyString.make(lockCaptured.sourceCommit),
+            dependencyLockHash: lockCaptured.dependencyLockHash,
+            uncommittedDiffSha256: NodeCrypto.createHash("sha256")
+              .update(lockCaptured.uncommittedDiffBytes)
+              .digest("hex"),
+            uncommittedDiffBytes: lockCaptured.uncommittedDiffBytes.byteLength,
+          };
+          const lockRestored = yield* restorer.restoreWorkspace({
+            manifest: lockManifest,
+            diffBytes: lockCaptured.uncommittedDiffBytes,
+            targetWorkspacePath: targetRepo,
+          });
+          assert.strictEqual(
+            lockRestored.verifiedDependencyLockHash,
+            lockCaptured.dependencyLockHash,
+          );
+          assert.include(
+            yield* fs.readFileString(path.join(targetRepo, "pnpm-lock.yaml")),
+            "zod: 3.24.0",
+          );
         }).pipe(
           Effect.provide(
             CheckpointRestorer.layer.pipe(Layer.provide(CheckpointSecretScanner.layer)),

@@ -536,4 +536,135 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
       }).pipe(Effect.provide(fullLayer));
     },
   );
+
+  it.effect(
+    "R2-S4-10: evaluateAllSessionsAndPrune publishes stall/expiry transitions to SSE subscribers, prunes expired terminal sessions, and enforces per-viewer and per-project caps",
+    () => {
+      const fake = makeFakeLiveViewingPorts();
+      const policyLayer = Layer.succeed(LiveViewingPolicyPort, fake.policy);
+      const managerLayer = sessionManagerLayerWith({
+        stallTimeoutMs: 5_000,
+        maxSessionLifetimeMs: 20_000,
+        terminalRetentionMs: 10_000,
+        maxActiveSessionsPerViewer: 5,
+        maxActiveSessionsPerProject: 6,
+      }).pipe(Layer.provide(policyLayer));
+      const fullLayer = Layer.mergeAll(policyLayer, managerLayer);
+
+      return Effect.gen(function* () {
+        const policy = yield* LiveViewingPolicyPort;
+        const stream = yield* LiveViewingStreamPort;
+        const manager = yield* LiveViewingSessionManager;
+
+        yield* policy.setProjectEnabled({
+          projectId: PROJECT_A,
+          enabled: true,
+          actorId: OWNER,
+        });
+        yield* policy.grantRunViewerAccess({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_A,
+          grantedBy: OWNER,
+        });
+        yield* policy.grantRunViewerAccess({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_B,
+          grantedBy: OWNER,
+        });
+
+        // Start 5 active sessions for VIEWER_A (at the per-viewer cap of 5).
+        const sessionsA = [];
+        for (let i = 0; i < 5; i += 1) {
+          const g = yield* policy.issueMediaGrant({
+            projectId: PROJECT_A,
+            runId: RUN_1,
+            viewerId: VIEWER_A,
+            networkPath: "local",
+          });
+          sessionsA.push(
+            yield* stream.startSession({
+              grantId: g.grantId,
+              accessToken: g.accessToken,
+              captureSourceId: SOURCE_1,
+            }),
+          );
+        }
+
+        // 6th session for VIEWER_A is rejected by per-viewer cap.
+        const gA6 = yield* policy.issueMediaGrant({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_A,
+          networkPath: "local",
+        });
+        assertReason(
+          yield* Effect.exit(
+            stream.startSession({
+              grantId: gA6.grantId,
+              accessToken: gA6.accessToken,
+              captureSourceId: SOURCE_1,
+            }),
+          ),
+          "invalid_input",
+        );
+
+        // VIEWER_B can start 1 session (reaching project cap of 6), then a 2nd fails per-project cap.
+        const gB1 = yield* policy.issueMediaGrant({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_B,
+          networkPath: "local",
+        });
+        const sessionB1 = yield* stream.startSession({
+          grantId: gB1.grantId,
+          accessToken: gB1.accessToken,
+          captureSourceId: SOURCE_1,
+        });
+        const gB2 = yield* policy.issueMediaGrant({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_B,
+          networkPath: "local",
+        });
+        assertReason(
+          yield* Effect.exit(
+            stream.startSession({
+              grantId: gB2.grantId,
+              accessToken: gB2.accessToken,
+              captureSourceId: SOURCE_1,
+            }),
+          ),
+          "invalid_input",
+        );
+
+        // Subscribe to sessionB1 SSE stream and verify sweep pushes stall & expiry transitions!
+        const sseStream = yield* manager.subscribeSessionEvents(sessionB1.sessionId);
+        const collector = yield* Stream.runCollect(sseStream).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+
+        yield* TestClock.adjust(Duration.seconds(6));
+        const stallSweep = yield* manager.evaluateAllSessionsAndPrune();
+        assert.strictEqual(stallSweep.stalledCount, 6);
+        assert.strictEqual(stallSweep.expiredCount, 0);
+
+        yield* TestClock.adjust(Duration.seconds(15));
+        const expireSweep = yield* manager.evaluateAllSessionsAndPrune();
+        assert.strictEqual(expireSweep.expiredCount, 6);
+
+        const events = yield* Fiber.join(collector);
+        assert.isTrue(
+          events.some((e) => e.kind === "state" && e.session.state === "disconnected_fallback"),
+        );
+        assert.strictEqual(events.at(-1)?.kind, "terminated");
+        assert.strictEqual(events.at(-1)?.session.endReason, "session_ttl_expired");
+
+        // After terminal retention elapses, sweep prunes all 6 sessions.
+        yield* TestClock.adjust(Duration.seconds(11));
+        const pruneSweep = yield* manager.evaluateAllSessionsAndPrune();
+        assert.strictEqual(pruneSweep.prunedCount, 6);
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
 });

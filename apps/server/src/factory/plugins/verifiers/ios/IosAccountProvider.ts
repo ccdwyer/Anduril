@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { redactSensitiveText } from "../web/WebAccountProvider.ts";
+import { redactSensitiveText, resolveContainedScriptCommand } from "../web/WebAccountProvider.ts";
 
 export class IosAccountProviderError extends Schema.TaggedError<IosAccountProviderError>()(
   "IosAccountProviderError",
@@ -180,10 +180,18 @@ export const makeLiveIosAccountProvider = (): IosAccountProvider["Service"] => (
         }
         secretEnv[secretName] = value;
       }
+      const resolvedCommand = yield* Effect.try({
+        try: () => resolveContainedScriptCommand(cfg.command, input.repoPath),
+        catch: (cause) =>
+          new IosAccountProviderError({
+            reason: "script_failed",
+            message: `iOS account provider script rejected: ${redactSensitiveText(String(cause), input.secrets)}`,
+          }),
+      });
       const stdout = yield* Effect.tryPromise({
         try: () =>
           runScript(
-            cfg.command,
+            resolvedCommand,
             cfg.args ?? [],
             input.repoPath,
             secretEnv,

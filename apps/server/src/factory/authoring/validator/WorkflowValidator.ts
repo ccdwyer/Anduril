@@ -20,6 +20,11 @@ import { WorkflowValidatorPort } from "../../d/ports/WorkflowValidatorPort.ts";
 export const MAX_FANOUT_BRANCHES = 32;
 export const MAX_FANOUT_CONCURRENCY = 16;
 
+/** Hard static bounds on workflow graph size and nesting depth (`R2-S3-22`). */
+const MAX_WORKFLOW_NODES = 128;
+const MAX_GRAPH_DEPTH = 128;
+const MAX_INLINE_SCAN_DEPTH = 128;
+
 /** Hard static budget ceilings (`S3-24`). */
 const MAX_NODE_BUDGET_TURNS = 1_000;
 const MAX_NODE_BUDGET_DURATION_MS = 86_400_000;
@@ -142,29 +147,43 @@ const FORBIDDEN_INLINE_CODE_PATTERNS: ReadonlyArray<RegExp> = [
   /\brequire\s*\(\s*["'`]/,
 ];
 
-const findForbiddenInlineCode = (value: unknown, path: string): string | null => {
-  if (typeof value === "string") {
-    for (const pattern of FORBIDDEN_INLINE_CODE_PATTERNS) {
-      if (pattern.test(value)) {
-        return `Executable code pattern detected at ${path}`;
-      }
+const findForbiddenInlineCode = (rootValue: unknown, rootPath: string): string | null => {
+  const seen = new WeakSet<object>();
+  const stack: Array<{ readonly value: unknown; readonly path: string; readonly depth: number }> = [
+    { value: rootValue, path: rootPath, depth: 0 },
+  ];
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.depth > MAX_INLINE_SCAN_DEPTH) {
+      return `Maximum object nesting depth (${MAX_INLINE_SCAN_DEPTH}) exceeded at ${frame.path}`;
     }
-    return null;
-  }
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i += 1) {
-      const hit = findForbiddenInlineCode(value[i], `${path}[${i}]`);
-      if (hit !== null) return hit;
-    }
-    return null;
-  }
-  if (value !== null && typeof value === "object") {
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (FORBIDDEN_INLINE_CODE_KEYS.has(key)) {
-        return `Forbidden inline-code key "${key}" at ${path}.${key}`;
+    const { value, path, depth } = frame;
+    if (typeof value === "string") {
+      for (const pattern of FORBIDDEN_INLINE_CODE_PATTERNS) {
+        if (pattern.test(value)) {
+          return `Executable code pattern detected at ${path}`;
+        }
       }
-      const hit = findForbiddenInlineCode(entry, `${path}.${key}`);
-      if (hit !== null) return hit;
+      continue;
+    }
+    if (value !== null && typeof value === "object") {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      if (Array.isArray(value)) {
+        for (let i = value.length - 1; i >= 0; i -= 1) {
+          stack.push({ value: value[i], path: `${path}[${i}]`, depth: depth + 1 });
+        }
+      } else {
+        const entries = Object.entries(value as Record<string, unknown>);
+        for (let i = entries.length - 1; i >= 0; i -= 1) {
+          const [key, entry] = entries[i]!;
+          if (FORBIDDEN_INLINE_CODE_KEYS.has(key)) {
+            return `Forbidden inline-code key "${key}" at ${path}.${key}`;
+          }
+          stack.push({ value: entry, path: `${path}.${key}`, depth: depth + 1 });
+        }
+      }
     }
   }
   return null;
@@ -327,7 +346,15 @@ const makeWorkflowValidator = Effect.gen(function* () {
       }
     }
 
-    // 3. Node uniqueness, budgets, and per-node inline code inspection
+    // 3. Node count cap (R2-S3-22), uniqueness, budgets, and per-node inline code inspection
+    if (definition.nodes.length > MAX_WORKFLOW_NODES) {
+      issues.push({
+        severity: "error",
+        code: "invalid_node_config",
+        message: `Workflow ${definition.workflowId} has ${definition.nodes.length} nodes, exceeding maximum allowed limit of ${MAX_WORKFLOW_NODES}.`,
+      });
+    }
+
     for (const node of definition.nodes) {
       if (nodesById.has(node.nodeId)) {
         issues.push({
@@ -496,12 +523,28 @@ const makeWorkflowValidator = Effect.gen(function* () {
       }
     }
 
-    // 7. Cycle detection via 3-color DFS (handles self-loops & general cycles)
+    // 7. Iterative 3-color DFS cycle detection with explicit stack & depth cap (R2-S3-22)
     const color = new Map<WorkflowNodeId, "gray" | "black">();
     const reportedCycleNodes = new Set<WorkflowNodeId>();
-    const dfs = (nodeId: WorkflowNodeId): void => {
-      color.set(nodeId, "gray");
-      for (const next of outgoing.get(nodeId) ?? []) {
+    let depthLimitReported = false;
+
+    for (const startNodeId of nodesById.keys()) {
+      if (color.has(startNodeId)) continue;
+      const stack: Array<{ readonly nodeId: WorkflowNodeId; nextIdx: number }> = [
+        { nodeId: startNodeId, nextIdx: 0 },
+      ];
+      color.set(startNodeId, "gray");
+
+      while (stack.length > 0) {
+        const top = stack[stack.length - 1]!;
+        const neighbors = outgoing.get(top.nodeId) ?? [];
+        if (top.nextIdx >= neighbors.length) {
+          color.set(top.nodeId, "black");
+          stack.pop();
+          continue;
+        }
+        const next = neighbors[top.nextIdx]!;
+        top.nextIdx += 1;
         const nextColor = color.get(next);
         if (nextColor === "gray") {
           if (!reportedCycleNodes.has(next)) {
@@ -510,18 +553,25 @@ const makeWorkflowValidator = Effect.gen(function* () {
               severity: "error",
               code: "cycle_detected",
               nodeId: next,
-              message: `Cycle detected in workflow graph involving node "${next}" (edge ${nodeId} -> ${next}).`,
+              message: `Cycle detected in workflow graph involving node "${next}" (edge ${top.nodeId} -> ${next}).`,
             });
           }
         } else if (nextColor === undefined) {
-          dfs(next);
+          if (stack.length >= MAX_GRAPH_DEPTH) {
+            if (!depthLimitReported) {
+              depthLimitReported = true;
+              issues.push({
+                severity: "error",
+                code: "invalid_node_config",
+                nodeId: next,
+                message: `Workflow graph exceeds maximum allowed depth (${MAX_GRAPH_DEPTH}) at node "${next}".`,
+              });
+            }
+            continue;
+          }
+          color.set(next, "gray");
+          stack.push({ nodeId: next, nextIdx: 0 });
         }
-      }
-      color.set(nodeId, "black");
-    };
-    for (const nodeId of nodesById.keys()) {
-      if (!color.has(nodeId)) {
-        dfs(nodeId);
       }
     }
 

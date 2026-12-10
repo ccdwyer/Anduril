@@ -193,6 +193,7 @@ export class FactoryLiveViewingError extends Schema.TaggedError<FactoryLiveViewi
 export const FACTORY_LIVE_VIEWING_WS_METHODS = {
   getProjectSetting: "factory.liveViewing.getProjectSetting",
   setProjectEnabled: "factory.liveViewing.setProjectEnabled",
+  grantRunViewer: "factory.liveViewing.grantRunViewer",
   issueViewerGrant: "factory.liveViewing.issueViewerGrant",
   revokeViewer: "factory.liveViewing.revokeViewer",
   startSession: "factory.liveViewing.startSession",
@@ -226,6 +227,24 @@ export const FactoryLiveViewingSetProjectEnabledResult = Schema.Struct({
 });
 export type FactoryLiveViewingSetProjectEnabledResult =
   typeof FactoryLiveViewingSetProjectEnabledResult.Type;
+
+export const FactoryLiveViewingGrantRunViewerInput = Schema.Struct({
+  projectId: ProjectId,
+  runId: FactoryRunId,
+  viewerId: SteeringAuthorId,
+});
+export type FactoryLiveViewingGrantRunViewerInput =
+  typeof FactoryLiveViewingGrantRunViewerInput.Type;
+
+export const FactoryLiveViewingGrantRunViewerResult = Schema.Struct({
+  projectId: ProjectId,
+  runId: FactoryRunId,
+  viewerId: SteeringAuthorId,
+  grantedBy: SteeringAuthorId,
+  grantedAtMs: NonNegativeInt,
+});
+export type FactoryLiveViewingGrantRunViewerResult =
+  typeof FactoryLiveViewingGrantRunViewerResult.Type;
 
 export const FactoryLiveViewingIssueViewerGrantInput = Schema.Struct({
   projectId: ProjectId,

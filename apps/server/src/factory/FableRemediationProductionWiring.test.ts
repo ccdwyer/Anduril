@@ -1,11 +1,15 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 digests in production wiring tests.
+// @effect-diagnostics nodeBuiltinImport:off -- Deterministic SHA-256 digests and disk-deletion assertions in production wiring tests.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ArtifactId,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  CaptureSourceId,
   CommandId,
   CriterionId,
   FactoryAttemptId,
@@ -18,23 +22,30 @@ import {
   FactoryStepId,
   type OrchestrationV2StoredEvent,
   ProjectId,
+  SlotId,
   SteeringAuthorId,
+  SteeringCommandId,
   SteeringDecisionId,
   SteeringEffectKey,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 import { MCP_CLIENT_SUBJECT } from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import { subscribeFactoryActivityAuthorized } from "../ws.ts";
 import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import { ingestStoredEvent } from "./FactoryIngestor.ts";
@@ -43,7 +54,9 @@ import * as B2Runtime from "./b2/B2Runtime.ts";
 import { ArtifactStorePort } from "./b2/ports/ArtifactStorePort.ts";
 import { VerdictPort } from "./b2/ports/VerdictPort.ts";
 import * as C1Runtime from "./c1/C1Runtime.ts";
+import { LeasePort } from "./c1/ports/LeasePort.ts";
 import { ProjectRolePort } from "./c1/ports/ProjectRolePort.ts";
+import { WorkerRegistryPort } from "./c1/ports/WorkerRegistryPort.ts";
 import * as ERuntime from "./e/ERuntime.ts";
 import { AuditLogPort } from "./e/ports/AuditLogPort.ts";
 import {
@@ -51,12 +64,18 @@ import {
   BudgetEnforcementPortError,
 } from "./e/ports/BudgetEnforcementPort.ts";
 import { CredentialStatusPort } from "./e/ports/CredentialStatusPort.ts";
+import { ERpcGateway } from "./e/ports/EGateways.ts";
+import { RetentionDeletionPort } from "./e/ports/RetentionDeletionPort.ts";
 import * as EvidenceRpc from "./evidence/EvidenceRpc.ts";
+import * as ArtifactStore from "./evidence/artifacts/ArtifactStore.ts";
 import * as FRuntime from "./f/FRuntime.ts";
 import { DecisionRetrievalPort } from "./f/ports/DecisionRetrievalPort.ts";
+import * as LiveViewingRuntime from "./liveViewing/LiveViewingRuntime.ts";
+import { LiveViewingRpcGateway } from "./liveViewing/ports/LiveViewingGateways.ts";
 import * as AuditLogStore from "./ops/audit/AuditLogStore.ts";
 import * as OrgRolePolicyEngine from "./org/policies/OrgRolePolicyEngine.ts";
 import * as PreviewPublisherService from "./preview/PreviewPublisherService.ts";
+import * as ProjectRoleStore from "./roles/ProjectRoleStore.ts";
 import * as FactoryControlLift from "./steering/FactoryControlLift.ts";
 import * as FactoryDrainControl from "./steering/FactoryDrainControl.ts";
 import * as OutboundDispatcher from "./steering/OutboundDispatcher.ts";
@@ -68,6 +87,8 @@ import { SteeringDeliveryAdapter } from "./steering/SteeringDeliveryAdapter.ts";
 import * as SteeringIdentity from "./steering/SteeringIdentity.ts";
 import * as SteeringReceipts from "./steering/SteeringReceipts.ts";
 import * as SteeringRouting from "./steering/SteeringRouting.ts";
+import * as SteeringRpc from "./steering/SteeringRpc.ts";
+import * as SteeringRuntime from "./steering/SteeringRuntime.ts";
 
 const sha256Hex = (value: string) =>
   NodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
@@ -954,22 +975,36 @@ describe("Fable 5.2 Wave B — Production Seam & Cross-Slice Wiring Regressions"
         assert.strictEqual(usage.requestBudget?.spentTurns, 2);
         assert.isTrue(usage.requestBudget?.exceeded);
 
-        // 3. The (cap + 1)-th attempt is refused with registerAttempt:budget_cap_reached!
-        const nextAttemptErr = yield* Effect.flip(
-          ingestStoredEvent(
-            makeStored(
-              "run-attempt.created",
-              threadId,
-              { id: "attempt:r1-2", runId: "run:r1-2", status: "running" },
-              1_800_000_010_000,
-            ),
-            { replayed: false },
+        // 3. R2-S1-07: The (cap + 1)-th attempt is refused cleanly as a refusal outcome and
+        // advances the ingest cursor instead of throwing and halting FactoryIngestor!
+        const sql = yield* SqlClient.SqlClient;
+        const refusedSeq = seq + 1;
+        yield* ingestStoredEvent(
+          makeStored(
+            "run-attempt.created",
+            threadId,
+            { id: "attempt:r1-2", runId: "run:r1-2", status: "running" },
+            1_800_000_010_000,
           ),
+          { replayed: false },
         );
-        assert.strictEqual(nextAttemptErr._tag, "FactoryCoordinatorError");
-        if (nextAttemptErr._tag === "FactoryCoordinatorError") {
-          assert.strictEqual(nextAttemptErr.operation, "registerAttempt:budget_cap_reached");
-        }
+
+        const [cursorRow] = yield* sql<{ readonly upstream_sequence: number }>`
+          SELECT upstream_sequence FROM factory_ingest_cursor WHERE name = 'orchestration-v2'
+        `;
+        assert.strictEqual(cursorRow?.upstream_sequence, refusedSeq);
+
+        const refusedAttemptRows = yield* sql<{ readonly attempt_id: string }>`
+          SELECT attempt_id FROM factory_attempts WHERE attempt_id = 'attempt:r1-2'
+        `;
+        assert.strictEqual(refusedAttemptRows.length, 0);
+
+        const refusalEvents = yield* sql<{ readonly event_json: string }>`
+          SELECT event_json FROM factory_events
+          WHERE request_id = ${requestId}
+            AND event_json LIKE '%registerAttempt:budget_cap_reached%'
+        `;
+        assert.isAtLeast(refusalEvents.length, 1);
       }).pipe(Effect.provide(fullLayer));
     },
   );
@@ -1182,6 +1217,382 @@ describe("Fable 5.2 Wave B — Production Seam & Cross-Slice Wiring Regressions"
           }),
         );
         assert.strictEqual(publishErr.reason, "not_accepted");
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S1-01: SteeringRpc backed by ProjectRoleStore.steeringIdentityLayer denies cross-project sends and denies global freeze to non-global PMs",
+    () => {
+      const factoryEnabledConfig = Layer.succeed(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+      );
+      const baseInfra = makeMigratedBaseInfra("t3-r2-s1-01-").pipe(
+        Layer.provideMerge(factoryEnabledConfig),
+      );
+      const c1Guards = C1Runtime.layerGuardPorts.pipe(Layer.provide(baseInfra));
+      const identityLayer = ProjectRoleStore.steeringIdentityLayer.pipe(Layer.provide(c1Guards));
+      const coordinatorLayer = FactoryCoordinator.layer.pipe(
+        Layer.provide(Layer.mergeAll(baseInfra, c1Guards)),
+      );
+      const upstreamStubs = Layer.merge(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: () => Effect.succeed(null),
+          dispatch: () => Effect.succeed({} as never),
+          interruptThread: () => Effect.succeed({} as never),
+        }),
+        Layer.mock(ProviderInstanceRegistry)({
+          getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
+        }),
+      );
+      const steeringRpcLayer = SteeringRuntime.layerRpc.pipe(
+        Layer.provide(
+          Layer.mergeAll(baseInfra, c1Guards, identityLayer, coordinatorLayer, upstreamStubs),
+        ),
+      );
+      const fullLayer = Layer.mergeAll(baseInfra, c1Guards, coordinatorLayer, steeringRpcLayer);
+
+      return Effect.gen(function* () {
+        const roles = yield* ProjectRolePort;
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+        const steeringRpc = yield* SteeringRpc.SteeringRpc;
+
+        const projectAlpha = ProjectId.make("project:r2-s1-01-alpha");
+        const projectBeta = ProjectId.make("project:r2-s1-01-beta");
+        const pmAlpha = SteeringAuthorId.make("pm:r2-s1-01-alpha");
+        const pmBeta = SteeringAuthorId.make("pm:r2-s1-01-beta");
+        const reqAlpha = FactoryRequestId.make("req:r2-s1-01-alpha");
+
+        yield* roles.setRole({ projectId: projectAlpha, actorId: pmAlpha, role: "pm" });
+        yield* roles.setRole({ projectId: projectBeta, actorId: pmBeta, role: "pm" });
+        yield* roles.bindRequestProject(reqAlpha, projectAlpha);
+
+        yield* coordinator.registerAttempt({
+          requestId: reqAlpha,
+          runId: FactoryRunId.make("run:r2-s1-01-alpha"),
+          stepId: FactoryStepId.make("step:r2-s1-01-alpha"),
+          parentStepId: null,
+          attemptId: FactoryAttemptId.make("attempt:r2-s1-01-alpha"),
+          label: "Alpha work",
+        });
+
+        // Cross-project send by pmBeta onto projectAlpha's request is denied!
+        const crossProjectErr = yield* Effect.flip(
+          steeringRpc.send(
+            {
+              commandId: SteeringCommandId.make("cmd:r2-s1-01-cross"),
+              requestId: reqAlpha,
+              target: {
+                stepId: FactoryStepId.make("step:r2-s1-01-alpha"),
+                seenAttemptId: FactoryAttemptId.make("attempt:r2-s1-01-alpha"),
+              },
+              expectedIntentRevision: FactoryIntentRevision.make(0),
+              kind: "steer",
+              content: "Unauthorized cross-project steer",
+            },
+            {
+              subject: pmBeta,
+              scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+            },
+          ),
+        );
+        assert.strictEqual(crossProjectErr.reason, "not_permitted");
+
+        // Non-global project PM cannot invoke factory-wide freeze!
+        const globalFreezeErr = yield* Effect.flip(
+          steeringRpc.setControl(
+            {
+              mode: "freeze",
+              reason: TrimmedNonEmptyString.make("Attempted unauthorized global freeze"),
+            },
+            {
+              subject: pmAlpha,
+              scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+            },
+          ),
+        );
+        assert.strictEqual(globalFreezeErr.reason, "not_permitted");
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S1-02: ws.ts subscribeActivity enforces per-project read_request ACL and denies unregistered or cross-project sessions",
+    () => {
+      const baseInfra = makeMigratedBaseInfra("t3-r2-s1-02-");
+      const c1Guards = C1Runtime.layerGuardPorts.pipe(Layer.provide(baseInfra));
+      const coordinatorLayer = FactoryCoordinator.layer.pipe(
+        Layer.provide(Layer.mergeAll(baseInfra, c1Guards)),
+      );
+      const fullLayer = Layer.mergeAll(baseInfra, c1Guards, coordinatorLayer);
+
+      return Effect.gen(function* () {
+        const roles = yield* ProjectRolePort;
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+
+        const projectAlpha = ProjectId.make("project:r2-s1-02-alpha");
+        const projectBeta = ProjectId.make("project:r2-s1-02-beta");
+        const pmAlpha = SteeringAuthorId.make("pm:r2-s1-02-alpha");
+        const pmBeta = SteeringAuthorId.make("pm:r2-s1-02-beta");
+        const reqAlpha = FactoryRequestId.make("req:r2-s1-02-alpha");
+
+        yield* roles.setRole({ projectId: projectAlpha, actorId: pmAlpha, role: "pm" });
+        yield* roles.setRole({ projectId: projectBeta, actorId: pmBeta, role: "pm" });
+        yield* roles.bindRequestProject(reqAlpha, projectAlpha);
+
+        // Unregistered session denied with not_permitted!
+        const unregErr = yield* Effect.flip(
+          subscribeFactoryActivityAuthorized(
+            coordinator,
+            Option.some(roles),
+            { subject: "stranger:r2-s1-02", scopes: [AuthOrchestrationReadScope] },
+            { requestId: reqAlpha },
+          ).pipe(Stream.take(1), Stream.runCollect),
+        );
+        assert.include(unregErr.message, "not_permitted");
+
+        // Cross-project principal denied with not_permitted!
+        const crossErr = yield* Effect.flip(
+          subscribeFactoryActivityAuthorized(
+            coordinator,
+            Option.some(roles),
+            { subject: pmBeta, scopes: [AuthOrchestrationReadScope] },
+            { requestId: reqAlpha },
+          ).pipe(Stream.take(1), Stream.runCollect),
+        );
+        assert.include(crossErr.message, "not_permitted");
+
+        // Authorized project member receives the initial activity snapshot!
+        const items = yield* subscribeFactoryActivityAuthorized(
+          coordinator,
+          Option.some(roles),
+          { subject: pmAlpha, scopes: [AuthOrchestrationReadScope] },
+          { requestId: reqAlpha },
+        ).pipe(Stream.take(1), Stream.runCollect);
+        assert.strictEqual(items.length, 1);
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S3-01 & R2-S3-02: ERuntime OrgRpc rejects file:/dev/zero secret refs and refuses operators granting remove_approval_gate",
+    () => {
+      const baseInfra = makeMigratedBaseInfra("t3-r2-s3-01-02-");
+      const c1Guards = C1Runtime.layerGuardPorts.pipe(Layer.provide(baseInfra));
+      const eLayer = ERuntime.layer.pipe(Layer.provide(Layer.mergeAll(baseInfra, c1Guards)));
+      const fullLayer = Layer.mergeAll(baseInfra, c1Guards, eLayer);
+
+      return Effect.gen(function* () {
+        const roles = yield* ProjectRolePort;
+        const eRpc = yield* ERpcGateway;
+
+        const projectId = ProjectId.make("project:r2-s3-01-02");
+        const operatorId = SteeringAuthorId.make("operator:r2-s3-01-02");
+        yield* roles.setRole({ projectId, actorId: operatorId, role: "operator" });
+
+        const opSession = {
+          subject: operatorId,
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        };
+
+        // R2-S3-01: file:/dev/zero must be rejected by OrgRpc's hardened secret ref resolver!
+        const devZeroErr = yield* Effect.flip(
+          eRpc.rotateCredential(
+            {
+              projectId,
+              secretName: TrimmedNonEmptyString.make("dev-zero-key"),
+              secretMaterialRef: TrimmedNonEmptyString.make("file:/dev/zero"),
+            },
+            opSession,
+          ),
+        );
+        assert.strictEqual(devZeroErr.reason, "invalid_input");
+
+        // R2-S3-02: Operator cannot grant remove_approval_gate (owner-only authority)!
+        const gateErr = yield* Effect.flip(
+          eRpc.setProjectPolicy(
+            {
+              projectId,
+              role: "workflow_admin",
+              allowedActions: ["read_request", "author_workflow", "remove_approval_gate"],
+            },
+            opSession,
+          ),
+        );
+        assert.strictEqual(gateErr.reason, "not_permitted");
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S3-03: ERuntime CascadingDeleter wired with shared ArtifactStorePort and evidenceDir deletes actual artifact bytes on disk",
+    () => {
+      const baseInfra = makeMigratedBaseInfra("t3-r2-s3-03-");
+      const c1Guards = C1Runtime.layerGuardPorts.pipe(Layer.provide(baseInfra));
+      const artifactStoreLayer = ArtifactStore.layer.pipe(Layer.provide(baseInfra));
+      const eLayer = ERuntime.layer.pipe(
+        Layer.provide(Layer.mergeAll(baseInfra, c1Guards, artifactStoreLayer)),
+      );
+      const fullLayer = Layer.mergeAll(baseInfra, c1Guards, artifactStoreLayer, eLayer);
+
+      return Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const roles = yield* ProjectRolePort;
+        const workers = yield* WorkerRegistryPort;
+        const leases = yield* LeasePort;
+        const artifacts = yield* ArtifactStorePort;
+        const deletion = yield* RetentionDeletionPort;
+
+        const projectId = ProjectId.make("project:r2-s3-03");
+        const ownerId = SteeringAuthorId.make("owner:r2-s3-03");
+        const requestId = FactoryRequestId.make("req:r2-s3-03");
+        const runId = FactoryRunId.make("run:r2-s3-03");
+        const stepId = FactoryStepId.make("step:r2-s3-03");
+        const attemptId = FactoryAttemptId.make("attempt:r2-s3-03");
+        yield* roles.setRole({ projectId, actorId: ownerId, role: "owner" });
+        yield* roles.bindRequestProject(requestId, projectId);
+
+        const enrolled = yield* workers.enroll({
+          hostName: "r2-s3-03-worker",
+          os: "macos",
+          capabilities: ["web_browser"],
+          allowedProjectIds: [projectId],
+          interactiveSlotsTotal: 1,
+          headlessSlotsTotal: 1,
+        });
+        const lease = yield* leases.acquire({
+          workerId: enrolled.worker.workerId,
+          projectId,
+          requestId,
+          runId,
+          stepId,
+          attemptId,
+          slotId: SlotId.make("slot:r2-s3-03"),
+          poolKind: "headless",
+          emitterId: FactoryEmitterId.make("emitter:r2-s3-03"),
+          emitterEpoch: FactoryEmitterEpoch.make(1),
+          ttlMs: 60_000,
+        });
+
+        const payload = new TextEncoder().encode("sensitive-verification-artifact-bytes");
+        const contentSha256 = sha256Hex("sensitive-verification-artifact-bytes");
+        const recorded = yield* artifacts.record({
+          requestId,
+          runId,
+          stepId,
+          workerId: enrolled.worker.workerId,
+          leaseFence: lease.fenceToken,
+          projectId,
+          kind: "console_log",
+          mimeType: TrimmedNonEmptyString.make("text/plain"),
+          bytes: payload,
+          binding: {
+            buildId: TrimmedNonEmptyString.make("build:r2-s3-03"),
+            headRevision: TrimmedNonEmptyString.make("head:r2-s3-03"),
+            attemptId,
+            criterionId: CriterionId.make("crit:r2-s3-03"),
+            toolCallId: TrimmedNonEmptyString.make("tool:r2-s3-03"),
+            contentSha256,
+            intentRevision: FactoryIntentRevision.make(0),
+            viewers: [ownerId],
+          },
+        });
+
+        const artifactDiskPath = NodePath.join(
+          config.stateDir,
+          "factory",
+          "evidence",
+          contentSha256,
+        );
+        assert.isTrue(NodeFS.existsSync(artifactDiskPath));
+
+        const delResult = yield* deletion.deleteArtifactCascade({
+          projectId,
+          artifactId: recorded.artifactId,
+          actorId: ownerId,
+          reason: TrimmedNonEmptyString.make("Compliance deletion verification"),
+        });
+        assert.isTrue(delResult.deleted);
+        assert.isFalse(NodeFS.existsSync(artifactDiskPath));
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S4-01: LiveViewingRuntime grantRunViewer RPC authorizes viewer end-to-end, enforces owner/operator RBAC, and audits grant",
+    () => {
+      const baseInfra = makeMigratedBaseInfra("t3-r2-s4-01-");
+      const c1Guards = C1Runtime.layerGuardPorts.pipe(Layer.provide(baseInfra));
+      const auditLayer = AuditLogStore.layer.pipe(Layer.provide(baseInfra));
+      const orgPolicyLayer = OrgRolePolicyEngine.layer.pipe(
+        Layer.provide(Layer.mergeAll(baseInfra, c1Guards, auditLayer)),
+      );
+      const lvLayer = LiveViewingRuntime.layerWith({
+        sessionPruner: { enabled: false },
+      }).pipe(Layer.provide(Layer.mergeAll(baseInfra, c1Guards, auditLayer, orgPolicyLayer)));
+      const fullLayer = Layer.mergeAll(baseInfra, c1Guards, auditLayer, orgPolicyLayer, lvLayer);
+
+      return Effect.gen(function* () {
+        const roles = yield* ProjectRolePort;
+        const lvRpc = yield* LiveViewingRpcGateway;
+        const audit = yield* AuditLogPort;
+
+        const projectId = ProjectId.make("project:r2-s4-01");
+        const runId = FactoryRunId.make("run:r2-s4-01");
+        const ownerId = SteeringAuthorId.make("owner:r2-s4-01");
+        const devId = SteeringAuthorId.make("dev:r2-s4-01");
+        const viewerId = SteeringAuthorId.make("viewer:r2-s4-01");
+
+        yield* roles.setRole({ projectId, actorId: ownerId, role: "owner" });
+        yield* roles.setRole({ projectId, actorId: devId, role: "developer" });
+        yield* roles.setRole({ projectId, actorId: viewerId, role: "pm" });
+
+        const ownerSession = {
+          subject: ownerId,
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        };
+        const devSession = {
+          subject: devId,
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        };
+        const viewerSession = {
+          subject: viewerId,
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        };
+
+        yield* lvRpc.setProjectEnabled({ projectId, enabled: true }, ownerSession);
+
+        // Developer cannot grant run viewer access!
+        const devErr = yield* Effect.flip(
+          lvRpc.grantRunViewer({ projectId, runId, viewerId }, devSession),
+        );
+        assert.strictEqual(devErr.reason, "unauthorized");
+
+        // Owner grants viewer access via grantRunViewer RPC -> audited & viewer can start session!
+        const grantRes = yield* lvRpc.grantRunViewer({ projectId, runId, viewerId }, ownerSession);
+        assert.strictEqual(grantRes.viewerId, viewerId);
+        assert.strictEqual(grantRes.grantedBy, ownerId);
+
+        const mediaGrantRes = yield* lvRpc.issueViewerGrant(
+          { projectId, runId, networkPath: "local" },
+          viewerSession,
+        );
+        const sessionRes = yield* lvRpc.startSession(
+          {
+            grantId: mediaGrantRes.grant.grantId,
+            accessToken: mediaGrantRes.grant.accessToken,
+            captureSourceId: CaptureSourceId.make("display:r2-s4-01"),
+          },
+          viewerSession,
+        );
+        assert.strictEqual(sessionRes.session.state, "active");
+        assert.strictEqual(sessionRes.session.viewerId, viewerId);
+
+        const auditRows = yield* audit.query({ projectId, category: "role", limit: 20 });
+        assert.isTrue(
+          auditRows.some((ev) => ev.entityId === `${runId}:${viewerId}` && ev.actorId === ownerId),
+        );
       }).pipe(Effect.provide(fullLayer));
     },
   );

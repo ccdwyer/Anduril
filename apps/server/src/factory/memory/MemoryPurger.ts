@@ -1,13 +1,19 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Generates unique purge audit identifiers.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Generates unique purge audit identifiers and SHA-256 digests.
 import * as NodeCrypto from "node:crypto";
 
-import { FactoryMemoryError, ProjectId, SteeringDecisionId } from "@t3tools/contracts";
+import {
+  FactoryMemoryError,
+  ProjectId,
+  type Sha256Hex,
+  SteeringDecisionId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import {
   MemoryDeletionSubscriberPort,
   type MemoryPurgeArtifactInput,
@@ -17,6 +23,9 @@ import {
 import { DecisionMemoryStore } from "./DecisionMemoryStore.ts";
 
 const isFactoryMemoryError = Schema.is(FactoryMemoryError);
+
+const sha256Hex = (input: string): Sha256Hex =>
+  NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
 
 const mapPurgeError =
   (operation: string, projectId: ProjectId | null) =>
@@ -45,6 +54,33 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
 ): Effect.fn.Return<MemoryDeletionSubscriberPort["Service"], never, SqlClient.SqlClient> {
   const sql = yield* SqlClient.SqlClient;
   const constructedMemoryStore = yield* Effect.serviceOption(DecisionMemoryStore);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+
+  const appendAuditIfPresent = Effect.fn("MemoryPurger.appendAuditIfPresent")(function* (input: {
+    readonly actorId: MemoryPurgeDecisionInput["actorId"];
+    readonly projectId: ProjectId | null;
+    readonly entityId: string;
+    readonly summary: string;
+    readonly payloadText: string;
+    readonly createdAtMs: number;
+  }) {
+    const auditLogOpt = Option.orElse(
+      yield* Effect.serviceOption(AuditLogPort),
+      () => constructedAuditLog,
+    );
+    if (Option.isNone(auditLogOpt)) return;
+    yield* auditLogOpt.value
+      .append({
+        actorId: input.actorId,
+        projectId: input.projectId,
+        category: "retention",
+        entityId: input.entityId,
+        summary: input.summary,
+        payloadSha256: sha256Hex(input.payloadText),
+        createdAtMs: input.createdAtMs,
+      })
+      .pipe(Effect.ignore);
+  });
 
   const invalidateAllCaches = Effect.fn("MemoryPurger.invalidateAllCaches")(function* (
     decisionId?: SteeringDecisionId,
@@ -166,6 +202,14 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
 
     yield* enableSecureDeleteAndOptimizeFts();
     yield* invalidateAllCaches(input.decisionId, txResult.effectiveProjectId ?? undefined);
+    yield* appendAuditIfPresent({
+      actorId: input.actorId,
+      projectId: txResult.effectiveProjectId,
+      entityId: input.decisionId,
+      summary: `Purged decision ${input.decisionId} from memory (${txResult.purgedCount} rows removed; reason: ${trimmedReason})`,
+      payloadText: `memory_purge_decision|${txResult.effectiveProjectId ?? "global"}|${input.decisionId}|${input.actorId}|${trimmedReason}|${txResult.purgedCount}|${input.deletedAtMs}`,
+      createdAtMs: input.deletedAtMs,
+    });
 
     return {
       purged: txResult.purgedCount > 0,
@@ -284,6 +328,15 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
     if (txResult.purgedTargets.length === 0 && input.projectId !== null) {
       yield* invalidateAllCaches(undefined, input.projectId);
     }
+
+    yield* appendAuditIfPresent({
+      actorId: input.actorId,
+      projectId: input.projectId ?? txResult.purgedTargets[0]?.projectId ?? null,
+      entityId: input.artifactId,
+      summary: `Purged artifact-linked decision memory for ${input.artifactId} (${txResult.purgedCount} rows removed; reason: ${trimmedReason})`,
+      payloadText: `memory_purge_artifact|${input.projectId ?? "global"}|${input.artifactId}|${input.actorId}|${trimmedReason}|${txResult.purgedCount}|${input.deletedAtMs}`,
+      createdAtMs: input.deletedAtMs,
+    });
 
     return {
       purged: txResult.purgedCount > 0,

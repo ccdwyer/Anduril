@@ -57,6 +57,11 @@ const verdictBadgeClass = (verdict: OfflineEvalVerdict): string => {
  * single-project canary status with immutable rollback pointer, and post-promotion outcome reports.
  */
 export function ImprovementDashboardPanel(props: ImprovementDashboardPanelProps) {
+  // R2-S4-25: Key stateful body by projectId so all form/error state resets cleanly on project switch.
+  return <ImprovementDashboardPanelBody key={props.projectId} {...props} />;
+}
+
+function ImprovementDashboardPanelBody(props: ImprovementDashboardPanelProps) {
   const gt = useGT();
   const {
     projectId,

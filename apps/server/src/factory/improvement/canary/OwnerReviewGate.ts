@@ -72,6 +72,11 @@ export interface OwnerReviewGateOptions {
    * Production MUST fail closed (`false` / omitted; see S4-23).
    */
   readonly allowMissingRolePolicyForTests?: boolean;
+  /**
+   * R2-S4-26: Independent review gate — when `false` / omitted, an owner cannot approve their own
+   * proposal (`ownerId === proposal.createdBy`). Set `true` only to explicitly opt out.
+   */
+  readonly allowSelfApproval?: boolean;
 }
 
 /**
@@ -201,6 +206,15 @@ export const makeOwnerReviewGateService = Effect.fn("OwnerReviewGate.make")(func
     const evalReport = evalReportOpt.value;
 
     if (input.decision === "approve") {
+      // R2-S4-26: Enforce independent review by rejecting owner self-approval unless explicitly opted in.
+      if (options.allowSelfApproval !== true && input.ownerId === proposal.createdBy) {
+        return yield* new FactoryImprovementError({
+          reason: "not_permitted",
+          projectId: input.projectId,
+          message: `Owner ${input.ownerId} cannot self-approve proposal ${input.proposalId} (independent review required).`,
+        });
+      }
+
       if (evalReport.verdict !== "pass") {
         return yield* new FactoryImprovementError({
           reason: "eval_not_passed",

@@ -18,6 +18,7 @@ export class AndroidEmulatorDriverError extends Schema.TaggedError<AndroidEmulat
   {
     reason: Schema.Literals([
       "invalid_scheme",
+      "invalid_package_name",
       "boot_failed",
       "reset_failed",
       "install_failed",
@@ -121,6 +122,30 @@ export class AndroidEmulatorDriver extends Context.Service<
   }
 >()("t3/factory/plugins/verifiers/android/AndroidEmulatorDriver") {}
 
+const ANDROID_PACKAGE_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
+
+/** POSIX single-quote escapes an argument passed after `adb shell` so device `sh` cannot interpret metacharacters (`R2-S3-13`). */
+export const posixShellQuote = (arg: string): string => `'${arg.replaceAll("'", "'\\''")}'`;
+
+/** Validates an Android Java/application package name against `ANDROID_PACKAGE_NAME_RE` (`R2-S3-13`). */
+export const validateAndroidPackageName = (
+  packageName: string,
+): Effect.Effect<string, AndroidEmulatorDriverError> =>
+  ANDROID_PACKAGE_NAME_RE.test(packageName)
+    ? Effect.succeed(packageName)
+    : Effect.fail(
+        new AndroidEmulatorDriverError({
+          reason: "invalid_package_name",
+          message: `Invalid Android packageName "${packageName}": must match ${ANDROID_PACKAGE_NAME_RE.source}.`,
+        }),
+      );
+
+/** Builds `adb -s <serial> shell <quotedArgs...>` with every argument POSIX single-quote escaped. */
+export const buildAdbShellArgs = (
+  serialArgs: ReadonlyArray<string>,
+  shellArgs: ReadonlyArray<string>,
+): ReadonlyArray<string> => [...serialArgs, "shell", ...shellArgs.map(posixShellQuote)];
+
 /** Validates an optional Android deep-link launchUrl against configured `appLinkSchemes`. */
 export const validateAndroidLaunchUrl = (
   launchUrl: string | undefined,
@@ -131,6 +156,9 @@ export const validateAndroidLaunchUrl = (
   }
   return Effect.try({
     try: () => {
+      if (launchUrl.includes("\0") || launchUrl.includes("\n") || launchUrl.includes("\r")) {
+        throw new Error("Android launch URL must not contain control characters.");
+      }
       const colonIdx = launchUrl.indexOf(":");
       if (colonIdx <= 0) {
         throw new Error(`Android launch URL "${launchUrl}" has no scheme.`);
@@ -216,6 +244,7 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
     preset,
     timeoutMs,
   }) {
+    yield* validateAndroidPackageName(preset.packageName);
     yield* validateAndroidLaunchUrl(preset.launchUrl, preset.appLinkSchemes);
     const adbBin = preset.toolPaths?.["adb"] ?? "adb";
     const agentDeviceBin = preset.toolPaths?.["agent-device"] ?? "agent-device";
@@ -238,7 +267,7 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
           try: () =>
             execTool(
               adbBin,
-              [...serialArgs, "shell", "dumpsys", "activity", "activities"],
+              buildAdbShellArgs(serialArgs, ["dumpsys", "activity", "activities"]),
               timeoutMs,
             ),
           catch: (cause) =>
@@ -268,13 +297,13 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
           if (mode === "gesture") {
             await execTool(
               adbBin,
-              [...serialArgs, "shell", "input", "swipe", "10", "500", "320", "500", "250"],
+              buildAdbShellArgs(serialArgs, ["input", "swipe", "10", "500", "320", "500", "250"]),
               timeoutMs,
             );
           } else {
             await execTool(
               adbBin,
-              [...serialArgs, "shell", "input", "keyevent", "KEYCODE_BACK"],
+              buildAdbShellArgs(serialArgs, ["input", "keyevent", "KEYCODE_BACK"]),
               timeoutMs,
             );
           }
@@ -306,12 +335,13 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
         packageName,
         resetMode,
       }) {
+        yield* validateAndroidPackageName(packageName);
         yield* Effect.tryPromise({
           try: async () => {
             if (resetMode === "wipe_data") {
               await execTool(
                 adbBin,
-                [...serialArgs, "shell", "pm", "clear", packageName],
+                buildAdbShellArgs(serialArgs, ["pm", "clear", packageName]),
                 timeoutMs,
               ).catch(() => "");
             }
@@ -337,14 +367,16 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
       }),
 
       launch: Effect.fn("AndroidEmulatorDriver.adb.launch")(function* ({ packageName, launchUrl }) {
+        yield* validateAndroidPackageName(packageName);
+        if (launchUrl !== null) {
+          yield* validateAndroidLaunchUrl(launchUrl, preset.appLinkSchemes);
+        }
         yield* Effect.tryPromise({
           try: async () => {
             if (launchUrl !== null) {
               await execTool(
                 adbBin,
-                [
-                  ...serialArgs,
-                  "shell",
+                buildAdbShellArgs(serialArgs, [
                   "am",
                   "start",
                   "-W",
@@ -353,22 +385,20 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
                   "-d",
                   launchUrl,
                   packageName,
-                ],
+                ]),
                 timeoutMs,
               );
             } else {
               await execTool(
                 adbBin,
-                [
-                  ...serialArgs,
-                  "shell",
+                buildAdbShellArgs(serialArgs, [
                   "monkey",
                   "-p",
                   packageName,
                   "-c",
                   "android.intent.category.LAUNCHER",
                   "1",
-                ],
+                ]),
                 timeoutMs,
               );
             }
@@ -421,7 +451,7 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
           try: () =>
             execTool(
               adbBin,
-              [...serialArgs, "shell", "am", "force-stop", preset.packageName],
+              buildAdbShellArgs(serialArgs, ["am", "force-stop", preset.packageName]),
               timeoutMs,
             ),
           catch: () => undefined,
@@ -488,6 +518,7 @@ export const makeFakeAndroidEmulatorDriver = (
 
   const service: AndroidEmulatorDriver["Service"] = {
     openSession: Effect.fn("AndroidEmulatorDriver.fake.openSession")(function* ({ preset }) {
+      yield* validateAndroidPackageName(preset.packageName);
       yield* validateAndroidLaunchUrl(preset.launchUrl, preset.appLinkSchemes);
       if (options?.failBootWith !== undefined) {
         return yield* new AndroidEmulatorDriverError({

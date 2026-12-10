@@ -91,6 +91,7 @@ import {
   FACTORY_WORKFLOW_COMP_WS_METHODS,
   FACTORY_WS_METHODS,
   FactoryActivityError,
+  type FactorySubscribeActivityInput,
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
@@ -168,6 +169,7 @@ import {
 import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
 import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
 import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
+import { ProjectRolePort } from "./factory/c1/ports/ProjectRolePort.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EGateways from "./factory/e/ports/EGateways.ts";
@@ -1631,6 +1633,61 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   },
 );
 
+/**
+ * R2-S1-02: Enforces per-project `read_request` ACL before streaming `factory.subscribeActivity`
+ * whenever `ProjectRolePort` is mounted, failing closed on unregistered or unauthorized sessions.
+ */
+export const subscribeFactoryActivityAuthorized = (
+  factoryCoordinator: FactoryCoordinator.FactoryCoordinator["Service"],
+  projectRolesOpt: Option.Option<ProjectRolePort["Service"]>,
+  currentSession: Pick<EnvironmentAuth.AuthenticatedSession, "subject" | "scopes"> & {
+    readonly sessionId?: EnvironmentAuth.AuthenticatedSession["sessionId"] | undefined;
+  },
+  input: FactorySubscribeActivityInput,
+) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const projectRoles = Option.orElse(
+        yield* Effect.serviceOption(ProjectRolePort),
+        () => projectRolesOpt,
+      );
+      if (Option.isSome(projectRoles)) {
+        const principalOpt = yield* projectRoles.value.resolveActor(currentSession).pipe(
+          Effect.mapError(
+            (cause) =>
+              new FactoryActivityError({
+                message: `not_permitted: Principal resolution failed for request ${input.requestId}: ${cause.message}`,
+              }),
+          ),
+        );
+        if (Option.isNone(principalOpt)) {
+          return yield* new FactoryActivityError({
+            message:
+              "not_permitted: Authenticated session is not mapped to a registered project principal.",
+          });
+        }
+        const allowed = yield* projectRoles.value
+          .canAccessRequest(principalOpt.value.actorId, input.requestId, "read_request")
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new FactoryActivityError({
+                  message: `not_permitted: Project access check failed for request ${input.requestId}: ${cause.message}`,
+                }),
+            ),
+          );
+        if (!allowed) {
+          return yield* new FactoryActivityError({
+            message: `not_permitted: Principal ${principalOpt.value.actorId} is not permitted to read request ${input.requestId}.`,
+          });
+        }
+      }
+      return factoryCoordinator
+        .subscribeActivity(input)
+        .pipe(Stream.mapError((cause) => new FactoryActivityError({ message: cause.message })));
+    }),
+  );
+
 export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
@@ -1685,6 +1742,7 @@ export const layerWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const factoryCoordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const factoryProjectRolesOpt = yield* Effect.serviceOption(ProjectRolePort);
       const steeringRpc = yield* SteeringRpc.SteeringRpc;
       const b2Rpc = yield* B2Gateways.B2RpcGateway;
       const c1Rpc = yield* C1Gateways.C1RpcGateway;
@@ -2638,11 +2696,14 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
-        // B1 live progress
+        // B1 live progress (R2-S1-02: enforce per-project read_request ACL when ProjectRolePort is mounted)
         [FACTORY_WS_METHODS.subscribeActivity]: (input) =>
-          factoryCoordinator
-            .subscribeActivity(input)
-            .pipe(Stream.mapError((cause) => new FactoryActivityError({ message: cause.message }))),
+          subscribeFactoryActivityAuthorized(
+            factoryCoordinator,
+            factoryProjectRolesOpt,
+            currentSession,
+            input,
+          ),
         // B1 steering: the actor is always the authenticated session, never the payload.
         [FACTORY_STEERING_WS_METHODS.getComposerState]: (input) =>
           steeringRpc.getComposerState(input, currentSession),
@@ -2667,6 +2728,8 @@ export const layerWsRpc = (
           b2Rpc.getArtifact(input, currentSession),
         [FACTORY_EVIDENCE_WS_METHODS.getRunReport]: (input) =>
           b2Rpc.getRunReport(input, currentSession),
+        [FACTORY_EVIDENCE_WS_METHODS.openWaiverDecision]: (input) =>
+          b2Rpc.openWaiverDecision(input, currentSession),
         [FACTORY_EVIDENCE_WS_METHODS.grantException]: (input) =>
           b2Rpc.grantException(input, currentSession),
         [FACTORY_SNAPSHOT_WS_METHODS.listByRun]: (input) =>
@@ -2825,6 +2888,8 @@ export const layerWsRpc = (
           liveViewingRpc.getProjectSetting(input, currentSession),
         [FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled]: (input) =>
           liveViewingRpc.setProjectEnabled(input, currentSession),
+        [FACTORY_LIVE_VIEWING_WS_METHODS.grantRunViewer]: (input) =>
+          liveViewingRpc.grantRunViewer(input, currentSession),
         [FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant]: (input) =>
           liveViewingRpc.issueViewerGrant(input, currentSession),
         [FACTORY_LIVE_VIEWING_WS_METHODS.revokeViewer]: (input) =>

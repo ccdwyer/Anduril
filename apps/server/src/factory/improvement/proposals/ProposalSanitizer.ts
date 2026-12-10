@@ -132,6 +132,9 @@ const serializeJsonDeterministic = (value: Schema.Json): string => {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${serializeJsonDeterministic(v)}`).join(",")}}`;
 };
 
+const keyHash8 = (key: string): string =>
+  NodeCrypto.createHash("sha256").update(key, "utf8").digest("hex").slice(0, 8);
+
 export interface JsonStringLeaf {
   readonly location: string;
   readonly text: string;
@@ -162,9 +165,11 @@ export const collectJsonStringLeaves = (
     }
     const entries = Object.entries(node).toSorted(([a], [b]) => a.localeCompare(b));
     for (const [key, child] of entries) {
-      out.push({ location: `${path}.<key:${key}>`, text: key });
+      // R2-S4-20: Never echo raw JSON key names in error locations (secrets/PII can appear in keys).
+      const redactedKey = `keyHash:${keyHash8(key)}`;
+      out.push({ location: `${path}.<${redactedKey}>`, text: key });
       if (child !== undefined) {
-        visit(child, `${path}.${key}`);
+        visit(child, `${path}.${redactedKey}`);
       }
     }
   };

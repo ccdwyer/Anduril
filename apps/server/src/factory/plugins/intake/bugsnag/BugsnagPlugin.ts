@@ -21,6 +21,8 @@ export const BUGSNAG_DEFAULT_API_BASE_URL = "https://api.bugsnag.com";
 const DEFAULT_RATE_LIMIT_RETRY_AFTER_MS = 60_000;
 const PROACTIVE_RATE_LIMIT_RETRY_AFTER_MS = 30_000;
 const MIN_RATE_LIMIT_RETRY_AFTER_MS = 1_000;
+const POLL_TIMEOUT_MS = 15_000;
+const MAX_POLL_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 export interface BugsnagPluginOptions {
   readonly apiBaseUrl?: string;
@@ -35,8 +37,12 @@ export interface BugsnagCursorState {
 
 export interface BugsnagErrorPayload {
   readonly id?: unknown;
+  readonly errorId?: unknown;
+  readonly error_id?: unknown;
   readonly error_class?: unknown;
   readonly errorClass?: unknown;
+  readonly exceptionClass?: unknown;
+  readonly exception_class?: unknown;
   readonly message?: unknown;
   readonly context?: unknown;
   readonly severity?: unknown;
@@ -45,8 +51,12 @@ export interface BugsnagErrorPayload {
   readonly html_url?: unknown;
   readonly first_seen?: unknown;
   readonly firstSeen?: unknown;
+  readonly firstReceived?: unknown;
+  readonly first_received?: unknown;
   readonly last_seen?: unknown;
   readonly lastSeen?: unknown;
+  readonly receivedAt?: unknown;
+  readonly received_at?: unknown;
   readonly updated_at?: unknown;
   readonly updatedAt?: unknown;
   readonly reopened_at?: unknown;
@@ -55,6 +65,14 @@ export interface BugsnagErrorPayload {
   readonly regressedAt?: unknown;
   readonly unignored_at?: unknown;
   readonly unignoredAt?: unknown;
+  readonly state_changed_at?: unknown;
+  readonly stateChangedAt?: unknown;
+  readonly times_reopened?: unknown;
+  readonly timesReopened?: unknown;
+  readonly times_regressed?: unknown;
+  readonly timesRegressed?: unknown;
+  readonly reopen_count?: unknown;
+  readonly reopenCount?: unknown;
   readonly events?: unknown;
   readonly release_stages?: unknown;
   readonly release_stage?: unknown;
@@ -85,8 +103,16 @@ export interface BugsnagDerivedKeys {
 }
 
 const NON_ACTIONABLE_STATUSES = new Set(["fixed", "resolved", "ignored", "snoozed"]);
-const NON_ACTIONABLE_TRIGGERS = new Set(["fixed", "resolved", "ignored", "snoozed", "comment"]);
-const REOPEN_TRIGGERS = new Set(["reopened", "regressed"]);
+const NON_ACTIONABLE_TRIGGERS = new Set([
+  "fixed",
+  "resolved",
+  "ignored",
+  "snoozed",
+  "comment",
+  "errorstatemanualchange",
+  "error_state_manual_change",
+]);
+const REOPEN_TRIGGERS = new Set(["reopened", "regressed", "unignored", "errorreopened"]);
 
 const readNonEmptyString = (value: unknown): string | null => {
   if (typeof value !== "string") return null;
@@ -314,7 +340,10 @@ export const deriveBugsnagKeys = (
     readonly fallbackNowMs: number;
   },
 ): BugsnagDerivedKeys | null => {
-  const incidentKey = readNonEmptyString(error.id);
+  const incidentKey =
+    readNonEmptyString(error.errorId) ??
+    readNonEmptyString(error.error_id) ??
+    readNonEmptyString(error.id);
   if (incidentKey === null) return null;
 
   const normalizedTrigger = readNonEmptyString(options?.triggerType)?.toLowerCase() ?? null;
@@ -332,14 +361,22 @@ export const deriveBugsnagKeys = (
   }
 
   const fallbackNowMs = options?.fallbackNowMs ?? 0;
-  // S2-13: Never derive occurrence keys from moving last_seen, updated_at, or fallbackNowMs.
+  // S2-13 & R2-S2-15: Support both Data Access API (`first_seen`) and documented webhook (`firstReceived`/`receivedAt`).
   const explicitFirstSeen =
-    parseIsoTimestamp(error.first_seen) ?? parseIsoTimestamp(error.firstSeen);
+    parseIsoTimestamp(error.first_seen) ??
+    parseIsoTimestamp(error.firstSeen) ??
+    parseIsoTimestamp(error.firstReceived) ??
+    parseIsoTimestamp(error.first_received);
 
-  const lastSeen = parseIsoTimestamp(error.last_seen) ??
+  const explicitLastSeen =
+    parseIsoTimestamp(error.last_seen) ??
     parseIsoTimestamp(error.lastSeen) ??
+    parseIsoTimestamp(error.receivedAt) ??
+    parseIsoTimestamp(error.received_at) ??
     parseIsoTimestamp(error.updated_at) ??
-    parseIsoTimestamp(error.updatedAt) ??
+    parseIsoTimestamp(error.updatedAt);
+
+  const lastSeen = explicitLastSeen ??
     explicitFirstSeen ?? {
       iso: formatUtcIso(fallbackNowMs),
       ms: fallbackNowMs,
@@ -352,11 +389,33 @@ export const deriveBugsnagKeys = (
     parseIsoTimestamp(error.regressed_at) ??
     parseIsoTimestamp(error.regressedAt) ??
     parseIsoTimestamp(error.unignored_at) ??
-    parseIsoTimestamp(error.unignoredAt);
+    parseIsoTimestamp(error.unignoredAt) ??
+    parseIsoTimestamp(error.state_changed_at) ??
+    parseIsoTimestamp(error.stateChangedAt);
+
+  const rawReopenCount =
+    error.timesReopened ??
+    error.times_reopened ??
+    error.timesRegressed ??
+    error.times_regressed ??
+    error.reopenCount ??
+    error.reopen_count;
+  const parsedReopenCount =
+    typeof rawReopenCount === "number" && Number.isInteger(rawReopenCount) && rawReopenCount > 0
+      ? rawReopenCount
+      : typeof rawReopenCount === "string" && /^[1-9]\d*$/.test(rawReopenCount.trim())
+        ? Number.parseInt(rawReopenCount.trim(), 10)
+        : null;
 
   const isReopenTrigger = normalizedTrigger !== null && REOPEN_TRIGGERS.has(normalizedTrigger);
-  if (explicitReopen !== null || isReopenTrigger) {
-    const reopenBoundary = explicitReopen !== null ? explicitReopen.iso : `error:${incidentKey}`;
+  if (explicitReopen !== null || parsedReopenCount !== null || isReopenTrigger) {
+    // R2-S2-14: Derive a monotonic reopen key using explicit timestamp, reopen counter, or
+    // discrete webhook event timestamp so 2nd+ reopens create new work items.
+    const reopenBoundary =
+      explicitReopen?.iso ??
+      (parsedReopenCount !== null ? `count:${parsedReopenCount}` : null) ??
+      (isReopenTrigger ? (explicitLastSeen?.iso ?? formatUtcIso(fallbackNowMs)) : null) ??
+      `error:${incidentKey}`;
     const reopenMs = explicitReopen?.ms ?? lastSeen.ms;
     return {
       incidentKey,
@@ -380,7 +439,11 @@ export const deriveBugsnagKeys = (
 };
 
 const buildBugsnagSummary = (error: BugsnagErrorPayload, incidentKey: string): string => {
-  const errorClass = readNonEmptyString(error.error_class) ?? readNonEmptyString(error.errorClass);
+  const errorClass =
+    readNonEmptyString(error.exceptionClass) ??
+    readNonEmptyString(error.exception_class) ??
+    readNonEmptyString(error.error_class) ??
+    readNonEmptyString(error.errorClass);
   const message = readNonEmptyString(error.message);
   const context = readNonEmptyString(error.context);
 
@@ -422,6 +485,65 @@ const normalizeBugsnagError = (
   };
 };
 
+const isBlockedIpv4Octets = (a: number, b: number): boolean =>
+  a === 0 ||
+  a === 10 ||
+  a === 127 ||
+  (a === 100 && b >= 64 && b <= 127) ||
+  (a === 169 && b === 254) ||
+  (a === 172 && b >= 16 && b <= 31) ||
+  (a === 192 && b === 168) ||
+  a >= 224;
+
+const isBlockedIntakeHostname = (rawHostname: string): boolean => {
+  const host = rawHostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  if (host.length === 0) return true;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4Match !== null) {
+    const octets = ipv4Match.slice(1).map((part) => Number.parseInt(part, 10));
+    if (octets.some((n) => n < 0 || n > 255)) return true;
+    return isBlockedIpv4Octets(octets[0]!, octets[1]!);
+  }
+  if (host.includes(":")) {
+    if (
+      host === "::" ||
+      host === "::1" ||
+      host === "0:0:0:0:0:0:0:1" ||
+      host === "0:0:0:0:0:0:0:0"
+    ) {
+      return true;
+    }
+    const v4MappedDotted = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (v4MappedDotted !== null) {
+      return isBlockedIpv4Octets(
+        Number.parseInt(v4MappedDotted[1]!, 10),
+        Number.parseInt(v4MappedDotted[2]!, 10),
+      );
+    }
+    const v4MappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+    if (v4MappedHex !== null) {
+      const hi = Number.parseInt(v4MappedHex[1]!, 16);
+      return isBlockedIpv4Octets((hi >> 8) & 0xff, hi & 0xff);
+    }
+    if (/^(?:fc|fd|fe[89ab]|ff)[0-9a-f]{0,2}:/.test(host)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const parseValidatedHttpsBaseUrl = (rawBaseUrl: string): URL => {
   let parsed: URL;
   try {
@@ -432,7 +554,60 @@ const parseValidatedHttpsBaseUrl = (rawBaseUrl: string): URL => {
   if (parsed.protocol !== "https:") {
     throw new Error(`Bugsnag apiBaseUrl must use https:// (got "${parsed.protocol}").`);
   }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    throw new Error("Bugsnag apiBaseUrl must not contain embedded credentials.");
+  }
+  if (isBlockedIntakeHostname(parsed.hostname)) {
+    throw new Error(
+      `Bugsnag apiBaseUrl host "${parsed.hostname}" is blocked (loopback/private/link-local).`,
+    );
+  }
   return parsed;
+};
+
+const readBoundedJsonResponse = async (response: Response, maxBytes: number): Promise<unknown> => {
+  const contentLengthHeader = response.headers.get("content-length");
+  if (contentLengthHeader !== null) {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new Error(
+        `Bugsnag API poll response exceeds ${maxBytes} byte limit (${declared} bytes).`,
+      );
+    }
+  }
+  if (response.body !== null) {
+    const reader = response.body.getReader();
+    const chunks: Array<Uint8Array> = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value !== undefined) {
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel();
+            throw new Error(`Bugsnag API poll response exceeds ${maxBytes} byte limit.`);
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder().decode(merged)) as unknown;
+  }
+  const buffer = await response.arrayBuffer();
+  if (buffer.byteLength > maxBytes) {
+    throw new Error(`Bugsnag API poll response exceeds ${maxBytes} byte limit.`);
+  }
+  return JSON.parse(new TextDecoder().decode(buffer)) as unknown;
 };
 
 const isSameOriginHttpsUrl = (candidateUrl: string, expectedOrigin: string): boolean => {
@@ -562,6 +737,8 @@ export const createBugsnagIntakePlugin = (
 
       const response = await fetchImpl(requestUrl, {
         method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
         headers: {
           Authorization: `token ${authToken}`,
           Accept: "application/json",
@@ -583,7 +760,7 @@ export const createBugsnagIntakePlugin = (
         throw new Error(`Bugsnag API poll failed with HTTP ${response.status}.`);
       }
 
-      const body = (await response.json()) as unknown;
+      const body = await readBoundedJsonResponse(response, MAX_POLL_RESPONSE_BYTES);
       if (!Array.isArray(body)) {
         throw new Error("Bugsnag API poll returned a non-array payload.");
       }
@@ -653,7 +830,9 @@ export const createBugsnagIntakePlugin = (
       const deliveryId =
         lookupHeaderCaseInsensitive(request.headers, "x-webhook-delivery-id") ??
         readNonEmptyString(payload.delivery_id) ??
-        readNonEmptyString(payload.error.id);
+        readNonEmptyString(payload.error.id) ??
+        readNonEmptyString(payload.error.errorId) ??
+        readNonEmptyString(payload.error.error_id);
 
       const normalized = normalizeBugsnagError(payload.error, {
         triggerType,

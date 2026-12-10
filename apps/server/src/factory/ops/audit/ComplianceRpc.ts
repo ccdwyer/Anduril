@@ -26,6 +26,7 @@ import {
   RetentionDeletionPort,
   type RetentionDeletionPortError,
 } from "../../e/ports/RetentionDeletionPort.ts";
+import { RetentionPolicyActor } from "../retention/CascadingDeleter.ts";
 import { exportAuditLog } from "./AuditLogStore.ts";
 
 export type ComplianceRpcService = Pick<
@@ -402,9 +403,15 @@ const make = Effect.gen(function* () {
     "ComplianceRpc.setRetentionPolicy",
   )(function* (input, session) {
     yield* authorizeProjectAction(session, input.policy.projectId, "manage_fleet");
-    const policy = yield* retention
-      .setRetentionPolicy(input.policy)
-      .pipe(Effect.mapError(mapRetentionError));
+    const principalOpt = yield* resolvePrincipal(session);
+    const actorId = Option.isSome(principalOpt)
+      ? principalOpt.value.actorId
+      : actorIdFromSession(session);
+    const policy = yield* Effect.provideService(
+      retention.setRetentionPolicy(input.policy),
+      RetentionPolicyActor,
+      actorId,
+    ).pipe(Effect.mapError(mapRetentionError));
     return { policy };
   });
 

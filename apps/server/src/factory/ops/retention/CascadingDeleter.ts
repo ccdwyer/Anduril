@@ -1,5 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 digests and random UUIDs for legal holds & tombstones.
+// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 digests, random UUIDs, and local artifact file cleanup.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import {
   FactoryRequestId,
@@ -13,12 +15,14 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
@@ -31,10 +35,33 @@ import {
   RetentionDeletionPort,
   RetentionDeletionPortError,
 } from "../../e/ports/RetentionDeletionPort.ts";
+import { MemoryDeletionSubscriberPort } from "../../f/ports/MemoryDeletionSubscriberPort.ts";
+import {
+  makeWith as makeRetentionSweeperWith,
+  type RetentionSweeperOptions,
+} from "./RetentionSweeper.ts";
 
 const isRetentionDeletionPortError = Schema.is(RetentionDeletionPortError);
-import { MemoryDeletionSubscriberPort } from "../../f/ports/MemoryDeletionSubscriberPort.ts";
-import { makeWith as makeRetentionSweeperWith } from "./RetentionSweeper.ts";
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+const decodeDecisionCardHeaderOption = Schema.decodeOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      projectId: Schema.optional(Schema.Unknown),
+      requestId: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
+
+/**
+ * Ambient operator actor for `setRetentionPolicy` audit logging (`R2-S3-16`).
+ * `ComplianceRpc` provides the authenticated session principal; direct calls default to system.
+ */
+export class RetentionPolicyActor extends Context.Reference<SteeringAuthorId>(
+  "t3/factory/ops/retention/CascadingDeleter/RetentionPolicyActor",
+  { defaultValue: () => SteeringAuthorId.make("system:retention-policy") },
+) {}
+
+export interface CascadingDeleterOptions extends RetentionSweeperOptions {}
 
 const sha256Hex = (input: string): string =>
   NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
@@ -189,9 +216,10 @@ export const deleteDecisionCascade = Effect.fn("CascadingDeleter.deleteDecisionC
  * `BlobStorageBackendPort`, records immutable tombstones in `factory_deletion_tombstones`, and
  * notifies `DeletionHooksPort` subscribers synchronously (ready for Milestone F).
  */
-const make = Effect.gen(function* () {
+const make = Effect.fn("CascadingDeleter.make")(function* (options: CascadingDeleterOptions = {}) {
   const sql = yield* SqlClient.SqlClient;
-  const sweeper = yield* makeRetentionSweeperWith();
+  const sweeper = yield* makeRetentionSweeperWith(options);
+  const constructedArtifactStore = yield* Effect.serviceOption(ArtifactStorePort);
   const constructedBlobBackend = yield* Effect.serviceOption(BlobStorageBackendPort);
   const constructedDeletionHooks = yield* Effect.serviceOption(DeletionHooksPort);
   const constructedMemorySubscriber = yield* Effect.serviceOption(MemoryDeletionSubscriberPort);
@@ -321,8 +349,9 @@ const make = Effect.gen(function* () {
     `.pipe(Effect.mapError(storeError));
 
     const stored: RetentionPolicy = { ...policy, updatedAtMs };
+    const actorId = yield* RetentionPolicyActor;
     yield* appendAudit(
-      SteeringAuthorId.make("system:retention-policy"),
+      actorId,
       policy.projectId,
       policy.projectId,
       `Set retention policy (snapshots=${policy.ambientSnapshotRetentionDays}d, artifacts=${policy.artifactRetentionDays}d, audit=${policy.auditRetentionDays}d)`,
@@ -364,6 +393,38 @@ const make = Effect.gen(function* () {
       input: DeleteArtifactCascadeInput,
     ): Effect.fn.Return<DeleteArtifactCascadeResult, RetentionDeletionPortError> {
       const deletedAtMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+
+      const [hasArtifactsTable] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_evidence_artifacts'
+      `.pipe(Effect.mapError(storeError));
+
+      if (hasArtifactsTable === undefined) {
+        return yield* new RetentionDeletionPortError({
+          reason: "not_found",
+          message: `Artifact ${input.artifactId} not found.`,
+        });
+      }
+
+      const [artRow] = yield* sql<{
+        readonly request_id: string;
+        readonly content_sha256: string;
+      }>`
+        SELECT request_id, content_sha256
+        FROM factory_evidence_artifacts
+        WHERE artifact_id = ${input.artifactId}
+      `.pipe(Effect.mapError(storeError));
+
+      // R2-S3-15: Return not_found when the artifact row is absent (never write a tombstone or return deleted: true).
+      if (artRow === undefined) {
+        return yield* new RetentionDeletionPortError({
+          reason: "not_found",
+          message: `Artifact ${input.artifactId} not found.`,
+        });
+      }
+
+      const contentSha256 = artRow.content_sha256;
+      const requestId = artRow.request_id;
+
       // S3-05: Check legal holds on the artifact across ALL projects, never only caller-supplied projectId.
       const artifactHoldOpt = yield* findActiveHold("artifact", input.artifactId);
       if (Option.isSome(artifactHoldOpt)) {
@@ -383,62 +444,44 @@ const make = Effect.gen(function* () {
         };
       }
 
-      const [hasArtifactsTable] = yield* sql<{ readonly name: string }>`
-        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_evidence_artifacts'
-      `.pipe(Effect.mapError(storeError));
-
-      let contentSha256: string | null = null;
-      let requestId: string | null = null;
-
-      if (hasArtifactsTable !== undefined) {
-        const [artRow] = yield* sql<{
-          readonly request_id: string;
-          readonly content_sha256: string;
-        }>`
-          SELECT request_id, content_sha256
-          FROM factory_evidence_artifacts
-          WHERE artifact_id = ${input.artifactId}
-        `.pipe(Effect.mapError(storeError));
-
-        if (artRow !== undefined) {
-          contentSha256 = artRow.content_sha256;
-          requestId = artRow.request_id;
-
-          // S3-05: Derive the artifact's real project via request_id -> project_id and refuse cross-project deletion.
-          const resolvedProject = yield* resolveRequestProject(requestId);
-          if (resolvedProject.hasBindingSource) {
-            if (
-              resolvedProject.projectId === null ||
-              resolvedProject.projectId !== input.projectId
-            ) {
-              return yield* new RetentionDeletionPortError({
-                reason: "not_permitted",
-                message: `Artifact ${input.artifactId} (request ${requestId}) does not belong to authorized project ${input.projectId}.`,
-              });
-            }
-          }
-
-          // S3-05: Check parent request holds across ALL projects.
-          const requestHoldOpt = yield* findActiveHold("request", requestId);
-          if (Option.isSome(requestHoldOpt)) {
-            yield* appendAudit(
-              input.actorId,
-              input.projectId,
-              input.artifactId,
-              `Refused artifact deletion: parent request ${requestId} blocked by legal hold ${requestHoldOpt.value.holdId}.`,
-              deletedAtMs,
-            );
-            return {
-              artifactId: input.artifactId,
-              deleted: false,
-              blockedByHoldId: requestHoldOpt.value.holdId,
-              purgedDerivedCount: 0,
-              tombstoneRecordedAtMs: null,
-            };
-          }
+      // S3-05: Derive the artifact's real project via request_id -> project_id and refuse cross-project deletion.
+      const resolvedProject = yield* resolveRequestProject(requestId);
+      if (resolvedProject.hasBindingSource) {
+        if (resolvedProject.projectId === null || resolvedProject.projectId !== input.projectId) {
+          return yield* new RetentionDeletionPortError({
+            reason: "not_permitted",
+            message: `Artifact ${input.artifactId} (request ${requestId}) does not belong to authorized project ${input.projectId}.`,
+          });
         }
       }
 
+      // S3-05: Check parent request holds across ALL projects.
+      const requestHoldOpt = yield* findActiveHold("request", requestId);
+      if (Option.isSome(requestHoldOpt)) {
+        yield* appendAudit(
+          input.actorId,
+          input.projectId,
+          input.artifactId,
+          `Refused artifact deletion: parent request ${requestId} blocked by legal hold ${requestHoldOpt.value.holdId}.`,
+          deletedAtMs,
+        );
+        return {
+          artifactId: input.artifactId,
+          deleted: false,
+          blockedByHoldId: requestHoldOpt.value.holdId,
+          purgedDerivedCount: 0,
+          tombstoneRecordedAtMs: null,
+        };
+      }
+
+      const artifactStore = Option.orElse(
+        yield* Effect.serviceOption(ArtifactStorePort),
+        () => constructedArtifactStore,
+      );
+      const blobBackend = Option.orElse(
+        yield* Effect.serviceOption(BlobStorageBackendPort),
+        () => constructedBlobBackend,
+      );
       const deletionHooks = Option.orElse(
         yield* Effect.serviceOption(DeletionHooksPort),
         () => constructedDeletionHooks,
@@ -448,12 +491,105 @@ const make = Effect.gen(function* () {
         () => constructedMemorySubscriber,
       );
 
-      // S3-25: Wrap DB row delete + tombstone + audit in one atomic transaction, with blob deletion LAST.
-      const { shouldDeleteBlob, purgedDerivedCount } = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            let blobOrphaned = false;
-            if (hasArtifactsTable !== undefined && contentSha256 !== null) {
+      // R2-S3-03: Fail closed when neither ArtifactStorePort, BlobStorageBackendPort, nor evidenceDir
+      // is available to remove the underlying artifact bytes.
+      if (
+        Option.isNone(artifactStore) &&
+        Option.isNone(blobBackend) &&
+        options.evidenceDir === undefined
+      ) {
+        return yield* new RetentionDeletionPortError({
+          reason: "store",
+          message: `Cannot delete artifact ${input.artifactId}: no storage backend (ArtifactStorePort, BlobStorageBackendPort, or evidenceDir) is configured to remove artifact bytes.`,
+        });
+      }
+
+      let purgedDerivedCount = 0;
+
+      if (Option.isSome(artifactStore) && artifactStore.value.deleteArtifact !== undefined) {
+        // R2-S3-03: Route through ArtifactStorePort.deleteArtifact so blobLifecycleLock is acquired
+        // and local evidenceDir / BlobStorageBackendPort bytes are deleted safely before returning deleted: true.
+        const deleteEffect = artifactStore.value
+          .deleteArtifact({
+            artifactId: input.artifactId,
+            projectId: input.projectId,
+            actorId: input.actorId,
+            reason: input.reason,
+            deletedAtMs,
+          })
+          .pipe(Effect.mapError(storeError));
+        const storeOutcome = Option.isSome(deletionHooks)
+          ? yield* Effect.provideService(deleteEffect, DeletionHooksPort, deletionHooks.value)
+          : yield* deleteEffect;
+
+        if (!storeOutcome.deleted) {
+          return yield* new RetentionDeletionPortError({
+            reason: "not_found",
+            message: `Artifact ${input.artifactId} not found.`,
+          });
+        }
+
+        purgedDerivedCount = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              let derivedCount = storeOutcome.purgedDerivedCount;
+              if (Option.isSome(memorySubscriber)) {
+                const memResult = yield* memorySubscriber.value
+                  .purgeArtifact({
+                    artifactId: input.artifactId,
+                    projectId: input.projectId,
+                    actorId: input.actorId,
+                    reason: input.reason,
+                    deletedAtMs,
+                  })
+                  .pipe(Effect.mapError(storeError));
+                derivedCount += memResult.purgedCount;
+              }
+
+              const tombstoneId = `tomb:art:${input.artifactId}:${NodeCrypto.randomUUID()}`;
+              yield* sql`
+                INSERT INTO factory_deletion_tombstones (
+                  tombstone_id,
+                  project_id,
+                  target_kind,
+                  target_id,
+                  content_sha256,
+                  actor_id,
+                  reason,
+                  purged_derived_count,
+                  deleted_at_ms
+                ) VALUES (
+                  ${tombstoneId},
+                  ${input.projectId},
+                  'artifact',
+                  ${input.artifactId},
+                  ${contentSha256},
+                  ${input.actorId},
+                  ${input.reason},
+                  ${derivedCount},
+                  ${deletedAtMs}
+                )
+              `.pipe(Effect.mapError(storeError));
+
+              yield* appendAudit(
+                input.actorId,
+                input.projectId,
+                input.artifactId,
+                `Deleted artifact ${input.artifactId} (purgedDerived=${derivedCount}): ${input.reason}`,
+                deletedAtMs,
+              );
+
+              return derivedCount;
+            }),
+          )
+          .pipe(
+            Effect.mapError((err) => (isRetentionDeletionPortError(err) ? err : storeError(err))),
+          );
+      } else {
+        // Fallback when ArtifactStorePort is not mounted (e.g., direct BlobStorageBackendPort or evidenceDir).
+        const txRes = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
               yield* sql`
                 DELETE FROM factory_evidence_artifacts
                 WHERE artifact_id = ${input.artifactId}
@@ -465,84 +601,89 @@ const make = Effect.gen(function* () {
                 WHERE content_sha256 = ${contentSha256}
               `.pipe(Effect.mapError(storeError));
 
-              blobOrphaned = (remaining?.count ?? 0) === 0;
-            }
+              const blobOrphaned = (remaining?.count ?? 0) === 0;
 
-            let derivedCount = 0;
-            if (Option.isSome(deletionHooks)) {
-              const hookResult = yield* deletionHooks.value.onArtifactDeleted({
-                artifactId: input.artifactId,
-                projectId: input.projectId,
-                actorId: input.actorId,
-                reason: input.reason,
-                deletedAtMs,
-              });
-              derivedCount += hookResult.purgedCount;
-            }
-
-            if (Option.isSome(memorySubscriber)) {
-              const memResult = yield* memorySubscriber.value
-                .purgeArtifact({
+              let derivedCount = 0;
+              if (Option.isSome(deletionHooks)) {
+                const hookResult = yield* deletionHooks.value.onArtifactDeleted({
                   artifactId: input.artifactId,
                   projectId: input.projectId,
                   actorId: input.actorId,
                   reason: input.reason,
                   deletedAtMs,
-                })
-                .pipe(Effect.mapError(storeError));
-              derivedCount += memResult.purgedCount;
-            }
+                });
+                derivedCount += hookResult.purgedCount;
+              }
 
-            const tombstoneId = `tomb:art:${input.artifactId}:${NodeCrypto.randomUUID()}`;
-            yield* sql`
-              INSERT INTO factory_deletion_tombstones (
-                tombstone_id,
-                project_id,
-                target_kind,
-                target_id,
-                content_sha256,
-                actor_id,
-                reason,
-                purged_derived_count,
-                deleted_at_ms
-              ) VALUES (
-                ${tombstoneId},
-                ${input.projectId},
-                'artifact',
-                ${input.artifactId},
-                ${contentSha256},
-                ${input.actorId},
-                ${input.reason},
-                ${derivedCount},
-                ${deletedAtMs}
-              )
-            `.pipe(Effect.mapError(storeError));
+              if (Option.isSome(memorySubscriber)) {
+                const memResult = yield* memorySubscriber.value
+                  .purgeArtifact({
+                    artifactId: input.artifactId,
+                    projectId: input.projectId,
+                    actorId: input.actorId,
+                    reason: input.reason,
+                    deletedAtMs,
+                  })
+                  .pipe(Effect.mapError(storeError));
+                derivedCount += memResult.purgedCount;
+              }
 
-            yield* appendAudit(
-              input.actorId,
-              input.projectId,
-              input.artifactId,
-              `Deleted artifact ${input.artifactId} (purgedDerived=${derivedCount}): ${input.reason}`,
-              deletedAtMs,
-            );
+              const tombstoneId = `tomb:art:${input.artifactId}:${NodeCrypto.randomUUID()}`;
+              yield* sql`
+                INSERT INTO factory_deletion_tombstones (
+                  tombstone_id,
+                  project_id,
+                  target_kind,
+                  target_id,
+                  content_sha256,
+                  actor_id,
+                  reason,
+                  purged_derived_count,
+                  deleted_at_ms
+                ) VALUES (
+                  ${tombstoneId},
+                  ${input.projectId},
+                  'artifact',
+                  ${input.artifactId},
+                  ${contentSha256},
+                  ${input.actorId},
+                  ${input.reason},
+                  ${derivedCount},
+                  ${deletedAtMs}
+                )
+              `.pipe(Effect.mapError(storeError));
 
-            return {
-              shouldDeleteBlob: blobOrphaned,
-              purgedDerivedCount: derivedCount,
-            };
-          }),
-        )
-        .pipe(
-          Effect.mapError((err) => (isRetentionDeletionPortError(err) ? err : storeError(err))),
-        );
+              yield* appendAudit(
+                input.actorId,
+                input.projectId,
+                input.artifactId,
+                `Deleted artifact ${input.artifactId} (purgedDerived=${derivedCount}): ${input.reason}`,
+                deletedAtMs,
+              );
 
-      if (shouldDeleteBlob && contentSha256 !== null) {
-        const blobBackend = Option.orElse(
-          yield* Effect.serviceOption(BlobStorageBackendPort),
-          () => constructedBlobBackend,
-        );
-        if (Option.isSome(blobBackend)) {
-          yield* blobBackend.value.deleteBlob(contentSha256).pipe(Effect.mapError(storeError));
+              return {
+                shouldDeleteBlob: blobOrphaned,
+                purgedDerivedCount: derivedCount,
+              };
+            }),
+          )
+          .pipe(
+            Effect.mapError((err) => (isRetentionDeletionPortError(err) ? err : storeError(err))),
+          );
+
+        purgedDerivedCount = txRes.purgedDerivedCount;
+
+        if (txRes.shouldDeleteBlob) {
+          if (Option.isSome(blobBackend)) {
+            yield* blobBackend.value.deleteBlob(contentSha256).pipe(Effect.mapError(storeError));
+          }
+          if (options.evidenceDir !== undefined && SHA256_HEX_RE.test(contentSha256)) {
+            const localPath = NodePath.join(NodePath.resolve(options.evidenceDir), contentSha256);
+            yield* Effect.tryPromise({
+              try: () => NodeFS.promises.rm(localPath, { force: true }),
+              catch: storeError,
+            });
+          }
         }
       }
 
@@ -555,6 +696,149 @@ const make = Effect.gen(function* () {
       };
     });
 
+  const verifyLegalHoldTargetOwnership = Effect.fn(
+    "CascadingDeleter.verifyLegalHoldTargetOwnership",
+  )(function* (
+    projectId: ProjectId,
+    targetKind: LegalHoldTargetKind | "snapshot",
+    targetId: string,
+  ) {
+    if (targetKind === "artifact") {
+      const [hasArtifactsTable] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_evidence_artifacts'
+      `.pipe(Effect.mapError(storeError));
+      if (hasArtifactsTable === undefined) {
+        return yield* new RetentionDeletionPortError({
+          reason: "not_found",
+          message: `Artifact ${targetId} not found for legal hold.`,
+        });
+      }
+      const [artRow] = yield* sql<{ readonly request_id: string }>`
+        SELECT request_id
+        FROM factory_evidence_artifacts
+        WHERE artifact_id = ${targetId}
+        LIMIT 1
+      `.pipe(Effect.mapError(storeError));
+      if (artRow === undefined) {
+        return yield* new RetentionDeletionPortError({
+          reason: "not_found",
+          message: `Artifact ${targetId} not found for legal hold.`,
+        });
+      }
+      const resolved = yield* resolveRequestProject(artRow.request_id);
+      if (resolved.hasBindingSource) {
+        if (resolved.projectId === null || resolved.projectId !== projectId) {
+          return yield* new RetentionDeletionPortError({
+            reason: "not_permitted",
+            message: `Artifact ${targetId} does not belong to project ${projectId}.`,
+          });
+        }
+      }
+      return;
+    }
+
+    if (targetKind === "snapshot") {
+      const [hasSnapshotsTable] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_snapshots'
+      `.pipe(Effect.mapError(storeError));
+      if (hasSnapshotsTable === undefined) {
+        return yield* new RetentionDeletionPortError({
+          reason: "not_found",
+          message: `Snapshot ${targetId} not found for legal hold.`,
+        });
+      }
+      const [snapRow] = yield* sql<{ readonly project_id: string }>`
+        SELECT project_id
+        FROM factory_snapshots
+        WHERE snapshot_id = ${targetId}
+        LIMIT 1
+      `.pipe(Effect.mapError(storeError));
+      if (snapRow === undefined) {
+        return yield* new RetentionDeletionPortError({
+          reason: "not_found",
+          message: `Snapshot ${targetId} not found for legal hold.`,
+        });
+      }
+      if (snapRow.project_id !== projectId) {
+        return yield* new RetentionDeletionPortError({
+          reason: "not_permitted",
+          message: `Snapshot ${targetId} does not belong to project ${projectId}.`,
+        });
+      }
+      return;
+    }
+
+    if (targetKind === "request") {
+      const resolved = yield* resolveRequestProject(targetId);
+      if (resolved.hasBindingSource) {
+        if (resolved.projectId === null) {
+          return yield* new RetentionDeletionPortError({
+            reason: "not_found",
+            message: `Request ${targetId} is not bound to project ${projectId}.`,
+          });
+        }
+        if (resolved.projectId !== projectId) {
+          return yield* new RetentionDeletionPortError({
+            reason: "not_permitted",
+            message: `Request ${targetId} does not belong to project ${projectId}.`,
+          });
+        }
+      }
+      return;
+    }
+
+    if (targetKind === "decision") {
+      const [hasDecisionsTable] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_steering_decisions'
+      `.pipe(Effect.mapError(storeError));
+      if (hasDecisionsTable !== undefined) {
+        const [decRow] = yield* sql<{ readonly card_json: string }>`
+          SELECT card_json
+          FROM factory_steering_decisions
+          WHERE decision_id = ${targetId}
+          LIMIT 1
+        `.pipe(Effect.mapError(storeError));
+        if (decRow === undefined) {
+          return yield* new RetentionDeletionPortError({
+            reason: "not_found",
+            message: `Decision ${targetId} not found for legal hold.`,
+          });
+        }
+        let cardProjectId: string | null = null;
+        let cardRequestId: string | null = null;
+        const parsedCardOpt = decodeDecisionCardHeaderOption(decRow.card_json);
+        if (Option.isSome(parsedCardOpt)) {
+          const parsed = parsedCardOpt.value;
+          if (typeof parsed.projectId === "string" && parsed.projectId.trim().length > 0) {
+            cardProjectId = parsed.projectId.trim();
+          }
+          if (typeof parsed.requestId === "string" && parsed.requestId.trim().length > 0) {
+            cardRequestId = parsed.requestId.trim();
+          }
+        }
+        if (cardProjectId !== null) {
+          if (cardProjectId !== projectId) {
+            return yield* new RetentionDeletionPortError({
+              reason: "not_permitted",
+              message: `Decision ${targetId} does not belong to project ${projectId}.`,
+            });
+          }
+        } else if (cardRequestId !== null) {
+          const resolved = yield* resolveRequestProject(cardRequestId);
+          if (
+            resolved.hasBindingSource &&
+            (resolved.projectId === null || resolved.projectId !== projectId)
+          ) {
+            return yield* new RetentionDeletionPortError({
+              reason: "not_permitted",
+              message: `Decision ${targetId} (request ${cardRequestId}) does not belong to project ${projectId}.`,
+            });
+          }
+        }
+      }
+    }
+  });
+
   const placeLegalHold: RetentionDeletionPort["Service"]["placeLegalHold"] = Effect.fn(
     "CascadingDeleter.placeLegalHold",
   )(function* (input: PlaceLegalHoldInput) {
@@ -566,6 +850,8 @@ const make = Effect.gen(function* () {
         message: "Legal hold targetId and reason must be non-empty.",
       });
     }
+    // R2-S3-14: Verify target belongs to input.projectId before placing a legal hold.
+    yield* verifyLegalHoldTargetOwnership(input.projectId, input.targetKind, targetId);
     const createdAtMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
     const holdId = LegalHoldId.make(`hold:${NodeCrypto.randomUUID()}`);
 
@@ -673,7 +959,9 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer: Layer.Layer<RetentionDeletionPort, never, SqlClient.SqlClient> = Layer.effect(
-  RetentionDeletionPort,
-  make,
-);
+export const layerWith = (
+  options: CascadingDeleterOptions = {},
+): Layer.Layer<RetentionDeletionPort, never, SqlClient.SqlClient> =>
+  Layer.effect(RetentionDeletionPort, make(options));
+
+export const layer: Layer.Layer<RetentionDeletionPort, never, SqlClient.SqlClient> = layerWith();

@@ -1,16 +1,19 @@
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   FactorySnapshotError,
   type FactorySnapshotsListByRunInput,
   type FactorySnapshotsListByRunResult,
   type FactorySnapshotsSetProjectConfigInput,
   type FactorySnapshotsSetProjectConfigResult,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import type { B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import { SnapshotStorePort, type SnapshotStoreError } from "../../b2/ports/SnapshotStorePort.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
@@ -70,11 +73,10 @@ const make = Effect.gen(function* () {
         message: "Authenticated session lacks orchestration read scope.",
       });
     }
-    const result = yield* store
-      .listByRun(input.runId, input.limit === undefined ? undefined : { limit: input.limit })
-      .pipe(Effect.mapError(mapSnapshotError));
 
     const projectRoles = yield* resolveProjectRoles();
+    let actorId: Parameters<ProjectRolePort["Service"]["canAccessProject"]>[0]["actorId"] | null =
+      null;
     if (Option.isSome(projectRoles)) {
       const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
         Effect.mapError(
@@ -91,27 +93,45 @@ const make = Effect.gen(function* () {
           message: "Authenticated session has no registered project principal.",
         });
       }
-      const projectId = result.snapshots[0]?.projectId ?? result.config.projectId;
-      const allowed = yield* projectRoles.value
-        .canAccessProject({
-          actorId: principalOpt.value.actorId,
-          projectId,
-          action: "read_snapshot",
-        })
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new FactorySnapshotError({
-                reason: "not_permitted",
-                message: `Project access check failed: ${error.message}`,
-              }),
-          ),
-        );
-      if (!allowed) {
-        return yield* new FactorySnapshotError({
-          reason: "not_permitted",
-          message: `Principal ${principalOpt.value.actorId} is not permitted to view snapshots for project ${projectId}.`,
-        });
+      actorId = principalOpt.value.actorId;
+    }
+
+    const result = yield* store
+      .listByRun(input.runId, input.limit === undefined ? undefined : { limit: input.limit })
+      .pipe(Effect.mapError(mapSnapshotError));
+
+    // R2-S1-20: Authorize EVERY distinct projectId present in the run's snapshots (and config
+    // fallback when empty) rather than checking only snapshots[0].
+    if (Option.isSome(projectRoles) && actorId !== null) {
+      const distinctProjectIds = new Set<ProjectId>();
+      for (const snapshot of result.snapshots) {
+        distinctProjectIds.add(snapshot.projectId);
+      }
+      if (distinctProjectIds.size === 0) {
+        distinctProjectIds.add(result.config.projectId);
+      }
+      for (const projectId of distinctProjectIds) {
+        const allowed = yield* projectRoles.value
+          .canAccessProject({
+            actorId,
+            projectId,
+            action: "read_snapshot",
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new FactorySnapshotError({
+                  reason: "not_permitted",
+                  message: `Project access check failed: ${error.message}`,
+                }),
+            ),
+          );
+        if (!allowed) {
+          return yield* new FactorySnapshotError({
+            reason: "not_permitted",
+            message: `Principal ${actorId} is not permitted to view snapshots for project ${projectId}.`,
+          });
+        }
       }
     }
 
@@ -125,14 +145,17 @@ const make = Effect.gen(function* () {
   const setSnapshotProjectConfig: SnapshotRpc["Service"]["setSnapshotProjectConfig"] = Effect.fn(
     "SnapshotRpc.setSnapshotProjectConfig",
   )(function* (input, session) {
-    if (identity.actorOf(session) === null) {
-      return yield* new FactorySnapshotError({
-        reason: "not_permitted",
-        message: "Authenticated session is not permitted to modify snapshot project config.",
-      });
-    }
     const projectRoles = yield* resolveProjectRoles();
     if (Option.isSome(projectRoles)) {
+      if (
+        session.subject === MCP_CLIENT_SUBJECT ||
+        !session.scopes.includes(AuthOrchestrationOperateScope)
+      ) {
+        return yield* new FactorySnapshotError({
+          reason: "not_permitted",
+          message: "Authenticated session is not permitted to modify snapshot project config.",
+        });
+      }
       const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
         Effect.mapError(
           (error) =>
@@ -170,6 +193,11 @@ const make = Effect.gen(function* () {
           message: `Principal ${actor} is not permitted to modify snapshot config for project ${input.projectId}.`,
         });
       }
+    } else if (identity.actorOf(session) === null) {
+      return yield* new FactorySnapshotError({
+        reason: "not_permitted",
+        message: "Authenticated session is not permitted to modify snapshot project config.",
+      });
     }
     const config = yield* store
       .setProjectCaptureEnabled({

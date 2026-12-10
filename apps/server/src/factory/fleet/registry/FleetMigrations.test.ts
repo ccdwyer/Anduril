@@ -16,6 +16,7 @@ it.effect("runs fleet migrations cleanly and stays idempotent under query_only",
       [1, "FleetWorkers"],
       [2, "FleetLeases"],
       [3, "WindowsWorkerOs"],
+      [4, "RequestScopedLeases"],
     ]);
     assert.isFalse(yield* hasPendingFleetMigrations());
 
@@ -187,7 +188,10 @@ it.effect("3_WindowsWorkerOs preserves existing macos/linux workers when upgradi
 
     assert.isTrue(yield* hasPendingFleetMigrations());
     const applied = yield* runFleetMigrations();
-    assert.deepStrictEqual(applied, [[3, "WindowsWorkerOs"]]);
+    assert.deepStrictEqual(applied, [
+      [3, "WindowsWorkerOs"],
+      [4, "RequestScopedLeases"],
+    ]);
     assert.isFalse(yield* hasPendingFleetMigrations());
 
     yield* sql`

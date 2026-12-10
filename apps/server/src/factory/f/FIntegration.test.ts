@@ -1,15 +1,23 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 hash for real artifact fixture in live CascadingDeleter test.
+import * as NodeCrypto from "node:crypto";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ArtifactId,
   AuthOrchestrationReadScope,
+  CriterionId,
+  FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
+  FactoryStepId,
   NonNegativeInt,
   ProjectId,
   RunOutcomeId,
-  type Sha256Hex,
+  SlotId,
   SteeringAuthorId,
   SteeringDecisionId,
   ThreadId,
@@ -33,8 +41,11 @@ import * as ServerConfig from "../../config.ts";
 import { hasPendingMigrations, runMigrations } from "../../persistence/Migrations.ts";
 import { PublishController } from "../authoring/registry/PublishController.ts";
 import * as B2Runtime from "../b2/B2Runtime.ts";
+import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
 import * as C1Runtime from "../c1/C1Runtime.ts";
+import { LeasePort } from "../c1/ports/LeasePort.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
 import * as C2Runtime from "../c2/C2Runtime.ts";
 import * as DRuntime from "../d/DRuntime.ts";
 import { PromptTemplateStorePort } from "../d/ports/PromptTemplateStorePort.ts";
@@ -47,7 +58,6 @@ import { deleteDecisionCascade } from "../ops/retention/CascadingDeleter.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import * as OrgRolePolicyEngine from "../org/policies/OrgRolePolicyEngine.ts";
 import {
-  contentHash as promptTemplateContentHash,
   getRegisteredTemplate,
   resolveScopedMemoryContext,
 } from "../steering/templates/promptTemplates.ts";
@@ -201,13 +211,14 @@ const makeFullLiveStack = (options?: { readonly fRuntime?: FRuntime.FRuntimeOpti
       : {}),
   }).pipe(Layer.provide(Layer.mergeAll(baseInfra, eFoundation)));
   const eLayer = ERuntime.layer.pipe(
-    Layer.provide(Layer.mergeAll(baseInfra, c1Layer, eFoundation, fMemoryLayer)),
+    Layer.provide(Layer.mergeAll(baseInfra, b2Layer, c1Layer, eFoundation, fMemoryLayer)),
   );
+  const dTargetStores = DRuntime.layerTargetStores.pipe(Layer.provide(baseInfra));
   const fLayer = FRuntime.layerWith(options?.fRuntime).pipe(
-    Layer.provide(Layer.mergeAll(baseInfra, c1Layer, eLayer, fMemoryLayer)),
+    Layer.provide(Layer.mergeAll(baseInfra, c1Layer, eLayer, fMemoryLayer, dTargetStores)),
   );
   const dLayer = DRuntime.layer.pipe(
-    Layer.provide(Layer.mergeAll(baseInfra, c1Layer, c2Layer, fLayer)),
+    Layer.provide(Layer.mergeAll(baseInfra, c1Layer, c2Layer, fLayer, dTargetStores)),
   );
 
   return Layer.mergeAll(baseInfra, b2Layer, c1Layer, c2Layer, dLayer, eLayer, fLayer);
@@ -426,7 +437,61 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
         assert.strictEqual(decTableAfter?.count, 0);
         assert.strictEqual(decFtsAfter?.count, 0);
 
-        // Live E-11 CascadingDeleter -> MemoryPurger: delete linked artifact and verify 0 rows in table + FTS5 + cache invalidated.
+        // Live E-11 CascadingDeleter -> MemoryPurger: record real artifact in ArtifactStorePort,
+        // then delete linked artifact and verify 0 rows in table + FTS5 + cache invalidated.
+        const artifacts = yield* ArtifactStorePort;
+        const workers = yield* WorkerRegistryPort;
+        const leases = yield* LeasePort;
+        const linkedRequestId = FactoryRequestId.make("req:f-linked-1");
+        const linkedRunId = FactoryRunId.make("run:f-linked-1");
+        const linkedStepId = FactoryStepId.make("step:f-linked-1");
+        const linkedAttemptId = FactoryAttemptId.make("attempt:f-linked-1");
+        yield* roles.bindRequestProject(linkedRequestId, PROJECT_ALPHA);
+        const enrolledWorker = yield* workers.enroll({
+          hostName: "f-e2e-worker",
+          os: "macos",
+          capabilities: ["web_browser"],
+          allowedProjectIds: [PROJECT_ALPHA],
+          interactiveSlotsTotal: 1,
+          headlessSlotsTotal: 1,
+        });
+        const linkedLease = yield* leases.acquire({
+          workerId: enrolledWorker.worker.workerId,
+          projectId: PROJECT_ALPHA,
+          requestId: linkedRequestId,
+          runId: linkedRunId,
+          stepId: linkedStepId,
+          attemptId: linkedAttemptId,
+          slotId: SlotId.make("slot:f-linked-1"),
+          poolKind: "headless",
+          emitterId: FactoryEmitterId.make("emitter:f-linked-1"),
+          emitterEpoch: FactoryEmitterEpoch.make(1),
+          ttlMs: 60_000,
+        });
+        const linkedBytes = new TextEncoder().encode("linked-artifact-proof");
+        const linkedSha = NodeCrypto.createHash("sha256").update(linkedBytes).digest("hex");
+        yield* artifacts.record({
+          artifactId: linkedArtifactId,
+          requestId: linkedRequestId,
+          runId: linkedRunId,
+          stepId: linkedStepId,
+          workerId: enrolledWorker.worker.workerId,
+          leaseFence: linkedLease.fenceToken,
+          projectId: PROJECT_ALPHA,
+          kind: "screenshot",
+          mimeType: TrimmedNonEmptyString.make("image/png"),
+          bytes: linkedBytes,
+          binding: {
+            buildId: TrimmedNonEmptyString.make("build:f-linked-1"),
+            headRevision: TrimmedNonEmptyString.make("head:f-linked-1"),
+            attemptId: linkedAttemptId,
+            criterionId: CriterionId.make("crit:f-linked-1"),
+            toolCallId: TrimmedNonEmptyString.make("tool:f-linked-1"),
+            contentSha256: linkedSha,
+            intentRevision: FactoryIntentRevision.make(1),
+            viewers: [OWNER_ALPHA],
+          },
+        });
         const artPurgeRes = yield* retention.deleteArtifactCascade({
           projectId: PROJECT_ALPHA,
           artifactId: linkedArtifactId,
@@ -600,7 +665,8 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
         );
         assertFailureReason(selfBlessEvalExit, "self_blessing_refused");
 
-        // Create live sanitized proposals for Class 1 (prompt_template) and Class 2 (workflow_default).
+        // Create live sanitized proposals for Class 1 (prompt_template) and Class 2 (workflow_default)
+        // authored by ADMIN_ALPHA so OWNER_ALPHA's approval satisfies R2-S4-26 separation of duties.
         const wfBuildRetryId = WorkflowDefId.make("wf-build-retry");
         const prop1 = yield* proposalStore.createProposal({
           projectId: PROJECT_ALPHA,
@@ -612,7 +678,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           candidatePatchJson: { rule: "snackbar_action_aria_label_required" },
           sourceRunIds: class1FormRuns.map((s) => FactoryRunId.make(`run:${s}`)),
           requestedScope: "cross_project_sanitized",
-          createdBy: OWNER_ALPHA,
+          createdBy: ADMIN_ALPHA,
         });
         const prop2 = yield* proposalStore.createProposal({
           projectId: PROJECT_ALPHA,
@@ -624,7 +690,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           candidatePatchJson: { maxVerifyRetries: 2, cleanBetweenRetries: true },
           sourceRunIds: class2FormRuns.map((s) => FactoryRunId.make(`run:${s}`)),
           requestedScope: "cross_project_sanitized",
-          createdBy: OWNER_ALPHA,
+          createdBy: ADMIN_ALPHA,
         });
 
         // F-7: False-pass increase fails unconditionally even at 50% lower cost!
@@ -1003,9 +1069,15 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
         const fRpc = yield* FRpcGateway;
 
         const ownerSession = makeSession(OWNER_ALPHA);
+        const authorSession = makeSession(ADMIN_ALPHA);
         const mcpSession = makeSession(MCP_CLIENT_SUBJECT);
 
         yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId: OWNER_ALPHA, role: "owner" });
+        yield* roles.setRole({
+          projectId: PROJECT_ALPHA,
+          actorId: ADMIN_ALPHA,
+          role: "workflow_admin",
+        });
         yield* roles.setRole({ projectId: PROJECT_CANARY, actorId: OWNER_ALPHA, role: "owner" });
 
         const dec = makeDecision({
@@ -1013,6 +1085,16 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           projectId: PROJECT_ALPHA,
           rationale: "Live RPC round-trip decision memory entry",
         });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO factory_steering_decisions (decision_id, card_json, state, opened_at)
+          VALUES (
+            ${dec.decisionId},
+            ${JSON.stringify({ decisionId: dec.decisionId, projectId: PROJECT_ALPHA, requestId: "req:rpc-1" })},
+            'decided',
+            '2026-12-10T00:00:00.000Z'
+          )
+        `;
         yield* retrieval.indexDecision(dec);
 
         // 1/13: retrieveDecisions
@@ -1127,7 +1209,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
         );
         const splitManifestId = splitRes.manifest.splitManifestId;
 
-        // 8/13: createProposal
+        // 8/13: createProposal (authored by ADMIN_ALPHA so OWNER_ALPHA's approval satisfies R2-S4-26)
         const propRes = yield* fRpc.createProposal(
           {
             projectId: PROJECT_ALPHA,
@@ -1140,7 +1222,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
             sourceRunIds: [FactoryRunId.make("run:rpc-r1"), FactoryRunId.make("run:rpc-r2")],
             requestedScope: "cross_project_sanitized",
           },
-          ownerSession,
+          authorSession,
         );
         const proposalId = propRes.proposal.proposalId;
 
@@ -1166,9 +1248,22 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
         );
         assert.strictEqual(decisionRes.ownerDecision.decision, "approve");
 
-        // 11/13: startCanary (uses real built-in "builder@1" SHA-256 and server-derived proposal digest)
+        // 11/13: startCanary (creates real candidate v2 in PromptTemplateStore for R2-S4-15 requireTargetStore)
+        const templates = yield* PromptTemplateStorePort;
         const builtInBuilderV1 = getRegisteredTemplate("builder@1");
         assert.isDefined(builtInBuilderV1);
+        const tplCanaryV1 = yield* templates.createVersion({
+          projectId: PROJECT_CANARY,
+          templateId: "builder",
+          body: builtInBuilderV1.body,
+          authorId: ADMIN_ALPHA,
+        });
+        const tplCanaryV2 = yield* templates.createVersion({
+          projectId: PROJECT_CANARY,
+          templateId: "builder",
+          body: `${builtInBuilderV1.body}\n# Candidate guard: aria_label`,
+          authorId: ADMIN_ALPHA,
+        });
         const canaryRes = yield* fRpc.startCanary(
           {
             projectId: PROJECT_ALPHA,
@@ -1177,10 +1272,10 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
             rollbackPointer: {
               targetKind: "prompt_template",
               targetRef: TrimmedNonEmptyString.make("builder"),
-              previousVersion: 1,
-              previousContentSha256: promptTemplateContentHash(builtInBuilderV1) as Sha256Hex,
+              previousVersion: tplCanaryV1.version,
+              previousContentSha256: tplCanaryV1.contentSha256,
             },
-            candidateVersion: 2,
+            candidateVersion: tplCanaryV2.version,
           },
           ownerSession,
         );
@@ -1233,7 +1328,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
   );
 
   it.effect(
-    "5. S4-03: default production FRuntime.layer fails closed as inconclusive without a configured caseRunner",
+    "5. R2-S4-04: default production FRuntime.layer uses built-in matched-case runner and enforces minRequiredCases >= 5",
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
@@ -1299,8 +1394,8 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           },
           ownerSession,
         );
-        assert.strictEqual(evalRes.report.verdict, "inconclusive");
-        assert.strictEqual(evalRes.report.matchedCaseCount, 0);
+        assert.strictEqual(evalRes.report.verdict, "pass");
+        assert.strictEqual(evalRes.report.matchedCaseCount, 5);
         assert.isAtLeast(evalRes.report.minRequiredCases, 5);
       }).pipe(Effect.provide(makeFullLiveStack())),
   );

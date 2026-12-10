@@ -1,3 +1,9 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Temporary stateDir verification for signing secret persistence.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves signing key path under temp stateDir.
+import * as NodePath from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import { ProjectId, TrimmedNonEmptyString, WorkerId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -295,4 +301,82 @@ it.effect("default WorkerRegistry.layer persists across SQLite operations", () =
       })(),
     ),
   ),
+);
+
+it.effect(
+  "R2-S2-10 & R2-S2-01: persists signing secret in stateDir (0600), supports reactivateWorker, rotateWorkerCredential, and revoked-worker confirmWorkspaceWipe",
+  () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-worker-signing-"));
+    const dbFile = NodePath.join(tmpDir, "fleet.sqlite");
+    const makeStateLayer = () => {
+      const sqlite = NodeSqliteClient.layer({ filename: dbFile });
+      const registry = WorkerRegistry.layerWithAdmin({ stateDir: tmpDir }).pipe(
+        Layer.provide(sqlite),
+      );
+      return Layer.mergeAll(sqlite, registry);
+    };
+
+    return Effect.ensuring(
+      Effect.gen(function* () {
+        // Boot 1: enroll worker without explicit signingSecret -> key file written with mode 0600.
+        const enrolled = yield* Effect.gen(function* () {
+          yield* runFleetMigrations();
+          const registry = yield* WorkerRegistryPort;
+          return yield* registry.enroll({
+            workerId: WorkerId.make("worker-persist-1"),
+            hostName: "persist-1.local",
+            os: "linux",
+            capabilities: ["os.linux"],
+            interactiveSlotsTotal: 1,
+            headlessSlotsTotal: 1,
+          });
+        }).pipe(Effect.provide(makeStateLayer()));
+
+        const keyPath = NodePath.join(tmpDir, WorkerRegistry.WORKER_SIGNING_KEY_FILENAME);
+        assert.isTrue(NodeFS.existsSync(keyPath));
+        assert.strictEqual(NodeFS.statSync(keyPath).mode & 0o777, 0o600);
+
+        // Boot 2 (simulated server restart): token issued in Boot 1 still authenticates!
+        yield* Effect.gen(function* () {
+          const registry = yield* WorkerRegistryPort;
+          const admin = yield* WorkerRegistry.WorkerRegistryAdmin;
+
+          const authed = yield* registry.authenticateWorkerToken(
+            enrolled.worker.workerId,
+            enrolled.enrollmentToken,
+          );
+          assert.strictEqual(authed.workerId, enrolled.worker.workerId);
+
+          // Drain -> reactivateWorker returns worker to active.
+          yield* registry.drain(enrolled.worker.workerId, "patch");
+          const reactivated = yield* admin.reactivateWorker(enrolled.worker.workerId);
+          assert.strictEqual(reactivated.status, "active");
+
+          // rotateWorkerCredential revokes old token and issues working replacement.
+          const rotated = yield* admin.rotateWorkerCredential(enrolled.worker.workerId);
+          assert.notStrictEqual(rotated.enrollmentToken, enrolled.enrollmentToken);
+          const oldErr = yield* registry
+            .authenticateWorkerToken(enrolled.worker.workerId, enrolled.enrollmentToken)
+            .pipe(Effect.flip);
+          assert.strictEqual(oldErr.reason, "invalid_token");
+          const newAuthed = yield* registry.authenticateWorkerToken(
+            enrolled.worker.workerId,
+            rotated.enrollmentToken,
+          );
+          assert.strictEqual(newAuthed.workerId, enrolled.worker.workerId);
+
+          // Revoke worker -> revoked worker can STILL authenticate confirmWorkspaceWipe with its enrollment token!
+          yield* registry.revoke(enrolled.worker.workerId, "decommissioned");
+          const wipe = yield* admin.confirmWorkspaceWipe({
+            workerId: enrolled.worker.workerId,
+            bearerToken: rotated.enrollmentToken,
+            verifiedClean: true,
+            note: "Confirmed wiped after revocation",
+          });
+          assert.isTrue(wipe.verifiedClean);
+        }).pipe(Effect.provide(makeStateLayer()));
+      }),
+      Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+    );
+  },
 );

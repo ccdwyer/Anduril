@@ -28,6 +28,7 @@ import {
   LiveViewingViewerPanelConnected,
   canAuthorizeLiveViewingSource,
   canManageLiveViewingProject,
+  canRevokeLiveViewingViewer,
 } from "./LiveViewingViewerPanel";
 import {
   authorizeLiveViewingCaptureSource,
@@ -472,8 +473,16 @@ describe("LiveViewingViewerPanel (LV-1..LV-5)", () => {
     expect(canManageLiveViewingProject(["developer"])).toBe(false);
     expect(canManageLiveViewingProject(["owner"])).toBe(true);
     expect(canManageLiveViewingProject(["operator"])).toBe(true);
-    expect(canAuthorizeLiveViewingSource(["workflow_admin"])).toBe(true);
+    expect(canManageLiveViewingProject(["workflow_admin"])).toBe(true);
+    // R2-S4-24: Source authorization and viewer revocation match server OWNER_OR_OPERATOR_ROLES.
+    expect(canAuthorizeLiveViewingSource(["owner"])).toBe(true);
+    expect(canAuthorizeLiveViewingSource(["operator"])).toBe(true);
+    expect(canAuthorizeLiveViewingSource(["workflow_admin"])).toBe(false);
     expect(canAuthorizeLiveViewingSource(undefined)).toBe(false);
+    expect(canRevokeLiveViewingViewer(["owner"])).toBe(true);
+    expect(canRevokeLiveViewingViewer(["operator"])).toBe(true);
+    expect(canRevokeLiveViewingViewer(["workflow_admin"])).toBe(false);
+    expect(canRevokeLiveViewingViewer(undefined)).toBe(false);
 
     expect(liveViewingSessionStreamUrl(SESSION_ALPHA)).toBe(
       `${FACTORY_LIVE_VIEWING_HTTP_PREFIX}/sessions/lv-session-001/stream`,
@@ -612,8 +621,23 @@ describe("LiveViewingViewerPanel (LV-1..LV-5)", () => {
       });
 
       expect(source.close).not.toHaveBeenCalled();
-      await rendered.unmount();
+
+      // R2-S4-12: SSE error transitions to reconnecting, refreshes getSessionState, and falls back after 3 errors.
+      queryState.refresh.mockReset();
+      source.emit("error", {});
+      await expect
+        .element(rendered.getByTestId("lv-state-banner"))
+        .toHaveAttribute("data-lv-state", "reconnecting");
+      expect(queryState.refresh).toHaveBeenCalledTimes(1);
+
+      source.emit("error", {});
+      source.emit("error", {});
+      await expect
+        .element(rendered.getByTestId("lv-state-banner"))
+        .toHaveAttribute("data-lv-state", "disconnected_fallback");
       expect(source.close).toHaveBeenCalledTimes(1);
+
+      await rendered.unmount();
     } finally {
       eventSourceSpy.mockRestore();
       queryState.settingData = null;

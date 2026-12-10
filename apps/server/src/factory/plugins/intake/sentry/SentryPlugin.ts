@@ -21,6 +21,8 @@ export const SENTRY_DEFAULT_API_BASE_URL = "https://sentry.io/api/0";
 const DEFAULT_RATE_LIMIT_RETRY_AFTER_MS = 60_000;
 const PROACTIVE_RATE_LIMIT_RETRY_AFTER_MS = 30_000;
 const MIN_RATE_LIMIT_RETRY_AFTER_MS = 1_000;
+const POLL_TIMEOUT_MS = 15_000;
+const MAX_POLL_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 export interface SentryPluginOptions {
   readonly apiBaseUrl?: string;
@@ -41,8 +43,16 @@ export interface SentryStatusDetails {
   readonly regressed_at?: unknown;
   readonly reopenedAt?: unknown;
   readonly reopened_at?: unknown;
+  readonly statusChangedAt?: unknown;
+  readonly status_changed_at?: unknown;
+  readonly lastStatusChange?: unknown;
+  readonly last_status_change?: unknown;
   readonly substatusEpoch?: unknown;
   readonly substatus_epoch?: unknown;
+  readonly timesRegressed?: unknown;
+  readonly times_regressed?: unknown;
+  readonly regressionCount?: unknown;
+  readonly regression_count?: unknown;
   readonly [key: string]: unknown;
 }
 
@@ -63,8 +73,14 @@ export interface SentryIssuePayload {
   readonly last_seen?: unknown;
   readonly regressedAt?: unknown;
   readonly regressed_at?: unknown;
+  readonly statusChangedAt?: unknown;
+  readonly status_changed_at?: unknown;
   readonly substatusEpoch?: unknown;
   readonly substatus_epoch?: unknown;
+  readonly timesRegressed?: unknown;
+  readonly times_regressed?: unknown;
+  readonly regressionCount?: unknown;
+  readonly regression_count?: unknown;
   readonly count?: unknown;
   readonly metadata?: {
     readonly type?: unknown;
@@ -422,10 +438,16 @@ export const deriveSentryKeys = (
   const regressedTimestamp =
     parseIsoTimestamp(issue.regressedAt) ??
     parseIsoTimestamp(issue.regressed_at) ??
+    parseIsoTimestamp(issue.statusChangedAt) ??
+    parseIsoTimestamp(issue.status_changed_at) ??
     parseIsoTimestamp(issue.statusDetails?.regressedAt) ??
     parseIsoTimestamp(issue.statusDetails?.regressed_at) ??
     parseIsoTimestamp(issue.statusDetails?.reopenedAt) ??
-    parseIsoTimestamp(issue.statusDetails?.reopened_at);
+    parseIsoTimestamp(issue.statusDetails?.reopened_at) ??
+    parseIsoTimestamp(issue.statusDetails?.statusChangedAt) ??
+    parseIsoTimestamp(issue.statusDetails?.status_changed_at) ??
+    parseIsoTimestamp(issue.statusDetails?.lastStatusChange) ??
+    parseIsoTimestamp(issue.statusDetails?.last_status_change);
 
   const substatusEpochString =
     readNonEmptyString(issue.substatusEpoch) ??
@@ -434,18 +456,46 @@ export const deriveSentryKeys = (
     readNonEmptyString(issue.statusDetails?.substatus_epoch);
   const substatusEpochTs = parseIsoTimestamp(substatusEpochString);
 
+  const rawTimesRegressed =
+    issue.timesRegressed ??
+    issue.times_regressed ??
+    issue.regressionCount ??
+    issue.regression_count ??
+    issue.statusDetails?.timesRegressed ??
+    issue.statusDetails?.times_regressed ??
+    issue.statusDetails?.regressionCount ??
+    issue.statusDetails?.regression_count;
+  const parsedTimesRegressed =
+    typeof rawTimesRegressed === "number" &&
+    Number.isInteger(rawTimesRegressed) &&
+    rawTimesRegressed > 0
+      ? rawTimesRegressed
+      : typeof rawTimesRegressed === "string" && /^[1-9]\d*$/.test(rawTimesRegressed.trim())
+        ? Number.parseInt(rawTimesRegressed.trim(), 10)
+        : null;
+
+  const isRegressionWebhookAction =
+    normalizedAction !== null && REGRESSION_ACTIONS.has(normalizedAction);
+
   const isRegression =
     regressedTimestamp !== null ||
     substatusEpochString !== null ||
+    parsedTimesRegressed !== null ||
     normalizedSubstatus === "regressed" ||
-    (normalizedAction !== null && REGRESSION_ACTIONS.has(normalizedAction));
+    isRegressionWebhookAction;
 
   if (isRegression) {
-    // Use explicit regression boundary if present; otherwise anchor stably on the issue ID (never lastSeen).
+    // R2-S2-14: Derive a monotonic regression boundary from explicit regressedAt / substatusEpoch /
+    // timesRegressed, or (for discrete regression webhook events) lastSeen / event timestamp so 2nd+
+    // regressions create new work items while repeated polls of an active regressed issue stay stable.
+    const explicitLastSeen =
+      parseIsoTimestamp(issue.lastSeen) ?? parseIsoTimestamp(issue.last_seen);
     const boundary =
       regressedTimestamp?.iso ??
       substatusEpochTs?.iso ??
       substatusEpochString ??
+      (parsedTimesRegressed !== null ? `count:${parsedTimesRegressed}` : null) ??
+      (isRegressionWebhookAction ? (explicitLastSeen?.iso ?? formatUtcIso(fallbackNowMs)) : null) ??
       `issue:${incidentKey}`;
     const boundaryMs = regressedTimestamp?.ms ?? substatusEpochTs?.ms ?? lastSeen.ms;
     return {
@@ -515,6 +565,65 @@ const normalizeSentryIssue = (
   };
 };
 
+const isBlockedIpv4Octets = (a: number, b: number): boolean =>
+  a === 0 ||
+  a === 10 ||
+  a === 127 ||
+  (a === 100 && b >= 64 && b <= 127) ||
+  (a === 169 && b === 254) ||
+  (a === 172 && b >= 16 && b <= 31) ||
+  (a === 192 && b === 168) ||
+  a >= 224;
+
+const isBlockedIntakeHostname = (rawHostname: string): boolean => {
+  const host = rawHostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  if (host.length === 0) return true;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4Match !== null) {
+    const octets = ipv4Match.slice(1).map((part) => Number.parseInt(part, 10));
+    if (octets.some((n) => n < 0 || n > 255)) return true;
+    return isBlockedIpv4Octets(octets[0]!, octets[1]!);
+  }
+  if (host.includes(":")) {
+    if (
+      host === "::" ||
+      host === "::1" ||
+      host === "0:0:0:0:0:0:0:1" ||
+      host === "0:0:0:0:0:0:0:0"
+    ) {
+      return true;
+    }
+    const v4MappedDotted = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (v4MappedDotted !== null) {
+      return isBlockedIpv4Octets(
+        Number.parseInt(v4MappedDotted[1]!, 10),
+        Number.parseInt(v4MappedDotted[2]!, 10),
+      );
+    }
+    const v4MappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+    if (v4MappedHex !== null) {
+      const hi = Number.parseInt(v4MappedHex[1]!, 16);
+      return isBlockedIpv4Octets((hi >> 8) & 0xff, hi & 0xff);
+    }
+    if (/^(?:fc|fd|fe[89ab]|ff)[0-9a-f]{0,2}:/.test(host)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const parseValidatedHttpsBaseUrl = (rawBaseUrl: string): URL => {
   let parsed: URL;
   try {
@@ -525,7 +634,60 @@ const parseValidatedHttpsBaseUrl = (rawBaseUrl: string): URL => {
   if (parsed.protocol !== "https:") {
     throw new Error(`Sentry apiBaseUrl must use https:// (got "${parsed.protocol}").`);
   }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    throw new Error("Sentry apiBaseUrl must not contain embedded credentials.");
+  }
+  if (isBlockedIntakeHostname(parsed.hostname)) {
+    throw new Error(
+      `Sentry apiBaseUrl host "${parsed.hostname}" is blocked (loopback/private/link-local).`,
+    );
+  }
   return parsed;
+};
+
+const readBoundedJsonResponse = async (response: Response, maxBytes: number): Promise<unknown> => {
+  const contentLengthHeader = response.headers.get("content-length");
+  if (contentLengthHeader !== null) {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new Error(
+        `Sentry API poll response exceeds ${maxBytes} byte limit (${declared} bytes).`,
+      );
+    }
+  }
+  if (response.body !== null) {
+    const reader = response.body.getReader();
+    const chunks: Array<Uint8Array> = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value !== undefined) {
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel();
+            throw new Error(`Sentry API poll response exceeds ${maxBytes} byte limit.`);
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder().decode(merged)) as unknown;
+  }
+  const buffer = await response.arrayBuffer();
+  if (buffer.byteLength > maxBytes) {
+    throw new Error(`Sentry API poll response exceeds ${maxBytes} byte limit.`);
+  }
+  return JSON.parse(new TextDecoder().decode(buffer)) as unknown;
 };
 
 const isSameOriginHttpsUrl = (candidateUrl: string, expectedOrigin: string): boolean => {
@@ -648,6 +810,8 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
 
       const response = await fetchImpl(requestUrl, {
         method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
         headers: {
           Authorization: `Bearer ${authToken}`,
           Accept: "application/json",
@@ -672,7 +836,7 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
         throw new Error(`Sentry API poll failed with HTTP ${response.status}.`);
       }
 
-      const body = (await response.json()) as unknown;
+      const body = await readBoundedJsonResponse(response, MAX_POLL_RESPONSE_BYTES);
       if (!Array.isArray(body)) {
         throw new Error("Sentry API poll returned a non-array payload.");
       }

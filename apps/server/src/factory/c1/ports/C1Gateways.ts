@@ -137,6 +137,30 @@ export interface C1WorkerLeaseHeartbeatHttpInput {
   readonly body: unknown;
 }
 
+export interface C1WorkerAcquireLeaseHttpInput {
+  readonly workerId: WorkerId;
+  readonly authorizationHeader: string | null;
+  readonly body: unknown;
+}
+
+export interface C1WorkerReleaseLeaseHttpInput {
+  readonly workerId: WorkerId;
+  readonly authorizationHeader: string | null;
+  readonly body: unknown;
+}
+
+export interface C1WorkerRequestSlotHttpInput {
+  readonly workerId: WorkerId;
+  readonly authorizationHeader: string | null;
+  readonly body: unknown;
+}
+
+export interface C1WorkerConfirmWipeHttpInput {
+  readonly workerId: WorkerId;
+  readonly authorizationHeader: string | null;
+  readonly body: unknown;
+}
+
 export interface C1GetCheckpointBundleHttpInput {
   readonly checkpointId: FactoryCheckpointId;
   readonly authorizationHeader: string | null;
@@ -168,6 +192,18 @@ export class C1WorkerHttpGateway extends Context.Service<
     ) => Effect.Effect<C1WorkerHttpResult>;
     readonly putCheckpointBundle: (
       input: C1PutCheckpointBundleHttpInput,
+    ) => Effect.Effect<C1WorkerHttpResult>;
+    readonly handleAcquireLease: (
+      input: C1WorkerAcquireLeaseHttpInput,
+    ) => Effect.Effect<C1WorkerHttpResult>;
+    readonly handleReleaseLease: (
+      input: C1WorkerReleaseLeaseHttpInput,
+    ) => Effect.Effect<C1WorkerHttpResult>;
+    readonly handleRequestSlot: (
+      input: C1WorkerRequestSlotHttpInput,
+    ) => Effect.Effect<C1WorkerHttpResult>;
+    readonly handleConfirmWipe: (
+      input: C1WorkerConfirmWipeHttpInput,
     ) => Effect.Effect<C1WorkerHttpResult>;
   }
 >()("t3/factory/c1/ports/C1Gateways/C1WorkerHttpGateway") {}
@@ -268,6 +304,18 @@ export const layerWorkerHttpStub = Layer.succeed(
     ),
     putCheckpointBundle: Effect.fn("C1WorkerHttpGateway.putCheckpointBundle")(() =>
       unimplementedWorkerHttp("PUT /api/factory/fleet/checkpoints/:checkpointId/bundle"),
+    ),
+    handleAcquireLease: Effect.fn("C1WorkerHttpGateway.handleAcquireLease")(() =>
+      unimplementedWorkerHttp("POST /api/factory/fleet/workers/:workerId/leases/acquire"),
+    ),
+    handleReleaseLease: Effect.fn("C1WorkerHttpGateway.handleReleaseLease")(() =>
+      unimplementedWorkerHttp("POST /api/factory/fleet/workers/:workerId/leases/release"),
+    ),
+    handleRequestSlot: Effect.fn("C1WorkerHttpGateway.handleRequestSlot")(() =>
+      unimplementedWorkerHttp("POST /api/factory/fleet/workers/:workerId/slots/request"),
+    ),
+    handleConfirmWipe: Effect.fn("C1WorkerHttpGateway.handleConfirmWipe")(() =>
+      unimplementedWorkerHttp("POST /api/factory/fleet/workers/:workerId/wipe-confirm"),
     ),
   }),
 );

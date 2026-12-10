@@ -72,12 +72,12 @@ describe("BudgetTracker (E-7)", () => {
           (yield* port.checkCanProceed({ projectId: PROJ_A, requestId: REQ_1 })).allowed,
         );
 
-        // Within cap
+        // Within cap (1 < 2 turns)
         nowMs = 2_000;
         const r1 = yield* port.recordUsage({
           projectId: PROJ_A,
           requestId: REQ_1,
-          turnsDelta: 2,
+          turnsDelta: 1,
           durationMsDelta: 5_000,
           costUsdDelta: 0.8,
         });
@@ -86,7 +86,7 @@ describe("BudgetTracker (E-7)", () => {
           (yield* port.checkCanProceed({ projectId: PROJ_A, requestId: REQ_1 })).allowed,
         );
 
-        // Exceed request turns cap (3 > 2) -> halts with budget_cap_reached!
+        // Reaching request turns cap (2 >= 2) -> halts cleanly before turn 3 with budget_cap_reached (R2-S3-07)!
         nowMs = 3_000;
         const r2 = yield* port.recordUsage({
           projectId: PROJ_A,
@@ -220,11 +220,32 @@ describe("BudgetTracker (E-7)", () => {
       assert.isTrue(res.breached);
       assert.strictEqual(res.breachReason, "max_duration_ms");
 
-      // Pure helper coverage
+      // Pure helper coverage including R2-S3-07 exact-cap `>=` boundaries
+      assert.strictEqual(
+        BudgetTracker.evaluateBudgetBreach(
+          { maxTurns: 3, maxDurationMs: 5_000, maxCostUsd: 2 },
+          { turns: 2, durationMs: 4_999, costUsd: 1.99 },
+        ),
+        null,
+      );
+      assert.strictEqual(
+        BudgetTracker.evaluateBudgetBreach(
+          { maxTurns: 3, maxCostUsd: 10 },
+          { turns: 3, durationMs: 100, costUsd: 0.5 },
+        ),
+        "max_turns",
+      );
+      assert.strictEqual(
+        BudgetTracker.evaluateBudgetBreach(
+          { maxDurationMs: 5_000, maxCostUsd: 10 },
+          { turns: 1, durationMs: 5_000, costUsd: 0.5 },
+        ),
+        "max_duration_ms",
+      );
       assert.strictEqual(
         BudgetTracker.evaluateBudgetBreach(
           { maxCostUsd: 2 },
-          { turns: 1, durationMs: 100, costUsd: 2.5 },
+          { turns: 1, durationMs: 100, costUsd: 2 },
         ),
         "max_cost_usd",
       );

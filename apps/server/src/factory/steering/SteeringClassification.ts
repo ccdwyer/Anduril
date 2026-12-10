@@ -101,12 +101,12 @@ export interface MaterialRevisionEvent {
 export class EvidenceInvalidationHook extends Context.Service<
   EvidenceInvalidationHook,
   {
-    readonly onMaterialRevision: (event: MaterialRevisionEvent) => Effect.Effect<void>;
+    readonly onMaterialRevision: (event: MaterialRevisionEvent) => Effect.Effect<void, unknown>;
   }
 >()("t3/factory/steering/SteeringClassification/EvidenceInvalidationHook") {}
 
 export interface SteeringClassificationOptions {
-  readonly onMaterialRevision?: (event: MaterialRevisionEvent) => Effect.Effect<void>;
+  readonly onMaterialRevision?: (event: MaterialRevisionEvent) => Effect.Effect<void, unknown>;
 }
 
 /**
@@ -585,8 +585,9 @@ const makeWith = Effect.fn("SteeringClassification.make")(function* (
       options?.onMaterialRevision ??
       (Option.isSome(invalidationHook) ? invalidationHook.value.onMaterialRevision : undefined);
     if (notifyInvalidation !== undefined) {
+      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- EvidenceInvalidationHook error channel is intentionally open (unknown) and immediately wrapped into SteeringClassificationStoreError.
       yield* notifyInvalidation(materialEvent).pipe(
-        Effect.catchCause((cause) =>
+        Effect.tapCause((cause) =>
           Effect.logWarning("factory.steering.evidence-invalidation-failed", {
             requestId,
             commandId,
@@ -594,6 +595,7 @@ const makeWith = Effect.fn("SteeringClassification.make")(function* (
             cause,
           }),
         ),
+        Effect.mapError((cause) => new SteeringClassificationStoreError({ commandId, cause })),
       );
     }
     // Fable 22:16 UTC (g): a hand-off already in an open turn gets this revision's follow-up now,

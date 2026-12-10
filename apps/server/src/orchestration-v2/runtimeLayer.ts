@@ -1,4 +1,5 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
+import * as ServerConfig from "../config.ts";
 import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
 import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
 import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
@@ -8,22 +9,26 @@ import * as FactoryStockSendGate from "../factory/steering/FactoryStockSendGate.
 import * as OutboundDispatcher from "../factory/steering/OutboundDispatcher.ts";
 import * as SteeringCoordinatorAdapter from "../factory/steering/SteeringCoordinatorAdapter.ts";
 import * as SteeringRuntime from "../factory/steering/SteeringRuntime.ts";
-import * as SteeringIdentity from "../factory/steering/SteeringIdentity.ts";
 import * as SteeringSignals from "../factory/steering/SteeringSignals.ts";
 import * as B2Runtime from "../factory/b2/B2Runtime.ts";
+import * as ArtifactStore from "../factory/evidence/artifacts/ArtifactStore.ts";
 import * as C1Runtime from "../factory/c1/C1Runtime.ts";
 import * as C2Runtime from "../factory/c2/C2Runtime.ts";
+import { makeWorkflowExecutionBridgeLayer } from "../factory/c2/ports/WorkflowStarterPort.ts";
 import * as DRuntime from "../factory/d/DRuntime.ts";
 import * as ERuntime from "../factory/e/ERuntime.ts";
 import * as FRuntime from "../factory/f/FRuntime.ts";
 import * as LiveViewingRuntime from "../factory/liveViewing/LiveViewingRuntime.ts";
 import * as AuditLogStore from "../factory/ops/audit/AuditLogStore.ts";
 import * as OrgRolePolicyEngine from "../factory/org/policies/OrgRolePolicyEngine.ts";
+import * as ProjectRoleStore from "../factory/roles/ProjectRoleStore.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -476,11 +481,28 @@ export const layer = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
 );
 
-// S1-03: Build C1 guard ports + E runtime BEFORE FactoryCoordinator so FactoryCoordinator.layer
-// captures all 5 production guards (LeaseFenceVerifierPort, ReadOnlyRecoveryGuardPort,
-// CredentialStatusPort, BudgetEnforcementPort, AuditLogPort) with zero circularity.
+// S1-03 / R2-S1-01 / R2-S3-03 / R2-S3-09: Build C1 guard ports, ProjectRoleStore-backed
+// SteeringIdentity, durable stateDir-backed AuditLogStore, and shared ArtifactStore BEFORE
+// ERuntime & FactoryCoordinator so every guard, deleter, and RPC shares one live instance with zero circularity.
 const layerFactoryC1Guards = C1Runtime.layerGuardPorts;
-const layerFactoryAuditLog = AuditLogStore.layer;
+const layerFactorySteeringIdentity = ProjectRoleStore.steeringIdentityLayer.pipe(
+  Layer.provide(layerFactoryC1Guards),
+);
+const layerFactoryArtifactStore = ArtifactStore.layer.pipe(Layer.provide(layerFactoryC1Guards));
+const layerFactoryAuditLog = Layer.unwrap(
+  Effect.gen(function* () {
+    const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const envStateDirOpt = yield* Config.option(Config.String("T3_FACTORY_STATE_DIR")).pipe(
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+    const resolvedStateDir =
+      (Option.isSome(serverConfigOpt) ? serverConfigOpt.value.stateDir : undefined) ??
+      Option.getOrUndefined(envStateDirOpt);
+    return resolvedStateDir !== undefined
+      ? AuditLogStore.layerWith({ stateDir: resolvedStateDir })
+      : AuditLogStore.layer;
+  }),
+);
 const layerFactoryEFoundation = Layer.mergeAll(
   layerFactoryAuditLog,
   OrgRolePolicyEngine.layer.pipe(
@@ -489,11 +511,32 @@ const layerFactoryEFoundation = Layer.mergeAll(
 );
 const layerFactoryFMemory = FRuntime.layerMemory.pipe(Layer.provide(layerFactoryEFoundation));
 const layerFactoryE = ERuntime.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerFactoryC1Guards, layerFactoryEFoundation, layerFactoryFMemory)),
+  Layer.provide(
+    Layer.mergeAll(
+      layerFactoryC1Guards,
+      layerFactoryEFoundation,
+      layerFactoryFMemory,
+      layerFactoryArtifactStore,
+    ),
+  ),
 );
 const layerFactoryCoordinatorGuards = Layer.mergeAll(layerFactoryC1Guards, layerFactoryE);
 const layerFactoryCoordinator = FactoryCoordinator.layer.pipe(
   Layer.provide(layerFactoryCoordinatorGuards),
+);
+
+const layerFactoryC1 = C1Runtime.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFactoryCoordinator, layerFactoryCoordinatorGuards)),
+);
+
+// R2-S4-15: Mount Milestone D target stores ahead of FRuntime so CanaryController & ImprovementRpc
+// enforce requireTargetStore: true with zero circularity, while FRuntime's CanaryVersionOverridePort
+// flows into both B2Runtime (R2-S4-03 auto-rollback) and DRuntime (R2-S4-09 effective version).
+const layerFactoryDTargetStores = DRuntime.layerTargetStores;
+const layerFactoryF = FRuntime.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(layerFactoryC1, layerFactoryE, layerFactoryFMemory, layerFactoryDTargetStores),
+  ),
 );
 
 // S1-12: Single shared composite sender registry & OutboundDispatcher instance across B1 + B2 + C2
@@ -501,7 +544,7 @@ const layerFactoryCoordinator = FactoryCoordinator.layer.pipe(
 // and workflow effects as well as the B1 publish fixture.
 const layerFactorySenderRegistry = OutboundDispatcher.compositeSenderRegistryLayer();
 const layerFactorySteeringCoordinator = SteeringCoordinatorAdapter.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerFactoryCoordinator, SteeringIdentity.layer)),
+  Layer.provide(Layer.mergeAll(layerFactoryCoordinator, layerFactorySteeringIdentity)),
 );
 const layerFactoryDrainControl = FactoryDrainControl.layer.pipe(
   Layer.provide(layerFactorySteeringCoordinator),
@@ -528,15 +571,17 @@ const layerFactoryOutboundDispatcher = Layer.effect(
   Layer.provide(layerFactoryCoordinatorGuards),
 );
 
-// S1-01 & S4-06: Wire B2Runtime.invalidationHookLayer (sharing B2Runtime's exact SQLite
-// ArtifactStore & VerdictStore layers) and FRuntime.layerMemory (DecisionRetrievalPort) directly
-// into B2Runtime & layerSteeringDependencies.
+// S1-01 / S4-06 / R2-S4-03: Wire B2Runtime (sharing ArtifactStorePort, ProjectRoleStore-backed
+// SteeringIdentity, DecisionRetrievalPort, and CanaryVersionOverridePort) and invalidationHookLayer.
 const layerFactoryB2 = B2Runtime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerFactoryCoordinator,
       layerFactoryCoordinatorGuards,
+      layerFactorySteeringIdentity,
+      layerFactoryArtifactStore,
       layerFactoryFMemory,
+      layerFactoryF,
       layerFactorySenderRegistry,
       layerFactoryOutboundDispatcher,
     ),
@@ -544,7 +589,14 @@ const layerFactoryB2 = B2Runtime.layer.pipe(
 );
 const layerFactoryInvalidationHook = B2Runtime.invalidationHookLayer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerFactoryCoordinator, layerFactoryCoordinatorGuards, layerFactoryFMemory),
+    Layer.mergeAll(
+      layerFactoryCoordinator,
+      layerFactoryCoordinatorGuards,
+      layerFactorySteeringIdentity,
+      layerFactoryArtifactStore,
+      layerFactoryFMemory,
+      layerFactoryF,
+    ),
   ),
 );
 
@@ -556,14 +608,14 @@ const layerSteeringDependencies = Layer.mergeAll(
   layerFactorySenderRegistry,
   layerFactoryOutboundDispatcher,
   layerThreadManagementProvided,
-  SteeringIdentity.layer,
+  layerFactorySteeringIdentity,
   // B1 Steering: what upstream holds of a continuation, read before it goes on.
   layerCommandReceiptStoreProvided,
 );
 
-const layerFactoryC1 = C1Runtime.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerFactoryCoordinator, layerFactoryCoordinatorGuards)),
-);
+// R2-S2-02 / R2-S2-03 / R2-S4-09: Shared WorkflowExecutionBridge connects C2Runtime's production
+// WorkflowStarterPort to live Milestone D PublishController.resolveEffectiveVersion & WorkflowInterpreterPort.
+const layerFactoryWorkflowBridge = makeWorkflowExecutionBridgeLayer();
 const layerFactoryC2 = C2Runtime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -573,21 +625,23 @@ const layerFactoryC2 = C2Runtime.layer.pipe(
       layerFactoryC1,
       layerFactorySenderRegistry,
       layerFactoryOutboundDispatcher,
+      layerFactoryWorkflowBridge,
     ),
   ),
-);
-const layerFactoryF = FRuntime.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryE, layerFactoryFMemory)),
 );
 const layerFactoryD = DRuntime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerFactoryCoordinator,
       layerFactoryCoordinatorGuards,
+      layerFactorySteeringIdentity,
       layerFactoryC1,
       layerFactoryC2,
       layerFactoryE,
       layerFactoryF,
+      layerFactoryFMemory,
+      layerFactoryDTargetStores,
+      layerFactoryWorkflowBridge,
     ),
   ),
 );
@@ -603,6 +657,7 @@ export const layerProduction = Layer.mergeAll(
       Layer.mergeAll(
         layerFactoryCoordinator,
         layerFactoryCoordinatorGuards,
+        layerFactoryB2,
         SteeringRuntime.layerTurnHooks.pipe(Layer.provide(layerSteeringDependencies)),
         SteeringRuntime.layerAdmission.pipe(Layer.provide(layerSteeringDependencies)),
         layerEventSink,

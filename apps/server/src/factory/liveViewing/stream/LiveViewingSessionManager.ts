@@ -62,7 +62,17 @@ export interface LiveViewingStoredFramePayload {
 const DEFAULT_MAX_SESSION_LIFETIME_MS = 3_600_000 as const;
 const DEFAULT_STALL_TIMEOUT_MS = 30_000 as const;
 const DEFAULT_TERMINAL_RETENTION_MS = 60_000 as const;
+const DEFAULT_MAX_ACTIVE_SESSIONS_PER_VIEWER = 5 as const;
+const DEFAULT_MAX_ACTIVE_SESSIONS_PER_PROJECT = 25 as const;
+const MAX_SUBSCRIBERS_PER_SESSION = 16 as const;
 const SUBSCRIBER_QUEUE_CAPACITY = 64 as const;
+
+export interface LiveViewingSessionSweepResult {
+  readonly evaluatedCount: number;
+  readonly stalledCount: number;
+  readonly expiredCount: number;
+  readonly prunedCount: number;
+}
 
 const sha256Hex = (bytes: Uint8Array): string =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
@@ -75,6 +85,10 @@ export interface LiveViewingSessionManagerOptions {
   readonly stallTimeoutMs?: number;
   /** Grace period after termination before the session metadata is pruned from memory (default 60s). */
   readonly terminalRetentionMs?: number;
+  /** Maximum concurrent non-terminal sessions allowed per viewer (default 5; R2-S4-10). */
+  readonly maxActiveSessionsPerViewer?: number;
+  /** Maximum concurrent non-terminal sessions allowed per project (default 25; R2-S4-10). */
+  readonly maxActiveSessionsPerProject?: number;
 }
 
 type LiveViewingStreamService = LiveViewingStreamPort["Service"];
@@ -109,6 +123,12 @@ export interface LiveViewingSessionManagerService extends LiveViewingStreamServi
    * Returns the count of rejected viewer input attempts recorded by this manager instance.
    */
   readonly getRejectedViewerInputCount: () => Effect.Effect<number>;
+  /**
+   * R2-S4-10: Evaluates lifecycle rules (stall timeout, max lifetime, terminal retention) across
+   * every tracked session, publishes stall/expiry transitions to SSE subscribers, and prunes
+   * expired terminal sessions.
+   */
+  readonly evaluateAllSessionsAndPrune: () => Effect.Effect<LiveViewingSessionSweepResult>;
 }
 
 /**
@@ -142,6 +162,10 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
   const maxSessionLifetimeMs = options.maxSessionLifetimeMs ?? DEFAULT_MAX_SESSION_LIFETIME_MS;
   const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   const terminalRetentionMs = options.terminalRetentionMs ?? DEFAULT_TERMINAL_RETENTION_MS;
+  const maxActiveSessionsPerViewer =
+    options.maxActiveSessionsPerViewer ?? DEFAULT_MAX_ACTIVE_SESSIONS_PER_VIEWER;
+  const maxActiveSessionsPerProject =
+    options.maxActiveSessionsPerProject ?? DEFAULT_MAX_ACTIVE_SESSIONS_PER_PROJECT;
 
   const sessionsById = new Map<LiveViewingSessionId, SessionRecord>();
   const subscribersBySessionId = new Map<
@@ -203,19 +227,39 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     return true;
   };
 
-  const pruneExpiredTerminalSessions = (nowMs: number): void => {
+  const evaluateAllSessionsInternal = (nowMs: number): LiveViewingSessionSweepResult => {
+    let evaluatedCount = 0;
+    let stalledCount = 0;
+    let expiredCount = 0;
+    let prunedCount = 0;
     for (const record of Array.from(sessionsById.values())) {
-      if (
-        isTerminalStreamState(record.view.state) &&
-        record.terminatedAtMs !== null &&
-        terminalRetentionMs >= 0 &&
-        nowMs - record.terminatedAtMs >= terminalRetentionMs
+      evaluatedCount += 1;
+      const previousState = record.view.state;
+      const kept = evaluateLifecycleForRecord(record, nowMs);
+      if (!kept) {
+        prunedCount += 1;
+      } else if (
+        !isTerminalStreamState(previousState) &&
+        isTerminalStreamState(record.view.state)
       ) {
-        clearFramePayloadBytes(record);
-        sessionsById.delete(record.view.sessionId);
+        expiredCount += 1;
+      } else if (previousState === "active" && record.view.state === "disconnected_fallback") {
+        stalledCount += 1;
       }
     }
+    return {
+      evaluatedCount,
+      stalledCount,
+      expiredCount,
+      prunedCount,
+    };
   };
+
+  const evaluateAllSessionsAndPrune: LiveViewingSessionManagerService["evaluateAllSessionsAndPrune"] =
+    Effect.fn("LiveViewingSessionManager.evaluateAllSessionsAndPrune")(function* () {
+      const nowMs = yield* managerClock.currentTimeMillis;
+      return evaluateAllSessionsInternal(nowMs);
+    });
 
   const requireRecord = Effect.fn("LiveViewingSessionManager.requireRecord")(function* (
     sessionId: LiveViewingSessionId,
@@ -334,13 +378,40 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
   )(function* (input: StartLiveViewingSessionInput) {
     const clockNowMs = yield* managerClock.currentTimeMillis;
     const nowMs = input.nowMs ?? clockNowMs;
-    pruneExpiredTerminalSessions(clockNowMs);
+    evaluateAllSessionsInternal(clockNowMs);
     const grant = yield* policy.validateAndConsumeGrant({
       grantId: input.grantId,
       accessToken: input.accessToken,
       ...(input.expectedViewerId !== undefined ? { expectedViewerId: input.expectedViewerId } : {}),
       nowMs,
     });
+
+    // R2-S4-10: Enforce per-viewer and per-project concurrent active session caps.
+    let viewerActiveCount = 0;
+    let projectActiveCount = 0;
+    for (const existing of sessionsById.values()) {
+      if (isTerminalStreamState(existing.view.state)) continue;
+      if (existing.view.viewerId === grant.viewerId) {
+        viewerActiveCount += 1;
+      }
+      if (existing.view.projectId === grant.projectId) {
+        projectActiveCount += 1;
+      }
+    }
+    if (maxActiveSessionsPerViewer > 0 && viewerActiveCount >= maxActiveSessionsPerViewer) {
+      return yield* new FactoryLiveViewingError({
+        reason: "invalid_input",
+        projectId: grant.projectId,
+        message: `Viewer ${grant.viewerId} reached the maximum concurrent active live viewing sessions (${maxActiveSessionsPerViewer}).`,
+      });
+    }
+    if (maxActiveSessionsPerProject > 0 && projectActiveCount >= maxActiveSessionsPerProject) {
+      return yield* new FactoryLiveViewingError({
+        reason: "invalid_input",
+        projectId: grant.projectId,
+        message: `Project ${grant.projectId} reached the maximum concurrent active live viewing sessions (${maxActiveSessionsPerProject}).`,
+      });
+    }
 
     const sessionId = LiveViewingSessionId.make(
       `lv-session-${NodeCrypto.randomBytes(16).toString("hex")}`,
@@ -595,6 +666,15 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
         subscribers = new Set();
         subscribersBySessionId.set(sessionId, subscribers);
       }
+      if (subscribers.size >= MAX_SUBSCRIBERS_PER_SESSION) {
+        Queue.endUnsafe(queue);
+        return yield* new FactoryLiveViewingError({
+          reason: "invalid_input",
+          projectId: record.view.projectId,
+          sessionId,
+          message: `Live viewing session ${sessionId} reached maximum concurrent SSE subscribers (${MAX_SUBSCRIBERS_PER_SESSION}).`,
+        });
+      }
       subscribers.add(queue);
 
       Queue.offerUnsafe(queue, {
@@ -676,6 +756,7 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     subscribeSessionQueue,
     getLastFramePayload,
     getRejectedViewerInputCount,
+    evaluateAllSessionsAndPrune,
   });
 });
 

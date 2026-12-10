@@ -417,17 +417,22 @@ describe("CredentialVaultManager (E-6)", () => {
           assert.isFalse(boundRevoked.allowed);
         }).pipe(Effect.provide(Layer.mergeAll(sqlite2, rolesLayer, vault2)));
 
-        // S3-07: Reference resolver supports env:, file:, vault: and rejects raw secrets
+        // S3-07 & R2-S3-01: Reference resolver supports allowlisted env:, contained file:, vault: and rejects raw secrets & host leakage
         const secretFilePath = NodePath.join(tmpDir, "token.txt");
         NodeFS.writeFileSync(secretFilePath, "file-token-123\n", "utf8");
         assert.strictEqual(
-          yield* CredentialVaultManager.resolveSecretMaterialRef("env:MY_SECRET", {
-            env: { MY_SECRET: "env-token-456" },
-          }),
+          yield* CredentialVaultManager.resolveSecretMaterialRef(
+            "env:T3_FACTORY_TENANT_SECRET_MY_SECRET",
+            {
+              env: { T3_FACTORY_TENANT_SECRET_MY_SECRET: "env-token-456" },
+            },
+          ),
           "env-token-456",
         );
         assert.strictEqual(
-          yield* CredentialVaultManager.resolveSecretMaterialRef(`file:${secretFilePath}`),
+          yield* CredentialVaultManager.resolveSecretMaterialRef(`file:${secretFilePath}`, {
+            allowedSecretsDir: tmpDir,
+          }),
           "file-token-123",
         );
         assert.strictEqual(
@@ -441,6 +446,171 @@ describe("CredentialVaultManager (E-6)", () => {
           CredentialVaultManager.resolveSecretMaterialRef("raw-plaintext-secret"),
         );
         assert.isTrue(Exit.isFailure(rawExit));
+      });
+
+      return Effect.ensuring(
+        runTest,
+        Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+      );
+    },
+  );
+
+  it.effect(
+    "R2-S3-01 & R2-S3-12: blocks arbitrary host files/env vars without error oracles, derives per-vault fingerprint keys, and supports retireCredential without halting unrelated effects",
+    () => {
+      const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-vault-r2s301-"));
+      const secretsDir = NodePath.join(tmpDir, "secrets");
+      const outsideDir = NodePath.join(tmpDir, "outside");
+      NodeFS.mkdirSync(secretsDir, { recursive: true });
+      NodeFS.mkdirSync(outsideDir, { recursive: true });
+
+      const runTest = Effect.gen(function* () {
+        const insideFile = NodePath.join(secretsDir, "api.key");
+        const outsideFile = NodePath.join(outsideDir, "host.key");
+        const escapingLink = NodePath.join(secretsDir, "escape.link");
+        const oversizedFile = NodePath.join(secretsDir, "huge.key");
+        NodeFS.writeFileSync(insideFile, "tenant-secret-ok\n", "utf8");
+        NodeFS.writeFileSync(outsideFile, "host-secret-nope\n", "utf8");
+        NodeFS.symlinkSync(outsideFile, escapingLink);
+        NodeFS.writeFileSync(oversizedFile, "x".repeat(70_000), "utf8");
+
+        // 1. file: without allowedSecretsDir is strictly refused with generic error.
+        const noDirErr = yield* Effect.flip(
+          CredentialVaultManager.resolveSecretMaterialRef(`file:${insideFile}`),
+        );
+        assert.strictEqual(noDirErr.message, "Secret file reference could not be resolved.");
+
+        // 2. file: rejects /dev/zero, directories, escaping symlinks, missing files, and >64KiB files with identical generic message.
+        for (const badRef of [
+          "file:/dev/zero",
+          `file:${secretsDir}`,
+          `file:${escapingLink}`,
+          `file:${outsideFile}`,
+          `file:${oversizedFile}`,
+          `file:${NodePath.join(secretsDir, "does-not-exist.key")}`,
+        ]) {
+          const err = yield* Effect.flip(
+            CredentialVaultManager.resolveSecretMaterialRef(badRef, {
+              allowedSecretsDir: secretsDir,
+            }),
+          );
+          assert.strictEqual(err.message, "Secret file reference could not be resolved.");
+        }
+
+        // 3. env: blocks sensitive and arbitrary host env vars with identical non-oracle message for set vs unset.
+        const envFixture = {
+          T3_FACTORY_VAULT_MASTER_KEY_HEX: "a".repeat(64),
+          T3_FACTORY_AUDIT_HMAC_KEY: "audit-key",
+          T3_FACTORY_CREDENTIAL_FINGERPRINT_KEY: "fp-key",
+          PATH: "/usr/bin",
+          ARBITRARY_SET_VAR: "secret",
+        };
+        const errSensitive = yield* Effect.flip(
+          CredentialVaultManager.resolveSecretMaterialRef("env:T3_FACTORY_VAULT_MASTER_KEY_HEX", {
+            env: envFixture,
+          }),
+        );
+        const errPath = yield* Effect.flip(
+          CredentialVaultManager.resolveSecretMaterialRef("env:PATH", { env: envFixture }),
+        );
+        const errUnset = yield* Effect.flip(
+          CredentialVaultManager.resolveSecretMaterialRef("env:ARBITRARY_UNSET_VAR", {
+            env: envFixture,
+          }),
+        );
+        const errAllowlistedUnset = yield* Effect.flip(
+          CredentialVaultManager.resolveSecretMaterialRef("env:T3_FACTORY_TENANT_SECRET_MISSING", {
+            env: envFixture,
+          }),
+        );
+        assert.strictEqual(
+          errSensitive.message,
+          "Secret environment reference could not be resolved.",
+        );
+        assert.strictEqual(errPath.message, errSensitive.message);
+        assert.strictEqual(errUnset.message, errSensitive.message);
+        assert.strictEqual(errAllowlistedUnset.message, errSensitive.message);
+
+        // 4. Per-vault derived fingerprint HMAC keys differ across distinct deployments (never a static constant).
+        const vaultDir1 = NodePath.join(tmpDir, "vault-1");
+        const vaultDir2 = NodePath.join(tmpDir, "vault-2");
+        const runVaultFp = (stateDir: string) => {
+          const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+          const vault = CredentialVaultManager.layerWith({ stateDir }).pipe(Layer.provide(sqlite));
+          return Effect.gen(function* () {
+            yield* runOrgPolicyMigrations();
+            const mgr = yield* CredentialVaultManager.CredentialVaultManager;
+            const res = yield* mgr.rotate({
+              projectId: PROJ_A,
+              secretName: "SHARED_VAL",
+              secretValue: "identical-secret-value-123",
+              actorId: OP_A,
+            });
+            return res.credential.fingerprintSha256;
+          }).pipe(Effect.provide(Layer.mergeAll(sqlite, vault)));
+        };
+        const fp1 = yield* runVaultFp(vaultDir1);
+        const fp2 = yield* runVaultFp(vaultDir2);
+        const fp1Reloaded = yield* runVaultFp(vaultDir1);
+        assert.notStrictEqual(fp1, fp2);
+        assert.strictEqual(fp1, fp1Reloaded);
+
+        // 5. R2-S3-12: retireCredential blocks direct use of the retired secret while allowing unrelated project-wide effects.
+        const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+        const fakeRoles = makeFakeProjectRoleStore();
+        const rolesLayer = Layer.succeed(ProjectRolePort, fakeRoles.service);
+        const vaultLayer = CredentialVaultManager.layer.pipe(
+          Layer.provide(Layer.mergeAll(sqliteLayer, rolesLayer)),
+        );
+        yield* Effect.gen(function* () {
+          yield* runOrgPolicyMigrations();
+          const mgr = yield* CredentialVaultManager.CredentialVaultManager;
+          const reqId = FactoryRequestId.make("req-retire-check");
+          yield* fakeRoles.service.bindRequestProject(reqId, PROJ_A);
+
+          const activeCred = yield* mgr.rotate({
+            projectId: PROJ_A,
+            secretName: "LIVE_KEY",
+            secretValue: "live-key-val",
+            actorId: OP_A,
+          });
+          const oldCred = yield* mgr.rotate({
+            projectId: PROJ_A,
+            secretName: "LEGACY_UNUSED_KEY",
+            secretValue: "legacy-key-val",
+            actorId: OP_A,
+          });
+
+          yield* mgr.retireCredential({
+            projectId: PROJ_A,
+            secretName: "LEGACY_UNUSED_KEY",
+            reason: "integration decommissioned",
+            actorId: OP_A,
+          });
+
+          // Project-wide check (no secretName) remains allowed because LEGACY_UNUSED_KEY was retired, not compromised!
+          const projectWide = yield* mgr.assertNotRevokedForEffect({
+            requestId: reqId,
+            effectType: "coordinator.registerAttempt",
+          });
+          assert.isTrue(projectWide.allowed);
+          assert.strictEqual(projectWide.credentialId, activeCred.credential.credentialId);
+
+          // Explicit check on the retired secretName or credentialId is STILL strictly refused!
+          const directByName = yield* mgr.assertNotRevokedForEffect({
+            requestId: reqId,
+            effectType: "outbound.effect",
+            secretName: "LEGACY_UNUSED_KEY",
+          });
+          assert.isFalse(directByName.allowed);
+
+          const directById = yield* mgr.assertNotRevokedForEffect({
+            requestId: reqId,
+            effectType: "outbound.effect",
+            credentialId: oldCred.credential.credentialId,
+          });
+          assert.isFalse(directById.allowed);
+        }).pipe(Effect.provide(Layer.mergeAll(sqliteLayer, rolesLayer, vaultLayer)));
       });
 
       return Effect.ensuring(

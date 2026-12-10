@@ -29,13 +29,54 @@ import {
 } from "../../e/ports/AuditLogPort.ts";
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
-const DEFAULT_AUDIT_HMAC_KEY = "t3-factory-audit-chain-v2-hmac-key";
+// R2-S3-09: Per-process ephemeral fallback key (never a static public constant) when no env var
+// or durable stateDir key is configured. Production deployments persist a 0600 key in stateDir
+// or supply T3_FACTORY_AUDIT_HMAC_KEY.
+const EPHEMERAL_PROCESS_AUDIT_HMAC_KEY = NodeCrypto.randomBytes(32).toString("hex");
 
 const sha256Hex = (input: string): Sha256Hex =>
   NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
 
 const resolveDefaultAuditHmacKey = (): string =>
-  process.env.T3_FACTORY_AUDIT_HMAC_KEY?.trim() || DEFAULT_AUDIT_HMAC_KEY;
+  process.env.T3_FACTORY_AUDIT_HMAC_KEY?.trim() || EPHEMERAL_PROCESS_AUDIT_HMAC_KEY;
+
+const loadOrCreateAuditKeyFile = (keyFilePath: string): string => {
+  if (NodeFS.existsSync(keyFilePath)) {
+    const existing = NodeFS.readFileSync(keyFilePath, "utf8").trim();
+    if (existing.length > 0) return existing;
+  }
+  NodeFS.mkdirSync(NodePath.dirname(keyFilePath), { recursive: true, mode: 0o700 });
+  const generated = NodeCrypto.randomBytes(32).toString("hex");
+  const tmpPath = `${keyFilePath}.tmp.${process.pid}.${NodeCrypto.randomBytes(6).toString("hex")}`;
+  const fd = NodeFS.openSync(tmpPath, "w", 0o600);
+  try {
+    NodeFS.writeFileSync(fd, generated, "utf8");
+    NodeFS.fsyncSync(fd);
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+  NodeFS.renameSync(tmpPath, keyFilePath);
+  return generated;
+};
+
+const resolveStoreAuditHmacKey = (options: AuditLogStoreOptions): string | Uint8Array => {
+  if (options.hmacKey !== undefined) {
+    return options.hmacKey;
+  }
+  const envKey = process.env.T3_FACTORY_AUDIT_HMAC_KEY?.trim();
+  if (envKey !== undefined && envKey.length > 0) {
+    return envKey;
+  }
+  if (options.stateDir !== undefined) {
+    return loadOrCreateAuditKeyFile(NodePath.join(options.stateDir, "factory-audit-hmac.key"));
+  }
+  if (options.anchorFilePath !== undefined) {
+    return loadOrCreateAuditKeyFile(
+      NodePath.join(NodePath.dirname(options.anchorFilePath), "factory-audit-hmac.key"),
+    );
+  }
+  return EPHEMERAL_PROCESS_AUDIT_HMAC_KEY;
+};
 
 const lengthPrefixField = (value: string): string => `${Buffer.byteLength(value, "utf8")}:${value}`;
 
@@ -47,6 +88,12 @@ const encodeAuditRecordArrayJson = Schema.encodeSync(
 export interface AuditLogStoreOptions {
   readonly hmacKey?: string | Uint8Array;
   readonly anchorFilePath?: string;
+  /**
+   * Optional durable state directory. When set, persists/loads a mode-0600 deployment HMAC key
+   * at `<stateDir>/factory-audit-hmac.key` (unless `hmacKey` or `T3_FACTORY_AUDIT_HMAC_KEY` is set)
+   * and defaults `anchorFilePath` to `<stateDir>/factory-audit-anchor.json`.
+   */
+  readonly stateDir?: string;
 }
 
 export const computeAuditRecordHash = (
@@ -178,9 +225,15 @@ const readAnchorFile = (anchorFilePath: string): AuditAnchor | null => {
 };
 
 const writeAnchorFile = (anchorFilePath: string, anchor: AuditAnchor): void => {
-  NodeFS.mkdirSync(NodePath.dirname(anchorFilePath), { recursive: true });
+  NodeFS.mkdirSync(NodePath.dirname(anchorFilePath), { recursive: true, mode: 0o700 });
   const tmp = `${anchorFilePath}.tmp.${process.pid}.${NodeCrypto.randomUUID()}`;
-  NodeFS.writeFileSync(tmp, JSON.stringify(anchor), "utf8");
+  const fd = NodeFS.openSync(tmp, "w", 0o600);
+  try {
+    NodeFS.writeFileSync(fd, JSON.stringify(anchor), "utf8");
+    NodeFS.fsyncSync(fd);
+  } finally {
+    NodeFS.closeSync(fd);
+  }
   NodeFS.renameSync(tmp, anchorFilePath);
 };
 
@@ -195,15 +248,20 @@ const makeWith = Effect.fn("AuditLogStore.makeWith")(function* (
   options: AuditLogStoreOptions = {},
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const hmacKey = options.hmacKey ?? resolveDefaultAuditHmacKey();
+  const hmacKey = resolveStoreAuditHmacKey(options);
+  const anchorFilePath =
+    options.anchorFilePath ??
+    (options.stateDir !== undefined
+      ? NodePath.join(options.stateDir, "factory-audit-anchor.json")
+      : undefined);
   let highWaterAnchor: AuditAnchor | null =
-    options.anchorFilePath !== undefined ? readAnchorFile(options.anchorFilePath) : null;
+    anchorFilePath !== undefined ? readAnchorFile(anchorFilePath) : null;
 
   const updateAnchor = (seq: number, recordHash: Sha256Hex): void => {
     if (highWaterAnchor === null || seq >= highWaterAnchor.seq) {
       highWaterAnchor = { seq, recordHash };
-      if (options.anchorFilePath !== undefined) {
-        writeAnchorFile(options.anchorFilePath, highWaterAnchor);
+      if (anchorFilePath !== undefined) {
+        writeAnchorFile(anchorFilePath, highWaterAnchor);
       }
     }
   };
@@ -426,8 +484,8 @@ const makeWith = Effect.fn("AuditLogStore.makeWith")(function* (
     }
 
     const persistedAnchor =
-      options.anchorFilePath !== undefined
-        ? (readAnchorFile(options.anchorFilePath) ?? highWaterAnchor)
+      anchorFilePath !== undefined
+        ? (readAnchorFile(anchorFilePath) ?? highWaterAnchor)
         : highWaterAnchor;
 
     if (persistedAnchor !== null) {
@@ -466,7 +524,7 @@ const makeWith = Effect.fn("AuditLogStore.makeWith")(function* (
   });
 });
 
-const layerWith = (
+export const layerWith = (
   options: AuditLogStoreOptions = {},
 ): Layer.Layer<AuditLogPort, never, SqlClient.SqlClient> =>
   Layer.effect(AuditLogPort, makeWith(options));

@@ -26,6 +26,7 @@ import {
   resolveSecretMaterialRef,
   type SecretMaterialRefResolverOptions,
 } from "../credentials/CredentialVaultManager.ts";
+import { OrgPolicyActorRole } from "../policies/OrgRolePolicyEngine.ts";
 
 const isFactoryOrgError = Schema.is(FactoryOrgError);
 
@@ -163,6 +164,25 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
     return principal;
   });
 
+  const requireProjectOwner = Effect.fn("OrgRpc.requireProjectOwner")(function* (
+    session: ERpcSession,
+    projectId: ProjectId,
+  ) {
+    const principal = yield* requirePrincipal(session, projectId);
+    if (principal.globalOperator) {
+      return principal;
+    }
+    const roles = principal.rolesByProject[projectId] ?? [];
+    if (!roles.includes("owner")) {
+      return yield* new FactoryOrgError({
+        reason: "not_permitted",
+        message: `Principal ${principal.actorId} must hold owner role or globalOperator on project ${projectId}.`,
+        projectId,
+      });
+    }
+    return principal;
+  });
+
   const requireProjectOperatorOrOwner = Effect.fn("OrgRpc.requireProjectOperatorOrOwner")(
     function* (session: ERpcSession, projectId: ProjectId) {
       const principal = yield* requirePrincipal(session, projectId);
@@ -219,8 +239,8 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
 
   const setProjectPolicy: OrgRpcShape["setProjectPolicy"] = Effect.fn("OrgRpc.setProjectPolicy")(
     function* (input, session) {
-      const principal = yield* requireProjectOperatorOrOwner(session, input.projectId);
-      const override = yield* rolePolicy
+      const principal = yield* requireProjectOwner(session, input.projectId);
+      const effect = rolePolicy
         .setProjectPolicy({
           projectId: input.projectId,
           role: input.role,
@@ -228,6 +248,9 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
           actorId: principal.actorId,
         })
         .pipe(Effect.mapError((error) => mapPolicyError(error, input.projectId)));
+      const override = principal.globalOperator
+        ? yield* effect
+        : yield* Effect.provideService(effect, OrgPolicyActorRole, "owner");
       return { override };
     },
   );

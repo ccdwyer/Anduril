@@ -120,12 +120,19 @@ export const invalidationHookLayer = Layer.effect(
           })
           .pipe(
             Effect.asVoid,
-            Effect.catchCause((cause) =>
+            Effect.tapCause((cause) =>
               Effect.logWarning("factory.evidence.invalidation-hook-failed", {
                 requestId: event.requestId,
                 commandId: event.commandId,
                 cause,
               }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new EvidenceInvalidationError({
+                  message: `Evidence invalidation failed for ${event.requestId} (${event.commandId}): ${cause.message}`,
+                  cause,
+                }),
             ),
           ),
       ),

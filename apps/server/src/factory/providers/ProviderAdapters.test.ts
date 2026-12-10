@@ -104,4 +104,24 @@ describe("ProviderAdapters (R22 5 Provider Families)", () => {
       }
     }),
   );
+
+  it.effect(
+    "R2-S3-24: loopback adapters ALWAYS derive executionMode as loopback_mock and ignore caller spoofing",
+    () =>
+      Effect.sync(() => {
+        const spoofedConfig = { executionMode: "live_external" } as unknown as Parameters<
+          typeof makeAnthropicClaudeCodeAdapter
+        >[0];
+        const adapters = [
+          makeAnthropicClaudeCodeAdapter(spoofedConfig),
+          makeOpenAiCodexAdapter(spoofedConfig),
+          makeXaiGrokBuildAdapter(spoofedConfig),
+          makeMetaMuseCodeAdapter(spoofedConfig),
+          makeGoogleGeminiAdapter(spoofedConfig),
+        ];
+        for (const adapter of adapters) {
+          assert.strictEqual(adapter.executionMode, "loopback_mock");
+        }
+      }),
+  );
 });

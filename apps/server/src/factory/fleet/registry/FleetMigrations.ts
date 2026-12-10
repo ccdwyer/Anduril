@@ -202,10 +202,52 @@ const migration0003 = Effect.gen(function* () {
   `;
 });
 
+const migration0004 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DROP INDEX IF EXISTS factory_fleet_leases_active_step_unique`;
+  yield* sql`DROP INDEX IF EXISTS factory_fleet_leases_step_fence_unique`;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS factory_fleet_request_step_fences (
+      request_id TEXT NOT NULL CHECK (length(trim(request_id)) > 0),
+      step_id TEXT NOT NULL CHECK (length(trim(step_id)) > 0),
+      current_fence INTEGER NOT NULL CHECK (current_fence >= 0),
+      updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0),
+      PRIMARY KEY (request_id, step_id)
+    ) WITHOUT ROWID
+  `;
+  const leasesTable = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_fleet_leases'
+  `;
+  if (leasesTable.length > 0) {
+    yield* sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS factory_fleet_leases_active_request_step_unique
+      ON factory_fleet_leases (request_id, step_id)
+      WHERE active = 1
+    `;
+    yield* sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS factory_fleet_leases_request_step_fence_unique
+      ON factory_fleet_leases (request_id, step_id, fence_token)
+    `;
+    yield* sql`
+      INSERT OR IGNORE INTO factory_fleet_request_step_fences (
+        request_id, step_id, current_fence, updated_at_ms
+      )
+      SELECT
+        request_id,
+        step_id,
+        MAX(fence_token),
+        MAX(acquired_at_ms)
+      FROM factory_fleet_leases
+      GROUP BY request_id, step_id
+    `;
+  }
+});
+
 const FLEET_MIGRATIONS = {
   "1_FleetWorkers": migration0001,
   "2_FleetLeases": migration0002,
   "3_WindowsWorkerOs": migration0003,
+  "4_RequestScopedLeases": migration0004,
 };
 
 const loader = Migrator.fromRecord(FLEET_MIGRATIONS);

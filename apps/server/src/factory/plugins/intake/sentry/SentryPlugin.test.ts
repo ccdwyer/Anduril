@@ -573,4 +573,100 @@ describe("C2-5 & C2-7 Sentry Intake Plugin", () => {
         assert.deepStrictEqual(items.map((w) => w.incidentKey).sort(), ["9004001", "9004002"]);
       }),
   );
+
+  it("R2-S2-04, R2-S2-14, R2-S2-20: blocks private/loopback apiBaseUrl, caps response size at 4 MiB, passes redirect:error + timeout signal, and generates distinct keys for 2nd+ regressions", async () => {
+    // 1. SSRF host blocks
+    for (const blockedUrl of [
+      "https://localhost/api/0",
+      "https://127.0.0.1/api/0",
+      "https://169.254.169.254/latest",
+      "https://10.0.0.5/api/0",
+      "https://192.168.1.10/api/0",
+      "https://[::1]/api/0",
+      "http://sentry.io/api/0",
+    ]) {
+      const plugin = createSentryIntakePlugin({
+        apiBaseUrl: blockedUrl,
+        fetch: async () => jsonResponse([]),
+      });
+      let threw = false;
+      try {
+        await plugin.poll!({
+          installationId: "inst-ssrf",
+          projectId: PROJECT_ID,
+          cursorToken: null,
+          maxItems: 10,
+          nowMs: BASE_NOW_MS,
+          config: {},
+          secrets: { SENTRY_AUTH_TOKEN: SENTRY_FIXTURE_AUTH_TOKEN },
+        });
+      } catch {
+        threw = true;
+      }
+      assert.isTrue(threw, `Expected Sentry apiBaseUrl "${blockedUrl}" to be rejected`);
+    }
+
+    // 2. redirect: "error", AbortSignal timeout, and 4 MiB response body cap.
+    let capturedInit: RequestInit | undefined;
+    const oversizedPlugin = createSentryIntakePlugin({
+      apiBaseUrl: SENTRY_FIXTURE_API_BASE,
+      fetch: async (_input, init) => {
+        capturedInit = init;
+        return new Response("x".repeat(4 * 1024 * 1024 + 64), { status: 200 });
+      },
+    });
+    let capThrew = false;
+    try {
+      await oversizedPlugin.poll!({
+        installationId: "inst-cap",
+        projectId: PROJECT_ID,
+        cursorToken: null,
+        maxItems: 10,
+        nowMs: BASE_NOW_MS,
+        config: {},
+        secrets: { SENTRY_AUTH_TOKEN: SENTRY_FIXTURE_AUTH_TOKEN },
+      });
+    } catch (err) {
+      capThrew = String(err).includes("byte limit");
+    }
+    assert.isTrue(capThrew, "Expected > 4 MiB response body to be rejected");
+    assert.strictEqual(capturedInit?.redirect, "error");
+    assert.isDefined(capturedInit?.signal);
+
+    // 3. Monotonic 2nd+ regression keys via timesRegressed or discrete regression webhooks.
+    const r1 = deriveSentryKeys(
+      {
+        id: "888",
+        status: "unresolved",
+        substatus: "regressed",
+        firstSeen: "2026-12-08T10:00:00Z",
+        lastSeen: "2026-12-08T11:00:00Z",
+      },
+      { action: "unresolved", fallbackNowMs: BASE_NOW_MS },
+    );
+    const r2 = deriveSentryKeys(
+      {
+        id: "888",
+        status: "unresolved",
+        substatus: "regressed",
+        firstSeen: "2026-12-08T10:00:00Z",
+        lastSeen: "2026-12-08T14:00:00Z",
+      },
+      { action: "unresolved", fallbackNowMs: BASE_NOW_MS + 10_800_000 },
+    );
+    assert.isNotNull(r1);
+    assert.isNotNull(r2);
+    assert.notStrictEqual(r1!.occurrenceKey, r2!.occurrenceKey);
+
+    const c1 = deriveSentryKeys(
+      { id: "889", status: "unresolved", substatus: "regressed", timesRegressed: 1 },
+      { fallbackNowMs: BASE_NOW_MS },
+    );
+    const c2 = deriveSentryKeys(
+      { id: "889", status: "unresolved", substatus: "regressed", timesRegressed: 2 },
+      { fallbackNowMs: BASE_NOW_MS },
+    );
+    assert.strictEqual(c1!.occurrenceKey, "regressed:count:1");
+    assert.strictEqual(c2!.occurrenceKey, "regressed:count:2");
+  });
 });

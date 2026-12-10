@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   ArtifactId,
   BlockedCause,
+  CanaryRolloutId,
   CommandId,
   CriterionId,
   type CriterionPlatform,
@@ -16,6 +17,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  type ProjectId,
   SteeringAuthorId,
   SteeringDecisionId,
   type SuiteAccounting,
@@ -31,6 +33,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { VerdictPort, VerdictPortError } from "../../b2/ports/VerdictPort.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
 import * as SteeringDecisions from "../../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { isAmbientSnapshotId } from "../artifacts/ArtifactStore.ts";
@@ -154,6 +158,109 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const identity = yield* SteeringIdentity.SteeringIdentity;
   const decisions = yield* Effect.serviceOption(SteeringDecisions.SteeringDecisions);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedCanaryOverride = yield* Effect.serviceOption(CanaryVersionOverridePort);
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
+
+  const resolveCanaryOverride = () =>
+    Effect.serviceOption(CanaryVersionOverridePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedCanaryOverride)),
+    );
+
+  // R2-S4-03: Automatically feed server-computed verification outcomes into active F-9 canaries
+  // so the first false pass triggers automatic rollback in production.
+  const reportCanaryVerdictIfActive = Effect.fn("VerdictStore.reportCanaryVerdictIfActive")(
+    function* (input: {
+      readonly requestId: FactoryRequestId;
+      readonly runId: FactoryRunId;
+      readonly isFalsePass: boolean;
+      readonly isFalseFailure: boolean;
+      readonly failureSignatureRecurred: boolean;
+    }) {
+      const canaryOverrideOpt = yield* resolveCanaryOverride();
+      if (Option.isNone(canaryOverrideOpt)) return;
+
+      const projectRolesOpt = yield* resolveProjectRoles();
+      let projectId: ProjectId | null = null;
+      if (Option.isSome(projectRolesOpt)) {
+        const bound = yield* projectRolesOpt.value
+          .getProjectForRequest(input.requestId)
+          .pipe(Effect.orElseSucceed(() => Option.none<ProjectId>()));
+        if (Option.isSome(bound)) {
+          projectId = bound.value;
+        }
+      }
+      if (projectId === null) {
+        const hasWorkItems = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_work_items'
+        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly name: string }>));
+        if (hasWorkItems.length > 0) {
+          const [row] = yield* sql<{ readonly project_id: string }>`
+            SELECT project_id FROM factory_work_items WHERE request_id = ${input.requestId} LIMIT 1
+          `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+          if (row !== undefined && row.project_id.trim().length > 0) {
+            projectId = row.project_id.trim() as ProjectId;
+          }
+        }
+      }
+      if (projectId === null) return;
+
+      const hasCanaryTables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'table' AND name IN ('factory_canary_rollouts', 'factory_canary_verdicts')
+      `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly name: string }>));
+      if (hasCanaryTables.length < 2) return;
+
+      const activeRollouts = yield* sql<{ readonly rollout_id: string }>`
+        SELECT rollout_id
+        FROM factory_canary_rollouts
+        WHERE canary_project_id = ${projectId}
+          AND status = 'active'
+      `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly rollout_id: string }>));
+      if (activeRollouts.length === 0) return;
+
+      for (const rollout of activeRollouts) {
+        const existingVerdicts = yield* sql<{ readonly max_false_pass: number | null }>`
+          SELECT MAX(is_false_pass) AS max_false_pass
+          FROM factory_canary_verdicts
+          WHERE rollout_id = ${rollout.rollout_id}
+            AND run_id = ${input.runId}
+        `.pipe(
+          Effect.orElseSucceed(
+            () => [] as ReadonlyArray<{ readonly max_false_pass: number | null }>,
+          ),
+        );
+        const alreadyRecorded = existingVerdicts[0]?.max_false_pass ?? null;
+        if (alreadyRecorded !== null && (!input.isFalsePass || alreadyRecorded >= 1)) {
+          continue;
+        }
+        yield* canaryOverrideOpt.value
+          .recordCanaryVerdict({
+            rolloutId: CanaryRolloutId.make(rollout.rollout_id),
+            runId: input.runId,
+            isFalsePass: input.isFalsePass,
+            isFalseFailure: input.isFalseFailure,
+            failureSignatureRecurred: input.failureSignatureRecurred,
+          })
+          .pipe(
+            Effect.asVoid,
+            Effect.catchCause((cause) =>
+              Effect.logWarning("VerdictStore failed to report canary verdict", {
+                rolloutId: rollout.rollout_id,
+                projectId,
+                requestId: input.requestId,
+                runId: input.runId,
+                cause,
+              }),
+            ),
+          );
+      }
+    },
+  );
 
   const storeError = (cause: unknown): VerdictPortError =>
     isVerdictPortError(cause)
@@ -162,6 +269,20 @@ const make = Effect.gen(function* () {
           reason: "store",
           message: `Verdict store failed: ${String(cause)}`,
         });
+
+  const canApproveRequest = Effect.fn("VerdictStore.canApproveRequest")(function* (
+    actor: SteeringAuthorId,
+    requestId: FactoryRequestId,
+  ) {
+    const projectRoles = yield* resolveProjectRoles();
+    if (Option.isSome(projectRoles)) {
+      return yield* projectRoles.value
+        .canAccessRequest(actor, requestId, "approve")
+        .pipe(Effect.mapError(storeError));
+    }
+    const owner = identity.projectOwner(requestId);
+    return owner !== null && actor === owner;
+  });
 
   const readCriterion = (criterionId: string) =>
     sql<CriterionRow>`
@@ -174,7 +295,6 @@ const make = Effect.gen(function* () {
   const verifyWaiverDecision = Effect.fn("VerdictStore.verifyWaiverDecision")(function* (input: {
     readonly requestId: FactoryRequestId;
     readonly decisionId: SteeringDecisionId;
-    readonly expectedOwner: SteeringAuthorId;
     readonly expectedIntentRevision: FactoryIntentRevision;
   }) {
     // S1-09: fail closed when SteeringDecisions is absent.
@@ -184,12 +304,24 @@ const make = Effect.gen(function* () {
     const record = recordOpt.value;
     if (
       record.card.requestId !== input.requestId ||
-      record.card.owner !== input.expectedOwner ||
       record.action !== "approve" ||
       record.supersededBy !== null ||
       record.card.binding.intentRevision !== input.expectedIntentRevision
     ) {
       return false;
+    }
+    const projectRoles = yield* resolveProjectRoles();
+    if (Option.isSome(projectRoles)) {
+      if (record.decide === null) return false;
+      const approverAllowed = yield* projectRoles.value
+        .canAccessRequest(record.decide.actor, input.requestId, "approve")
+        .pipe(Effect.mapError(storeError));
+      if (!approverAllowed) return false;
+    } else {
+      const owner = identity.projectOwner(input.requestId);
+      if (owner === null || record.card.owner !== owner) {
+        return false;
+      }
     }
     return yield* decisions.value.approvalValid({
       decisionId: input.decisionId,
@@ -467,11 +599,11 @@ const make = Effect.gen(function* () {
   const grantException: VerdictPort["Service"]["grantException"] = Effect.fn(
     "VerdictStore.grantException",
   )(function* (input) {
-    const owner = identity.projectOwner(input.requestId);
-    if (owner === null || input.actor !== owner) {
+    const allowed = yield* canApproveRequest(input.actor, input.requestId);
+    if (!allowed) {
       return yield* new VerdictPortError({
         reason: "owner_required",
-        message: `Only projectOwner (${owner ?? "unset"}) may grant an exception waiver.`,
+        message: `Actor ${input.actor} is not permitted to grant an exception waiver for request ${input.requestId}.`,
       });
     }
     if (input.rationale.trim().length === 0) {
@@ -502,7 +634,6 @@ const make = Effect.gen(function* () {
           const decisionOk = yield* verifyWaiverDecision({
             requestId: input.requestId,
             decisionId: input.decisionId,
-            expectedOwner: owner,
             expectedIntentRevision: criterion.intentRevision,
           });
           if (!decisionOk) {
@@ -614,7 +745,6 @@ const make = Effect.gen(function* () {
     }) {
       return yield* Effect.gen(function* () {
         const disabled = new Set(disabledPlatforms ?? []);
-        const owner = identity.projectOwner(requestId);
         let targetRevision = intentRevision;
         if (targetRevision === undefined) {
           const [maxRow] = yield* sql<{ readonly rev: number | null }>`
@@ -659,6 +789,7 @@ const make = Effect.gen(function* () {
         let passed = 0;
         let failed = 0;
         let blocked = 0;
+        let blockedPassCount = 0;
         let excepted = 0;
 
         if (expectedIntentRevision !== undefined && targetRevision !== expectedIntentRevision) {
@@ -716,6 +847,7 @@ const make = Effect.gen(function* () {
                   recorded.intentRevision !== expectedIntentRevision)
               ) {
                 blocked += 1;
+                blockedPassCount += 1;
                 blockingReasons.push(
                   `Criterion ${criterion.criterionId} blocked (intent_revision_mismatch): verdict recorded at revision ${recorded.intentRevision}, expected revision ${expectedIntentRevision ?? criterion.intentRevision}.`,
                 );
@@ -726,6 +858,7 @@ const make = Effect.gen(function* () {
                 recordedRow?.head_revision !== expectedHeadRevision
               ) {
                 blocked += 1;
+                blockedPassCount += 1;
                 blockingReasons.push(
                   `Criterion ${criterion.criterionId} blocked (head_mismatch): expected head ${expectedHeadRevision}, verdict bound to ${recordedRow?.head_revision ?? "none"}.`,
                 );
@@ -733,6 +866,7 @@ const make = Effect.gen(function* () {
               }
               if (expectedBuildId !== undefined && recordedRow?.build_id !== expectedBuildId) {
                 blocked += 1;
+                blockedPassCount += 1;
                 blockingReasons.push(
                   `Criterion ${criterion.criterionId} blocked (build_mismatch): expected build ${expectedBuildId}, verdict bound to ${recordedRow?.build_id ?? "none"}.`,
                 );
@@ -777,6 +911,7 @@ const make = Effect.gen(function* () {
               }
               if (!artifactsValid) {
                 blocked += 1;
+                blockedPassCount += 1;
                 blockingReasons.push(
                   `Criterion ${criterion.criterionId} blocked (missing_artifact): pass verdict lacks executed check or valid bound verification artifact.`,
                 );
@@ -797,11 +932,12 @@ const make = Effect.gen(function* () {
               break;
             case "exception": {
               const waiver = recorded.waiver;
+              const grantorAllowed =
+                waiver !== null ? yield* canApproveRequest(waiver.grantedBy, requestId) : false;
               const baseValid =
                 waiver !== null &&
-                owner !== null &&
+                grantorAllowed &&
                 waiver.intentRevision === criterion.intentRevision &&
-                waiver.grantedBy === owner &&
                 (expectedHeadRevision === undefined ||
                   recordedRow?.head_revision === null ||
                   recordedRow?.head_revision === undefined ||
@@ -814,7 +950,6 @@ const make = Effect.gen(function* () {
                 ? yield* verifyWaiverDecision({
                     requestId,
                     decisionId: waiver.decisionId,
-                    expectedOwner: owner,
                     expectedIntentRevision: criterion.intentRevision,
                   })
                 : false;
@@ -847,6 +982,16 @@ const make = Effect.gen(function* () {
         };
         const accepted =
           criteria.length > 0 && failed === 0 && blocked === 0 && blockingReasons.length === 0;
+
+        if (criteria.length > 0 && verdicts.length > 0) {
+          yield* reportCanaryVerdictIfActive({
+            requestId,
+            runId,
+            isFalsePass: blockedPassCount > 0,
+            isFalseFailure: blocked > 0 && failed === 0 && blockedPassCount === 0,
+            failureSignatureRecurred: failed > 0,
+          });
+        }
 
         return {
           criteria,

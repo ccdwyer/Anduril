@@ -6,6 +6,7 @@ import {
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
+  ProjectId,
   SteeringAuthorId,
   SteeringCommandId,
   SteeringDecisionId,
@@ -17,6 +18,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
+import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import * as SteeringDecisions from "../../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
@@ -122,4 +125,123 @@ it.effect(
       const fetched = yield* rpc.getDecision({ decisionId }, ownerSession);
       assert.deepStrictEqual(fetched.decision, settled.decision);
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "R2-S1-09: authorizes decide via ProjectRolePort (allowing second approver & role:<requiredRole> gates, denying other projects)",
+  () => {
+    const roleStore = makeFakeProjectRoleStore();
+    const projectA = ProjectId.make("proj:gate-a");
+    const projectB = ProjectId.make("proj:gate-b");
+    const approver1 = SteeringAuthorId.make("approver:1");
+    const approver2 = SteeringAuthorId.make("approver:2");
+    const outsider = SteeringAuthorId.make("owner:b");
+
+    const approver2Session = {
+      subject: "user:approver2",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    };
+    const outsiderSession = {
+      subject: "user:outsider",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    };
+
+    const roleLayer = Layer.succeed(ProjectRolePort, roleStore.service);
+    const layer = DecisionRpc.layer.pipe(
+      Layer.provideMerge(DecisionRpc.decisionReadPortLayer),
+      Layer.provideMerge(SteeringDecisions.layer),
+      Layer.provideMerge(roleLayer),
+      Layer.provideMerge(SteeringIdentity.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+      Layer.provideMerge(
+        FakeSteeringCoordinator.layer({ step: { _tag: "Active", currentAttemptId: ATTEMPT_1 } }),
+      ),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+
+    return Effect.gen(function* () {
+      roleStore.registerPrincipal({
+        subject: "user:approver1",
+        actorId: approver1,
+        displayName: "Approver 1",
+      });
+      roleStore.registerPrincipal({
+        subject: "user:approver2",
+        actorId: approver2,
+        displayName: "Approver 2",
+      });
+      roleStore.registerPrincipal({
+        subject: "user:outsider",
+        actorId: outsider,
+        displayName: "Outsider",
+      });
+      yield* roleStore.service.setRole({
+        projectId: projectA,
+        actorId: approver1,
+        role: "gate_approver",
+      });
+      yield* roleStore.service.setRole({
+        projectId: projectA,
+        actorId: approver2,
+        role: "gate_approver",
+      });
+      yield* roleStore.service.setRole({ projectId: projectB, actorId: outsider, role: "owner" });
+      yield* roleStore.service.bindRequestProject(REQUEST_ID, projectA);
+
+      const decisions = yield* SteeringDecisions.SteeringDecisions;
+      const rpc = yield* DecisionRpc.DecisionRpc;
+      const binding = {
+        intentRevision: REV_0,
+        headRevision: TrimmedNonEmptyString.make("abc123"),
+        build: TrimmedNonEmptyString.make("build-9"),
+      };
+
+      // Gate owned by `role:gate_approver` placeholder (no member existed when opened).
+      const placeholderGateId = SteeringDecisionId.make("dec:placeholder-gate");
+      yield* decisions.open({
+        decisionId: placeholderGateId,
+        requestId: REQUEST_ID,
+        projectId: projectA,
+        stepId: STEP_A,
+        sourceThreadId: ThreadId.make("thread:demo"),
+        title: TrimmedNonEmptyString.make("Approve placeholder gate"),
+        owner: SteeringAuthorId.make("role:gate_approver"),
+        permittedActions: ["approve", "reject"],
+        scopeStepIds: [STEP_A],
+        binding,
+        supersedes: null,
+      });
+
+      // Outsider from project B is denied.
+      const denied = yield* Effect.flip(
+        rpc.decide(
+          {
+            commandId: SteeringCommandId.make("cmd:outsider-decide"),
+            decisionId: placeholderGateId,
+            action: "approve",
+            seenBinding: binding,
+            rationale: "Cross-project attempt",
+            alternativesConsidered: [],
+          },
+          outsiderSession,
+        ),
+      );
+      assert.strictEqual(denied.reason, "not_permitted");
+
+      // Approver 2 (authorized on project A) CAN decide the `role:gate_approver` gate!
+      const settled = yield* rpc.decide(
+        {
+          commandId: SteeringCommandId.make("cmd:approver2-decide"),
+          decisionId: placeholderGateId,
+          action: "approve",
+          seenBinding: binding,
+          rationale: "Approved by second approver",
+          alternativesConsidered: [],
+        },
+        approver2Session,
+      );
+      assert.strictEqual(settled.decision.action, "approve");
+      assert.isTrue(settled.decision.approvalValid);
+    }).pipe(Effect.provide(layer));
+  },
 );

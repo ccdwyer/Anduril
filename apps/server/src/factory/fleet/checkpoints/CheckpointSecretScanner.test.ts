@@ -401,4 +401,152 @@ describe("CheckpointSecretScanner", () => {
         }
       }).pipe(Effect.provide(CheckpointSecretScanner.layer)),
   );
+
+  it.effect(
+    "R2-S2-07, R2-S2-08, R2-S2-09: closes all measured misses, eliminates false positives, and runs in linear time (< 50 ms on 40 KB adversarial line)",
+    () =>
+      Effect.gen(function* () {
+        const scanner = yield* CheckpointSecretScanner.CheckpointSecretScanner;
+
+        // R2-S2-07: Every measured miss must now be flagged.
+        const mustFlagSamples: ReadonlyArray<{ readonly label: string; readonly diff: string }> = [
+          {
+            label: "backtick template literal const dbPassword",
+            diff: "+const dbPassword = `s3cr3tTemplatePass!9`;\n",
+          },
+          {
+            label: "backtick template literal secretAccessKey",
+            diff: "+  secretAccessKey: `wJalrXUtnFEMI/K7MDENG/bPxRfiCY`,\n",
+          },
+          {
+            label: "YAML unquoted 12-letter password scalar",
+            diff: "diff --git a/application.yml b/application.yml\n+++ b/application.yml\n+  password: supersecretv\n",
+          },
+          {
+            label: "YAML unquoted mixed password scalar",
+            diff: "+  password: mySecretVal123!#\n",
+          },
+          {
+            label: "DB_PASS env assignment",
+            diff: "+DB_PASS=p0stgr3s_secret_99\n",
+          },
+          {
+            label: "ENCRYPTION_KEY 32-hex",
+            diff: "+ENCRYPTION_KEY=0123456789abcdef0123456789abcdef\n",
+          },
+          {
+            label: "passphrase quoted words",
+            diff: '+passphrase: "correct horse battery staple"\n',
+          },
+          {
+            label: "pwd quoted value",
+            diff: '+pwd: "mySecretPwd99"\n',
+          },
+          {
+            label: "DB_PASSWORD starting with $T (not a placeholder!)",
+            diff: "+DB_PASSWORD=$T9xK2mP7qL4vW1\n",
+          },
+          {
+            label: "API_KEY starting with example + 32 hex (not a placeholder!)",
+            diff: "+API_KEY=example0123456789abcdef0123456789abcdef\n",
+          },
+          {
+            label: "multi-line SIGNING_SECRET continuation",
+            diff: '+SIGNING_SECRET =\n+  "whsec_multiline_secret_value_999"\n',
+          },
+          {
+            label: 'HTTP "Authorization", "Basic <base64>"',
+            diff: '+headers.set("Authorization", "Basic dXNlcjpzdXBlcnNlY3JldHBhc3N3b3Jk");\n',
+          },
+          {
+            label: "bare 64-hex secret constant",
+            diff: '+const masterVal = "f4a8c1e7920b5d3a6814e9c2b70d5f1a8c3e6b9042d7f1a5e8c3b60914d2a7e5";\n',
+          },
+          {
+            label: "GIT binary patch for existing tracked file",
+            diff: "diff --git a/assets/blob.dat b/assets/blob.dat\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 12\nTcmZQzU|<0R00000\n",
+          },
+        ];
+
+        for (const sample of mustFlagSamples) {
+          const result = scanner.scan(cleanInput({ uncommittedDiffBytes: bytes(sample.diff) }));
+          assert.isFalse(
+            result.passed,
+            `R2-S2-07 miss: expected '${sample.label}' to be flagged, but scan passed.`,
+          );
+        }
+
+        // R2-S2-08: Every measured benign false-positive line must pass cleanly.
+        const mustPassSamples: ReadonlyArray<{ readonly label: string; readonly line: string }> = [
+          {
+            label: "package.json author field",
+            line: '+  "author": "Jane Doe <jane@example.com> (https://example.com)",',
+          },
+          {
+            label: "OAuth authorizationUrl",
+            line: '+  authorizationUrl: "https://accounts.example.com/oauth2/v2/auth",',
+          },
+          {
+            label: "OAuth tokenEndpoint",
+            line: '+  const tokenEndpoint = "https://accounts.example.com/oauth/token";',
+          },
+          {
+            label: "UI passwordPlaceholder",
+            line: '+  passwordPlaceholder: "Enter your password",',
+          },
+          {
+            label: "i18n forgotPassword",
+            line: '+  "forgotPassword": "Forgot your password?",',
+          },
+          {
+            label: "HTTP TOKEN_HEADER constant",
+            line: '+export const TOKEN_HEADER = "x-factory-lease-token";',
+          },
+          {
+            label: "storage key AUTH_TOKEN_STORAGE_KEY",
+            line: '+const AUTH_TOKEN_STORAGE_KEY = "factory.auth.session-token";',
+          },
+          {
+            label: "ALL_CAPS env-var reference name",
+            line: '+  BUGSNAG_WEBHOOK_SECRET: "FACTORY_INTAKE_BUGSNAG_SECRET",',
+          },
+          {
+            label: "synthetic test placeholder token",
+            line: '+  const token = "test-token-1234567890";',
+          },
+        ];
+
+        for (const sample of mustPassSamples) {
+          const diff = [
+            "diff --git a/src/ui.ts b/src/ui.ts",
+            "--- a/src/ui.ts",
+            "+++ b/src/ui.ts",
+            "@@ -1,1 +1,2 @@",
+            sample.line,
+            "",
+          ].join("\n");
+          const result = scanner.scan(cleanInput({ uncommittedDiffBytes: bytes(diff) }));
+          assert.isTrue(
+            result.passed,
+            `R2-S2-08 false positive on '${sample.label}': ${result.findings.map((f) => `${f.rule}@${f.surface}`).join(", ")}`,
+          );
+        }
+
+        // R2-S2-09: 40 KB adversarial repeated-keyword line must complete well under 50 ms.
+        const adversarialLine = `+${"password".repeat(5_000)}\n`;
+        // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- R2-S2-09 ReDoS regression timing bound (< 50 ms on 40 KB line)
+        const t0 = performance.now();
+        const advResult = scanner.scan(
+          cleanInput({ uncommittedDiffBytes: bytes(adversarialLine) }),
+        );
+        // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- R2-S2-09 ReDoS regression timing bound (< 50 ms on 40 KB line)
+        const elapsedMs = performance.now() - t0;
+        assert.isTrue(advResult.passed);
+        assert.isBelow(
+          elapsedMs,
+          50,
+          `Expected 40 KB adversarial scanner input to complete in < 50 ms (took ${elapsedMs.toFixed(1)} ms)`,
+        );
+      }).pipe(Effect.provide(CheckpointSecretScanner.layer)),
+  );
 });

@@ -25,6 +25,14 @@ import {
 
 const isSchedulerPortError = Schema.is(SchedulerPortError);
 
+/** Hard upper bound per pool per worker so worker-declared slot totals cannot DoS SQLite (R2-S2-12). */
+export const MAX_SLOTS_PER_POOL_PER_WORKER = 64;
+
+const clampSlotTotal = (value: number): number => {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(MAX_SLOTS_PER_POOL_PER_WORKER, Math.floor(value));
+};
+
 interface SlotRow {
   readonly slot_id: string;
   readonly worker_id: string;
@@ -143,7 +151,9 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           for (const worker of workers) {
             const desiredSlotIds: Array<string> = [];
-            for (let i = 1; i <= worker.interactiveSlotsTotal; i++) {
+            const interactiveTotal = clampSlotTotal(worker.interactiveSlotsTotal);
+            const headlessTotal = clampSlotTotal(worker.headlessSlotsTotal);
+            for (let i = 1; i <= interactiveTotal; i++) {
               const slotId = `${worker.workerId}:interactive:${i}`;
               desiredSlotIds.push(slotId);
               yield* sql`
@@ -152,7 +162,7 @@ const make = Effect.gen(function* () {
                 ON CONFLICT (slot_id) DO NOTHING
               `;
             }
-            for (let i = 1; i <= worker.headlessSlotsTotal; i++) {
+            for (let i = 1; i <= headlessTotal; i++) {
               const slotId = `${worker.workerId}:headless:${i}`;
               desiredSlotIds.push(slotId);
               yield* sql`

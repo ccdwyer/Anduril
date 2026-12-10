@@ -580,4 +580,70 @@ describe("C2-4 & C2-7 Bugsnag Intake Plugin", () => {
         assert.deepStrictEqual(items.map((w) => w.incidentKey).sort(), ["err-rl-01", "err-rl-02"]);
       }),
   );
+
+  it("R2-S2-04, R2-S2-14, R2-S2-15: blocks SSRF hosts, caps 4 MiB body, supports documented Bugsnag webhook fields, and gives monotonic reopen keys", async () => {
+    for (const blockedUrl of [
+      "https://localhost",
+      "https://127.0.0.1",
+      "https://169.254.169.254",
+      "https://172.16.0.1",
+      "https://[::1]",
+    ]) {
+      const plugin = createBugsnagIntakePlugin({
+        apiBaseUrl: blockedUrl,
+        fetch: async () => jsonResponse([]),
+      });
+      let threw = false;
+      try {
+        await plugin.poll!({
+          installationId: "inst-ssrf",
+          projectId: PROJECT_ID,
+          cursorToken: null,
+          maxItems: 10,
+          nowMs: BASE_NOW_MS,
+          config: {},
+          secrets: { BUGSNAG_AUTH_TOKEN: BUGSNAG_FIXTURE_AUTH_TOKEN },
+        });
+      } catch {
+        threw = true;
+      }
+      assert.isTrue(threw, `Expected Bugsnag apiBaseUrl "${blockedUrl}" to be rejected`);
+    }
+
+    // Documented Bugsnag webhook fields (`errorId`, `exceptionClass`, `firstReceived`, `receivedAt`, `errorStateManualChange`, `projectSpiking`).
+    const docKey = deriveBugsnagKeys(
+      {
+        id: "evt-individual-1",
+        errorId: "err-group-doc-42",
+        exceptionClass: "NullPointerException",
+        message: "user was null",
+        firstReceived: "2026-12-08T10:00:00Z",
+        receivedAt: "2026-12-08T10:05:00Z",
+      },
+      { triggerType: "projectSpiking", fallbackNowMs: BASE_NOW_MS },
+    );
+    assert.isNotNull(docKey);
+    assert.strictEqual(docKey!.incidentKey, "err-group-doc-42");
+    assert.strictEqual(docKey!.occurrenceKey, "initial:2026-12-08T10:00:00.000Z");
+
+    // errorStateManualChange is treated as non-actionable.
+    const stateChange = deriveBugsnagKeys(
+      { errorId: "err-group-doc-42", status: "open" },
+      { triggerType: "errorStateManualChange", fallbackNowMs: BASE_NOW_MS },
+    );
+    assert.isNull(stateChange);
+
+    // 2nd+ reopen webhooks without explicit reopenedAt get distinct monotonic occurrenceKeys.
+    const reopen1 = deriveBugsnagKeys(
+      { errorId: "err-reopen-multi", receivedAt: "2026-12-08T11:00:00Z" },
+      { triggerType: "reopened", fallbackNowMs: BASE_NOW_MS },
+    );
+    const reopen2 = deriveBugsnagKeys(
+      { errorId: "err-reopen-multi", receivedAt: "2026-12-08T13:00:00Z" },
+      { triggerType: "reopened", fallbackNowMs: BASE_NOW_MS + 7_200_000 },
+    );
+    assert.isNotNull(reopen1);
+    assert.isNotNull(reopen2);
+    assert.notStrictEqual(reopen1!.occurrenceKey, reopen2!.occurrenceKey);
+  });
 });

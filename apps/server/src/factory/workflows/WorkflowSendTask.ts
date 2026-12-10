@@ -315,8 +315,9 @@ const makeWith = Effect.fn("WorkflowSendTask.makeWith")(function* (
       readonly task_id: string;
       readonly edge_id: string;
       readonly child_run_id: string;
+      readonly status: WorkflowCompositionNodeStatus;
     }>`
-      SELECT task_id, edge_id, child_run_id
+      SELECT task_id, edge_id, child_run_id, status
       FROM factory_workflow_detached_tasks
       WHERE project_id = ${projectId}
         AND parent_run_id = ${parentRunId}
@@ -364,100 +365,126 @@ const makeWith = Effect.fn("WorkflowSendTask.makeWith")(function* (
         });
       }
 
-      // Fast-path scoped dedup check: resending the same (projectId, parentRunId, dedupKey) returns existing childRunId and starts NOTHING.
+      // Fast-path scoped dedup check: resending the same (projectId, parentRunId, dedupKey) returns
+      // existing childRunId and starts NOTHING once already started (`status !== 'pending'`).
+      // R2-S2-16: If an existing row is still `'pending'` (process crashed after reserving the row
+      // before `startWorkflow` succeeded), recover by starting the child instead of returning fake dedup!
       const existingBeforeStart = yield* findExistingByScopedDedupKey(
         spec.projectId,
         spec.parentRunId,
         spec.dedupKey,
       );
+      let taskId: DetachedTaskId;
+      let edgeId: WorkflowEdgeId;
+      let preallocatedChildRunId: FactoryRunId;
+
       if (existingBeforeStart !== undefined) {
-        return {
-          taskId: DetachedTaskId.make(existingBeforeStart.task_id),
-          edgeId: WorkflowEdgeId.make(existingBeforeStart.edge_id),
-          childRunId: FactoryRunId.make(existingBeforeStart.child_run_id),
-          deduplicated: true,
-        } satisfies WorkflowSendTaskResult;
-      }
-
-      const encodedInputJson = yield* encodeUnknownJsonString(spec.input).pipe(
-        Effect.mapError(
-          (err) =>
-            new FactoryWorkflowCompError({
-              reason: "invalid_input",
-              message: `Failed to serialize Send Task input JSON: ${String(err)}`,
-            }),
-        ),
-      );
-
-      const startedAtMs = yield* Clock.currentTimeMillis;
-      const taskId = DetachedTaskId.make(`detached-task:${NodeCrypto.randomUUID()}`);
-      const edgeId = WorkflowEdgeId.make(`send-edge:${NodeCrypto.randomUUID()}`);
-      const preallocatedChildRunId = FactoryRunId.make(`detached-run:${NodeCrypto.randomUUID()}`);
-
-      // S2-10 & S2-21: Reserve detached task + budget rows atomically FIRST under UNIQUE(project_id, parent_run_id, dedup_key)
-      // so a failed insert NEVER orphans a started child run.
-      const reservation = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const inserted = yield* sql<{ readonly task_id: string }>`
-              INSERT INTO factory_workflow_detached_tasks (
-                task_id, edge_id, parent_run_id, parent_step_id, project_id,
-                parent_correlation_id, dedup_key, child_run_id, target_workflow_name,
-                target_version, input_json, cancellation_policy, status, error_message,
-                started_at_ms, ended_at_ms
-              ) VALUES (
-                ${taskId}, ${edgeId}, ${spec.parentRunId}, ${spec.parentStepId}, ${spec.projectId},
-                ${spec.correlationId}, ${spec.dedupKey}, ${preallocatedChildRunId},
-                ${spec.target.workflowName}, ${spec.target.version}, ${encodedInputJson},
-                ${spec.cancellationPolicy}, 'pending', NULL, ${startedAtMs}, NULL
-              )
-              ON CONFLICT (project_id, parent_run_id, dedup_key) DO NOTHING
-              RETURNING task_id
-            `;
-
-            if (inserted.length === 0) {
-              const [raced] = yield* sql<{
-                readonly task_id: string;
-                readonly edge_id: string;
-                readonly child_run_id: string;
-              }>`
-                SELECT task_id, edge_id, child_run_id
-                FROM factory_workflow_detached_tasks
-                WHERE project_id = ${spec.projectId}
-                  AND parent_run_id = ${spec.parentRunId}
-                  AND dedup_key = ${spec.dedupKey}
-              `;
-              return {
-                _tag: "Existing" as const,
-                result: {
-                  taskId: DetachedTaskId.make(raced!.task_id),
-                  edgeId: WorkflowEdgeId.make(raced!.edge_id),
-                  childRunId: FactoryRunId.make(raced!.child_run_id),
-                  deduplicated: true,
-                } satisfies WorkflowSendTaskResult,
-              };
-            }
-
-            yield* sql`
-              INSERT INTO factory_workflow_budgets (
-                run_id, task_id, project_id, max_turns, max_duration_ms, max_cost_usd,
-                turns_used, duration_ms_used, cost_usd_used, exceeded_reason, updated_at_ms
-              ) VALUES (
-                ${preallocatedChildRunId}, ${taskId}, ${spec.projectId},
-                ${spec.budget.maxTurns ?? null}, ${spec.budget.maxDurationMs ?? null},
-                ${spec.budget.maxCostUsd ?? null}, 0, 0, 0, NULL, ${startedAtMs}
-              )
-            `;
-
-            return { _tag: "Reserved" as const };
-          }),
-        )
-        .pipe(
-          Effect.mapError((cause) => storeError("Failed to reserve detached Send Task", cause)),
+        if (existingBeforeStart.status !== "pending") {
+          return {
+            taskId: DetachedTaskId.make(existingBeforeStart.task_id),
+            edgeId: WorkflowEdgeId.make(existingBeforeStart.edge_id),
+            childRunId: FactoryRunId.make(existingBeforeStart.child_run_id),
+            deduplicated: true,
+          } satisfies WorkflowSendTaskResult;
+        }
+        taskId = DetachedTaskId.make(existingBeforeStart.task_id);
+        edgeId = WorkflowEdgeId.make(existingBeforeStart.edge_id);
+        preallocatedChildRunId = FactoryRunId.make(existingBeforeStart.child_run_id);
+      } else {
+        const encodedInputJson = yield* encodeUnknownJsonString(spec.input).pipe(
+          Effect.mapError(
+            (err) =>
+              new FactoryWorkflowCompError({
+                reason: "invalid_input",
+                message: `Failed to serialize Send Task input JSON: ${String(err)}`,
+              }),
+          ),
         );
 
-      if (reservation._tag === "Existing") {
-        return reservation.result;
+        const startedAtMs = yield* Clock.currentTimeMillis;
+        taskId = DetachedTaskId.make(`detached-task:${NodeCrypto.randomUUID()}`);
+        edgeId = WorkflowEdgeId.make(`send-edge:${NodeCrypto.randomUUID()}`);
+        preallocatedChildRunId = FactoryRunId.make(`detached-run:${NodeCrypto.randomUUID()}`);
+
+        // S2-10 & S2-21: Reserve detached task + budget rows atomically FIRST under UNIQUE(project_id, parent_run_id, dedup_key)
+        // so a failed insert NEVER orphans a started child run.
+        const reservation = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const inserted = yield* sql<{ readonly task_id: string }>`
+                INSERT INTO factory_workflow_detached_tasks (
+                  task_id, edge_id, parent_run_id, parent_step_id, project_id,
+                  parent_correlation_id, dedup_key, child_run_id, target_workflow_name,
+                  target_version, input_json, cancellation_policy, status, error_message,
+                  started_at_ms, ended_at_ms
+                ) VALUES (
+                  ${taskId}, ${edgeId}, ${spec.parentRunId}, ${spec.parentStepId}, ${spec.projectId},
+                  ${spec.correlationId}, ${spec.dedupKey}, ${preallocatedChildRunId},
+                  ${spec.target.workflowName}, ${spec.target.version}, ${encodedInputJson},
+                  ${spec.cancellationPolicy}, 'pending', NULL, ${startedAtMs}, NULL
+                )
+                ON CONFLICT (project_id, parent_run_id, dedup_key) DO NOTHING
+                RETURNING task_id
+              `;
+
+              if (inserted.length === 0) {
+                const [raced] = yield* sql<{
+                  readonly task_id: string;
+                  readonly edge_id: string;
+                  readonly child_run_id: string;
+                  readonly status: WorkflowCompositionNodeStatus;
+                }>`
+                  SELECT task_id, edge_id, child_run_id, status
+                  FROM factory_workflow_detached_tasks
+                  WHERE project_id = ${spec.projectId}
+                    AND parent_run_id = ${spec.parentRunId}
+                    AND dedup_key = ${spec.dedupKey}
+                `;
+                if (raced!.status === "pending") {
+                  return {
+                    _tag: "PendingRecovery" as const,
+                    taskId: DetachedTaskId.make(raced!.task_id),
+                    edgeId: WorkflowEdgeId.make(raced!.edge_id),
+                    childRunId: FactoryRunId.make(raced!.child_run_id),
+                  };
+                }
+                return {
+                  _tag: "Existing" as const,
+                  result: {
+                    taskId: DetachedTaskId.make(raced!.task_id),
+                    edgeId: WorkflowEdgeId.make(raced!.edge_id),
+                    childRunId: FactoryRunId.make(raced!.child_run_id),
+                    deduplicated: true,
+                  } satisfies WorkflowSendTaskResult,
+                };
+              }
+
+              yield* sql`
+                INSERT INTO factory_workflow_budgets (
+                  run_id, task_id, project_id, max_turns, max_duration_ms, max_cost_usd,
+                  turns_used, duration_ms_used, cost_usd_used, exceeded_reason, updated_at_ms
+                ) VALUES (
+                  ${preallocatedChildRunId}, ${taskId}, ${spec.projectId},
+                  ${spec.budget.maxTurns ?? null}, ${spec.budget.maxDurationMs ?? null},
+                  ${spec.budget.maxCostUsd ?? null}, 0, 0, 0, NULL, ${startedAtMs}
+                )
+              `;
+
+              return { _tag: "Reserved" as const };
+            }),
+          )
+          .pipe(
+            Effect.mapError((cause) => storeError("Failed to reserve detached Send Task", cause)),
+          );
+
+        if (reservation._tag === "Existing") {
+          return reservation.result;
+        }
+        if (reservation._tag === "PendingRecovery") {
+          taskId = reservation.taskId;
+          edgeId = reservation.edgeId;
+          preallocatedChildRunId = reservation.childRunId;
+        }
       }
 
       const scopedStarterKey = `${encodeURIComponent(spec.projectId)}/${encodeURIComponent(spec.parentRunId)}/${encodeURIComponent(spec.dedupKey)}`;

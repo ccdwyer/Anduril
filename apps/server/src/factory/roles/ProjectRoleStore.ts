@@ -28,6 +28,31 @@ import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 
 const isProjectRoleError = Schema.is(ProjectRoleError);
 
+/**
+ * Shared credential-class subjects minted by default auth flows rather than per-person identities.
+ * Binding a factory principal to one of these would grant that principal's roles to every user
+ * holding the same credential class (R2-S1-04 / R2-S2-05).
+ */
+const SHARED_DEFAULT_AUTH_SUBJECTS: ReadonlySet<string> = new Set([
+  "one-time-token",
+  "desktop-bootstrap",
+  "cli-issued-session",
+  "administrative-bootstrap",
+  "cloud-connect",
+  "reusable-dev-token",
+]);
+
+export const isSharedDefaultAuthSubject = (subject: string): boolean =>
+  SHARED_DEFAULT_AUTH_SUBJECTS.has(subject.trim());
+
+/** Per-session principal subject key checked before `session.subject` in `resolveActor`. */
+export const sessionPrincipalSubject = (sessionId: string): string => `session:${sessionId.trim()}`;
+
+const extractSessionId = (session: ProjectRoleSession): string | null => {
+  const raw = (session as { readonly sessionId?: unknown }).sessionId;
+  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+};
+
 export interface BootstrapInitialOwnerInput {
   readonly subject: string;
   readonly actorId?: SteeringAuthorId;
@@ -359,6 +384,12 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
         message: "MCP client subject cannot be bootstrapped as an owner.",
       });
     }
+    if (isSharedDefaultAuthSubject(subject)) {
+      return yield* new ProjectRoleError({
+        reason: "invalid_input",
+        message: `Shared default auth subject "${subject}" cannot be bootstrapped as a principal; use a per-person or session:<sessionId> subject.`,
+      });
+    }
     const actorId = input.actorId ?? SteeringAuthorId.make(subject);
     const displayName = TrimmedNonEmptyString.make(input.displayName?.trim() || actorId);
     const updatedAtMs = yield* currentTimeMs(input.updatedAtMs);
@@ -433,6 +464,12 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
         message: "Principal subject and displayName must be non-empty.",
       });
     }
+    if (isSharedDefaultAuthSubject(subject)) {
+      return yield* new ProjectRoleError({
+        reason: "invalid_input",
+        message: `Shared default auth subject "${subject}" cannot be registered as a principal; use a per-person or session:<sessionId> subject.`,
+      });
+    }
     const updatedAtMs = yield* currentTimeMs(input.updatedAtMs);
     const globalOperator = input.globalOperator ?? false;
 
@@ -467,6 +504,14 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
     "ProjectRoleStore.resolveActor",
   )(function* (session) {
     if (session.subject === MCP_CLIENT_SUBJECT) return Option.none();
+    const sessionId = extractSessionId(session);
+    if (sessionId !== null) {
+      const bySession = yield* loadPrincipalBySubjectFromDb(sessionPrincipalSubject(sessionId));
+      if (Option.isSome(bySession)) return bySession;
+    }
+    if (isSharedDefaultAuthSubject(session.subject)) {
+      return Option.none();
+    }
     return yield* loadPrincipalBySubjectFromDb(session.subject);
   });
 
@@ -720,6 +765,12 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
               input.displayName?.trim() || existingPrincipal?.display_name || input.actorId,
             );
             const subject = existingPrincipal?.subject ?? input.actorId;
+            if (isSharedDefaultAuthSubject(subject)) {
+              return yield* new ProjectRoleError({
+                reason: "invalid_input",
+                message: `Cannot create or assign a role to shared default auth subject "${subject}"; use a per-person or session:<sessionId> subject.`,
+              });
+            }
             const globalOperator = existingPrincipal?.global_operator === 1;
 
             yield* sql`
@@ -806,6 +857,23 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
             };
           }
 
+          const removesOwnerRole =
+            beforeRows.some((row) => row.role === "owner") &&
+            (input.role === undefined || input.role === "owner");
+          if (removesOwnerRole) {
+            const ownerCountRows = yield* sql<{ readonly count: number }>`
+              SELECT COUNT(DISTINCT actor_id) AS count
+              FROM factory_project_memberships
+              WHERE project_id = ${input.projectId} AND role = ${"owner"}
+            `;
+            if ((ownerCountRows[0]?.count ?? 0) <= 1) {
+              return yield* new ProjectRoleError({
+                reason: "not_permitted",
+                message: `cannot_remove_last_owner: Cannot revoke the last owner (${input.actorId}) of project ${input.projectId}.`,
+              });
+            }
+          }
+
           if (input.role === undefined) {
             yield* sql`
                 DELETE FROM factory_project_memberships
@@ -861,6 +929,16 @@ const make = Effect.fn("ProjectRoleStore.make")(function* (options: ProjectRoleS
   // Synchronous read-through cache lookups for Wave 0 `SteeringIdentity.layerFromProjectRoles`.
   const resolvePrincipalSync: ProjectRoleStore["Service"]["resolvePrincipalSync"] = (session) => {
     if (session.subject === MCP_CLIENT_SUBJECT) return null;
+    const sessionId = extractSessionId(session);
+    if (sessionId !== null) {
+      const bySessionActorId = subjectToActor.get(sessionPrincipalSubject(sessionId));
+      if (bySessionActorId !== undefined) {
+        return buildPrincipalFromCache(bySessionActorId);
+      }
+    }
+    if (isSharedDefaultAuthSubject(session.subject)) {
+      return null;
+    }
     const actorId = subjectToActor.get(session.subject);
     if (actorId !== undefined) {
       return buildPrincipalFromCache(actorId);

@@ -33,6 +33,7 @@ import {
 import {
   ImprovementRpc,
   layer as improvementRpcLayer,
+  layerWith as improvementRpcLayerWith,
   makeImprovementRpcHandlers,
 } from "./ImprovementRpc.ts";
 import { layer as outcomeReporterLayer } from "./OutcomeReporter.ts";
@@ -40,7 +41,14 @@ import { layer as outcomeReporterLayer } from "./OutcomeReporter.ts";
 const PROJECT_MAIN = ProjectId.make("proj-rpc-main");
 const PROJECT_CANARY = ProjectId.make("proj-rpc-canary");
 const OWNER_SUBJECT = "owner-rpc-1";
+const AUTHOR_SUBJECT = "wfadmin-rpc-1";
+const CANARY_OWNER_SUBJECT = "canary-owner-rpc-1";
 const OWNER_SESSION = { subject: OWNER_SUBJECT, scopes: [AuthOrchestrationReadScope] };
+const AUTHOR_SESSION = { subject: AUTHOR_SUBJECT, scopes: [AuthOrchestrationReadScope] };
+const CANARY_OWNER_SESSION = {
+  subject: CANARY_OWNER_SUBJECT,
+  scopes: [AuthOrchestrationReadScope],
+};
 const MCP_SESSION = { subject: MCP_CLIENT_SUBJECT, scopes: [AuthOrchestrationReadScope] };
 const SHA_V1 = "a".repeat(64) as Sha256Hex;
 
@@ -78,7 +86,13 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
 
       const orgPolicy = makeFakeOrgRolePolicyPort();
       orgPolicy.setActorRoles(PROJECT_MAIN, SteeringAuthorId.make(OWNER_SUBJECT), ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_MAIN, SteeringAuthorId.make(AUTHOR_SUBJECT), [
+        "workflow_admin",
+      ]);
       orgPolicy.setActorRoles(PROJECT_CANARY, SteeringAuthorId.make(OWNER_SUBJECT), ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_CANARY, SteeringAuthorId.make(CANARY_OWNER_SUBJECT), [
+        "owner",
+      ]);
 
       const baseLayer = Layer.mergeAll(
         NodeSqliteClient.layer({ filename: ":memory:" }),
@@ -107,8 +121,8 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
         );
         assert.strictEqual(mcpErr.reason, "not_permitted");
 
-        // 1 & 2: listFailureClusters + getClusterRuns
-        yield* mining.clusterFailures(PROJECT_MAIN);
+        // 1 & 2: listFailureClusters auto-clusters outcomes on demand (R2-S4-05) + getClusterRuns
+        void mining;
         const listed = yield* rpc.listFailureClusters({ projectId: PROJECT_MAIN }, OWNER_SESSION);
         assert.strictEqual(listed.clusters.length, 1);
         const cluster = listed.clusters[0]!;
@@ -140,7 +154,7 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
         );
         assert.strictEqual(splitResult.manifest.canaryProjectIds[0], PROJECT_CANARY);
 
-        // 4: createProposal
+        // 4: createProposal (authored by distinct workflow_admin so independent owner approval succeeds)
         const proposalResult = yield* rpc.createProposal(
           {
             projectId: PROJECT_MAIN,
@@ -153,7 +167,7 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
             sourceRunIds: [FactoryRunId.make("run-rpc-1")],
             requestedScope: "cross_project_sanitized",
           },
-          OWNER_SESSION,
+          AUTHOR_SESSION,
         );
         const proposal = proposalResult.proposal;
 
@@ -249,6 +263,17 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
         );
         assert.strictEqual(activeReportAt0.report.promotedRunCount, 0);
 
+        // R2-S4-19: Repeated reads at unchanged verdict count return cached report without inserting new rows!
+        const activeReportAt0Cached = yield* rpc.getOutcomeReport(
+          {
+            projectId: PROJECT_MAIN,
+            proposalId: proposal.proposalId,
+            rolloutId: canaryResult.rollout.rolloutId,
+          },
+          OWNER_SESSION,
+        );
+        assert.strictEqual(activeReportAt0Cached.report.reportId, activeReportAt0.report.reportId);
+
         // Record 2 canary verdicts before manual rollback & outcome report
         yield* canary.recordCanaryVerdict({
           rolloutId: canaryResult.rollout.rolloutId,
@@ -275,16 +300,33 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
         );
         assert.strictEqual(activeReportAt2.report.promotedRunCount, 2);
 
-        // 8: rollbackCanary
+        // 8: rollbackCanary (R2-S4-23: rejects unrelated projectId; canary-project owner can roll back!)
+        const unrelatedProjectId = ProjectId.make("proj-rpc-unrelated");
+        orgPolicy.setActorRoles(unrelatedProjectId, SteeringAuthorId.make(OWNER_SUBJECT), [
+          "owner",
+        ]);
+        const wrongProjectRollbackErr = yield* Effect.flip(
+          rpc.rollbackCanary(
+            {
+              projectId: unrelatedProjectId,
+              rolloutId: canaryResult.rollout.rolloutId,
+              reason: TrimmedNonEmptyString.make("Wrong project attempt"),
+            },
+            OWNER_SESSION,
+          ),
+        );
+        assert.strictEqual(wrongProjectRollbackErr.reason, "not_found");
+
         const rollbackResult = yield* rpc.rollbackCanary(
           {
-            projectId: PROJECT_MAIN,
+            projectId: PROJECT_CANARY,
             rolloutId: canaryResult.rollout.rolloutId,
             reason: TrimmedNonEmptyString.make("Completing controlled rollback drill"),
           },
-          OWNER_SESSION,
+          CANARY_OWNER_SESSION,
         );
         assert.strictEqual(rollbackResult.rollout.status, "manual_rolled_back");
+        assert.isDefined(improvementRpcLayerWith);
 
         // 9: getOutcomeReport (frozen once terminal and matching rollout runCount)
         const outcomeResult = yield* rpc.getOutcomeReport(

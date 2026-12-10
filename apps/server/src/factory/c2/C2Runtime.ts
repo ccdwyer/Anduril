@@ -2,15 +2,22 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  FactoryAttemptId,
+  FactoryRequestId,
   FactoryRunId,
+  FactoryStepId,
   TrimmedNonEmptyString,
+  WorkflowDefId,
   type PluginManifest,
   type WorkflowCompositionNodeStatus,
 } from "@t3tools/contracts";
 import type { IntakeSdkPluginManifest } from "@t3tools/factory-intake-sdk";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -47,6 +54,7 @@ import * as WorkflowCompositionService from "../workflows/WorkflowCompositionSer
 import * as C2Gateways from "./ports/C2Gateways.ts";
 import type { IntakePluginAdapter } from "./ports/IntakePluginRegistryPort.ts";
 import {
+  WorkflowExecutionBridge,
   WorkflowStarterError,
   WorkflowStarterPort,
   type InvokeChildWorkflowInput,
@@ -142,9 +150,13 @@ export const makeInProcessWorkflowStarterLayer = (
     WorkflowStarterPort,
     Effect.gen(function* () {
       const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+      const bridgeOpt = yield* Effect.serviceOption(WorkflowExecutionBridge);
+      const coordinatorOpt = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
+      const projectRolesOpt = yield* Effect.serviceOption(ProjectRolePort);
       const runsById = new Map<FactoryRunId, WorkflowRunStatusRecord>();
       const runIdByWorkflowAndKey = new Map<string, FactoryRunId>();
       const childHandlers = new Map<string, Map<number, InProcessChildWorkflowHandler>>();
+      const activeChildFibers = new Map<FactoryRunId, Fiber.Fiber<unknown, unknown>>();
 
       if (options.childHandlers !== undefined) {
         for (const [name, versions] of options.childHandlers.entries()) {
@@ -167,6 +179,133 @@ export const makeInProcessWorkflowStarterLayer = (
           Effect.orElseSucceed(() => false),
         );
       };
+
+      const mapInterpretedStatus = (status: string): WorkflowCompositionNodeStatus => {
+        switch (status) {
+          case "completed":
+            return "completed";
+          case "cancelled":
+            return "cancelled";
+          case "failed":
+          case "budget_exceeded":
+            return "failed";
+          default:
+            return "running";
+        }
+      };
+
+      const executeProductionStart = Effect.fn("C2InProcessWorkflowStarter.executeProductionStart")(
+        function* (input: {
+          readonly runId: FactoryRunId;
+          readonly workflowName: string;
+          readonly requestedVersion: number;
+          readonly idempotencyKey: string;
+          readonly payload: Schema.Json;
+          readonly projectId: import("@t3tools/contracts").ProjectId | undefined;
+          readonly startedAtMs: number;
+          readonly durable: boolean;
+        }) {
+          const delegate = Option.isSome(bridgeOpt) ? bridgeOpt.value.getDelegate() : null;
+          if (delegate !== null && input.projectId !== undefined) {
+            const publishedOpt = yield* delegate
+              .resolveEffectiveVersion(input.projectId, WorkflowDefId.make(input.workflowName))
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isSome(publishedOpt)) {
+              const published = publishedOpt.value;
+              const interpreted = yield* delegate
+                .startInterpretedRun({
+                  projectId: input.projectId,
+                  workflowId: published.definition.workflowId,
+                  version: published.definition.version,
+                  input: input.payload,
+                  idempotencyKey: input.idempotencyKey,
+                })
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new WorkflowStarterError({
+                        reason: cause.reason === "not_found" ? "not_found" : "engine",
+                        message: `Interpreted workflow ${published.definition.workflowId}@v${published.definition.version} failed to start: ${cause.message}`,
+                      }),
+                  ),
+                );
+              const mappedStatus = mapInterpretedStatus(interpreted.status);
+              const endedAtMs =
+                mappedStatus === "running" || mappedStatus === "pending"
+                  ? null
+                  : interpreted.updatedAtMs;
+              const outputJson: Schema.Json = {
+                interpretedRunId: interpreted.runId,
+                workflowId: interpreted.pin.workflowId,
+                version: interpreted.pin.version,
+                status: interpreted.status,
+                completedNodeIds: [...interpreted.completedNodeIds],
+              };
+              const updatedRecord: WorkflowRunStatusRecord = {
+                runId: input.runId,
+                workflowName: input.workflowName,
+                version: published.definition.version,
+                status: mappedStatus,
+                startedAtMs: input.startedAtMs,
+                endedAtMs,
+                output: outputJson,
+                ...(interpreted.failureReason === null
+                  ? {}
+                  : { errorMessage: interpreted.failureReason }),
+              };
+              runsById.set(input.runId, updatedRecord);
+              if (input.durable && Option.isSome(sqlOpt)) {
+                yield* sqlOpt.value`
+                  UPDATE factory_workflow_starter_runs
+                  SET version = ${published.definition.version},
+                      status = ${mappedStatus},
+                      output_json = ${encodeJsonString(outputJson)},
+                      error_message = ${interpreted.failureReason},
+                      ended_at_ms = ${endedAtMs}
+                  WHERE run_id = ${input.runId}
+                `.pipe(Effect.ignore);
+              }
+              return { version: published.definition.version };
+            }
+          }
+
+          // R2-S2-02: When no published Milestone D workflow exists for workflowName (e.g. default
+          // factory.intake.triage), record a real FactoryCoordinator request & project binding.
+          if (Option.isSome(coordinatorOpt)) {
+            const requestId = FactoryRequestId.make(`req:${input.runId}`);
+            if (Option.isSome(projectRolesOpt) && input.projectId !== undefined) {
+              yield* projectRolesOpt.value
+                .bindRequestProject(requestId, input.projectId)
+                .pipe(Effect.ignore);
+            }
+            yield* coordinatorOpt.value
+              .registerAttempt({
+                requestId,
+                runId: input.runId,
+                stepId: FactoryStepId.make(`step:${input.workflowName}`),
+                parentStepId: null,
+                attemptId: FactoryAttemptId.make(`attempt:${input.runId}`),
+                label: `Intake workflow ${input.workflowName}`,
+              })
+              .pipe(
+                Effect.asVoid,
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(
+                    "C2InProcessWorkflowStarter failed to register coordinator request",
+                    {
+                      runId: input.runId,
+                      workflowName: input.workflowName,
+                      projectId: input.projectId,
+                      cause,
+                    },
+                  ),
+                ),
+              );
+          }
+
+          return { version: input.requestedVersion };
+        },
+      );
 
       const startWorkflow: WorkflowStarterPort["Service"]["startWorkflow"] = Effect.fn(
         "C2InProcessWorkflowStarter.startWorkflow",
@@ -236,6 +375,23 @@ export const makeInProcessWorkflowStarterLayer = (
             );
           runsById.set(result.runId, result.record);
           runIdByWorkflowAndKey.set(`${input.workflowName}\0${input.idempotencyKey}`, result.runId);
+          if (!result.deduplicated) {
+            const started = yield* executeProductionStart({
+              runId: result.runId,
+              workflowName: input.workflowName,
+              requestedVersion: result.version,
+              idempotencyKey: input.idempotencyKey,
+              payload: input.input,
+              projectId: input.projectId,
+              startedAtMs: nowMs,
+              durable: true,
+            });
+            return {
+              runId: result.runId,
+              deduplicated: false,
+              version: started.version,
+            };
+          }
           return {
             runId: result.runId,
             deduplicated: result.deduplicated,
@@ -266,10 +422,21 @@ export const makeInProcessWorkflowStarterLayer = (
         });
         runIdByWorkflowAndKey.set(dedupKey, candidateRunId);
 
+        const started = yield* executeProductionStart({
+          runId: candidateRunId,
+          workflowName: input.workflowName,
+          requestedVersion: version,
+          idempotencyKey: input.idempotencyKey,
+          payload: input.input,
+          projectId: input.projectId,
+          startedAtMs: nowMs,
+          durable: false,
+        });
+
         return {
           runId: candidateRunId,
           deduplicated: false,
-          version,
+          version: started.version,
         };
       });
 
@@ -277,20 +444,46 @@ export const makeInProcessWorkflowStarterLayer = (
         "C2InProcessWorkflowStarter.invokeChildWorkflow",
       )(function* (input) {
         const versions = childHandlers.get(input.child.workflowName);
-        if (versions === undefined) {
+        const delegate = Option.isSome(bridgeOpt) ? bridgeOpt.value.getDelegate() : null;
+        let handler: InProcessChildWorkflowHandler | undefined;
+        let effectiveVersion = input.child.version;
+
+        if (versions !== undefined) {
+          if (!versions.has(input.child.version)) {
+            return yield* new WorkflowStarterError({
+              reason: "version_mismatch",
+              message: `Workflow "${input.child.workflowName}" has no registered version ${input.child.version}.`,
+            });
+          }
+          handler = versions.get(input.child.version)!;
+        } else if (delegate === null) {
           return yield* new WorkflowStarterError({
             reason: "not_found",
             message: `Child workflow "${input.child.workflowName}" is not registered.`,
           });
-        }
-        if (!versions.has(input.child.version)) {
-          return yield* new WorkflowStarterError({
-            reason: "version_mismatch",
-            message: `Workflow "${input.child.workflowName}" has no registered version ${input.child.version}.`,
-          });
+        } else {
+          // R2-S2-03 & R2-S4-09: Resolve published Milestone D child workflow definition via
+          // PublishController.resolveEffectiveVersion so workflow canaries and version pins take effect.
+          const effectiveOpt = yield* delegate
+            .resolveEffectiveVersion(input.projectId, WorkflowDefId.make(input.child.workflowName))
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new WorkflowStarterError({
+                    reason: cause.reason === "not_found" ? "not_found" : "engine",
+                    message: `Failed to resolve child workflow "${input.child.workflowName}": ${cause.message}`,
+                  }),
+              ),
+            );
+          if (Option.isNone(effectiveOpt)) {
+            return yield* new WorkflowStarterError({
+              reason: "not_found",
+              message: `Child workflow "${input.child.workflowName}" is not published for project ${input.projectId}.`,
+            });
+          }
+          effectiveVersion = input.child.version;
         }
 
-        const handler = versions.get(input.child.version)!;
         const durable = Option.isSome(sqlOpt) && (yield* hasDurableTable());
         const startedAtMs = yield* currentTimeMs();
         const candidateRunId =
@@ -332,7 +525,7 @@ export const makeInProcessWorkflowStarterLayer = (
                 run_id, workflow_name, version, idempotency_key, project_id, parent_run_id,
                 status, output_json, error_message, started_at_ms, ended_at_ms
               ) VALUES (
-                ${candidateRunId}, ${input.child.workflowName}, ${input.child.version},
+                ${candidateRunId}, ${input.child.workflowName}, ${effectiveVersion},
                 ${input.idempotencyKey}, ${input.projectId}, ${input.parentRunId},
                 'running', NULL, NULL, ${startedAtMs}, NULL
               )
@@ -353,24 +546,102 @@ export const makeInProcessWorkflowStarterLayer = (
         runsById.set(runId, {
           runId,
           workflowName: input.child.workflowName,
-          version: input.child.version,
+          version: effectiveVersion,
           status: "running",
           startedAtMs,
           endedAtMs: null,
         });
 
-        const rawResult = handler.execute({
-          ...input,
-          childRunId: runId,
-        });
-        const output: Schema.Json = Effect.isEffect(rawResult)
-          ? yield* rawResult as Effect.Effect<Schema.Json, WorkflowStarterError>
-          : rawResult;
+        const childEffect: Effect.Effect<
+          { readonly output: Schema.Json; readonly status: WorkflowCompositionNodeStatus },
+          WorkflowStarterError
+        > =
+          handler !== undefined
+            ? Effect.suspend(() => {
+                const rawResult = handler!.execute({
+                  ...input,
+                  childRunId: runId,
+                });
+                const resultEffect: Effect.Effect<Schema.Json, WorkflowStarterError> =
+                  Effect.isEffect(rawResult)
+                    ? (rawResult as Effect.Effect<Schema.Json, WorkflowStarterError>)
+                    : Effect.succeed(rawResult);
+                return resultEffect.pipe(
+                  Effect.map((output) => ({ output, status: "completed" as const })),
+                );
+              })
+            : delegate!
+                .startInterpretedRun({
+                  projectId: input.projectId,
+                  workflowId: WorkflowDefId.make(input.child.workflowName),
+                  version: effectiveVersion,
+                  input: input.input,
+                  idempotencyKey: input.idempotencyKey,
+                })
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new WorkflowStarterError({
+                        reason: cause.reason === "not_found" ? "version_mismatch" : "engine",
+                        message: `Child workflow "${input.child.workflowName}@v${effectiveVersion}" execution failed: ${cause.message}`,
+                      }),
+                  ),
+                  Effect.map((interpreted) => ({
+                    output: {
+                      interpretedRunId: interpreted.runId,
+                      workflowId: interpreted.pin.workflowId,
+                      version: interpreted.pin.version,
+                      status: interpreted.status,
+                      completedNodeIds: [...interpreted.completedNodeIds],
+                    } satisfies Schema.Json,
+                    status: mapInterpretedStatus(interpreted.status),
+                  })),
+                );
+
+        // R2-S2-03 & R2-S2-16: Track child execution fiber so cancelRun interrupts it cleanly
+        // and surfaces { status: "cancelled" } which WorkflowCall rejects.
+        const fiber = yield* Effect.forkChild(childEffect);
+        activeChildFibers.set(runId, fiber);
+        const exit = yield* Fiber.await(fiber).pipe(
+          Effect.ensuring(Effect.sync(() => activeChildFibers.delete(runId))),
+        );
         const endedAtMs = yield* currentTimeMs();
 
+        if (Exit.isFailure(exit)) {
+          const failureOpt = Cause.findErrorOption(exit.cause);
+          if (Option.isSome(failureOpt)) {
+            return yield* failureOpt.value;
+          }
+          // Interrupted by cancelRun (or external cancellation)
+          if (durable) {
+            yield* sqlOpt.value`
+              UPDATE factory_workflow_starter_runs
+              SET status = 'cancelled',
+                  ended_at_ms = COALESCE(ended_at_ms, ${endedAtMs})
+              WHERE run_id = ${runId} AND status IN ('pending', 'running')
+            `.pipe(Effect.ignore);
+          }
+          runsById.set(runId, {
+            runId,
+            workflowName: input.child.workflowName,
+            version: effectiveVersion,
+            status: "cancelled",
+            startedAtMs,
+            endedAtMs,
+            output: null,
+          });
+          return {
+            runId,
+            version: effectiveVersion,
+            output: null,
+            status: "cancelled" as const,
+          };
+        }
+
+        const { output, status: childStatus } = exit.value;
         const currentMem = runsById.get(runId);
         const finalStatus: WorkflowCompositionNodeStatus =
-          currentMem?.status === "cancelled" ? "cancelled" : "completed";
+          currentMem?.status === "cancelled" ? "cancelled" : childStatus;
 
         if (durable) {
           yield* sqlOpt.value`
@@ -385,7 +656,7 @@ export const makeInProcessWorkflowStarterLayer = (
         runsById.set(runId, {
           runId,
           workflowName: input.child.workflowName,
-          version: input.child.version,
+          version: effectiveVersion,
           status: finalStatus,
           startedAtMs,
           endedAtMs,
@@ -394,7 +665,7 @@ export const makeInProcessWorkflowStarterLayer = (
 
         return {
           runId,
-          version: input.child.version,
+          version: effectiveVersion,
           output,
           status: finalStatus,
         };
@@ -417,6 +688,12 @@ export const makeInProcessWorkflowStarterLayer = (
               errorMessage: reason,
             });
           }
+        }
+
+        const activeFiber = activeChildFibers.get(runId);
+        if (activeFiber !== undefined) {
+          found = true;
+          yield* Fiber.interrupt(activeFiber).pipe(Effect.ignore);
         }
 
         if (Option.isSome(sqlOpt) && (yield* hasDurableTable())) {
@@ -568,8 +845,34 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
     ),
   );
 
-  const fallbackWorkflowStarter: Layer.Layer<WorkflowStarterPort, never, SqlClient.SqlClient> =
-    options.workflowStarter ?? makeInProcessWorkflowStarterLayer(options.inProcessWorkflowStarter);
+  const forwardAmbientWorkflowBridge = Layer.unwrap(
+    Effect.serviceOption(WorkflowExecutionBridge).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(WorkflowExecutionBridge, opt.value) : Layer.empty,
+      ),
+    ),
+  );
+  const forwardAmbientFactoryCoordinator = Layer.unwrap(
+    Effect.serviceOption(FactoryCoordinator.FactoryCoordinator).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt)
+          ? Layer.succeed(FactoryCoordinator.FactoryCoordinator, opt.value)
+          : Layer.empty,
+      ),
+    ),
+  );
+
+  const fallbackWorkflowStarter: Layer.Layer<WorkflowStarterPort, never, SqlClient.SqlClient> = (
+    options.workflowStarter ?? makeInProcessWorkflowStarterLayer(options.inProcessWorkflowStarter)
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        forwardAmbientWorkflowBridge,
+        forwardAmbientFactoryCoordinator,
+        layerProjectRoles,
+      ),
+    ),
+  );
   const layerWorkflowStarter: Layer.Layer<WorkflowStarterPort, never, SqlClient.SqlClient> =
     Layer.unwrap(
       Effect.serviceOption(WorkflowStarterPort).pipe(

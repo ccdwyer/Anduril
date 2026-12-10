@@ -33,6 +33,7 @@ const REQ_A = FactoryRequestId.make("req-a-1");
 
 const PM_A_SESSION: ERpcSession = { subject: "sub:pm-a", scopes: [] };
 const OP_A_SESSION: ERpcSession = { subject: "sub:op-a", scopes: [] };
+const OWNER_A_SESSION: ERpcSession = { subject: "sub:owner-a", scopes: [] };
 const OWNER_B_SESSION: ERpcSession = { subject: "sub:owner-b", scopes: [] };
 const MCP_SESSION: ERpcSession = { subject: MCP_CLIENT_SUBJECT, scopes: [] };
 
@@ -108,6 +109,17 @@ describe("OrgRpc (all 8 FACTORY_ORG_WS_METHODS)", () => {
         });
 
         yield* roleStore.registerPrincipal({
+          subject: OWNER_A_SESSION.subject,
+          actorId: SteeringAuthorId.make("owner-alpha"),
+          displayName: "Owner Alpha",
+        });
+        yield* roleStore.setRole({
+          projectId: PROJ_A,
+          actorId: SteeringAuthorId.make("owner-alpha"),
+          role: "owner",
+        });
+
+        yield* roleStore.registerPrincipal({
           subject: OWNER_B_SESSION.subject,
           actorId: SteeringAuthorId.make("owner-beta"),
           displayName: "Owner Beta",
@@ -135,20 +147,61 @@ describe("OrgRpc (all 8 FACTORY_ORG_WS_METHODS)", () => {
         );
         assert.isTrue(Exit.isFailure(pmMutate));
 
-        // Operator on PROJ_A can set policy on PROJ_A, NOT on PROJ_B.
-        const opPolicyA = yield* rpc.setProjectPolicy(
-          { projectId: PROJ_A, role: "developer", allowedActions: ["read_request", "steer"] },
-          OP_A_SESSION,
-        );
-        assert.strictEqual(opPolicyA.override.projectId, PROJ_A);
-
-        const opPolicyB = yield* Effect.exit(
+        // R2-S3-02: Operator CANNOT call setProjectPolicy (restricted strictly to project owner or globalOperator)!
+        const opSelfEscalate = yield* Effect.exit(
           rpc.setProjectPolicy(
-            { projectId: PROJ_B, role: "developer", allowedActions: ["read_request"] },
+            {
+              projectId: PROJ_A,
+              role: "operator",
+              allowedActions: ["read_request", "remove_approval_gate"],
+            },
             OP_A_SESSION,
           ),
         );
-        assert.isTrue(Exit.isFailure(opPolicyB));
+        assert.isTrue(Exit.isFailure(opSelfEscalate));
+
+        const opPolicyADenied = yield* Effect.exit(
+          rpc.setProjectPolicy(
+            { projectId: PROJ_A, role: "developer", allowedActions: ["read_request", "steer"] },
+            OP_A_SESSION,
+          ),
+        );
+        assert.isTrue(Exit.isFailure(opPolicyADenied));
+
+        // Owner on PROJ_A can set policy on PROJ_A, NOT on PROJ_B, and CANNOT grant remove_approval_gate to non-owner.
+        const ownerPolicyA = yield* rpc.setProjectPolicy(
+          { projectId: PROJ_A, role: "developer", allowedActions: ["read_request", "steer"] },
+          OWNER_A_SESSION,
+        );
+        assert.strictEqual(ownerPolicyA.override.projectId, PROJ_A);
+
+        const ownerGrantGateToOp = yield* Effect.exit(
+          rpc.setProjectPolicy(
+            {
+              projectId: PROJ_A,
+              role: "operator",
+              allowedActions: ["read_request", "remove_approval_gate"],
+            },
+            OWNER_A_SESSION,
+          ),
+        );
+        assert.isTrue(Exit.isFailure(ownerGrantGateToOp));
+
+        const ownerEmptyOwner = yield* Effect.exit(
+          rpc.setProjectPolicy(
+            { projectId: PROJ_A, role: "owner", allowedActions: ["read_request"] },
+            OWNER_A_SESSION,
+          ),
+        );
+        assert.isTrue(Exit.isFailure(ownerEmptyOwner));
+
+        const ownerPolicyB = yield* Effect.exit(
+          rpc.setProjectPolicy(
+            { projectId: PROJ_B, role: "developer", allowedActions: ["read_request"] },
+            OWNER_A_SESSION,
+          ),
+        );
+        assert.isTrue(Exit.isFailure(ownerPolicyB));
 
         // Unfiltered getRolePolicies never leaks PROJ_A overrides to OWNER_B!
         const ownerBAll = yield* rpc.getRolePolicies({}, OWNER_B_SESSION);
@@ -353,8 +406,33 @@ describe("OrgRpc (all 8 FACTORY_ORG_WS_METHODS)", () => {
       );
       assert.isTrue(Exit.isFailure(rawRefExit));
 
-      const envKey = "T3_TEST_ORG_RPC_DEFAULT_REF_SECRET";
-      // @effect-diagnostics-next-line processEnvInEffect:off -- Test sets temporary env var to verify env: secret ref resolution.
+      // R2-S3-01: Disallowed host env vars (e.g. PATH, vault master key) and unconfigured file: refs are rejected with sanitized errors.
+      const hostEnvExit = yield* Effect.exit(
+        rpc.rotateCredential(
+          {
+            projectId: PROJ_A,
+            secretName: TrimmedNonEmptyString.make("HOST_LEAK"),
+            secretMaterialRef: TrimmedNonEmptyString.make("env:PATH"),
+          },
+          OP_A_SESSION,
+        ),
+      );
+      assert.isTrue(Exit.isFailure(hostEnvExit));
+
+      const fileDevZeroExit = yield* Effect.exit(
+        rpc.rotateCredential(
+          {
+            projectId: PROJ_A,
+            secretName: TrimmedNonEmptyString.make("DEV_ZERO"),
+            secretMaterialRef: TrimmedNonEmptyString.make("file:/dev/zero"),
+          },
+          OP_A_SESSION,
+        ),
+      );
+      assert.isTrue(Exit.isFailure(fileDevZeroExit));
+
+      const envKey = "T3_FACTORY_TENANT_SECRET_ORG_RPC_DEFAULT_REF";
+      // @effect-diagnostics-next-line processEnvInEffect:off -- Test sets temporary env var to verify allowlisted env: secret ref resolution.
       process.env[envKey] = "resolved-secret-value-from-env-001";
       try {
         const rotated = yield* rpc.rotateCredential(

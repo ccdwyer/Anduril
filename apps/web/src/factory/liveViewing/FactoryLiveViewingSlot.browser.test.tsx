@@ -217,83 +217,97 @@ describe("FactoryLiveViewingSlot (Wave 2 integration)", () => {
   });
 
   it("toggles project enablement via live RPC and renders active viewer and LV-4 fallback panels", async () => {
-    resetState();
-    queryState.settingData = {
-      setting: {
-        projectId: PROJECT_ID,
-        enabled: false,
-        updatedBy: null,
-        updatedAtMs: NonNegativeInt.make(0),
-      },
-    };
-    queryState.sessionData = {
-      session: makeSession("active"),
-    };
-
-    rpcMocks.setLiveViewingProjectEnabled.mockImplementation(async () => {
+    class StubEventSource {
+      readonly close = vi.fn();
+      addEventListener() {}
+      removeEventListener() {}
+    }
+    const eventSourceSpy = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(StubEventSource as never);
+    try {
+      resetState();
       queryState.settingData = {
         setting: {
           projectId: PROJECT_ID,
-          enabled: true,
-          updatedBy: OWNER_ID,
-          updatedAtMs: NonNegativeInt.make(1_765_000_020_000),
+          enabled: false,
+          updatedBy: null,
+          updatedAtMs: NonNegativeInt.make(0),
         },
       };
-      return AsyncResult.success({
-        setting: queryState.settingData.setting,
-        terminatedSessionCount: 0,
+      queryState.sessionData = {
+        session: makeSession("active"),
+      };
+
+      rpcMocks.setLiveViewingProjectEnabled.mockImplementation(async () => {
+        queryState.settingData = {
+          setting: {
+            projectId: PROJECT_ID,
+            enabled: true,
+            updatedBy: OWNER_ID,
+            updatedAtMs: NonNegativeInt.make(1_765_000_020_000),
+          },
+        };
+        return AsyncResult.success({
+          setting: queryState.settingData.setting,
+          terminatedSessionCount: 0,
+        });
       });
-    });
 
-    await using screen = await render(
-      <FactoryLiveViewingSlot
-        environmentId={ENV_ID}
-        projectId={PROJECT_ID}
-        runId={RUN_ID}
-        sessionId={SESSION_ID}
-        actorRoles={["owner"]}
-        activityEntries={SAMPLE_ACTIVITY}
-        baseUrl="http://127.0.0.1:4040"
-      />,
-    );
+      await using screen = await render(
+        <FactoryLiveViewingSlot
+          environmentId={ENV_ID}
+          projectId={PROJECT_ID}
+          runId={RUN_ID}
+          sessionId={SESSION_ID}
+          actorRoles={["owner"]}
+          activityEntries={SAMPLE_ACTIVITY}
+          baseUrl="http://127.0.0.1:4040"
+        />,
+      );
 
-    // Zero RPC calls while collapsed.
-    expect(queryState.totalCalls).toBe(0);
+      // Zero RPC calls while collapsed.
+      expect(queryState.totalCalls).toBe(0);
 
-    // Expand slot and enable live viewing for this project.
-    await userEvent.click(screen.getByTestId("factory-live-viewing-toggle"));
-    await expect.element(screen.getByTestId("lv-disabled-state")).toBeVisible();
-    await userEvent.click(screen.getByTestId("lv-project-toggle"));
+      // Expand slot and enable live viewing for this project.
+      await userEvent.click(screen.getByTestId("factory-live-viewing-toggle"));
+      await expect.element(screen.getByTestId("lv-disabled-state")).toBeVisible();
+      await userEvent.click(screen.getByTestId("lv-project-toggle"));
 
-    await vi.waitFor(() => expect(rpcMocks.setLiveViewingProjectEnabled).toHaveBeenCalledTimes(1));
-    await expect
-      .element(screen.getByTestId("lv-project-status-badge"))
-      .toHaveTextContent("Enabled for project");
-    await expect.element(screen.getByTestId("lv-media-viewport")).toBeVisible();
-    await expect
-      .element(screen.getByTestId("lv-network-path-badge"))
-      .toHaveTextContent("Relayed (relayed)");
-    await expect.element(screen.getByTestId("lv-activity-panel")).toBeVisible();
-    expect(queryState.sessionQueryCalls).toBeGreaterThan(0);
+      await vi.waitFor(() =>
+        expect(rpcMocks.setLiveViewingProjectEnabled).toHaveBeenCalledTimes(1),
+      );
+      await expect
+        .element(screen.getByTestId("lv-project-status-badge"))
+        .toHaveTextContent("Enabled for project");
+      await expect.element(screen.getByTestId("lv-media-viewport")).toBeVisible();
+      await expect
+        .element(screen.getByTestId("lv-network-path-badge"))
+        .toHaveTextContent("Relayed (relayed)");
+      await expect.element(screen.getByTestId("lv-activity-panel")).toBeVisible();
+      expect(queryState.sessionQueryCalls).toBeGreaterThan(0);
 
-    // Simulate stream drop into LV-4 disconnected_fallback and verify last timestamped frame + activity panel.
-    queryState.sessionData = {
-      session: makeSession("disconnected_fallback", {
-        lastFrame: {
-          ...SAMPLE_FRAME,
-          isFallbackFrame: true,
-        },
-      }),
-    };
-    queryState.notify();
+      // Simulate stream drop into LV-4 disconnected_fallback and verify last timestamped frame + activity panel.
+      queryState.sessionData = {
+        session: makeSession("disconnected_fallback", {
+          lastFrame: {
+            ...SAMPLE_FRAME,
+            isFallbackFrame: true,
+          },
+        }),
+      };
+      queryState.notify();
 
-    await expect.element(screen.getByTestId("lv-last-frame-fallback")).toBeVisible();
-    await expect
-      .element(screen.getByTestId("lv-fallback-badge"))
-      .toHaveTextContent("Fallback · Not live");
-    await expect.element(screen.getByTestId("lv-last-frame-timestamp")).toBeVisible();
-    await expect.element(screen.getByTestId("lv-fallback-frame-image")).toBeVisible();
-    await expect.element(screen.getByTestId("lv-activity-panel")).toBeVisible();
-    await expect.element(screen.getByTestId("lv-activity-entry-slot-act-1")).toBeVisible();
+      await expect.element(screen.getByTestId("lv-last-frame-fallback")).toBeVisible();
+      await expect
+        .element(screen.getByTestId("lv-fallback-badge"))
+        .toHaveTextContent("Fallback · Not live");
+      await expect.element(screen.getByTestId("lv-last-frame-timestamp")).toBeVisible();
+      await expect.element(screen.getByTestId("lv-fallback-frame-image")).toBeVisible();
+      await expect.element(screen.getByTestId("lv-activity-panel")).toBeVisible();
+      await expect.element(screen.getByTestId("lv-activity-entry-slot-act-1")).toBeVisible();
+    } finally {
+      eventSourceSpy.mockRestore();
+    }
   });
 });

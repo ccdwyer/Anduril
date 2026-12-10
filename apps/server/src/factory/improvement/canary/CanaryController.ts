@@ -16,6 +16,7 @@ import {
   WorkflowDefId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -89,7 +90,38 @@ export interface CanaryControllerOptions {
    * is absent. Production MUST fail closed (`false` / omitted; see S4-23).
    */
   readonly allowMissingRolePolicyForTests?: boolean;
+  /**
+   * R2-S4-15: When `true`, `startCanary` fails closed with `unimplemented` if the authoritative
+   * Milestone D store port (`PromptTemplateStorePort` / `WorkflowDefinitionStorePort`) for the
+   * proposal's target kind is not mounted. Production `FRuntime` sets `true`.
+   */
+  readonly requireTargetStore?: boolean;
+  /**
+   * R2-S4-26: Forwarded to `OwnerReviewGate` — when `false` / omitted, self-approval is rejected.
+   */
+  readonly allowSelfApproval?: boolean;
 }
+
+export interface PromoteCanaryInput {
+  readonly rolloutId: CanaryRolloutId;
+  readonly actorId: SteeringAuthorId;
+  readonly nowMs?: number;
+}
+
+export type CanaryControllerServiceShape = CanaryVersionOverridePort["Service"] & {
+  /**
+   * R2-S4-08: Completes an active canary rollout with zero false passes by setting
+   * `status = 'promoted'`, releasing the active lock so future versions/canaries can proceed.
+   */
+  readonly promoteCanary: (
+    input: PromoteCanaryInput,
+  ) => Effect.Effect<CanaryRolloutState, FactoryImprovementError>;
+};
+
+export class CanaryControllerService extends Context.Service<
+  CanaryControllerService,
+  CanaryControllerServiceShape
+>()("t3/factory/improvement/canary/CanaryController/CanaryControllerService") {}
 
 interface CanaryRolloutRow {
   readonly rollout_id: string;
@@ -194,7 +226,13 @@ const rowToRolloutState = Effect.fn("CanaryController.rowToRolloutState")(functi
   } satisfies CanaryRolloutState;
 });
 
-const make = Effect.fn("CanaryController.make")(function* (options: CanaryControllerOptions = {}) {
+const makeCanaryController = Effect.fn("CanaryController.make")(function* (
+  options: CanaryControllerOptions = {},
+): Effect.fn.Return<
+  CanaryControllerServiceShape,
+  never,
+  SqlClient.SqlClient | ProposalStorePort | DataSplitPort | OfflineEvalPort
+> {
   const sql = yield* SqlClient.SqlClient;
   const proposalStore = yield* ProposalStorePort;
   const dataSplit = yield* DataSplitPort;
@@ -396,12 +434,49 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
       return Option.none();
     }
 
+    // R2-S4-08: Promoted rollouts are complete and must not pin the canary project.
+    if (row.status === "promoted") {
+      return Option.none();
+    }
+
     const rollbackPointer = yield* parseRollbackPointerOrFail(
       row.rollback_pointer_json,
       row.rollout_id,
     );
 
     if (row.status === "auto_rolled_back" || row.status === "manual_rolled_back") {
+      // R2-S4-08: Ignore a rolled-back rollout once a version newer than both the rollback target
+      // and the rolled-back candidate has been published on the canary project.
+      const supersededThreshold = Math.max(rollbackPointer.previousVersion, row.candidate_version);
+      if (targetKind === "prompt_template") {
+        const promptStoreOpt = Option.orElse(
+          yield* Effect.serviceOption(PromptTemplateStorePort),
+          () => constructedPromptTemplateStore,
+        );
+        const templateIdOpt = decodePromptTemplateId(targetRef.trim());
+        if (Option.isSome(promptStoreOpt) && Option.isSome(templateIdOpt)) {
+          const versions = yield* promptStoreOpt.value
+            .listVersions(projectId, templateIdOpt.value)
+            .pipe(Effect.orElseSucceed(() => []));
+          if (versions.some((v) => v.version > supersededThreshold)) {
+            return Option.none();
+          }
+        }
+      } else if (targetKind === "workflow_default") {
+        const workflowStoreOpt = Option.orElse(
+          yield* Effect.serviceOption(WorkflowDefinitionStorePort),
+          () => constructedWorkflowDefStore,
+        );
+        if (Option.isSome(workflowStoreOpt)) {
+          const versions = yield* workflowStoreOpt.value
+            .listVersions(projectId, WorkflowDefId.make(targetRef.trim()))
+            .pipe(Effect.orElseSucceed(() => []));
+          if (versions.some((v) => v.definition.version > supersededThreshold)) {
+            return Option.none();
+          }
+        }
+      }
+
       return Option.some<CanaryOverrideResolution>({
         rolloutId: CanaryRolloutId.make(row.rollout_id),
         proposalId: row.proposal_id as ProposalId,
@@ -567,7 +642,16 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
         yield* Effect.serviceOption(PromptTemplateStorePort),
         () => constructedPromptTemplateStore,
       );
-      if (Option.isSome(promptStoreOpt)) {
+      if (Option.isNone(promptStoreOpt)) {
+        if (options.requireTargetStore === true) {
+          return yield* new FactoryImprovementError({
+            reason: "unimplemented",
+            projectId: input.projectId,
+            message:
+              "PromptTemplateStorePort is not mounted; refusing to start prompt_template canary without store verification.",
+          });
+        }
+      } else {
         const templateIdOpt = decodePromptTemplateId(proposal.targetRef.trim());
         if (Option.isNone(templateIdOpt)) {
           return yield* new FactoryImprovementError({
@@ -577,7 +661,8 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
           });
         }
         const templateId = templateIdOpt.value;
-        let versions = yield* promptStoreOpt.value
+        // R2-S4-09: Validate strictly against the canary project's stored versions only.
+        const versions = yield* promptStoreOpt.value
           .listVersions(input.canaryProjectId, templateId)
           .pipe(
             Effect.mapError(
@@ -589,18 +674,6 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
                 }),
             ),
           );
-        if (versions.length === 0 && input.canaryProjectId !== input.projectId) {
-          versions = yield* promptStoreOpt.value.listVersions(input.projectId, templateId).pipe(
-            Effect.mapError(
-              (err) =>
-                new FactoryImprovementError({
-                  reason: "store",
-                  projectId: input.projectId,
-                  message: `Failed reading prompt template versions for ${templateId}: ${err.message}`,
-                }),
-            ),
-          );
-        }
 
         const expectedProposalSha = expectedProposalCandidateSha256(proposal);
 
@@ -718,10 +791,20 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
         yield* Effect.serviceOption(WorkflowDefinitionStorePort),
         () => constructedWorkflowDefStore,
       );
-      if (Option.isSome(workflowStoreOpt)) {
+      if (Option.isNone(workflowStoreOpt)) {
+        if (options.requireTargetStore === true) {
+          return yield* new FactoryImprovementError({
+            reason: "unimplemented",
+            projectId: input.projectId,
+            message:
+              "WorkflowDefinitionStorePort is not mounted; refusing to start workflow_default canary without store verification.",
+          });
+        }
+      } else {
         const workflowId = WorkflowDefId.make(proposal.targetRef.trim());
-        let targetProjectId = input.canaryProjectId;
-        let activeOpt = yield* workflowStoreOpt.value
+        // R2-S4-09: Validate strictly against the canary project's published workflow only.
+        const targetProjectId = input.canaryProjectId;
+        const activeOpt = yield* workflowStoreOpt.value
           .getPublished(targetProjectId, workflowId)
           .pipe(
             Effect.mapError(
@@ -733,19 +816,6 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
                 }),
             ),
           );
-        if (Option.isNone(activeOpt) && input.canaryProjectId !== input.projectId) {
-          targetProjectId = input.projectId;
-          activeOpt = yield* workflowStoreOpt.value.getPublished(targetProjectId, workflowId).pipe(
-            Effect.mapError(
-              (err) =>
-                new FactoryImprovementError({
-                  reason: "store",
-                  projectId: input.projectId,
-                  message: `Failed reading published workflow "${workflowId}": ${err.message}`,
-                }),
-            ),
-          );
-        }
         if (Option.isNone(activeOpt)) {
           return yield* new FactoryImprovementError({
             reason: "invalid_input",
@@ -1027,7 +1097,8 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
       });
     }
 
-    yield* assertCanManualRollback(ProjectId.make(existingRow.project_id), actorId);
+    // R2-S4-23: Authorize manual rollback against the canary project where the rollout runs.
+    yield* assertCanManualRollback(ProjectId.make(existingRow.canary_project_id), actorId);
 
     const updatedState = yield* sql
       .withTransaction(
@@ -1088,6 +1159,103 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
     return updatedState;
   });
 
+  const promoteCanary: CanaryControllerServiceShape["promoteCanary"] = Effect.fn(
+    "CanaryController.promoteCanary",
+  )(function* (input: PromoteCanaryInput) {
+    const endedAtMs = yield* currentTimeMs(input.nowMs);
+    const existingRows = yield* sql<CanaryRolloutRow>`
+      SELECT
+        rollout_id, project_id, proposal_id, canary_project_id, target_kind, target_ref,
+        candidate_version, candidate_content_sha256, status, rollback_pointer_json,
+        false_pass_count, run_count, rollback_reason, started_at_ms, ended_at_ms
+      FROM factory_canary_rollouts
+      WHERE rollout_id = ${input.rolloutId}
+      LIMIT 1
+    `.pipe(Effect.mapError(mapStoreError("Load canary rollout for promotion")));
+
+    const existingRow = existingRows[0];
+    if (existingRow === undefined) {
+      return yield* new FactoryImprovementError({
+        reason: "not_found",
+        message: `Canary rollout ${input.rolloutId} not found.`,
+      });
+    }
+
+    const canaryProjectId = ProjectId.make(existingRow.canary_project_id);
+    const proposalProjectId = ProjectId.make(existingRow.project_id);
+    yield* assertHasOwnerOrOperatorRole(canaryProjectId, input.actorId, "promote canary rollout");
+    if (proposalProjectId !== canaryProjectId) {
+      yield* assertHasOwnerOrOperatorRole(
+        proposalProjectId,
+        input.actorId,
+        "promote canary rollout",
+      );
+    }
+
+    const promotedState = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<CanaryRolloutRow>`
+            SELECT
+              rollout_id, project_id, proposal_id, canary_project_id, target_kind, target_ref,
+              candidate_version, candidate_content_sha256, status, rollback_pointer_json,
+              false_pass_count, run_count, rollback_reason, started_at_ms, ended_at_ms
+            FROM factory_canary_rollouts
+            WHERE rollout_id = ${input.rolloutId}
+            LIMIT 1
+          `;
+          const currentRow = rows[0];
+          if (currentRow === undefined) {
+            return yield* new FactoryImprovementError({
+              reason: "not_found",
+              message: `Canary rollout ${input.rolloutId} not found.`,
+            });
+          }
+          if (currentRow.status !== "active") {
+            return yield* new FactoryImprovementError({
+              reason: "canary_already_closed",
+              projectId: canaryProjectId,
+              message: `Canary rollout ${input.rolloutId} is already ${currentRow.status}.`,
+            });
+          }
+          if (currentRow.false_pass_count > 0) {
+            return yield* new FactoryImprovementError({
+              reason: "eval_not_passed",
+              projectId: canaryProjectId,
+              message: `Cannot promote canary rollout ${input.rolloutId} with ${currentRow.false_pass_count} false pass(es).`,
+            });
+          }
+
+          yield* sql`
+            UPDATE factory_canary_rollouts
+            SET status = 'promoted',
+                ended_at_ms = ${endedAtMs}
+            WHERE rollout_id = ${input.rolloutId}
+          `;
+
+          const currentState = yield* rowToRolloutState(currentRow);
+          return {
+            ...currentState,
+            status: "promoted",
+            endedAtMs,
+          } satisfies CanaryRolloutState;
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("Promote canary rollout", canaryProjectId)));
+
+    yield* appendAuditEvent({
+      actorId: input.actorId,
+      projectId: promotedState.canaryProjectId,
+      category: "authoring",
+      entityId: promotedState.rolloutId,
+      summary: `Promoted canary ${promotedState.rolloutId} for ${promotedState.rollbackPointer.targetKind}:${promotedState.rollbackPointer.targetRef} v${promotedState.candidateVersion}`,
+      payloadDigestInput: `${promotedState.rolloutId}|promoted|${promotedState.candidateVersion}|${promotedState.candidateContentSha256}`,
+      createdAtMs: endedAtMs,
+    });
+
+    return promotedState;
+  });
+
   const getRollout: CanaryVersionOverridePort["Service"]["getRollout"] = Effect.fn(
     "CanaryController.getRollout",
   )(function* (rolloutId) {
@@ -1105,15 +1273,17 @@ const make = Effect.fn("CanaryController.make")(function* (options: CanaryContro
     return Option.some(yield* rowToRolloutState(rows[0]));
   });
 
-  return CanaryVersionOverridePort.of({
+  const service: CanaryControllerServiceShape = {
     resolveOverride,
     recordOwnerDecision: ownerGate.recordOwnerDecision,
     getOwnerDecision: ownerGate.getOwnerDecision,
     startCanary,
     recordCanaryVerdict,
     rollback,
+    promoteCanary,
     getRollout,
-  });
+  };
+  return service;
 });
 
 export const layerWith = (
@@ -1122,7 +1292,28 @@ export const layerWith = (
   CanaryVersionOverridePort,
   never,
   SqlClient.SqlClient | ProposalStorePort | DataSplitPort | OfflineEvalPort
-> => Layer.effect(CanaryVersionOverridePort, make(options));
+> =>
+  Layer.effect(
+    CanaryVersionOverridePort,
+    makeCanaryController(options).pipe(Effect.map((s) => CanaryVersionOverridePort.of(s))),
+  );
+
+export const layerWithController = (
+  options?: CanaryControllerOptions,
+): Layer.Layer<
+  CanaryControllerService | CanaryVersionOverridePort,
+  never,
+  SqlClient.SqlClient | ProposalStorePort | DataSplitPort | OfflineEvalPort
+> =>
+  Layer.effectContext(
+    makeCanaryController(options).pipe(
+      Effect.map((service) =>
+        Context.make(CanaryControllerService, service).pipe(
+          Context.add(CanaryVersionOverridePort, CanaryVersionOverridePort.of(service)),
+        ),
+      ),
+    ),
+  );
 
 export const layer: Layer.Layer<
   CanaryVersionOverridePort,

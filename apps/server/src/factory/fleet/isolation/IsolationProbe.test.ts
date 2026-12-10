@@ -286,4 +286,39 @@ describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () 
       }
     }),
   );
+
+  it.effect(
+    "R2-S2-13: teardownInteractiveSlot wipes ONLY the target slot dir and never destroys other projects' interactive workspaces",
+    () =>
+      Effect.gen(function* () {
+        const rootDir = makeTempRoot();
+        try {
+          const probe = makeIsolationProbe({
+            rootDir,
+            hostOs: "macos",
+            adapter: makeFakeAdapter({ platform: "darwin" }),
+          });
+
+          const alphaBoundary = yield* probe.prepareProjectBoundary(PROJECT_ALPHA, "interactive");
+          const betaBoundary = yield* probe.prepareProjectBoundary(PROJECT_BETA, "interactive");
+          const alphaMarker = NodePath.join(alphaBoundary.workspaceDir, "active-session.txt");
+          const betaMarker = NodePath.join(betaBoundary.workspaceDir, "active-session.txt");
+          NodeFS.writeFileSync(alphaMarker, "alpha-in-use");
+          NodeFS.writeFileSync(betaMarker, "beta-in-use");
+
+          const slotDir = NodePath.join(rootDir, "slots", "mac-01_interactive_1");
+          NodeFS.mkdirSync(NodePath.join(slotDir, "tmp"), { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(slotDir, "tmp", "scratch.txt"), "wipe-me");
+
+          const report = yield* probe.teardownInteractiveSlot(SLOT_MAC_1);
+          assert.isTrue(report.clean);
+          assert.isFalse(NodeFS.existsSync(NodePath.join(slotDir, "tmp")));
+          // Other projects' active interactive workspaces MUST remain intact!
+          assert.isTrue(NodeFS.existsSync(alphaMarker));
+          assert.isTrue(NodeFS.existsSync(betaMarker));
+        } finally {
+          NodeFS.rmSync(rootDir, { recursive: true, force: true });
+        }
+      }),
+  );
 });

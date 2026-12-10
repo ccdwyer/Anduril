@@ -256,4 +256,129 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
         (tmpDir) => Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
       ),
   );
+
+  it.effect(
+    "R2-S3-05: captures flat evidenceDir artifacts, SnapshotStore <runDir>/<sha>.png frames, and encrypted vault; restores real layouts and blocks in-place DB overwrite unless offlineConfirmed",
+    () =>
+      Effect.acquireUseRelease(
+        Effect.sync(makeTempDir),
+        (tmpDir) => {
+          const recoveryGuard = makeFakeReadOnlyRecoveryGuardPort();
+          const testLayer = Layer.mergeAll(
+            backupCreatorLayer,
+            restoreVerifierLayer.pipe(Layer.provide(recoveryGuard.layer)),
+          );
+
+          return Effect.gen(function* () {
+            const creator = yield* BackupBundleCreator;
+            const verifier = yield* RestoreVerifier;
+
+            const srcDbPath = NodePath.join(tmpDir, "statev2.sqlite");
+            const srcEvidenceDir = NodePath.join(tmpDir, "src-evidence");
+            const srcSnapshotsDir = NodePath.join(tmpDir, "src-snapshots");
+            const srcVaultPath = NodePath.join(tmpDir, "factory-vault.enc.json");
+            const bundleDir = NodePath.join(tmpDir, "bundle-real-layout");
+
+            NodeFS.mkdirSync(srcEvidenceDir, { recursive: true });
+            NodeFS.mkdirSync(NodePath.join(srcSnapshotsDir, "run_42"), { recursive: true });
+
+            const artBytes = new TextEncoder().encode("real-artifact-screenshot-bytes");
+            const artSha = sha256Hex(artBytes);
+            NodeFS.writeFileSync(NodePath.join(srcEvidenceDir, artSha), artBytes);
+
+            const snapBytes = new TextEncoder().encode("real-ambient-snapshot-png");
+            const snapSha = sha256Hex(snapBytes);
+            const snapRelPath = NodePath.join("run_42", `${snapSha}.png`);
+            NodeFS.writeFileSync(NodePath.join(srcSnapshotsDir, snapRelPath), snapBytes);
+
+            const vaultContent = JSON.stringify({
+              v: 1,
+              ivHex: "aa",
+              tagHex: "bb",
+              ciphertextHex: "cc",
+            });
+            NodeFS.writeFileSync(srcVaultPath, vaultContent, { mode: 0o600 });
+
+            const db = new NodeSqlite.DatabaseSync(srcDbPath);
+            try {
+              db.exec("PRAGMA journal_mode = WAL;");
+              db.exec(`
+                CREATE TABLE factory_evidence_artifacts (
+                  artifact_id TEXT PRIMARY KEY NOT NULL,
+                  content_sha256 TEXT NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE factory_snapshots (
+                  snapshot_id TEXT PRIMARY KEY NOT NULL,
+                  frame_sha256 TEXT NOT NULL,
+                  rel_path TEXT NOT NULL
+                ) WITHOUT ROWID;
+                INSERT INTO factory_evidence_artifacts VALUES ('art-real-1', '${artSha}');
+                INSERT INTO factory_snapshots VALUES ('snap-real-1', '${snapSha}', '${snapRelPath}');
+              `);
+            } finally {
+              db.close();
+            }
+
+            const created = yield* creator.createBundle({
+              dbPath: srcDbPath,
+              bundleDir,
+              backupId: BackupId.make("bkp-real-layout-1"),
+              evidenceDir: srcEvidenceDir,
+              snapshotsDir: srcSnapshotsDir,
+              vaultPath: srcVaultPath,
+              createdAtMs: 50_000,
+            });
+            assert.strictEqual(created.manifest.blobs.length, 2);
+            assert.strictEqual(created.manifest.vaultFile, "factory-vault.enc.json");
+            assert.isDefined(created.manifest.vaultSha256);
+
+            // Safety guard: refuses overwriting an existing DB in-place without offlineConfirmed: true
+            const inPlaceErr = yield* Effect.flip(
+              verifier.restoreFromBundle({
+                bundleDir,
+                targetDbPath: srcDbPath,
+              }),
+            );
+            assert.strictEqual(inPlaceErr.reason, "db_in_use");
+
+            // Restore into target evidenceDir (flat), snapshotsDir (<runDir>/<sha>.png), and vaultPath
+            const targetDbPath = NodePath.join(tmpDir, "restored", "statev2.sqlite");
+            const targetEvidenceDir = NodePath.join(tmpDir, "restored", "evidence");
+            const targetSnapshotsDir = NodePath.join(tmpDir, "restored", "snapshots");
+            const targetVaultPath = NodePath.join(tmpDir, "restored", "factory-vault.enc.json");
+
+            const restored = yield* verifier.restoreFromBundle({
+              bundleDir,
+              targetDbPath,
+              targetEvidenceDir,
+              targetSnapshotsDir,
+              targetVaultPath,
+              enteredAtMs: 60_000,
+            });
+            assert.strictEqual(restored.restoredBlobCount, 2);
+            assert.isTrue(restored.vaultRestored);
+            assert.deepStrictEqual(
+              new Uint8Array(NodeFS.readFileSync(NodePath.join(targetEvidenceDir, artSha))),
+              artBytes,
+            );
+            assert.deepStrictEqual(
+              new Uint8Array(NodeFS.readFileSync(NodePath.join(targetSnapshotsDir, snapRelPath))),
+              snapBytes,
+            );
+            assert.strictEqual(NodeFS.readFileSync(targetVaultPath, "utf8"), vaultContent);
+            assert.strictEqual(NodeFS.statSync(targetVaultPath).mode & 0o777, 0o600);
+
+            // In-place overwrite succeeds ONLY when offlineConfirmed: true
+            const offlineOverwrite = yield* verifier.restoreFromBundle({
+              bundleDir,
+              targetDbPath,
+              offlineConfirmed: true,
+              enteredAtMs: 70_000,
+            });
+            assert.strictEqual(offlineOverwrite.backupId, BackupId.make("bkp-real-layout-1"));
+          }).pipe(Effect.provide(testLayer));
+        },
+        (tmpDir) => Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+      ),
+  );
 });

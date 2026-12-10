@@ -94,7 +94,7 @@ describe("OwnerReviewGate (F-8)", () => {
           candidatePatchJson: { retryDelayMs: 500 },
           sourceRunIds: [FactoryRunId.make("run-f1")],
           requestedScope: "single_project",
-          createdBy: OWNER,
+          createdBy: PM,
           nowMs: 2_000,
         });
 
@@ -297,6 +297,81 @@ describe("OwnerReviewGate (F-8)", () => {
         const auditEvents = yield* audit.query({ category: "approval", projectId: PROJECT_A });
         assert.strictEqual(auditEvents.length, 1);
         assert.strictEqual(auditEvents[0]?.entityId, singleScopeProposal.proposalId);
+
+        // R2-S4-26: Owner cannot self-approve a proposal they authored themselves.
+        const selfAuthoredProposal = yield* proposalStore.createProposal({
+          projectId: PROJECT_A,
+          clusterId: FailureClusterId.make("cluster:self"),
+          splitManifestId: split.splitManifestId,
+          targetKind: "prompt_template",
+          targetRef: "verifier",
+          candidatePatchJson: { retryDelayMs: 750 },
+          sourceRunIds: [FactoryRunId.make("run-f1")],
+          requestedScope: "single_project",
+          createdBy: OWNER,
+          nowMs: 6_500,
+        });
+        casesByProposal.set(selfAuthoredProposal.proposalId, [
+          {
+            caseId: "run-e1",
+            baselinePassed: false,
+            candidatePassed: true,
+            groundTruthPassed: true,
+            baselineCostUsd: 1.0,
+            candidateCostUsd: 0.9,
+          },
+          {
+            caseId: "run-e2",
+            baselinePassed: true,
+            candidatePassed: true,
+            groundTruthPassed: true,
+            baselineCostUsd: 1.0,
+            candidateCostUsd: 0.9,
+          },
+          {
+            caseId: "run-e3",
+            baselinePassed: true,
+            candidatePassed: true,
+            groundTruthPassed: true,
+            baselineCostUsd: 1.0,
+            candidateCostUsd: 0.9,
+          },
+          {
+            caseId: "run-e4",
+            baselinePassed: true,
+            candidatePassed: true,
+            groundTruthPassed: true,
+            baselineCostUsd: 1.0,
+            candidateCostUsd: 0.9,
+          },
+          {
+            caseId: "run-e5",
+            baselinePassed: true,
+            candidatePassed: true,
+            groundTruthPassed: true,
+            baselineCostUsd: 1.0,
+            candidateCostUsd: 0.9,
+          },
+        ]);
+        const selfEval = yield* evaluator.evaluateProposal({
+          proposalId: selfAuthoredProposal.proposalId,
+          minRequiredCases: 5,
+          nowMs: 6_600,
+        });
+        const selfApproveErr = yield* Effect.flip(
+          gate.recordOwnerDecision({
+            projectId: PROJECT_A,
+            proposalId: selfAuthoredProposal.proposalId,
+            evalId: selfEval.evalId,
+            ownerId: OWNER,
+            decision: "approve",
+            allowedScope: "single_project",
+            rationale: "Attempt self-approval",
+            nowMs: 6_700,
+          }),
+        );
+        assert.strictEqual(selfApproveErr.reason, "not_permitted");
+
         assert.isDefined(ownerReviewGateLayerWith);
       }).pipe(Effect.provide(fullLayer));
     },

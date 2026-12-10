@@ -163,6 +163,34 @@ const make = Effect.gen(function* () {
         yield* requireProjectAccess(session, input.projectId, "read_request");
       }
 
+      // R2-S2-21: When a non-global caller lists without `projectId`, apply ACL filtering BEFORE
+      // applying `limit` so foreign-project items never crowd out the caller's visible work items.
+      const needsPostAclFilter =
+        principal !== null && !principal.globalOperator && input.projectId === undefined;
+
+      if (needsPostAclFilter) {
+        const visibleProjectIds = Object.entries(principal.rolesByProject)
+          .filter(([, roles]) => roles !== undefined && roles.length > 0)
+          .map(([projectId]) => projectId);
+        if (visibleProjectIds.length === 0) {
+          return { workItems: [] };
+        }
+        const allMatching = yield* store
+          .listWorkItems({
+            ...(input.source === undefined ? {} : { source: input.source }),
+            ...(input.severity === undefined ? {} : { severity: input.severity }),
+          })
+          .pipe(Effect.mapError(mapStoreError));
+        const visibleSet = new Set<string>(visibleProjectIds);
+        const visible = allMatching.filter((item) => visibleSet.has(item.projectId));
+        return {
+          workItems:
+            input.limit === undefined
+              ? visible
+              : visible.slice(0, Math.max(0, Math.trunc(input.limit))),
+        };
+      }
+
       const workItems = yield* store
         .listWorkItems({
           ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
@@ -172,14 +200,7 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(mapStoreError));
 
-      if (principal === null || principal.globalOperator) {
-        return { workItems: [...workItems] };
-      }
-      const visible = workItems.filter((item) => {
-        const roles = principal.rolesByProject[item.projectId];
-        return roles !== undefined && roles.length > 0;
-      });
-      return { workItems: visible };
+      return { workItems: [...workItems] };
     },
   );
 

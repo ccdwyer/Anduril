@@ -16,6 +16,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { makeFakeAuditLogPort, makeFakeOrgRolePolicyPort } from "../e/fakes/FakeEPorts.ts";
 import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
 import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import * as OrgRolePolicyEngine from "../org/policies/OrgRolePolicyEngine.ts";
@@ -462,6 +463,70 @@ describe("DecisionMemoryStore (F-1)", () => {
           ),
         );
         assert.isTrue(Exit.isFailure(rehomeExit));
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S4-14 & R2-S4-21: preserves project_restricted on re-index conflict and appends AuditLogPort events for toggle and protection changes",
+    () => {
+      const ownerId = SteeringAuthorId.make("owner-audit");
+      const orgPolicy = makeFakeOrgRolePolicyPort();
+      orgPolicy.setActorRoles(PROJECT_ALPHA, ownerId, ["owner"]);
+      const auditLog = makeFakeAuditLogPort();
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const storeLayer = memoryStoreLayerWith({ now: () => 50_000 }).pipe(
+        Layer.provide(Layer.mergeAll(sqlite, orgPolicy.layer, auditLog.layer)),
+      );
+      const testLayer = Layer.mergeAll(sqlite, orgPolicy.layer, auditLog.layer, storeLayer);
+
+      return Effect.gen(function* () {
+        yield* runMemoryMigrations();
+        const store = yield* DecisionMemoryStore;
+        const decId = SteeringDecisionId.make("dec-preserve-prot");
+
+        yield* store.indexDecision(
+          makeDecision({
+            decisionId: decId,
+            projectId: PROJECT_ALPHA,
+            rationale: "Initially standard decision",
+            protectionLevel: "project_standard",
+          }),
+        );
+
+        yield* store.setProtection({
+          projectId: PROJECT_ALPHA,
+          decisionId: decId,
+          level: "project_restricted",
+          actorId: ownerId,
+          actorRoles: ["owner"],
+        });
+
+        // R2-S4-21: Re-indexing with project_standard MUST preserve project_restricted!
+        const reindexed = yield* store.indexDecision(
+          makeDecision({
+            decisionId: decId,
+            projectId: PROJECT_ALPHA,
+            rationale: "Updated rationale",
+            protectionLevel: "project_standard",
+          }),
+        );
+        assert.strictEqual(reindexed.protectionLevel, "project_restricted");
+        const loaded = yield* store.getDecision(PROJECT_ALPHA, decId);
+        assert.strictEqual(Option.getOrThrow(loaded).protectionLevel, "project_restricted");
+
+        // R2-S4-14: setProjectEnabled requires actorId when OrgRolePolicyPort is mounted & writes audit log.
+        const missingActorExit = yield* Effect.exit(store.setProjectEnabled(PROJECT_ALPHA, false));
+        assert.isTrue(Exit.isFailure(missingActorExit));
+
+        yield* store.setProjectEnabled(PROJECT_ALPHA, false, ownerId);
+        const events = yield* auditLog.service.query({
+          projectId: PROJECT_ALPHA,
+          category: "retention",
+        });
+        assert.strictEqual(events.length, 2);
+        assert.isTrue(events.some((e) => e.entityId === decId));
+        assert.isTrue(events.some((e) => e.entityId === PROJECT_ALPHA));
       }).pipe(Effect.provide(testLayer));
     },
   );

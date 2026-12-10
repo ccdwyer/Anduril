@@ -1,10 +1,17 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Join durable evidence/snapshot/vault paths under stateDir.
+import * as NodePath from "node:path";
+
+import { ProjectId } from "@t3tools/contracts";
 import * as Config from "effect/Config";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as Schedule from "effect/Schedule";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../config.ts";
+import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as AuditLogStore from "../ops/audit/AuditLogStore.ts";
 import * as ComplianceRpc from "../ops/audit/ComplianceRpc.ts";
@@ -31,13 +38,24 @@ import * as EGateways from "./ports/EGateways.ts";
 import { OrgRolePolicyPort } from "./ports/OrgRolePolicyPort.ts";
 import type { DeletionHooksPort } from "./ports/RetentionDeletionPort.ts";
 
+export interface ERetentionSweepSchedulerOptions {
+  /** Whether the periodic retention sweep fiber runs automatically (default: enabled when T3CODE_FACTORY=1). */
+  readonly enabled?: boolean;
+  /** Interval between automatic retention sweeps in ms (default: 3_600_000 = 1 hour). */
+  readonly intervalMs?: number;
+}
+
 export interface ERuntimeOptions {
   readonly stateDir?: string;
+  readonly auditLogStore?: AuditLogStore.AuditLogStoreOptions;
   readonly orgRolePolicyEngine?: OrgRolePolicyEngine.OrgRolePolicyEngineOptions;
   readonly credentialVault?: CredentialVaultManager.CredentialVaultManagerOptions;
   readonly budgetTracker?: BudgetTracker.BudgetTrackerOptions;
   readonly orgRpc?: OrgRpc.OrgRpcOptions;
+  readonly cascadingDeleter?: CascadingDeleter.CascadingDeleterOptions;
   readonly retentionSweeper?: RetentionSweeper.RetentionSweeperOptions;
+  readonly backupBundleCreator?: BackupBundleCreator.BackupBundleCreatorOptions;
+  readonly retentionSweepScheduler?: ERetentionSweepSchedulerOptions;
   readonly harnessCapabilityPolicy?: HarnessCapabilityPolicy.HarnessCapabilityPolicyOptions;
   readonly blobStorageBackend?: Layer.Layer<BlobStorageBackendPort>;
   readonly deletionHooks?: Layer.Layer<DeletionHooksPort>;
@@ -102,14 +120,40 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
       ),
     ),
   );
-
-  // Builder 2: Audit log (foundational — consumed optionally by Builder 1 & Builder 2 services)
-  const layerAuditLog: Layer.Layer<AuditLogPort, never, SqlClient.SqlClient> = Layer.unwrap(
-    Effect.serviceOption(AuditLogPort).pipe(
+  const layerAmbientArtifactStore = Layer.unwrap(
+    Effect.serviceOption(ArtifactStorePort).pipe(
       Effect.map((opt) =>
-        Option.isSome(opt) ? Layer.succeed(AuditLogPort, opt.value) : AuditLogStore.layer,
+        Option.isSome(opt) ? Layer.succeed(ArtifactStorePort, opt.value) : Layer.empty,
       ),
     ),
+  );
+
+  const resolveStateDir = Effect.gen(function* () {
+    const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const envStateDirOpt = yield* Config.option(Config.String("T3_FACTORY_STATE_DIR")).pipe(
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+    return (
+      options.stateDir ??
+      (Option.isSome(serverConfigOpt) ? serverConfigOpt.value.stateDir : undefined) ??
+      Option.getOrUndefined(envStateDirOpt)
+    );
+  });
+
+  // Builder 2: Audit log (foundational — R2-S3-09: wire stateDir for durable HMAC key & external anchor)
+  const layerAuditLog: Layer.Layer<AuditLogPort, never, SqlClient.SqlClient> = Layer.unwrap(
+    Effect.gen(function* () {
+      const existingOpt = yield* Effect.serviceOption(AuditLogPort);
+      if (Option.isSome(existingOpt) && options.auditLogStore === undefined) {
+        return Layer.succeed(AuditLogPort, existingOpt.value);
+      }
+      const resolvedStateDir = options.auditLogStore?.stateDir ?? (yield* resolveStateDir);
+      const auditOptions: AuditLogStore.AuditLogStoreOptions = {
+        ...options.auditLogStore,
+        ...(resolvedStateDir !== undefined ? { stateDir: resolvedStateDir } : {}),
+      };
+      return AuditLogStore.layerWith(auditOptions);
+    }),
   );
 
   // Builder 1: Org role policies, credential vault, run outcome ledger, budget tracker, OrgRpc
@@ -175,8 +219,24 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
       : BudgetTracker.layerWith(options.budgetTracker)
   ).pipe(Layer.provide(Layer.mergeAll(layerRunOutcomeLedger, layerProjectRoles)));
 
-  const layerOrgRpc = (
-    options.orgRpc === undefined ? OrgRpc.layer : OrgRpc.layerWith(options.orgRpc)
+  // R2-S3-01: Wire allowedSecretsDir from T3_FACTORY_SECRETS_DIR into OrgRpc's secret ref resolver.
+  const layerOrgRpc = Layer.unwrap(
+    Effect.gen(function* () {
+      const envSecretsDirOpt = yield* Config.option(Config.String("T3_FACTORY_SECRETS_DIR")).pipe(
+        Effect.orElseSucceed(() => Option.none<string>()),
+      );
+      const envAllowedSecretsDir = Option.getOrUndefined(envSecretsDirOpt)?.trim();
+      const orgRpcOptions: OrgRpc.OrgRpcOptions = {
+        ...options.orgRpc,
+        secretRefResolverOptions: {
+          ...(envAllowedSecretsDir !== undefined && envAllowedSecretsDir.length > 0
+            ? { allowedSecretsDir: envAllowedSecretsDir }
+            : {}),
+          ...options.orgRpc?.secretRefResolverOptions,
+        },
+      };
+      return OrgRpc.layerWith(orgRpcOptions);
+    }),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -194,11 +254,34 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
     Layer.provide(layerAuditLog),
   );
 
-  const layerCascadingDeleter = CascadingDeleter.layer.pipe(
+  // R2-S3-03: Wire real evidenceDir/snapshotsDir and ambient ArtifactStorePort into CascadingDeleter & RetentionSweeper.
+  const layerCascadingDeleter = Layer.unwrap(
+    Effect.gen(function* () {
+      const resolvedStateDir = yield* resolveStateDir;
+      const evidenceDir =
+        options.cascadingDeleter?.evidenceDir ??
+        options.retentionSweeper?.evidenceDir ??
+        (resolvedStateDir !== undefined
+          ? NodePath.join(resolvedStateDir, "factory", "evidence")
+          : undefined);
+      const snapshotsDir =
+        options.cascadingDeleter?.snapshotsDir ??
+        options.retentionSweeper?.snapshotsDir ??
+        (resolvedStateDir !== undefined
+          ? NodePath.join(resolvedStateDir, "factory", "snapshots")
+          : undefined);
+      return CascadingDeleter.layerWith({
+        ...options.cascadingDeleter,
+        ...(evidenceDir !== undefined ? { evidenceDir } : {}),
+        ...(snapshotsDir !== undefined ? { snapshotsDir } : {}),
+      });
+    }),
+  ).pipe(
     Layer.provide(
       Layer.mergeAll(
         layerAuditLog,
         layerProjectRoles,
+        layerAmbientArtifactStore,
         layerOptionalBlobBackend,
         layerOptionalDeletionHooks,
         layerAmbientMemoryDeletionSubscriber,
@@ -206,23 +289,85 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
     ),
   );
 
-  const layerRetentionSweeper = (
-    options.retentionSweeper === undefined
-      ? RetentionSweeper.layer
-      : Layer.effect(
-          RetentionSweeper.RetentionSweeper,
-          RetentionSweeper.makeWith(options.retentionSweeper),
-        )
+  const layerRetentionSweeper = Layer.unwrap(
+    Effect.gen(function* () {
+      const resolvedStateDir = yield* resolveStateDir;
+      const evidenceDir =
+        options.retentionSweeper?.evidenceDir ??
+        (resolvedStateDir !== undefined
+          ? NodePath.join(resolvedStateDir, "factory", "evidence")
+          : undefined);
+      const snapshotsDir =
+        options.retentionSweeper?.snapshotsDir ??
+        (resolvedStateDir !== undefined
+          ? NodePath.join(resolvedStateDir, "factory", "snapshots")
+          : undefined);
+      return RetentionSweeper.layerWith({
+        ...options.retentionSweeper,
+        ...(evidenceDir !== undefined ? { evidenceDir } : {}),
+        ...(snapshotsDir !== undefined ? { snapshotsDir } : {}),
+      });
+    }),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
         layerAuditLog,
         layerProjectRoles,
+        layerAmbientArtifactStore,
         layerOptionalBlobBackend,
         layerOptionalDeletionHooks,
       ),
     ),
   );
+
+  // R2-S3-08: Periodic retention sweep fiber (every 1 hour when T3CODE_FACTORY=1 or explicitly enabled).
+  const retentionSweepIntervalMs = Math.max(
+    1_000,
+    Math.trunc(options.retentionSweepScheduler?.intervalMs ?? 3_600_000),
+  );
+  const layerRetentionSweepWorker = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const factoryEnabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(
+        Config.withDefault(false),
+      );
+      const enabled = options.retentionSweepScheduler?.enabled ?? factoryEnabled;
+      if (!enabled) return;
+      const sweeper = yield* RetentionSweeper.RetentionSweeper;
+      const sql = yield* SqlClient.SqlClient;
+
+      const runOneSweep = Effect.gen(function* () {
+        yield* sweeper
+          .sweepExpiredSnapshots()
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("factory.e.periodic-snapshot-retention-sweep-failed", { cause }),
+            ),
+          );
+        const projectRows = yield* sql<{ readonly project_id: string }>`
+          SELECT DISTINCT project_id FROM factory_retention_policies
+        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+        for (const row of projectRows) {
+          yield* sweeper.sweepExpiredArtifacts({ projectId: ProjectId.make(row.project_id) }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("factory.e.periodic-artifact-retention-sweep-failed", {
+                projectId: row.project_id,
+                cause,
+              }),
+            ),
+          );
+        }
+      });
+
+      const sweepLoop = Effect.sleep(Duration.millis(retentionSweepIntervalMs)).pipe(
+        Effect.andThen(
+          runOneSweep.pipe(
+            Effect.repeat(Schedule.spaced(Duration.millis(retentionSweepIntervalMs))),
+          ),
+        ),
+      );
+      yield* Effect.forkScoped(sweepLoop);
+    }),
+  ).pipe(Layer.provide(layerRetentionSweeper));
 
   const layerComplianceRpc = ComplianceRpc.layer.pipe(
     Layer.provide(
@@ -249,9 +394,33 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
 
   const layerCrashSafeUpgrade = CrashSafeUpgradeRunner.layer;
 
-  const layerBackupBundleCreator = BackupBundleCreator.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerAuditLog, layerOptionalBlobBackend)),
-  );
+  // R2-S3-05: Wire evidenceDir, snapshotsDir, and vaultPath into BackupBundleCreator.
+  const layerBackupBundleCreator = Layer.unwrap(
+    Effect.gen(function* () {
+      const resolvedStateDir = yield* resolveStateDir;
+      const evidenceDir =
+        options.backupBundleCreator?.evidenceDir ??
+        (resolvedStateDir !== undefined
+          ? NodePath.join(resolvedStateDir, "factory", "evidence")
+          : undefined);
+      const snapshotsDir =
+        options.backupBundleCreator?.snapshotsDir ??
+        (resolvedStateDir !== undefined
+          ? NodePath.join(resolvedStateDir, "factory", "snapshots")
+          : undefined);
+      const vaultPath =
+        options.backupBundleCreator?.vaultPath ??
+        (resolvedStateDir !== undefined
+          ? NodePath.join(resolvedStateDir, "factory-vault.enc.json")
+          : undefined);
+      return BackupBundleCreator.layerWith({
+        ...options.backupBundleCreator,
+        ...(evidenceDir !== undefined ? { evidenceDir } : {}),
+        ...(snapshotsDir !== undefined ? { snapshotsDir } : {}),
+        ...(vaultPath !== undefined ? { vaultPath } : {}),
+      });
+    }),
+  ).pipe(Layer.provide(Layer.mergeAll(layerAuditLog, layerOptionalBlobBackend)));
 
   const layerRestoreVerifier = RestoreVerifier.layer.pipe(
     Layer.provide(Layer.mergeAll(layerReadOnlyRecoveryGuard, layerOptionalBlobBackend)),
@@ -293,6 +462,7 @@ export const layerWith = (options: ERuntimeOptions = {}) => {
     layerOrgRpc,
     layerAuditLog,
     layerRetentionSweeper,
+    layerRetentionSweepWorker,
     layerCascadingDeleter,
     layerReadOnlyRecoveryGuard,
     layerReadOnlyRecoveryReconciler,

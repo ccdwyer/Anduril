@@ -221,6 +221,35 @@ describe("C2-3 IntakeRpc", () => {
         assert.strictEqual(aliceList.workItems.length, 2);
         assert.isTrue(aliceList.workItems.every((item) => item.projectId === PROJECT_ALPHA));
 
+        // R2-S2-21: Newer Beta items must NOT crowd out Alice's visible Alpha items when `limit` is specified.
+        nowMs += 5_000;
+        yield* rpc.submitManualPush(
+          {
+            projectId: PROJECT_BETA,
+            title: TrimmedNonEmptyString.make("Newer Beta item 2"),
+            summary: "Newer than Alpha items",
+            severity: "high",
+            targetPlatforms: [],
+            clientSubmissionId: TrimmedNonEmptyString.make("sub-beta-newer-2"),
+          },
+          OPERATOR_SESSION,
+        );
+        nowMs += 5_000;
+        yield* rpc.submitManualPush(
+          {
+            projectId: PROJECT_BETA,
+            title: TrimmedNonEmptyString.make("Newer Beta item 3"),
+            summary: "Newest Beta item",
+            severity: "high",
+            targetPlatforms: [],
+            clientSubmissionId: TrimmedNonEmptyString.make("sub-beta-newer-3"),
+          },
+          OPERATOR_SESSION,
+        );
+        const aliceLimited = yield* rpc.listWorkItems({ limit: 2 }, PM_ALICE_SESSION);
+        assert.strictEqual(aliceLimited.workItems.length, 2);
+        assert.isTrue(aliceLimited.workItems.every((item) => item.projectId === PROJECT_ALPHA));
+
         const aliceGetAlpha = yield* rpc.getWorkItem(
           { workItemId: manualAlpha.workItem.workItemId },
           PM_ALICE_SESSION,

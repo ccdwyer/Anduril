@@ -168,4 +168,21 @@ describe("PreviewCardList (B2-9, B2-10)", () => {
     await userEvent.click(screen.getByTestId("preview-reconcile-card:ambig"));
     expect(onReconcile).toHaveBeenCalledWith(ambiguous.cardId);
   });
+
+  it("blocks non-http/https previewUrl schemes from rendering anchor links", async () => {
+    const unsafeWeb = baseCard({
+      cardId: PreviewCardId.make("card:unsafe-web"),
+      artifactKind: "web_preview",
+      previewUrl: TrimmedNonEmptyString.make("javascript:alert(1)"),
+    });
+    const unsafeDevice = baseCard({
+      cardId: PreviewCardId.make("card:unsafe-ios"),
+      artifactKind: "ios_device_build",
+      previewUrl: TrimmedNonEmptyString.make("data:text/html,<script>alert(1)</script>"),
+    });
+
+    await using screen = await render(<PreviewCardList cards={[unsafeWeb, unsafeDevice]} />);
+    expect(screen.getByTestId("preview-open-link-card:unsafe-web").query()).toBeNull();
+    expect(screen.getByTestId("preview-install-link-card:unsafe-ios").query()).toBeNull();
+  });
 });

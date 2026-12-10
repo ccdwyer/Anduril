@@ -326,6 +326,7 @@ const RPC_AGGREGATES = {
   [FACTORY_EVIDENCE_WS_METHODS.listArtifacts]: "factory",
   [FACTORY_EVIDENCE_WS_METHODS.getArtifact]: "factory",
   [FACTORY_EVIDENCE_WS_METHODS.getRunReport]: "factory",
+  [FACTORY_EVIDENCE_WS_METHODS.openWaiverDecision]: "factory",
   [FACTORY_EVIDENCE_WS_METHODS.grantException]: "factory",
   [FACTORY_SNAPSHOT_WS_METHODS.listByRun]: "factory",
   [FACTORY_SNAPSHOT_WS_METHODS.setProjectConfig]: "factory",
@@ -414,6 +415,7 @@ const RPC_AGGREGATES = {
   // Optional Release · Live Viewing
   [FACTORY_LIVE_VIEWING_WS_METHODS.getProjectSetting]: "factory",
   [FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled]: "factory",
+  [FACTORY_LIVE_VIEWING_WS_METHODS.grantRunViewer]: "factory",
   [FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant]: "factory",
   [FACTORY_LIVE_VIEWING_WS_METHODS.revokeViewer]: "factory",
   [FACTORY_LIVE_VIEWING_WS_METHODS.startSession]: "factory",

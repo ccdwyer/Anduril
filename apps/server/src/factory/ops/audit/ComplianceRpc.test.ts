@@ -14,6 +14,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
@@ -22,10 +23,12 @@ import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { type ERpcSession } from "../../e/ports/EGateways.ts";
 import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
 import {
+  makeFakeBlobStorageBackendPort,
   makeFakeDeletionHooksPort,
   makeFakeOrgRolePolicyPort,
   makeFakeReadOnlyRecoveryGuardPort,
 } from "../../e/fakes/FakeEPorts.ts";
+import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
 import { layer as cascadingDeleterLayer } from "../retention/CascadingDeleter.ts";
 import { layer as auditLogLayer } from "./AuditLogStore.ts";
 import { runComplianceMigrations } from "./ComplianceMigrations.ts";
@@ -85,18 +88,20 @@ describe("ComplianceRpc", () => {
       displayName: "PM User",
     });
 
+    const blobs = makeFakeBlobStorageBackendPort();
     const hooks = makeFakeDeletionHooksPort({ derivedCountPerArtifact: 1 });
     const recovery = makeFakeReadOnlyRecoveryGuardPort();
     const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
     const audit = auditLogLayer.pipe(Layer.provide(sqlite));
     const retention = cascadingDeleterLayer.pipe(
-      Layer.provide(Layer.mergeAll(sqlite, hooks.layer, audit, rolesLayer)),
+      Layer.provide(Layer.mergeAll(sqlite, blobs.layer, hooks.layer, audit, rolesLayer)),
     );
     const rpc = complianceRpcLayer.pipe(
       Layer.provide(Layer.mergeAll(audit, retention, recovery.layer, policy.layer, rolesLayer)),
     );
     const testLayer = Layer.mergeAll(
       sqlite,
+      blobs.layer,
       audit,
       retention,
       recovery.layer,
@@ -107,8 +112,10 @@ describe("ComplianceRpc", () => {
 
     return Effect.gen(function* () {
       yield* runComplianceMigrations();
+      yield* runFactoryEvidenceMigrations();
       yield* roles.service.setRole({ projectId: proj, actorId: opsActor, role: "operator" });
       yield* roles.service.setRole({ projectId: proj, actorId: pmActor, role: "pm" });
+      const sql = yield* SqlClient.SqlClient;
       const service = yield* ComplianceRpc;
       const auditLog = yield* AuditLogPort;
       const recoveryGuard = yield* ReadOnlyRecoveryGuardPort;
@@ -164,8 +171,31 @@ describe("ComplianceRpc", () => {
       );
       assert.strictEqual(policyRes.policy.ambientSnapshotRetentionDays, 5);
 
+      // R2-S3-16: Retention policy audit event MUST record the real operator actor, not system:retention-policy.
+      const retentionAudits = yield* auditLog.query({ projectId: proj, category: "retention" });
+      assert.isTrue(
+        retentionAudits.some(
+          (e) => e.actorId === opsActor && e.summary.includes("Set retention policy"),
+        ),
+      );
+
       // 4. createLegalHold + 5. requestArtifactDeletion (blocked) + 6. releaseLegalHold + delete
       const artId = ArtifactId.make("art-rpc-1");
+      const artReqId = FactoryRequestId.make("req-art-rpc-1");
+      const artSha = sha("art-rpc-1-bytes");
+      yield* roles.service.bindRequestProject(artReqId, proj);
+      yield* blobs.service.putBlob(artSha, new Uint8Array([1, 2, 3]));
+      yield* sql`
+        INSERT INTO factory_evidence_artifacts (
+          artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+          head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+          kind, mime_type, bytes, rel_path, recorded_at_ms
+        ) VALUES (
+          ${artId}, ${artReqId}, 'run-rpc-1', 'step-1', 'att-1', 'crit-1', 'b-1',
+          'rev-1', 'tc-1', ${artSha}, 1, '["pm-user"]', 'screenshot', 'image/png',
+          3, ${artSha}, 1000
+        )
+      `;
       const createdHold = yield* service.createLegalHold(
         {
           projectId: proj,

@@ -1,9 +1,13 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Executes optional project-supplied account setup script configured in preset.
 import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves realpath for repository containment check on account setup scripts.
+import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Calls optional project-supplied HTTP fixture endpoint for test accounts.
 import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Calls optional project-supplied HTTPS fixture endpoint for test accounts.
 import * as NodeHttps from "node:https";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes normalized paths for repository containment check on account setup scripts.
+import * as NodePath from "node:path";
 
 import type { VerifierAccountProviderConfig, VerifierLoginConfig } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -122,6 +126,77 @@ export const redactSensitiveText = (
   return sanitized.length > 240 ? `${sanitized.slice(0, 240)}...` : sanitized;
 };
 
+const FORBIDDEN_SCRIPT_BASENAMES: ReadonlySet<string> = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "csh",
+  "tcsh",
+  "fish",
+  "env",
+  "python",
+  "python2",
+  "python3",
+  "node",
+  "nodejs",
+  "deno",
+  "bun",
+  "perl",
+  "ruby",
+  "php",
+  "awk",
+  "pwsh",
+  "powershell",
+  "cmd",
+  "cmd.exe",
+]);
+
+/**
+ * R2-S1-12: Strictly enforces that `accountProvider.script` resolves (via `fs.realpathSync`) to a
+ * regular file INSIDE `repoPath`, rejecting shells/interpreters (`/bin/sh`, `/usr/bin/env`,
+ * `bash`, `sh`, `python`, `node`, etc.) and any path or symlink escaping `repoPath`.
+ */
+export const resolveContainedScriptCommand = (command: string, repoPath: string): string => {
+  const trimmed = command.trim();
+  if (trimmed.length === 0) {
+    throw new Error("Account setup script command must be non-empty.");
+  }
+  const rawBase = NodePath.basename(trimmed).toLowerCase();
+  if (FORBIDDEN_SCRIPT_BASENAMES.has(rawBase)) {
+    throw new Error(
+      `Account setup script command "${trimmed}" is not permitted; shell and interpreter binaries are forbidden.`,
+    );
+  }
+  const realRepoPath = NodeFS.realpathSync(repoPath);
+  const candidate = NodePath.isAbsolute(trimmed)
+    ? trimmed
+    : NodePath.resolve(realRepoPath, trimmed);
+  const realCommand = NodeFS.realpathSync(candidate);
+  const resolvedBase = NodePath.basename(realCommand).toLowerCase();
+  if (FORBIDDEN_SCRIPT_BASENAMES.has(resolvedBase)) {
+    throw new Error(
+      `Account setup script command "${trimmed}" resolves to a forbidden interpreter binary.`,
+    );
+  }
+  const relative = NodePath.relative(realRepoPath, realCommand);
+  if (
+    relative.length === 0 ||
+    relative === ".." ||
+    relative.startsWith(`..${NodePath.sep}`) ||
+    NodePath.isAbsolute(relative)
+  ) {
+    throw new Error(
+      `Account setup script command "${trimmed}" resolves outside repository root and is not permitted.`,
+    );
+  }
+  if (!NodeFS.statSync(realCommand).isFile()) {
+    throw new Error(`Account setup script command "${trimmed}" must resolve to a regular file.`);
+  }
+  return realCommand;
+};
+
 const runExecFile = (
   command: string,
   args: ReadonlyArray<string>,
@@ -218,10 +293,18 @@ export const makeLiveWebAccountProvider = (): WebAccountProvider["Service"] => (
         }
         secretEnv[secretName] = val;
       }
+      const resolvedCommand = yield* Effect.try({
+        try: () => resolveContainedScriptCommand(scriptConfig.command, input.repoPath),
+        catch: (cause) =>
+          new WebAccountProviderError({
+            reason: "script_failed",
+            message: `Account setup script rejected: ${redactSensitiveText(String(cause), input.secrets)}`,
+          }),
+      });
       const stdout = yield* Effect.tryPromise({
         try: () =>
           runExecFile(
-            scriptConfig.command,
+            resolvedCommand,
             scriptConfig.args ?? [],
             input.repoPath,
             secretEnv,

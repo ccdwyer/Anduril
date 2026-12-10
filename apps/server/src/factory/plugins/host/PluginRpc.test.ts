@@ -197,3 +197,122 @@ it.effect("S1-09: enforces ProjectRolePort isolation on listPlugins", () => {
     assert.strictEqual(deniedStranger.reason, "not_permitted");
   }).pipe(Effect.provide(isolatedLayer));
 });
+
+it.effect(
+  "R2-S2-04: requires globalOperator for custom apiBaseUrl or non-project-scoped secretBindings on intake plugins",
+  () => {
+    const roleStore = makeFakeProjectRoleStore();
+    const projectA = ProjectId.make("proj:plug-a");
+    const alice = SteeringAuthorId.make("pm:alice");
+    const rootOp = SteeringAuthorId.make("op:global");
+    const aliceSession = {
+      subject: "user:alice",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    };
+    const globalSession = {
+      subject: "user:root-op",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    };
+
+    const isolatedLayer = PluginRpc.layer.pipe(
+      Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
+      Layer.provideMerge(PluginRegistry.layer),
+      Layer.provideMerge(SteeringIdentity.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+
+    return Effect.gen(function* () {
+      roleStore.registerPrincipal({
+        subject: "user:alice",
+        actorId: alice,
+        displayName: "Alice",
+        globalOperator: false,
+      });
+      roleStore.registerPrincipal({
+        subject: "user:root-op",
+        actorId: rootOp,
+        displayName: "Root Operator",
+        globalOperator: true,
+      });
+      yield* roleStore.service.setRole({ projectId: projectA, actorId: alice, role: "owner" });
+
+      const host = yield* PluginHostPort;
+      const rpc = yield* PluginRpc.PluginRpc;
+      yield* host.registerPlugin({
+        name: TrimmedNonEmptyString.make("factory.intake.sentry"),
+        version: TrimmedNonEmptyString.make("1.0.0"),
+        kind: "intake",
+        capabilities: [TrimmedNonEmptyString.make("intake.poll")],
+        secretNames: [TrimmedNonEmptyString.make("SENTRY_AUTH_TOKEN")],
+        configSchema: {},
+      });
+
+      // Project owner cannot point Sentry at an attacker host.
+      const customHostErr = yield* Effect.flip(
+        rpc.bindPluginProject(
+          {
+            projectId: projectA,
+            pluginName: TrimmedNonEmptyString.make("factory.intake.sentry"),
+            config: { apiBaseUrl: "https://attacker.evil.example/api/0" },
+            secretBindings: {
+              SENTRY_AUTH_TOKEN: TrimmedNonEmptyString.make(
+                "FACTORY_INTAKE_PROJ_PLUG_A_SENTRY_TOKEN",
+              ),
+            },
+          },
+          aliceSession,
+        ),
+      );
+      assert.strictEqual(customHostErr.reason, "not_permitted");
+
+      // Project owner cannot bind another project's or unscoped env var.
+      const crossSecretErr = yield* Effect.flip(
+        rpc.bindPluginProject(
+          {
+            projectId: projectA,
+            pluginName: TrimmedNonEmptyString.make("factory.intake.sentry"),
+            config: { apiBaseUrl: "https://us.sentry.io/api/0" },
+            secretBindings: {
+              SENTRY_AUTH_TOKEN: TrimmedNonEmptyString.make(
+                "FACTORY_INTAKE_PROJ_PLUG_B_SENTRY_TOKEN",
+              ),
+            },
+          },
+          aliceSession,
+        ),
+      );
+      assert.strictEqual(crossSecretErr.reason, "not_permitted");
+
+      // Project owner CAN bind official host + project-scoped env var.
+      const ownerOk = yield* rpc.bindPluginProject(
+        {
+          projectId: projectA,
+          pluginName: TrimmedNonEmptyString.make("factory.intake.sentry"),
+          config: { apiBaseUrl: "https://us.sentry.io/api/0" },
+          secretBindings: {
+            SENTRY_AUTH_TOKEN: TrimmedNonEmptyString.make(
+              "FACTORY_INTAKE_PROJ_PLUG_A_SENTRY_TOKEN",
+            ),
+          },
+        },
+        aliceSession,
+      );
+      assert.strictEqual(ownerOk.binding.projectId, projectA);
+
+      // Global operator CAN bind custom apiBaseUrl and unscoped secret ref.
+      const globalOk = yield* rpc.bindPluginProject(
+        {
+          projectId: projectA,
+          pluginName: TrimmedNonEmptyString.make("factory.intake.sentry"),
+          config: { apiBaseUrl: "https://sentry.internal.corp.example/api/0" },
+          secretBindings: {
+            SENTRY_AUTH_TOKEN: TrimmedNonEmptyString.make("FACTORY_INTAKE_SHARED_TOKEN"),
+          },
+        },
+        globalSession,
+      );
+      assert.strictEqual(globalOk.binding.projectId, projectA);
+    }).pipe(Effect.provide(isolatedLayer));
+  },
+);

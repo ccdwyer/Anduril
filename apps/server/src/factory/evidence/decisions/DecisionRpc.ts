@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   FactoryDecisionError,
   type FactoryDecisionsDecideInput,
@@ -8,12 +9,14 @@ import {
   type FactoryDecisionsListForRequestInput,
   type FactoryDecisionsListForRequestResult,
   type FactoryRequestId,
+  type SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import type { B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import { DecisionReadPort, DecisionReadPortError } from "../../b2/ports/DecisionReadPort.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
@@ -213,15 +216,18 @@ const makeRpc = Effect.gen(function* () {
   const decide: DecisionRpc["Service"]["decide"] = Effect.fn("DecisionRpc.decide")(
     function* (input, session) {
       const projectRoles = yield* resolveProjectRoles();
-      let actor = identity.actorOf(session);
-      if (actor === null) {
-        return yield* new FactoryDecisionError({
-          decisionId: input.decisionId,
-          reason: "not_permitted",
-          message: "Authenticated session has no permitted decision actor.",
-        });
-      }
+      let actor: SteeringAuthorId | null;
       if (Option.isSome(projectRoles)) {
+        if (
+          session.subject === MCP_CLIENT_SUBJECT ||
+          !session.scopes.includes(AuthOrchestrationOperateScope)
+        ) {
+          return yield* new FactoryDecisionError({
+            decisionId: input.decisionId,
+            reason: "not_permitted",
+            message: "Authenticated session has no permitted decision actor.",
+          });
+        }
         const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
           Effect.mapError(
             (error) =>
@@ -240,6 +246,37 @@ const makeRpc = Effect.gen(function* () {
           });
         }
         actor = principalOpt.value.actorId;
+        const found = yield* port.getDecision(input.decisionId).pipe(Effect.mapError(mapPortError));
+        if (Option.isSome(found)) {
+          const allowed = yield* projectRoles.value
+            .canAccessRequest(actor, found.value.requestId, "approve")
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new FactoryDecisionError({
+                    decisionId: input.decisionId,
+                    reason: "not_permitted",
+                    message: `Project approval access check failed: ${error.message}`,
+                  }),
+              ),
+            );
+          if (!allowed) {
+            return yield* new FactoryDecisionError({
+              decisionId: input.decisionId,
+              reason: "not_permitted",
+              message: `Principal ${actor} is not permitted to decide gates for request ${found.value.requestId}.`,
+            });
+          }
+        }
+      } else {
+        actor = identity.actorOf(session);
+        if (actor === null) {
+          return yield* new FactoryDecisionError({
+            decisionId: input.decisionId,
+            reason: "not_permitted",
+            message: "Authenticated session has no permitted decision actor.",
+          });
+        }
       }
       return yield* port
         .decide({

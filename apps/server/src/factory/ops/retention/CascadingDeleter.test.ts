@@ -1,12 +1,22 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 test digests.
+// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 test digests & temp local evidenceDir cleanup tests.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ArtifactId,
+  CriterionId,
+  FactoryAttemptId,
+  FactoryIntentRevision,
   FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
   ProjectId,
   SteeringAuthorId,
   SteeringDecisionId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -16,6 +26,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../../../config.ts";
+import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
 import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
@@ -24,10 +36,15 @@ import {
   makeFakeBlobStorageBackendPort,
   makeFakeDeletionHooksPort,
 } from "../../e/fakes/FakeEPorts.ts";
+import * as ArtifactStore from "../../evidence/artifacts/ArtifactStore.ts";
 import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
 import { layer as auditLogLayer } from "../audit/AuditLogStore.ts";
 import { runComplianceMigrations } from "../audit/ComplianceMigrations.ts";
-import { deleteDecisionCascade, layer as cascadingDeleterLayer } from "./CascadingDeleter.ts";
+import {
+  deleteDecisionCascade,
+  layer as cascadingDeleterLayer,
+  RetentionPolicyActor,
+} from "./CascadingDeleter.ts";
 
 const sha = (input: string) => NodeCrypto.createHash("sha256").update(input).digest("hex");
 
@@ -289,7 +306,181 @@ describe("CascadingDeleter", () => {
         );
         assert.isTrue(Exit.isFailure(crossProjectExit));
         assert.isTrue(yield* blobController.service.hasBlob(blobSha));
+
+        // R2-S3-14: Project A CANNOT place a legal hold on Project B's artifact or request!
+        const crossHoldArtErr = yield* Effect.flip(
+          retention.placeLegalHold({
+            projectId: projA,
+            targetKind: "artifact",
+            targetId: artX,
+            ownerId: SteeringAuthorId.make("ops-a"),
+            reason: "Cross-project hold attempt",
+          }),
+        );
+        assert.strictEqual(crossHoldArtErr.reason, "not_permitted");
+
+        const crossHoldReqErr = yield* Effect.flip(
+          retention.placeLegalHold({
+            projectId: projA,
+            targetKind: "request",
+            targetId: reqB,
+            ownerId: SteeringAuthorId.make("ops-a"),
+            reason: "Cross-project request hold attempt",
+          }),
+        );
+        assert.strictEqual(crossHoldReqErr.reason, "not_permitted");
+
+        // R2-S3-15: Deleting a non-existent artifact returns not_found and writes NO tombstone!
+        const missingArtErr = yield* Effect.flip(
+          retention.deleteArtifactCascade({
+            projectId: projB,
+            artifactId: ArtifactId.make("art-does-not-exist"),
+            actorId: SteeringAuthorId.make("ops-b"),
+            reason: "Missing artifact purge",
+          }),
+        );
+        assert.strictEqual(missingArtErr.reason, "not_found");
+        const tombRows = yield* sql<{ readonly cnt: number }>`
+          SELECT COUNT(*) AS cnt FROM factory_deletion_tombstones
+        `;
+        assert.strictEqual(tombRows[0]?.cnt, 0);
       }).pipe(Effect.provide(testLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S3-03 & R2-S3-16: removes local ArtifactStore evidence file on disk, fails closed without storage backend, and records real RetentionPolicyActor",
+    () => {
+      const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-cascade-r2s303-"));
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const configLayer = ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3-cascade-r2s303-",
+      }).pipe(Layer.provideMerge(NodeServices.layer));
+      const audit = auditLogLayer.pipe(Layer.provide(sqlite));
+      const hooks = makeFakeDeletionHooksPort({ derivedCountPerArtifact: 2 });
+      const artifactStore = ArtifactStore.layer.pipe(
+        Layer.provide(Layer.mergeAll(sqlite, configLayer, hooks.layer)),
+      );
+      const deleterWithStore = cascadingDeleterLayer.pipe(
+        Layer.provide(Layer.mergeAll(sqlite, artifactStore, hooks.layer, audit)),
+      );
+      const testLayer = Layer.mergeAll(
+        sqlite,
+        configLayer,
+        audit,
+        artifactStore,
+        hooks.layer,
+        deleterWithStore,
+      );
+
+      return Effect.ensuring(
+        Effect.gen(function* () {
+          yield* runComplianceMigrations();
+          yield* runFactoryEvidenceMigrations();
+
+          const cfg = yield* ServerConfig.ServerConfig;
+          const store = yield* ArtifactStorePort;
+          const retention = yield* RetentionDeletionPort;
+          const auditLog = yield* AuditLogPort;
+
+          const proj = ProjectId.make("proj-disk-delete");
+          const opActor = SteeringAuthorId.make("operator:real-human");
+          const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+          const contentSha = NodeCrypto.createHash("sha256").update(pngBytes).digest("hex");
+          const artId = ArtifactId.make("art-local-disk-1");
+
+          yield* store.record({
+            artifactId: artId,
+            requestId: FactoryRequestId.make("req-disk-1"),
+            runId: FactoryRunId.make("run-disk-1"),
+            stepId: FactoryStepId.make("step-disk-1"),
+            kind: "screenshot",
+            mimeType: "image/png",
+            binding: {
+              buildId: TrimmedNonEmptyString.make("build-1"),
+              headRevision: TrimmedNonEmptyString.make("rev-1"),
+              attemptId: FactoryAttemptId.make("att-1"),
+              criterionId: CriterionId.make("crit-1"),
+              toolCallId: TrimmedNonEmptyString.make("tool-1"),
+              contentSha256: contentSha,
+              intentRevision: FactoryIntentRevision.make(0),
+              viewers: [opActor],
+            },
+            bytes: pngBytes,
+            recordedAtMs: 1_000,
+          });
+
+          const localFilePath = NodePath.join(cfg.stateDir, "factory", "evidence", contentSha);
+          assert.isTrue(NodeFS.existsSync(localFilePath));
+
+          const delRes = yield* retention.deleteArtifactCascade({
+            projectId: proj,
+            artifactId: artId,
+            actorId: opActor,
+            reason: "GDPR erasure",
+            nowMs: 2_000,
+          });
+          assert.isTrue(delRes.deleted);
+          assert.strictEqual(delRes.purgedDerivedCount, 2);
+          // File on disk MUST be deleted (R2-S3-03)!
+          assert.isFalse(NodeFS.existsSync(localFilePath));
+          // DeletionHooksPort invoked exactly once (not duplicated)!
+          assert.strictEqual(hooks.deletedArtifacts.length, 1);
+
+          // R2-S3-16: RetentionPolicyActor propagates into setRetentionPolicy audit event.
+          yield* Effect.provideService(
+            retention.setRetentionPolicy({
+              projectId: proj,
+              ambientSnapshotRetentionDays: 3,
+              artifactRetentionDays: 14,
+              auditRetentionDays: 90,
+              updatedAtMs: 3_000,
+            }),
+            RetentionPolicyActor,
+            opActor,
+          );
+          const audits = yield* auditLog.query({ projectId: proj, category: "retention" });
+          assert.isTrue(
+            audits.some((a) => a.actorId === opActor && a.summary.includes("Set retention policy")),
+          );
+        }).pipe(Effect.provide(testLayer)),
+        Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+      );
+    },
+  );
+
+  it.effect(
+    "R2-S3-03: fails closed instead of returning deleted: true when no storage backend is mounted",
+    () => {
+      const sqlite2 = NodeSqliteClient.layer({ filename: ":memory:" });
+      const bareDeleter = cascadingDeleterLayer.pipe(Layer.provide(sqlite2));
+      return Effect.gen(function* () {
+        yield* runComplianceMigrations();
+        yield* runFactoryEvidenceMigrations();
+        const sql2 = yield* SqlClient.SqlClient;
+        const ret2 = yield* RetentionDeletionPort;
+        const contentSha = sha("orphan-risk-bytes");
+        yield* sql2`
+          INSERT INTO factory_evidence_artifacts (
+            artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+            head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+            kind, mime_type, bytes, rel_path, recorded_at_ms
+          ) VALUES (
+            'art-orphan-risk', 'req-1', 'run-1', 'step-1', 'att-1', 'crit-1', 'b-1',
+            'rev-1', 'tc-1', ${contentSha}, 1, '["op"]', 'screenshot', 'image/png',
+            10, ${contentSha}, 1000
+          )
+        `;
+        const failClosedErr = yield* Effect.flip(
+          ret2.deleteArtifactCascade({
+            projectId: ProjectId.make("proj-disk-delete"),
+            artifactId: ArtifactId.make("art-orphan-risk"),
+            actorId: SteeringAuthorId.make("operator:real-human"),
+            reason: "Should fail closed",
+          }),
+        );
+        assert.strictEqual(failClosedErr.reason, "store");
+      }).pipe(Effect.provide(Layer.mergeAll(sqlite2, bareDeleter)));
     },
   );
 });

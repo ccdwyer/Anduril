@@ -49,6 +49,8 @@ import {
   FactoryEvidenceGrantExceptionResult,
   FactoryEvidenceListArtifactsInput,
   FactoryEvidenceListArtifactsResult,
+  FactoryEvidenceOpenWaiverDecisionInput,
+  FactoryEvidenceOpenWaiverDecisionResult,
 } from "./factoryEvidence.ts";
 import {
   FACTORY_SNAPSHOT_WS_METHODS,
@@ -281,6 +283,8 @@ import {
   FactoryLiveViewingGetProjectSettingResult,
   FactoryLiveViewingGetSessionStateInput,
   FactoryLiveViewingGetSessionStateResult,
+  FactoryLiveViewingGrantRunViewerInput,
+  FactoryLiveViewingGrantRunViewerResult,
   FactoryLiveViewingIssueViewerGrantInput,
   FactoryLiveViewingIssueViewerGrantResult,
   FactoryLiveViewingReportStreamEventInput,
@@ -3025,6 +3029,14 @@ const WsFactoryEvidenceGetRunReportRpc = Rpc.make(FACTORY_EVIDENCE_WS_METHODS.ge
   success: FactoryEvidenceGetRunReportResult,
   error: factoryEvidenceError,
 });
+const WsFactoryEvidenceOpenWaiverDecisionRpc = Rpc.make(
+  FACTORY_EVIDENCE_WS_METHODS.openWaiverDecision,
+  {
+    payload: FactoryEvidenceOpenWaiverDecisionInput,
+    success: FactoryEvidenceOpenWaiverDecisionResult,
+    error: factoryEvidenceError,
+  },
+);
 const WsFactoryEvidenceGrantExceptionRpc = Rpc.make(FACTORY_EVIDENCE_WS_METHODS.grantException, {
   payload: FactoryEvidenceGrantExceptionInput,
   success: FactoryEvidenceGrantExceptionResult,
@@ -3592,6 +3604,14 @@ const WsFactoryLiveViewingSetProjectEnabledRpc = Rpc.make(
     error: factoryLiveViewingError,
   },
 );
+const WsFactoryLiveViewingGrantRunViewerRpc = Rpc.make(
+  FACTORY_LIVE_VIEWING_WS_METHODS.grantRunViewer,
+  {
+    payload: FactoryLiveViewingGrantRunViewerInput,
+    success: FactoryLiveViewingGrantRunViewerResult,
+    error: factoryLiveViewingError,
+  },
+);
 const WsFactoryLiveViewingIssueViewerGrantRpc = Rpc.make(
   FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant,
   {
@@ -3931,6 +3951,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryEvidenceListArtifactsRpc,
   WsFactoryEvidenceGetArtifactRpc,
   WsFactoryEvidenceGetRunReportRpc,
+  WsFactoryEvidenceOpenWaiverDecisionRpc,
   WsFactoryEvidenceGrantExceptionRpc,
   WsFactorySnapshotsListByRunRpc,
   WsFactorySnapshotsSetProjectConfigRpc,
@@ -4019,6 +4040,7 @@ export const WsRpcGroup = RpcGroup.make(
   // Optional Release · Live Viewing (LV-1..LV-5, off by default per project)
   WsFactoryLiveViewingGetProjectSettingRpc,
   WsFactoryLiveViewingSetProjectEnabledRpc,
+  WsFactoryLiveViewingGrantRunViewerRpc,
   WsFactoryLiveViewingIssueViewerGrantRpc,
   WsFactoryLiveViewingRevokeViewerRpc,
   WsFactoryLiveViewingStartSessionRpc,

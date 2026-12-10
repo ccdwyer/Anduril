@@ -1,9 +1,11 @@
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   CommandId,
   FactoryAttemptId,
   type FactoryControlMode,
   FactoryIntentRevision,
-  type FactoryRequestId,
+  FactoryRequestId,
   FactoryStepId,
   MessageId,
   FactorySteeringResolutionRefused,
@@ -13,6 +15,7 @@ import {
   FactorySteeringEscalateRefused,
   FactorySteeringReleaseStopRefused,
   FactorySteeringSetControlRefused,
+  type ProjectPrincipal,
   SteeringAuthorId,
   type SteeringClarifyInput,
   type SteeringComposerReceipt,
@@ -52,7 +55,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
+import { type AuthenticatedSession, MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
 import * as FactoryControlLift from "./FactoryControlLift.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
@@ -69,7 +73,9 @@ import * as SteeringStops from "./SteeringStops.ts";
 import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
 import { stepRunLive } from "./SteeringStopHolds.ts";
 
-export type SteeringRpcSession = Pick<AuthenticatedSession, "scopes" | "subject">;
+export type SteeringRpcSession = Pick<AuthenticatedSession, "scopes" | "subject"> & {
+  readonly sessionId?: AuthenticatedSession["sessionId"] | undefined;
+};
 
 type ResolveResult = { readonly alreadyDone: boolean };
 
@@ -233,10 +239,63 @@ const make = Effect.gen(function* () {
   const port = yield* SteeringUpstreamDelivery.makePort;
   const unheld = yield* FactoryUnheldSends.FactoryUnheldSends;
   const agentSends = yield* FactoryAgentSendGate.FactoryAgentSendGate;
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
 
   // With the factory off nobody acts, so no stray receipt is written for a request that is not.
   const actorOf = (session: SteeringRpcSession): SteeringAuthorId | null =>
     enabled ? identity.actorOf(session) : null;
+
+  const canReadScope = (session: SteeringRpcSession): boolean =>
+    session.scopes.includes(AuthOrchestrationReadScope) ||
+    session.scopes.includes(AuthOrchestrationOperateScope);
+
+  const canOperateScope = (session: SteeringRpcSession): boolean =>
+    enabled &&
+    session.subject !== MCP_CLIENT_SUBJECT &&
+    session.scopes.includes(AuthOrchestrationOperateScope);
+
+  const resolveRolePrincipal = Effect.fn("SteeringRpc.resolveRolePrincipal")(function* (
+    projectRoles: ProjectRolePort["Service"],
+    session: SteeringRpcSession,
+  ): Effect.fn.Return<Option.Option<ProjectPrincipal>> {
+    return yield* projectRoles
+      .resolveActor(session)
+      .pipe(Effect.orElseSucceed(() => Option.none<ProjectPrincipal>()));
+  });
+
+  const authorizeRequestAccess = Effect.fn("SteeringRpc.authorizeRequestAccess")(function* (
+    projectRoles: ProjectRolePort["Service"],
+    actorId: SteeringAuthorId,
+    requestId: FactoryRequestId,
+    action: "read_request" | "steer",
+  ) {
+    return yield* projectRoles
+      .canAccessRequest(actorId, requestId, action)
+      .pipe(Effect.orElseSucceed(() => false));
+  });
+
+  const lookupCommandRequestId = Effect.fn("SteeringRpc.lookupCommandRequestId")(function* (
+    commandId: CommandId,
+  ) {
+    const [row] = yield* sql<{ readonly request_id: string }>`
+      SELECT request_id FROM factory_steering_commands WHERE command_id = ${commandId} LIMIT 1
+    `;
+    return row === undefined ? null : FactoryRequestId.make(row.request_id);
+  });
+
+  const lookupStopRequestId = Effect.fn("SteeringRpc.lookupStopRequestId")(function* (
+    commandId: CommandId,
+  ) {
+    const [row] = yield* sql<{ readonly request_id: string }>`
+      SELECT request_id FROM factory_steering_stops WHERE command_id = ${commandId} LIMIT 1
+    `;
+    return row === undefined ? null : FactoryRequestId.make(row.request_id);
+  });
 
   // The services record each transition with this session, inside the transition's transaction.
   const asSession =
@@ -289,19 +348,49 @@ const make = Effect.gen(function* () {
     "SteeringRpc.getComposerState",
   )(
     function* ({ requestId }, session) {
+      const projectRoles = yield* resolveProjectRoles();
+      let resolvedAuthor: SteeringAuthorId | null | undefined = undefined;
+      if (Option.isSome(projectRoles)) {
+        if (!canReadScope(session)) {
+          return yield* new FactorySteeringStateError({
+            message: "not_permitted: Authenticated session lacks orchestration read scope.",
+          });
+        }
+        const principalOpt = yield* resolveRolePrincipal(projectRoles.value, session);
+        if (Option.isNone(principalOpt)) {
+          return yield* new FactorySteeringStateError({
+            message:
+              "not_permitted: Authenticated session is not mapped to a registered project principal.",
+          });
+        }
+        const allowed = yield* authorizeRequestAccess(
+          projectRoles.value,
+          principalOpt.value.actorId,
+          requestId,
+          "read_request",
+        );
+        if (!allowed) {
+          return yield* new FactorySteeringStateError({
+            message: `not_permitted: Principal ${principalOpt.value.actorId} cannot read steering state for request ${requestId}.`,
+          });
+        }
+        resolvedAuthor = canOperateScope(session) ? principalOpt.value.actorId : null;
+      }
       yield* unheld.scan;
       // One read snapshot, so a receipt and its folded status always agree.
-      return yield* sql.withTransaction(readState(requestId, session));
+      return yield* sql.withTransaction(readState(requestId, session, resolvedAuthor));
     },
-    Effect.mapError(
-      (cause) =>
-        new FactorySteeringStateError({ message: `Steering state unavailable: ${cause._tag}` }),
+    Effect.mapError((cause) =>
+      cause._tag === "FactorySteeringStateError"
+        ? cause
+        : new FactorySteeringStateError({ message: `Steering state unavailable: ${cause._tag}` }),
     ),
   );
 
   const readState = Effect.fn("SteeringRpc.readState")(function* (
     requestId: FactoryRequestId,
     session: SteeringRpcSession,
+    resolvedAuthor?: SteeringAuthorId | null,
   ) {
     // The root always; a child only while an attempt runs it.
     const targetRows = yield* sql<TargetRow>`
@@ -644,7 +733,7 @@ const make = Effect.gen(function* () {
     return {
       // With the factory off its composer never shows: nobody could act in it.
       active: enabled && activeRow?.active === 1,
-      author: actorOf(session),
+      author: resolvedAuthor !== undefined ? resolvedAuthor : actorOf(session),
       intentRevision,
       controlMode: controlRow?.mode ?? "open",
       controlReason: controlRow?.reason ?? null,
@@ -665,8 +754,24 @@ const make = Effect.gen(function* () {
     function* (input, session) {
       const refuse = (reason: FactorySteeringSendRefused["reason"]) =>
         new FactorySteeringSendRefused({ commandId: input.commandId, reason });
-      const author = actorOf(session);
-      if (author === null) return yield* refuse("not_permitted");
+      const projectRoles = yield* resolveProjectRoles();
+      let author: SteeringAuthorId | null;
+      if (Option.isSome(projectRoles)) {
+        if (!canOperateScope(session)) return yield* refuse("not_permitted");
+        const principalOpt = yield* resolveRolePrincipal(projectRoles.value, session);
+        if (Option.isNone(principalOpt)) return yield* refuse("not_permitted");
+        const allowed = yield* authorizeRequestAccess(
+          projectRoles.value,
+          principalOpt.value.actorId,
+          input.requestId,
+          "steer",
+        );
+        if (!allowed) return yield* refuse("not_permitted");
+        author = principalOpt.value.actorId;
+      } else {
+        author = actorOf(session);
+        if (author === null) return yield* refuse("not_permitted");
+      }
       const { receipt } = yield* receipts.receive({ ...input, author }).pipe(
         asSession(session),
         Effect.catchTags({
@@ -726,8 +831,28 @@ const make = Effect.gen(function* () {
     Effect.fn(`SteeringRpc.${action}`)(function* (input: A, session: SteeringRpcSession) {
       const refuse = (reason: FactorySteeringResolutionRefused["reason"]) =>
         new FactorySteeringResolutionRefused({ commandId: input.commandId, reason });
-      const actor = actorOf(session);
-      if (actor === null) return yield* refuse("not_permitted");
+      const projectRoles = yield* resolveProjectRoles();
+      let actor: SteeringAuthorId | null;
+      if (Option.isSome(projectRoles)) {
+        if (!canOperateScope(session)) return yield* refuse("not_permitted");
+        const principalOpt = yield* resolveRolePrincipal(projectRoles.value, session);
+        if (Option.isNone(principalOpt)) return yield* refuse("not_permitted");
+        const requestId = yield* lookupCommandRequestId(input.commandId).pipe(
+          Effect.mapError(() => refuse("store")),
+        );
+        if (requestId === null) return yield* refuse("not_found");
+        const allowed = yield* authorizeRequestAccess(
+          projectRoles.value,
+          principalOpt.value.actorId,
+          requestId,
+          "steer",
+        );
+        if (!allowed) return yield* refuse("not_permitted");
+        actor = principalOpt.value.actorId;
+      } else {
+        actor = actorOf(session);
+        if (actor === null) return yield* refuse("not_permitted");
+      }
       return yield* run(input, actor).pipe(
         asSession(session),
         Effect.catchTags({
@@ -761,8 +886,24 @@ const make = Effect.gen(function* () {
     function* (input, session) {
       const refuse = (reason: FactorySteeringStopRefused["reason"]) =>
         new FactorySteeringStopRefused({ commandId: input.commandId, reason });
-      const actor = actorOf(session);
-      if (actor === null) return yield* refuse("not_permitted");
+      const projectRoles = yield* resolveProjectRoles();
+      let actor: SteeringAuthorId | null;
+      if (Option.isSome(projectRoles)) {
+        if (!canOperateScope(session)) return yield* refuse("not_permitted");
+        const principalOpt = yield* resolveRolePrincipal(projectRoles.value, session);
+        if (Option.isNone(principalOpt)) return yield* refuse("not_permitted");
+        const allowed = yield* authorizeRequestAccess(
+          projectRoles.value,
+          principalOpt.value.actorId,
+          input.requestId,
+          "steer",
+        );
+        if (!allowed) return yield* refuse("not_permitted");
+        actor = principalOpt.value.actorId;
+      } else {
+        actor = actorOf(session);
+        if (actor === null) return yield* refuse("not_permitted");
+      }
       return yield* stops.stop({ ...input, actor }).pipe(
         asSession(session),
         Effect.catchTags({
@@ -779,8 +920,30 @@ const make = Effect.gen(function* () {
     function* (input, session) {
       const refuse = (reason: FactorySteeringEscalateRefused["reason"]) =>
         new FactorySteeringEscalateRefused({ commandId: input.commandId, reason });
-      const actor = actorOf(session);
-      if (actor === null) return yield* refuse("not_permitted");
+      const projectRoles = yield* resolveProjectRoles();
+      let actor: SteeringAuthorId | null;
+      if (Option.isSome(projectRoles)) {
+        if (!canOperateScope(session)) return yield* refuse("not_permitted");
+        const principalOpt = yield* resolveRolePrincipal(projectRoles.value, session);
+        if (Option.isNone(principalOpt)) return yield* refuse("not_permitted");
+        const requestId = yield* Effect.gen(function* () {
+          const fromCommand = yield* lookupCommandRequestId(input.commandId);
+          if (fromCommand !== null) return fromCommand;
+          return yield* lookupStopRequestId(input.commandId);
+        }).pipe(Effect.mapError(() => refuse("store")));
+        if (requestId === null) return yield* refuse("unknown_command");
+        const allowed = yield* authorizeRequestAccess(
+          projectRoles.value,
+          principalOpt.value.actorId,
+          requestId,
+          "steer",
+        );
+        if (!allowed) return yield* refuse("not_permitted");
+        actor = principalOpt.value.actorId;
+      } else {
+        actor = actorOf(session);
+        if (actor === null) return yield* refuse("not_permitted");
+      }
       return yield* escalations.escalate({ commandId: input.commandId, actor }).pipe(
         asSession(session),
         Effect.catchTags({
@@ -797,8 +960,29 @@ const make = Effect.gen(function* () {
     function* (input, session) {
       const refuse = (reason: FactorySteeringReleaseStopRefused["reason"]) =>
         new FactorySteeringReleaseStopRefused({ stopCommandId: input.stopCommandId, reason });
-      const actor = actorOf(session);
-      if (actor === null) return yield* refuse("not_permitted");
+      const projectRoles = yield* resolveProjectRoles();
+      let actor: SteeringAuthorId | null;
+      if (Option.isSome(projectRoles)) {
+        if (!canOperateScope(session)) return yield* refuse("not_permitted");
+        const principalOpt = yield* resolveRolePrincipal(projectRoles.value, session);
+        if (Option.isNone(principalOpt)) return yield* refuse("not_permitted");
+        const requestId = yield* lookupStopRequestId(input.stopCommandId).pipe(
+          Effect.mapError(() => refuse("store")),
+        );
+        if (requestId !== null) {
+          const allowed = yield* authorizeRequestAccess(
+            projectRoles.value,
+            principalOpt.value.actorId,
+            requestId,
+            "steer",
+          );
+          if (!allowed) return yield* refuse("not_permitted");
+        }
+        actor = principalOpt.value.actorId;
+      } else {
+        actor = actorOf(session);
+        if (actor === null) return yield* refuse("not_permitted");
+      }
       return yield* stops.release({ stopCommandId: input.stopCommandId, actor }).pipe(
         asSession(session),
         Effect.catchTags({
@@ -820,9 +1004,22 @@ const make = Effect.gen(function* () {
     function* (input, session) {
       const refuse = (reason: FactorySteeringSetControlRefused["reason"]) =>
         new FactorySteeringSetControlRefused({ mode: input.mode, reason });
-      const actor = actorOf(session);
-      const role = actor === null ? null : identity.controlRoleOf(actor);
-      if (actor === null || role === null) return yield* refuse("not_permitted");
+      const projectRoles = yield* resolveProjectRoles();
+      let actor: SteeringAuthorId | null;
+      let role: FactoryDrainControl.FactoryControlRole | null;
+      if (Option.isSome(projectRoles)) {
+        if (!canOperateScope(session)) return yield* refuse("not_permitted");
+        const principalOpt = yield* resolveRolePrincipal(projectRoles.value, session);
+        if (Option.isNone(principalOpt) || !principalOpt.value.globalOperator) {
+          return yield* refuse("not_permitted");
+        }
+        actor = principalOpt.value.actorId;
+        role = "owner";
+      } else {
+        actor = actorOf(session);
+        role = actor === null ? null : identity.controlRoleOf(actor);
+        if (actor === null || role === null) return yield* refuse("not_permitted");
+      }
       const setAndLift = Effect.gen(function* () {
         const result = yield* control
           .set({ mode: input.mode, setBy: actor, role, reason: input.reason })

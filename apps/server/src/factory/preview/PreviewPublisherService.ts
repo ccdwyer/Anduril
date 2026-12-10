@@ -312,6 +312,8 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     return Option.some(applyExpiryView(existing.value, nowMs));
   });
 
+  // R5 / R2-S1-10: Fail closed when resolving current intentRevision fails (never convert errors
+  // to Option.none() which would accept stale-revision evidence).
   const resolveCurrentExpectedIntentRevision = Effect.fn(
     "PreviewPublisherService.resolveCurrentExpectedIntentRevision",
   )(function* (requestId: FactoryRequestId) {
@@ -322,7 +324,13 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     if (Option.isSome(coordinatorOpt)) {
       return yield* coordinatorOpt.value.currentIntentRevision(requestId).pipe(
         Effect.asSome,
-        Effect.orElseSucceed(() => Option.none<FactoryIntentRevision>()),
+        Effect.mapError(
+          (error) =>
+            new FactoryPreviewError({
+              reason: "not_accepted",
+              message: `Cannot publish preview: failed to resolve current intent revision for ${requestId}: ${error.message}`,
+            }),
+        ),
       );
     }
     const sqlOpt = Option.orElse(
@@ -333,12 +341,26 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
       const sql = sqlOpt.value;
       const [hasTable] = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_requests'
-      `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly name: string }>));
+      `.pipe(
+        Effect.mapError(
+          (error) =>
+            new FactoryPreviewError({
+              reason: "not_accepted",
+              message: `Cannot publish preview: failed to inspect factory_requests for ${requestId}: ${String(error)}`,
+            }),
+        ),
+      );
       if (hasTable !== undefined) {
         const [row] = yield* sql<{ readonly intent_revision: number }>`
           SELECT intent_revision FROM factory_requests WHERE request_id = ${requestId} LIMIT 1
         `.pipe(
-          Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly intent_revision: number }>),
+          Effect.mapError(
+            (error) =>
+              new FactoryPreviewError({
+                reason: "not_accepted",
+                message: `Cannot publish preview: failed to read current intent revision for ${requestId}: ${String(error)}`,
+              }),
+          ),
         );
         if (row !== undefined) {
           return Option.some(FactoryIntentRevision.make(row.intent_revision));

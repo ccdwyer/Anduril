@@ -239,3 +239,56 @@ it.effect(
       });
     }).pipe(Effect.provide(fullLayer)),
 );
+
+it.effect(
+  "R2-S1-10: invalidation hook failure surfaces and rolls back the revision transaction instead of leaving stale valid verdicts",
+  () => {
+    const failingHookLayer = Layer.succeed(
+      SteeringClassification.EvidenceInvalidationHook,
+      SteeringClassification.EvidenceInvalidationHook.of({
+        onMaterialRevision: () =>
+          Effect.fail(
+            new EvidenceInvalidation.EvidenceInvalidationError({
+              message: "Simulated invalidation write failure",
+            }),
+          ),
+      }),
+    );
+    const layer = Layer.mergeAll(SteeringClassification.layer, SteeringReceipts.layer).pipe(
+      Layer.provideMerge(failingHookLayer),
+      Layer.provideMerge(
+        Layer.succeed(
+          SteeringClassifierModel.SteeringClassifierModel,
+          FakeSteeringClassifierModel.make(() =>
+            Effect.succeed({
+              classification: "material",
+              confidence: 0.99,
+              affectedStepIds: [STEP_S],
+              constraints: [],
+            }),
+          ),
+        ),
+      ),
+      Layer.provideMerge(baseDeps),
+    );
+
+    return Effect.gen(function* () {
+      const receipts = yield* SteeringReceipts.SteeringReceipts;
+      const classification = yield* SteeringClassification.SteeringClassification;
+
+      const steerCmd = CommandId.make("cmd:material-invalidation-fails");
+      yield* receipts.receive({
+        commandId: steerCmd,
+        author: OWNER,
+        requestId: REQUEST_ID,
+        target: { stepId: STEP_S, seenAttemptId: ATTEMPT_1 },
+        expectedIntentRevision: REV_0,
+        kind: "steer",
+        content: "Change requirement on step S.",
+      });
+
+      const err = yield* Effect.flip(classification.classify(steerCmd));
+      assert.strictEqual(err._tag, "SteeringClassificationStoreError");
+    }).pipe(Effect.provide(layer));
+  },
+);

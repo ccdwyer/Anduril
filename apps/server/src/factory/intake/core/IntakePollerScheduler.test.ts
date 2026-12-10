@@ -231,4 +231,132 @@ describe("C2-3 IntakePollerScheduler", () => {
       assert.strictEqual(res.cursor.cursorToken, "c1");
     }).pipe(Effect.provide(testLayer));
   });
+
+  it.effect(
+    "R2-S2-04 & R2-S2-20: enforces project-scoped env refs by default and clears permanently failing nextUrl after repeated 4xx",
+    () => {
+      let nowMs = 1_700_000_000_000;
+      let calls = 0;
+      const plugin = defineIntakePlugin({
+        manifest: {
+          name: "factory.intake.scoping-4xx",
+          version: "1.0.0",
+          kind: "intake",
+          capabilities: ["intake.poll"],
+          secretNames: ["TOKEN"],
+          configSchema: {},
+        },
+        keyDerivation: {
+          incidentKeyField: "id",
+          incidentKeyRule: "ID",
+          occurrenceKeyRule: "v1",
+          triggerRules: { first_seen: "first", reopened: "reopen", manual: "manual" },
+        },
+        signatureScheme: { kind: "none", reason: "Poll only" },
+        poll: async (ctx) => {
+          calls += 1;
+          if (ctx.cursorToken !== null) {
+            const parsed = JSON.parse(ctx.cursorToken) as { readonly nextUrl?: string | null };
+            if (parsed.nextUrl) {
+              throw new Error("Upstream API poll failed with HTTP 410.");
+            }
+          }
+          return {
+            events: [],
+            nextCursorToken: JSON.stringify({
+              nextUrl: calls === 1 ? "https://vendor.test/stale-page" : null,
+              watermarkLastSeen: "2026-12-08T10:00:00.000Z",
+            }),
+            hasMore: calls === 1,
+          };
+        },
+      });
+
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const fakeHost = makeFakePluginHost({ now: () => nowMs });
+      const pluginHostLayer = Layer.succeed(PluginHostPort, PluginHostPort.of(fakeHost));
+      const storeLayer = IntakeStore.layerWith({ now: () => nowMs }).pipe(Layer.provide(sqlite));
+      const registryLayer = IntakePluginRegistry.layerWith({ initialAdapters: [plugin] }).pipe(
+        Layer.provide(pluginHostLayer),
+      );
+      const pollerLayer = layerWith({
+        installationId: "inst-4xx",
+        now: () => nowMs,
+        maxConsecutive4xxBeforeCursorReset: 2,
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(storeLayer, registryLayer, PayloadRedactor.layer, pluginHostLayer),
+        ),
+      );
+      const testLayer = Layer.mergeAll(
+        sqlite,
+        pluginHostLayer,
+        storeLayer,
+        registryLayer,
+        PayloadRedactor.layer,
+        pollerLayer,
+      );
+
+      return Effect.gen(function* () {
+        yield* runIntakeMigrations();
+        const host = yield* PluginHostPort;
+        const store = yield* IntakeStorePort;
+        const poller = yield* IntakePollerScheduler;
+
+        // Non-project-scoped env ref is rejected by default secret resolution.
+        yield* host.bindProject({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.scoping-4xx",
+          enabled: true,
+          config: {},
+          secretBindings: { TOKEN: "FACTORY_INTAKE_OTHER_PROJECT_TOKEN" },
+        });
+        const scopedErr = yield* poller
+          .pollOnce({ projectId: PROJECT_ALPHA, pluginName: "factory.intake.scoping-4xx" })
+          .pipe(Effect.flip);
+        assert.strictEqual(scopedErr.reason, "poll_failed");
+        assert.include(scopedErr.message, "outside project scope");
+
+        // Rebind with project-scoped env ref -> allowed!
+        yield* host.bindProject({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.scoping-4xx",
+          enabled: true,
+          config: {},
+          secretBindings: { TOKEN: "FACTORY_INTAKE_PROJECT_ALPHA_TOKEN" },
+        });
+
+        // Poll 1 commits a cursor with nextUrl.
+        const p1 = yield* poller.pollOnce({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.scoping-4xx",
+        });
+        assert.strictEqual(p1.status, "polled");
+
+        // Polls 2 & 3 fail with HTTP 410 on nextUrl -> after 2nd consecutive 4xx, nextUrl is cleared!
+        yield* poller
+          .pollOnce({ projectId: PROJECT_ALPHA, pluginName: "factory.intake.scoping-4xx" })
+          .pipe(Effect.flip);
+        yield* poller
+          .pollOnce({ projectId: PROJECT_ALPHA, pluginName: "factory.intake.scoping-4xx" })
+          .pipe(Effect.flip);
+
+        const cursorOpt = yield* store.getCursor(PROJECT_ALPHA, "factory.intake.scoping-4xx");
+        assert.isTrue(Option.isSome(cursorOpt));
+        const parsedCursor = JSON.parse(Option.getOrThrow(cursorOpt).cursorToken!) as {
+          readonly nextUrl: string | null;
+          readonly watermarkLastSeen: string | null;
+        };
+        assert.isNull(parsedCursor.nextUrl);
+        assert.strictEqual(parsedCursor.watermarkLastSeen, "2026-12-08T10:00:00.000Z");
+
+        // Subsequent poll now succeeds cleanly!
+        const p4 = yield* poller.pollOnce({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.scoping-4xx",
+        });
+        assert.strictEqual(p4.status, "polled");
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
 });

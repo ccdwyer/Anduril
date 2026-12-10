@@ -16,6 +16,8 @@ import {
   type FactoryEvidenceGrantExceptionResult,
   type FactoryEvidenceListArtifactsInput,
   type FactoryEvidenceListArtifactsResult,
+  type FactoryEvidenceOpenWaiverDecisionInput,
+  type FactoryEvidenceOpenWaiverDecisionResult,
   FactoryPluginError,
   type FactoryPluginsBindProjectInput,
   type FactoryPluginsBindProjectResult,
@@ -61,6 +63,10 @@ export class B2RpcGateway extends Context.Service<
       input: FactoryEvidenceGetRunReportInput,
       session: B2RpcSession,
     ) => Effect.Effect<FactoryEvidenceGetRunReportResult, FactoryEvidenceError>;
+    readonly openWaiverDecision: (
+      input: FactoryEvidenceOpenWaiverDecisionInput,
+      session: B2RpcSession,
+    ) => Effect.Effect<FactoryEvidenceOpenWaiverDecisionResult, FactoryEvidenceError>;
     readonly grantException: (
       input: FactoryEvidenceGrantExceptionInput,
       session: B2RpcSession,
@@ -192,6 +198,9 @@ export const layerRpcStub = Layer.succeed(
     ),
     getRunReport: Effect.fn("B2RpcGateway.getRunReport")(() =>
       unimplementedEvidence("factory.evidence.getRunReport"),
+    ),
+    openWaiverDecision: Effect.fn("B2RpcGateway.openWaiverDecision")(() =>
+      unimplementedEvidence("factory.evidence.openWaiverDecision"),
     ),
     grantException: Effect.fn("B2RpcGateway.grantException")(() =>
       unimplementedEvidence("factory.evidence.grantException"),

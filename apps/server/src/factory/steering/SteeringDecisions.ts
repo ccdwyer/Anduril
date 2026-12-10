@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
 import { makeRevisionsLeaveSteps } from "./revisionScope.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
@@ -128,6 +129,12 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const appendEvent = yield* makeAppendSteeringEvent;
   const constructedDecisionRetrieval = yield* Effect.serviceOption(DecisionRetrievalPort);
+  const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  const resolveProjectRoles = () =>
+    Effect.serviceOption(ProjectRolePort).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
+    );
 
   const indexDecisionInMemoryAfterCommit = Effect.fn(
     "SteeringDecisions.indexDecisionInMemoryAfterCommit",
@@ -279,7 +286,29 @@ const make = Effect.gen(function* () {
             if (row === undefined) return yield* refuseThis("not_found");
             const card = decodeCardJson(row.card_json);
             if (row.state !== "open") return yield* refuseThis("not_open");
-            if (command.actor !== card.owner) return yield* refuseThis("not_permitted");
+            const projectRoles = yield* resolveProjectRoles();
+            if (Option.isSome(projectRoles)) {
+              let allowed = yield* projectRoles.value
+                .canAccessRequest(command.actor, card.requestId, "approve")
+                .pipe(Effect.orElseSucceed(() => false));
+              if (!allowed && card.projectId !== "factory") {
+                const boundProject = yield* projectRoles.value
+                  .getProjectForRequest(card.requestId)
+                  .pipe(Effect.orElseSucceed(() => Option.none<ProjectId>()));
+                if (Option.isNone(boundProject)) {
+                  allowed = yield* projectRoles.value
+                    .canAccessProject({
+                      actorId: command.actor,
+                      projectId: ProjectId.make(card.projectId),
+                      action: "approve",
+                    })
+                    .pipe(Effect.orElseSucceed(() => false));
+                }
+              }
+              if (!allowed) return yield* refuseThis("not_permitted");
+            } else if (command.actor !== card.owner) {
+              return yield* refuseThis("not_permitted");
+            }
             if (!card.permittedActions.includes(command.action)) {
               return yield* refuseThis("action_not_permitted");
             }
@@ -310,7 +339,7 @@ const make = Effect.gen(function* () {
             yield* indexDecisionInMemoryAfterCommit({
               decisionId: card.decisionId,
               projectId: ProjectId.make(card.projectId),
-              ownerId: card.owner,
+              ownerId: card.owner.startsWith("role:") ? command.actor : card.owner,
               rationale: TrimmedNonEmptyString.make(rationaleText),
               alternativesConsidered: [...command.alternativesConsidered],
               scopeKeys: [...new Set([card.stepId, ...card.scopeStepIds])],

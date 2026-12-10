@@ -258,6 +258,48 @@ it.effect(
         assert.strictEqual(revokedGet.status, 403);
         assert.strictEqual(revokedGet.code, "worker_revoked");
       }
+
+      // R2-S2-01: Revoked Worker A can still confirm workspace wipe via handleConfirmWipe!
+      const handler = yield* WorkerHttpHandler.WorkerHttpHandler;
+      const wipeRes = yield* handler.handleConfirmWipe({
+        workerId: workerA.worker.workerId,
+        authorizationHeader: `Bearer ${workerA.enrollmentToken}`,
+        body: { verifiedClean: true, note: "Disk wiped clean" },
+      });
+      assert.strictEqual(wipeRes._tag, "Json");
+      if (wipeRes._tag === "Json") assert.strictEqual(wipeRes.status, 200);
+
+      // R2-S2-01: Active Worker B can acquire and release a lease via HTTP handlers.
+      const acquiredRes = yield* handler.handleAcquireLease({
+        workerId: workerB.worker.workerId,
+        authorizationHeader: `Bearer ${workerB.enrollmentToken}`,
+        body: {
+          projectId: projectBeta,
+          requestId: "req:http-acquire",
+          runId: "run:http-acquire",
+          stepId: "step:implement",
+          attemptId: "att:http-acquire",
+          slotId: "slot:b:1",
+          poolKind: "headless",
+          emitterId: "emit:b",
+          emitterEpoch: 1,
+          ttlMs: 30_000,
+        },
+      });
+      assert.strictEqual(acquiredRes._tag, "Json");
+      if (acquiredRes._tag === "Json") {
+        assert.strictEqual(acquiredRes.status, 200);
+        const body = acquiredRes.body as {
+          readonly lease: { readonly leaseId: string; readonly fenceToken: number };
+        };
+        const releasedRes = yield* handler.handleReleaseLease({
+          workerId: workerB.worker.workerId,
+          authorizationHeader: `Bearer ${workerB.enrollmentToken}`,
+          body: { leaseId: body.lease.leaseId, fenceToken: body.lease.fenceToken },
+        });
+        assert.strictEqual(releasedRes._tag, "Json");
+        if (releasedRes._tag === "Json") assert.strictEqual(releasedRes.status, 200);
+      }
     }).pipe(Effect.provide(makeTestLayer(() => currentMs)));
   },
 );

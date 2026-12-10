@@ -767,6 +767,10 @@ describe("C1 Wave 0 contracts, fakes, and seams", () => {
           }),
         putCheckpointBundle: () =>
           Effect.succeed({ _tag: "Json", status: 200, body: { saved: true } }),
+        handleAcquireLease: () => Effect.succeed({ _tag: "Json", status: 200, body: { ok: true } }),
+        handleReleaseLease: () => Effect.succeed({ _tag: "Json", status: 200, body: { ok: true } }),
+        handleRequestSlot: () => Effect.succeed({ _tag: "Json", status: 200, body: { ok: true } }),
+        handleConfirmWipe: () => Effect.succeed({ _tag: "Json", status: 200, body: { ok: true } }),
       }),
     );
     const webHandler = HttpRouter.toWebHandler(

@@ -9,6 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../../serverActivation.ts";
 import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import { FactoryAdmission, FactoryAdmissionError } from "../FactoryAdmission.ts";
 import { FactoryTurnHookError, FactoryTurnHooks } from "../FactoryTurnHooks.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
@@ -325,6 +326,14 @@ export const layerWorkers = Layer.effectDiscard(
   ),
 );
 
+const forwardAmbientProjectRoles = Layer.unwrap(
+  Effect.serviceOption(ProjectRolePort).pipe(
+    Effect.map((opt) =>
+      Option.isSome(opt) ? Layer.succeed(ProjectRolePort, opt.value) : Layer.empty,
+    ),
+  ),
+);
+
 /** B1-12: the composer's calls, on the same routing as delivery; with them, the § 3.7 fixture. */
 export const layerRpc = Layer.merge(SteeringRpc.layer, layerPublication).pipe(
   Layer.provide(
@@ -336,6 +345,7 @@ export const layerRpc = Layer.merge(SteeringRpc.layer, layerPublication).pipe(
       FactoryUnheldSends.layer,
       FactoryAgentSendGate.layer,
       FactoryControlLift.layer.pipe(Layer.provide(layerPublication)),
+      forwardAmbientProjectRoles,
     ).pipe(
       Layer.provideMerge(SteeringClassification.layer),
       Layer.provideMerge(layerClassifierModel),

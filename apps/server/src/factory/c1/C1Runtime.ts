@@ -1,8 +1,13 @@
 import { SteeringAuthorId } from "@t3tools/contracts";
+import * as Config from "effect/Config";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import type * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../../config.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import * as CheckpointRpc from "../fleet/checkpoints/CheckpointRpc.ts";
 import * as CheckpointStore from "../fleet/checkpoints/CheckpointStore.ts";
@@ -19,10 +24,17 @@ import * as WorkerAgent from "../fleet/worker/WorkerAgent.ts";
 import * as ProjectAccessGuard from "../roles/ProjectAccessGuard.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
 import * as RolesRpc from "../roles/RolesRpc.ts";
-import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import * as C1Gateways from "./ports/C1Gateways.ts";
 
+export interface C1LeaseReaperOptions {
+  /** Whether the periodic expired lease & slot reaper runs automatically (default: true). */
+  readonly enabled?: boolean;
+  /** Interval between reaper passes in ms (default: 30_000). */
+  readonly intervalMs?: number;
+}
+
 export interface C1RuntimeOptions {
+  readonly stateDir?: string;
   readonly workerRegistry?: WorkerRegistry.WorkerRegistryOptions;
   readonly leaseStore?: LeaseStore.LeaseStoreOptions;
   readonly leaseFenceVerifier?: LeaseFenceVerifier.LeaseFenceVerifierOptions;
@@ -30,6 +42,7 @@ export interface C1RuntimeOptions {
   readonly checkpointStore?: CheckpointStore.CheckpointStoreOptions;
   readonly isolationProbe?: IsolationProbe.IsolationProbeOptions;
   readonly workerAgent?: WorkerAgent.WorkerAgentOptions;
+  readonly leaseReaper?: C1LeaseReaperOptions;
 }
 
 const layerRpcGateway = Layer.effect(
@@ -81,10 +94,40 @@ const resolveInitialOwnerFromEnv = (): ProjectRoleStore.BootstrapInitialOwnerInp
   };
 };
 
+// R2-S2-10: Persist worker signing key across restarts when ServerConfig / T3_FACTORY_STATE_DIR is available.
+const resolveWorkerRegistryLayer = (
+  explicitStateDir?: string,
+  workerRegistryOptions?: WorkerRegistry.WorkerRegistryOptions,
+): Layer.Layer<
+  import("./ports/WorkerRegistryPort.ts").WorkerRegistryPort | WorkerRegistry.WorkerRegistryAdmin,
+  never,
+  SqlClient.SqlClient
+> =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      const envStateDirOpt = yield* Config.option(Config.String("T3_FACTORY_STATE_DIR")).pipe(
+        Effect.orElseSucceed(() => Option.none<string>()),
+      );
+      const resolvedStateDir: string | undefined =
+        workerRegistryOptions?.stateDir ??
+        explicitStateDir ??
+        (Option.isSome(serverConfigOpt) ? serverConfigOpt.value.stateDir : undefined) ??
+        Option.getOrUndefined(envStateDirOpt);
+      const mergedOptions: WorkerRegistry.WorkerRegistryOptions = {
+        ...workerRegistryOptions,
+        ...(workerRegistryOptions?.signingSecret === undefined && resolvedStateDir !== undefined
+          ? { stateDir: resolvedStateDir }
+          : {}),
+      };
+      return WorkerRegistry.layerWithAdmin(mergedOptions);
+    }),
+  );
+
 // Share exact C1 guard-port layer references so Effect memoizes one instance across
 // `C1Runtime.layerGuardPorts` (provided into `FactoryCoordinator.layer` & `ERuntime.layer` in
 // `runtimeLayer.ts` without circularity) and `C1Runtime.layer` (S1-03).
-const sharedWorkerRegistryLayer = WorkerRegistry.layer;
+const sharedWorkerRegistryLayer = resolveWorkerRegistryLayer();
 const sharedLeaseStoreLayer = LeaseStore.layer.pipe(Layer.provide(sharedWorkerRegistryLayer));
 const sharedLeaseFenceVerifierLayer = LeaseFenceVerifier.layer.pipe(
   Layer.provide(Layer.mergeAll(sharedLeaseStoreLayer, sharedWorkerRegistryLayer)),
@@ -126,12 +169,14 @@ const forwardAmbientFactoryCoordinator = Layer.unwrap(
  */
 export const layerWith = (options: C1RuntimeOptions = {}) => {
   const layerWorkerRegistry =
-    options.workerRegistry === undefined
+    options.workerRegistry === undefined && options.stateDir === undefined
       ? sharedWorkerRegistryLayer
-      : WorkerRegistry.layerWith(options.workerRegistry);
+      : resolveWorkerRegistryLayer(options.stateDir, options.workerRegistry);
 
   const layerLeaseStore =
-    options.leaseStore === undefined && options.workerRegistry === undefined
+    options.leaseStore === undefined &&
+    options.workerRegistry === undefined &&
+    options.stateDir === undefined
       ? sharedLeaseStoreLayer
       : (options.leaseStore === undefined
           ? LeaseStore.layer
@@ -141,7 +186,8 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
   const layerLeaseFenceVerifier =
     options.leaseFenceVerifier === undefined &&
     options.leaseStore === undefined &&
-    options.workerRegistry === undefined
+    options.workerRegistry === undefined &&
+    options.stateDir === undefined
       ? sharedLeaseFenceVerifierLayer
       : (options.leaseFenceVerifier === undefined
           ? LeaseFenceVerifier.layer
@@ -198,7 +244,13 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
 
   const layerWorkerHttp = WorkerHttpHandler.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerWorkerRegistry, layerLeaseStore, layerCheckpoints, layerWorkerAuth),
+      Layer.mergeAll(
+        layerWorkerRegistry,
+        layerLeaseStore,
+        layerCheckpoints,
+        layerWorkerAuth,
+        layerScheduler,
+      ),
     ),
   );
 
@@ -206,12 +258,16 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
     Layer.provide(layerWorkerHttp),
   );
 
+  const layerSteeringIdentity = ProjectRoleStore.steeringIdentityLayer.pipe(
+    Layer.provide(layerProjectRoles),
+  );
+
   const layerFleetRegistryRpc = FleetRegistryRpc.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerWorkerRegistry,
         layerLeaseStore,
-        SteeringIdentity.layer,
+        layerSteeringIdentity,
         layerProjectRoles,
         layerScheduler,
       ),
@@ -239,6 +295,28 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
     layerWorkerHttpGateway,
   );
 
+  // R2-S2-12: Periodic background reaper for expired leases and orphaned slots (every 30 s).
+  const reaperEnabled = options.leaseReaper?.enabled ?? true;
+  const reaperIntervalMs = Math.max(100, Math.trunc(options.leaseReaper?.intervalMs ?? 30_000));
+  const layerLeaseReaper = reaperEnabled
+    ? Layer.effectDiscard(
+        Effect.gen(function* () {
+          const reapLoop = Effect.sleep(Duration.millis(reaperIntervalMs)).pipe(
+            Effect.andThen(
+              FleetScheduler.reapExpiredLeasesAndSlots().pipe(
+                Effect.asVoid,
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("factory.c1.periodic-lease-reaper-failed", { cause }),
+                ),
+                Effect.repeat(Schedule.spaced(Duration.millis(reaperIntervalMs))),
+              ),
+            ),
+          );
+          yield* Effect.forkScoped(reapLoop);
+        }),
+      )
+    : Layer.empty;
+
   return Layer.mergeAll(
     layerGateways,
     layerWorkerRegistry,
@@ -256,6 +334,7 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
     layerRolesRpc,
     layerSchedulerRpc,
     layerCheckpointRpc,
+    layerLeaseReaper,
   );
 };
 

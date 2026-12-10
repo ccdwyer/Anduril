@@ -275,4 +275,45 @@ describe("WorkflowCall (C2-9)", () => {
       }).pipe(Effect.provide(env.layer));
     },
   );
+
+  it.effect(
+    "R2-S2-16: includes input SHA-256 digest in Call idempotency key so loop re-entry with different inputs executes fresh",
+    () => {
+      let invocations = 0;
+      const env = makeEnv();
+      env.fakeStarter.registerChildWorkflow("factory.loop.step", 1, (call) => {
+        invocations += 1;
+        return {
+          iteration: (call.input as { readonly item: number }).item * 10,
+          callNum: invocations,
+        };
+      });
+
+      return Effect.gen(function* () {
+        const callSvc = yield* WorkflowCall.WorkflowCall;
+        const baseSpec: WorkflowCallSpec = {
+          parentRunId: FactoryRunId.make("run:loop-parent"),
+          parentStepId: FactoryStepId.make("step:loop-call"),
+          projectId: PROJECT_ALPHA,
+          child: {
+            workflowName: TrimmedNonEmptyString.make("factory.loop.step"),
+            version: PositiveInt.make(1),
+          },
+          input: { item: 1 },
+          timeoutMs: PositiveInt.make(5_000),
+          slotHandoff: "none",
+          slotId: null,
+        };
+
+        const first = yield* callSvc.callChild(baseSpec);
+        const replaySame = yield* callSvc.callChild(baseSpec);
+        const secondDifferent = yield* callSvc.callChild({ ...baseSpec, input: { item: 2 } });
+
+        assert.deepStrictEqual(first.output, { iteration: 10, callNum: 1 });
+        assert.deepStrictEqual(replaySame.output, { iteration: 10, callNum: 1 });
+        assert.deepStrictEqual(secondDifferent.output, { iteration: 20, callNum: 2 });
+        assert.strictEqual(invocations, 2);
+      }).pipe(Effect.provide(env.layer));
+    },
+  );
 });

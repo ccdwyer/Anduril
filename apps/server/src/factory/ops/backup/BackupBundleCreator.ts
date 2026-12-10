@@ -23,6 +23,7 @@ export const BackupBlobEntrySchema = Schema.Struct({
   sha256: Schema.String,
   bytes: Schema.Number,
   source: Schema.Literals(["artifact", "snapshot", "checkpoint"]),
+  relPath: Schema.optional(Schema.String),
 });
 export type BackupBlobEntry = typeof BackupBlobEntrySchema.Type;
 
@@ -43,6 +44,8 @@ export const BackupManifestPayloadSchema = Schema.Struct({
   dbBytes: Schema.Number,
   configFile: Schema.Literal("config.json"),
   configSha256: Schema.String,
+  vaultFile: Schema.optional(Schema.Literal("factory-vault.enc.json")),
+  vaultSha256: Schema.optional(Schema.String),
   versionPins: Schema.Array(BackupVersionPinSchema),
   blobs: Schema.Array(BackupBlobEntrySchema),
 });
@@ -63,11 +66,28 @@ export class BackupBundleError extends Schema.TaggedError<BackupBundleError>()(
   },
 ) {}
 
+export interface BackupBundleCreatorOptions {
+  /** Optional default local blobs directory (sharded `<sha[0..1]>/<sha>` or flat `<sha>`). */
+  readonly localBlobsDir?: string;
+  /** Optional default flat `ArtifactStore` evidence directory (`<evidenceDir>/<sha>`). */
+  readonly evidenceDir?: string;
+  /** Optional default `SnapshotStore` directory (`<snapshotsDir>/<runDir>/<sha>.png`). */
+  readonly snapshotsDir?: string;
+  /** Optional default path to encrypted credential vault (`<stateDir>/factory-vault.enc.json`). */
+  readonly vaultPath?: string;
+}
+
 export interface CreateBackupBundleInput {
   readonly dbPath: string;
   readonly bundleDir: string;
   readonly backupId?: BackupId;
   readonly localBlobsDir?: string;
+  /** Flat `ArtifactStore` evidence directory (`<evidenceDir>/<sha>`). */
+  readonly evidenceDir?: string;
+  /** `SnapshotStore` directory (`<snapshotsDir>/<runDir>/<sha>.png`). */
+  readonly snapshotsDir?: string;
+  /** Path to encrypted credential vault (`<stateDir>/factory-vault.enc.json`) to bundle when present. */
+  readonly vaultPath?: string;
   readonly extraBlobSha256s?: ReadonlyArray<Sha256Hex>;
   readonly deploymentConfig?: Readonly<Record<string, string | number | boolean>>;
   readonly extraVersionPins?: ReadonlyArray<BackupVersionPin>;
@@ -105,15 +125,66 @@ const findLocalBlobPath = (localBlobsDir: string, sha256: Sha256Hex): string | n
   return null;
 };
 
+const findEvidenceBlobPath = (evidenceDir: string, sha256: Sha256Hex): string | null => {
+  const flat = NodePath.join(evidenceDir, sha256);
+  if (NodeFS.existsSync(flat)) return flat;
+  return null;
+};
+
+const resolveContainedPath = (rootDir: string, relPath: string): string | null => {
+  const resolvedRoot = NodePath.resolve(rootDir);
+  const resolvedTarget = NodePath.resolve(resolvedRoot, relPath);
+  const rel = NodePath.relative(resolvedRoot, resolvedTarget);
+  if (rel.length === 0 || rel.startsWith("..") || NodePath.isAbsolute(rel)) {
+    return null;
+  }
+  return resolvedTarget;
+};
+
+const findSnapshotFramePath = (
+  snapshotsDir: string,
+  sha256: Sha256Hex,
+  relPathHint?: string,
+): { readonly fullPath: string; readonly relPath: string } | null => {
+  if (relPathHint !== undefined && relPathHint.trim().length > 0) {
+    const hinted = resolveContainedPath(snapshotsDir, relPathHint);
+    if (hinted !== null && NodeFS.existsSync(hinted)) {
+      return { fullPath: hinted, relPath: relPathHint };
+    }
+  }
+  const directPng = NodePath.join(snapshotsDir, `${sha256}.png`);
+  if (NodeFS.existsSync(directPng)) {
+    return { fullPath: directPng, relPath: `${sha256}.png` };
+  }
+  const directRaw = NodePath.join(snapshotsDir, sha256);
+  if (NodeFS.existsSync(directRaw)) {
+    return { fullPath: directRaw, relPath: sha256 };
+  }
+  if (!NodeFS.existsSync(snapshotsDir)) return null;
+  // Match SnapshotStore's `<snapshotsDir>/<runDir>/<sha>.png` layout.
+  const entries = NodeFS.readdirSync(snapshotsDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const candidateRel = NodePath.join(entry.name, `${sha256}.png`);
+    const candidateFull = resolveContainedPath(snapshotsDir, candidateRel);
+    if (candidateFull !== null && NodeFS.existsSync(candidateFull)) {
+      return { fullPath: candidateFull, relPath: candidateRel };
+    }
+  }
+  return null;
+};
+
 const discoverReferencedBlobsAndPins = (
   snapshotDbPath: string,
   extraBlobSha256s: ReadonlyArray<Sha256Hex>,
   extraVersionPins: ReadonlyArray<BackupVersionPin>,
 ): {
   readonly blobSources: ReadonlyMap<Sha256Hex, BackupBlobEntry["source"]>;
+  readonly snapshotRelPaths: ReadonlyMap<Sha256Hex, string>;
   readonly versionPins: ReadonlyArray<BackupVersionPin>;
 } => {
   const blobSources = new Map<Sha256Hex, BackupBlobEntry["source"]>();
+  const snapshotRelPaths = new Map<Sha256Hex, string>();
   const versionPins: Array<BackupVersionPin> = [...extraVersionPins];
 
   const db = new NodeSqlite.DatabaseSync(snapshotDbPath);
@@ -134,12 +205,37 @@ const discoverReferencedBlobsAndPins = (
     }
 
     if (hasTable("factory_snapshots")) {
-      const rows = db
-        .prepare("SELECT DISTINCT frame_sha256 FROM factory_snapshots")
-        .all() as unknown as ReadonlyArray<{ readonly frame_sha256: string }>;
+      const columns = (
+        db.prepare("PRAGMA table_info(factory_snapshots)").all() as unknown as ReadonlyArray<{
+          readonly name: string;
+        }>
+      ).map((col) => col.name);
+      const hasRelPath = columns.includes("rel_path");
+      const rows = hasRelPath
+        ? (db
+            .prepare("SELECT DISTINCT frame_sha256, rel_path FROM factory_snapshots")
+            .all() as unknown as ReadonlyArray<{
+            readonly frame_sha256: string;
+            readonly rel_path?: string | null;
+          }>)
+        : (db
+            .prepare("SELECT DISTINCT frame_sha256 FROM factory_snapshots")
+            .all() as unknown as ReadonlyArray<{
+            readonly frame_sha256: string;
+            readonly rel_path?: string | null;
+          }>);
       for (const row of rows) {
-        if (SHA256_RE.test(row.frame_sha256) && !blobSources.has(row.frame_sha256)) {
-          blobSources.set(row.frame_sha256, "snapshot");
+        if (SHA256_RE.test(row.frame_sha256)) {
+          if (!blobSources.has(row.frame_sha256)) {
+            blobSources.set(row.frame_sha256, "snapshot");
+          }
+          if (
+            typeof row.rel_path === "string" &&
+            row.rel_path.trim().length > 0 &&
+            !snapshotRelPaths.has(row.frame_sha256)
+          ) {
+            snapshotRelPaths.set(row.frame_sha256, row.rel_path.trim());
+          }
         }
       }
     }
@@ -194,7 +290,7 @@ const discoverReferencedBlobsAndPins = (
     }
   }
 
-  return { blobSources, versionPins };
+  return { blobSources, snapshotRelPaths, versionPins };
 };
 
 export class BackupBundleCreator extends Context.Service<
@@ -206,7 +302,9 @@ export class BackupBundleCreator extends Context.Service<
   }
 >()("t3/factory/ops/backup/BackupBundleCreator") {}
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("BackupBundleCreator.make")(function* (
+  options: BackupBundleCreatorOptions = {},
+) {
   const constructedBlobBackend = yield* Effect.serviceOption(BlobStorageBackendPort);
   const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const constructedAudit = yield* Effect.serviceOption(AuditLogPort);
@@ -218,10 +316,16 @@ const make = Effect.gen(function* () {
     const backupId =
       input.backupId ?? BackupId.make(`bkp-${createdAtMs}-${NodeCrypto.randomUUID().slice(0, 8)}`);
 
+    const localBlobsDir = input.localBlobsDir ?? options.localBlobsDir;
+    const evidenceDir = input.evidenceDir ?? options.evidenceDir;
+    const snapshotsDir = input.snapshotsDir ?? options.snapshotsDir;
+    const vaultPath = input.vaultPath ?? options.vaultPath;
+
     const bundleDir = input.bundleDir;
     const blobsOutDir = NodePath.join(bundleDir, "blobs");
     const dbOutPath = NodePath.join(bundleDir, "db.sqlite");
     const configOutPath = NodePath.join(bundleDir, "config.json");
+    const vaultOutPath = NodePath.join(bundleDir, "factory-vault.enc.json");
     const manifestPath = NodePath.join(bundleDir, "manifest.json");
 
     yield* Effect.try({
@@ -265,7 +369,7 @@ const make = Effect.gen(function* () {
     const dbSha256 = sha256Bytes(dbBytesBuf);
 
     // Step 2: Discover all referenced blobs + workflow/template version pins from the consistent snapshot
-    const { blobSources, versionPins } = yield* Effect.try({
+    const { blobSources, snapshotRelPaths, versionPins } = yield* Effect.try({
       try: () =>
         discoverReferencedBlobsAndPins(
           dbOutPath,
@@ -290,6 +394,8 @@ const make = Effect.gen(function* () {
     for (const sha of sortedShas) {
       const source = blobSources.get(sha)!;
       let bytes: Uint8Array | null = null;
+      let resolvedRelPath: string | undefined = snapshotRelPaths.get(sha);
+
       if (Option.isSome(blobBackend)) {
         const opt = yield* blobBackend.value.getBlob(sha).pipe(
           Effect.mapError(
@@ -305,10 +411,23 @@ const make = Effect.gen(function* () {
           bytes = opt.value;
         }
       }
-      if (bytes === null && input.localBlobsDir !== undefined) {
-        const localPath = findLocalBlobPath(input.localBlobsDir, sha);
+      if (bytes === null && localBlobsDir !== undefined) {
+        const localPath = findLocalBlobPath(localBlobsDir, sha);
         if (localPath !== null) {
           bytes = NodeFS.readFileSync(localPath);
+        }
+      }
+      if (bytes === null && evidenceDir !== undefined) {
+        const evidencePath = findEvidenceBlobPath(evidenceDir, sha);
+        if (evidencePath !== null) {
+          bytes = NodeFS.readFileSync(evidencePath);
+        }
+      }
+      if (bytes === null && snapshotsDir !== undefined && source === "snapshot") {
+        const foundSnap = findSnapshotFramePath(snapshotsDir, sha, resolvedRelPath);
+        if (foundSnap !== null) {
+          bytes = NodeFS.readFileSync(foundSnap.fullPath);
+          resolvedRelPath = foundSnap.relPath;
         }
       }
       if (bytes === null) {
@@ -335,7 +454,44 @@ const make = Effect.gen(function* () {
             message: `Failed writing blob ${sha} into backup bundle: ${String(cause)}`,
           }),
       });
-      archivedBlobs.push({ sha256: sha, bytes: bytes.byteLength, source });
+      archivedBlobs.push({
+        sha256: sha,
+        bytes: bytes.byteLength,
+        source,
+        ...(source === "snapshot" && resolvedRelPath !== undefined
+          ? { relPath: resolvedRelPath }
+          : {}),
+      });
+    }
+
+    // Step 2b: Bundle encrypted credential vault when vaultPath exists (R2-S3-05).
+    let vaultSha256: Sha256Hex | undefined;
+    if (vaultPath !== undefined && NodeFS.existsSync(vaultPath)) {
+      const vaultBytes = yield* Effect.try({
+        try: () => NodeFS.readFileSync(vaultPath),
+        catch: (cause) =>
+          new BackupBundleError({
+            reason: "io_error",
+            message: `Failed reading credential vault at ${vaultPath}: ${String(cause)}`,
+          }),
+      });
+      vaultSha256 = sha256Bytes(vaultBytes);
+      yield* Effect.try({
+        try: () => {
+          const fd = NodeFS.openSync(vaultOutPath, "w", 0o600);
+          try {
+            NodeFS.writeFileSync(fd, vaultBytes);
+            NodeFS.fsyncSync(fd);
+          } finally {
+            NodeFS.closeSync(fd);
+          }
+        },
+        catch: (cause) =>
+          new BackupBundleError({
+            reason: "io_error",
+            message: `Failed writing credential vault into backup bundle: ${String(cause)}`,
+          }),
+      });
     }
 
     // Step 3: Write deployment config and canonical SHA-256 manifest
@@ -350,6 +506,9 @@ const make = Effect.gen(function* () {
       dbBytes: dbBytesBuf.byteLength,
       configFile: "config.json",
       configSha256,
+      ...(vaultSha256 !== undefined
+        ? { vaultFile: "factory-vault.enc.json" as const, vaultSha256 }
+        : {}),
       versionPins: [...versionPins],
       blobs: archivedBlobs,
     };
@@ -427,4 +586,7 @@ const make = Effect.gen(function* () {
   return BackupBundleCreator.of({ createBundle });
 });
 
-export const layer: Layer.Layer<BackupBundleCreator> = Layer.effect(BackupBundleCreator, make);
+export const layerWith = (options?: BackupBundleCreatorOptions): Layer.Layer<BackupBundleCreator> =>
+  Layer.effect(BackupBundleCreator, make(options));
+
+export const layer: Layer.Layer<BackupBundleCreator> = layerWith();

@@ -26,10 +26,12 @@ import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
 import { VerdictPort } from "../b2/ports/VerdictPort.ts";
 import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import * as DecisionRpc from "./decisions/DecisionRpc.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
@@ -284,3 +286,201 @@ it.effect("S1-09: enforces ProjectRolePort read isolation on getRunReport", () =
     assert.strictEqual(ok.acceptance.requestId, REQUEST_ID);
   }).pipe(Effect.provide(isolatedLayer));
 });
+
+it.effect(
+  "R2-S1-05: openWaiverDecision -> DecisionRpc.decide -> grantException works end-to-end with real ProjectRolePort principals",
+  () => {
+    const roleStore = makeFakeProjectRoleStore();
+    const projectA = ProjectId.make("proj:waiver-a");
+    const projectB = ProjectId.make("proj:waiver-b");
+    const alice = SteeringAuthorId.make("owner:alice");
+    const carol = SteeringAuthorId.make("approver:carol");
+    const bob = SteeringAuthorId.make("owner:bob");
+
+    const aliceSession = {
+      subject: "user:alice",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    };
+    const carolSession = {
+      subject: "user:carol",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    };
+    const bobSession = {
+      subject: "user:bob",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    };
+
+    const roleLayer = Layer.succeed(ProjectRolePort, roleStore.service);
+    const fullLayer = Layer.mergeAll(EvidenceRpc.layer, DecisionRpc.layer).pipe(
+      Layer.provideMerge(DecisionRpc.decisionReadPortLayer),
+      Layer.provideMerge(VerdictStore.layer),
+      Layer.provideMerge(ArtifactStore.layer),
+      Layer.provideMerge(SteeringDecisions.layer),
+      Layer.provideMerge(roleLayer),
+      Layer.provideMerge(SteeringIdentity.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactoryEvidenceMigrations())),
+      Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+      Layer.provideMerge(
+        FakeSteeringCoordinator.layer({ step: { _tag: "Active", currentAttemptId: ATTEMPT_1 } }),
+      ),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-ev-waiver-r2-" })),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+
+    return Effect.gen(function* () {
+      roleStore.registerPrincipal({ subject: "user:alice", actorId: alice, displayName: "Alice" });
+      roleStore.registerPrincipal({ subject: "user:carol", actorId: carol, displayName: "Carol" });
+      roleStore.registerPrincipal({ subject: "user:bob", actorId: bob, displayName: "Bob" });
+      yield* roleStore.service.setRole({ projectId: projectA, actorId: alice, role: "owner" });
+      yield* roleStore.service.setRole({
+        projectId: projectA,
+        actorId: carol,
+        role: "gate_approver",
+      });
+      yield* roleStore.service.setRole({ projectId: projectB, actorId: bob, role: "owner" });
+      yield* roleStore.service.bindRequestProject(REQUEST_ID, projectA);
+
+      const verdicts = yield* VerdictPort;
+      const evidenceRpc = yield* EvidenceRpc.EvidenceRpc;
+      const decisionRpc = yield* DecisionRpc.DecisionRpc;
+
+      const crit1 = CriterionId.make("crit:waiver-r2");
+      yield* verdicts.freezeCriteria({
+        requestId: REQUEST_ID,
+        intentRevision: REV_0,
+        criteria: [
+          {
+            criterionId: crit1,
+            requestId: REQUEST_ID,
+            intentRevision: REV_0,
+            platform: "web",
+            title: TrimmedNonEmptyString.make("Waivable check"),
+            expectationText: TrimmedNonEmptyString.make("Verified manually"),
+            textSha256: sha256(new TextEncoder().encode("Verified manually")),
+            scopeStepIds: [STEP_A],
+            createdAtMs: 1_700_000_000_000,
+          },
+        ],
+      });
+
+      const waiverCmdId = SteeringCommandId.make("cmd:waiver-e2e");
+
+      // Cross-project owner cannot open a waiver card for projectA's request.
+      const bobOpenErr = yield* Effect.flip(
+        evidenceRpc.openWaiverDecision(
+          { commandId: waiverCmdId, requestId: REQUEST_ID, criterionId: crit1 },
+          bobSession,
+        ),
+      );
+      assert.strictEqual(bobOpenErr.reason, "not_permitted");
+
+      // Alice opens the waiver decision card cleanly via EvidenceRpc.openWaiverDecision.
+      const opened = yield* evidenceRpc.openWaiverDecision(
+        {
+          commandId: waiverCmdId,
+          requestId: REQUEST_ID,
+          criterionId: crit1,
+          headRevision: "head-1",
+          build: "build-1",
+        },
+        aliceSession,
+      );
+      assert.strictEqual(opened.decisionId, `waiver:${waiverCmdId}`);
+      assert.strictEqual(opened.card.projectId, projectA);
+
+      // Single-call self-approval stays forbidden before approval.
+      const unapproved = yield* Effect.flip(
+        evidenceRpc.grantException(
+          {
+            commandId: waiverCmdId,
+            requestId: REQUEST_ID,
+            runId: RUN_ID,
+            criterionId: crit1,
+            rationale: "Not approved yet",
+            alternativesConsidered: [],
+          },
+          aliceSession,
+        ),
+      );
+      assert.strictEqual(unapproved.reason, "invalid_state");
+
+      // Carol (a DIFFERENT authorized project approver!) approves the waiver via DecisionRpc.decide.
+      const approved = yield* decisionRpc.decide(
+        {
+          commandId: SteeringCommandId.make("cmd:carol-approves-waiver"),
+          decisionId: opened.decisionId,
+          action: "approve",
+          seenBinding: opened.card.binding,
+          rationale: "Second-person approval complete",
+          alternativesConsidered: ["Wait for CI"],
+        },
+        carolSession,
+      );
+      assert.strictEqual(approved.decision.action, "approve");
+
+      // Alice grants the exception; VerdictStore & evaluateRun accept it under real ProjectRolePort principals!
+      const granted = yield* evidenceRpc.grantException(
+        {
+          commandId: waiverCmdId,
+          requestId: REQUEST_ID,
+          runId: RUN_ID,
+          criterionId: crit1,
+          rationale: "Approved by Carol",
+          alternativesConsidered: ["Wait for CI"],
+        },
+        aliceSession,
+      );
+      assert.strictEqual(granted.verdict.verdict, "exception");
+      assert.strictEqual(granted.waiver.grantedBy, alice);
+
+      const report = yield* evidenceRpc.getRunReport(
+        { requestId: REQUEST_ID, runId: RUN_ID },
+        aliceSession,
+      );
+      assert.isTrue(report.acceptance.accepted);
+      assert.strictEqual(report.accounting.excepted, 1);
+    }).pipe(Effect.provide(fullLayer));
+  },
+);
+
+it.effect(
+  "R2-S1-10: getRunReport fails closed when coordinator intentRevision lookup errors",
+  () => {
+    const failingCoordinator = Layer.mock(FactoryCoordinator.FactoryCoordinator)({
+      currentIntentRevision: () =>
+        Effect.fail(
+          new FactoryCoordinator.FactoryCoordinatorError({
+            operation: "currentIntentRevision",
+            cause: "sqlite busy",
+          }),
+        ),
+    });
+    const layer = EvidenceRpc.layer.pipe(
+      Layer.provideMerge(failingCoordinator),
+      Layer.provideMerge(VerdictStore.layer),
+      Layer.provideMerge(ArtifactStore.layer),
+      Layer.provideMerge(SteeringDecisions.layer),
+      Layer.provideMerge(SteeringIdentity.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactoryEvidenceMigrations())),
+      Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+      Layer.provideMerge(
+        FakeSteeringCoordinator.layer({ step: { _tag: "Active", currentAttemptId: ATTEMPT_1 } }),
+      ),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-ev-rev-fail-" })),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+
+    return Effect.gen(function* () {
+      const rpc = yield* EvidenceRpc.EvidenceRpc;
+      const err = yield* Effect.flip(
+        rpc.getRunReport(
+          { requestId: REQUEST_ID, runId: RUN_ID },
+          { subject: "user:owner", scopes: [AuthOrchestrationReadScope] },
+        ),
+      );
+      assert.strictEqual(err.reason, "store");
+    }).pipe(Effect.provide(layer));
+  },
+);

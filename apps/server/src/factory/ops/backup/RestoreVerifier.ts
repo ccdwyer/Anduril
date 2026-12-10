@@ -29,7 +29,9 @@ export class RestoreVerificationError extends Schema.TaggedError<RestoreVerifica
       "db_missing",
       "db_hash_mismatch",
       "db_integrity_failed",
+      "db_in_use",
       "config_hash_mismatch",
+      "vault_hash_mismatch",
       "missing_blob",
       "corrupted_blob",
       "io_error",
@@ -55,7 +57,19 @@ export interface VerifyBackupBundleResult {
 export interface RestoreFromBundleInput {
   readonly bundleDir: string;
   readonly targetDbPath: string;
+  /** Optional sharded blob target directory (`<targetBlobsDir>/<sha[0..1]>/<sha>`). */
   readonly targetBlobsDir?: string;
+  /** Optional flat `ArtifactStore` evidence target directory (`<targetEvidenceDir>/<sha>`). */
+  readonly targetEvidenceDir?: string;
+  /** Optional `SnapshotStore` target directory (`<targetSnapshotsDir>/<runDir>/<sha>.png`). */
+  readonly targetSnapshotsDir?: string;
+  /** Optional target path to restore bundled `factory-vault.enc.json` (mode `0600`). */
+  readonly targetVaultPath?: string;
+  /**
+   * Required (`true`) when overwriting an existing database file in-place to confirm the
+   * coordinator is offline and no live SQLite connection holds the target DB open (`R2-S3-05`).
+   */
+  readonly offlineConfirmed?: boolean;
   readonly pendingReconciliationRequestIds?: ReadonlyArray<FactoryRequestId>;
   readonly enteredAtMs?: number;
   readonly expectedManifestSha256?: string;
@@ -65,8 +79,54 @@ export interface RestoreFromBundleResult {
   readonly backupId: BackupId;
   readonly targetDbPath: string;
   readonly restoredBlobCount: number;
+  readonly vaultRestored?: boolean;
   readonly recovery: CoordinatorRecoveryMode | null;
 }
+
+const resolveContainedDestPath = (rootDir: string, relPath: string): string | null => {
+  const resolvedRoot = NodePath.resolve(rootDir);
+  const resolvedTarget = NodePath.resolve(resolvedRoot, relPath);
+  const rel = NodePath.relative(resolvedRoot, resolvedTarget);
+  if (rel.length === 0 || rel.startsWith("..") || NodePath.isAbsolute(rel)) {
+    return null;
+  }
+  return resolvedTarget;
+};
+
+const readSnapshotRelPathsFromDb = (dbPath: string): ReadonlyMap<string, ReadonlyArray<string>> => {
+  const bySha = new Map<string, Array<string>>();
+  const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const hasTable =
+      db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_snapshots'",
+        )
+        .get() !== undefined;
+    if (!hasTable) return bySha;
+    const cols = (
+      db.prepare("PRAGMA table_info(factory_snapshots)").all() as unknown as ReadonlyArray<{
+        readonly name: string;
+      }>
+    ).map((c) => c.name);
+    if (!cols.includes("rel_path")) return bySha;
+    const rows = db
+      .prepare("SELECT DISTINCT frame_sha256, rel_path FROM factory_snapshots")
+      .all() as unknown as ReadonlyArray<{
+      readonly frame_sha256: string;
+      readonly rel_path: string;
+    }>;
+    for (const row of rows) {
+      if (row.rel_path.trim().length === 0) continue;
+      const list = bySha.get(row.frame_sha256) ?? [];
+      list.push(row.rel_path.trim());
+      bySha.set(row.frame_sha256, list);
+    }
+  } finally {
+    db.close();
+  }
+  return bySha;
+};
 
 const decodeManifestJson = Schema.decodeUnknownSync(Schema.fromJsonString(BackupManifestSchema));
 
@@ -303,6 +363,8 @@ const make = Effect.gen(function* () {
       dbBytes: manifest.dbBytes,
       configFile: manifest.configFile,
       configSha256: manifest.configSha256,
+      ...(manifest.vaultFile !== undefined ? { vaultFile: manifest.vaultFile } : {}),
+      ...(manifest.vaultSha256 !== undefined ? { vaultSha256: manifest.vaultSha256 } : {}),
       versionPins: manifest.versionPins,
       blobs: manifest.blobs,
     });
@@ -373,6 +435,22 @@ const make = Effect.gen(function* () {
       });
     }
 
+    if (manifest.vaultFile !== undefined || manifest.vaultSha256 !== undefined) {
+      if (manifest.vaultFile === undefined || manifest.vaultSha256 === undefined) {
+        return yield* new RestoreVerificationError({
+          reason: "vault_hash_mismatch",
+          message: "Backup manifest has incomplete vaultFile/vaultSha256 metadata.",
+        });
+      }
+      const vaultPath = NodePath.join(bundleDir, manifest.vaultFile);
+      if (!NodeFS.existsSync(vaultPath) || sha256File(vaultPath) !== manifest.vaultSha256) {
+        return yield* new RestoreVerificationError({
+          reason: "vault_hash_mismatch",
+          message: `Backup credential vault missing or failed SHA-256 check at ${vaultPath}.`,
+        });
+      }
+    }
+
     // Validate EVERY referenced blob SHA-256 — fail loudly on any missing or corrupted blob!
     const missingBlobSha256s: Array<string> = [];
     const corruptedBlobSha256s: Array<string> = [];
@@ -430,6 +508,15 @@ const make = Effect.gen(function* () {
       });
     }
 
+    // R2-S3-05: Refuse in-place overwrite of an existing (potentially active/open) DB path
+    // unless explicitly marked offline by the operator.
+    if (NodeFS.existsSync(input.targetDbPath) && input.offlineConfirmed !== true) {
+      return yield* new RestoreVerificationError({
+        reason: "db_in_use",
+        message: `Restore aborted: refusing to overwrite existing database at ${input.targetDbPath} without offlineConfirmed: true (stop the coordinator first so WAL/inode state is not corrupted).`,
+      });
+    }
+
     // Strictly verify complete bundle BEFORE mutating target DB or blob store
     const verified = yield* verifyBundle(
       input.bundleDir,
@@ -469,6 +556,18 @@ const make = Effect.gen(function* () {
       () => constructedBlobBackend,
     );
 
+    const snapshotRelPathsBySha =
+      input.targetSnapshotsDir !== undefined
+        ? yield* Effect.try({
+            try: () => readSnapshotRelPathsFromDb(input.targetDbPath),
+            catch: (cause) =>
+              new RestoreVerificationError({
+                reason: "io_error",
+                message: `Failed reading snapshot relative paths: ${String(cause)}`,
+              }),
+          }).pipe(Effect.orElseSucceed(() => new Map<string, ReadonlyArray<string>>()))
+        : new Map<string, ReadonlyArray<string>>();
+
     for (const blob of verified.manifest.blobs) {
       const srcBlobPath = NodePath.join(input.bundleDir, "blobs", blob.sha256);
       const bytes = new Uint8Array(NodeFS.readFileSync(srcBlobPath));
@@ -488,6 +587,55 @@ const make = Effect.gen(function* () {
         NodeFS.mkdirSync(destDir, { recursive: true });
         NodeFS.writeFileSync(NodePath.join(destDir, blob.sha256), bytes);
       }
+      if (input.targetEvidenceDir !== undefined && blob.source !== "snapshot") {
+        // R2-S3-05: Flat `<targetEvidenceDir>/<sha256>` layout matching `ArtifactStore`.
+        NodeFS.mkdirSync(input.targetEvidenceDir, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(input.targetEvidenceDir, blob.sha256), bytes);
+      }
+      if (input.targetSnapshotsDir !== undefined && blob.source === "snapshot") {
+        // R2-S3-05: Restore ambient snapshots into `<targetSnapshotsDir>/<runDir>/<sha>.png` layout matching `SnapshotStore`.
+        const dbRelPaths = snapshotRelPathsBySha.get(blob.sha256) ?? [];
+        const targetRelPaths =
+          dbRelPaths.length > 0 ? dbRelPaths : [blob.relPath ?? `${blob.sha256}.png`];
+        for (const relPath of targetRelPaths) {
+          const destPath = resolveContainedDestPath(input.targetSnapshotsDir, relPath);
+          if (destPath === null) {
+            return yield* new RestoreVerificationError({
+              reason: "io_error",
+              message: `Refused restoring snapshot frame outside targetSnapshotsDir: ${relPath}`,
+            });
+          }
+          NodeFS.mkdirSync(NodePath.dirname(destPath), { recursive: true });
+          NodeFS.writeFileSync(destPath, bytes);
+        }
+      }
+    }
+
+    let vaultRestored = false;
+    if (verified.manifest.vaultFile !== undefined && input.targetVaultPath !== undefined) {
+      const srcVaultPath = NodePath.join(input.bundleDir, verified.manifest.vaultFile);
+      const targetVaultPath = input.targetVaultPath;
+      yield* Effect.try({
+        try: () => {
+          const vaultBytes = NodeFS.readFileSync(srcVaultPath);
+          NodeFS.mkdirSync(NodePath.dirname(targetVaultPath), { recursive: true, mode: 0o700 });
+          const tmpVault = `${targetVaultPath}.restoring.${process.pid}.${NodeCrypto.randomUUID()}`;
+          const fd = NodeFS.openSync(tmpVault, "w", 0o600);
+          try {
+            NodeFS.writeFileSync(fd, vaultBytes);
+            NodeFS.fsyncSync(fd);
+          } finally {
+            NodeFS.closeSync(fd);
+          }
+          NodeFS.renameSync(tmpVault, targetVaultPath);
+        },
+        catch: (cause) =>
+          new RestoreVerificationError({
+            reason: "io_error",
+            message: `Failed restoring credential vault to ${targetVaultPath}: ${String(cause)}`,
+          }),
+      });
+      vaultRestored = true;
     }
 
     const recovery = yield* guardOpt.value
@@ -511,6 +659,7 @@ const make = Effect.gen(function* () {
       backupId: verified.backupId,
       targetDbPath: input.targetDbPath,
       restoredBlobCount: verified.manifest.blobs.length,
+      ...(vaultRestored ? { vaultRestored: true } : {}),
       recovery,
     } satisfies RestoreFromBundleResult;
   });

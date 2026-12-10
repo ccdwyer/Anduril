@@ -500,4 +500,90 @@ describe("FleetScheduler", () => {
       }).pipe(Effect.provide(env.layer));
     },
   );
+
+  it.effect(
+    "R2-S2-12: clamps worker slot totals to <= 64, enforces FIFO queue order, and reaps expired leases/slots",
+    () => {
+      const env = makeTestEnv();
+      return Effect.gen(function* () {
+        yield* runSchedulerMigrations();
+        const registry = yield* WorkerRegistryPort;
+        const scheduler = yield* SchedulerPort;
+
+        // 1. Worker declaring 500 slots is clamped to <= 64 per pool.
+        const hugeWorker = yield* registry.enroll({
+          workerId: WorkerId.make("huge-worker"),
+          hostName: TrimmedNonEmptyString.make("huge.local"),
+          os: "linux",
+          capabilities: ["os.linux", "node.build"],
+          interactiveSlotsTotal: 1,
+          headlessSlotsTotal: 500,
+        });
+        const hugeSlots = yield* scheduler.listSlots({
+          workerId: hugeWorker.worker.workerId,
+          poolKind: "headless",
+        });
+        assert.strictEqual(hugeSlots.length, SlotPoolManager.MAX_SLOTS_PER_POOL_PER_WORKER);
+
+        // 2. FIFO ordering: REQ_1 occupies the single interactive slot, REQ_2 queues at t=1000.
+        // Once REQ_1 releases, REQ_3 (t=2000) CANNOT jump ahead of earlier-queued REQ_2!
+        const a1 = yield* scheduler.requestSlot({
+          requestId: REQ_1,
+          runId: RUN_1,
+          stepId: STEP_1,
+          projectId: PROJECT_ALPHA,
+          requiredPool: "interactive",
+          requiredCapabilities: ["os.linux"],
+          nowMs: 500,
+        });
+        assert.strictEqual(a1._tag, "Assigned");
+
+        const q2 = yield* scheduler.requestSlot({
+          requestId: REQ_2,
+          runId: RUN_1,
+          stepId: STEP_1,
+          projectId: PROJECT_ALPHA,
+          requiredPool: "interactive",
+          requiredCapabilities: ["os.linux"],
+          nowMs: 1_000,
+        });
+        assert.strictEqual(q2._tag, "Queued");
+
+        if (a1._tag === "Assigned") {
+          yield* scheduler.releaseSlot(a1.slot.slotId);
+        }
+
+        // REQ_3 tries to jump ahead -> blocked by FIFO!
+        const blocked3 = yield* scheduler.requestSlot({
+          requestId: REQ_3,
+          runId: RUN_1,
+          stepId: STEP_1,
+          projectId: PROJECT_ALPHA,
+          requiredPool: "interactive",
+          requiredCapabilities: ["os.linux"],
+          nowMs: 2_000,
+        });
+        assert.strictEqual(blocked3._tag, "Queued");
+
+        // REQ_2 (head of queue) claims the slot cleanly!
+        const served2 = yield* scheduler.requestSlot({
+          requestId: REQ_2,
+          runId: RUN_1,
+          stepId: STEP_1,
+          projectId: PROJECT_ALPHA,
+          requiredPool: "interactive",
+          requiredCapabilities: ["os.linux"],
+          nowMs: 2_100,
+        });
+        assert.strictEqual(served2._tag, "Assigned");
+
+        // 3. reapExpiredLeasesAndSlots prunes abandoned stale queue rows cleanly.
+        const reaped = yield* FleetScheduler.reapExpiredLeasesAndSlots({
+          nowMs: 100_000,
+          staleQueueTtlMs: 10_000,
+        });
+        assert.strictEqual(reaped.prunedQueueCount, 1);
+      }).pipe(Effect.provide(env.layer));
+    },
+  );
 });

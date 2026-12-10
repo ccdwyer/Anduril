@@ -85,7 +85,6 @@ export interface ProviderAdapterSpec {
 }
 
 export interface LoopbackProviderConfig {
-  readonly executionMode?: QualificationExecutionMode;
   readonly binaryDetected?: boolean;
   readonly authenticatedTurnVerified?: boolean;
   readonly consentGranted?: boolean;
@@ -187,7 +186,8 @@ export const makeAnthropicClaudeCodeAdapter = (
   family: "anthropic_claude_code",
   harnessName: TrimmedNonEmptyString.make("Claude Code"),
   upstreamAdapterRef: "apps/server/src/provider/Drivers/ClaudeProvider.ts",
-  executionMode: config?.executionMode ?? "loopback_mock",
+  // R2-S3-24: Loopback adapters ALWAYS report "loopback_mock" derived from the adapter itself (never caller-settable).
+  executionMode: "loopback_mock" as const,
   requiredCapabilitiesSummary: [
     "structured replies",
     "native steering",
@@ -222,7 +222,8 @@ export const makeOpenAiCodexAdapter = (config?: LoopbackProviderConfig): Provide
   family: "openai_codex",
   harnessName: TrimmedNonEmptyString.make("Codex"),
   upstreamAdapterRef: "apps/server/src/provider/Drivers/CodexProvider.ts",
-  executionMode: config?.executionMode ?? "loopback_mock",
+  // R2-S3-24: Loopback adapters ALWAYS report "loopback_mock" derived from the adapter itself (never caller-settable).
+  executionMode: "loopback_mock" as const,
   requiredCapabilitiesSummary: [
     "builder-to-verifier handoff",
     "sandbox policy",
@@ -256,7 +257,8 @@ export const makeXaiGrokBuildAdapter = (config?: LoopbackProviderConfig): Provid
   family: "xai_grok_build",
   harnessName: TrimmedNonEmptyString.make("Grok Build"),
   upstreamAdapterRef: "packages/provider-acp-registry (xai-grok-build profile)",
-  executionMode: config?.executionMode ?? "loopback_mock",
+  // R2-S3-24: Loopback adapters ALWAYS report "loopback_mock" derived from the adapter itself (never caller-settable).
+  executionMode: "loopback_mock" as const,
   requiredCapabilitiesSummary: [
     "installed-instance auth",
     "real cancellation behavior",
@@ -303,7 +305,8 @@ export const makeMetaMuseCodeAdapter = (config?: LoopbackProviderConfig): Provid
   family: "meta_muse_code",
   harnessName: TrimmedNonEmptyString.make("Muse Code"),
   upstreamAdapterRef: "packages/provider-muse (Muse Code ACP profile)",
-  executionMode: config?.executionMode ?? "loopback_mock",
+  // R2-S3-24: Loopback adapters ALWAYS report "loopback_mock" derived from the adapter itself (never caller-settable).
+  executionMode: "loopback_mock" as const,
   requiredCapabilitiesSummary: [
     "authenticated live turn during enrollment (binary-only rejected)",
     "explicit track & capability reporting",
@@ -354,7 +357,8 @@ export const makeGoogleGeminiAdapter = (config?: LoopbackProviderConfig): Provid
   family: "google_gemini",
   harnessName: TrimmedNonEmptyString.make("Gemini (Antigravity / ACP)"),
   upstreamAdapterRef: "apps/server/src/provider/Drivers/AntigravityProvider.ts",
-  executionMode: config?.executionMode ?? "loopback_mock",
+  // R2-S3-24: Loopback adapters ALWAYS report "loopback_mock" derived from the adapter itself (never caller-settable).
+  executionMode: "loopback_mock" as const,
   requiredCapabilitiesSummary: [
     "consenting deployment opt-in",
     "exact modelId recorded from installation",

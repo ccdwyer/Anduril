@@ -86,6 +86,14 @@ const mapPolicyError = (
     projectId,
   });
 
+export interface ImprovementRpcOptions {
+  /**
+   * R2-S4-15: When `true`, `startCanary` fails closed with `unimplemented` if the D store port
+   * (`PromptTemplateStorePort` / `WorkflowDefinitionStorePort`) for the target kind is absent.
+   */
+  readonly requireTargetStore?: boolean;
+}
+
 /**
  * Milestone F Builder 3 WS RPC handler service for all 9 `factory.improvement.*` methods of
  * `FRpcGateway`, enforcing fail-closed project & role RBAC across every method (`S4-04`).
@@ -94,7 +102,9 @@ export class ImprovementRpc extends Context.Service<ImprovementRpc, ImprovementR
   "t3/factory/improvement/outcomes/ImprovementRpc",
 ) {}
 
-export const makeImprovementRpcHandlers = Effect.gen(function* () {
+const makeImprovementRpcHandlersWith = Effect.fn("ImprovementRpc.make")(function* (
+  options: ImprovementRpcOptions = {},
+) {
   const failureMining = yield* FailureMiningPort;
   const dataSplit = yield* DataSplitPort;
   const proposalStore = yield* ProposalStorePort;
@@ -236,6 +246,8 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
     "ImprovementRpc.listFailureClusters",
   )(function* (input, session) {
     yield* resolveProjectActor(session, input.projectId);
+    // R2-S4-05: Run failure mining on demand so clusters are populated from recorded outcomes.
+    yield* failureMining.clusterFailures(input.projectId, input.sinceMs);
     const clusters = yield* failureMining.listClusters({
       projectId: input.projectId,
       ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
@@ -410,7 +422,16 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
           yield* Effect.serviceOption(PromptTemplateStorePort),
           () => constructedPromptTemplateStore,
         );
-        if (Option.isSome(promptStoreOpt)) {
+        if (Option.isNone(promptStoreOpt)) {
+          if (options.requireTargetStore === true) {
+            return yield* new FactoryImprovementError({
+              reason: "unimplemented",
+              projectId: input.projectId,
+              message:
+                "PromptTemplateStorePort is not mounted; refusing to start prompt_template canary without store verification.",
+            });
+          }
+        } else {
           const templateIdOpt = decodePromptTemplateId(proposal.targetRef.trim());
           if (Option.isNone(templateIdOpt)) {
             return yield* new FactoryImprovementError({
@@ -420,14 +441,10 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
             });
           }
           const templateId = templateIdOpt.value;
-          let storedCandOpt = yield* promptStoreOpt.value
+          // R2-S4-09: Look up candidate versions strictly in the canary project's store.
+          const storedCandOpt = yield* promptStoreOpt.value
             .getVersion(input.canaryProjectId, templateId, candidateVersion)
             .pipe(Effect.orElseSucceed(() => Option.none()));
-          if (Option.isNone(storedCandOpt) && input.canaryProjectId !== input.projectId) {
-            storedCandOpt = yield* promptStoreOpt.value
-              .getVersion(input.projectId, templateId, candidateVersion)
-              .pipe(Effect.orElseSucceed(() => Option.none()));
-          }
           if (Option.isSome(storedCandOpt)) {
             if (
               input.candidateContentSha256 !== undefined &&
@@ -448,16 +465,21 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
           yield* Effect.serviceOption(WorkflowDefinitionStorePort),
           () => constructedWorkflowDefStore,
         );
-        if (Option.isSome(workflowStoreOpt)) {
+        if (Option.isNone(workflowStoreOpt)) {
+          if (options.requireTargetStore === true) {
+            return yield* new FactoryImprovementError({
+              reason: "unimplemented",
+              projectId: input.projectId,
+              message:
+                "WorkflowDefinitionStorePort is not mounted; refusing to start workflow_default canary without store verification.",
+            });
+          }
+        } else {
           const workflowId = WorkflowDefId.make(proposal.targetRef.trim());
-          let storedCandOpt = yield* workflowStoreOpt.value
+          // R2-S4-09: Look up candidate versions strictly in the canary project's store.
+          const storedCandOpt = yield* workflowStoreOpt.value
             .getVersion(input.canaryProjectId, workflowId, candidateVersion)
             .pipe(Effect.orElseSucceed(() => Option.none()));
-          if (Option.isNone(storedCandOpt) && input.canaryProjectId !== input.projectId) {
-            storedCandOpt = yield* workflowStoreOpt.value
-              .getVersion(input.projectId, workflowId, candidateVersion)
-              .pipe(Effect.orElseSucceed(() => Option.none()));
-          }
           if (Option.isSome(storedCandOpt)) {
             if (
               input.candidateContentSha256 !== undefined &&
@@ -504,13 +526,49 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
   const rollbackCanary: ImprovementRpcShape["rollbackCanary"] = Effect.fn(
     "ImprovementRpc.rollbackCanary",
   )(function* (input, session) {
-    const resolved = yield* requireProjectRoles(
+    yield* requireProjectRoles(
       session,
       input.projectId,
       ROLLBACK_ROLES,
       "roll back a canary rollout",
     );
-    const rollout = yield* canaryOverride.rollback(input.rolloutId, input.reason, resolved.actorId);
+
+    const rolloutOpt = yield* canaryOverride.getRollout(input.rolloutId);
+    if (Option.isNone(rolloutOpt)) {
+      return yield* new FactoryImprovementError({
+        reason: "not_found",
+        projectId: input.projectId,
+        message: `Canary rollout ${input.rolloutId} not found.`,
+      });
+    }
+    const existingRollout = rolloutOpt.value;
+    const proposalOpt = yield* proposalStore.getProposal(existingRollout.proposalId);
+    const proposalProjectId = Option.isSome(proposalOpt) ? proposalOpt.value.projectId : undefined;
+
+    // R2-S4-23: Verify input.projectId matches either canaryProjectId or proposalProjectId,
+    // and authorize rollback specifically on canaryProjectId.
+    if (
+      input.projectId !== existingRollout.canaryProjectId &&
+      input.projectId !== proposalProjectId
+    ) {
+      return yield* new FactoryImprovementError({
+        reason: "not_found",
+        projectId: input.projectId,
+        message: `Canary rollout ${input.rolloutId} does not belong to project ${input.projectId}.`,
+      });
+    }
+    const canaryResolved = yield* requireProjectRoles(
+      session,
+      existingRollout.canaryProjectId,
+      ROLLBACK_ROLES,
+      "roll back a canary rollout on target canary project",
+    );
+
+    const rollout = yield* canaryOverride.rollback(
+      input.rolloutId,
+      input.reason,
+      canaryResolved.actorId,
+    );
     return { rollout };
   });
 
@@ -527,19 +585,16 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
       });
     }
 
-    // S4-18: Regenerate outcome reports while rollout is active; freeze only once terminal and up-to-date.
+    // R2-S4-19: Return the latest cached report whenever it already covers the rollout's current
+    // verdict count, avoiding unbounded row insertion on repeated read-scope queries.
     const rolloutOpt = yield* canaryOverride.getRollout(input.rolloutId);
-    if (Option.isSome(rolloutOpt) && rolloutOpt.value.status !== "active") {
-      const existingOpt = yield* outcomeReport.getReportByRollout(
-        input.proposalId,
-        input.rolloutId,
-      );
-      if (
-        Option.isSome(existingOpt) &&
-        existingOpt.value.promotedRunCount === rolloutOpt.value.runCount
-      ) {
-        return { report: existingOpt.value };
-      }
+    const existingOpt = yield* outcomeReport.getReportByRollout(input.proposalId, input.rolloutId);
+    if (
+      Option.isSome(existingOpt) &&
+      (Option.isNone(rolloutOpt) ||
+        existingOpt.value.promotedRunCount === rolloutOpt.value.runCount)
+    ) {
+      return { report: existingOpt.value };
     }
 
     const report = yield* outcomeReport.generateReport({
@@ -562,6 +617,21 @@ export const makeImprovementRpcHandlers = Effect.gen(function* () {
   });
 });
 
+export const makeImprovementRpcHandlers = makeImprovementRpcHandlersWith();
+
+export const layerWith = (
+  options?: ImprovementRpcOptions,
+): Layer.Layer<
+  ImprovementRpc,
+  never,
+  | FailureMiningPort
+  | DataSplitPort
+  | ProposalStorePort
+  | OfflineEvalPort
+  | CanaryVersionOverridePort
+  | OutcomeReportPort
+> => Layer.effect(ImprovementRpc, makeImprovementRpcHandlersWith(options));
+
 export const layer: Layer.Layer<
   ImprovementRpc,
   never,
@@ -571,4 +641,4 @@ export const layer: Layer.Layer<
   | OfflineEvalPort
   | CanaryVersionOverridePort
   | OutcomeReportPort
-> = Layer.effect(ImprovementRpc, makeImprovementRpcHandlers);
+> = layerWith();

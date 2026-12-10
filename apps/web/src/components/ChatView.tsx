@@ -92,6 +92,7 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
+  FactoryRunId,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
@@ -4099,36 +4100,44 @@ export default function ChatView(props: ChatViewProps) {
                           requestId={activeThread.lineage.rootThreadId}
                         />
                         <FactoryB2Slot
+                          key={`b2:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           requestId={activeThread.lineage.rootThreadId}
                           activeThreadId={activeThread.id}
                           composerConnection={factoryComposer}
                         />
                         <FactoryC1Slot
+                          key={`c1:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           requestId={activeThread.lineage.rootThreadId}
                           projectId={activeThread.projectId}
                         />
                         <FactoryC2Slot
+                          key={`c2:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           requestId={activeThread.lineage.rootThreadId}
                           projectId={activeThread.projectId}
                         />
                         <FactoryDSlot
+                          key={`d:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           projectId={activeThread.projectId}
                         />
                         <FactoryESlot
+                          key={`e:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           projectId={activeThread.projectId}
                         />
                         <FactoryFSlot
+                          key={`f:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           projectId={activeThread.projectId}
                         />
                         <FactoryLiveViewingSlot
+                          key={`lv:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           projectId={activeThread.projectId}
+                          runId={FactoryRunId.make(activeThread.id)}
                         />
                       </>
                     ) : null}

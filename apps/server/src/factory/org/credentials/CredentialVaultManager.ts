@@ -15,6 +15,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -39,15 +40,98 @@ import {
 
 const isCredentialStatusPortError = Schema.is(CredentialStatusPortError);
 
-const DEFAULT_FINGERPRINT_HMAC_KEY = "t3-factory-credential-fingerprint-v2-hmac-key";
+const DEFAULT_ALLOWED_SECRET_ENV_PREFIXES: ReadonlyArray<string> = [
+  "T3_FACTORY_TENANT_SECRET_",
+  "FACTORY_INTAKE_",
+  "LIVE_TEST_",
+];
+
+const DEFAULT_MAX_SECRET_FILE_BYTES = 64 * 1024;
+
+const BLOCKED_SECRET_ENV_NAMES = new Set<string>([
+  "T3_FACTORY_VAULT_MASTER_KEY_HEX",
+  "T3_FACTORY_AUDIT_HMAC_KEY",
+  "T3_FACTORY_CREDENTIAL_FINGERPRINT_KEY",
+  "T3_FACTORY_SECRETS_DIR",
+  "T3_FACTORY_STATE_DIR",
+  "PATH",
+  "HOME",
+  "SHELL",
+  "USER",
+  "TMPDIR",
+  "PWD",
+]);
+
+const GENERIC_SECRET_FILE_ERROR_MESSAGE = "Secret file reference could not be resolved.";
+const GENERIC_SECRET_ENV_ERROR_MESSAGE = "Secret environment reference could not be resolved.";
 
 const sha256Hex = (value: string): Sha256Hex =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
 
+const writeSecretKeyFileSync = (keyFilePath: string, keyHex: string): void => {
+  const dir = NodePath.dirname(keyFilePath);
+  NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmpKeyPath = `${keyFilePath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
+  const fd = NodeFS.openSync(tmpKeyPath, "w", 0o600);
+  try {
+    NodeFS.writeFileSync(fd, keyHex, "utf8");
+    NodeFS.fsyncSync(fd);
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+  NodeFS.renameSync(tmpKeyPath, keyFilePath);
+};
+
+const loadOrCreateKeyFileSync = (keyFilePath: string): string => {
+  if (NodeFS.existsSync(keyFilePath)) {
+    const existing = NodeFS.readFileSync(keyFilePath, "utf8").trim();
+    if (existing.length > 0) return existing;
+  }
+  const generated = NodeCrypto.randomBytes(32).toString("hex");
+  writeSecretKeyFileSync(keyFilePath, generated);
+  return generated;
+};
+
+const deriveFingerprintKeyFromMaster = (masterKeyHex: string): Buffer =>
+  NodeCrypto.createHmac("sha256", Buffer.from(masterKeyHex, "hex"))
+    .update("t3-factory-credential-fingerprint-v1", "utf8")
+    .digest();
+
+const resolveVaultFingerprintHmacKey = (options: {
+  readonly fingerprintHmacKey?: string | Uint8Array;
+  readonly stateDir?: string;
+  readonly masterKeyHex?: string;
+}): string | Uint8Array => {
+  if (options.fingerprintHmacKey !== undefined) {
+    return options.fingerprintHmacKey;
+  }
+  const envKey = process.env.T3_FACTORY_CREDENTIAL_FINGERPRINT_KEY?.trim();
+  if (envKey !== undefined && envKey.length > 0) {
+    return envKey;
+  }
+  const explicitMasterHex =
+    options.masterKeyHex?.trim() || process.env.T3_FACTORY_VAULT_MASTER_KEY_HEX?.trim() || "";
+  if (explicitMasterHex.length === 64 && /^[0-9a-fA-F]{64}$/.test(explicitMasterHex)) {
+    return deriveFingerprintKeyFromMaster(explicitMasterHex);
+  }
+  if (options.stateDir !== undefined) {
+    const masterKeyPath = NodePath.join(options.stateDir, "factory-vault.key");
+    if (NodeFS.existsSync(masterKeyPath)) {
+      const persistedMaster = NodeFS.readFileSync(masterKeyPath, "utf8").trim();
+      if (persistedMaster.length === 64 && /^[0-9a-fA-F]{64}$/.test(persistedMaster)) {
+        return deriveFingerprintKeyFromMaster(persistedMaster);
+      }
+    }
+    const fpKeyPath = NodePath.join(options.stateDir, "factory-vault-fingerprint.key");
+    return loadOrCreateKeyFileSync(fpKeyPath);
+  }
+  // Ephemeral random key per in-memory vault instance — never a public static constant.
+  return NodeCrypto.randomBytes(32);
+};
+
 const computeCredentialFingerprint = (
   secretValue: string,
-  hmacKey: string | Uint8Array = process.env.T3_FACTORY_CREDENTIAL_FINGERPRINT_KEY?.trim() ||
-    DEFAULT_FINGERPRINT_HMAC_KEY,
+  hmacKey: string | Uint8Array,
 ): Sha256Hex => NodeCrypto.createHmac("sha256", hmacKey).update(secretValue, "utf8").digest("hex");
 
 const SecretMapSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
@@ -255,6 +339,20 @@ export interface SecretMaterialRefResolverOptions {
   readonly strictReferenceMode?: boolean;
   /** Optional environment map override for `env:` references (defaults to `process.env`). */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * Explicit directory root permitted for `file:` secret references.
+   * Defaults to `T3_FACTORY_SECRETS_DIR`. When unset, `file:` references are strictly refused.
+   */
+  readonly allowedSecretsDir?: string;
+  /**
+   * Explicit allowlist of environment variable name prefixes permitted for `env:` references.
+   * Defaults to `DEFAULT_ALLOWED_SECRET_ENV_PREFIXES`.
+   */
+  readonly allowedEnvPrefixes?: ReadonlyArray<string>;
+  /** Optional explicit allowlist of exact environment variable names permitted for `env:` references. */
+  readonly allowedEnvNames?: ReadonlyArray<string>;
+  /** Maximum byte size for `file:` secret files before reading (defaults to 64 KiB). */
+  readonly maxFileBytes?: number;
   /** Optional vault lookup for `vault:` references. */
   readonly vaultLookup?: (
     vaultKey: string,
@@ -263,9 +361,81 @@ export interface SecretMaterialRefResolverOptions {
 
 const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+const isAllowedSecretEnvVar = (
+  varName: string,
+  allowedPrefixes: ReadonlyArray<string>,
+  allowedNames?: ReadonlyArray<string>,
+): boolean => {
+  if (BLOCKED_SECRET_ENV_NAMES.has(varName)) {
+    return false;
+  }
+  if (allowedNames !== undefined && allowedNames.includes(varName)) {
+    return true;
+  }
+  return allowedPrefixes.some((prefix) => prefix.length > 0 && varName.startsWith(prefix));
+};
+
+const readBoundedContainedSecretFile = async (
+  rawFilePath: string,
+  allowedSecretsDir: string,
+  maxFileBytes: number,
+): Promise<string> => {
+  if (rawFilePath.length === 0 || rawFilePath.includes("\0")) {
+    throw new Error("invalid_path");
+  }
+  const rootReal = await NodeFS.promises.realpath(allowedSecretsDir);
+  const candidatePath = NodePath.isAbsolute(rawFilePath)
+    ? rawFilePath
+    : NodePath.resolve(rootReal, rawFilePath);
+
+  // Verify realpath containment strictly inside allowedSecretsDir (blocks `..` and escaping symlinks).
+  const targetReal = await NodeFS.promises.realpath(candidatePath);
+  const rel = NodePath.relative(rootReal, targetReal);
+  if (rel.length === 0 || rel.startsWith("..") || NodePath.isAbsolute(rel)) {
+    throw new Error("path_escapes_root");
+  }
+
+  // Reject special files (/dev/zero, FIFOs, sockets, directories) and oversized files BEFORE reading.
+  const lstatInfo = await NodeFS.promises.lstat(targetReal);
+  if (!lstatInfo.isFile()) {
+    throw new Error("not_regular_file");
+  }
+  const statInfo = await NodeFS.promises.stat(targetReal);
+  if (!statInfo.isFile() || statInfo.size <= 0 || statInfo.size > maxFileBytes) {
+    throw new Error("invalid_file_size_or_type");
+  }
+
+  const handle = await NodeFS.promises.open(targetReal, "r");
+  try {
+    const fstatInfo = await handle.stat();
+    if (!fstatInfo.isFile() || fstatInfo.size <= 0 || fstatInfo.size > maxFileBytes) {
+      throw new Error("invalid_handle_size_or_type");
+    }
+    const buf = Buffer.alloc(fstatInfo.size);
+    let offset = 0;
+    while (offset < fstatInfo.size) {
+      const { bytesRead } = await handle.read(buf, offset, fstatInfo.size - offset, offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    const content = buf
+      .subarray(0, offset)
+      .toString("utf8")
+      .replace(/\r?\n$/, "");
+    if (content.length === 0) {
+      throw new Error("empty_secret_file");
+    }
+    return content;
+  } finally {
+    await handle.close();
+  }
+};
+
 /**
  * Resolves a credential reference (`env:<VAR>`, `file:<PATH>`, `vault:<KEY>`) strictly server-side.
- * Rejects raw plaintext values when `strictReferenceMode` is enabled (S3-07).
+ * Rejects raw plaintext values when `strictReferenceMode` is enabled (S3-07), constrains `file:`
+ * to `allowedSecretsDir` with async bounded regular-file reads, and restricts `env:` to explicit
+ * allowlisted prefixes/names with sanitized non-oracle errors (R2-S3-01).
  */
 export const resolveSecretMaterialRef = Effect.fn(
   "CredentialVaultManager.resolveSecretMaterialRef",
@@ -285,18 +455,22 @@ export const resolveSecretMaterialRef = Effect.fn(
 
   if (trimmed.startsWith("env:")) {
     const varName = trimmed.slice(4).trim();
-    if (!ENV_VAR_NAME_RE.test(varName)) {
+    const allowedPrefixes = options.allowedEnvPrefixes ?? DEFAULT_ALLOWED_SECRET_ENV_PREFIXES;
+    if (
+      !ENV_VAR_NAME_RE.test(varName) ||
+      !isAllowedSecretEnvVar(varName, allowedPrefixes, options.allowedEnvNames)
+    ) {
       return yield* new CredentialStatusPortError({
         reason: "invalid_input",
-        message: `Invalid environment variable reference "${trimmed}".`,
+        message: GENERIC_SECRET_ENV_ERROR_MESSAGE,
       });
     }
     const envSource = options.env ?? process.env;
     const resolved = envSource[varName];
     if (resolved === undefined || resolved.length === 0) {
       return yield* new CredentialStatusPortError({
-        reason: "not_found",
-        message: `Environment variable "${varName}" referenced by secretMaterialRef is unset or empty.`,
+        reason: "invalid_input",
+        message: GENERIC_SECRET_ENV_ERROR_MESSAGE,
       });
     }
     return resolved;
@@ -304,27 +478,26 @@ export const resolveSecretMaterialRef = Effect.fn(
 
   if (trimmed.startsWith("file:")) {
     const filePath = trimmed.slice(5).trim();
-    if (filePath.length === 0) {
+    const envSecretsDirOpt = yield* Config.option(Config.String("T3_FACTORY_SECRETS_DIR")).pipe(
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+    const allowedSecretsDir =
+      options.allowedSecretsDir?.trim() || Option.getOrUndefined(envSecretsDirOpt)?.trim() || "";
+    const maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_SECRET_FILE_BYTES;
+    if (filePath.length === 0 || allowedSecretsDir.length === 0 || maxFileBytes <= 0) {
       return yield* new CredentialStatusPortError({
         reason: "invalid_input",
-        message: "file: secretMaterialRef requires a non-empty file path.",
+        message: GENERIC_SECRET_FILE_ERROR_MESSAGE,
       });
     }
-    const content = yield* Effect.try({
-      try: () => NodeFS.readFileSync(filePath, "utf8").replace(/\r?\n$/, ""),
-      catch: (cause) =>
+    return yield* Effect.tryPromise({
+      try: () => readBoundedContainedSecretFile(filePath, allowedSecretsDir, maxFileBytes),
+      catch: () =>
         new CredentialStatusPortError({
-          reason: "not_found",
-          message: `Failed reading file: secretMaterialRef at "${filePath}": ${String(cause)}`,
+          reason: "invalid_input",
+          message: GENERIC_SECRET_FILE_ERROR_MESSAGE,
         }),
     });
-    if (content.length === 0) {
-      return yield* new CredentialStatusPortError({
-        reason: "invalid_input",
-        message: `Secret file at "${filePath}" is empty.`,
-      });
-    }
-    return content;
   }
 
   if (trimmed.startsWith("vault:")) {
@@ -535,6 +708,15 @@ const rowToView = (row: CredentialVersionRow): CredentialRecordView => ({
 const cacheKeyFor = (projectId: ProjectId, secretName: string): string =>
   `${projectId}\0${secretName}`;
 
+export interface RetireCredentialInput {
+  readonly projectId: ProjectId;
+  readonly secretName: string;
+  readonly credentialId?: OrgCredentialId;
+  readonly reason?: string;
+  readonly actorId: SteeringAuthorId;
+  readonly nowMs?: number;
+}
+
 /**
  * E-6 SQLite-backed credential vault manager implementing `CredentialStatusPort`.
  * Plaintext secrets live strictly in the configured backend; rotations hot-swap atomically and
@@ -543,6 +725,9 @@ const cacheKeyFor = (projectId: ProjectId, secretName: string): string =>
 export class CredentialVaultManager extends Context.Service<
   CredentialVaultManager,
   CredentialStatusPort["Service"] & {
+    readonly retireCredential: (
+      input: RetireCredentialInput,
+    ) => Effect.Effect<RevokeCredentialResult, CredentialStatusPortError>;
     readonly getRevocationHistory: (
       projectId: ProjectId,
     ) => Effect.Effect<ReadonlyArray<CredentialRevocationRecord>, CredentialStatusPortError>;
@@ -574,6 +759,7 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
       }),
     );
   }
+  const fingerprintHmacKey = resolveVaultFingerprintHmacKey(options);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
 
@@ -768,10 +954,7 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
     }
 
     const nowMs = yield* currentTimeMs(input.nowMs);
-    const fingerprintSha256 = computeCredentialFingerprint(
-      input.secretValue,
-      options.fingerprintHmacKey,
-    );
+    const fingerprintSha256 = computeCredentialFingerprint(input.secretValue, fingerprintHmacKey);
     // S3-20: Use a globally unique staging key so concurrent rotations can NEVER collide or delete a winner's secret.
     const backendKey = `${input.projectId}:${secretName}:${NodeCrypto.randomUUID()}`;
 
@@ -1017,6 +1200,26 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
     } satisfies RevokeCredentialResult;
   });
 
+  const retireCredential: CredentialVaultManager["Service"]["retireCredential"] = Effect.fn(
+    "CredentialVaultManager.retireCredential",
+  )(function* (input: RetireCredentialInput) {
+    const rawReason = input.reason?.trim() ?? "";
+    const retiredReason =
+      rawReason.length === 0
+        ? "retired: credential retired"
+        : rawReason.startsWith("retired:")
+          ? rawReason
+          : `retired: ${rawReason}`;
+    return yield* revoke({
+      projectId: input.projectId,
+      secretName: input.secretName,
+      ...(input.credentialId !== undefined ? { credentialId: input.credentialId } : {}),
+      reason: retiredReason,
+      actorId: input.actorId,
+      ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+    });
+  });
+
   const hasSqliteTable = (tableName: string) =>
     sql<{ readonly name: string }>`
       SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${tableName}
@@ -1251,6 +1454,18 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
         }
         const latest = list.at(-1);
         if (activeEntry === undefined && latest !== undefined && latest.status === "revoked") {
+          // R2-S3-12: Explicitly retired credentials do not halt unrelated project-wide effects
+          // (direct use via secretName or credentialId is still strictly blocked above).
+          const revRows = yield* sql<{ readonly reason: string }>`
+            SELECT reason
+            FROM factory_org_credential_revocations
+            WHERE credential_id = ${latest.credential_id}
+            ORDER BY revocation_id DESC
+            LIMIT 1
+          `.pipe(Effect.mapError(mapVaultStoreError("Check credential retirement status")));
+          if (revRows[0]?.reason.startsWith("retired:")) {
+            continue;
+          }
           return {
             allowed: false,
             credentialId: OrgCredentialId.make(latest.credential_id),
@@ -1363,6 +1578,7 @@ const make = Effect.fn("CredentialVaultManager.make")(function* (
     listCredentials,
     rotate,
     revoke,
+    retireCredential,
     assertNotRevokedForEffect,
     registerActiveSession,
     terminateActiveSessionsForCredential,

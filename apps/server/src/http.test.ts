@@ -963,6 +963,22 @@ describe("factory HTTP route security (S1-02, S1-08, S4-01)", () => {
           fleetCalls += 1;
           return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
         },
+        handleAcquireLease: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleReleaseLease: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleRequestSlot: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleConfirmWipe: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
       }),
     );
     const mockWebhook = Layer.succeed(
@@ -1100,6 +1116,22 @@ describe("factory HTTP route security (S1-02, S1-08, S4-01)", () => {
           });
         },
         putCheckpointBundle: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleAcquireLease: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleReleaseLease: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleRequestSlot: () => {
+          fleetCalls += 1;
+          return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
+        },
+        handleConfirmWipe: () => {
           fleetCalls += 1;
           return Effect.succeed({ _tag: "Json" as const, status: 200, body: { ok: true } });
         },

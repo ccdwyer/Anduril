@@ -216,6 +216,25 @@ describe("ProposalSanitizer", () => {
             );
           }
         }
+
+        // R2-S4-20: Secret placed in a JSON object key must NOT be echoed in error locations.
+        const secretKey = "sk-keyLeakSecretToken12345678";
+        const keyLeakExit = yield* Effect.exit(
+          verifyProposalSanitization({
+            projectId: PROJECT_ID,
+            requestedScope: "single_project",
+            targetRef: "prompts/a11y.v2",
+            candidatePatchJson: { [secretKey]: "benign-value" },
+          }),
+        );
+        const keyLeakErr = extractFailureError(keyLeakExit);
+        assert.isTrue(
+          isImprovementError(keyLeakErr) && keyLeakErr.reason === "sanitization_failed",
+        );
+        if (isImprovementError(keyLeakErr)) {
+          assert.isFalse(keyLeakErr.message.includes(secretKey));
+          assert.match(keyLeakErr.message, /keyHash:[a-f0-9]{8}/);
+        }
       }),
   );
 });

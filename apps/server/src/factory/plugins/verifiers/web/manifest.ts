@@ -50,9 +50,17 @@ export const WEB_VERIFIER_MANIFEST: PluginManifest = {
       readyCheckPath: { type: "string", minLength: 1 },
       accountProvider: {
         type: "object",
+        additionalProperties: false,
         required: ["mode"],
         properties: {
           mode: { enum: ["none", "script", "http_fixture"] },
+          command: { type: "string", minLength: 1 },
+          args: { type: "array", items: { type: "string" } },
+          envSecretNames: { type: "array", items: { type: "string", minLength: 1 } },
+          endpointUrl: { type: "string", pattern: "^https?://" },
+          method: { enum: ["GET", "POST"] },
+          authSecretName: { type: "string", minLength: 1 },
+          timeoutMs: { type: "integer", minimum: 1 },
         },
       },
       login: {

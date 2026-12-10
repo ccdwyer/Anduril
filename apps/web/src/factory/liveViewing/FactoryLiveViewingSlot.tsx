@@ -8,6 +8,7 @@ import type {
 import { useGT } from "gt-react";
 import { useState } from "react";
 
+import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRoles";
 import {
   type LiveViewingActivityEntry,
   LiveViewingViewerPanelConnected,
@@ -25,11 +26,31 @@ export interface FactoryLiveViewingSlotProps {
   readonly nowMs?: number;
 }
 
+function LiveViewingPanelWithResolvedRoles(
+  props: Omit<FactoryLiveViewingSlotProps, "actorRoles" | "defaultOpen">,
+) {
+  const resolvedRoles = useResolvedFactoryProjectRoles({
+    environmentId: props.environmentId,
+    projectId: props.projectId,
+  });
+  return (
+    <LiveViewingViewerPanelConnected
+      environmentId={props.environmentId}
+      projectId={props.projectId}
+      actorRoles={resolvedRoles}
+      {...(props.runId !== undefined ? { runId: props.runId } : {})}
+      {...(props.sessionId !== undefined ? { sessionId: props.sessionId } : {})}
+      {...(props.activityEntries !== undefined ? { activityEntries: props.activityEntries } : {})}
+      {...(props.baseUrl !== undefined ? { baseUrl: props.baseUrl } : {})}
+      {...(props.nowMs !== undefined ? { nowMs: props.nowMs } : {})}
+    />
+  );
+}
+
 /**
- * Optional Release · Live Viewing Wave 2 UI integration seam mounted beside `FactoryFSlot` in
- * `ChatView`. Collapsed by default so stock and inactive threads issue zero live-viewing RPC or
- * network requests; when expanded, mounts `LiveViewingViewerPanelConnected` (off by default per
- * project under `LV-5`).
+ * Live Viewing UI seam mounted beside `FactoryFSlot` in `ChatView`.
+ * Collapsed by default (zero RPCs); when expanded, resolves caller roles via `factory.roles.whoami`
+ * when `actorRoles` is omitted (`R2-S4-02`).
  */
 export function FactoryLiveViewingSlot(props: FactoryLiveViewingSlotProps) {
   const gt = useGT();
@@ -72,16 +93,28 @@ export function FactoryLiveViewingSlot(props: FactoryLiveViewingSlotProps) {
 
       {open ? (
         <div data-testid="factory-live-viewing-body" className="border-t border-border/60 p-2.5">
-          <LiveViewingViewerPanelConnected
-            environmentId={environmentId}
-            projectId={projectId}
-            {...(runId !== undefined ? { runId } : {})}
-            {...(sessionId !== undefined ? { sessionId } : {})}
-            {...(activityEntries !== undefined ? { activityEntries } : {})}
-            {...(actorRoles !== undefined ? { actorRoles } : {})}
-            {...(baseUrl !== undefined ? { baseUrl } : {})}
-            {...(nowMs !== undefined ? { nowMs } : {})}
-          />
+          {actorRoles === undefined ? (
+            <LiveViewingPanelWithResolvedRoles
+              environmentId={environmentId}
+              projectId={projectId}
+              {...(runId !== undefined ? { runId } : {})}
+              {...(sessionId !== undefined ? { sessionId } : {})}
+              {...(activityEntries !== undefined ? { activityEntries } : {})}
+              {...(baseUrl !== undefined ? { baseUrl } : {})}
+              {...(nowMs !== undefined ? { nowMs } : {})}
+            />
+          ) : (
+            <LiveViewingViewerPanelConnected
+              environmentId={environmentId}
+              projectId={projectId}
+              actorRoles={actorRoles}
+              {...(runId !== undefined ? { runId } : {})}
+              {...(sessionId !== undefined ? { sessionId } : {})}
+              {...(activityEntries !== undefined ? { activityEntries } : {})}
+              {...(baseUrl !== undefined ? { baseUrl } : {})}
+              {...(nowMs !== undefined ? { nowMs } : {})}
+            />
+          )}
         </div>
       ) : null}
     </div>

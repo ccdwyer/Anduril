@@ -1,5 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 digests and random UUIDs for retention tombstones & audit payloads.
+// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 digests, random UUIDs, and local snapshot/artifact file cleanup.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import {
   ArtifactId,
@@ -18,6 +20,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
@@ -26,6 +29,8 @@ import {
   RetentionDeletionPortError,
   type SnapshotSweepResult,
 } from "../../e/ports/RetentionDeletionPort.ts";
+
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 const MS_PER_DAY = 86_400_000;
 const DEFAULT_SNAPSHOT_RETENTION_DAYS = 7;
@@ -51,6 +56,7 @@ export interface ArtifactSweepResult {
 
 export interface RetentionSweeperOptions {
   readonly snapshotsDir?: string;
+  readonly evidenceDir?: string;
   readonly defaultSnapshotRetentionDays?: number;
   readonly defaultArtifactRetentionDays?: number;
 }
@@ -99,12 +105,37 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
   options: RetentionSweeperOptions = {},
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const constructedArtifactStore = yield* Effect.serviceOption(ArtifactStorePort);
   const constructedBlobBackend = yield* Effect.serviceOption(BlobStorageBackendPort);
   const constructedDeletionHooks = yield* Effect.serviceOption(DeletionHooksPort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedFs = yield* Effect.serviceOption(FileSystem.FileSystem);
   const constructedPath = yield* Effect.serviceOption(Path.Path);
+
+  const removeContainedLocalFile = Effect.fn("RetentionSweeper.removeContainedLocalFile")(
+    function* (rootDir: string, relPath: string) {
+      const resolvedRoot = NodePath.resolve(rootDir);
+      const resolvedTarget = NodePath.resolve(resolvedRoot, relPath);
+      const rel = NodePath.relative(resolvedRoot, resolvedTarget);
+      if (rel.length === 0 || rel.startsWith("..") || NodePath.isAbsolute(rel)) {
+        return yield* new RetentionDeletionPortError({
+          reason: "invalid_input",
+          message: `Refused to delete file outside storage directory: ${relPath}`,
+        });
+      }
+      if (Option.isSome(constructedFs) && Option.isSome(constructedPath)) {
+        yield* constructedFs.value
+          .remove(resolvedTarget, { force: true })
+          .pipe(Effect.mapError(storeError));
+      } else {
+        yield* Effect.tryPromise({
+          try: () => NodeFS.promises.rm(resolvedTarget, { force: true }),
+          catch: storeError,
+        });
+      }
+    },
+  );
 
   const tableExists = (tableName: string) =>
     sql<{ readonly name: string }>`
@@ -284,15 +315,9 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
       if (shouldDeleteBlob) {
         if (Option.isSome(blobBackend)) {
           yield* blobBackend.value.deleteBlob(snap.frame_sha256).pipe(Effect.mapError(storeError));
-        } else if (
-          options.snapshotsDir !== undefined &&
-          Option.isSome(constructedFs) &&
-          Option.isSome(constructedPath)
-        ) {
-          const fullPath = constructedPath.value.join(options.snapshotsDir, snap.rel_path);
-          yield* constructedFs.value
-            .remove(fullPath, { force: true })
-            .pipe(Effect.mapError(storeError));
+        }
+        if (options.snapshotsDir !== undefined) {
+          yield* removeContainedLocalFile(options.snapshotsDir, snap.rel_path);
         }
       }
 
@@ -370,6 +395,10 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
           ORDER BY recorded_at_ms ASC, artifact_id ASC
         `.pipe(Effect.mapError(storeError));
 
+    const artifactStore = Option.orElse(
+      yield* Effect.serviceOption(ArtifactStorePort),
+      () => constructedArtifactStore,
+    );
     const blobBackend = Option.orElse(
       yield* Effect.serviceOption(BlobStorageBackendPort),
       () => constructedBlobBackend,
@@ -399,6 +428,56 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
       const heldByRequest = yield* hasActiveHold(null, "request", row.request_id);
       if (heldByArtifact || heldByRequest) {
         skippedUnderHoldIds.push(artifactId);
+        continue;
+      }
+
+      if (Option.isSome(artifactStore) && artifactStore.value.deleteArtifact !== undefined) {
+        // R2-S3-03 / R2-S3-08: Route artifact expiry through ArtifactStorePort.deleteArtifact
+        // so blobLifecycleLock is respected and local/blob bytes are removed cleanly.
+        const deleteEffect = artifactStore.value
+          .deleteArtifact({
+            artifactId,
+            projectId,
+            actorId: SYSTEM_RETENTION_ACTOR,
+            reason: "Artifact retention policy expired",
+            deletedAtMs: nowMs,
+          })
+          .pipe(Effect.mapError(storeError));
+        const storeOutcome = Option.isSome(deletionHooks)
+          ? yield* Effect.provideService(deleteEffect, DeletionHooksPort, deletionHooks.value)
+          : yield* deleteEffect;
+
+        if (!storeOutcome.deleted) {
+          continue;
+        }
+
+        const tombstoneId = `tomb:art:${row.artifact_id}:${NodeCrypto.randomUUID()}`;
+        yield* sql`
+          INSERT INTO factory_deletion_tombstones (
+            tombstone_id,
+            project_id,
+            target_kind,
+            target_id,
+            content_sha256,
+            actor_id,
+            reason,
+            purged_derived_count,
+            deleted_at_ms
+          ) VALUES (
+            ${tombstoneId},
+            ${projectId},
+            'artifact',
+            ${row.artifact_id},
+            ${row.content_sha256},
+            ${SYSTEM_RETENTION_ACTOR},
+            'Artifact retention policy expired',
+            ${storeOutcome.purgedDerivedCount},
+            ${nowMs}
+          )
+        `.pipe(Effect.mapError(storeError));
+
+        totalPurgedDerived += storeOutcome.purgedDerivedCount;
+        sweptArtifactIds.push(artifactId);
         continue;
       }
 
@@ -465,8 +544,13 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
 
       totalPurgedDerived += purgedDerivedCount;
 
-      if (shouldDeleteBlob && Option.isSome(blobBackend)) {
-        yield* blobBackend.value.deleteBlob(row.content_sha256).pipe(Effect.mapError(storeError));
+      if (shouldDeleteBlob) {
+        if (Option.isSome(blobBackend)) {
+          yield* blobBackend.value.deleteBlob(row.content_sha256).pipe(Effect.mapError(storeError));
+        }
+        if (options.evidenceDir !== undefined && SHA256_HEX_RE.test(row.content_sha256)) {
+          yield* removeContainedLocalFile(options.evidenceDir, row.content_sha256);
+        }
       }
 
       sweptArtifactIds.push(artifactId);
@@ -495,7 +579,7 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
   });
 });
 
-const layerWith = (
+export const layerWith = (
   options: RetentionSweeperOptions = {},
 ): Layer.Layer<RetentionSweeper, never, SqlClient.SqlClient> =>
   Layer.effect(RetentionSweeper, makeWith(options));

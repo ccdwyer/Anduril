@@ -301,6 +301,7 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_EVIDENCE_WS_METHODS.listArtifacts]: AuthOrchestrationReadScope,
   [FACTORY_EVIDENCE_WS_METHODS.getArtifact]: AuthOrchestrationReadScope,
   [FACTORY_EVIDENCE_WS_METHODS.getRunReport]: AuthOrchestrationReadScope,
+  [FACTORY_EVIDENCE_WS_METHODS.openWaiverDecision]: AuthOrchestrationOperateScope,
   [FACTORY_EVIDENCE_WS_METHODS.grantException]: AuthOrchestrationOperateScope,
   [FACTORY_SNAPSHOT_WS_METHODS.listByRun]: AuthOrchestrationReadScope,
   [FACTORY_SNAPSHOT_WS_METHODS.setProjectConfig]: AuthOrchestrationOperateScope,
@@ -389,6 +390,7 @@ export const RPC_REQUIRED_SCOPES = {
   // Optional Release · Live Viewing (LV-1..LV-5, off by default per project)
   [FACTORY_LIVE_VIEWING_WS_METHODS.getProjectSetting]: AuthOrchestrationReadScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.grantRunViewer]: AuthOrchestrationOperateScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant]: AuthOrchestrationOperateScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.revokeViewer]: AuthOrchestrationOperateScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.startSession]: AuthOrchestrationOperateScope,

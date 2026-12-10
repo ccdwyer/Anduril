@@ -51,6 +51,7 @@ interface TextRedactionRule {
   readonly category: RedactionCategory;
   readonly regex: RegExp;
   readonly replace: (match: string, ...groups: ReadonlyArray<string>) => string;
+  readonly precheck?: (text: string) => boolean;
 }
 
 const SENSITIVE_QUERY_PARAMS = new Set([
@@ -100,28 +101,33 @@ const TEXT_REDACTION_RULES: ReadonlyArray<TextRedactionRule> = [
     regex:
       /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g,
     replace: () => "[REDACTED_PRIVATE_KEY]",
+    precheck: (t) => t.includes("PRIVATE KEY"),
   },
   {
     category: "private_key",
     regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g,
     replace: () => "[REDACTED_PRIVATE_KEY]",
+    precheck: (t) => t.includes("PRIVATE KEY"),
   },
   {
     category: "authorization_header",
     regex:
       /\b((?:Proxy-)?Authorization|X-Api-Key|X-Auth-Token|Bugsnag-Api-Key|Sentry-Auth-Token)\s*:\s*([^\r\n;,]+)/gi,
     replace: (_match, headerName = "Authorization") => `${headerName}: [REDACTED_AUTH]`,
+    precheck: (t) => t.includes(":"),
   },
   {
     category: "cookie",
     regex: /\b((?:Set-)?Cookie)\s*:\s*([^\r\n]+)/gi,
     replace: (_match, headerName = "Cookie") => `${headerName}: [REDACTED_COOKIE]`,
+    precheck: (t) => t.includes(":") && t.toLowerCase().includes("cookie"),
   },
   {
     category: "credential_url",
-    regex: /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+(?::[^/\s@]+)?)@([^\s"'<>]+)/gi,
+    regex: /\b([a-z][a-z0-9+.-]{0,15}:\/\/)([^/\s:@]{1,64}(?::[^/\s@]{1,128})?)@([^\s"'<>]+)/gi,
     replace: (_match, scheme = "https://", _creds = "", rest = "") =>
       `${scheme}[REDACTED_CREDENTIALS]@${rest}`,
+    precheck: (t) => t.includes("://") && t.includes("@"),
   },
   {
     category: "bearer_token",
@@ -132,6 +138,7 @@ const TEXT_REDACTION_RULES: ReadonlyArray<TextRedactionRule> = [
     category: "api_token",
     regex: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
     replace: () => "[REDACTED_TOKEN]",
+    precheck: (t) => t.includes("eyJ"),
   },
   {
     category: "api_token",
@@ -142,27 +149,25 @@ const TEXT_REDACTION_RULES: ReadonlyArray<TextRedactionRule> = [
   {
     category: "secret_assignment",
     regex:
-      /"([^"\r\n]*(?:password|passwd|pwd|secret|token|api_?key|apikey|private_?key|access_?key|credential|session_?id|cookie))"\s*:\s*"(?!\[REDACTED)[^"\r\n]+"/gi,
+      /"([^"\r\n]{0,64}(?:password|passwd|pwd|secret|token|api_?key|apikey|private_?key|access_?key|credential|session_?id|cookie))"\s*:\s*"(?!\[REDACTED)[^"\r\n]{1,512}"/gi,
     replace: (_match, key = "secret") => `"${key}":"[REDACTED_SECRET]"`,
+    precheck: (t) => t.includes('"') && t.includes(":"),
   },
   {
     category: "secret_assignment",
     regex:
-      /(?:^|[\s,+;({[])([A-Za-z0-9_.-]*(?:API_KEY|APIKEY|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET_KEY|ACCESS_KEY|AUTH_KEY|SIGNING_KEY|CLIENT_SECRET|PRIVATE_KEY|SIGNING_SECRET|WEBHOOK_SECRET|PASSWORD|PASSWD|PGPASSWORD|SECRET|TOKEN|CREDENTIAL|SESSION_ID|COOKIE)|pwd)\s*([:=])\s*['"]?(?!\[REDACTED)[^\s"',;&)\]}]{4,}['"]?/gim,
+      /(?:^|[\s,+;({[])([A-Za-z0-9_.-]{0,48}(?:API_KEY|APIKEY|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET_KEY|ACCESS_KEY|AUTH_KEY|SIGNING_KEY|CLIENT_SECRET|PRIVATE_KEY|SIGNING_SECRET|WEBHOOK_SECRET|PASSWORD|PASSWD|PGPASSWORD|SECRET|TOKEN|CREDENTIAL|SESSION_ID|COOKIE)|pwd)\s*([:=])\s*['"]?(?!\[REDACTED)[^\s"',;&)\]}]{4,512}['"]?/gim,
     replace: (match, key = "SECRET", sep = "=") => {
       const leading = /^[\s,+;({[]/.test(match) ? match[0] : "";
       return `${leading}${key}${sep}[REDACTED_SECRET]`;
     },
-  },
-  {
-    category: "email",
-    regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
-    replace: () => "[REDACTED_EMAIL]",
+    precheck: (t) => t.includes("=") || t.includes(":"),
   },
   {
     category: "ip_address",
     regex: /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g,
     replace: () => "[REDACTED_IP]",
+    precheck: (t) => t.includes("."),
   },
   {
     category: "ip_address",
@@ -170,8 +175,93 @@ const TEXT_REDACTION_RULES: ReadonlyArray<TextRedactionRule> = [
     regex:
       /(?<![A-Za-z0-9:_])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,5}|(?:[0-9a-fA-F]{1,4}:){1,7}:|::(?:ffff(?::0{1,4})?:)?(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)|::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}|::1)(?![A-Za-z0-9:_])/g,
     replace: () => "[REDACTED_IP]",
+    precheck: (t) => t.includes(":"),
   },
 ];
+
+const isEmailLocalChar = (code: number): boolean =>
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  (code >= 48 && code <= 57) ||
+  code === 46 ||
+  code === 95 ||
+  code === 37 ||
+  code === 43 ||
+  code === 45;
+
+const isEmailDomainChar = (code: number): boolean =>
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  (code >= 48 && code <= 57) ||
+  code === 46 ||
+  code === 45;
+
+const isWordChar = (code: number): boolean =>
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  (code >= 48 && code <= 57) ||
+  code === 95;
+
+// R2-S2-09: Strictly O(N) linear-time `@`-anchored email redactor with zero nested regex repetition.
+const redactEmailsLinear = (
+  text: string,
+  categories: Set<RedactionCategory>,
+): { readonly text: string; readonly count: number } => {
+  let atIndex = text.indexOf("@");
+  if (atIndex === -1) return { text, count: 0 };
+
+  let out = "";
+  let cursor = 0;
+  let count = 0;
+
+  while (atIndex !== -1) {
+    let localStart = atIndex;
+    const minLocal = Math.max(cursor, atIndex - 64);
+    while (localStart > minLocal && isEmailLocalChar(text.charCodeAt(localStart - 1))) {
+      localStart -= 1;
+    }
+    while (localStart < atIndex && text.charCodeAt(localStart) === 46) {
+      localStart += 1;
+    }
+
+    let domainEnd = atIndex + 1;
+    const maxDomain = Math.min(text.length, atIndex + 1 + 253);
+    while (domainEnd < maxDomain && isEmailDomainChar(text.charCodeAt(domainEnd))) {
+      domainEnd += 1;
+    }
+    while (domainEnd > atIndex + 1 && text.charCodeAt(domainEnd - 1) === 46) {
+      domainEnd -= 1;
+    }
+
+    const localPart = text.slice(localStart, atIndex);
+    const domainPart = text.slice(atIndex + 1, domainEnd);
+    const prevOk = localStart === 0 || !isWordChar(text.charCodeAt(localStart - 1));
+    const nextOk = domainEnd === text.length || !isWordChar(text.charCodeAt(domainEnd));
+    const lastDot = domainPart.lastIndexOf(".");
+    const tld = lastDot > 0 ? domainPart.slice(lastDot + 1) : "";
+    const validDomain =
+      lastDot > 0 &&
+      tld.length >= 2 &&
+      /^[A-Za-z]+$/.test(tld) &&
+      !domainPart.startsWith(".") &&
+      !domainPart.includes("..");
+
+    if (localPart.length > 0 && prevOk && nextOk && validDomain) {
+      out += text.slice(cursor, localStart);
+      out += "[REDACTED_EMAIL]";
+      cursor = domainEnd;
+      count += 1;
+      categories.add("email");
+      atIndex = text.indexOf("@", cursor);
+    } else {
+      atIndex = text.indexOf("@", atIndex + 1);
+    }
+  }
+
+  if (count === 0) return { text, count: 0 };
+  out += text.slice(cursor);
+  return { text: out, count };
+};
 
 const URL_WITH_QUERY_RE = /\bhttps?:\/\/[^\s"'<>]+/gi;
 
@@ -311,36 +401,41 @@ const redactText = (
   if (input.length === 0) return { text: "", count: 0 };
 
   let totalCount = 0;
-  let current = input.replace(URL_WITH_QUERY_RE, (rawUrl) => {
-    const redactedUrl = redactUrlQuerySecrets(rawUrl, categories);
-    totalCount += redactedUrl.count;
-    return redactedUrl.text;
-  });
+  let current = input.includes("://")
+    ? input.replace(URL_WITH_QUERY_RE, (rawUrl) => {
+        const redactedUrl = redactUrlQuerySecrets(rawUrl, categories);
+        totalCount += redactedUrl.count;
+        return redactedUrl.text;
+      })
+    : input;
 
   // Also catch bare query strings (e.g. "GET /api/v1?api_key=abc&token=xyz") not preceded by http(s)://.
-  current = current.replace(
-    /([?&])([A-Za-z0-9_.-]+)=([^&#\s"']+)/g,
-    (full, prefix: string, rawKey: string, rawValue: string) => {
-      const lower = rawKey.toLowerCase();
-      if (
-        SENSITIVE_QUERY_PARAMS.has(lower) ||
-        lower.includes("secret") ||
-        lower.includes("token") ||
-        lower.includes("apikey") ||
-        lower.includes("api_key") ||
-        lower.includes("password")
-      ) {
-        if (rawValue !== "[REDACTED]") {
-          totalCount += 1;
-          categories.add("query_secret");
+  if (current.includes("?") || current.includes("&")) {
+    current = current.replace(
+      /([?&])([A-Za-z0-9_.-]{1,64})=([^&#\s"']{0,512})/g,
+      (full, prefix: string, rawKey: string, rawValue: string) => {
+        const lower = rawKey.toLowerCase();
+        if (
+          SENSITIVE_QUERY_PARAMS.has(lower) ||
+          lower.includes("secret") ||
+          lower.includes("token") ||
+          lower.includes("apikey") ||
+          lower.includes("api_key") ||
+          lower.includes("password")
+        ) {
+          if (rawValue !== "[REDACTED]") {
+            totalCount += 1;
+            categories.add("query_secret");
+          }
+          return `${prefix}${rawKey}=[REDACTED]`;
         }
-        return `${prefix}${rawKey}=[REDACTED]`;
-      }
-      return full;
-    },
-  );
+        return full;
+      },
+    );
+  }
 
   for (const rule of TEXT_REDACTION_RULES) {
+    if (rule.precheck !== undefined && !rule.precheck(current)) continue;
     rule.regex.lastIndex = 0;
     current = current.replace(rule.regex, (...args) => {
       const match = String(args[0]);
@@ -350,6 +445,10 @@ const redactText = (
       return rule.replace(match, ...groups);
     });
   }
+
+  const emailResult = redactEmailsLinear(current, categories);
+  current = emailResult.text;
+  totalCount += emailResult.count;
 
   const stackResult = redactStackFramesInText(
     current,

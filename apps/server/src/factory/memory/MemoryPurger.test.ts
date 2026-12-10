@@ -17,9 +17,11 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakeBlobStorageBackendPort } from "../e/fakes/FakeEPorts.ts";
+import { makeFakeAuditLogPort, makeFakeBlobStorageBackendPort } from "../e/fakes/FakeEPorts.ts";
+import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import { RetentionDeletionPort } from "../e/ports/RetentionDeletionPort.ts";
 import { runFactoryEvidenceMigrations } from "../evidence/EvidenceMigrations.ts";
 import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
@@ -384,6 +386,63 @@ describe("MemoryPurger (F-2)", () => {
           const text = Buffer.from(row.block).toString("utf8").toLowerCase();
           assert.isFalse(text.includes(canary.toLowerCase()));
         }
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S4-06 & R2-S4-14: refuses re-indexing any purged decision and appends AuditLogPort record on purge",
+    () => {
+      const auditLog = makeFakeAuditLogPort();
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const storeLayer = memoryStoreLayer.pipe(
+        Layer.provide(Layer.mergeAll(sqlite, auditLog.layer)),
+      );
+      const purgerLayer = memoryPurgerLayer.pipe(
+        Layer.provide(Layer.mergeAll(sqlite, storeLayer, auditLog.layer)),
+      );
+      const testLayer = Layer.mergeAll(sqlite, auditLog.layer, storeLayer, purgerLayer);
+
+      return Effect.gen(function* () {
+        yield* runMemoryMigrations();
+        const store = yield* DecisionMemoryStore;
+        const purger = yield* MemoryDeletionSubscriberPort;
+        const audit = yield* AuditLogPort;
+
+        const targetId = SteeringDecisionId.make("dec-never-resurrect");
+        yield* store.indexDecision(
+          makeDecision(targetId, PROJECT_ALPHA, "Sensitive purged decision rationale"),
+        );
+
+        const purged = yield* purger.purgeDecision({
+          decisionId: targetId,
+          projectId: PROJECT_ALPHA,
+          actorId: SteeringAuthorId.make("owner-alpha"),
+          reason: "GDPR erasure",
+          deletedAtMs: 5_000,
+        });
+        assert.isTrue(purged.purged);
+
+        // R2-S4-06: Attempted re-indexing (e.g., via supersession) MUST be refused!
+        const reindexExit = yield* Effect.exit(
+          store.indexDecision({
+            ...makeDecision(targetId, PROJECT_ALPHA, "Sensitive purged decision rationale"),
+            state: "superseded",
+            supersededBy: SteeringDecisionId.make("dec-newer"),
+          }),
+        );
+        assert.isTrue(Exit.isFailure(reindexExit));
+
+        const reloaded = yield* store.getDecision(PROJECT_ALPHA, targetId);
+        assert.isTrue(Option.isNone(reloaded));
+
+        // R2-S4-14: AuditLogPort recorded the purge event under category "retention".
+        const auditEvents = yield* audit.query({
+          projectId: PROJECT_ALPHA,
+          category: "retention",
+        });
+        assert.strictEqual(auditEvents.length, 1);
+        assert.strictEqual(auditEvents[0]?.entityId, targetId);
       }).pipe(Effect.provide(testLayer));
     },
   );

@@ -6,6 +6,8 @@ import {
   type FactoryLiveViewingGetProjectSettingResult,
   type FactoryLiveViewingGetSessionStateInput,
   type FactoryLiveViewingGetSessionStateResult,
+  type FactoryLiveViewingGrantRunViewerInput,
+  type FactoryLiveViewingGrantRunViewerResult,
   type FactoryLiveViewingIssueViewerGrantInput,
   type FactoryLiveViewingIssueViewerGrantResult,
   type FactoryLiveViewingReportStreamEventInput,
@@ -42,6 +44,10 @@ export class LiveViewingRpcGateway extends Context.Service<
       input: FactoryLiveViewingSetProjectEnabledInput,
       session: LiveViewingRpcSession,
     ) => Effect.Effect<FactoryLiveViewingSetProjectEnabledResult, FactoryLiveViewingError>;
+    readonly grantRunViewer: (
+      input: FactoryLiveViewingGrantRunViewerInput,
+      session: LiveViewingRpcSession,
+    ) => Effect.Effect<FactoryLiveViewingGrantRunViewerResult, FactoryLiveViewingError>;
     readonly issueViewerGrant: (
       input: FactoryLiveViewingIssueViewerGrantInput,
       session: LiveViewingRpcSession,
@@ -105,6 +111,9 @@ export const layerRpcStub = Layer.succeed(
     ),
     setProjectEnabled: Effect.fn("LiveViewingRpcGateway.setProjectEnabled")(() =>
       unimplementedLiveViewing("factory.liveViewing.setProjectEnabled"),
+    ),
+    grantRunViewer: Effect.fn("LiveViewingRpcGateway.grantRunViewer")(() =>
+      unimplementedLiveViewing("factory.liveViewing.grantRunViewer"),
     ),
     issueViewerGrant: Effect.fn("LiveViewingRpcGateway.issueViewerGrant")(() =>
       unimplementedLiveViewing("factory.liveViewing.issueViewerGrant"),

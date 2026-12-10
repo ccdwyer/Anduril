@@ -1,5 +1,9 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- HMAC-SHA256 signed worker tokens, SHA-256 credential digests, and timing-safe comparison.
 import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Persists generated worker signing key to stateDir with mode 0600 across restarts.
+import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves signing key path under stateDir.
+import * as NodePath from "node:path";
 
 import {
   ProjectId,
@@ -14,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -68,6 +73,8 @@ const isWorkerRegistryError = Schema.is(WorkerRegistryError);
 export interface WorkerRegistryOptions {
   /** Optional HMAC-SHA256 signing secret for enrollment & short-lived worker tokens. */
   readonly signingSecret?: string;
+  /** Optional state directory where a generated signing secret is persisted (mode 0600) across restarts. */
+  readonly stateDir?: string;
   /** Optional key identifier embedded in signed tokens. */
   readonly keyId?: string;
   /** Optional enrollment credential TTL in ms (defaults to 30 days). */
@@ -75,6 +82,76 @@ export interface WorkerRegistryOptions {
   /** Optional clock override for deterministic tests. */
   readonly now?: () => number;
 }
+
+export interface RotatedWorkerCredential {
+  readonly worker: WorkerDescriptor;
+  readonly enrollmentToken: string;
+  readonly credentialId: WorkerCredentialId;
+}
+
+export interface ConfirmWorkspaceWipeInput {
+  readonly workerId: WorkerId;
+  readonly bearerToken: string;
+  readonly verifiedClean: boolean;
+  readonly note?: string | null;
+  readonly wipedAtMs?: number;
+}
+
+/**
+ * Extended worker lifecycle & wipe-confirmation admin service (R2-S2-10 & R2-S2-01).
+ * Exposes `reactivateWorker`, `rotateWorkerCredential`, and `confirmWorkspaceWipe`
+ * (allowing revoked workers to authenticate with their revoked enrollment token solely to confirm wipe).
+ */
+export class WorkerRegistryAdmin extends Context.Service<
+  WorkerRegistryAdmin,
+  {
+    readonly reactivateWorker: (
+      workerId: WorkerId,
+    ) => Effect.Effect<WorkerDescriptor, WorkerRegistryError>;
+    readonly rotateWorkerCredential: (
+      workerId: WorkerId,
+      options?: { readonly nowMs?: number; readonly ttlMs?: number },
+    ) => Effect.Effect<RotatedWorkerCredential, WorkerRegistryError>;
+    readonly confirmWorkspaceWipe: (
+      input: ConfirmWorkspaceWipeInput,
+    ) => Effect.Effect<WorkerWorkspaceWipeRecord, WorkerRegistryError>;
+  }
+>()("t3/factory/fleet/registry/WorkerRegistry/WorkerRegistryAdmin") {}
+
+const adminHandleByPort = new WeakMap<
+  WorkerRegistryPort["Service"],
+  WorkerRegistryAdmin["Service"]
+>();
+
+/** Resolves the companion `WorkerRegistryAdmin` service attached to a `WorkerRegistryPort` implementation. */
+export const getWorkerRegistryAdmin = (
+  port: WorkerRegistryPort["Service"],
+): WorkerRegistryAdmin["Service"] | null => adminHandleByPort.get(port) ?? null;
+
+export const WORKER_SIGNING_KEY_FILENAME = "factory-worker-signing.key";
+
+const loadOrPersistSigningSecret = (stateDir: string): string => {
+  const keyPath = NodePath.join(stateDir, WORKER_SIGNING_KEY_FILENAME);
+  try {
+    const existing = NodeFS.readFileSync(keyPath, "utf8").trim();
+    if (existing.length > 0) return existing;
+  } catch {
+    // Key does not exist yet; create atomically with mode 0600 below.
+  }
+  NodeFS.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const generated = NodeCrypto.randomBytes(32).toString("hex");
+  try {
+    NodeFS.writeFileSync(keyPath, `${generated}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    NodeFS.chmodSync(keyPath, 0o600);
+    return generated;
+  } catch {
+    const raced = NodeFS.readFileSync(keyPath, "utf8").trim();
+    if (raced.length > 0) return raced;
+    NodeFS.writeFileSync(keyPath, `${generated}\n`, { encoding: "utf8", mode: 0o600 });
+    NodeFS.chmodSync(keyPath, 0o600);
+    return generated;
+  }
+};
 
 interface WorkerRow {
   readonly worker_id: string;
@@ -248,7 +325,9 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
   const signingSecret =
     configuredSecret !== undefined && configuredSecret.length > 0
       ? configuredSecret
-      : NodeCrypto.randomBytes(32).toString("hex");
+      : options.stateDir !== undefined && options.stateDir.trim().length > 0
+        ? loadOrPersistSigningSecret(options.stateDir.trim())
+        : NodeCrypto.randomBytes(32).toString("hex");
   const keyId = TrimmedNonEmptyString.make(
     options.keyId ?? `wk:${sha256Hex(signingSecret).slice(0, 12)}`,
   );
@@ -905,7 +984,197 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
       return yield* verifyCredentialInDb(workerId, bearerToken, atMs, scope);
     });
 
-  return WorkerRegistryPort.of({
+  const reactivateWorker: WorkerRegistryAdmin["Service"]["reactivateWorker"] = Effect.fn(
+    "WorkerRegistry.reactivateWorker",
+  )(function* (workerId) {
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const existing = yield* selectWorkerRow(workerId);
+          if (existing === undefined) {
+            return yield* new WorkerRegistryError({
+              reason: "not_found",
+              workerId,
+              message: `Worker ${workerId} not found.`,
+            });
+          }
+          if (existing.status === "revoked") {
+            return yield* new WorkerRegistryError({
+              reason: "worker_revoked",
+              workerId,
+              message: `Revoked worker ${workerId} cannot be reactivated.`,
+            });
+          }
+          yield* sql`
+              UPDATE factory_fleet_workers
+              SET status = ${"active"}, drain_reason = ${null}
+              WHERE worker_id = ${workerId}
+            `;
+          const updated = yield* selectWorkerRow(workerId);
+          return descriptorOfRow(updated ?? { ...existing, status: "active" });
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("Reactivate worker", workerId)));
+  });
+
+  const rotateWorkerCredential: WorkerRegistryAdmin["Service"]["rotateWorkerCredential"] =
+    Effect.fn("WorkerRegistry.rotateWorkerCredential")(function* (workerId, rotateOptions) {
+      const ttlMs = rotateOptions?.ttlMs ?? enrollmentTtlMs;
+      if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+        return yield* new WorkerRegistryError({
+          reason: "invalid_input",
+          workerId,
+          message: `Enrollment credential ttlMs must be positive (got ${ttlMs}).`,
+        });
+      }
+      const issuedAtMs = yield* currentTimeMs(rotateOptions?.nowMs);
+      const expiresAtMs = issuedAtMs + Math.trunc(ttlMs);
+
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const existing = yield* selectWorkerRow(workerId);
+            if (existing === undefined) {
+              return yield* new WorkerRegistryError({
+                reason: "not_found",
+                workerId,
+                message: `Worker ${workerId} not found.`,
+              });
+            }
+            if (existing.status === "revoked") {
+              return yield* new WorkerRegistryError({
+                reason: "worker_revoked",
+                workerId,
+                message: `Cannot rotate credentials for revoked worker ${workerId}.`,
+              });
+            }
+
+            yield* sql`
+                UPDATE factory_fleet_worker_credentials
+                SET revoked_at_ms = COALESCE(revoked_at_ms, ${issuedAtMs})
+                WHERE worker_id = ${workerId}
+                  AND kind = ${"enrollment"}
+                  AND revoked_at_ms IS NULL
+              `;
+
+            const credentialId = WorkerCredentialId.make(`wcred:${NodeCrypto.randomUUID()}`);
+            const enrollmentToken = signWorkerToken(
+              {
+                wid: workerId,
+                cid: credentialId,
+                kind: "enrollment",
+                kid: keyId,
+                iat: issuedAtMs,
+                exp: expiresAtMs,
+                nonce: TrimmedNonEmptyString.make(NodeCrypto.randomBytes(16).toString("hex")),
+              },
+              signingSecret,
+            );
+            const tokenHash = sha256Hex(enrollmentToken);
+
+            yield* sql`
+                INSERT INTO factory_fleet_worker_credentials (
+                  credential_id, worker_id, kind, project_id, token_sha256,
+                  issued_at_ms, expires_at_ms, revoked_at_ms
+                ) VALUES (
+                  ${credentialId}, ${workerId}, ${"enrollment"}, ${null}, ${tokenHash},
+                  ${issuedAtMs}, ${expiresAtMs}, ${null}
+                )
+              `;
+
+            return {
+              worker: descriptorOfRow(existing),
+              enrollmentToken,
+              credentialId,
+            } satisfies RotatedWorkerCredential;
+          }),
+        )
+        .pipe(Effect.mapError(mapStoreError("Rotate worker credential", workerId)));
+    });
+
+  // R2-S2-01 item 5: Allow a revoked worker to authenticate with its validly signed (now-revoked)
+  // enrollment token solely to report workspace wipe completion so `wipePending` can clear.
+  const confirmWorkspaceWipe: WorkerRegistryAdmin["Service"]["confirmWorkspaceWipe"] = Effect.fn(
+    "WorkerRegistry.confirmWorkspaceWipe",
+  )(function* (input) {
+    const atMs = yield* currentTimeMs(input.wipedAtMs);
+    const trimmedToken = input.bearerToken.trim();
+    const row = yield* selectWorkerRow(input.workerId).pipe(
+      Effect.mapError(mapStoreError("Lookup worker", input.workerId)),
+    );
+    if (row === undefined) {
+      return yield* new WorkerRegistryError({
+        reason: "not_found",
+        workerId: input.workerId,
+        message: `Worker ${input.workerId} not found.`,
+      });
+    }
+    if (trimmedToken.length === 0) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId: input.workerId,
+        message: `Missing bearer token for worker ${input.workerId}.`,
+      });
+    }
+    const parsed = parseSignedWorkerToken(trimmedToken);
+    if (
+      parsed === null ||
+      parsed.payload.wid !== input.workerId ||
+      parsed.payload.kind !== "enrollment" ||
+      parsed.payload.kid !== keyId
+    ) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId: input.workerId,
+        message: `Malformed or mismatched enrollment token for worker ${input.workerId}.`,
+      });
+    }
+    const expectedSig = hmacBase64Url(signingSecret, parsed.signingInput);
+    if (!timingSafeEqualString(parsed.signature, expectedSig)) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId: input.workerId,
+        message: `Invalid bearer token signature for worker ${input.workerId}.`,
+      });
+    }
+    if (parsed.payload.exp !== undefined && parsed.payload.exp <= atMs) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId: input.workerId,
+        message: `Bearer token for worker ${input.workerId} has expired.`,
+      });
+    }
+    const tokenHash = sha256Hex(trimmedToken);
+    const creds = yield* sql<CredentialRow>`
+        SELECT
+          credential_id, worker_id, kind, project_id, token_sha256,
+          issued_at_ms, expires_at_ms, revoked_at_ms
+        FROM factory_fleet_worker_credentials
+        WHERE worker_id = ${input.workerId}
+          AND credential_id = ${parsed.payload.cid}
+      `.pipe(Effect.mapError(mapStoreError("Lookup worker credential", input.workerId)));
+    const cred = creds[0];
+    if (
+      cred === undefined ||
+      cred.kind !== "enrollment" ||
+      !timingSafeEqualString(cred.token_sha256, tokenHash)
+    ) {
+      return yield* new WorkerRegistryError({
+        reason: "invalid_token",
+        workerId: input.workerId,
+        message: `Invalid enrollment credential for worker ${input.workerId}.`,
+      });
+    }
+
+    return yield* recordWorkspaceWipe({
+      workerId: input.workerId,
+      verifiedClean: input.verifiedClean,
+      ...(input.note === undefined ? {} : { note: input.note }),
+      wipedAtMs: atMs,
+    });
+  });
+
+  const portService = WorkerRegistryPort.of({
     enroll,
     checkIn,
     updateLabels,
@@ -917,11 +1186,41 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
     issueShortLivedCredential,
     authenticateWorkerToken,
   });
+
+  const adminService = WorkerRegistryAdmin.of({
+    reactivateWorker,
+    rotateWorkerCredential,
+    confirmWorkspaceWipe,
+  });
+
+  adminHandleByPort.set(portService, adminService);
+  return { portService, adminService };
 });
 
 export const layerWith = (
   options?: WorkerRegistryOptions,
 ): Layer.Layer<WorkerRegistryPort, never, SqlClient.SqlClient> =>
-  Layer.effect(WorkerRegistryPort, make(options));
+  Layer.effect(
+    WorkerRegistryPort,
+    make(options).pipe(Effect.map(({ portService }) => portService)),
+  );
+
+export const layerWithAdmin = (
+  options?: WorkerRegistryOptions,
+): Layer.Layer<WorkerRegistryPort | WorkerRegistryAdmin, never, SqlClient.SqlClient> => {
+  const portLayer = layerWith(options);
+  const adminOnlyLayer = Layer.effect(
+    WorkerRegistryAdmin,
+    Effect.gen(function* () {
+      const port = yield* WorkerRegistryPort;
+      const admin = getWorkerRegistryAdmin(port);
+      if (admin === null) {
+        return yield* Effect.die("WorkerRegistryAdmin missing on WorkerRegistryPort instance");
+      }
+      return admin;
+    }),
+  );
+  return Layer.provideMerge(adminOnlyLayer, portLayer);
+};
 
 export const layer: Layer.Layer<WorkerRegistryPort, never, SqlClient.SqlClient> = layerWith();

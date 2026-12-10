@@ -1,6 +1,8 @@
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
@@ -17,12 +19,20 @@ import * as LiveViewingHttpHandler from "./transport/LiveViewingHttpHandler.ts";
 import * as LiveViewingRelayService from "./transport/LiveViewingRelayService.ts";
 import * as LiveViewingRpc from "./transport/LiveViewingRpc.ts";
 
+export interface LiveViewingSessionPrunerOptions {
+  /** Whether the periodic session stall/expiry pruner fiber runs automatically (default: true). */
+  readonly enabled?: boolean;
+  /** Interval between session evaluation & pruning passes in ms (default: 10_000). */
+  readonly intervalMs?: number;
+}
+
 export interface LiveViewingRuntimeOptions {
   readonly policy?: LiveViewingPolicyService.LiveViewingPolicyServiceOptions;
   readonly relay?: LiveViewingRelayService.LiveViewingRelayServiceOptions;
   readonly sessionManager?: LiveViewingSessionManager.LiveViewingSessionManagerOptions;
   readonly rpc?: LiveViewingRpc.LiveViewingRpcOptions;
   readonly http?: LiveViewingHttpHandler.LiveViewingHttpHandlerOptions;
+  readonly sessionPruner?: LiveViewingSessionPrunerOptions;
 }
 
 const forwardAmbientEnvironmentAuth = Layer.unwrap(
@@ -108,17 +118,23 @@ export const layerWith = (
         layerSessionManager,
         forwardAmbientOrgRolePolicy,
         forwardAmbientProjectRoles,
+        forwardAmbientAuditLog,
       ),
     ),
   );
 
+  // R2-S4-11 & R2-S4-18: Provide layerPolicy into layerHttp and default requirePayloadBytes: true.
   const layerHttp = (
     options.http === undefined
       ? LiveViewingHttpHandler.layer
-      : LiveViewingHttpHandler.layerWith(options.http)
+      : LiveViewingHttpHandler.layerWith({
+          ...options.http,
+          requirePayloadBytes: options.http.requirePayloadBytes ?? true,
+        })
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerPolicy,
         layerSessionManager,
         layerRelay,
         forwardAmbientOrgRolePolicy,
@@ -128,7 +144,37 @@ export const layerWith = (
     ),
   );
 
-  return Layer.mergeAll(layerPolicy, layerRelay, layerSessionManager, layerRpc, layerHttp);
+  // R2-S4-10: Periodic fiber evaluating active sessions for stall/expiry and pruning terminal sessions (every 10 s).
+  const prunerEnabled = options.sessionPruner?.enabled ?? true;
+  const prunerIntervalMs = Math.max(100, Math.trunc(options.sessionPruner?.intervalMs ?? 10_000));
+  const layerSessionPruner = prunerEnabled
+    ? Layer.effectDiscard(
+        Effect.gen(function* () {
+          const manager = yield* LiveViewingSessionManager.LiveViewingSessionManager;
+          const pruneLoop = Effect.sleep(Duration.millis(prunerIntervalMs)).pipe(
+            Effect.andThen(
+              manager.evaluateAllSessionsAndPrune().pipe(
+                Effect.asVoid,
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("factory.liveViewing.session-pruner-failed", { cause }),
+                ),
+                Effect.repeat(Schedule.spaced(Duration.millis(prunerIntervalMs))),
+              ),
+            ),
+          );
+          yield* Effect.forkScoped(pruneLoop);
+        }),
+      ).pipe(Layer.provide(layerSessionManager))
+    : Layer.empty;
+
+  return Layer.mergeAll(
+    layerPolicy,
+    layerRelay,
+    layerSessionManager,
+    layerRpc,
+    layerHttp,
+    layerSessionPruner,
+  );
 };
 
 /**

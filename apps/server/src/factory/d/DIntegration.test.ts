@@ -1,3 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Real temp workspace fixture for R2-S3-04 on-disk SHA-256 verification.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -46,7 +52,19 @@ import { WorkflowInterpreterPort } from "./ports/WorkflowInterpreterPort.ts";
 const PROJECT_A = ProjectId.make("proj-d-e2e");
 const WF_ID = WorkflowDefId.make("wf-d-full-pipeline");
 const ACTION_SIGN = TrustedActionId.make("verify-release-signature");
-const ACTION_SHA = "e".repeat(64) as Sha256Hex;
+const ACTION_SCRIPT_SOURCE =
+  "// Trusted action fixture for Milestone D E2E integration\nexport const verify = () => true;\n";
+const ACTION_SHA = NodeCrypto.createHash("sha256")
+  .update(ACTION_SCRIPT_SOURCE, "utf8")
+  .digest("hex") as Sha256Hex;
+
+const createTrustedActionWorkspace = (): string => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-d-e2e-ws-"));
+  const scriptPath = NodePath.join(dir, "scripts", "trusted", "verifyReleaseSignature.ts");
+  NodeFS.mkdirSync(NodePath.dirname(scriptPath), { recursive: true });
+  NodeFS.writeFileSync(scriptPath, ACTION_SCRIPT_SOURCE, "utf8");
+  return dir;
+};
 
 const PM_ACTOR = SteeringAuthorId.make("actor-pm-d");
 const ADMIN1_ACTOR = SteeringAuthorId.make("actor-admin1-d");
@@ -275,8 +293,10 @@ const makeRealDRuntimeLayer = (input: {
     },
   }).pipe(Layer.provideMerge(steeringDecisionsLayer));
 
+  const trustedWorkspaceDir = createTrustedActionWorkspace();
   const dLayer = DRuntime.layerWith({
-    trustedActionRegistry: { now: input.now },
+    workspaceDir: trustedWorkspaceDir,
+    trustedActionRegistry: { now: input.now, workspaceDir: trustedWorkspaceDir },
     draftStore: { now: input.now },
     workflowDefinitionStore: { now: input.now },
     promptTemplateStore: { now: input.now },

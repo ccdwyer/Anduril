@@ -274,4 +274,48 @@ describe("C2-3 SQLite IntakeStore", () => {
         assert.strictEqual((yield* store.listCursors({ projectId: PROJECT_ALPHA })).length, 0);
       }).pipe(Effect.provide(makeTestLayer())),
   );
+
+  it.effect(
+    "R2-S2-15: coalesces Bugsnag initial:error:<id> fallback webhook with timestamped poll item into 1 work item",
+    () =>
+      Effect.gen(function* () {
+        yield* runIntakeMigrations();
+        const store = yield* IntakeStorePort;
+
+        // Webhook arrives first with fallback occurrenceKey `initial:error:err-55`.
+        const first = yield* store.ingestBatchAtomic({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.bugsnag",
+          items: [
+            makeItem({
+              source: "bugsnag",
+              incidentKey: "err-55",
+              occurrenceKey: "initial:error:err-55",
+              trigger: "first_seen",
+            }),
+          ],
+        });
+        assert.strictEqual(first.createdCount, 1);
+
+        // Poll arrives second with `initial:2026-12-08T10:00:00.000Z` -> MUST coalesce to 1 item!
+        const second = yield* store.ingestBatchAtomic({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.bugsnag",
+          items: [
+            makeItem({
+              source: "bugsnag",
+              incidentKey: "err-55",
+              occurrenceKey: "initial:2026-12-08T10:00:00.000Z",
+              trigger: "first_seen",
+            }),
+          ],
+        });
+        assert.strictEqual(second.createdCount, 0);
+        assert.strictEqual(second.deduplicatedCount, 1);
+
+        const items = yield* store.listWorkItems({ projectId: PROJECT_ALPHA });
+        assert.strictEqual(items.length, 1);
+        assert.strictEqual(items[0]!.occurrenceCount, 2);
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
 });

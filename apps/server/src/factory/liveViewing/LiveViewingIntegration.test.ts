@@ -156,7 +156,9 @@ const makeFullLiveStack = (options?: {
     ),
   );
   const b2Layer = B2Runtime.layer.pipe(Layer.provide(baseInfra));
-  const c1Layer = C1Runtime.layer.pipe(Layer.provide(baseInfra));
+  const c1Layer = C1Runtime.layerWith({ leaseReaper: { enabled: false } }).pipe(
+    Layer.provide(baseInfra),
+  );
   const c2Layer = C2Runtime.layerWith({ backgroundWorkers: { enabled: false } }).pipe(
     Layer.provide(baseInfra),
   );
@@ -171,14 +173,16 @@ const makeFullLiveStack = (options?: {
   const eLayer = ERuntime.layer.pipe(
     Layer.provide(Layer.mergeAll(baseInfra, c1Layer, eFoundation, fMemoryLayer)),
   );
+  const dTargetStores = DRuntime.layerTargetStores.pipe(Layer.provide(baseInfra));
   const fLayer = FRuntime.layer.pipe(
-    Layer.provide(Layer.mergeAll(baseInfra, c1Layer, eLayer, fMemoryLayer)),
+    Layer.provide(Layer.mergeAll(baseInfra, c1Layer, eLayer, fMemoryLayer, dTargetStores)),
   );
   const dLayer = DRuntime.layer.pipe(
-    Layer.provide(Layer.mergeAll(baseInfra, c1Layer, c2Layer, fLayer)),
+    Layer.provide(Layer.mergeAll(baseInfra, c1Layer, c2Layer, fLayer, dTargetStores)),
   );
   const lvLayer = LiveViewingRuntime.layerWith({
     ...options?.liveViewing,
+    sessionPruner: { enabled: false, ...options?.liveViewing?.sessionPruner },
     http: {
       authenticateRequest: authenticateIntegrationHttp,
       ...options?.liveViewing?.http,
@@ -541,6 +545,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
           let sseText = decoder.decode(initialChunk.value, { stream: true });
 
           // Push a live frame through HTTP /frames and then immediately revoke via RPC.
+          const liveFrameBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02, 0x03, 0x04]);
           const pushRes = yield* Effect.promise(() =>
             webHandler.handler(
               new Request(
@@ -555,9 +560,10 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                   body: JSON.stringify({
                     frame: makeFrame({
                       frameSeq: 1,
-                      seed: "lv1-live-frame",
+                      payloadBytes: liveFrameBytes,
                       capturedAtMs: 50_000,
                     }),
+                    payloadBase64: Buffer.from(liveFrameBytes).toString("base64"),
                   }),
                 },
               ),
@@ -603,6 +609,9 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
           );
           assertFailureReason(postRevokePushExit, "session_ended");
 
+          const postRevokeFrameBytes = new Uint8Array([
+            0xff, 0xd8, 0xff, 0xe0, 0x05, 0x06, 0x07, 0x08,
+          ]);
           const postRevokeHttpRes = yield* Effect.promise(() =>
             webHandler.handler(
               new Request(
@@ -615,7 +624,12 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                     "x-test-operate": "true",
                   },
                   body: JSON.stringify({
-                    frame: makeFrame({ frameSeq: 2, seed: "after-revoke", capturedAtMs: 51_000 }),
+                    frame: makeFrame({
+                      frameSeq: 2,
+                      payloadBytes: postRevokeFrameBytes,
+                      capturedAtMs: 51_000,
+                    }),
+                    payloadBase64: Buffer.from(postRevokeFrameBytes).toString("base64"),
                   }),
                 },
               ),
@@ -770,6 +784,9 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
 
             const webHandler = makeWebHandler(httpGateway);
             try {
+              const localFrameBytes = new Uint8Array([
+                0xff, 0xd8, 0xff, 0xe0, 0x10, 0x20, 0x30, 0x40,
+              ]);
               const localPushRes = yield* Effect.promise(() =>
                 webHandler.handler(
                   new Request(
@@ -784,9 +801,10 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                       body: JSON.stringify({
                         frame: makeFrame({
                           frameSeq: 1,
-                          seed: "lv2-local-frame",
+                          payloadBytes: localFrameBytes,
                           capturedAtMs: 60_000,
                         }),
+                        payloadBase64: Buffer.from(localFrameBytes).toString("base64"),
                         networkPath: "local",
                       }),
                     },
@@ -805,6 +823,9 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
               assert.strictEqual(localPushBody.delivery.relayHopCount, 0);
               assert.isNull(localPushBody.delivery.relayId);
 
+              const relayedFrameBytes = new Uint8Array([
+                0xff, 0xd8, 0xff, 0xe0, 0x50, 0x60, 0x70, 0x80,
+              ]);
               const relayedPushRes = yield* Effect.promise(() =>
                 webHandler.handler(
                   new Request(
@@ -819,9 +840,10 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                       body: JSON.stringify({
                         frame: makeFrame({
                           frameSeq: 1,
-                          seed: "lv2-relayed-frame",
+                          payloadBytes: relayedFrameBytes,
                           capturedAtMs: 60_500,
                         }),
+                        payloadBase64: Buffer.from(relayedFrameBytes).toString("base64"),
                         networkPath: "relayed",
                       }),
                     },
@@ -1007,6 +1029,9 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
           assert.strictEqual(changed.session.state, "source_change_stopped");
           assert.strictEqual(changed.session.pendingCaptureSourceId, SOURCE_SECONDARY);
 
+          const unauthorizedSourceBytes = new Uint8Array([
+            0xff, 0xd8, 0xff, 0xe0, 0x90, 0xa0, 0xb0, 0xc0,
+          ]);
           const unauthorizedSourcePush = yield* Effect.promise(() =>
             webHandler.handler(
               new Request(
@@ -1021,10 +1046,11 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                   body: JSON.stringify({
                     frame: makeFrame({
                       frameSeq: 2,
-                      seed: "unauthorized-source-frame",
+                      payloadBytes: unauthorizedSourceBytes,
                       capturedAtMs: 71_000,
                       captureSourceId: SOURCE_SECONDARY,
                     }),
+                    payloadBase64: Buffer.from(unauthorizedSourceBytes).toString("base64"),
                   }),
                 },
               ),

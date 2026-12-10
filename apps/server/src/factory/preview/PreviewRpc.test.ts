@@ -11,6 +11,7 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryTurnEpoch,
+  ProjectId,
   SteeringAuthorId,
   TrimmedNonEmptyString,
   type PreviewPublishInput,
@@ -25,6 +26,9 @@ import { makeFakeOutboundSenderRegistry, makeFakeVerdictPort } from "../b2/fakes
 import type { B2RpcSession } from "../b2/ports/B2Gateways.ts";
 import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
 import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
+import { runRolesMigrations } from "../roles/RolesMigrations.ts";
 import * as FactoryDrainControl from "../steering/FactoryDrainControl.ts";
 import * as OutboundDispatcher from "../steering/OutboundDispatcher.ts";
 import * as OutboundEffectSender from "../steering/OutboundEffectSender.ts";
@@ -177,3 +181,85 @@ it.effect("enforces auth scopes and handles publish, listByRequest, and reconcil
     assert.strictEqual(settled.card.state, "ready");
   }).pipe(Effect.provide(rpcLayer));
 });
+
+it.effect(
+  "R2-S1-03: PreviewRpc enforces per-project access on listByRequest, publish, and reconcile",
+  () => {
+    const { rpcLayer, eas } = makeRpcTestLayer();
+    const roleSqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const roleLayer = Layer.effectDiscard(runRolesMigrations()).pipe(
+      Layer.provideMerge(ProjectRoleStore.layer),
+      Layer.provideMerge(roleSqlite),
+    );
+    const fullLayer = Layer.mergeAll(rpcLayer, roleLayer);
+
+    return Effect.gen(function* () {
+      const rpc = yield* PreviewRpc.PreviewRpc;
+      const roleStore = yield* ProjectRoleStore.ProjectRoleStore;
+      const rolePort = yield* ProjectRolePort;
+
+      const projectA = ProjectId.make("project-alpha");
+      const projectB = ProjectId.make("project-beta");
+      const pmAlpha = SteeringAuthorId.make("pm-alpha");
+      const pmBeta = SteeringAuthorId.make("pm-beta");
+
+      yield* roleStore.registerPrincipal({
+        subject: "user:pm-alpha",
+        actorId: pmAlpha,
+        displayName: "PM Alpha",
+      });
+      yield* roleStore.registerPrincipal({
+        subject: "user:pm-beta",
+        actorId: pmBeta,
+        displayName: "PM Beta",
+      });
+      yield* rolePort.setRole({ projectId: projectA, actorId: pmAlpha, role: "pm" });
+      yield* rolePort.setRole({ projectId: projectB, actorId: pmBeta, role: "pm" });
+      yield* rolePort.bindRequestProject(requestId, projectA);
+
+      const alphaSession: B2RpcSession = {
+        subject: "user:pm-alpha",
+        scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      };
+      const betaSession: B2RpcSession = {
+        subject: "user:pm-beta",
+        scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      };
+      const unmappedSession: B2RpcSession = {
+        subject: "user:stranger",
+        scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      };
+
+      // Unmapped session and project-beta PM cannot list or publish project-alpha previews.
+      const unmappedListErr = yield* Effect.flip(rpc.listByRequest({ requestId }, unmappedSession));
+      assert.strictEqual(unmappedListErr.reason, "not_permitted");
+
+      const betaListErr = yield* Effect.flip(rpc.listByRequest({ requestId }, betaSession));
+      assert.strictEqual(betaListErr.reason, "not_permitted");
+
+      const betaPublishErr = yield* Effect.flip(
+        rpc.publish(samplePublishInput("web_preview"), betaSession),
+      );
+      assert.strictEqual(betaPublishErr.reason, "not_permitted");
+
+      // Project-alpha PM CAN publish and list.
+      eas.setFailureMode("timeout_after_accept");
+      const ambig = yield* rpc.publish(samplePublishInput("ios_device_build"), alphaSession);
+      assert.strictEqual(ambig.card.state, "submission_ambiguous");
+
+      const alphaListed = yield* rpc.listByRequest({ requestId }, alphaSession);
+      assert.strictEqual(alphaListed.cards.length, 1);
+
+      // Project-beta PM CANNOT reconcile project-alpha's card.
+      const betaReconcileErr = yield* Effect.flip(
+        rpc.reconcile({ cardId: ambig.card.cardId }, betaSession),
+      );
+      assert.strictEqual(betaReconcileErr.reason, "not_permitted");
+
+      // Project-alpha PM CAN reconcile it.
+      const settled = yield* rpc.reconcile({ cardId: ambig.card.cardId }, alphaSession);
+      assert.isTrue(settled.reconciled);
+      assert.strictEqual(settled.card.state, "ready");
+    }).pipe(Effect.provide(fullLayer));
+  },
+);

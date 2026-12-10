@@ -234,7 +234,7 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
     NodePath.join(NodeOS.tmpdir(), "factory-c1-isolation");
   const now = options?.now ?? (() => DateTime.toEpochMillis(DateTime.nowUnsafe()));
   const cachedProbeByOs = new Map<WorkerOs, HostIsolationProbeResult>();
-  const preparedInteractiveDirs = new Set<string>();
+  const interactiveDirBySlotId = new Map<SlotId, string>();
 
   const probeHostSync = (os: WorkerOs): HostIsolationProbeResult => {
     const details: Array<string> = [`target_os=${os}`];
@@ -351,9 +351,6 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
             }
 
             adapter.ensureDir0700(workspaceDir);
-            if (poolKind === "interactive") {
-              preparedInteractiveDirs.add(workspaceDir);
-            }
             const mode = adapter.readMode(workspaceDir);
             if (mode !== PRIVATE_DIR_MODE) {
               throw new IsolationProbeError({
@@ -398,23 +395,13 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
             });
           }
           const probe = resolveActiveProbe();
+          // R2-S2-13: Scope interactive teardown strictly to the target slot directory (and any
+          // interactive dir explicitly bound to this slotId); NEVER glob-delete other projects' dirs!
           const slotDir = NodePath.join(rootDir, "slots", sanitizeSlotSlug(slotId));
-          const targetDirs = new Set<string>([slotDir, ...preparedInteractiveDirs]);
-
-          // Also discover any persisted interactive project boundaries under `<rootDir>/projects/*/interactive`.
-          const projectsRoot = NodePath.join(rootDir, "projects");
-          try {
-            if (NodeFS.existsSync(projectsRoot)) {
-              for (const entry of NodeFS.readdirSync(projectsRoot, { withFileTypes: true })) {
-                if (!entry.isDirectory()) continue;
-                const interactiveDir = NodePath.join(projectsRoot, entry.name, "interactive");
-                if (adapter.pathExists(interactiveDir)) {
-                  targetDirs.add(interactiveDir);
-                }
-              }
-            }
-          } catch {
-            // Best-effort discovery; tracked preparedInteractiveDirs are always wiped.
+          const targetDirs = new Set<string>([slotDir]);
+          const boundInteractiveDir = interactiveDirBySlotId.get(slotId);
+          if (boundInteractiveDir !== undefined) {
+            targetDirs.add(boundInteractiveDir);
           }
 
           let wipedBrowserProfile = true;
@@ -439,7 +426,6 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
               wipedTempDir = false;
             }
 
-            // Remove the interactive project boundary directory itself when wiping prepared project state.
             if (dir !== slotDir) {
               adapter.removePath(dir);
               if (adapter.pathExists(dir)) {
@@ -447,7 +433,7 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
               }
             }
           }
-          preparedInteractiveDirs.clear();
+          interactiveDirBySlotId.delete(slotId);
 
           const wipedClipboard = adapter.clearClipboard(probe.os);
           const clean = wipedBrowserProfile && wipedSimulatorData && wipedClipboard && wipedTempDir;

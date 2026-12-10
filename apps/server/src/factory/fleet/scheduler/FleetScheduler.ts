@@ -77,13 +77,172 @@ const storeError = (cause: unknown): SchedulerPortError =>
 
 const isSchedulerPortError = Schema.is(SchedulerPortError);
 
+export interface FleetSchedulerOptions {
+  /** Optional max age (ms) since last worker check-in before excluding a worker as stale (R2-S2-12). */
+  readonly workerLivenessTimeoutMs?: number;
+  /** When true (alongside `workerLivenessTimeoutMs`), workers that have never checked in are also excluded. */
+  readonly requireCheckInForLiveness?: boolean;
+}
+
+export interface ReapExpiredLeasesAndSlotsOptions {
+  readonly nowMs?: number;
+  readonly staleQueueTtlMs?: number;
+}
+
+export interface ReapExpiredLeasesAndSlotsResult {
+  readonly reapedLeaseCount: number;
+  readonly releasedSlotCount: number;
+  readonly prunedQueueCount: number;
+  readonly reapedLeaseIds: ReadonlyArray<string>;
+  readonly releasedSlotIds: ReadonlyArray<string>;
+}
+
+/**
+ * R2-S2-12: Reaps expired active leases in `factory_fleet_leases`, releases any slots still held by
+ * expired/revoked/released leases or revoked/offline workers, and optionally prunes abandoned queue rows.
+ * Exported for periodic scheduling in Wave 2 `C1Runtime.ts`.
+ */
+export const reapExpiredLeasesAndSlots = Effect.fn("FleetScheduler.reapExpiredLeasesAndSlots")(
+  function* (
+    options?: ReapExpiredLeasesAndSlotsOptions,
+  ): Effect.fn.Return<ReapExpiredLeasesAndSlotsResult, SchedulerPortError, SqlClient.SqlClient> {
+    const sql = yield* SqlClient.SqlClient;
+    const atMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
+
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const tables = yield* sql<{ readonly name: string }>`
+            SELECT name FROM sqlite_master
+            WHERE type = 'table'
+              AND name IN ('factory_fleet_leases', 'factory_scheduler_slots', 'factory_fleet_workers', 'factory_scheduler_queue')
+          `;
+          const tableSet = new Set(tables.map((t) => t.name));
+
+          const reapedLeaseIds: Array<string> = [];
+          const releasedSlotIds: Array<string> = [];
+          let prunedQueueCount = 0;
+
+          if (tableSet.has("factory_fleet_leases")) {
+            const expiredRows = yield* sql<{
+              readonly lease_id: string;
+              readonly slot_id: string;
+            }>`
+              UPDATE factory_fleet_leases
+              SET active = 0
+              WHERE active = 1
+                AND expires_at_ms <= ${atMs}
+              RETURNING lease_id, slot_id
+            `;
+            for (const row of expiredRows) {
+              reapedLeaseIds.push(row.lease_id);
+            }
+          }
+
+          if (tableSet.has("factory_scheduler_slots")) {
+            // Release slots whose occupying worker is revoked/offline.
+            if (tableSet.has("factory_fleet_workers")) {
+              const deadWorkerSlots = yield* sql<{ readonly slot_id: string }>`
+                UPDATE factory_scheduler_slots
+                SET occupied_by_request_id = NULL,
+                    occupied_by_run_id = NULL,
+                    occupied_by_step_id = NULL,
+                    occupied_by_project_id = NULL,
+                    assigned_at_ms = NULL
+                WHERE occupied_by_request_id IS NOT NULL
+                  AND worker_id IN (
+                    SELECT worker_id
+                    FROM factory_fleet_workers
+                    WHERE status IN ('revoked', 'offline')
+                  )
+                RETURNING slot_id
+              `;
+              for (const row of deadWorkerSlots) {
+                releasedSlotIds.push(row.slot_id);
+              }
+            }
+
+            // Release slots whose (request_id, step_id) had a C1 lease that is now inactive/expired and has no active lease.
+            if (tableSet.has("factory_fleet_leases")) {
+              const orphanedSlots = yield* sql<{ readonly slot_id: string }>`
+                UPDATE factory_scheduler_slots
+                SET occupied_by_request_id = NULL,
+                    occupied_by_run_id = NULL,
+                    occupied_by_step_id = NULL,
+                    occupied_by_project_id = NULL,
+                    assigned_at_ms = NULL
+                WHERE occupied_by_request_id IS NOT NULL
+                  AND EXISTS (
+                    SELECT 1 FROM factory_fleet_leases l
+                    WHERE l.request_id = factory_scheduler_slots.occupied_by_request_id
+                      AND l.step_id = factory_scheduler_slots.occupied_by_step_id
+                      AND l.slot_id = factory_scheduler_slots.slot_id
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM factory_fleet_leases active_l
+                    WHERE active_l.request_id = factory_scheduler_slots.occupied_by_request_id
+                      AND active_l.step_id = factory_scheduler_slots.occupied_by_step_id
+                      AND active_l.slot_id = factory_scheduler_slots.slot_id
+                      AND active_l.active = 1
+                      AND active_l.revoked_at_ms IS NULL
+                      AND active_l.released_at_ms IS NULL
+                      AND active_l.expires_at_ms > ${atMs}
+                  )
+                RETURNING slot_id
+              `;
+              for (const row of orphanedSlots) {
+                releasedSlotIds.push(row.slot_id);
+              }
+            }
+          }
+
+          if (
+            tableSet.has("factory_scheduler_queue") &&
+            options?.staleQueueTtlMs !== undefined &&
+            Number.isFinite(options.staleQueueTtlMs) &&
+            options.staleQueueTtlMs > 0
+          ) {
+            const cutoffMs = atMs - Math.trunc(options.staleQueueTtlMs);
+            const prunedRows = yield* sql<{ readonly request_id: string }>`
+              DELETE FROM factory_scheduler_queue
+              WHERE enqueued_at_ms <= ${cutoffMs}
+              RETURNING request_id
+            `;
+            prunedQueueCount = prunedRows.length;
+          }
+
+          return {
+            reapedLeaseCount: reapedLeaseIds.length,
+            releasedSlotCount: releasedSlotIds.length,
+            prunedQueueCount,
+            reapedLeaseIds,
+            releasedSlotIds,
+          } satisfies ReapExpiredLeasesAndSlotsResult;
+        }),
+      )
+      .pipe(Effect.mapError(storeError));
+  },
+);
+
 const workerMatchesRequirements = (
   worker: WorkerDescriptor,
   projectId: ProjectId,
   requiredCapabilities: ReadonlyArray<WorkerCapability>,
   requiredIsolationMode?: WorkerIsolationMode,
+  liveness?: {
+    readonly atMs: number;
+    readonly timeoutMs?: number;
+    readonly requireCheckIn?: boolean;
+  },
 ): boolean => {
   if (worker.status !== "active") return false;
+  if (liveness?.timeoutMs !== undefined && liveness.timeoutMs > 0) {
+    if (worker.lastCheckInAtMs === null) {
+      if (liveness.requireCheckIn === true) return false;
+    } else if (liveness.atMs - worker.lastCheckInAtMs > liveness.timeoutMs) {
+      return false;
+    }
+  }
   if (worker.allowedProjectIds !== null && !worker.allowedProjectIds.includes(projectId)) {
     return false;
   }
@@ -142,7 +301,7 @@ export const buildSchedulerWaitingReason = (input: {
   );
 };
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("FleetScheduler.make")(function* (options: FleetSchedulerOptions = {}) {
   const sql = yield* SqlClient.SqlClient;
   const registry = yield* WorkerRegistryPort;
   const slotPools = yield* SlotPoolManager.SlotPoolManager;
@@ -218,13 +377,22 @@ const make = Effect.gen(function* () {
       allWorkers.map((worker) => [worker.workerId, worker]),
     );
 
-    // Zero forced fallback: ONLY active workers matching project allowlist, isolation mode, and ALL required capabilities qualify.
+    // Zero forced fallback: ONLY active, live workers matching project allowlist, isolation mode, and ALL required capabilities qualify.
     let matchingWorkers = allWorkers.filter((worker) =>
       workerMatchesRequirements(
         worker,
         input.projectId,
         input.requiredCapabilities,
         input.requiredIsolationMode,
+        options.workerLivenessTimeoutMs === undefined
+          ? undefined
+          : {
+              atMs,
+              timeoutMs: options.workerLivenessTimeoutMs,
+              ...(options.requireCheckInForLiveness === undefined
+                ? {}
+                : { requireCheckIn: options.requireCheckInForLiveness }),
+            },
       ),
     );
     const harnessPolicy = Option.orElse(
@@ -344,7 +512,53 @@ const make = Effect.gen(function* () {
           let movedFromWorkerId: WorkerId | null = null;
           let waitingForPreferredWithinGrace = false;
 
-          if (preferredWorkerId !== null) {
+          // R2-S2-12: Enforce FIFO queue ordering so later requests cannot jump ahead of earlier
+          // queued requests waiting for the same matching pool/workers.
+          const myEnqueuedAtMs = existingQueueRow?.enqueued_at_ms ?? atMs;
+          const earlierQueueRows = yield* sql<QueueRow>`
+            SELECT request_id, project_id, required_pool, required_capabilities_json,
+                   waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
+            FROM factory_scheduler_queue
+            WHERE required_pool = ${input.requiredPool}
+              AND request_id != ${input.requestId}
+              AND (
+                enqueued_at_ms < ${myEnqueuedAtMs}
+                OR (enqueued_at_ms = ${myEnqueuedAtMs} AND request_id < ${input.requestId})
+              )
+            ORDER BY enqueued_at_ms ASC, request_id ASC
+          `.pipe(Effect.mapError(storeError));
+
+          let fifoBlocked = false;
+          if (earlierQueueRows.length > 0 && matchingWorkers.length > 0) {
+            const matchingPoolSlots = (yield* slotPools.listSlots({
+              poolKind: input.requiredPool,
+            })).filter((slot) => matchingWorkerIdSet.has(slot.workerId));
+            const freeMatchingSlots = matchingPoolSlots.filter(
+              (slot) => slot.occupiedByRequestId === null,
+            );
+            const freeWorkerIds = new Set(freeMatchingSlots.map((slot) => slot.workerId));
+            const freeMatchingWorkers = matchingWorkers.filter((worker) =>
+              freeWorkerIds.has(worker.workerId),
+            );
+            let competingEarlierCount = 0;
+            for (const earlier of earlierQueueRows) {
+              const earlierCaps = decodeCapabilitiesJson(earlier.required_capabilities_json);
+              const earlierProjectId = ProjectId.make(earlier.project_id);
+              const earlierCanUseFreeWorker = freeMatchingWorkers.some((worker) =>
+                workerMatchesRequirements(worker, earlierProjectId, earlierCaps),
+              );
+              if (earlierCanUseFreeWorker) {
+                competingEarlierCount += 1;
+              }
+            }
+            if (freeMatchingSlots.length <= competingEarlierCount && competingEarlierCount > 0) {
+              fifoBlocked = true;
+            }
+          }
+
+          if (fifoBlocked) {
+            // Preserve strict FIFO ordering: remain queued behind earlier waiters.
+          } else if (preferredWorkerId !== null) {
             // 1. Try preferred worker first if it still qualifies.
             if (matchingWorkerIdSet.has(preferredWorkerId)) {
               chosenSlotOpt = yield* slotPools.claimFirstAvailableSlot({
@@ -719,10 +933,17 @@ const make = Effect.gen(function* () {
   });
 });
 
+/** Provides `SchedulerPort` with custom options (`workerLivenessTimeoutMs`, etc.). */
+const layerWith = (options?: FleetSchedulerOptions) => Layer.effect(SchedulerPort, make(options));
+
 /** Provides `SchedulerPort` given `SqlClient`, `WorkerRegistryPort`, `SlotPoolManager`, and `AffinityPolicy`. */
-export const layer = Layer.effect(SchedulerPort, make);
+export const layer = layerWith();
+
+/** Self-contained live layer with custom options providing `SchedulerPort`, `SlotPoolManager`, and `AffinityPolicy`. */
+const liveLayerWith = (options?: FleetSchedulerOptions) =>
+  layerWith(options).pipe(
+    Layer.provideMerge(Layer.mergeAll(SlotPoolManager.layer, AffinityPolicy.layer)),
+  );
 
 /** Self-contained live layer providing `SchedulerPort`, `SlotPoolManager`, and `AffinityPolicy` for C1 Wave 2 wiring. */
-export const liveLayer = layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(SlotPoolManager.layer, AffinityPolicy.layer)),
-);
+export const liveLayer = liveLayerWith();

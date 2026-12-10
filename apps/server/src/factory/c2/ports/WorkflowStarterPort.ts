@@ -1,14 +1,20 @@
 import type {
+  FactoryAuthoringError,
   FactoryRunId,
   FactoryStepId,
   ProjectId,
+  PublishedWorkflowRecord,
   WorkflowCompositionNodeStatus,
+  WorkflowDefId,
   WorkflowPin,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+import type { WorkflowInterpreterPort } from "../../d/ports/WorkflowInterpreterPort.ts";
 
 export class WorkflowStarterError extends Schema.TaggedError<WorkflowStarterError>()(
   "WorkflowStarterError",
@@ -93,3 +99,37 @@ export class WorkflowStarterPort extends Context.Service<
     ) => Effect.Effect<Option.Option<WorkflowRunStatusRecord>, WorkflowStarterError>;
   }
 >()("t3/factory/c2/ports/WorkflowStarterPort") {}
+
+/**
+ * Runtime delegate registered by `DRuntime` onto `WorkflowExecutionBridge` so `C2Runtime`'s
+ * `WorkflowStarterPort` invokes live Milestone D `PublishController.resolveEffectiveVersion`
+ * (honoring F-9 workflow canaries) and `WorkflowInterpreterPort.startInterpretedRun` without
+ * circular Effect layer dependencies (`R2-S2-02`, `R2-S2-03`, `R2-S4-09`).
+ */
+export interface WorkflowExecutionDelegate {
+  readonly resolveEffectiveVersion: (
+    projectId: ProjectId,
+    workflowId: WorkflowDefId,
+  ) => Effect.Effect<Option.Option<PublishedWorkflowRecord>, FactoryAuthoringError>;
+  readonly startInterpretedRun: WorkflowInterpreterPort["Service"]["startInterpretedRun"];
+  readonly getRunNodePin: WorkflowInterpreterPort["Service"]["getRunNodePin"];
+}
+
+export class WorkflowExecutionBridge extends Context.Service<
+  WorkflowExecutionBridge,
+  {
+    readonly setDelegate: (delegate: WorkflowExecutionDelegate) => void;
+    readonly getDelegate: () => WorkflowExecutionDelegate | null;
+  }
+>()("t3/factory/c2/ports/WorkflowStarterPort/WorkflowExecutionBridge") {}
+
+export const makeWorkflowExecutionBridgeLayer = (): Layer.Layer<WorkflowExecutionBridge> =>
+  Layer.sync(WorkflowExecutionBridge, () => {
+    let delegate: WorkflowExecutionDelegate | null = null;
+    return WorkflowExecutionBridge.of({
+      setDelegate: (next) => {
+        delegate = next;
+      },
+      getDelegate: () => delegate,
+    });
+  });

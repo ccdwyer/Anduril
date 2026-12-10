@@ -281,4 +281,62 @@ describe("OrgRolePolicyEngine (E-5)", () => {
         assert.strictEqual(auditEntries[0]?.actorId, OWNER_A);
       }),
   );
+
+  it.effect(
+    "R2-S3-02: refuses granting remove_approval_gate to non-owners, emptying owner core actions, or escalating beyond actorRole",
+    () =>
+      Effect.gen(function* () {
+        yield* runRolesMigrations();
+        yield* runOrgPolicyMigrations();
+        const engine = yield* OrgRolePolicyEngine.OrgRolePolicyEngine;
+
+        // 1. Refuses granting remove_approval_gate to operator / workflow_admin / developer
+        for (const nonOwnerRole of ["operator", "workflow_admin", "developer", "pm"] as const) {
+          const err = yield* Effect.flip(
+            engine.setProjectPolicy({
+              projectId: PROJ_A,
+              role: nonOwnerRole,
+              allowedActions: ["read_request", "remove_approval_gate"],
+              actorId: OWNER_A,
+              actorRole: "owner",
+            }),
+          );
+          assert.strictEqual(err.reason, "not_permitted");
+        }
+
+        // 2. Refuses stripping core owner actions from owner
+        const emptyOwnerErr = yield* Effect.flip(
+          engine.setProjectPolicy({
+            projectId: PROJ_A,
+            role: "owner",
+            allowedActions: ["read_request"],
+            actorId: OWNER_A,
+            actorRole: "owner",
+          }),
+        );
+        assert.strictEqual(emptyOwnerErr.reason, "not_permitted");
+
+        // 3. Refuses granting any action the caller's actorRole does not hold
+        const escalateErr = yield* Effect.flip(
+          engine.setProjectPolicy({
+            projectId: PROJ_A,
+            role: "developer",
+            allowedActions: ["read_request", "approve"],
+            actorId: OPERATOR_A,
+            actorRole: "operator",
+          }),
+        );
+        assert.strictEqual(escalateErr.reason, "not_permitted");
+
+        // 4. Allows granting subset of actions caller DOES hold
+        const validOverride = yield* engine.setProjectPolicy({
+          projectId: PROJ_A,
+          role: "developer",
+          allowedActions: ["read_request", "publish_preview"],
+          actorId: OPERATOR_A,
+          actorRole: "operator",
+        });
+        assert.deepStrictEqual(validOverride.allowedActions, ["publish_preview", "read_request"]);
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
 });

@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   makeFakeLeaseStore,
@@ -237,6 +238,65 @@ describe("WorkflowSendTask (C2-10)", () => {
         assert.strictEqual(active.activeSlots.length, 0);
         assert.strictEqual(active.activeLeases.length, 0);
         assert.strictEqual(active.activeHolds.length, 0);
+      }).pipe(Effect.provide(env.layer));
+    },
+  );
+
+  it.effect(
+    "R2-S2-16: recovers a crashed pending SendTask row by starting the child instead of returning fake dedup",
+    () => {
+      const env = makeEnv();
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const sendSvc = yield* WorkflowSendTask.WorkflowSendTask;
+        const parentRunId = FactoryRunId.make("run:parent-crash-recovery");
+        const dedupKey = TrimmedNonEmptyString.make("crash-recovery-key-1");
+
+        // Simulate a process crash right after reserving the pending row before startWorkflow ran.
+        yield* sql`
+          INSERT INTO factory_workflow_detached_tasks (
+            task_id, edge_id, parent_run_id, parent_step_id, project_id,
+            parent_correlation_id, dedup_key, child_run_id, target_workflow_name,
+            target_version, input_json, cancellation_policy, status, error_message,
+            started_at_ms, ended_at_ms
+          ) VALUES (
+            'detached-task:crashed-1', 'send-edge:crashed-1', ${parentRunId}, 'step:bg',
+            ${PROJECT_ALPHA}, 'corr:crash-1', ${dedupKey}, 'detached-run:crashed-1',
+            'factory.release.publish-notes', 1, '{}', 'independent', 'pending', NULL, 1000, NULL
+          )
+        `;
+        yield* sql`
+          INSERT INTO factory_workflow_budgets (
+            run_id, task_id, project_id, max_turns, max_duration_ms, max_cost_usd,
+            turns_used, duration_ms_used, cost_usd_used, exceeded_reason, updated_at_ms
+          ) VALUES (
+            'detached-run:crashed-1', 'detached-task:crashed-1', ${PROJECT_ALPHA},
+            5, 60000, 1.0, 0, 0, 0, NULL, 1000
+          )
+        `;
+
+        const recovered = yield* sendSvc.sendTask({
+          parentRunId,
+          parentStepId: FactoryStepId.make("step:bg"),
+          projectId: PROJECT_ALPHA,
+          correlationId: TrimmedNonEmptyString.make("corr:crash-1"),
+          dedupKey,
+          target: {
+            workflowName: TrimmedNonEmptyString.make("factory.release.publish-notes"),
+            version: PositiveInt.make(1),
+          },
+          input: {},
+          budget: { maxTurns: PositiveInt.make(5) },
+          cancellationPolicy: "independent",
+        });
+
+        assert.strictEqual(env.getStartCallCount(), 1);
+        assert.strictEqual(recovered.taskId, "detached-task:crashed-1");
+        assert.isFalse(recovered.deduplicated);
+
+        const taskOpt = yield* sendSvc.getTaskByRunId(recovered.childRunId);
+        assert.isTrue(Option.isSome(taskOpt));
+        assert.strictEqual(Option.getOrThrow(taskOpt).status, "running");
       }).pipe(Effect.provide(env.layer));
     },
   );

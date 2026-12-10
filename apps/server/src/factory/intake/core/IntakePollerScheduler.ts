@@ -36,6 +36,7 @@ export interface ResolveIntakeSecretsInput {
   readonly pluginName: string;
   readonly secretBindings: Readonly<Record<string, string>>;
   readonly declaredSecretNames: ReadonlyArray<string>;
+  readonly allowGlobalSecretRefs?: boolean;
 }
 
 export interface IntakePollerSchedulerOptions {
@@ -45,6 +46,9 @@ export interface IntakePollerSchedulerOptions {
   readonly defaultWorkflowVersion?: number;
   readonly now?: () => number;
   readonly fetch?: typeof globalThis.fetch;
+  readonly pollTimeoutMs?: number;
+  readonly maxConsecutive4xxBeforeCursorReset?: number;
+  readonly allowGlobalSecretRefs?: boolean;
   readonly resolveSecrets?: (
     input: ResolveIntakeSecretsInput,
   ) => Effect.Effect<Readonly<Record<string, string>>>;
@@ -91,11 +95,75 @@ export class IntakePollerScheduler extends Context.Service<
 /** Allowed environment variable prefix for intake plugin secret bindings (S2-14). */
 export const ALLOWED_INTAKE_SECRET_ENV_PREFIX = "FACTORY_INTAKE_";
 
+/**
+ * Internal binding-config marker set exclusively by `PluginRpc` when a verified `globalOperator`
+ * intentionally binds an unscoped `FACTORY_INTAKE_*` secret reference (R2-S2-04).
+ */
+export const GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY = "__factoryGlobalSecretRefApproved";
+
 const ALLOWED_INTAKE_SECRET_ENV_RE = /^FACTORY_INTAKE_[A-Z0-9_]+$/;
+const DEFAULT_POLL_TIMEOUT_MS = 15_000;
+const DEFAULT_MAX_CONSECUTIVE_4XX_BEFORE_CURSOR_RESET = 3;
+
+/** Sanitizes a projectId into the uppercase env-var segment used for project-scoped intake secrets. */
+const sanitizeProjectIdForIntakeSecret = (projectId: string): string =>
+  projectId
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
 
 /** Validates that a secret environment variable reference belongs strictly to the `FACTORY_INTAKE_*` namespace. */
 export const isAllowedIntakeSecretEnvRef = (envRef: string): boolean =>
   ALLOWED_INTAKE_SECRET_ENV_RE.test(envRef.trim());
+
+/**
+ * Validates that a secret environment variable reference is strictly scoped to the target project:
+ * `FACTORY_INTAKE_<SANITIZED_PROJECT_ID>_*` (R2-S2-04).
+ */
+export const isProjectScopedIntakeSecretEnvRef = (projectId: string, envRef: string): boolean => {
+  const trimmed = envRef.trim();
+  if (!ALLOWED_INTAKE_SECRET_ENV_RE.test(trimmed)) return false;
+  const sanitized = sanitizeProjectIdForIntakeSecret(projectId);
+  if (sanitized.length === 0) return false;
+  const requiredPrefix = `${ALLOWED_INTAKE_SECRET_ENV_PREFIX}${sanitized}_`;
+  return trimmed.startsWith(requiredPrefix) && trimmed.length > requiredPrefix.length;
+};
+
+const isPermanent4xxPollError = (message: string): boolean =>
+  /\bHTTP\s+4(?!29)\d\d\b/i.test(message);
+
+const clearNextUrlFromCursorToken = (cursorToken: string | null): string | null => {
+  if (cursorToken === null || cursorToken.trim().length === 0) return null;
+  try {
+    const parsed = JSON.parse(cursorToken) as Record<string, unknown>;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    if (typeof parsed.nextUrl !== "string" || parsed.nextUrl.trim().length === 0) return null;
+    const cleared: Record<string, unknown> = { ...parsed, nextUrl: null };
+    if ("nextCursor" in cleared) {
+      cleared.nextCursor = null;
+    }
+    return JSON.stringify(cleared);
+  } catch {
+    return null;
+  }
+};
+
+const wrapFetchWithTimeout = (
+  baseFetch: typeof globalThis.fetch,
+  timeoutMs: number,
+): typeof globalThis.fetch =>
+  ((
+    input: Parameters<typeof globalThis.fetch>[0],
+    init?: Parameters<typeof globalThis.fetch>[1],
+  ) => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal =
+      init?.signal !== undefined && init.signal !== null
+        ? AbortSignal.any([init.signal, timeoutSignal])
+        : timeoutSignal;
+    return baseFetch(input, { ...init, signal });
+  }) as typeof globalThis.fetch;
 
 const defaultResolveSecrets = Effect.fn("IntakePollerScheduler.defaultResolveSecrets")(function* (
   input: ResolveIntakeSecretsInput,
@@ -107,6 +175,15 @@ const defaultResolveSecrets = Effect.fn("IntakePollerScheduler.defaultResolveSec
       return yield* new IntakePollerError({
         reason: "poll_failed",
         message: `Secret binding "${secretName}" references disallowed env var "${envRef}"; references must match ${ALLOWED_INTAKE_SECRET_ENV_PREFIX}*.`,
+      });
+    }
+    if (
+      input.allowGlobalSecretRefs !== true &&
+      !isProjectScopedIntakeSecretEnvRef(input.projectId, trimmedRef)
+    ) {
+      return yield* new IntakePollerError({
+        reason: "poll_failed",
+        message: `Secret binding "${secretName}" references env var "${envRef}" outside project scope (${ALLOWED_INTAKE_SECRET_ENV_PREFIX}${sanitizeProjectIdForIntakeSecret(input.projectId)}_*).`,
       });
     }
     const valueOpt = yield* Config.String(trimmedRef).pipe(
@@ -145,7 +222,15 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
 
   const installationId = options.installationId?.trim() || "inst-local";
   const defaultMaxItems = Math.max(1, Math.trunc(options.defaultMaxItems ?? 100));
+  const pollTimeoutMs = Math.max(100, Math.trunc(options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS));
+  const maxConsecutive4xx = Math.max(
+    1,
+    Math.trunc(
+      options.maxConsecutive4xxBeforeCursorReset ?? DEFAULT_MAX_CONSECUTIVE_4XX_BEFORE_CURSOR_RESET,
+    ),
+  );
   const resolveSecrets = options.resolveSecrets ?? defaultResolveSecrets;
+  const consecutive4xxByTarget = new Map<string, number>();
 
   const currentTimeMs = (override?: number): Effect.Effect<number> =>
     override !== undefined
@@ -255,12 +340,21 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
       } satisfies PollPluginOnceResult;
     }
 
+    const allowGlobalSecretRefs =
+      options.allowGlobalSecretRefs === true ||
+      pluginConfig[GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY] === true;
+
     const secrets = yield* resolveSecrets({
       projectId: input.projectId,
       pluginName,
       secretBindings,
       declaredSecretNames: adapter.manifest.secretNames,
+      allowGlobalSecretRefs,
     });
+
+    const targetKey = `${input.projectId}\0${pluginName}`;
+    const timedFetch =
+      options.fetch === undefined ? undefined : wrapFetchWithTimeout(options.fetch, pollTimeoutMs);
 
     const page = yield* Effect.tryPromise({
       try: () =>
@@ -273,7 +367,7 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
             config: pluginConfig,
             secrets,
             nowMs,
-            ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+            ...(timedFetch === undefined ? {} : { fetch: timedFetch }),
           }),
         ),
       catch: (cause) =>
@@ -281,7 +375,36 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
           reason: "poll_failed",
           message: cause instanceof Error ? cause.message : String(cause),
         }),
-    });
+    }).pipe(
+      Effect.tapError((error) =>
+        Effect.gen(function* () {
+          if (isPermanent4xxPollError(error.message)) {
+            const clearedToken = clearNextUrlFromCursorToken(existingCursor?.cursorToken ?? null);
+            if (clearedToken !== null) {
+              const count = (consecutive4xxByTarget.get(targetKey) ?? 0) + 1;
+              if (count >= maxConsecutive4xx) {
+                consecutive4xxByTarget.delete(targetKey);
+                yield* store
+                  .ingestBatchAtomic({
+                    projectId: input.projectId,
+                    pluginName,
+                    items: [],
+                    nextCursorToken: clearedToken,
+                    expectedCursorToken: existingCursor?.cursorToken ?? null,
+                    advanceCursor: true,
+                    enabled: true,
+                    nowMs,
+                  })
+                  .pipe(Effect.ignore);
+              } else {
+                consecutive4xxByTarget.set(targetKey, count);
+              }
+            }
+          }
+        }),
+      ),
+    );
+    consecutive4xxByTarget.delete(targetKey);
 
     const batchItems: Array<IntakeBatchItemInput> = page.events.map((event) => {
       const redacted = redactor.redactEvent(event);

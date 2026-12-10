@@ -44,8 +44,10 @@ import {
   makeLayer as makeOfflineEvaluatorLayer,
 } from "../evaluation/OfflineEvaluator.ts";
 import {
+  CanaryControllerService,
   layer as canaryControllerLayer,
   layerWith as canaryControllerLayerWith,
+  layerWithController as canaryControllerServiceLayerWith,
 } from "./CanaryController.ts";
 
 const PROJECT_MAIN = ProjectId.make("proj-canary-main");
@@ -237,7 +239,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           candidatePatchJson: { templateVersion: canaryV2.version },
           sourceRunIds: [FactoryRunId.make("run-form-1")],
           requestedScope: "cross_project_sanitized",
-          createdBy: OWNER,
+          createdBy: PM,
           nowMs: 2_000,
         });
 
@@ -559,7 +561,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           candidatePatchJson: { workflowVersion: 2 },
           sourceRunIds: [FactoryRunId.make("run-form-wf-1")],
           requestedScope: "cross_project_sanitized",
-          createdBy: OWNER,
+          createdBy: PM,
           nowMs: 2_000,
         });
 
@@ -675,7 +677,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           candidatePatchJson: { check: true },
           sourceRunIds: [FactoryRunId.make("run-f1")],
           requestedScope: "single_project",
-          createdBy: OWNER,
+          createdBy: PM,
           nowMs: 2_000,
         });
 
@@ -947,7 +949,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           candidatePatchJson: { templateVersion: tplCand.version },
           sourceRunIds: [FactoryRunId.make("run-r6-f1")],
           requestedScope: "cross_project_sanitized",
-          createdBy: OWNER,
+          createdBy: PM,
           nowMs: 2_000,
         });
         casesByProposal.set(tplProposal.proposalId, makePassingCases());
@@ -1090,7 +1092,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           candidatePatchJson: { workflowVersion: 2 },
           sourceRunIds: [FactoryRunId.make("run-r6-f1")],
           requestedScope: "cross_project_sanitized",
-          createdBy: OWNER,
+          createdBy: PM,
           nowMs: 2_500,
         });
         casesByProposal.set(wfProposal.proposalId, makePassingCases());
@@ -1144,6 +1146,235 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           actorId: OWNER,
         });
         assert.strictEqual(okWf.status, "active");
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "R2-S4-08, R2-S4-15 & R2-S4-23: supports promoteCanary, supersedes rolled-back overrides when a newer version is published, authorizes canary-project owner rollback, and fails closed when requireTargetStore is enabled",
+    () => {
+      let clock = 1_710_000_000_000;
+      const now = () => (clock += 1_000);
+      const casesByProposal = new Map<ProposalId, ReadonlyArray<MatchedCaseOutcome>>();
+      const fakes = makeFakeFPorts();
+      const canaryOnlyOwner = SteeringAuthorId.make("owner-canary-only");
+      const orgPolicy = makeFakeOrgRolePolicyPort();
+      orgPolicy.setActorRoles(PROJECT_MAIN, OWNER, ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_CANARY, OWNER, ["owner"]);
+      orgPolicy.setActorRoles(PROJECT_CANARY, canaryOnlyOwner, ["owner"]);
+
+      const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+      const baseLayer = Layer.mergeAll(
+        sqlLayer,
+        Layer.succeed(DataSplitPort, fakes.dataSplit),
+        Layer.succeed(ProposalStorePort, fakes.proposalStore),
+        orgPolicy.layer,
+      );
+      const evalLayer = Layer.provideMerge(
+        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        baseLayer,
+      );
+      const canaryLayer = Layer.provideMerge(
+        canaryControllerServiceLayerWith({ now, requireTargetStore: true }),
+        evalLayer,
+      );
+      const fullLayer = Layer.provideMerge(promptTemplateStoreLayerWith({ now }), canaryLayer);
+
+      return Effect.gen(function* () {
+        yield* runAuthoringMigrations();
+        yield* runEvaluationMigrations();
+
+        const dataSplit = yield* DataSplitPort;
+        const proposalStore = yield* ProposalStorePort;
+        const evaluator = yield* OfflineEvalPort;
+        const controller = yield* CanaryControllerService;
+        const templateStore = yield* PromptTemplateStorePort;
+
+        const v1 = yield* templateStore.createVersion({
+          projectId: PROJECT_CANARY,
+          templateId: "verifier",
+          body: "v1 {{input}}",
+          authorId: OWNER,
+        });
+        const v2 = yield* templateStore.createVersion({
+          projectId: PROJECT_CANARY,
+          templateId: "verifier",
+          body: "v2 {{input}}",
+          authorId: OWNER,
+        });
+
+        const split = yield* dataSplit.createDisjointSplit({
+          projectId: PROJECT_MAIN,
+          proposalFormationRunIds: [FactoryRunId.make("run-r2-f1")],
+          heldOutEvalRunIds: [
+            FactoryRunId.make("run-eval-1"),
+            FactoryRunId.make("run-eval-2"),
+            FactoryRunId.make("run-eval-3"),
+            FactoryRunId.make("run-eval-4"),
+            FactoryRunId.make("run-eval-5"),
+          ],
+          canaryProjectIds: [PROJECT_CANARY],
+          nowMs: 1_000,
+        });
+
+        const prop1 = yield* proposalStore.createProposal({
+          projectId: PROJECT_MAIN,
+          clusterId: FailureClusterId.make("cluster:r2-1"),
+          splitManifestId: split.splitManifestId,
+          targetKind: "prompt_template",
+          targetRef: "verifier",
+          candidatePatchJson: { step: 2 },
+          sourceRunIds: [FactoryRunId.make("run-r2-f1")],
+          requestedScope: "cross_project_sanitized",
+          createdBy: PM,
+          nowMs: 2_000,
+        });
+        casesByProposal.set(prop1.proposalId, makePassingCases());
+        const eval1 = yield* evaluator.evaluateProposal({
+          proposalId: prop1.proposalId,
+          nowMs: 3_000,
+        });
+        yield* controller.recordOwnerDecision({
+          projectId: PROJECT_MAIN,
+          proposalId: prop1.proposalId,
+          evalId: eval1.evalId,
+          ownerId: OWNER,
+          decision: "approve",
+          allowedScope: "cross_project_sanitized",
+          rationale: "Approve prop1",
+          nowMs: 4_000,
+        });
+
+        const rollout1 = yield* controller.startCanary({
+          projectId: PROJECT_MAIN,
+          proposalId: prop1.proposalId,
+          canaryProjectId: PROJECT_CANARY,
+          rollbackPointer: {
+            targetKind: "prompt_template",
+            targetRef: TrimmedNonEmptyString.make("verifier"),
+            previousVersion: v1.version,
+            previousContentSha256: v1.contentSha256,
+          },
+          candidateVersion: v2.version,
+          candidateContentSha256: v2.contentSha256,
+          actorId: OWNER,
+          nowMs: 5_000,
+        });
+
+        // R2-S4-23: Canary-project-only owner can roll back rollout1 even with no role on PROJECT_MAIN!
+        const rolledBack = yield* controller.rollback(
+          rollout1.rolloutId,
+          "Canary owner stops rollout",
+          canaryOnlyOwner,
+          6_000,
+        );
+        assert.strictEqual(rolledBack.status, "manual_rolled_back");
+
+        // While v2 is still latest, resolveOverride pins back to v1.
+        const pinned = yield* controller.resolveOverride(
+          PROJECT_CANARY,
+          "prompt_template",
+          "verifier",
+        );
+        assert.isTrue(Option.isSome(pinned));
+        assert.strictEqual(Option.getOrThrow(pinned).version, v1.version);
+
+        // R2-S4-08: Publishing v3 supersedes the rolled-back override -> Option.none() and latest returns v3!
+        const v3 = yield* templateStore.createVersion({
+          projectId: PROJECT_CANARY,
+          templateId: "verifier",
+          body: "v3 {{input}}",
+          authorId: OWNER,
+        });
+        const superseded = yield* controller.resolveOverride(
+          PROJECT_CANARY,
+          "prompt_template",
+          "verifier",
+        );
+        assert.isTrue(Option.isNone(superseded));
+        const latestAfterV3 = yield* templateStore.getLatestVersion(PROJECT_CANARY, "verifier");
+        assert.strictEqual(Option.getOrThrow(latestAfterV3).version, v3.version);
+
+        // R2-S4-08: Start a new canary for v4 and promoteCanary -> status='promoted', override cleared.
+        const v4 = yield* templateStore.createVersion({
+          projectId: PROJECT_CANARY,
+          templateId: "verifier",
+          body: "v4 {{input}}",
+          authorId: OWNER,
+        });
+        const rollout2 = yield* controller.startCanary({
+          projectId: PROJECT_MAIN,
+          proposalId: prop1.proposalId,
+          canaryProjectId: PROJECT_CANARY,
+          rollbackPointer: {
+            targetKind: "prompt_template",
+            targetRef: TrimmedNonEmptyString.make("verifier"),
+            previousVersion: v3.version,
+            previousContentSha256: v3.contentSha256,
+          },
+          candidateVersion: v4.version,
+          candidateContentSha256: v4.contentSha256,
+          actorId: OWNER,
+          nowMs: 7_000,
+        });
+        const promoted = yield* controller.promoteCanary({
+          rolloutId: rollout2.rolloutId,
+          actorId: OWNER,
+          nowMs: 8_000,
+        });
+        assert.strictEqual(promoted.status, "promoted");
+        assert.isTrue(
+          Option.isNone(
+            yield* controller.resolveOverride(PROJECT_CANARY, "prompt_template", "verifier"),
+          ),
+        );
+
+        // R2-S4-15: Missing WorkflowDefinitionStorePort fails closed with "unimplemented" when requireTargetStore=true.
+        const wfProp = yield* proposalStore.createProposal({
+          projectId: PROJECT_MAIN,
+          clusterId: FailureClusterId.make("cluster:r2-wf"),
+          splitManifestId: split.splitManifestId,
+          targetKind: "workflow_default",
+          targetRef: WF_ID,
+          candidatePatchJson: { retry: 2 },
+          sourceRunIds: [FactoryRunId.make("run-r2-f1")],
+          requestedScope: "cross_project_sanitized",
+          createdBy: PM,
+          nowMs: 8_100,
+        });
+        casesByProposal.set(wfProp.proposalId, makePassingCases());
+        const wfEval = yield* evaluator.evaluateProposal({
+          proposalId: wfProp.proposalId,
+          nowMs: 8_200,
+        });
+        yield* controller.recordOwnerDecision({
+          projectId: PROJECT_MAIN,
+          proposalId: wfProp.proposalId,
+          evalId: wfEval.evalId,
+          ownerId: OWNER,
+          decision: "approve",
+          allowedScope: "cross_project_sanitized",
+          rationale: "Approve wfProp",
+          nowMs: 8_300,
+        });
+        const missingStoreErr = yield* Effect.flip(
+          controller.startCanary({
+            projectId: PROJECT_MAIN,
+            proposalId: wfProp.proposalId,
+            canaryProjectId: PROJECT_CANARY,
+            rollbackPointer: {
+              targetKind: "workflow_default",
+              targetRef: TrimmedNonEmptyString.make(WF_ID),
+              previousVersion: 1,
+              previousContentSha256: SHA_V1,
+            },
+            candidateVersion: 2,
+            candidateContentSha256: wfProp.sanitizationDigestSha256!,
+            actorId: OWNER,
+            nowMs: 8_400,
+          }),
+        );
+        assert.strictEqual(missingStoreErr.reason, "unimplemented");
       }).pipe(Effect.provide(fullLayer));
     },
   );

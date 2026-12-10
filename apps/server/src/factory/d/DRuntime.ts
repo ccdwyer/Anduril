@@ -1,6 +1,9 @@
+import { type ManagedPromptTemplateId, SteeringAuthorId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
@@ -18,16 +21,26 @@ import * as WorkflowValidator from "../authoring/validator/WorkflowValidator.ts"
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as C2Runtime from "../c2/C2Runtime.ts";
 import { WorkflowCompositionPort } from "../c2/ports/WorkflowCompositionPort.ts";
+import { WorkflowExecutionBridge } from "../c2/ports/WorkflowStarterPort.ts";
+import { WorkflowDefinitionStorePort } from "./ports/WorkflowDefinitionStorePort.ts";
+import { WorkflowInterpreterPort } from "./ports/WorkflowInterpreterPort.ts";
 import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
 import { CanaryVersionOverridePort } from "../f/ports/CanaryVersionOverridePort.ts";
+import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
 import * as FactoryWorkflowInterpreter from "../interpreter/FactoryWorkflowInterpreter.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
 import * as SteeringCoordinatorAdapter from "../steering/SteeringCoordinatorAdapter.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
+import {
+  PromptTemplateResolverPort,
+  resolveScopedMemoryContext,
+} from "../steering/templates/promptTemplates.ts";
 
 export interface DRuntimeOptions {
+  /** Workspace root used by `TrustedActionRegistry` for on-disk SHA-256 verification (`R2-S3-04`). Defaults to `process.cwd()`. */
+  readonly workspaceDir?: string;
   readonly trustedActionRegistry?: TrustedActionRegistry.TrustedActionRegistryOptions;
   readonly draftStore?: DraftStore.DraftStoreOptions;
   readonly workflowDefinitionStore?: WorkflowDefinitionStore.WorkflowDefinitionStoreOptions;
@@ -35,6 +48,26 @@ export interface DRuntimeOptions {
   readonly interpreterHooks?: FactoryWorkflowInterpreter.DeclarativeInterpreterHooks;
   readonly workflowComposition?: Layer.Layer<WorkflowCompositionPort, never, SqlClient.SqlClient>;
 }
+
+const MANAGED_PROMPT_TEMPLATE_IDS: ReadonlySet<string> = new Set([
+  "refiner",
+  "builder",
+  "steering-classifier",
+  "reviewer",
+  "verifier",
+  "planner",
+]);
+
+/**
+ * Thin Milestone D target-store layer (`DraftStore`, `WorkflowDefinitionStore`, `PromptTemplateStore`)
+ * with zero dependency on `FRuntime`, ready for `runtimeLayer.ts` to mount ahead of `FRuntime` so
+ * `CanaryController` and `ImprovementRpc` can enforce `requireTargetStore: true` (`R2-S4-15`).
+ */
+export const layerTargetStores = Layer.mergeAll(
+  DraftStore.layer,
+  WorkflowDefinitionStore.layer.pipe(Layer.provide(DraftStore.layer)),
+  PromptTemplateStore.layer,
+);
 
 /**
  * Composes live SQLite-backed Milestone D authoring, template, validator, sandbox, interpreter,
@@ -49,11 +82,33 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
     ),
   );
 
+  const layerSteeringIdentity = Layer.unwrap(
+    Effect.gen(function* () {
+      const existing = yield* Effect.serviceOption(SteeringIdentity.SteeringIdentity);
+      if (Option.isSome(existing)) {
+        return Layer.succeed(SteeringIdentity.SteeringIdentity, existing.value);
+      }
+      const roleStoreOpt = yield* Effect.serviceOption(ProjectRoleStore.ProjectRoleStore);
+      const rolePortOpt = yield* Effect.serviceOption(ProjectRolePort);
+      if (Option.isSome(roleStoreOpt) && Option.isSome(rolePortOpt)) {
+        return ProjectRoleStore.steeringIdentityLayer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProjectRoleStore.ProjectRoleStore, roleStoreOpt.value),
+              Layer.succeed(ProjectRolePort, rolePortOpt.value),
+            ),
+          ),
+        );
+      }
+      return SteeringIdentity.layer;
+    }),
+  );
+
   const layerSteeringCoordinator = SteeringCoordinatorAdapter.layer.pipe(
-    Layer.provide(Layer.mergeAll(FactoryCoordinator.layer, SteeringIdentity.layer)),
+    Layer.provide(Layer.mergeAll(FactoryCoordinator.layer, layerSteeringIdentity)),
   );
   const layerDefaultSteeringDecisions = SteeringDecisions.layer.pipe(
-    Layer.provide(layerSteeringCoordinator),
+    Layer.provide(Layer.mergeAll(layerSteeringCoordinator, layerProjectRoles)),
   );
   const layerSteeringDecisions: Layer.Layer<
     SteeringDecisions.SteeringDecisions,
@@ -88,19 +143,35 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
       ),
     );
 
-  const layerTrustedActions =
-    options.trustedActionRegistry === undefined
-      ? TrustedActionRegistry.layer
-      : TrustedActionRegistry.layerWith(options.trustedActionRegistry);
+  // R2-S3-04: Always wire workspaceDir into TrustedActionRegistry so on-disk SHA-256 verification runs.
+  const resolvedWorkspaceDir =
+    options.trustedActionRegistry?.workspaceDir ?? options.workspaceDir ?? process.cwd();
+  const layerTrustedActions = TrustedActionRegistry.layerWith({
+    ...options.trustedActionRegistry,
+    workspaceDir: resolvedWorkspaceDir,
+  });
 
   const layerDraftStore =
     options.draftStore === undefined ? DraftStore.layer : DraftStore.layerWith(options.draftStore);
 
-  const layerWorkflowDefinitions = (
-    options.workflowDefinitionStore === undefined
-      ? WorkflowDefinitionStore.layer
-      : WorkflowDefinitionStore.layerWith(options.workflowDefinitionStore)
-  ).pipe(Layer.provide(layerDraftStore));
+  const layerWorkflowDefinitions: Layer.Layer<
+    WorkflowDefinitionStorePort,
+    never,
+    SqlClient.SqlClient
+  > =
+    options.workflowDefinitionStore !== undefined
+      ? WorkflowDefinitionStore.layerWith(options.workflowDefinitionStore).pipe(
+          Layer.provide(layerDraftStore),
+        )
+      : Layer.unwrap(
+          Effect.serviceOption(WorkflowDefinitionStorePort).pipe(
+            Effect.map((opt) =>
+              Option.isSome(opt)
+                ? Layer.succeed(WorkflowDefinitionStorePort, opt.value)
+                : WorkflowDefinitionStore.layer.pipe(Layer.provide(layerDraftStore)),
+            ),
+          ),
+        );
 
   const layerAmbientCanaryOverride = Layer.unwrap(
     Effect.serviceOption(CanaryVersionOverridePort).pipe(
@@ -122,6 +193,22 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
     Effect.serviceOption(AuditLogPort).pipe(
       Effect.map((opt) =>
         Option.isSome(opt) ? Layer.succeed(AuditLogPort, opt.value) : Layer.empty,
+      ),
+    ),
+  );
+
+  const layerAmbientDecisionRetrieval = Layer.unwrap(
+    Effect.serviceOption(DecisionRetrievalPort).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(DecisionRetrievalPort, opt.value) : Layer.empty,
+      ),
+    ),
+  );
+
+  const layerAmbientWorkflowBridge = Layer.unwrap(
+    Effect.serviceOption(WorkflowExecutionBridge).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(WorkflowExecutionBridge, opt.value) : Layer.empty,
       ),
     ),
   );
@@ -159,10 +246,99 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
 
   const layerDryRunSandbox = DryRunSandbox.layer;
 
-  const layerInterpreterHooks =
-    options.interpreterHooks !== undefined
-      ? Layer.succeed(FactoryWorkflowInterpreter.FactoryInterpreterHooks, options.interpreterHooks)
-      : Layer.empty;
+  // R2-S4-07: Wire real production interpreterHooks that resolve prompt templates (honoring canary
+  // overrides) via PromptTemplateResolverPort and inject scoped decision memory via resolveScopedMemoryContext.
+  const layerInterpreterHooks = Layer.effect(
+    FactoryWorkflowInterpreter.FactoryInterpreterHooks,
+    Effect.gen(function* () {
+      const templateResolver = yield* PromptTemplateResolverPort;
+      const decisionRetrievalOpt = yield* Effect.serviceOption(DecisionRetrievalPort);
+      const customHooks = options.interpreterHooks;
+
+      const defaultStepHandler: NonNullable<
+        FactoryWorkflowInterpreter.DeclarativeInterpreterHooks["stepHandler"]
+      > = Effect.fn("DRuntime.defaultStepHandler")(function* (ctx) {
+        const startedAtMs = yield* Clock.currentTimeMillis;
+        const rawTemplateId = ctx.node.templateId;
+        let resolvedTemplate: {
+          readonly id: string;
+          readonly version: number;
+          readonly contentSha256: string;
+        } | null = null;
+
+        if (rawTemplateId !== undefined && MANAGED_PROMPT_TEMPLATE_IDS.has(rawTemplateId)) {
+          const templateId = rawTemplateId as ManagedPromptTemplateId;
+          const resolvedOpt = yield* templateResolver
+            .resolveLatest(ctx.definition.projectId, templateId)
+            .pipe(Effect.option);
+          if (Option.isSome(resolvedOpt)) {
+            resolvedTemplate = {
+              id: resolvedOpt.value.id,
+              version: resolvedOpt.value.version,
+              contentSha256: resolvedOpt.value.contentSha256,
+            };
+          }
+        }
+
+        const memoryEffect = resolveScopedMemoryContext({
+          projectId: ctx.definition.projectId,
+          actorId: SteeringAuthorId.make("system:workflow-interpreter"),
+          actorRoles: ["workflow_admin"],
+          query: ctx.node.label,
+          scopeKeys: [ctx.definition.workflowId, ctx.node.nodeId],
+          limit: 5,
+        });
+        const memoryResult = yield* (
+          Option.isSome(decisionRetrievalOpt)
+            ? memoryEffect.pipe(
+                Effect.provideService(DecisionRetrievalPort, decisionRetrievalOpt.value),
+              )
+            : memoryEffect
+        ).pipe(
+          Effect.orElseSucceed(() => ({
+            projectId: ctx.definition.projectId,
+            currentDecisions: [],
+            conflicts: [],
+            retrievalEnabled: false,
+          })),
+        );
+
+        const finishedAtMs = yield* Clock.currentTimeMillis;
+        const output: Schema.Json = {
+          nodeId: ctx.node.nodeId,
+          status: "completed",
+          template: resolvedTemplate
+            ? {
+                id: resolvedTemplate.id,
+                version: resolvedTemplate.version,
+                contentSha256: resolvedTemplate.contentSha256,
+              }
+            : null,
+          memory: {
+            retrievalEnabled: memoryResult.retrievalEnabled,
+            decisionIds: memoryResult.currentDecisions.map((d) => d.decisionId),
+            conflictCount: memoryResult.conflicts.length,
+          },
+          recordedAtMs: finishedAtMs,
+        };
+        return {
+          output,
+          turnsUsed: 1,
+          durationMs: Math.max(0, finishedAtMs - startedAtMs),
+        };
+      });
+
+      return FactoryWorkflowInterpreter.FactoryInterpreterHooks.of({
+        stepHandler: customHooks?.stepHandler ?? defaultStepHandler,
+        ...(customHooks?.trustedActionHandler !== undefined
+          ? { trustedActionHandler: customHooks.trustedActionHandler }
+          : {}),
+        ...(customHooks?.workerProfile !== undefined
+          ? { workerProfile: customHooks.workerProfile }
+          : {}),
+      });
+    }),
+  ).pipe(Layer.provide(Layer.mergeAll(layerPromptTemplateResolver, layerAmbientDecisionRetrieval)));
 
   const layerInterpreter = FactoryWorkflowInterpreter.layer.pipe(
     Layer.provide(
@@ -176,6 +352,26 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
         layerProjectRoles,
         layerInterpreterHooks,
       ),
+    ),
+  );
+
+  // Register live Milestone D PublishController + WorkflowInterpreterPort onto ambient
+  // WorkflowExecutionBridge so C2Runtime's WorkflowStarterPort invokes real interpreted runs.
+  const layerWorkflowBridgeRegistration = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const bridgeOpt = yield* Effect.serviceOption(WorkflowExecutionBridge);
+      if (Option.isNone(bridgeOpt)) return;
+      const publishController = yield* PublishController.PublishController;
+      const interpreter = yield* WorkflowInterpreterPort;
+      bridgeOpt.value.setDelegate({
+        resolveEffectiveVersion: publishController.resolveEffectiveVersion,
+        startInterpretedRun: interpreter.startInterpretedRun,
+        getRunNodePin: interpreter.getRunNodePin,
+      });
+    }),
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(layerAmbientWorkflowBridge, layerPublishController, layerInterpreter),
     ),
   );
 
@@ -210,6 +406,7 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
     layerPublishController,
     layerDryRunSandbox,
     layerInterpreter,
+    layerWorkflowBridgeRegistration,
   );
 };
 

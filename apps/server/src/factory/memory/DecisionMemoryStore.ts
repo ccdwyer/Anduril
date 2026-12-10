@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 payload digests for memory audit log entries.
+import * as NodeCrypto from "node:crypto";
+
 import {
   type ArtifactId,
   type DecisionConflictPair,
@@ -10,6 +13,7 @@ import {
   ProjectId,
   type ScopedDecisionItem,
   type ScopedDecisionState,
+  type Sha256Hex,
   SteeringAuthorId,
   SteeringDecisionId,
   ThreadId,
@@ -23,6 +27,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
 import {
   DecisionRetrievalPort,
@@ -32,6 +37,9 @@ import {
 } from "../f/ports/DecisionRetrievalPort.ts";
 
 const isFactoryMemoryError = Schema.is(FactoryMemoryError);
+
+const sha256Hex = (input: string): Sha256Hex =>
+  NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
 
 const StringArrayJsonSchema = Schema.fromJsonString(Schema.Array(Schema.String));
 const encodeStringArrayJson = Schema.encodeEffect(StringArrayJsonSchema);
@@ -241,6 +249,7 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
 ): Effect.fn.Return<DecisionMemoryStoreService, never, SqlClient.SqlClient> {
   const sql = yield* SqlClient.SqlClient;
   const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
   const queryCache = new Map<string, CacheEntry>();
   const projectGeneration = new Map<ProjectId, number>();
   let globalGeneration = 0;
@@ -286,6 +295,34 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
     );
   });
 
+  const appendAuditIfPresent = Effect.fn("DecisionMemoryStore.appendAuditIfPresent")(
+    function* (input: {
+      readonly actorId: SteeringAuthorId;
+      readonly projectId: ProjectId;
+      readonly entityId: string;
+      readonly summary: string;
+      readonly payloadText: string;
+      readonly createdAtMs: number;
+    }) {
+      const auditLogOpt = Option.orElse(
+        yield* Effect.serviceOption(AuditLogPort),
+        () => constructedAuditLog,
+      );
+      if (Option.isNone(auditLogOpt)) return;
+      yield* auditLogOpt.value
+        .append({
+          actorId: input.actorId,
+          projectId: input.projectId,
+          category: "retention",
+          entityId: input.entityId,
+          summary: input.summary,
+          payloadSha256: sha256Hex(input.payloadText),
+          createdAtMs: input.createdAtMs,
+        })
+        .pipe(Effect.ignore);
+    },
+  );
+
   const isProjectRetrievalEnabled = Effect.fn("DecisionMemoryStore.isProjectRetrievalEnabled")(
     function* (projectId: ProjectId) {
       const [row] = yield* sql<ProjectSettingsRow>`
@@ -324,13 +361,30 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
     const persistedRecord = yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          // R2-S4-06: Refuse re-indexing any decision that has already been purged.
+          const [purgedRow] = yield* sql<{ readonly purge_id: string }>`
+            SELECT purge_id
+            FROM factory_memory_purge_log
+            WHERE entity_kind = 'decision'
+              AND entity_id = ${normalizedRecord.decisionId}
+            LIMIT 1
+          `;
+          if (purgedRow !== undefined) {
+            return yield* new FactoryMemoryError({
+              reason: "invalid_input",
+              projectId: normalizedRecord.projectId,
+              message: `Decision ${normalizedRecord.decisionId} was previously purged (${purgedRow.purge_id}) and cannot be re-indexed.`,
+            });
+          }
+
           const [existingRow] = yield* sql<{
             readonly project_id: string;
+            readonly protection_level: MemoryProtectionLevel;
             readonly state: ScopedDecisionState;
             readonly superseded_by: string | null;
             readonly artifact_ids_json: string;
           }>`
-            SELECT project_id, state, superseded_by, artifact_ids_json
+            SELECT project_id, protection_level, state, superseded_by, artifact_ids_json
             FROM factory_memory_decisions
             WHERE decision_id = ${normalizedRecord.decisionId}
             LIMIT 1
@@ -398,7 +452,8 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
               scope_keys_json = excluded.scope_keys_json,
               source_thread_id = excluded.source_thread_id,
               intent_revision = excluded.intent_revision,
-              protection_level = excluded.protection_level,
+              -- R2-S4-21: Preserve admin-configured protection_level on re-index conflict.
+              protection_level = factory_memory_decisions.protection_level,
               superseded_by = COALESCE(
                 factory_memory_decisions.superseded_by,
                 excluded.superseded_by
@@ -439,6 +494,10 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
             )
           `;
 
+          const effectiveProtectionLevel: MemoryProtectionLevel =
+            existingRow !== undefined
+              ? existingRow.protection_level
+              : normalizedRecord.protectionLevel;
           const effectiveSupersededBy =
             existingRow?.superseded_by !== null && existingRow?.superseded_by !== undefined
               ? SteeringDecisionId.make(existingRow.superseded_by)
@@ -450,6 +509,7 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
 
           return {
             ...normalizedRecord,
+            protectionLevel: effectiveProtectionLevel,
             state: effectiveState,
             supersededBy: effectiveSupersededBy,
           } satisfies ScopedDecisionItem;
@@ -545,7 +605,15 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
     "DecisionMemoryStore.setProjectEnabled",
   )(function* (projectId, enabled, actorId) {
     const orgRolePolicyOpt = yield* resolveOrgRolePolicy();
-    if (Option.isSome(orgRolePolicyOpt) && actorId !== undefined) {
+    if (Option.isSome(orgRolePolicyOpt)) {
+      // R2-S4-14: Require explicit actorId when OrgRolePolicyPort is mounted.
+      if (actorId === undefined || actorId.trim().length === 0) {
+        return yield* new FactoryMemoryError({
+          reason: "not_permitted",
+          projectId,
+          message: `Explicit actorId is required to change memory retrieval settings for project ${projectId}.`,
+        });
+      }
       const auth = yield* orgRolePolicyOpt.value
         .authorize({ actorId, projectId, action: "read_request" })
         .pipe(Effect.mapError(mapStoreError("Authorize project memory toggle", projectId)));
@@ -573,6 +641,15 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
         updated_by = excluded.updated_by,
         updated_at_ms = excluded.updated_at_ms
     `.pipe(Effect.mapError(mapStoreError("Update project memory retrieval setting", projectId)));
+
+    yield* appendAuditIfPresent({
+      actorId: actorId ?? SteeringAuthorId.make("system:memory-toggle"),
+      projectId,
+      entityId: projectId,
+      summary: `${enabled ? "Enabled" : "Disabled"} decision memory retrieval for project ${projectId}`,
+      payloadText: `memory_retrieval_toggle|${projectId}|${enabled ? "enabled" : "disabled"}|${actorId ?? "system"}|${updatedAtMs}`,
+      createdAtMs: updatedAtMs,
+    });
 
     invalidateCache(undefined, projectId);
     return {
@@ -632,6 +709,16 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
       SET protection_level = ${input.level}
       WHERE decision_id = ${input.decisionId} AND project_id = ${input.projectId}
     `.pipe(Effect.mapError(mapStoreError("Update decision protection level", input.projectId)));
+
+    const updatedAtMs = yield* currentTimeMs();
+    yield* appendAuditIfPresent({
+      actorId: input.actorId,
+      projectId: input.projectId,
+      entityId: input.decisionId,
+      summary: `Changed decision ${input.decisionId} memory protection from ${existing.protection_level} to ${input.level}`,
+      payloadText: `memory_protection_change|${input.projectId}|${input.decisionId}|${existing.protection_level}|${input.level}|${input.actorId}|${updatedAtMs}`,
+      createdAtMs: updatedAtMs,
+    });
 
     invalidateCache(input.decisionId, input.projectId);
     const updated = yield* rowToScopedDecision({

@@ -148,3 +148,144 @@ it.effect(
     }).pipe(Effect.provide(makeTestLayer(() => currentMs)));
   },
 );
+
+it.effect(
+  "R2-S1-04 / R2-S2-05: rejects shared default auth subjects and supports per-session binding",
+  () => {
+    const currentMs = 1_700_000_000_000;
+    return Effect.gen(function* () {
+      yield* runRolesMigrations();
+      const store = yield* ProjectRoleStore.ProjectRoleStore;
+      const port = yield* ProjectRolePort;
+
+      for (const sharedSubject of [
+        "one-time-token",
+        "desktop-bootstrap",
+        "cli-issued-session",
+        "administrative-bootstrap",
+        "cloud-connect",
+        "reusable-dev-token",
+      ]) {
+        assert.isTrue(ProjectRoleStore.isSharedDefaultAuthSubject(sharedSubject));
+
+        const bootErr = yield* Effect.flip(store.bootstrapInitialOwner({ subject: sharedSubject }));
+        assert.strictEqual(bootErr.reason, "invalid_input");
+
+        const regErr = yield* Effect.flip(
+          store.registerPrincipal({
+            subject: sharedSubject,
+            actorId: SteeringAuthorId.make(`actor:${sharedSubject}`),
+            displayName: "Shared User",
+          }),
+        );
+        assert.strictEqual(regErr.reason, "invalid_input");
+
+        const setRoleErr = yield* Effect.flip(
+          port.setRole({
+            projectId: ProjectId.make("project-shared"),
+            actorId: SteeringAuthorId.make(sharedSubject),
+            role: "owner",
+          }),
+        );
+        assert.strictEqual(setRoleErr.reason, "invalid_input");
+      }
+
+      assert.isFalse(ProjectRoleStore.isSharedDefaultAuthSubject("user:alice"));
+      assert.isFalse(ProjectRoleStore.isSharedDefaultAuthSubject("session:sess-1"));
+
+      // Per-session binding: register a principal under `session:<sessionId>`.
+      const alice = SteeringAuthorId.make("user-alice");
+      yield* store.registerPrincipal({
+        subject: ProjectRoleStore.sessionPrincipalSubject("sess-alice-1"),
+        actorId: alice,
+        displayName: "Alice (Browser 1)",
+      });
+
+      // Alice's paired session (even though its credential subject is `one-time-token`) resolves via sessionId.
+      const aliceSession = {
+        subject: "one-time-token",
+        sessionId: "sess-alice-1",
+        scopes: [AuthOrchestrationOperateScope],
+      };
+      const resolvedAlice = yield* port.resolveActor(aliceSession);
+      assert.isTrue(Option.isSome(resolvedAlice));
+      assert.strictEqual(Option.getOrThrow(resolvedAlice).actorId, alice);
+      assert.strictEqual(store.resolvePrincipalSync(aliceSession)?.actorId, alice);
+
+      // Another browser with the SAME shared subject `one-time-token` and a different sessionId fails closed!
+      const bobSession = {
+        subject: "one-time-token",
+        sessionId: "sess-bob-2",
+        scopes: [AuthOrchestrationOperateScope],
+      };
+      assert.isTrue(Option.isNone(yield* port.resolveActor(bobSession)));
+      assert.isNull(store.resolvePrincipalSync(bobSession));
+
+      // A session with shared subject and no sessionId fails closed!
+      assert.isTrue(
+        Option.isNone(
+          yield* port.resolveActor({
+            subject: "one-time-token",
+            scopes: [AuthOrchestrationOperateScope],
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(makeTestLayer(() => currentMs)));
+  },
+);
+
+it.effect("R2-S2-17: revokeRole refuses removing the last owner of a project", () => {
+  const currentMs = 1_700_000_000_000;
+  return Effect.gen(function* () {
+    yield* runRolesMigrations();
+    const store = yield* ProjectRoleStore.ProjectRoleStore;
+    const port = yield* ProjectRolePort;
+
+    const projectId = ProjectId.make("project-owner-guard");
+    const owner1 = SteeringAuthorId.make("owner-1");
+    const owner2 = SteeringAuthorId.make("owner-2");
+
+    yield* store.registerPrincipal({
+      subject: "user:owner-1",
+      actorId: owner1,
+      displayName: "Owner 1",
+    });
+    yield* store.registerPrincipal({
+      subject: "user:owner-2",
+      actorId: owner2,
+      displayName: "Owner 2",
+    });
+
+    yield* port.setRole({ projectId, actorId: owner1, role: "owner" });
+    yield* port.setRole({ projectId, actorId: owner1, role: "pm" });
+
+    // Refuses removing sole owner explicitly or via full revoke.
+    const explicitErr = yield* Effect.flip(
+      port.revokeRole({ projectId, actorId: owner1, role: "owner" }),
+    );
+    assert.strictEqual(explicitErr.reason, "not_permitted");
+    assert.include(explicitErr.message, "cannot_remove_last_owner");
+
+    const wildcardErr = yield* Effect.flip(port.revokeRole({ projectId, actorId: owner1 }));
+    assert.strictEqual(wildcardErr.reason, "not_permitted");
+    assert.include(wildcardErr.message, "cannot_remove_last_owner");
+
+    // Revoking a non-owner role from the sole owner still succeeds.
+    const pmRevoked = yield* port.revokeRole({ projectId, actorId: owner1, role: "pm" });
+    assert.isTrue(pmRevoked.revoked);
+    assert.deepStrictEqual(pmRevoked.remainingRoles, ["owner"]);
+
+    // Once a second owner is added, revoking the first owner succeeds.
+    yield* port.setRole({ projectId, actorId: owner2, role: "owner" });
+    const owner1Revoked = yield* port.revokeRole({ projectId, actorId: owner1, role: "owner" });
+    assert.isTrue(owner1Revoked.revoked);
+    assert.deepStrictEqual(owner1Revoked.remainingRoles, []);
+
+    // Now owner2 is the last owner and cannot be removed.
+    const lastErr = yield* Effect.flip(
+      port.revokeRole({ projectId, actorId: owner2, role: "owner" }),
+    );
+    assert.strictEqual(lastErr.reason, "not_permitted");
+    assert.include(lastErr.message, "cannot_remove_last_owner");
+  }).pipe(Effect.provide(makeTestLayer(() => currentMs)));
+});

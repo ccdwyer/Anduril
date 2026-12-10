@@ -123,7 +123,79 @@ for await (const chunk of process.stdin) {
   chunks.push(chunk);
 }
 const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-const { dryRunId, definition, simulatedEgressTargets } = payload;
+const { dryRunId, definition, sampleInput, simulatedEgressTargets } = payload;
+
+const inputContext =
+  sampleInput !== null && typeof sampleInput === "object" && !Array.isArray(sampleInput)
+    ? sampleInput
+    : {};
+const sampleInputKeys = Object.keys(inputContext).sort();
+
+const resolvePathValue = (obj, dotPath) => {
+  const parts = dotPath.split(".");
+  let cur = obj;
+  for (const part of parts) {
+    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+    if (!Object.prototype.hasOwnProperty.call(cur, part)) return undefined;
+    cur = cur[part];
+  }
+  return cur;
+};
+
+const parseAtom = (raw, ctx) => {
+  const t = raw.trim();
+  if (t === "true") return true;
+  if (t === "false") return false;
+  if (t === "null") return null;
+  if (/^-?\\d+(?:\\.\\d+)?$/.test(t)) return Number(t);
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+    return t.slice(1, -1);
+  }
+  return resolvePathValue(ctx, t);
+};
+
+const evalConditionExpr = (expr, ctx) => {
+  if (typeof expr !== "string" || expr.trim().length === 0) return false;
+  const ops = ["===", "!==", "==", "!=", ">=", "<=", ">", "<"];
+  return expr.split("||").some((orPart) =>
+    orPart.split("&&").every((andPart) => {
+      let clause = andPart.trim();
+      let negate = false;
+      while (clause.startsWith("!") && !clause.startsWith("!=")) {
+        negate = !negate;
+        clause = clause.slice(1).trim();
+      }
+      let result = false;
+      let matchedOp = null;
+      let opIdx = -1;
+      for (const op of ops) {
+        const idx = clause.indexOf(op);
+        if (idx !== -1) {
+          matchedOp = op;
+          opIdx = idx;
+          break;
+        }
+      }
+      if (matchedOp !== null) {
+        const left = parseAtom(clause.slice(0, opIdx), ctx);
+        const right = parseAtom(clause.slice(opIdx + matchedOp.length), ctx);
+        switch (matchedOp) {
+          case "===": result = left === right; break;
+          case "!==": result = left !== right; break;
+          case "==": result = left == right; break;
+          case "!=": result = left != right; break;
+          case ">=": result = Number(left) >= Number(right); break;
+          case "<=": result = Number(left) <= Number(right); break;
+          case ">": result = Number(left) > Number(right); break;
+          case "<": result = Number(left) < Number(right); break;
+        }
+      } else {
+        result = Boolean(parseAtom(clause, ctx));
+      }
+      return negate ? !result : result;
+    }),
+  );
+};
 
 // Verify synthetic environment isolation
 const envVerified =
@@ -140,10 +212,14 @@ const envVerified =
 
 const nodesById = new Map(definition.nodes.map((n) => [n.nodeId, n]));
 const outgoing = new Map();
+const outgoingEdges = new Map();
 for (const edge of definition.edges) {
   const list = outgoing.get(edge.fromNodeId) ?? [];
   list.push(edge.toNodeId);
   outgoing.set(edge.fromNodeId, list);
+  const edgeList = outgoingEdges.get(edge.fromNodeId) ?? [];
+  edgeList.push(edge);
+  outgoingEdges.set(edge.fromNodeId, edgeList);
 }
 
 const stepTraces = [];
@@ -168,13 +244,38 @@ while (queue.length > 0) {
   const node = nodesById.get(nodeId);
   if (!node) continue;
 
+  let nextTargets = outgoing.get(nodeId) ?? [];
+  let branchDetail = "";
+  if (node.kind === "branch") {
+    const condMatched = evalConditionExpr(node.conditionExpr, inputContext);
+    const edges = outgoingEdges.get(nodeId) ?? [];
+    const matchedEdges = edges.filter((e) =>
+      typeof e.conditionLabel === "string" && e.conditionLabel.trim().length > 0
+        ? evalConditionExpr(e.conditionLabel, inputContext)
+        : condMatched,
+    );
+    if (matchedEdges.length > 0) {
+      nextTargets = matchedEdges.map((e) => e.toNodeId);
+      branchDetail = \` (condition=\${String(condMatched)}, route=\${nextTargets.join(",")})\`;
+    } else if (node.defaultEdgeTarget) {
+      nextTargets = [node.defaultEdgeTarget];
+      branchDetail = \` (condition=\${String(condMatched)}, defaultEdgeTarget=\${node.defaultEdgeTarget})\`;
+    } else {
+      nextTargets = [];
+      branchDetail = \` (condition=\${String(condMatched)}, no matching route)\`;
+    }
+  }
+
+  const inputSuffix =
+    sampleInputKeys.length > 0 ? \` [sampleInputKeys=\${sampleInputKeys.join(",")}]\` : "";
+
   const trace = {
     seq: stepTraces.length + 1,
     nodeId: node.nodeId,
     nodeKind: node.kind,
     status: "completed",
     durationMs: 4,
-    summary: \`Isolated sandbox dry-run of \${node.kind} node "\${node.label}" with synthetic fake bindings.\`,
+    summary: \`Isolated sandbox dry-run of \${node.kind} node "\${node.label}" with synthetic fake bindings\${branchDetail}\${inputSuffix}.\`,
     ...(node.budget ? { budgetUsed: { turns: 1, durationMs: 4, costUsd: 0 } } : {}),
   };
   stepTraces.push(trace);
@@ -217,7 +318,7 @@ while (queue.length > 0) {
     });
   }
 
-  for (const next of outgoing.get(nodeId) ?? []) {
+  for (const next of nextTargets) {
     if (!visited.has(next)) {
       queue.push(next);
     }
@@ -417,6 +518,8 @@ const runIsolatedChildProcess = (input: {
       }
     });
 
+    // R2-S3-20: Guard stdin against unhandled EPIPE if the child exits early before reading stdin.
+    child.stdin.on("error", () => {});
     child.stdin.end(
       JSON.stringify({
         dryRunId: input.dryRunId,

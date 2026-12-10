@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { CommandId, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CommandId, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   FactoryAttemptId,
   FactoryIntentRevision,
@@ -8,7 +8,7 @@ import {
   FactoryRunId,
   FactoryStepId,
 } from "./factory.ts";
-import { SteeringAuthorId, SteeringDecisionId } from "./factorySteering.ts";
+import { SteeringAuthorId, SteeringDecisionCard, SteeringDecisionId } from "./factorySteering.ts";
 import { SteeringCommandId } from "./factorySteeringRpc.ts";
 
 /**
@@ -179,6 +179,7 @@ export const FACTORY_EVIDENCE_WS_METHODS = {
   listArtifacts: "factory.evidence.listArtifacts",
   getArtifact: "factory.evidence.getArtifact",
   getRunReport: "factory.evidence.getRunReport",
+  openWaiverDecision: "factory.evidence.openWaiverDecision",
   grantException: "factory.evidence.grantException",
 } as const;
 
@@ -218,6 +219,27 @@ export const FactoryEvidenceGetRunReportResult = Schema.Struct({
   acceptance: RunAcceptance,
 });
 export type FactoryEvidenceGetRunReportResult = typeof FactoryEvidenceGetRunReportResult.Type;
+
+export const FactoryEvidenceOpenWaiverDecisionInput = Schema.Struct({
+  commandId: CommandId,
+  requestId: FactoryRequestId,
+  criterionId: CriterionId,
+  headRevision: Schema.optional(Schema.NullOr(Schema.String)),
+  build: Schema.optional(Schema.NullOr(Schema.String)),
+  sourceThreadId: Schema.optional(ThreadId),
+  title: Schema.optional(TrimmedNonEmptyString),
+  projectId: Schema.optional(TrimmedNonEmptyString),
+});
+export type FactoryEvidenceOpenWaiverDecisionInput =
+  typeof FactoryEvidenceOpenWaiverDecisionInput.Type;
+
+export const FactoryEvidenceOpenWaiverDecisionResult = Schema.Struct({
+  decisionId: SteeringDecisionId,
+  duplicate: Schema.Boolean,
+  card: SteeringDecisionCard,
+});
+export type FactoryEvidenceOpenWaiverDecisionResult =
+  typeof FactoryEvidenceOpenWaiverDecisionResult.Type;
 
 export const FactoryEvidenceGrantExceptionInput = Schema.Struct({
   commandId: SteeringCommandId,

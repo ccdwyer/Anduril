@@ -367,4 +367,119 @@ describe("PublishController", () => {
         );
       }).pipe(Effect.provide(makeTestLayer())),
   );
+
+  it.effect(
+    "R2-S3-06 & R2-S3-23: blocks workflow_admin from publishing a gate-less v3 based on gate-less v2 when active pointer was rolled back to gated v1",
+    () =>
+      Effect.gen(function* () {
+        yield* runAuthoringMigrations();
+        const registry = yield* TrustedActionRegistryPort;
+        const controller = yield* PublishController;
+        const defStore = yield* WorkflowDefinitionStorePort;
+
+        yield* registry.register({
+          actionId: ACTION_SIGN,
+          version: 1,
+          scriptRelPath: "scripts/trusted/signRelease.ts",
+          contentSha256: VALID_SHA,
+          displayLabel: "Sign Release",
+        });
+
+        // 1. Publish gated v1
+        const d1 = yield* controller.saveDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: WorkflowDraftId.make("draft-r2s306-v1"),
+            expectedBaseVersion: 0,
+            definition: makeBaseDef(),
+          },
+          OWNER_SESSION,
+        );
+        yield* controller.publishDraft(
+          { projectId: PROJECT_A, draftId: d1.draftId, expectedBaseVersion: 0 },
+          OWNER_SESSION,
+        );
+
+        // 2. Owner publishes gate-less v2
+        const withoutGate = makeBaseDef({
+          nodes: makeBaseDef().nodes.filter((n) => n.nodeId !== WorkflowNodeId.make("n-gate")),
+          edges: [
+            {
+              edgeId: "e-bypass",
+              fromNodeId: WorkflowNodeId.make("n-step"),
+              toNodeId: WorkflowNodeId.make("n-trusted"),
+            },
+          ],
+        });
+        const d2 = yield* controller.saveDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: WorkflowDraftId.make("draft-r2s306-v2"),
+            expectedBaseVersion: 1,
+            definition: withoutGate,
+          },
+          OWNER_SESSION,
+        );
+        yield* controller.publishDraft(
+          { projectId: PROJECT_A, draftId: d2.draftId, expectedBaseVersion: 1 },
+          OWNER_SESSION,
+        );
+
+        // 3. Roll back active pointer to gated v1 (now active = v1 WITH gate, latest = v2 WITHOUT gate)
+        yield* controller.rollbackVersion(
+          {
+            projectId: PROJECT_A,
+            workflowId: WF_ID,
+            targetVersion: 1,
+            reason: "Re-enable prod approval gate",
+          },
+          OWNER_SESSION,
+        );
+
+        // 4. workflow_admin CANNOT saveDraft or publishDraft a gate-less draft based on v2!
+        const saveErr = yield* Effect.flip(
+          controller.saveDraft(
+            {
+              projectId: PROJECT_A,
+              draftId: WorkflowDraftId.make("draft-r2s306-admin-bypass"),
+              expectedBaseVersion: 2,
+              definition: withoutGate,
+            },
+            ADMIN_SESSION,
+          ),
+        );
+        assert.strictEqual(saveErr.reason, "approval_gate_removal_forbidden");
+
+        // Even if a gate-less draft based on v2 already existed in the store, workflow_admin CANNOT publish it!
+        const preExistingDraft = yield* defStore.saveDraftCas({
+          projectId: PROJECT_A,
+          draftId: WorkflowDraftId.make("draft-r2s306-preexisting"),
+          expectedBaseVersion: 2,
+          definition: withoutGate,
+          authorId: SteeringAuthorId.make("owner-1"),
+        });
+        const publishErr = yield* Effect.flip(
+          controller.publishDraft(
+            {
+              projectId: PROJECT_A,
+              draftId: preExistingDraft.draftId,
+              expectedBaseVersion: 2,
+            },
+            ADMIN_SESSION,
+          ),
+        );
+        assert.strictEqual(publishErr.reason, "approval_gate_removal_forbidden");
+
+        // 5. Owner CAN still publish gate-less v3
+        const v3 = yield* controller.publishDraft(
+          {
+            projectId: PROJECT_A,
+            draftId: preExistingDraft.draftId,
+            expectedBaseVersion: 2,
+          },
+          OWNER_SESSION,
+        );
+        assert.strictEqual(v3.definition.version, 3);
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
 });

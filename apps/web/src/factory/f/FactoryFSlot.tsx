@@ -24,10 +24,18 @@ import {
   recordImprovementOwnerDecision,
   rollbackImprovementCanary,
 } from "../improvement/improvementRpc";
-import {
-  canManageProjectMemory,
-  DecisionMemoryPanelConnected,
-} from "../memory/DecisionMemoryPanel";
+import { DecisionMemoryPanelConnected } from "../memory/DecisionMemoryPanel";
+import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRoles";
+
+/**
+ * R2-S4-24: Matches server `ImprovementRpc.ROLLBACK_ROLES` (`owner` or `operator` only).
+ */
+export function canRollbackImprovementCanary(
+  roles: ReadonlyArray<FactoryProjectRole> | undefined,
+): boolean {
+  if (!roles || roles.length === 0) return false;
+  return roles.includes("owner") || roles.includes("operator");
+}
 
 export type FactoryFTab = "memory" | "improvement";
 
@@ -87,8 +95,14 @@ function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps
     outcomeReport = null,
   } = props;
 
-  const [recordedDecision, setRecordedDecision] = useState<OwnerDecisionRecord | null>(null);
-  const [updatedRollout, setUpdatedRollout] = useState<CanaryRolloutState | null>(null);
+  const [recordedDecision, setRecordedDecision] = useState<{
+    readonly projectId: ProjectId;
+    readonly value: OwnerDecisionRecord;
+  } | null>(null);
+  const [updatedRollout, setUpdatedRollout] = useState<{
+    readonly projectId: ProjectId;
+    readonly value: CanaryRolloutState;
+  } | null>(null);
 
   const clustersQuery = useEnvironmentQuery(
     factoryImprovementEnvironment.listFailureClusters({
@@ -98,15 +112,17 @@ function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps
   );
 
   const canApprove = actorRoles?.includes("owner") ?? false;
-  const canRollback = canManageProjectMemory(actorRoles);
-  const activeOwnerDecision = recordedDecision ?? initialOwnerDecision;
-  const activeRollout = updatedRollout ?? initialRollout;
+  const canRollback = canRollbackImprovementCanary(actorRoles);
+  const activeOwnerDecision =
+    recordedDecision?.projectId === projectId ? recordedDecision.value : initialOwnerDecision;
+  const activeRollout =
+    updatedRollout?.projectId === projectId ? updatedRollout.value : initialRollout;
 
   const handleRecordOwnerDecision = async (input: FactoryImprovementRecordOwnerDecisionInput) => {
     const result = await recordImprovementOwnerDecision(registry, environmentId, input);
     clustersQuery.refresh();
     if (AsyncResult.isSuccess(result)) {
-      setRecordedDecision(result.value.ownerDecision);
+      setRecordedDecision({ projectId, value: result.value.ownerDecision });
       return result.value.ownerDecision;
     }
     if (AsyncResult.isFailure(result)) {
@@ -119,7 +135,7 @@ function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps
     const result = await rollbackImprovementCanary(registry, environmentId, input);
     clustersQuery.refresh();
     if (AsyncResult.isSuccess(result)) {
-      setUpdatedRollout(result.value.rollout);
+      setUpdatedRollout({ projectId, value: result.value.rollout });
       return result.value.rollout;
     }
     if (AsyncResult.isFailure(result)) {
@@ -146,11 +162,105 @@ function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps
   );
 }
 
+interface FactoryFSlotExpandedBodyProps extends Omit<
+  FactoryFSlotProps,
+  "defaultOpen" | "defaultTab"
+> {
+  readonly activeTab: FactoryFTab;
+  readonly onSelectTab: (tab: FactoryFTab) => void;
+}
+
+function FactoryFSlotExpandedContent(props: FactoryFSlotExpandedBodyProps) {
+  const gt = useGT();
+  const {
+    environmentId,
+    projectId,
+    actorRoles,
+    activeTab,
+    onSelectTab,
+    query,
+    proposal,
+    evalReport,
+    ownerDecision,
+    rollout,
+    outcomeReport,
+    onOpenThread,
+  } = props;
+
+  return (
+    <div data-testid="factory-f-body" className="space-y-2 border-t border-border/60 p-2.5">
+      <div role="tablist" aria-label={gt`Milestone F panels`} className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "memory"}
+          data-testid="factory-f-tab-memory"
+          onClick={() => onSelectTab("memory")}
+          className={`rounded border px-2.5 py-1 text-2xs font-medium ${
+            activeTab === "memory"
+              ? "border-primary/60 bg-primary/15 text-foreground"
+              : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {gt`Decision Memory`}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "improvement"}
+          data-testid="factory-f-tab-improvement"
+          onClick={() => onSelectTab("improvement")}
+          className={`rounded border px-2.5 py-1 text-2xs font-medium ${
+            activeTab === "improvement"
+              ? "border-primary/60 bg-primary/15 text-foreground"
+              : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {gt`Reviewed Improvement`}
+        </button>
+      </div>
+
+      {activeTab === "memory" ? (
+        <DecisionMemoryPanelConnected
+          key={projectId}
+          environmentId={environmentId}
+          projectId={projectId}
+          {...(actorRoles !== undefined ? { actorRoles } : {})}
+          {...(query !== undefined ? { query } : {})}
+          {...(onOpenThread !== undefined ? { onOpenThread } : {})}
+        />
+      ) : (
+        <ImprovementDashboardConnected
+          key={projectId}
+          environmentId={environmentId}
+          projectId={projectId}
+          {...(actorRoles !== undefined ? { actorRoles } : {})}
+          {...(proposal !== undefined ? { proposal } : {})}
+          {...(evalReport !== undefined ? { evalReport } : {})}
+          {...(ownerDecision !== undefined ? { ownerDecision } : {})}
+          {...(rollout !== undefined ? { rollout } : {})}
+          {...(outcomeReport !== undefined ? { outcomeReport } : {})}
+        />
+      )}
+    </div>
+  );
+}
+
+function FactoryFSlotExpandedWithResolvedRoles(
+  props: Omit<FactoryFSlotExpandedBodyProps, "actorRoles">,
+) {
+  const resolvedRoles = useResolvedFactoryProjectRoles({
+    environmentId: props.environmentId,
+    projectId: props.projectId,
+  });
+  return <FactoryFSlotExpandedContent {...props} actorRoles={resolvedRoles} />;
+}
+
 /**
  * Milestone F Wave 2 UI integration seam mounted beside `FactoryESlot` in `ChatView`.
  * Collapsed by default so stock/inactive threads issue zero Milestone F RPC queries; when opened,
- * provides tabbed access to project-scoped Decision Memory (`DecisionMemoryPanelConnected`) and
- * the Reviewed Improvement Dashboard (`ImprovementDashboardPanel`), resilient to missing WS data.
+ * auto-resolves caller roles via `factory.roles.whoami` when `actorRoles` is omitted (`R2-S4-02`)
+ * and provides tabbed access to Decision Memory and Reviewed Improvement.
  */
 export function FactoryFSlot(props: FactoryFSlotProps) {
   const gt = useGT();
@@ -193,63 +303,36 @@ export function FactoryFSlot(props: FactoryFSlotProps) {
       </div>
 
       {open ? (
-        <div data-testid="factory-f-body" className="space-y-2 border-t border-border/60 p-2.5">
-          <div
-            role="tablist"
-            aria-label={gt`Milestone F panels`}
-            className="flex flex-wrap gap-1.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "memory"}
-              data-testid="factory-f-tab-memory"
-              onClick={() => setActiveTab("memory")}
-              className={`rounded border px-2.5 py-1 text-2xs font-medium ${
-                activeTab === "memory"
-                  ? "border-primary/60 bg-primary/15 text-foreground"
-                  : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {gt`Decision Memory`}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "improvement"}
-              data-testid="factory-f-tab-improvement"
-              onClick={() => setActiveTab("improvement")}
-              className={`rounded border px-2.5 py-1 text-2xs font-medium ${
-                activeTab === "improvement"
-                  ? "border-primary/60 bg-primary/15 text-foreground"
-                  : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {gt`Reviewed Improvement`}
-            </button>
-          </div>
-
-          {activeTab === "memory" ? (
-            <DecisionMemoryPanelConnected
-              environmentId={environmentId}
-              projectId={projectId}
-              {...(actorRoles !== undefined ? { actorRoles } : {})}
-              {...(query !== undefined ? { query } : {})}
-              {...(onOpenThread !== undefined ? { onOpenThread } : {})}
-            />
-          ) : (
-            <ImprovementDashboardConnected
-              environmentId={environmentId}
-              projectId={projectId}
-              {...(actorRoles !== undefined ? { actorRoles } : {})}
-              {...(proposal !== undefined ? { proposal } : {})}
-              {...(evalReport !== undefined ? { evalReport } : {})}
-              {...(ownerDecision !== undefined ? { ownerDecision } : {})}
-              {...(rollout !== undefined ? { rollout } : {})}
-              {...(outcomeReport !== undefined ? { outcomeReport } : {})}
-            />
-          )}
-        </div>
+        actorRoles === undefined ? (
+          <FactoryFSlotExpandedWithResolvedRoles
+            environmentId={environmentId}
+            projectId={projectId}
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            {...(query !== undefined ? { query } : {})}
+            {...(proposal !== undefined ? { proposal } : {})}
+            {...(evalReport !== undefined ? { evalReport } : {})}
+            {...(ownerDecision !== undefined ? { ownerDecision } : {})}
+            {...(rollout !== undefined ? { rollout } : {})}
+            {...(outcomeReport !== undefined ? { outcomeReport } : {})}
+            {...(onOpenThread !== undefined ? { onOpenThread } : {})}
+          />
+        ) : (
+          <FactoryFSlotExpandedContent
+            environmentId={environmentId}
+            projectId={projectId}
+            actorRoles={actorRoles}
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            {...(query !== undefined ? { query } : {})}
+            {...(proposal !== undefined ? { proposal } : {})}
+            {...(evalReport !== undefined ? { evalReport } : {})}
+            {...(ownerDecision !== undefined ? { ownerDecision } : {})}
+            {...(rollout !== undefined ? { rollout } : {})}
+            {...(outcomeReport !== undefined ? { outcomeReport } : {})}
+            {...(onOpenThread !== undefined ? { onOpenThread } : {})}
+          />
+        )
       ) : null}
     </div>
   );

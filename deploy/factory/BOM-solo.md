@@ -17,32 +17,42 @@ and prerequisite below is normative for independent installs (`E-14`).
 
 ## 2. Core Service Components
 
-| Component                              | Package / Role                                                                           | Storage / State Path                                               | Default Bind & Port                                            |
-| -------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------- |
-| **Factory Coordinator**                | `apps/server` (single durable owner of requests, commands, approvals, leases, audit log) | `/var/lib/factory/state/coordinator.sqlite` (plus `-wal` / `-shm`) | `127.0.0.1:4173` (HTTP + WS RPC)                               |
-| **Web Console (Admin & PM UI)**        | `apps/web` (served statically by coordinator or behind local reverse proxy)              | Bundled static assets                                              | Served on coordinator port `4173`                              |
-| **Local Content-Addressed Blob Store** | Local FS backend (`BlobStorageBackendPort` default)                                      | `/var/lib/factory/blobs/<sha256[0..1]>/<sha256>`                   | Local filesystem (`0700` permissions)                          |
-| **Local Ambient Snapshot Store**       | Local FS snapshot directory                                                              | `/var/lib/factory/snapshots/`                                      | Local filesystem (auto-swept by `RetentionSweeper`)            |
-| **Local Worker Agent**                 | `apps/server` worker runtime (co-located)                                                | `/var/lib/factory/worktrees/`                                      | Outbound WS to `127.0.0.1:4173` (no extra inbound port)        |
-| **Backup Staging Directory**           | Local backup bundles (`E-10` `VACUUM INTO` + blobs + manifest)                           | `/var/lib/factory/backups/`                                        | Sync off-host via operator cron (`rsync` / `restic` / S3 sync) |
+| Component                             | Package / Role                                                                           | Storage / State Path                                            | Default Bind & Port                                            |
+| ------------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------- |
+| **Factory Coordinator**               | `apps/server` (single durable owner of requests, commands, approvals, leases, audit log) | `<stateDir>/statev2.sqlite` (plus `-wal` / `-shm`)              | `127.0.0.1:3773` (HTTP + WS RPC)                               |
+| **Web Console (Admin & PM UI)**       | `apps/web` (served statically by coordinator or behind local reverse proxy)              | Bundled static assets                                           | Served on coordinator port `3773`                              |
+| **Local Verification Artifact Store** | Local FS `ArtifactStore` (optional `BlobStorageBackendPort` override)                    | `<stateDir>/factory/evidence/<sha256>` (flat content-addressed) | Local filesystem (`0700` permissions)                          |
+| **Local Ambient Snapshot Store**      | Local FS `SnapshotStore` directory                                                       | `<stateDir>/factory/snapshots/<runDir>/<sha256>.png`            | Local filesystem (swept by `RetentionSweeper`)                 |
+| **Local Worker Agent**                | `apps/server` worker runtime (co-located)                                                | `<stateDir>/worktrees/`                                         | Outbound WS to `127.0.0.1:3773` (no extra inbound port)        |
+| **Backup Staging Directory**          | Local backup bundles (`E-10` `VACUUM INTO` + blobs + vault + manifest)                   | `<stateDir>/backups/`                                           | Sync off-host via operator cron (`rsync` / `restic` / S3 sync) |
 
 ## 3. Network Ports & Firewall Matrix (Solo)
 
 | Port       | Protocol         | Direction | Exposure                                                      | Purpose                                                                                                              |
 | ---------- | ---------------- | --------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `4173/tcp` | HTTP / WebSocket | Inbound   | Loopback `127.0.0.1` only (or TLS reverse proxy on `443/tcp`) | Coordinator UI, WS RPC (`FACTORY_*_WS_METHODS`), `/api/factory/ops/health/recovery`, `/api/factory/ops/audit/export` |
+| `3773/tcp` | HTTP / WebSocket | Inbound   | Loopback `127.0.0.1` only (or TLS reverse proxy on `443/tcp`) | Coordinator UI, WS RPC (`FACTORY_*_WS_METHODS`), `/api/factory/ops/health/recovery`, `/api/factory/ops/audit/export` |
 | `443/tcp`  | HTTPS            | Outbound  | External (allow-listed)                                       | Configured AI provider APIs & source-control / issue-tracker webhooks (optional)                                     |
 
-> **Security baseline:** Never bind port `4173` directly to `0.0.0.0` without TLS termination and
+> **Security baseline:** Never bind port `3773` directly to `0.0.0.0` without TLS termination and
 > authenticated session tokens.
 
-## 4. Identity & Secret Storage (Solo)
+## 4. Identity, Secret Storage & Environment Variables (Solo)
 
-| Concern                            | Supported Mechanisms                                                                                                      | Configuration                                                                        |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Operator / PM Authentication       | Local bearer token + pairing session (`apps/server` built-in auth)                                                        | Stored hashed in `/var/lib/factory/state/coordinator.sqlite`                         |
-| Provider & Integration Credentials | OS Keychain (macOS Keychain / Linux Secret Service) or encrypted file vault (`/etc/factory/credentials.enc`, mode `0600`) | Hot-rotatable via `factory.org.rotateCredential` without coordinator restart (`E-6`) |
-| Audit Trail                        | Append-only hash-chained SQLite table `factory_audit_log` (`E-11`)                                                        | Exportable via `GET /api/factory/ops/audit/export?format=ndjson`                     |
+| Concern                            | Supported Mechanisms                                                                                                        | Configuration                                                                                                                                                                 |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Operator / PM Authentication       | Local bearer token + pairing session (`apps/server` built-in auth)                                                          | Stored hashed in `<stateDir>/statev2.sqlite`                                                                                                                                  |
+| Provider & Integration Credentials | Default AES-256-GCM encrypted file vault at `<stateDir>/factory-vault.enc.json` (mode `0600`); optional OS keychain adapter | Key via `T3_FACTORY_VAULT_MASTER_KEY_HEX` (recommended) or `<stateDir>/factory-vault.key` (mode `0600`); hot-rotatable via `factory.org.rotateCredential` (`E-6`)             |
+| Audit Trail                        | Append-only HMAC hash-chained SQLite table `factory_audit_log` + `<stateDir>/factory-audit-anchor.json` (`E-11`)            | HMAC key via `T3_FACTORY_AUDIT_HMAC_KEY` (recommended) or `<stateDir>/factory-audit-hmac.key` (mode `0600`); exportable via `GET /api/factory/ops/audit/export?format=ndjson` |
+
+### Supported Server Environment Variables
+
+| Variable                                | Required    | Purpose                                                                                                                                                              |
+| --------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `T3_FACTORY_STATE_DIR`                  | Optional    | Overrides coordinator `<stateDir>` where `statev2.sqlite`, `factory-vault.enc.json`, `factory/evidence/`, and `factory/snapshots/` are stored.                       |
+| `T3_FACTORY_VAULT_MASTER_KEY_HEX`       | Recommended | 64-character hex (32-byte) AES-256-GCM master key for `<stateDir>/factory-vault.enc.json`. If unset, auto-persisted at `<stateDir>/factory-vault.key` (mode `0600`). |
+| `T3_FACTORY_AUDIT_HMAC_KEY`             | Recommended | Deployment secret key for HMAC-SHA256 audit hash chaining. If unset, auto-persisted at `<stateDir>/factory-audit-hmac.key` (mode `0600`).                            |
+| `T3_FACTORY_CREDENTIAL_FINGERPRINT_KEY` | Optional    | Deployment HMAC key for credential fingerprints. If unset, derived from the vault master key or persisted at `<stateDir>/factory-vault-fingerprint.key`.             |
+| `T3_FACTORY_SECRETS_DIR`                | Optional    | Explicit root directory required before `file:` references in `factory.org.rotateCredential` are accepted (strict realpath containment + 64 KiB cap).                |
 
 ## 5. Optional Local Verifier Add-Ons
 

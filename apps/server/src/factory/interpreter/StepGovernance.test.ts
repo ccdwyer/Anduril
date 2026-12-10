@@ -278,6 +278,7 @@ describe("StepGovernance (D-6)", () => {
     () => {
       const roles = makeFakeProjectRoleStore();
       const devActor = SteeringAuthorId.make("dev:mallory");
+      const pmActor = SteeringAuthorId.make("pm:carol");
       const ownerActor = SteeringAuthorId.make("owner:alice");
       const layer = makeGovTestLayer().pipe(
         Layer.provideMerge(Layer.succeed(ProjectRolePort, roles.service)),
@@ -288,6 +289,11 @@ describe("StepGovernance (D-6)", () => {
           projectId: PROJECT_A,
           actorId: devActor,
           role: "developer",
+        });
+        yield* roles.service.setRole({
+          projectId: PROJECT_A,
+          actorId: pmActor,
+          role: "pm",
         });
         yield* roles.service.setRole({
           projectId: PROJECT_A,
@@ -316,7 +322,9 @@ describe("StepGovernance (D-6)", () => {
           build: "build-s3-26",
         };
 
-        // Even if a card was opened directly with developer as owner, checkApprovalGate MUST reject developer's approval
+        // R2-S1-05: Even if a card was opened with developer as owner, SteeringDecisions.decide
+        // rejects developer immediately (not_permitted), and if a PM approves an owner gate,
+        // StepGovernance.checkApprovalGate also rejects because PM does not hold required role "owner".
         const forgedDecisionId = StepGovernance.approvalGateDecisionId(
           RUN_1,
           NODE_GATE,
@@ -336,13 +344,31 @@ describe("StepGovernance (D-6)", () => {
           binding,
           supersedes: null,
         });
+        const devErr = yield* Effect.flip(
+          decisions.decide({
+            commandId: CommandId.make("cmd-dev-forged"),
+            decisionId: forgedDecisionId,
+            actor: devActor,
+            action: "approve",
+            seenBinding: binding,
+            rationale: "Developer self-approving owner gate",
+            alternativesConsidered: [],
+          }),
+        );
+        assert.strictEqual(devErr._tag, "SteeringDecisionRefused");
+        if (devErr._tag === "SteeringDecisionRefused") {
+          assert.strictEqual(devErr.reason, "not_permitted");
+        }
+
+        // PM holds project-level `approve` permission, so decide succeeds — checkApprovalGate MUST
+        // still reject because the gate requires the stronger `"owner"` role.
         yield* decisions.decide({
-          commandId: CommandId.make("cmd-dev-forged"),
+          commandId: CommandId.make("cmd-pm-forged"),
           decisionId: forgedDecisionId,
-          actor: devActor,
+          actor: pmActor,
           action: "approve",
           seenBinding: binding,
-          rationale: "Developer self-approving owner gate",
+          rationale: "PM attempting to approve owner gate",
           alternativesConsidered: [],
         });
 

@@ -22,7 +22,9 @@ import {
   computeOfflineEvalVerdict,
   layer as offlineEvaluatorLayer,
   layerWith as offlineEvaluatorLayerWith,
+  layerWithDefaultCaseRunner,
   makeDatasetCaseEvaluator,
+  makeDefaultMatchedCaseRunner,
   makeDeterministicTestCaseEvaluator,
   makeLayer as makeOfflineEvaluatorLayer,
 } from "./OfflineEvaluator.ts";
@@ -446,6 +448,58 @@ describe("OfflineEvaluator (F-7)", () => {
                     NodeSqliteClient.layer({ filename: ":memory:" }),
                     Layer.succeed(DataSplitPort, helperFakes.dataSplit),
                     Layer.succeed(ProposalStorePort, helperFakes.proposalStore),
+                  ),
+                );
+              })(),
+            ),
+          ),
+        ),
+        Effect.andThen(
+          Effect.gen(function* () {
+            yield* runEvaluationMigrations();
+            const evaluator = yield* OfflineEvalPort;
+            const proposalStore = yield* ProposalStorePort;
+            const { split, proposal } = yield* setupProposalAndSplit;
+
+            // R2-S4-04: Built-in default replay runner yields real pass/fail verdicts!
+            const replayPass = yield* evaluator.evaluateProposal({
+              proposalId: proposal.proposalId,
+              nowMs: 11_000,
+            });
+            assert.strictEqual(replayPass.verdict, "pass");
+            assert.strictEqual(replayPass.matchedCaseCount, 6);
+            assert.strictEqual(replayPass.candidateFalsePasses, 0);
+
+            // Empty candidate patch fails with fail_regression rather than passing blindly.
+            const emptyPatchProposal = yield* proposalStore.createProposal({
+              projectId: PROJECT_MAIN,
+              clusterId: CLUSTER_ID,
+              splitManifestId: split.splitManifestId,
+              targetKind: "prompt_template",
+              targetRef: "verifier",
+              title: "Empty patch regression check",
+              candidatePatchJson: {},
+              sourceRunIds: [FactoryRunId.make("run-form-1")],
+              requestedScope: "single_project",
+              createdBy: AUTHOR,
+              nowMs: 11_100,
+            });
+            const replayFail = yield* evaluator.evaluateProposal({
+              proposalId: emptyPatchProposal.proposalId,
+              nowMs: 11_200,
+            });
+            assert.strictEqual(replayFail.verdict, "fail_regression");
+            assert.isDefined(makeDefaultMatchedCaseRunner);
+          }).pipe(
+            Effect.provide(
+              (() => {
+                const replayFakes = makeFakeFPorts();
+                return Layer.provideMerge(
+                  layerWithDefaultCaseRunner(),
+                  Layer.mergeAll(
+                    NodeSqliteClient.layer({ filename: ":memory:" }),
+                    Layer.succeed(DataSplitPort, replayFakes.dataSplit),
+                    Layer.succeed(ProposalStorePort, replayFakes.proposalStore),
                   ),
                 );
               })(),
