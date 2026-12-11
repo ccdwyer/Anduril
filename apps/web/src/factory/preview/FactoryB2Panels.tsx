@@ -9,6 +9,7 @@ import {
   type ProjectId,
   type ThreadId,
   TrimmedNonEmptyString,
+  type VerificationArtifact,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useContext } from "react";
@@ -39,6 +40,7 @@ export interface FactoryB2PanelsProps {
   readonly runId?: FactoryRunId | null;
   readonly projectId?: ProjectId | null;
   readonly onRequestRevision?: (context: PreviewRevisionContext) => void;
+  readonly onAnnotateScreenshot?: (artifact: VerificationArtifact) => void;
 }
 
 /**
@@ -58,6 +60,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     runId = null,
     projectId = null,
     onRequestRevision,
+    onAnnotateScreenshot,
   } = props;
 
   const setPrompt = useComposerDraftStore((state) => state.setPrompt);
@@ -208,7 +211,12 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         />
       ) : null}
 
-      {artifacts.length > 0 ? <VerificationArtifactViewer artifacts={artifacts} /> : null}
+      {artifacts.length > 0 ? (
+        <VerificationArtifactViewer
+          artifacts={artifacts}
+          {...(onAnnotateScreenshot !== undefined ? { onAnnotateScreenshot } : {})}
+        />
+      ) : null}
 
       {snapshots !== null ? (
         <AmbientSnapshotsStrip

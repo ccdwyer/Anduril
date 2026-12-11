@@ -1,0 +1,184 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  FactoryAuthoringError,
+  ProjectId,
+  WorkflowDefId,
+  WorkflowNodeId,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import {
+  WorkflowInterpreterPort,
+  type InterpretedRunRecord,
+} from "../d/ports/WorkflowInterpreterPort.ts";
+import * as DurableApprovalResumeService from "./DurableApprovalResumeService.ts";
+import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
+import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
+
+describe("DurableApprovalResumeService", () => {
+  it.effect(
+    "enqueues idempotently, claims atomically, resumes interpreter exactly once, and updates outer run status (T4)",
+    () =>
+      Effect.gen(function* () {
+        const resumeCalls: Array<string> = [];
+        const syncedOuterRuns: Array<DurableApprovalResumeService.OuterRunSyncPayload> = [];
+
+        const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const interpreter = Layer.succeed(
+          WorkflowInterpreterPort,
+          WorkflowInterpreterPort.of({
+            startInterpretedRun: () => Effect.die("unused"),
+            resumeRun: (runId) =>
+              Effect.sync(() => {
+                resumeCalls.push(runId);
+                return {
+                  runId,
+                  pin: {
+                    runId,
+                    projectId: ProjectId.make("proj-1"),
+                    workflowId: WorkflowDefId.make("wf-web"),
+                    version: 1,
+                    canonicalSha256: "a".repeat(64) as never,
+                    pinnedTemplates: {},
+                    nodeIds: [WorkflowNodeId.make("gate-1")],
+                    pinnedAtMs: 1_000,
+                  },
+                  status: "completed",
+                  currentNodeId: null,
+                  completedNodeIds: [WorkflowNodeId.make("gate-1")],
+                  idempotencyKey: "idem-1",
+                  startedAtMs: 1_000,
+                  updatedAtMs: 3_000,
+                  failureReason: null,
+                } satisfies InterpretedRunRecord;
+              }),
+            getRunNodePin: () => Effect.succeedNone,
+          }),
+        );
+        const resumerLayer = DurableApprovalResumeService.layerWith({
+          onOuterRunSynced: (payload) =>
+            Effect.sync(() => {
+              syncedOuterRuns.push(payload);
+            }),
+        }).pipe(Layer.provide(Layer.mergeAll(sqlite, ledger, interpreter)));
+
+        yield* Effect.gen(function* () {
+          yield* runFactoryExecutionMigrations();
+          const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+          const resumer = yield* DurableApprovalResumeService.DurableApprovalResumeService;
+
+          yield* store.createCorrelation({
+            correlationId: "corr-res-1",
+            projectId: "proj-1",
+            requestId: "req-res-1",
+            outerRunId: "c2-outer-1",
+            interpretedRunId: "interp-run-1",
+            status: "waiting_approval",
+          });
+
+          // First approval notification creates durable wakeup
+          const first = yield* resumer.notifyDecisionApproved({
+            decisionId: "dec-approve-1",
+            correlationId: "corr-res-1",
+            interpretedRunId: "interp-run-1",
+            gateId: "gate-pr",
+            intentRevision: 1,
+            nowMs: 2_000,
+          });
+          assert.isTrue(first.created);
+
+          // Duplicate approval notification (T4 crash/retry) is an idempotent no-op!
+          const dup = yield* resumer.notifyDecisionApproved({
+            decisionId: "dec-approve-1",
+            correlationId: "corr-res-1",
+            interpretedRunId: "interp-run-1",
+            gateId: "gate-pr",
+            intentRevision: 1,
+            nowMs: 2_100,
+          });
+          assert.isFalse(dup.created);
+          assert.strictEqual(dup.wakeup.wakeupId, first.wakeup.wakeupId);
+
+          // First processPendingWakeups resumes interpreter exactly once
+          const outcomes1 = yield* resumer.processPendingWakeups({
+            claimerId: "worker-1",
+            nowMs: 3_000,
+          });
+          assert.strictEqual(outcomes1.length, 1);
+          assert.strictEqual(outcomes1[0]!.status, "completed");
+          assert.strictEqual(outcomes1[0]!.interpretedStatus, "completed");
+          assert.isTrue(outcomes1[0]!.outerRunUpdated);
+          assert.deepStrictEqual(resumeCalls, ["interp-run-1"]);
+          assert.strictEqual(syncedOuterRuns.length, 1);
+          assert.strictEqual(syncedOuterRuns[0]!.outerRunId, "c2-outer-1");
+          assert.strictEqual(syncedOuterRuns[0]!.mappedOuterStatus, "completed");
+
+          // Second processPendingWakeups after restart / duplicate scan does NOTHING
+          const outcomes2 = yield* resumer.processPendingWakeups({
+            claimerId: "worker-2",
+            nowMs: 4_000,
+          });
+          assert.strictEqual(outcomes2.length, 0);
+          assert.strictEqual(resumeCalls.length, 1);
+
+          const corr = yield* store.getCorrelationById("corr-res-1");
+          if (Option.isNone(corr)) {
+            assert.fail("Expected correlation corr-res-1 to exist");
+          }
+          assert.strictEqual(corr.value.status, "completed");
+        }).pipe(Effect.provide(Layer.mergeAll(sqlite, ledger, interpreter, resumerLayer)));
+      }),
+  );
+
+  it.effect("marks wakeup failed when interpreter resume fails", () =>
+    Effect.gen(function* () {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+      const interpreter = Layer.succeed(
+        WorkflowInterpreterPort,
+        WorkflowInterpreterPort.of({
+          startInterpretedRun: () => Effect.die("unused"),
+          resumeRun: () =>
+            Effect.fail(
+              new FactoryAuthoringError({
+                reason: "not_found",
+                message: "Pinned run missing",
+              }),
+            ),
+          getRunNodePin: () => Effect.succeedNone,
+        }),
+      );
+      const resumerLayer = DurableApprovalResumeService.layer.pipe(
+        Layer.provide(Layer.mergeAll(sqlite, ledger, interpreter)),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* runFactoryExecutionMigrations();
+        const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+        const resumer = yield* DurableApprovalResumeService.DurableApprovalResumeService;
+
+        yield* resumer.notifyDecisionApproved({
+          decisionId: "dec-fail-1",
+          correlationId: "corr-missing",
+          interpretedRunId: "interp-missing",
+          gateId: "gate-1",
+          intentRevision: 1,
+        });
+
+        const outcomes = yield* resumer.processPendingWakeups({ claimerId: "worker-1" });
+        assert.strictEqual(outcomes.length, 1);
+        assert.strictEqual(outcomes[0]!.status, "failed");
+
+        const wk = yield* store.getWakeupByDecisionId("dec-fail-1");
+        if (Option.isNone(wk)) {
+          assert.fail("Expected wakeup for dec-fail-1 to exist");
+        }
+        assert.strictEqual(wk.value.status, "failed");
+      }).pipe(Effect.provide(Layer.mergeAll(sqlite, ledger, interpreter, resumerLayer)));
+    }),
+  );
+});

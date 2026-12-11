@@ -25,6 +25,14 @@ import {
   hasPendingLiveViewingMigrations,
   runLiveViewingMigrations,
 } from "../factory/liveViewing/LiveViewingMigrations.ts";
+import {
+  hasPendingFactoryExecutionMigrations,
+  runFactoryExecutionMigrations,
+} from "../factory/execution/ExecutionMigrations.ts";
+import {
+  hasPendingFactoryIdeationMigrations,
+  runFactoryIdeationMigrations,
+} from "../factory/ideation/IdeationMigrations.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -376,7 +384,9 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     (yield* hasPendingDMigrations()) ||
     (yield* hasPendingEMigrations()) ||
     (yield* hasPendingFMigrations()) ||
-    (yield* hasPendingLiveViewingMigrations())
+    (yield* hasPendingLiveViewingMigrations()) ||
+    (yield* hasPendingFactoryExecutionMigrations()) ||
+    (yield* hasPendingFactoryIdeationMigrations())
   );
 });
 
@@ -496,6 +506,14 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     if (yield* hasPendingLiveViewingMigrations()) {
       yield* runLiveViewingMigrations();
       factoryLedgers.push("liveViewing");
+    }
+    if (yield* hasPendingFactoryExecutionMigrations()) {
+      yield* runFactoryExecutionMigrations();
+      factoryLedgers.push("execution");
+    }
+    if (yield* hasPendingFactoryIdeationMigrations()) {
+      yield* runFactoryIdeationMigrations();
+      factoryLedgers.push("ideation");
     }
   }
   // S1-13: Emit FINISHED once after ALL core + factory ledgers complete whenever STARTED was logged.

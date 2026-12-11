@@ -6,10 +6,12 @@ import * as Schema from "effect/Schema";
 import { makeFakeOutboundSenderRegistry } from "../b2/fakes/FakeB2Ports.ts";
 import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
 import {
+  computeWebPreviewReadbackKey,
   DEFAULT_WEB_PREVIEW_TTL_MS,
   makeLoopbackWebPreviewTransport,
   makeWebPreviewHandler,
   registerWebPreviewSender,
+  sanitizeWebPreviewUrl,
   WEB_PREVIEW_EFFECT_TYPE,
   WebPreviewRemoteRefPayload,
 } from "./WebPreviewSender.ts";
@@ -74,4 +76,27 @@ it.effect(
         WEB_PREVIEW_EFFECT_TYPE,
       );
     }).pipe(Effect.provideService(OutboundSenderRegistryPort, makeFakeOutboundSenderRegistry())),
+);
+
+it.effect(
+  "sanitizes web preview URLs by stripping credentials and rejecting non-http(s) schemes",
+  () =>
+    Effect.gen(function* () {
+      const clean = yield* sanitizeWebPreviewUrl(
+        "https://alice:hunter2@preview.example.test/app?x=1",
+      );
+      assert.strictEqual(clean, "https://preview.example.test/app?x=1");
+      assert.notInclude(clean, "hunter2");
+
+      const fileErr = yield* Effect.flip(sanitizeWebPreviewUrl("file:///etc/passwd"));
+      assert.strictEqual(fileErr.operation, "preview.web.invalid_url");
+
+      const jsErr = yield* Effect.flip(sanitizeWebPreviewUrl("javascript:alert(1)"));
+      assert.strictEqual(jsErr.operation, "preview.web.invalid_url");
+
+      const rk1 = computeWebPreviewReadbackKey("effect-1");
+      const rk2 = computeWebPreviewReadbackKey("effect-1");
+      assert.strictEqual(rk1, rk2);
+      assert.match(rk1, /^web-preview-[a-f0-9]{24}$/);
+    }),
 );

@@ -15,12 +15,48 @@ import { type OutboundEffect, OutboundSendError } from "../steering/OutboundEffe
 export const WEB_PREVIEW_EFFECT_TYPE = "preview.web" as const;
 export const DEFAULT_WEB_PREVIEW_TTL_MS = 24 * 60 * 60 * 1_000;
 
+/**
+ * Deterministic client-embedded readback key for web preview deployments
+ * (`web-preview-<sha256(effectKey).slice(0,24)>`).
+ */
+export function computeWebPreviewReadbackKey(effectKey: string): string {
+  const digest = NodeCrypto.createHash("sha256").update(effectKey).digest("hex").slice(0, 24);
+  return `web-preview-${digest}`;
+}
+
+/**
+ * Strictly validates that a web preview URL uses `http:` or `https:` and strips any embedded
+ * username/password credentials before persisting or returning it.
+ */
+export function sanitizeWebPreviewUrl(rawUrl: string): Effect.Effect<string, OutboundSendError> {
+  return Effect.try({
+    try: () => {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error(
+          `Preview URL "${rawUrl}" must use http: or https: (received "${parsed.protocol}").`,
+        );
+      }
+      parsed.username = "";
+      parsed.password = "";
+      return parsed.toString();
+    },
+    catch: (cause) =>
+      new OutboundSendError({
+        operation: "preview.web.invalid_url",
+        cause,
+      }),
+  });
+}
+
 export const WebPreviewEffectPayload = Schema.Struct({
   requestId: TrimmedNonEmptyString,
   runId: TrimmedNonEmptyString,
   stepId: TrimmedNonEmptyString,
   testedHead: TrimmedNonEmptyString,
   buildId: TrimmedNonEmptyString,
+  buildDir: Schema.optional(TrimmedNonEmptyString),
+  buildDigest: Schema.optional(TrimmedNonEmptyString),
   ttlMs: Schema.optional(NonNegativeInt),
 });
 export type WebPreviewEffectPayload = typeof WebPreviewEffectPayload.Type;
@@ -60,6 +96,16 @@ export interface WebPreviewTransport {
     | { readonly _tag: "Unknown" },
     OutboundSendError
   >;
+  readonly lookupByReadbackKey?: (input: {
+    readonly readbackKey: string;
+    readonly effectKey?: string;
+    readonly payload?: WebPreviewEffectPayload;
+  }) => Effect.Effect<
+    | { readonly _tag: "Found"; readonly deployment: WebPreviewDeployment }
+    | { readonly _tag: "NotFound" }
+    | { readonly _tag: "Unknown" },
+    OutboundSendError
+  >;
 }
 
 export interface LoopbackWebPreviewTransportHandle {
@@ -83,6 +129,7 @@ export function makeLoopbackWebPreviewTransport(options?: {
   const baseUrl = (options?.baseUrl ?? "http://127.0.0.1:4173").replace(/\/+$/, "");
   const defaultTtlMs = options?.defaultTtlMs ?? DEFAULT_WEB_PREVIEW_TTL_MS;
   const deployments = new Map<string, WebPreviewDeployment>();
+  const deploymentsByReadbackKey = new Map<string, WebPreviewDeployment>();
   let count = 0;
 
   const transport: WebPreviewTransport = {
@@ -96,19 +143,29 @@ export function makeLoopbackWebPreviewTransport(options?: {
       const ttlMs = payload.ttlMs ?? defaultTtlMs;
       const deploymentId = `web-${shortHash(`${effectKey}:${payload.testedHead}:${payload.buildId}`)}`;
       const headShort = payload.testedHead.slice(0, 12);
-      const previewUrl = `${baseUrl}/previews/${encodeURIComponent(payload.requestId)}/${encodeURIComponent(headShort)}/${encodeURIComponent(deploymentId)}`;
+      const rawUrl = `${baseUrl}/previews/${encodeURIComponent(payload.requestId)}/${encodeURIComponent(headShort)}/${encodeURIComponent(deploymentId)}`;
+      const previewUrl = yield* sanitizeWebPreviewUrl(rawUrl);
       const deployment: WebPreviewDeployment = {
         deploymentId,
         previewUrl,
         expiresAtMs: now + ttlMs,
       };
       deployments.set(effectKey, deployment);
+      deploymentsByReadbackKey.set(computeWebPreviewReadbackKey(effectKey), deployment);
       return { _tag: "Confirmed", deployment } as const;
     }),
 
     lookup: ({ effectKey }) =>
       Effect.sync(() => {
         const found = deployments.get(effectKey);
+        return found === undefined
+          ? ({ _tag: "NotFound" } as const)
+          : ({ _tag: "Found", deployment: found } as const);
+      }),
+
+    lookupByReadbackKey: ({ readbackKey }) =>
+      Effect.sync(() => {
+        const found = deploymentsByReadbackKey.get(readbackKey);
         return found === undefined
           ? ({ _tag: "NotFound" } as const)
           : ({ _tag: "Found", deployment: found } as const);
@@ -135,14 +192,17 @@ function parseEffectPayload(
   });
 }
 
-function serializeDeploymentRef(deployment: WebPreviewDeployment): string {
+const serializeDeploymentRef = Effect.fn("WebPreviewSender.serializeDeploymentRef")(function* (
+  deployment: WebPreviewDeployment,
+) {
+  const sanitizedUrl = yield* sanitizeWebPreviewUrl(deployment.previewUrl);
   return encodeWebRemoteRef({
     kind: "web_preview",
     deploymentId: TrimmedNonEmptyString.make(deployment.deploymentId),
-    previewUrl: TrimmedNonEmptyString.make(deployment.previewUrl),
+    previewUrl: TrimmedNonEmptyString.make(sanitizedUrl),
     expiresAtMs: deployment.expiresAtMs,
   });
-}
+});
 
 /**
  * Builds the `preview.web` handler (`idempotent: true, readback: true`) for
@@ -160,17 +220,24 @@ export function makeWebPreviewHandler(
       if (result._tag === "Rejected") return { _tag: "Rejected" } as const;
       return {
         _tag: "Confirmed",
-        remoteRef: serializeDeploymentRef(result.deployment),
+        remoteRef: yield* serializeDeploymentRef(result.deployment),
       } as const;
     }),
     readback: Effect.fn("WebPreviewSender.readback")(function* (effect) {
       const payload = yield* parseEffectPayload(effect);
-      const result = yield* transport.lookup({ effectKey: effect.effectKey, payload });
+      const result =
+        transport.lookupByReadbackKey !== undefined
+          ? yield* transport.lookupByReadbackKey({
+              readbackKey: computeWebPreviewReadbackKey(effect.effectKey),
+              effectKey: effect.effectKey,
+              payload,
+            })
+          : yield* transport.lookup({ effectKey: effect.effectKey, payload });
       switch (result._tag) {
         case "Found":
           return {
             _tag: "Sent",
-            remoteRef: serializeDeploymentRef(result.deployment),
+            remoteRef: yield* serializeDeploymentRef(result.deployment),
           } as const;
         case "NotFound":
           return { _tag: "NotSent" } as const;

@@ -75,7 +75,9 @@ import {
   FACTORY_COMPLIANCE_WS_METHODS,
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
+  FACTORY_EXECUTION_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
+  FACTORY_IDEATION_WS_METHODS,
   FACTORY_IMPROVEMENT_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
   FACTORY_LIVE_VIEWING_WS_METHODS,
@@ -173,7 +175,9 @@ import { ProjectRolePort } from "./factory/c1/ports/ProjectRolePort.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EGateways from "./factory/e/ports/EGateways.ts";
+import * as ExecutionRuntime from "./factory/execution/ExecutionRuntime.ts";
 import * as FGateways from "./factory/f/ports/FGateways.ts";
+import * as IdeationRuntime from "./factory/ideation/IdeationRuntime.ts";
 import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
@@ -893,9 +897,17 @@ type FactoryLiveViewingWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof FACTORY_LIVE_VIEWING_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+const FACTORY_EXECUTION_IDEATION_WS_RPC_PREFIXES = [
+  "factory.execution",
+  "factory.ideation",
+] as const;
+type FactoryExecutionIdeationWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof FACTORY_EXECUTION_IDEATION_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
 type FactoryWsRpc = Exclude<
   Extract<ServerWsRpc, { readonly _tag: `factory.${string}` }>,
-  FactoryOpsWsRpc | FactoryMemoryWsRpc | FactoryLiveViewingWsRpc
+  FactoryOpsWsRpc | FactoryMemoryWsRpc | FactoryLiveViewingWsRpc | FactoryExecutionIdeationWsRpc
 >;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
@@ -905,22 +917,31 @@ const isFactoryMemoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryMemoryWsRpc =>
   FACTORY_MEMORY_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isFactoryLiveViewingWsRpc = (rpc: ServerWsRpc): rpc is FactoryLiveViewingWsRpc =>
   FACTORY_LIVE_VIEWING_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isFactoryExecutionIdeationWsRpc = (rpc: ServerWsRpc): rpc is FactoryExecutionIdeationWsRpc =>
+  FACTORY_EXECUTION_IDEATION_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isFactoryWsRpc = (rpc: ServerWsRpc): rpc is FactoryWsRpc =>
   rpc._tag.startsWith("factory.") &&
   !isFactoryOpsWsRpc(rpc) &&
   !isFactoryMemoryWsRpc(rpc) &&
-  !isFactoryLiveViewingWsRpc(rpc);
+  !isFactoryLiveViewingWsRpc(rpc) &&
+  !isFactoryExecutionIdeationWsRpc(rpc);
 const isOtherWsRpc = (
   rpc: ServerWsRpc,
 ): rpc is Exclude<
   ServerWsRpc,
-  SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc | FactoryMemoryWsRpc | FactoryLiveViewingWsRpc
+  | SplitWsRpc
+  | FactoryWsRpc
+  | FactoryOpsWsRpc
+  | FactoryMemoryWsRpc
+  | FactoryLiveViewingWsRpc
+  | FactoryExecutionIdeationWsRpc
 > =>
   !isSplitWsRpc(rpc) &&
   !isFactoryWsRpc(rpc) &&
   !isFactoryOpsWsRpc(rpc) &&
   !isFactoryMemoryWsRpc(rpc) &&
-  !isFactoryLiveViewingWsRpc(rpc);
+  !isFactoryLiveViewingWsRpc(rpc) &&
+  !isFactoryExecutionIdeationWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const FactoryWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryWsRpc));
@@ -928,6 +949,9 @@ const FactoryOpsWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryOpsWs
 const FactoryMemoryWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isFactoryMemoryWsRpc));
 const FactoryLiveViewingWsRpcGroup = RpcGroup.make(
   ...serverWsRpcs.filter(isFactoryLiveViewingWsRpc),
+);
+const FactoryExecutionIdeationWsRpcGroup = RpcGroup.make(
+  ...serverWsRpcs.filter(isFactoryExecutionIdeationWsRpc),
 );
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
@@ -1751,6 +1775,8 @@ export const layerWsRpc = (
       const eRpc = yield* EGateways.ERpcGateway;
       const fRpc = yield* FGateways.FRpcGateway;
       const liveViewingRpc = yield* LiveViewingGateways.LiveViewingRpcGateway;
+      const executionRpc = yield* ExecutionRuntime.ExecutionRpcGateway;
+      const ideationRpc = yield* IdeationRuntime.IdeationRpcGateway;
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2902,6 +2928,38 @@ export const layerWsRpc = (
           liveViewingRpc.reportStreamEvent(input, currentSession),
         [FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState]: (input) =>
           liveViewingRpc.getSessionState(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.getCorrelation]: (input) =>
+          executionRpc.getCorrelation(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.getCandidateManifest]: (input) =>
+          executionRpc.getCandidateManifest(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.deliverMergedPr]: (input) =>
+          executionRpc.deliverMergedPr(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.revertRun]: (input) =>
+          executionRpc.revertRun(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.resumeApprovedRuns]: (input) =>
+          executionRpc.resumeApprovedRuns(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.getSession]: (input) =>
+          ideationRpc.getSession(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.listScreenshotAnnotations]: (input) =>
+          ideationRpc.listScreenshotAnnotations(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.startSession]: (input) =>
+          ideationRpc.startSession(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.submitAnswers]: (input) =>
+          ideationRpc.submitAnswers(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.overrideAnswer]: (input) =>
+          ideationRpc.overrideAnswer(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.acceptVersion]: (input) =>
+          ideationRpc.acceptVersion(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.selectShortPath]: (input) =>
+          ideationRpc.selectShortPath(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.approveDrafts]: (input) =>
+          ideationRpc.approveDrafts(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.setYolo]: (input) =>
+          ideationRpc.setYolo(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.setYeet]: (input) =>
+          ideationRpc.setYeet(input, currentSession),
+        [FACTORY_IDEATION_WS_METHODS.submitScreenshotAnnotations]: (input) =>
+          ideationRpc.submitScreenshotAnnotations(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
@@ -4426,11 +4484,20 @@ export const layerWsRpc = (
       const factoryMemoryHandlers: Pick<typeof handlers, FactoryMemoryWsRpc["_tag"]> = handlers;
       const factoryLiveViewingHandlers: Pick<typeof handlers, FactoryLiveViewingWsRpc["_tag"]> =
         handlers;
+      const factoryExecutionIdeationHandlers: Pick<
+        typeof handlers,
+        FactoryExecutionIdeationWsRpc["_tag"]
+      > = handlers;
       const otherHandlers: Pick<
         typeof handlers,
         Exclude<
           ServerWsRpc,
-          SplitWsRpc | FactoryWsRpc | FactoryOpsWsRpc | FactoryMemoryWsRpc | FactoryLiveViewingWsRpc
+          | SplitWsRpc
+          | FactoryWsRpc
+          | FactoryOpsWsRpc
+          | FactoryMemoryWsRpc
+          | FactoryLiveViewingWsRpc
+          | FactoryExecutionIdeationWsRpc
         >["_tag"]
       > = handlers;
       return Context.merge(
@@ -4444,7 +4511,12 @@ export const layerWsRpc = (
             yield* FactoryMemoryWsRpcGroup.toHandlers(factoryMemoryHandlers),
           ),
           Context.merge(
-            yield* FactoryLiveViewingWsRpcGroup.toHandlers(factoryLiveViewingHandlers),
+            Context.merge(
+              yield* FactoryLiveViewingWsRpcGroup.toHandlers(factoryLiveViewingHandlers),
+              yield* FactoryExecutionIdeationWsRpcGroup.toHandlers(
+                factoryExecutionIdeationHandlers,
+              ),
+            ),
             yield* OtherWsRpcGroup.toHandlers(otherHandlers),
           ),
         ),

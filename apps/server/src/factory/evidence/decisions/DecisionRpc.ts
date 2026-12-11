@@ -20,6 +20,9 @@ import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import type { B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import { DecisionReadPort, DecisionReadPortError } from "../../b2/ports/DecisionReadPort.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { DurableApprovalResumeService } from "../../execution/DurableApprovalResumeService.ts";
+import { ExecutionLedgerStore } from "../../execution/ExecutionLedgerStore.ts";
+import { ApprovalWakeupBridge } from "../../execution/ExecutionRuntime.ts";
 import type * as SteeringCoordinatorPort from "../../steering/SteeringCoordinatorPort.ts";
 import * as SteeringDecisions from "../../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
@@ -134,11 +137,31 @@ const makeRpc = Effect.gen(function* () {
   const port = yield* DecisionReadPort;
   const identity = yield* SteeringIdentity.SteeringIdentity;
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedExecutionLedger = yield* Effect.serviceOption(ExecutionLedgerStore);
+  const constructedResumeService = yield* Effect.serviceOption(DurableApprovalResumeService);
+  const constructedWakeupBridge = yield* Effect.serviceOption(ApprovalWakeupBridge);
 
   const resolveProjectRoles = () =>
     Effect.serviceOption(ProjectRolePort).pipe(
       Effect.map((opt) => Option.orElse(opt, () => constructedProjectRoles)),
     );
+  const resolveExecutionLedger = () =>
+    Effect.serviceOption(ExecutionLedgerStore).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedExecutionLedger)),
+    );
+  const resolveApprovalResume = Effect.fn("DecisionRpc.resolveApprovalResume")(function* () {
+    const direct = yield* Effect.serviceOption(DurableApprovalResumeService);
+    if (Option.isSome(direct)) return direct;
+    if (Option.isSome(constructedResumeService)) return constructedResumeService;
+    const bridgeOpt = yield* Effect.serviceOption(ApprovalWakeupBridge).pipe(
+      Effect.map((opt) => Option.orElse(opt, () => constructedWakeupBridge)),
+    );
+    if (Option.isSome(bridgeOpt)) {
+      const delegate = bridgeOpt.value.getDelegate();
+      if (delegate !== null) return Option.some(delegate);
+    }
+    return Option.none();
+  });
 
   const requireRequestRead = Effect.fn("DecisionRpc.requireRequestRead")(function* (
     requestId: FactoryRequestId,
@@ -278,7 +301,7 @@ const makeRpc = Effect.gen(function* () {
           });
         }
       }
-      return yield* port
+      const result = yield* port
         .decide({
           commandId: input.commandId,
           decisionId: input.decisionId,
@@ -289,6 +312,51 @@ const makeRpc = Effect.gen(function* () {
           alternativesConsidered: input.alternativesConsidered,
         })
         .pipe(Effect.mapError(mapPortError));
+
+      // Astra Handoff 3: Durably enqueue approval wakeup so waiting Milestone D runs resume across restarts.
+      if (input.action === "approve") {
+        const ledgerOpt = yield* resolveExecutionLedger();
+        if (Option.isSome(ledgerOpt)) {
+          const corrOpt = yield* ledgerOpt.value
+            .getCorrelationByRequest(result.decision.requestId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isSome(corrOpt) && corrOpt.value.interpretedRunId !== null) {
+            const wakeupInput = {
+              decisionId: result.decision.decisionId,
+              correlationId: corrOpt.value.correlationId,
+              interpretedRunId: corrOpt.value.interpretedRunId,
+              gateId: result.decision.decisionId,
+              intentRevision: result.decision.intentRevision,
+            };
+            const resumeOpt = yield* resolveApprovalResume();
+            if (Option.isSome(resumeOpt)) {
+              yield* resumeOpt.value.notifyDecisionApproved(wakeupInput).pipe(
+                Effect.asVoid,
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("DecisionRpc.decide approval wakeup notification failed", {
+                    decisionId: result.decision.decisionId,
+                    correlationId: corrOpt.value.correlationId,
+                    cause,
+                  }),
+                ),
+              );
+            } else {
+              yield* ledgerOpt.value.enqueueApprovalWakeup(wakeupInput).pipe(
+                Effect.asVoid,
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("DecisionRpc.decide approval wakeup enqueue failed", {
+                    decisionId: result.decision.decisionId,
+                    correlationId: corrOpt.value.correlationId,
+                    cause,
+                  }),
+                ),
+              );
+            }
+          }
+        }
+      }
+
+      return result;
     },
   );
 

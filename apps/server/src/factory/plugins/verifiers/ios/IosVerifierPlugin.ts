@@ -96,10 +96,52 @@ const AccessibilityArtifactPayload = Schema.Struct({
       testId: Schema.optional(Schema.String),
     }),
   ),
+  markDispositions: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        markId: Schema.String,
+        reviewId: Schema.optional(Schema.String),
+        criterionId: Schema.optional(Schema.String),
+        status: Schema.Literals(["changed", "unchanged", "unchecked"]),
+        reason: Schema.String,
+      }),
+    ),
+  ),
 });
 const encodeAccessibilityJson = Schema.encodeSync(
   Schema.fromJsonString(AccessibilityArtifactPayload),
 );
+
+export interface IosAnnotationRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly width?: number;
+  readonly height?: number;
+}
+
+export interface IosAnnotationMark {
+  readonly markId: string;
+  readonly note: string;
+  readonly region?: IosAnnotationRegion;
+  readonly criterionId?: string;
+  readonly reviewId?: string;
+}
+
+export type IosMarkDispositionStatus = "changed" | "unchanged" | "unchecked";
+
+export interface IosMarkDisposition {
+  readonly markId: string;
+  readonly reviewId?: string;
+  readonly criterionId?: string;
+  readonly status: IosMarkDispositionStatus;
+  readonly reason: string;
+}
+
+export type IosMarkEvaluator = (
+  marks: ReadonlyArray<IosAnnotationMark>,
+  observation: IosSimulatorObservation,
+  criterion: CriterionSpec,
+) => ReadonlyArray<IosMarkDisposition>;
 
 const CrashArtifactPayload = Schema.Struct({
   binaryKind: Schema.Literal("ios_simulator_build"),
@@ -133,9 +175,70 @@ const extractPlistString = (plistText: string, key: string): string | null => {
   return plistText.match(pattern)?.[1]?.trim() ?? null;
 };
 
+const JS_EXPO_IDENTITY_EXACT_NAMES = new Set([
+  "main.jsbundle",
+  "index.android.bundle",
+  "Expo.plist",
+  "EXUpdates.plist",
+  "app.manifest",
+  "app.config",
+  "app.json",
+  "metadata.json",
+]);
+
+const JS_EXPO_IDENTITY_DIRS = new Set(["EXUpdates", "assets"]);
+
+const collectJsExpoBundleFiles = (appPath: string): ReadonlyArray<string> => {
+  const realRoot = NodeFS.realpathSync(appPath);
+  const collected: Array<string> = [];
+
+  const walk = (dir: string, insideTrackedDir: boolean): void => {
+    const entries = NodeFS.readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      const fullPath = NodePath.join(dir, entry.name);
+      // Skip symlinks pointing outside the .app bundle.
+      let realEntry: string;
+      try {
+        realEntry = NodeFS.realpathSync(fullPath);
+      } catch {
+        continue;
+      }
+      if (realEntry !== realRoot && !realEntry.startsWith(`${realRoot}${NodePath.sep}`)) {
+        continue;
+      }
+      const relPosix = NodePath.relative(appPath, fullPath).split(NodePath.sep).join("/");
+      if (entry.isDirectory()) {
+        const isTracked =
+          insideTrackedDir ||
+          JS_EXPO_IDENTITY_DIRS.has(entry.name) ||
+          entry.name.endsWith(".bundle");
+        walk(fullPath, isTracked);
+      } else if (entry.isFile()) {
+        const lower = entry.name.toLowerCase();
+        const isJsOrExpoAsset =
+          insideTrackedDir ||
+          JS_EXPO_IDENTITY_EXACT_NAMES.has(entry.name) ||
+          lower.endsWith(".jsbundle") ||
+          lower.endsWith(".hbc") ||
+          lower.endsWith(".bundle.map");
+        if (isJsOrExpoAsset) {
+          collected.push(relPosix);
+        }
+      }
+    }
+  };
+
+  walk(appPath, false);
+  return collected.sort((a, b) => a.localeCompare(b));
+};
+
 /**
- * Computes a deterministic `ios-sim-build:<sha256>` digest from `Info.plist` and the main app
- * executable binary inside a local `.app` bundle.
+ * Computes a deterministic `ios-sim-build:<sha256>` digest from `Info.plist`, the main app
+ * executable binary, AND JS/Expo/Hermes bundle & update assets (`main.jsbundle`, `*.hbc`,
+ * `Expo.plist`, `app.manifest`, `EXUpdates/**`, `assets/**`, `*.bundle/**`) inside a local
+ * `.app` bundle so JS/resource-only Expo changes always produce a distinct `buildId`.
  */
 export const computeIosAppBuildIdentity = (
   appPath: string,
@@ -144,6 +247,7 @@ export const computeIosAppBuildIdentity = (
   readonly buildId: string;
   readonly bundleId: string;
   readonly runtimeVersion: string | null;
+  readonly hashedComponents: ReadonlyArray<string>;
 } => {
   const infoPlistPath = NodePath.join(appPath, "Info.plist");
   if (!NodeFS.existsSync(infoPlistPath)) {
@@ -156,6 +260,7 @@ export const computeIosAppBuildIdentity = (
   const runtimeVersion = extractPlistString(plistText, "CFBundleShortVersionString");
 
   const hash = NodeCrypto.createHash("sha256");
+  const hashedComponents: Array<string> = ["Info.plist"];
   hash.update("Info.plist");
   hash.update(plistBytes);
 
@@ -164,14 +269,26 @@ export const computeIosAppBuildIdentity = (
     if (!NodeFS.existsSync(execPath)) {
       throw new Error(`Missing CFBundleExecutable "${executableName}" inside ${appPath}.`);
     }
+    hashedComponents.push(executableName);
     hash.update(executableName);
     hash.update(NodeFS.readFileSync(execPath));
+  }
+
+  const jsExpoFiles = collectJsExpoBundleFiles(appPath);
+  for (const relPosix of jsExpoFiles) {
+    const absPath = NodePath.join(appPath, ...relPosix.split("/"));
+    hashedComponents.push(relPosix);
+    hash.update("\0");
+    hash.update(relPosix);
+    hash.update("\0");
+    hash.update(NodeFS.readFileSync(absPath));
   }
 
   return {
     buildId: `ios-sim-build:${hash.digest("hex").slice(0, 24)}`,
     bundleId,
     runtimeVersion,
+    hashedComponents,
   };
 };
 
@@ -350,9 +467,89 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
   };
 };
 
+/**
+ * Deterministic per-mark re-verification evaluator (DC `_verifier_marks.md` discipline).
+ * Reports one disposition (`changed | unchanged | unchecked`) per PM screenshot annotation mark
+ * without altering the criterion's own pass/fail/blocked verdict.
+ */
+const evaluateIosMarkDispositions: IosMarkEvaluator = (marks, observation, criterion) => {
+  const visibleA11yLabels = observation.accessibilityTree
+    .filter((node) => node.visible)
+    .map((node) => `${node.label}${node.value ? ` ${node.value}` : ""}`);
+  const hasObservedUi = observation.visibleTexts.length > 0 || visibleA11yLabels.length > 0;
+  const combinedObserved = [
+    observation.activeScreen,
+    ...observation.visibleTexts,
+    ...visibleA11yLabels,
+  ].join(" ");
+
+  return marks.map((mark): IosMarkDisposition => {
+    const base = {
+      markId: mark.markId,
+      ...(mark.reviewId !== undefined ? { reviewId: mark.reviewId } : {}),
+      criterionId: mark.criterionId ?? criterion.criterionId,
+    };
+    if (!hasObservedUi) {
+      return {
+        ...base,
+        status: "unchecked",
+        reason: `Screen "${observation.activeScreen}" had no observable visible text or accessibility nodes to evaluate mark ${mark.markId}.`,
+      };
+    }
+
+    const quotedTokens = extractQuotedTokens(mark.note);
+    if (quotedTokens.length === 0) {
+      return {
+        ...base,
+        status: "unchecked",
+        reason: `Mark ${mark.markId} note has no verifiable quoted text target for deterministic AX/text matching.`,
+      };
+    }
+
+    const lowerNote = mark.note.toLowerCase();
+    const forbidsQuoted =
+      lowerNote.includes("remove") ||
+      lowerNote.includes("hide") ||
+      lowerNote.includes("must not contain") ||
+      lowerNote.includes("does not show") ||
+      lowerNote.includes("no longer");
+
+    const unmet: Array<string> = [];
+    for (const token of quotedTokens) {
+      const present = combinedObserved.includes(token);
+      if (forbidsQuoted && present) {
+        unmet.push(`"${token}" is still visible`);
+      } else if (!forbidsQuoted && !present) {
+        unmet.push(`"${token}" was not found`);
+      }
+    }
+
+    if (unmet.length > 0) {
+      return {
+        ...base,
+        status: "unchanged",
+        reason: `Observed screen "${observation.activeScreen}" did not satisfy mark ${mark.markId}: ${unmet.join("; ")}.`,
+      };
+    }
+    return {
+      ...base,
+      status: "changed",
+      reason: `Observed screen "${observation.activeScreen}" satisfied mark ${mark.markId} (${quotedTokens.length} token check(s)).`,
+    };
+  });
+};
+
 export interface VerifyIosRunInput extends VerifierRunInput {
   readonly secrets?: Readonly<Record<string, string>>;
   readonly evaluator?: IosCriterionEvaluator;
+  /** Optional PM screenshot annotation marks to re-verify on this revision. */
+  readonly marks?: ReadonlyArray<IosAnnotationMark>;
+  readonly markEvaluator?: IosMarkEvaluator;
+}
+
+export interface VerifyIosRunOutput extends VerifierRunOutput {
+  /** Per-mark re-verification dispositions when PM annotation `marks` were supplied. */
+  readonly markDispositions?: ReadonlyArray<IosMarkDisposition>;
 }
 
 /**
@@ -367,7 +564,7 @@ export class IosVerifierPlugin extends Context.Service<
     readonly manifest: PluginManifest;
     readonly verify: (
       input: VerifyIosRunInput,
-    ) => Effect.Effect<VerifierRunOutput, IosVerifierError>;
+    ) => Effect.Effect<VerifyIosRunOutput, IosVerifierError>;
   }
 >()("t3/factory/plugins/verifiers/ios/IosVerifierPlugin") {}
 
@@ -383,6 +580,20 @@ const make = Effect.gen(function* () {
   const simulatorDriver = yield* IosSimulatorDriver;
   const accountProvider = yield* IosAccountProvider;
   const targetInspector = yield* IosAppTargetInspector;
+
+  const uncheckedDispositionsForMarks = (
+    marks: ReadonlyArray<IosAnnotationMark> | undefined,
+    reason: string,
+  ): ReadonlyArray<IosMarkDisposition> | undefined => {
+    if (marks === undefined || marks.length === 0) return undefined;
+    return marks.map((mark) => ({
+      markId: mark.markId,
+      ...(mark.reviewId !== undefined ? { reviewId: mark.reviewId } : {}),
+      ...(mark.criterionId !== undefined ? { criterionId: mark.criterionId } : {}),
+      status: "unchecked" as const,
+      reason,
+    }));
+  };
 
   const submitBlockedForAll = Effect.fn("IosVerifierPlugin.submitBlockedForAll")(function* (
     input: VerifyIosRunInput,
@@ -423,6 +634,7 @@ const make = Effect.gen(function* () {
         artifactIds: [],
       });
     }
+    const markDispositions = uncheckedDispositionsForMarks(input.marks, observedSummary);
     return {
       pluginName: IOS_VERIFIER_PLUGIN_NAME,
       pluginVersion: IOS_VERIFIER_PLUGIN_VERSION,
@@ -432,7 +644,8 @@ const make = Effect.gen(function* () {
       templateRef: TrimmedNonEmptyString.make(B2_TEMPLATE_REFS.verifier),
       observations,
       recordedAtMs,
-    } satisfies VerifierRunOutput;
+      ...(markDispositions !== undefined ? { markDispositions } : {}),
+    } satisfies VerifyIosRunOutput;
   });
 
   const verify = Effect.fn("IosVerifierPlugin.verify")(function* (input: VerifyIosRunInput) {
@@ -560,10 +773,15 @@ const make = Effect.gen(function* () {
         }
 
         const evaluator = input.evaluator ?? evaluateIosCriterionObservation;
+        const markEvaluator = input.markEvaluator ?? evaluateIosMarkDispositions;
         const observations: Array<VerifierCriterionObservation> = [];
+        const resolvedMarksById = new Map<string, IosMarkDisposition>();
         let callIndex = 0;
 
         for (const criterion of iosCriteria) {
+          const applicableMarks = (input.marks ?? []).filter(
+            (mark) => mark.criterionId === undefined || mark.criterionId === criterion.criterionId,
+          );
           const inspectExit = yield* Effect.result(
             session.inspect({
               criterion,
@@ -578,6 +796,17 @@ const make = Effect.gen(function* () {
           );
           if (inspectExit._tag === "Failure") {
             const observed = `iOS Simulator inspection failed: ${inspectExit.failure.message}`;
+            for (const mark of applicableMarks) {
+              if (!resolvedMarksById.has(mark.markId)) {
+                resolvedMarksById.set(mark.markId, {
+                  markId: mark.markId,
+                  ...(mark.reviewId !== undefined ? { reviewId: mark.reviewId } : {}),
+                  criterionId: mark.criterionId ?? criterion.criterionId,
+                  status: "unchecked",
+                  reason: observed,
+                });
+              }
+            }
             yield* verdictPort
               .submit({
                 criterionId: criterion.criterionId,
@@ -612,6 +841,22 @@ const make = Effect.gen(function* () {
 
           const simObs = inspectExit.success;
           const evaluation = evaluator(criterion, simObs);
+          const criterionMarkDispositions =
+            applicableMarks.length > 0
+              ? evaluation.executed
+                ? markEvaluator(applicableMarks, simObs, criterion)
+                : applicableMarks.map((mark): IosMarkDisposition => ({
+                    markId: mark.markId,
+                    ...(mark.reviewId !== undefined ? { reviewId: mark.reviewId } : {}),
+                    criterionId: mark.criterionId ?? criterion.criterionId,
+                    status: "unchecked",
+                    reason: `Criterion ${criterion.criterionId} was not executed (${evaluation.blockedCause ?? "no_check_executed"}).`,
+                  }))
+              : [];
+          for (const disp of criterionMarkDispositions) {
+            resolvedMarksById.set(disp.markId, disp);
+          }
+
           const artifactIds: Array<ArtifactId> = [];
 
           const recordProof = Effect.fn("IosVerifierPlugin.recordProof")(function* (
@@ -668,6 +913,17 @@ const make = Effect.gen(function* () {
                 visible: node.visible,
                 ...(node.testId !== undefined ? { testId: node.testId } : {}),
               })),
+              ...(criterionMarkDispositions.length > 0
+                ? {
+                    markDispositions: criterionMarkDispositions.map((disp) => ({
+                      markId: disp.markId,
+                      ...(disp.reviewId !== undefined ? { reviewId: disp.reviewId } : {}),
+                      ...(disp.criterionId !== undefined ? { criterionId: disp.criterionId } : {}),
+                      status: disp.status,
+                      reason: disp.reason,
+                    })),
+                  }
+                : {}),
             });
             yield* recordProof("accessibility_tree", "application/json", textBytes(a11yJson));
             const crashJson = encodeCrashJson({
@@ -724,6 +980,21 @@ const make = Effect.gen(function* () {
           });
         }
 
+        // Preserve exact 1:1 mark reporting order for every supplied mark.
+        const allMarkDispositions: ReadonlyArray<IosMarkDisposition> | undefined =
+          input.marks !== undefined && input.marks.length > 0
+            ? input.marks.map(
+                (mark): IosMarkDisposition =>
+                  resolvedMarksById.get(mark.markId) ?? {
+                    markId: mark.markId,
+                    ...(mark.reviewId !== undefined ? { reviewId: mark.reviewId } : {}),
+                    ...(mark.criterionId !== undefined ? { criterionId: mark.criterionId } : {}),
+                    status: "unchecked",
+                    reason: "No executed iOS criterion matched this mark.",
+                  },
+              )
+            : undefined;
+
         return {
           pluginName: IOS_VERIFIER_PLUGIN_NAME,
           pluginVersion: IOS_VERIFIER_PLUGIN_VERSION,
@@ -733,7 +1004,8 @@ const make = Effect.gen(function* () {
           templateRef: TrimmedNonEmptyString.make(B2_TEMPLATE_REFS.verifier),
           observations,
           recordedAtMs,
-        } satisfies VerifierRunOutput;
+          ...(allMarkDispositions !== undefined ? { markDispositions: allMarkDispositions } : {}),
+        } satisfies VerifyIosRunOutput;
       }).pipe(Effect.ensuring(session.close()));
     }).pipe(Effect.ensuring(accountContext.cleanup()));
   });

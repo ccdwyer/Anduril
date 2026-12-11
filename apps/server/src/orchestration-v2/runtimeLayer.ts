@@ -17,8 +17,14 @@ import * as C2Runtime from "../factory/c2/C2Runtime.ts";
 import { makeWorkflowExecutionBridgeLayer } from "../factory/c2/ports/WorkflowStarterPort.ts";
 import * as DRuntime from "../factory/d/DRuntime.ts";
 import * as ERuntime from "../factory/e/ERuntime.ts";
+import * as ExecutionLedgerStore from "../factory/execution/ExecutionLedgerStore.ts";
+import * as ExecutionRuntime from "../factory/execution/ExecutionRuntime.ts";
+import * as FactoryTrustedScriptExecutor from "../factory/execution/FactoryTrustedScriptExecutor.ts";
+import * as ProviderMeteredDispatcher from "../factory/execution/ProviderMeteredDispatcher.ts";
 import * as FRuntime from "../factory/f/FRuntime.ts";
+import * as IdeationRuntime from "../factory/ideation/IdeationRuntime.ts";
 import * as LiveViewingRuntime from "../factory/liveViewing/LiveViewingRuntime.ts";
+import * as TrustedActionRegistry from "../factory/authoring/registry/TrustedActionRegistry.ts";
 import * as AuditLogStore from "../factory/ops/audit/AuditLogStore.ts";
 import * as OrgRolePolicyEngine from "../factory/org/policies/OrgRolePolicyEngine.ts";
 import * as ProjectRoleStore from "../factory/roles/ProjectRoleStore.ts";
@@ -571,8 +577,16 @@ const layerFactoryOutboundDispatcher = Layer.effect(
   Layer.provide(layerFactoryCoordinatorGuards),
 );
 
+// S1-01 / S4-06 / R2-S4-03 / Execution Plane: Mount shared ExecutionLedgerStore and
+// ApprovalWakeupBridge BEFORE B2Runtime/C2Runtime/DRuntime so verification, C2->D correlation,
+// and DecisionRpc approval wakeups share one live instance with zero circularity.
+const layerFactoryExecutionLedger = ExecutionLedgerStore.layer;
+const layerFactoryApprovalWakeupBridge = ExecutionRuntime.makeApprovalWakeupBridgeLayer();
+const layerFactoryTrustedActions = TrustedActionRegistry.layerWith({ workspaceDir: process.cwd() });
+
 // S1-01 / S4-06 / R2-S4-03: Wire B2Runtime (sharing ArtifactStorePort, ProjectRoleStore-backed
-// SteeringIdentity, DecisionRetrievalPort, and CanaryVersionOverridePort) and invalidationHookLayer.
+// SteeringIdentity, DecisionRetrievalPort, CanaryVersionOverridePort, ExecutionLedgerStore, and
+// ApprovalWakeupBridge) and invalidationHookLayer.
 const layerFactoryB2 = B2Runtime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -584,6 +598,8 @@ const layerFactoryB2 = B2Runtime.layer.pipe(
       layerFactoryF,
       layerFactorySenderRegistry,
       layerFactoryOutboundDispatcher,
+      layerFactoryExecutionLedger,
+      layerFactoryApprovalWakeupBridge,
     ),
   ),
 );
@@ -626,8 +642,23 @@ const layerFactoryC2 = C2Runtime.layer.pipe(
       layerFactorySenderRegistry,
       layerFactoryOutboundDispatcher,
       layerFactoryWorkflowBridge,
+      layerFactoryExecutionLedger,
     ),
   ),
+);
+const layerFactoryExecutionDispatchers = Layer.mergeAll(
+  ProviderMeteredDispatcher.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerFactoryExecutionLedger,
+        layerFactoryE,
+        ExecutionRuntime.makeLiveAgentTurnTransportLayer().pipe(
+          Layer.provide(Layer.mergeAll(layerThreadLaunchProvided, layerThreadManagementProvided)),
+        ),
+      ),
+    ),
+  ),
+  FactoryTrustedScriptExecutor.layer.pipe(Layer.provide(layerFactoryTrustedActions)),
 );
 const layerFactoryD = DRuntime.layer.pipe(
   Layer.provide(
@@ -641,10 +672,29 @@ const layerFactoryD = DRuntime.layer.pipe(
       layerFactoryF,
       layerFactoryFMemory,
       layerFactoryDTargetStores,
+      layerFactoryTrustedActions,
+      layerFactoryExecutionDispatchers,
       layerFactoryWorkflowBridge,
     ),
   ),
 );
+const layerFactoryExecution = ExecutionRuntime.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerFactoryExecutionLedger,
+      layerFactoryApprovalWakeupBridge,
+      layerFactoryTrustedActions,
+      layerFactoryExecutionDispatchers,
+      layerFactoryB2,
+      layerFactoryC1,
+      layerFactoryD,
+      layerFactoryE,
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+    ),
+  ),
+);
+const layerFactoryIdeation = IdeationRuntime.layer.pipe(Layer.provide(layerFactoryC1));
 const layerFactoryLiveViewing = LiveViewingRuntime.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryEFoundation)),
 );
@@ -675,6 +725,8 @@ export const layerProduction = Layer.mergeAll(
     layerFactoryE,
     layerFactoryF,
     layerFactoryLiveViewing,
+    layerFactoryExecution,
+    layerFactoryIdeation,
     layerFactorySenderRegistry,
     layerFactoryOutboundDispatcher,
   ),

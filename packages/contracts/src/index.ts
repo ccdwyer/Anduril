@@ -101,3 +101,5 @@ export * from "./factoryCompliance.ts";
 export * from "./factoryMemory.ts";
 export * from "./factoryImprovement.ts";
 export * from "./factoryLiveViewing.ts";
+export * from "./factoryExecution.ts";
+export * from "./factoryIdeation.ts";
