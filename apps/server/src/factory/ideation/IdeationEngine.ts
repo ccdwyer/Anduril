@@ -1485,10 +1485,38 @@ const make = Effect.gen(function* () {
 
     const refreshed = yield* loadSessionRow(input.sessionId);
 
+    // Glue 3 (H-7): Reconcile intentRevision across session, coordinator, and correlation so
+    // frozen criteria land under the exact active intent revision read by live verification.
+    let alignedIntentRevision = refreshed.intent_revision;
+    const typedRequestId = FactoryRequestId.make(refreshed.request_id);
+    if (Option.isSome(coordinatorOpt)) {
+      const coordRev = yield* coordinatorOpt.value
+        .currentIntentRevision(typedRequestId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (coordRev !== null) {
+        alignedIntentRevision = Math.max(alignedIntentRevision, coordRev);
+      }
+    }
+    if (Option.isSome(ledgerOpt)) {
+      const corrOpt = yield* ledgerOpt.value
+        .getCorrelationByRequest(refreshed.request_id)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(corrOpt)) {
+        alignedIntentRevision = Math.max(alignedIntentRevision, corrOpt.value.intentRevision);
+      }
+    }
+    if (alignedIntentRevision !== refreshed.intent_revision) {
+      yield* sql`
+        UPDATE factory_ideation_sessions
+        SET intent_revision = ${alignedIntentRevision},
+            updated_at_ms = ${nowMs}
+        WHERE session_id = ${input.sessionId}
+      `.pipe(Effect.mapError(mapSqlError));
+    }
+
     // H-7: Freeze scenario criteria into VerdictPort so live verifiers execute real criteria.
     if (Option.isSome(verdictsOpt)) {
-      const typedRequestId = FactoryRequestId.make(refreshed.request_id);
-      const typedRev = FactoryIntentRevision.make(refreshed.intent_revision);
+      const typedRev = FactoryIntentRevision.make(alignedIntentRevision);
       const specs: ReadonlyArray<CriterionSpec> = input.criteria.map((c) => {
         const expectation = `${c.title.trim()}: ${c.expectedObservations.join("; ")}`;
         return {
@@ -1514,7 +1542,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.ignore);
     }
 
-    // H-6 & H-7: Bind specId, criteriaHash, and sticky YOLO/YEET provenance on ExecutionLedgerStore.
+    // H-6 & H-7: Bind specId, criteriaHash, aligned intentRevision, and sticky YOLO/YEET provenance on ExecutionLedgerStore.
     if (Option.isSome(ledgerOpt)) {
       const corrOpt = yield* ledgerOpt.value
         .getCorrelationByRequest(refreshed.request_id)
@@ -1524,6 +1552,7 @@ const make = Effect.gen(function* () {
           .updateCorrelation(corrOpt.value.correlationId, {
             specId: refreshed.session_id,
             criteriaHash: criteriaSha,
+            intentRevision: alignedIntentRevision,
             nowMs,
           })
           .pipe(Effect.ignore);
@@ -1547,7 +1576,7 @@ const make = Effect.gen(function* () {
       }
     }
 
-    return yield* hydrateSession(refreshed);
+    return yield* hydrateSession(yield* loadSessionRow(input.sessionId));
   });
 
   const submitScreenshotAnnotations: IdeationEngine["Service"]["submitScreenshotAnnotations"] =

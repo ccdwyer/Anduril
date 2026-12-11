@@ -28,6 +28,7 @@ import { LeasePort } from "../c1/ports/LeasePort.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import { SchedulerPort } from "../c1/ports/SchedulerPort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
+import { resolveServerProjectWorkspaceBinding } from "../execution/ProjectWorkspaceBinding.ts";
 import * as LeaseStore from "../fleet/leases/LeaseStore.ts";
 import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
 import * as FleetScheduler from "../fleet/scheduler/FleetScheduler.ts";
@@ -220,14 +221,20 @@ export const makeInProcessWorkflowStarterLayer = (
                 const val = payloadObj?.[key];
                 return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined;
               };
-              const rawRequestId = optionalNonEmptyString("requestId") ?? input.runId;
+              // Glue 3 (H-6 & H-7): Preserve explicit `requestId` from workflow start payload
+              // (falling back to `outerRunId` only if absent) so ideation sessions and execution
+              // correlations share the exact same `requestId`.
+              const rawRequestId =
+                optionalNonEmptyString("requestId") ??
+                optionalNonEmptyString("factoryRequestId") ??
+                input.runId;
               const preAllocatedInterpretedRunId = FactoryRunId.make(
                 `interp-run-${NodeCrypto.randomUUID()}`,
               );
 
-              // H-1 & M-4: Create/persist ExecutionLedgerStore correlation BEFORE calling
-              // startInterpretedRun so first-segment dispatches ALWAYS find the real correlation,
-              // enforce the real request budget, and prevent cross-project requestId hijacking.
+              // H-1, M-4 & Glue 1: Resolve server-side project repo binding (`T3CODE_FACTORY_PROJECT_REPOS_JSON`
+              // or `projection_projects` / `projects` in SQLite) when payload omits repoPath/baseBranch,
+              // and persist ExecutionLedgerStore correlation BEFORE calling startInterpretedRun.
               let boundCorrelationId: string | null = null;
               if (Option.isSome(executionLedgerOpt)) {
                 const existingCorrOpt = yield* executionLedgerOpt.value
@@ -241,31 +248,107 @@ export const makeInProcessWorkflowStarterLayer = (
                         }),
                     ),
                   );
-                const repo = optionalNonEmptyString("repo");
-                const repoPath = optionalNonEmptyString("repoPath");
-                const worktreeRoot = optionalNonEmptyString("worktreeRoot");
-                const baseBranch = optionalNonEmptyString("baseBranch");
+                const serverBinding = yield* resolveServerProjectWorkspaceBinding(
+                  input.projectId,
+                  sqlOpt,
+                );
+                const repo = optionalNonEmptyString("repo") ?? serverBinding?.repo;
+                const repoPath = optionalNonEmptyString("repoPath") ?? serverBinding?.repoPath;
+                const worktreeRoot =
+                  optionalNonEmptyString("worktreeRoot") ?? serverBinding?.worktreeRoot;
+                const baseBranch =
+                  optionalNonEmptyString("baseBranch") ?? serverBinding?.baseBranch;
                 const preRunTreeSha = optionalNonEmptyString("preRunTreeSha");
 
+                // Glue 3 (H-6 & H-7): Hydrate existing ideation session metadata for `rawRequestId`
+                // so correlations created after ideation immediately carry specId, criteriaHash,
+                // intentRevision, and sticky YOLO/YEET provenance.
+                let ideationMeta: {
+                  readonly sessionId: string;
+                  readonly intentRevision: number;
+                  readonly criteriaHash: string | null;
+                  readonly yoloEnabled: boolean;
+                  readonly yeetEnabled: boolean;
+                  readonly yoloBuilt: boolean;
+                  readonly yeetBuilt: boolean;
+                } | null = null;
+                if (Option.isSome(sqlOpt)) {
+                  const hasIdeationTable = yield* sqlOpt.value<{ readonly name: string }>`
+                    SELECT name FROM sqlite_master
+                    WHERE type = 'table' AND name = 'factory_ideation_sessions'
+                  `.pipe(
+                    Effect.map((rows) => rows.length > 0),
+                    Effect.orElseSucceed(() => false),
+                  );
+                  if (hasIdeationTable) {
+                    const ideationRows = yield* sqlOpt.value<{
+                      readonly session_id: string;
+                      readonly project_id: string;
+                      readonly intent_revision: number;
+                      readonly frozen_criteria_sha256: string | null;
+                      readonly yolo_enabled: number;
+                      readonly yeet_enabled: number;
+                      readonly yolo_built: number;
+                      readonly yeet_built: number;
+                    }>`
+                      SELECT session_id, project_id, intent_revision, frozen_criteria_sha256,
+                             yolo_enabled, yeet_enabled, yolo_built, yeet_built
+                      FROM factory_ideation_sessions
+                      WHERE request_id = ${rawRequestId}
+                      LIMIT 1
+                    `.pipe(Effect.orElseSucceed(() => []));
+                    const row = ideationRows[0];
+                    if (row !== undefined && row.project_id === input.projectId) {
+                      ideationMeta = {
+                        sessionId: row.session_id,
+                        intentRevision: row.intent_revision,
+                        criteriaHash: row.frozen_criteria_sha256,
+                        yoloEnabled: row.yolo_enabled === 1,
+                        yeetEnabled: row.yeet_enabled === 1,
+                        yoloBuilt: row.yolo_built === 1,
+                        yeetBuilt: row.yeet_built === 1,
+                      };
+                    }
+                  }
+                }
+
                 if (Option.isSome(existingCorrOpt)) {
-                  if (existingCorrOpt.value.projectId !== input.projectId) {
+                  const existing = existingCorrOpt.value;
+                  if (existing.projectId !== input.projectId) {
                     return yield* new WorkflowStarterError({
                       reason: "invalid_input",
-                      message: `Request "${rawRequestId}" is already bound to project "${existingCorrOpt.value.projectId}" and cannot be reused by project "${input.projectId}".`,
+                      message: `Request "${rawRequestId}" is already bound to project "${existing.projectId}" and cannot be reused by project "${input.projectId}".`,
                     });
                   }
                   const updatedCorr = yield* executionLedgerOpt.value
-                    .updateCorrelation(existingCorrOpt.value.correlationId, {
+                    .updateCorrelation(existing.correlationId, {
                       outerRunId: input.runId,
                       interpretedRunId: preAllocatedInterpretedRunId,
                       workflowId: published.definition.workflowId,
                       workflowVersion: published.definition.version,
                       workflowDigest: published.canonicalSha256,
-                      ...(repo !== undefined ? { repo } : {}),
-                      ...(repoPath !== undefined ? { repoPath } : {}),
-                      ...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
-                      ...(baseBranch !== undefined ? { baseBranch } : {}),
-                      ...(preRunTreeSha !== undefined ? { preRunTreeSha } : {}),
+                      // Write-once repo binding on existing correlations (H-4 residual).
+                      ...(existing.repo === null && repo !== undefined ? { repo } : {}),
+                      ...(existing.repoPath === null && repoPath !== undefined ? { repoPath } : {}),
+                      ...(existing.worktreeRoot === null && worktreeRoot !== undefined
+                        ? { worktreeRoot }
+                        : {}),
+                      ...(existing.baseBranch === null && baseBranch !== undefined
+                        ? { baseBranch }
+                        : {}),
+                      ...(existing.preRunTreeSha === null && preRunTreeSha !== undefined
+                        ? { preRunTreeSha }
+                        : {}),
+                      ...(ideationMeta !== null
+                        ? {
+                            specId: existing.specId ?? ideationMeta.sessionId,
+                            criteriaHash: existing.criteriaHash ?? ideationMeta.criteriaHash,
+                            intentRevision: Math.max(
+                              existing.intentRevision,
+                              ideationMeta.intentRevision,
+                            ),
+                          }
+                        : {}),
                       status: "running",
                     })
                     .pipe(
@@ -293,6 +376,17 @@ export const makeInProcessWorkflowStarterLayer = (
                       ...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
                       ...(baseBranch !== undefined ? { baseBranch } : {}),
                       ...(preRunTreeSha !== undefined ? { preRunTreeSha } : {}),
+                      ...(ideationMeta !== null
+                        ? {
+                            specId: ideationMeta.sessionId,
+                            criteriaHash: ideationMeta.criteriaHash,
+                            intentRevision: ideationMeta.intentRevision,
+                            yoloEnabled: ideationMeta.yoloEnabled,
+                            yeetEnabled: ideationMeta.yeetEnabled,
+                            yoloBuilt: ideationMeta.yoloBuilt,
+                            yeetBuilt: ideationMeta.yeetBuilt,
+                          }
+                        : {}),
                       status: "running",
                     })
                     .pipe(

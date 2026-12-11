@@ -33,7 +33,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
@@ -54,6 +54,7 @@ import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 import * as ExecutionRpc from "./ExecutionRpc.ts";
 import * as FactoryTrustedScriptExecutor from "./FactoryTrustedScriptExecutor.ts";
 import * as GitHubPrDeliveryService from "./GitHubPrDeliveryService.ts";
+import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
 import * as WorktreeSessionCoordinator from "./WorktreeSessionCoordinator.ts";
 
@@ -1012,10 +1013,16 @@ export const layerWith = (
           ),
         );
 
-  const layerRpc = (
-    options.executionRpc !== undefined
-      ? ExecutionRpc.layerWith(options.executionRpc)
-      : ExecutionRpc.layer
+  const layerRpc = Layer.unwrap(
+    Effect.gen(function* () {
+      const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+      const rpcOptions: ExecutionRpc.ExecutionRpcOptions = {
+        resolveProjectWorkspace: (projectId) =>
+          resolveServerProjectWorkspaceBinding(projectId, sqlOpt),
+        ...options.executionRpc,
+      };
+      return ExecutionRpc.layerWith(rpcOptions);
+    }),
   ).pipe(
     Layer.provide(Layer.mergeAll(layerLedger, layerPrDelivery, layerRevert, layerApprovalResume)),
   );

@@ -330,28 +330,38 @@ const makeRpc = Effect.gen(function* () {
             };
             const resumeOpt = yield* resolveApprovalResume();
             if (Option.isSome(resumeOpt)) {
-              yield* resumeOpt.value.notifyDecisionApproved(wakeupInput).pipe(
-                // C-3: Immediately drain pending wakeups for this project so the paused run
-                // resumes live without waiting for a server restart!
-                Effect.andThen(
-                  resumeOpt.value.processPendingWakeups({
-                    projectId: corrOpt.value.projectId,
-                    claimerId: `decision-rpc:${result.decision.decisionId}`,
-                    limit: 10,
-                  }),
-                ),
-                Effect.asVoid,
+              const notified = yield* resumeOpt.value.notifyDecisionApproved(wakeupInput).pipe(
+                Effect.as(true),
                 Effect.catchCause((cause) =>
-                  Effect.logWarning(
-                    "DecisionRpc.decide approval wakeup notification/drain failed",
-                    {
-                      decisionId: result.decision.decisionId,
-                      correlationId: corrOpt.value.correlationId,
-                      cause,
-                    },
-                  ),
+                  Effect.logWarning("DecisionRpc.decide approval wakeup notification failed", {
+                    decisionId: result.decision.decisionId,
+                    correlationId: corrOpt.value.correlationId,
+                    cause,
+                  }).pipe(Effect.as(false)),
                 ),
               );
+              if (notified) {
+                // C-3 & N-2: Fork immediate drain as a detached daemon fiber after durable enqueue so
+                // `decide` returns promptly and client disconnect never interrupts a resumed run.
+                yield* Effect.forkDetach(
+                  resumeOpt.value
+                    .processPendingWakeups({
+                      projectId: corrOpt.value.projectId,
+                      claimerId: `decision-rpc:${result.decision.decisionId}`,
+                      limit: 10,
+                    })
+                    .pipe(
+                      Effect.asVoid,
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning("DecisionRpc.decide approval wakeup drain failed", {
+                          decisionId: result.decision.decisionId,
+                          correlationId: corrOpt.value.correlationId,
+                          cause,
+                        }),
+                      ),
+                    ),
+                );
+              }
             } else {
               yield* ledgerOpt.value.enqueueApprovalWakeup(wakeupInput).pipe(
                 Effect.asVoid,

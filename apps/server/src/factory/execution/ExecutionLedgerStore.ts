@@ -424,11 +424,17 @@ export class ExecutionLedgerStore extends Context.Service<
     readonly claimPendingWakeups: (input: {
       readonly claimerId: string;
       readonly projectId?: string;
+      readonly excludeRunIds?: ReadonlyArray<string>;
       readonly limit?: number;
       readonly nowMs?: number;
       readonly staleClaimTtlMs?: number;
       readonly maxAttempts?: number;
     }) => Effect.Effect<ReadonlyArray<ApprovalWakeupRecord>, ExecutionLedgerError>;
+    readonly touchWakeupClaim: (input: {
+      readonly wakeupId: string;
+      readonly claimerId: string;
+      readonly nowMs?: number;
+    }) => Effect.Effect<boolean, ExecutionLedgerError>;
     readonly completeWakeup: (input: {
       readonly wakeupId: string;
       readonly claimerId?: string;
@@ -1342,8 +1348,14 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
                   LIMIT ${limit}
                 `;
 
+          const excludedRuns = new Set(
+            (input.excludeRunIds ?? []).map((id) => id.trim()).filter((id) => id.length > 0),
+          );
           const claimed: Array<ApprovalWakeupRecord> = [];
           for (const row of pending) {
+            if (excludedRuns.has(row.interpreted_run_id)) {
+              continue;
+            }
             const updated = yield* sql<ApprovalWakeupRow>`
               UPDATE factory_approval_wakeups
               SET status = 'claimed',
@@ -1367,6 +1379,21 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
         }),
       )
       .pipe(Effect.mapError(mapStoreError("claimPendingWakeups")));
+  });
+
+  const touchWakeupClaim: ExecutionLedgerStore["Service"]["touchWakeupClaim"] = Effect.fn(
+    "ExecutionLedgerStore.touchWakeupClaim",
+  )(function* (input) {
+    const nowMs = yield* currentTimeMs(input.nowMs);
+    const updated = yield* sql<{ readonly wakeup_id: string }>`
+      UPDATE factory_approval_wakeups
+      SET claimed_at_ms = ${nowMs}
+      WHERE wakeup_id = ${input.wakeupId}
+        AND status = 'claimed'
+        AND claimed_by = ${input.claimerId}
+      RETURNING wakeup_id
+    `.pipe(Effect.mapError(mapStoreError("touchWakeupClaim")));
+    return updated.length > 0;
   });
 
   const completeWakeup: ExecutionLedgerStore["Service"]["completeWakeup"] = Effect.fn(
@@ -1595,6 +1622,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     getDispatchById,
     enqueueApprovalWakeup,
     claimPendingWakeups,
+    touchWakeupClaim,
     completeWakeup,
     failWakeup,
     getWakeupByDecisionId,

@@ -712,9 +712,15 @@ const make = Effect.gen(function* () {
             ),
           );
 
-        // 8. H-3: Fetch remote (when present) and enforce tree parity BEFORE setting `verified_restored`!
+        // 8. H-3 & N-5: Fetch remote (when present) and enforce tree parity BEFORE setting `verified_restored`!
         if (hasOriginRemote && input.resolvePostRevertTreeSha === undefined) {
-          yield* runGit(repoRoot, ["fetch", "origin"]).pipe(Effect.ignore);
+          const postFetchRes = yield* runGit(repoRoot, ["fetch", "origin"]);
+          if (postFetchRes.code !== 0) {
+            return yield* new ApplicationRevertError({
+              reason: "git_error",
+              message: `Post-merge git fetch origin failed before parity verification (exit ${postFetchRes.code}): ${postFetchRes.stderr.trim() || postFetchRes.stdout.trim()}`,
+            });
+          }
         }
         const postRevertRef = hasRemoteBaseRef ? remoteBaseRef : input.baseBranch;
         const postRevertTreeSha =
@@ -730,22 +736,54 @@ const make = Effect.gen(function* () {
                 "rev-parse post-revert tree",
               );
 
+        const recordedPreRunTreeSha = sourceCorrelation.preRunTreeSha?.trim() ?? "";
         let exactTreeMatch: boolean | null = null;
-        let parityVerified = true;
-        if (sourceCorrelation.preRunTreeSha !== null) {
+        let parityVerified = false;
+        let parityErrorMessage: string | null = null;
+
+        if (recordedPreRunTreeSha.length === 0) {
+          // H-3: NEVER report `verified_restored` when preRunTreeSha is missing! Fail closed.
+          exactTreeMatch = false;
+          parityVerified = false;
+          parityErrorMessage = `missing_pre_run_tree: Correlation ${sourceCorrelation.correlationId} has no recorded preRunTreeSha; refusing to mark revert verified_restored.`;
+        } else {
           const treeDiff = yield* runGit(repoRoot, [
             "diff",
             "--exit-code",
-            sourceCorrelation.preRunTreeSha,
+            recordedPreRunTreeSha,
             postRevertTreeSha,
           ]);
           if (treeDiff.code === 0) {
             exactTreeMatch = true;
+            parityVerified = true;
           } else {
             exactTreeMatch = false;
-            // Allow non-identical full tree ONLY when unrelated intervening commits landed after
-            // `sourceMergeSha` AND path-scoped diff over all paths touched by the reverted commits is clean!
-            const hasInterveningCommits = baseSha !== sourceCorrelation.mergeCommitSha;
+            // N-5: Resolve actual pre-merge parent commit & tree (`<firstTarget>^1^{tree}`) so
+            // unrelated PRs landed BEFORE or AFTER `sourceMergeSha` do not cause false parity failures,
+            // while bogus/post-merge `preRunTreeSha` or incomplete reverts still fail closed!
+            const firstTarget = targets[0] ?? sourceCorrelation.mergeCommitSha;
+            const preMergeParentShaRes = yield* runGit(repoRoot, [
+              "rev-parse",
+              "--verify",
+              `${firstTarget}^1`,
+            ]);
+            const preMergeParentTreeRes = yield* runGit(repoRoot, [
+              "rev-parse",
+              "--verify",
+              `${firstTarget}^1^{tree}`,
+            ]);
+            const sourceMergeTreeRes = yield* runGit(repoRoot, [
+              "rev-parse",
+              "--verify",
+              `${sourceCorrelation.mergeCommitSha}^{tree}`,
+            ]);
+            const preMergeParentSha =
+              preMergeParentShaRes.code === 0 ? preMergeParentShaRes.stdout.trim() : null;
+            const preMergeParentTree =
+              preMergeParentTreeRes.code === 0 ? preMergeParentTreeRes.stdout.trim() : null;
+            const sourceMergeTree =
+              sourceMergeTreeRes.code === 0 ? sourceMergeTreeRes.stdout.trim() : null;
+
             const touchedPaths = new Set<string>();
             const manifestOpt = yield* ledger
               .getLatestCandidateManifest(sourceCorrelation.correlationId)
@@ -772,11 +810,45 @@ const make = Effect.gen(function* () {
                 }
               }
             }
-            if (hasInterveningCommits && touchedPaths.size > 0) {
+
+            const hasPostMergeIntervening = baseSha !== sourceCorrelation.mergeCommitSha;
+            let hasPreMergeIntervening = false;
+            if (recordedPreRunTreeSha !== sourceMergeTree) {
+              if (
+                sourceCorrelation.baseSha !== null &&
+                preMergeParentSha !== null &&
+                sourceCorrelation.baseSha !== preMergeParentSha
+              ) {
+                const isAnc = yield* runGit(repoRoot, [
+                  "merge-base",
+                  "--is-ancestor",
+                  sourceCorrelation.baseSha,
+                  preMergeParentSha,
+                ]);
+                hasPreMergeIntervening = isAnc.code === 0;
+              } else if (
+                preMergeParentTree !== null &&
+                preMergeParentTree !== recordedPreRunTreeSha &&
+                touchedPaths.size > 0
+              ) {
+                const preDiff = yield* runGit(repoRoot, [
+                  "diff",
+                  "--exit-code",
+                  recordedPreRunTreeSha,
+                  preMergeParentTree,
+                  "--",
+                  ...touchedPaths,
+                ]);
+                hasPreMergeIntervening = preDiff.code === 0;
+              }
+            }
+
+            if ((hasPostMergeIntervening || hasPreMergeIntervening) && touchedPaths.size > 0) {
+              const comparisonBaseTree = preMergeParentTree ?? recordedPreRunTreeSha;
               const scopedDiff = yield* runGit(repoRoot, [
                 "diff",
                 "--exit-code",
-                sourceCorrelation.preRunTreeSha,
+                comparisonBaseTree,
                 postRevertTreeSha,
                 "--",
                 ...touchedPaths,
@@ -786,16 +858,22 @@ const make = Effect.gen(function* () {
               parityVerified = false;
             }
           }
+          if (!parityVerified) {
+            parityErrorMessage = `tree_parity_mismatch: post-revert tree ${postRevertTreeSha} does not match pre-run tree ${recordedPreRunTreeSha}.`;
+          }
         }
 
         const completedAtMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
         if (!parityVerified) {
+          const failureDetail =
+            parityErrorMessage ??
+            `tree_parity_mismatch: post-revert tree ${postRevertTreeSha} failed parity verification.`;
           operation = yield* ledger
             .updateRevertOperation(revertId, {
               postRevertTreeSha,
               exactTreeMatch: false,
               status: "failed",
-              errorMessage: `tree_parity_mismatch: post-revert tree ${postRevertTreeSha} does not match pre-run tree ${sourceCorrelation.preRunTreeSha}.`,
+              errorMessage: failureDetail,
               completedAtMs,
             })
             .pipe(
@@ -803,13 +881,13 @@ const make = Effect.gen(function* () {
                 (err) =>
                   new ApplicationRevertError({
                     reason: "ledger_error",
-                    message: `Failed recording tree_parity_mismatch: ${err.message}`,
+                    message: `Failed recording revert parity failure: ${err.message}`,
                   }),
               ),
             );
           return yield* new ApplicationRevertError({
             reason: "verification_failed",
-            message: `tree_parity_mismatch: post-revert tree ${postRevertTreeSha} does not match pre-run tree ${sourceCorrelation.preRunTreeSha}.`,
+            message: failureDetail,
             revertOperation: operation,
           });
         }

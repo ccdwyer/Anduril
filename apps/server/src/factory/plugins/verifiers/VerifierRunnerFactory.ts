@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/path to run validated preset builds, synthesize capture IDs, and resolve candidate dist/ dirs.
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/fs/path to run validated preset builds, synthesize capture IDs, and resolve candidate dist/ dirs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
@@ -77,6 +78,7 @@ export type VerifierPluginId =
 
 export type CandidateValidationFailureReason =
   | "missing_candidate_manifest"
+  | "missing_candidate_build"
   | "missing_frozen_criteria"
   | "driver_unavailable";
 
@@ -533,6 +535,7 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
 
       let candidateBuildDir: string | undefined;
       let candidateBuildDigest: string | undefined;
+      let didRunCleanBuild = false;
       if (webOpts.serveImmutableBuildDir !== false) {
         const presetRecord = runInput.preset as unknown as Record<string, unknown>;
         const rawOutputDir =
@@ -546,45 +549,109 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
           resolvedBuildDir !== resolvedRepoRoot &&
           resolvedBuildDir.startsWith(`${resolvedRepoRoot}${NodePath.sep}`);
 
-        if (isContained) {
-          let digestInfo = yield* Effect.tryPromise({
-            try: () => computeBuildDirectoryDigest(resolvedBuildDir),
-            catch: () => null,
-          }).pipe(Effect.orElseSucceed(() => null));
-
-          if (
-            digestInfo === null &&
-            webOpts.runPresetBuildCommand === true &&
-            runInput.preset.buildCommand.trim().length > 0
-          ) {
-            const buildRes = yield* runValidatedPresetBuild(
-              resolvedRepoRoot,
-              runInput.preset.buildCommand,
-            );
-            if (!buildRes.ok) {
-              return makeBlockedRunOutput(
-                WEB_VERIFIER_MANIFEST,
-                "web",
-                runInput,
-                ctx,
-                "missing_candidate_manifest",
-                "build_mismatch",
-                buildRes.detail,
-                recordedAtMs,
-              );
-            }
-            digestInfo = yield* Effect.tryPromise({
-              try: () => computeBuildDirectoryDigest(resolvedBuildDir),
-              catch: () => null,
-            }).pipe(Effect.orElseSucceed(() => null));
-          }
-
-          if (digestInfo !== null) {
-            candidateBuildDir = resolvedBuildDir;
-            candidateBuildDigest = digestInfo.digest;
-          }
+        if (!isContained) {
+          return makeBlockedRunOutput(
+            WEB_VERIFIER_MANIFEST,
+            "web",
+            runInput,
+            ctx,
+            "missing_candidate_build",
+            "build_mismatch",
+            `Candidate build output directory "${rawOutputDir}" escapes candidate workspace root.`,
+            recordedAtMs,
+          );
         }
+
+        // H-8: When runPresetBuildCommand is enabled and buildCommand is configured (non-"true"),
+        // ALWAYS clean stale build output and execute the build command cleanly on the candidate worktree!
+        if (
+          webOpts.runPresetBuildCommand === true &&
+          runInput.preset.buildCommand.trim().length > 0 &&
+          runInput.preset.buildCommand.trim() !== "true"
+        ) {
+          yield* Effect.try({
+            try: () => {
+              if (NodeFS.existsSync(resolvedBuildDir)) {
+                NodeFS.rmSync(resolvedBuildDir, { recursive: true, force: true });
+              }
+            },
+            catch: () => null,
+          }).pipe(Effect.ignore);
+
+          const buildRes = yield* runValidatedPresetBuild(
+            resolvedRepoRoot,
+            runInput.preset.buildCommand,
+          );
+          if (!buildRes.ok) {
+            return makeBlockedRunOutput(
+              WEB_VERIFIER_MANIFEST,
+              "web",
+              runInput,
+              ctx,
+              "missing_candidate_build",
+              "build_mismatch",
+              buildRes.detail,
+              recordedAtMs,
+            );
+          }
+          didRunCleanBuild = true;
+        }
+
+        const digestInfo = yield* Effect.tryPromise({
+          try: () => computeBuildDirectoryDigest(resolvedBuildDir),
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => null));
+
+        // H-8: Never silently fall back to static preset.targetUrl when serveImmutableBuildDir is enabled!
+        if (digestInfo === null) {
+          return makeBlockedRunOutput(
+            WEB_VERIFIER_MANIFEST,
+            "web",
+            runInput,
+            ctx,
+            "missing_candidate_build",
+            "build_mismatch",
+            `missing_candidate_build: Candidate build directory "${rawOutputDir}" is missing or empty in ${resolvedRepoRoot}; refusing fallback to preset.targetUrl.`,
+            recordedAtMs,
+          );
+        }
+
+        candidateBuildDir = resolvedBuildDir;
+        candidateBuildDigest = digestInfo.digest;
       }
+
+      const effectiveInspectorLayer =
+        webOpts.targetInspector !== undefined
+          ? inspectorLayer
+          : Layer.effect(
+              WebTargetInspector,
+              Effect.gen(function* () {
+                const live = yield* WebTargetInspector;
+                return {
+                  inspectTarget: Effect.fn("VerifierRunnerFactory.web.inspectTarget")(
+                    function* (inspectInput) {
+                      const actual = yield* live.inspectTarget(inspectInput);
+                      // N-3: When the candidate manifest carried a git-derived `build:` ID (prior
+                      // to web dist/ build) and the verifier just cleanly built dist/ at the exact
+                      // verified HEAD, bind the clean build to the manifest buildId. Explicit
+                      // `web-build:` manifest IDs continue to require exact dist digest equality.
+                      if (
+                        didRunCleanBuild &&
+                        actual.buildId.length > 0 &&
+                        actual.headRevision === runInput.headRevision &&
+                        runInput.buildId.startsWith("build:")
+                      ) {
+                        return {
+                          headRevision: actual.headRevision,
+                          buildId: runInput.buildId,
+                        };
+                      }
+                      return actual;
+                    },
+                  ),
+                };
+              }),
+            ).pipe(Layer.provide(inspectorLayer));
 
       const secrets = resolveBoundSecrets(ctx.secretBindings, options.secretResolver);
       const marks = webOpts.marksResolver?.(runInput);
@@ -595,7 +662,7 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
             Layer.succeed(VerdictPort, makeLauncherCoordinatedVerdictPort()),
             Layer.succeed(WebBrowserDriver, browserDriver),
             Layer.succeed(WebAccountProvider, accountProvider),
-            inspectorLayer,
+            effectiveInspectorLayer,
           ),
         ),
       );

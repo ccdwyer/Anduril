@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto/fs/os/path for deterministic test workspaces and SHA-256 hashes.
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/fs/os/path for deterministic test workspaces and SHA-256 hashes.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -303,6 +304,180 @@ it.effect(
       assert.isFalse(fakeBrowser.stats().inspectedUrls[0]?.includes(":4173") ?? true);
     }).pipe(
       Effect.provide(launcherLayer),
+      Effect.ensuring(
+        Effect.sync(() => {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "fails closed with missing_candidate_build when serveImmutableBuildDir is enabled and dist/ is missing (H-8)",
+  () => {
+    const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rf-web-missing-dist-"));
+    const fakeB2 = makeFakeB2Layer();
+    const fakeVerdicts = makeFakeVerdictPort({ artifacts: fakeB2.handles.artifacts });
+    const fakeBrowser = makeFakeWebBrowserDriver({
+      inspect: (inspectInput) => ({
+        url: inspectInput.url,
+        httpStatus: 200,
+        title: "Fallback",
+        domHtml: "<html><body>Should never open preset.targetUrl</body></html>",
+        visibleText: "Fallback",
+        consoleErrors: [],
+        networkErrors: [],
+        layoutIssues: [],
+        screenshotPng: MINIMAL_PNG_BYTES,
+        elements: {},
+        assertionsExecuted: 1,
+      }),
+    });
+
+    return Effect.gen(function* () {
+      const runners = makeProductionVerifierRunners({
+        enableWeb: true,
+        enableIos: false,
+        enableAndroid: false,
+        web: {
+          browserDriver: fakeBrowser.service,
+          accountProvider: makeFakeWebAccountProvider(),
+          serveImmutableBuildDir: true,
+          runPresetBuildCommand: false,
+        },
+      });
+      const webRunner = runners.get(WEB_VERIFIER_PLUGIN_NAME)!;
+      const out = (yield* webRunner.run(
+        makeValidWebInput({ repoPath: TrimmedNonEmptyString.make(tmpRoot) }),
+        {
+          env: {},
+          templateRef: "verifier@1",
+          artifacts: fakeB2.handles.artifacts.service,
+          verdicts: fakeVerdicts,
+          secretBindings: {},
+        },
+      )) as ProductionVerifierRunOutput;
+
+      assert.strictEqual(out.blockedReason, "missing_candidate_build");
+      assert.strictEqual(out.observations[0]?.verdict, "blocked");
+      assert.strictEqual(out.observations[0]?.blockedCause, "build_mismatch");
+      // Browser MUST NOT have fallen back to static preset.targetUrl!
+      assert.strictEqual(fakeBrowser.stats().inspectedUrls.length, 0);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "always runs buildCommand cleanly even over stale dist/ and verifies hook-produced build: manifest cleanly (H-8 & N-3)",
+  () => {
+    const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rf-web-clean-rebuild-"));
+    const git = (args: ReadonlyArray<string>): string =>
+      NodeChildProcess.execFileSync("git", [...args], {
+        cwd: tmpRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        },
+      }).trim();
+
+    git(["init", "-b", "main"]);
+    // Build script writes fresh content into dist/index.html
+    NodeFS.writeFileSync(
+      NodePath.join(tmpRoot, "build.mjs"),
+      [
+        'import * as fs from "node:fs";',
+        'fs.mkdirSync("dist", { recursive: true });',
+        'fs.writeFileSync("dist/index.html", "<html><head><title>Fresh</title></head><body><h1>FreshBuild</h1></body></html>");',
+      ].join("\n"),
+    );
+    git(["add", "build.mjs"]);
+    git(["commit", "-m", "add build script"]);
+    const headSha = TrimmedNonEmptyString.make(git(["rev-parse", "HEAD"]));
+
+    // Plant a STALE dist/ directory beforehand to prove H-8 cleans and rebuilds it!
+    NodeFS.mkdirSync(NodePath.join(tmpRoot, "dist"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(tmpRoot, "dist", "index.html"),
+      "<html><body><h1>StaleDist</h1></body></html>",
+    );
+    NodeFS.writeFileSync(NodePath.join(tmpRoot, "dist", "stale.txt"), "stale");
+
+    const fakeB2 = makeFakeB2Layer();
+    const fakeVerdicts = makeFakeVerdictPort({ artifacts: fakeB2.handles.artifacts });
+    const fakeBrowser = makeFakeWebBrowserDriver({
+      inspect: (inspectInput) => ({
+        url: inspectInput.url,
+        httpStatus: 200,
+        title: "Fresh",
+        domHtml: "<html><body><h1>FreshBuild</h1></body></html>",
+        visibleText: "FreshBuild",
+        consoleErrors: [],
+        networkErrors: [],
+        layoutIssues: [],
+        screenshotPng: MINIMAL_PNG_BYTES,
+        elements: {},
+        assertionsExecuted: 1,
+      }),
+    });
+
+    return Effect.gen(function* () {
+      const runners = makeProductionVerifierRunners({
+        enableWeb: true,
+        enableIos: false,
+        enableAndroid: false,
+        web: {
+          browserDriver: fakeBrowser.service,
+          accountProvider: makeFakeWebAccountProvider(),
+          serveImmutableBuildDir: true,
+          runPresetBuildCommand: true,
+        },
+      });
+      const webRunner = runners.get(WEB_VERIFIER_PLUGIN_NAME)!;
+      const hookBuildId = TrimmedNonEmptyString.make(`build:${headSha.slice(0, 12)}:deadbeef1234`);
+      const criterion = makeWebCriterion("crit:web:fresh", "Page renders 'FreshBuild'");
+
+      const out = (yield* webRunner.run(
+        makeValidWebInput({
+          headRevision: headSha,
+          buildId: hookBuildId,
+          repoPath: TrimmedNonEmptyString.make(tmpRoot),
+          preset: {
+            ...VALID_WEB_PRESET,
+            buildCommand: TrimmedNonEmptyString.make("node build.mjs"),
+          },
+          criteria: [criterion],
+        }),
+        {
+          env: {},
+          templateRef: "verifier@1",
+          artifacts: fakeB2.handles.artifacts.service,
+          verdicts: fakeVerdicts,
+          secretBindings: {},
+        },
+      )) as ProductionVerifierRunOutput;
+
+      // H-8: Stale dist/ was removed and freshly rebuilt via `node build.mjs`!
+      assert.isFalse(NodeFS.existsSync(NodePath.join(tmpRoot, "dist", "stale.txt")));
+      assert.include(
+        NodeFS.readFileSync(NodePath.join(tmpRoot, "dist", "index.html"), "utf8"),
+        "FreshBuild",
+      );
+      // N-3: Hook-produced `build:` manifest verified cleanly with ZERO `build_mismatch`!
+      assert.isUndefined(out.blockedReason);
+      assert.strictEqual(out.observations[0]?.verdict, "pass");
+      assert.strictEqual(out.observations[0]?.executed, true);
+    }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           NodeFS.rmSync(tmpRoot, { recursive: true, force: true });

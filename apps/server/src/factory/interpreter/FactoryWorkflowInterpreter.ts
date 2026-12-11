@@ -402,130 +402,151 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
     };
   });
 
+  // N-1: Guard against overlapping in-process `resumeRun` executions on the same runId.
+  const activeResumeRunIds = new Set<string>();
+
   const resumeRun: WorkflowInterpreterPort["Service"]["resumeRun"] = Effect.fn(
     "FactoryWorkflowInterpreter.resumeRun",
   )(function* (runId) {
-    const [row] = yield* readRunById(runId);
-    if (row === undefined) {
+    if (activeResumeRunIds.has(runId)) {
       return yield* new FactoryAuthoringError({
-        reason: "not_found",
-        message: `Interpreted run ${runId} not found.`,
+        reason: "store",
+        message: `concurrent_resume_in_progress: Interpreted run ${runId} is already resuming.`,
       });
     }
+    activeResumeRunIds.add(runId);
 
-    const record = rowToRecord(row);
-    if (isTerminalStatus(record.status)) {
-      return record;
-    }
-
-    // Strictly resolve the exact pinned version (NEVER float to active published pointer!)
-    const pinnedVersionOpt = yield* definitionStore.getVersion(
-      record.pin.projectId,
-      record.pin.workflowId,
-      record.pin.version,
-    );
-    if (Option.isNone(pinnedVersionOpt)) {
-      return yield* new FactoryAuthoringError({
-        reason: "immutable_version",
-        message: `Pinned workflow ${record.pin.workflowId}@${record.pin.version} is missing from definition store.`,
-      });
-    }
-    if (pinnedVersionOpt.value.canonicalSha256 !== record.pin.canonicalSha256) {
-      return yield* new FactoryAuthoringError({
-        reason: "immutable_version",
-        message: `Pinned workflow ${record.pin.workflowId}@${record.pin.version} SHA-256 mismatch (expected ${record.pin.canonicalSha256}, found ${pinnedVersionOpt.value.canonicalSha256}).`,
-      });
-    }
-
-    const pinnedDefinition = decodeJsonUnknown(
-      row.definition_snapshot_json,
-    ) as WorkflowDefinitionV1;
-    // S3-18: Verify definition_snapshot_json canonical SHA-256 matches the pinned immutable digest on resume!
-    const snapshotSha = canonicalDefinitionSha256(pinnedDefinition);
-    if (snapshotSha !== record.pin.canonicalSha256) {
-      return yield* new FactoryAuthoringError({
-        reason: "immutable_version",
-        message: `Persisted definition_snapshot_json SHA-256 mismatch on resume for run ${runId} (expected ${record.pin.canonicalSha256}, computed ${snapshotSha}).`,
-      });
-    }
-
-    if (record.currentNodeId === null) {
-      return record;
-    }
-    const pinnedInput = decodeJsonUnknown(row.input_json) as Schema.Json;
-    const savedContext = decodeJsonUnknown(row.execution_context_json) as PersistedExecutionContext;
-    const hooks = Option.getOrUndefined(hooksOpt);
-
-    // S3-11: When paused inside a fanout, re-enter the fanout node with persisted per-branch cursors so all sibling branches & gates complete!
-    const resumeStartNodeId = savedContext.activeFanOutNodeId ?? record.currentNodeId;
-    const ledgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
-    let resolvedRequestId: FactoryRequestId | undefined;
-    if (Option.isSome(ledgerOpt)) {
-      const corrOpt = yield* ledgerOpt.value
-        .getCorrelationByInterpretedRun(runId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isSome(corrOpt)) {
-        resolvedRequestId = FactoryRequestId.make(corrOpt.value.requestId);
+    return yield* Effect.gen(function* () {
+      const [row] = yield* readRunById(runId);
+      if (row === undefined) {
+        return yield* new FactoryAuthoringError({
+          reason: "not_found",
+          message: `Interpreted run ${runId} not found.`,
+        });
       }
-    }
 
-    const execResult = yield* executor.executeGraph({
-      runId,
-      definition: pinnedDefinition,
-      input: pinnedInput,
-      startNodeId: resumeStartNodeId,
-      ...(resolvedRequestId !== undefined ? { requestId: resolvedRequestId } : {}),
-      initialCompletedNodeIds: record.completedNodeIds,
-      initialOutputs: savedContext.outputs,
-      ...(savedContext.fanOutCursors !== undefined
-        ? { initialFanOutCursors: savedContext.fanOutCursors }
-        : {}),
-      onNodeCheckpoint: (snapshot) =>
-        Clock.currentTimeMillis.pipe(
-          Effect.flatMap((checkpointAtMs) =>
-            persistProgress({
-              runId,
-              status: "running",
-              currentNodeId: snapshot.currentNodeId,
-              completedNodeIds: snapshot.completedNodeIds,
-              outputs: snapshot.outputs,
-              fanOutCursors: snapshot.fanOutCursors,
-              activeFanOutNodeId: snapshot.activeFanOutNodeId,
-              pendingDecisionId: null,
-              failureReason: null,
-              updatedAtMs: checkpointAtMs,
-            }),
+      const record = rowToRecord(row);
+      if (isTerminalStatus(record.status)) {
+        return record;
+      }
+
+      // Strictly resolve the exact pinned version (NEVER float to active published pointer!)
+      const pinnedVersionOpt = yield* definitionStore.getVersion(
+        record.pin.projectId,
+        record.pin.workflowId,
+        record.pin.version,
+      );
+      if (Option.isNone(pinnedVersionOpt)) {
+        return yield* new FactoryAuthoringError({
+          reason: "immutable_version",
+          message: `Pinned workflow ${record.pin.workflowId}@${record.pin.version} is missing from definition store.`,
+        });
+      }
+      if (pinnedVersionOpt.value.canonicalSha256 !== record.pin.canonicalSha256) {
+        return yield* new FactoryAuthoringError({
+          reason: "immutable_version",
+          message: `Pinned workflow ${record.pin.workflowId}@${record.pin.version} SHA-256 mismatch (expected ${record.pin.canonicalSha256}, found ${pinnedVersionOpt.value.canonicalSha256}).`,
+        });
+      }
+
+      const pinnedDefinition = decodeJsonUnknown(
+        row.definition_snapshot_json,
+      ) as WorkflowDefinitionV1;
+      // S3-18: Verify definition_snapshot_json canonical SHA-256 matches the pinned immutable digest on resume!
+      const snapshotSha = canonicalDefinitionSha256(pinnedDefinition);
+      if (snapshotSha !== record.pin.canonicalSha256) {
+        return yield* new FactoryAuthoringError({
+          reason: "immutable_version",
+          message: `Persisted definition_snapshot_json SHA-256 mismatch on resume for run ${runId} (expected ${record.pin.canonicalSha256}, computed ${snapshotSha}).`,
+        });
+      }
+
+      if (record.currentNodeId === null) {
+        return record;
+      }
+      const pinnedInput = decodeJsonUnknown(row.input_json) as Schema.Json;
+      const savedContext = decodeJsonUnknown(
+        row.execution_context_json,
+      ) as PersistedExecutionContext;
+      const hooks = Option.getOrUndefined(hooksOpt);
+
+      // S3-11: When paused inside a fanout, re-enter the fanout node with persisted per-branch cursors so all sibling branches & gates complete!
+      const resumeStartNodeId = savedContext.activeFanOutNodeId ?? record.currentNodeId;
+      const ledgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
+      let resolvedRequestId: FactoryRequestId | undefined;
+      if (Option.isSome(ledgerOpt)) {
+        const corrOpt = yield* ledgerOpt.value
+          .getCorrelationByInterpretedRun(runId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(corrOpt)) {
+          resolvedRequestId = FactoryRequestId.make(corrOpt.value.requestId);
+        }
+      }
+
+      const execResult = yield* executor.executeGraph({
+        runId,
+        definition: pinnedDefinition,
+        input: pinnedInput,
+        startNodeId: resumeStartNodeId,
+        ...(resolvedRequestId !== undefined ? { requestId: resolvedRequestId } : {}),
+        initialCompletedNodeIds: record.completedNodeIds,
+        initialOutputs: savedContext.outputs,
+        ...(savedContext.fanOutCursors !== undefined
+          ? { initialFanOutCursors: savedContext.fanOutCursors }
+          : {}),
+        onNodeCheckpoint: (snapshot) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.flatMap((checkpointAtMs) =>
+              persistProgress({
+                runId,
+                status: "running",
+                currentNodeId: snapshot.currentNodeId,
+                completedNodeIds: snapshot.completedNodeIds,
+                outputs: snapshot.outputs,
+                fanOutCursors: snapshot.fanOutCursors,
+                activeFanOutNodeId: snapshot.activeFanOutNodeId,
+                pendingDecisionId: null,
+                failureReason: null,
+                updatedAtMs: checkpointAtMs,
+              }),
+            ),
           ),
-        ),
-      ...(hooks?.workerProfile !== undefined ? { workerProfile: hooks.workerProfile } : {}),
-      ...(hooks?.stepHandler !== undefined ? { stepHandler: hooks.stepHandler } : {}),
-      ...(hooks?.trustedActionHandler !== undefined
-        ? { trustedActionHandler: hooks.trustedActionHandler }
-        : {}),
-    });
+        ...(hooks?.workerProfile !== undefined ? { workerProfile: hooks.workerProfile } : {}),
+        ...(hooks?.stepHandler !== undefined ? { stepHandler: hooks.stepHandler } : {}),
+        ...(hooks?.trustedActionHandler !== undefined
+          ? { trustedActionHandler: hooks.trustedActionHandler }
+          : {}),
+      });
 
-    const updatedAtMs = yield* Clock.currentTimeMillis;
-    yield* persistProgress({
-      runId,
-      status: execResult.status,
-      currentNodeId: execResult.currentNodeId,
-      completedNodeIds: execResult.completedNodeIds,
-      outputs: execResult.outputs,
-      fanOutCursors: execResult.fanOutCursors,
-      activeFanOutNodeId: execResult.activeFanOutNodeId,
-      pendingDecisionId: execResult.pendingDecisionId,
-      failureReason: execResult.failureReason,
-      updatedAtMs,
-    });
+      const updatedAtMs = yield* Clock.currentTimeMillis;
+      yield* persistProgress({
+        runId,
+        status: execResult.status,
+        currentNodeId: execResult.currentNodeId,
+        completedNodeIds: execResult.completedNodeIds,
+        outputs: execResult.outputs,
+        fanOutCursors: execResult.fanOutCursors,
+        activeFanOutNodeId: execResult.activeFanOutNodeId,
+        pendingDecisionId: execResult.pendingDecisionId,
+        failureReason: execResult.failureReason,
+        updatedAtMs,
+      });
 
-    return {
-      ...record,
-      status: execResult.status,
-      currentNodeId: execResult.currentNodeId,
-      completedNodeIds: execResult.completedNodeIds,
-      updatedAtMs,
-      failureReason: execResult.failureReason,
-    };
+      return {
+        ...record,
+        status: execResult.status,
+        currentNodeId: execResult.currentNodeId,
+        completedNodeIds: execResult.completedNodeIds,
+        updatedAtMs,
+        failureReason: execResult.failureReason,
+      };
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          activeResumeRunIds.delete(runId);
+        }),
+      ),
+    );
   });
 
   const getRunNodePin: WorkflowInterpreterPort["Service"]["getRunNodePin"] = Effect.fn(

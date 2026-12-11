@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto for real git-reading Partial YOLO checks.
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/os for real git-reading Partial YOLO checks.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeOS from "node:os";
 
 /**
  * Partial YOLO safe-path evaluator — exact TypeScript port of `sample-app/factory/yolo_safe.py`
@@ -795,15 +796,24 @@ const execGitBuffer = (
   try {
     return NodeChildProcess.execFileSync(
       "git",
-      ["-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false", ...args],
+      [
+        "--no-replace-objects",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "advice.detachedHead=false",
+        ...args,
+      ],
       {
         cwd: repoPath,
         env: {
           PATH: process.env.PATH ?? "/usr/bin:/bin",
-          HOME: repoPath,
+          HOME: NodeOS.tmpdir(),
           LANG: "C",
           LC_ALL: "C",
+          GIT_NO_REPLACE_OBJECTS: "1",
           GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_TERMINAL_PROMPT: "0",
         },
         timeout: GIT_YOLO_TIMEOUT_MS,
@@ -855,6 +865,13 @@ export const checkYoloSafeGitDiff = (
 
   const usable = usableSafePaths(safePaths);
   if (usable.length === 0) {
+    return failClosed();
+  }
+
+  // N-4: Refuse clearance if ANY `refs/replace/*` object replacement exists in the repo,
+  // preventing a builder with write access to the repo from falsifying git diff/tree checks.
+  const replaceRefsBuf = execGitBuffer(repoPath, ["for-each-ref", "refs/replace/"], 64 * 1024);
+  if (replaceRefsBuf === null || replaceRefsBuf.toString("utf8").trim().length > 0) {
     return failClosed();
   }
 

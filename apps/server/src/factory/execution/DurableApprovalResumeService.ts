@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import { FactoryRunId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -66,6 +67,8 @@ export interface OuterRunSyncPayload {
 export interface DurableApprovalResumeServiceOptions {
   readonly onOuterRunSynced?: (payload: OuterRunSyncPayload) => Effect.Effect<void>;
   readonly now?: () => number;
+  /** Interval in ms between wakeup claim heartbeat refreshes during long `resumeRun` calls (default: 20_000). */
+  readonly claimHeartbeatIntervalMs?: number;
 }
 
 export class DurableApprovalResumeService extends Context.Service<
@@ -108,6 +111,9 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
   const ledger = yield* ExecutionLedgerStore;
   const interpreter = yield* WorkflowInterpreterPort;
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+  // N-1: In-process concurrency guard so overlapping drains never concurrently resume the same run.
+  const inFlightRunIds = new Set<string>();
+  const heartbeatIntervalMs = Math.max(50, Math.floor(options.claimHeartbeatIntervalMs ?? 20_000));
 
   const currentTimeMs = (override?: number): Effect.Effect<number> =>
     override !== undefined
@@ -183,6 +189,7 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
         .claimPendingWakeups({
           claimerId,
           ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
+          ...(inFlightRunIds.size > 0 ? { excludeRunIds: [...inFlightRunIds] } : {}),
           ...(input.limit !== undefined ? { limit: input.limit } : {}),
           ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
           ...(input.staleClaimTtlMs !== undefined
@@ -203,8 +210,43 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
       const outcomes: Array<WakeupExecutionOutcome> = [];
 
       for (const wakeup of claimed) {
-        const resumeExit = yield* Effect.exit(
-          interpreter.resumeRun(FactoryRunId.make(wakeup.interpretedRunId)),
+        // N-1: Double-check in-process guard before resuming in case two claims raced.
+        if (inFlightRunIds.has(wakeup.interpretedRunId)) {
+          continue;
+        }
+        inFlightRunIds.add(wakeup.interpretedRunId);
+
+        const resumeExit = yield* Effect.scoped(
+          Effect.gen(function* () {
+            // N-1: Periodically refresh `claimed_at_ms` while `resumeRun` is executing so long
+            // resumed segments (> 60s) are never falsely treated as stale claims.
+            const refreshClaim = currentTimeMs().pipe(
+              Effect.flatMap((heartbeatNowMs) =>
+                ledger.touchWakeupClaim({
+                  wakeupId: wakeup.wakeupId,
+                  claimerId,
+                  nowMs: heartbeatNowMs,
+                }),
+              ),
+              Effect.asVoid,
+              Effect.ignore,
+            );
+            yield* Effect.forkScoped(
+              Effect.sleep(Duration.millis(heartbeatIntervalMs)).pipe(
+                Effect.andThen(refreshClaim),
+                Effect.forever,
+              ),
+            );
+            return yield* Effect.exit(
+              interpreter.resumeRun(FactoryRunId.make(wakeup.interpretedRunId)),
+            );
+          }),
+        ).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              inFlightRunIds.delete(wakeup.interpretedRunId);
+            }),
+          ),
         );
 
         const nowMs = yield* currentTimeMs(input.nowMs);
