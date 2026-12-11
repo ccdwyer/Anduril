@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   FactoryAuthoringError,
+  FactoryRequestId,
   FactoryRunId,
   type ManagedPromptTemplateId,
   type ProjectId,
@@ -30,6 +31,7 @@ import {
   type InterpretedRunStatus,
 } from "../d/ports/WorkflowInterpreterPort.ts";
 import { WorkflowValidatorPort } from "../d/ports/WorkflowValidatorPort.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import * as ControlFlowExecutor from "./ControlFlowExecutor.ts";
 import * as StepGovernance from "./StepGovernance.ts";
 
@@ -253,7 +255,7 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
     }
 
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
-    const runId = FactoryRunId.make(`interp-run-${NodeCrypto.randomUUID()}`);
+    const runId = input.runId ?? FactoryRunId.make(`interp-run-${NodeCrypto.randomUUID()}`);
     const nodeIds = published.definition.nodes.map((node) => node.nodeId);
     const templatePinsJson = encodeJsonUnknown(published.definition.pinnedTemplates);
     const nodeIdsJson = encodeJsonUnknown(nodeIds);
@@ -323,10 +325,21 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
 
     // 6. Execute declarative graph from entryNodeId with per-node durable checkpointing (S3-18)
     const hooks = Option.getOrUndefined(hooksOpt);
+    const ledgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
+    let resolvedRequestId: FactoryRequestId | undefined = input.requestId;
+    if (resolvedRequestId === undefined && Option.isSome(ledgerOpt)) {
+      const corrOpt = yield* ledgerOpt.value
+        .getCorrelationByInterpretedRun(runId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(corrOpt)) {
+        resolvedRequestId = FactoryRequestId.make(corrOpt.value.requestId);
+      }
+    }
     const execResult = yield* executor.executeGraph({
       runId,
       definition: published.definition,
       input: input.input,
+      ...(resolvedRequestId !== undefined ? { requestId: resolvedRequestId } : {}),
       onNodeCheckpoint: (snapshot) =>
         Clock.currentTimeMillis.pipe(
           Effect.flatMap((checkpointAtMs) =>
@@ -445,12 +458,23 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
 
     // S3-11: When paused inside a fanout, re-enter the fanout node with persisted per-branch cursors so all sibling branches & gates complete!
     const resumeStartNodeId = savedContext.activeFanOutNodeId ?? record.currentNodeId;
+    const ledgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
+    let resolvedRequestId: FactoryRequestId | undefined;
+    if (Option.isSome(ledgerOpt)) {
+      const corrOpt = yield* ledgerOpt.value
+        .getCorrelationByInterpretedRun(runId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(corrOpt)) {
+        resolvedRequestId = FactoryRequestId.make(corrOpt.value.requestId);
+      }
+    }
 
     const execResult = yield* executor.executeGraph({
       runId,
       definition: pinnedDefinition,
       input: pinnedInput,
       startNodeId: resumeStartNodeId,
+      ...(resolvedRequestId !== undefined ? { requestId: resolvedRequestId } : {}),
       initialCompletedNodeIds: record.completedNodeIds,
       initialOutputs: savedContext.outputs,
       ...(savedContext.fanOutCursors !== undefined

@@ -178,7 +178,147 @@ describe("DurableApprovalResumeService", () => {
           assert.fail("Expected wakeup for dec-fail-1 to exist");
         }
         assert.strictEqual(wk.value.status, "failed");
+        assert.strictEqual(wk.value.attemptCount, 1);
       }).pipe(Effect.provide(Layer.mergeAll(sqlite, ledger, interpreter, resumerLayer)));
     }),
+  );
+
+  it.effect(
+    "scopes wakeups by projectId, recovers stale claimed rows after TTL, and bounds retries to maxAttempts (H-9)",
+    () =>
+      Effect.gen(function* () {
+        let attemptsForA = 0;
+        const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const interpreter = Layer.succeed(
+          WorkflowInterpreterPort,
+          WorkflowInterpreterPort.of({
+            startInterpretedRun: () => Effect.die("unused"),
+            resumeRun: (runId) => {
+              if (runId === "interp-a") {
+                attemptsForA += 1;
+                if (attemptsForA < 2) {
+                  return Effect.fail(
+                    new FactoryAuthoringError({
+                      reason: "store",
+                      message: "Transient DB lock",
+                    }),
+                  );
+                }
+              }
+              return Effect.succeed({
+                runId,
+                pin: {
+                  runId,
+                  projectId: ProjectId.make("proj-a"),
+                  workflowId: WorkflowDefId.make("wf-a"),
+                  version: 1,
+                  canonicalSha256: "b".repeat(64) as never,
+                  pinnedTemplates: {},
+                  nodeIds: [WorkflowNodeId.make("gate-1")],
+                  pinnedAtMs: 1_000,
+                },
+                status: "completed",
+                currentNodeId: null,
+                completedNodeIds: [WorkflowNodeId.make("gate-1")],
+                idempotencyKey: "idem-a",
+                startedAtMs: 1_000,
+                updatedAtMs: 5_000,
+                failureReason: null,
+              } satisfies InterpretedRunRecord);
+            },
+            getRunNodePin: () => Effect.succeedNone,
+          }),
+        );
+        const resumerLayer = DurableApprovalResumeService.layer.pipe(
+          Layer.provide(Layer.mergeAll(sqlite, ledger, interpreter)),
+        );
+
+        yield* Effect.gen(function* () {
+          yield* runFactoryExecutionMigrations();
+          const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+          const resumer = yield* DurableApprovalResumeService.DurableApprovalResumeService;
+
+          yield* store.createCorrelation({
+            correlationId: "corr-a",
+            projectId: "proj-a",
+            requestId: "req-a",
+            interpretedRunId: "interp-a",
+            status: "waiting_approval",
+          });
+          yield* store.createCorrelation({
+            correlationId: "corr-b",
+            projectId: "proj-b",
+            requestId: "req-b",
+            interpretedRunId: "interp-b",
+            status: "waiting_approval",
+          });
+
+          yield* resumer.notifyDecisionApproved({
+            decisionId: "dec-a",
+            correlationId: "corr-a",
+            interpretedRunId: "interp-a",
+            gateId: "gate-a",
+            intentRevision: 1,
+            nowMs: 1_000,
+          });
+          yield* resumer.notifyDecisionApproved({
+            decisionId: "dec-b",
+            correlationId: "corr-b",
+            interpretedRunId: "interp-b",
+            gateId: "gate-b",
+            intentRevision: 1,
+            nowMs: 1_000,
+          });
+
+          // Scoped drain for proj-a MUST NOT touch proj-b! First attempt fails transiently.
+          const pass1 = yield* resumer.processPendingWakeups({
+            projectId: "proj-a",
+            claimerId: "worker-a-1",
+            nowMs: 2_000,
+          });
+          assert.strictEqual(pass1.length, 1);
+          assert.strictEqual(pass1[0]!.decisionId, "dec-a");
+          assert.strictEqual(pass1[0]!.status, "failed");
+
+          // Project B wakeup is STILL pending!
+          const wkB = yield* store.getWakeupByDecisionId("dec-b");
+          assert.isTrue(Option.isSome(wkB) && wkB.value.status === "pending");
+
+          // Second attempt for proj-a retries transient failure and succeeds!
+          const pass2 = yield* resumer.processPendingWakeups({
+            projectId: "proj-a",
+            claimerId: "worker-a-2",
+            nowMs: 3_000,
+          });
+          assert.strictEqual(pass2.length, 1);
+          assert.strictEqual(pass2[0]!.status, "completed");
+
+          // Simulate crashed claimer holding proj-b wakeup, then recover after staleClaimTtlMs!
+          const claimedB = yield* store.claimPendingWakeups({
+            claimerId: "crashed-worker",
+            projectId: "proj-b",
+            nowMs: 10_000,
+          });
+          assert.strictEqual(claimedB.length, 1);
+          // Before TTL expires -> not reclaimed
+          const beforeTtl = yield* resumer.processPendingWakeups({
+            projectId: "proj-b",
+            claimerId: "recovery-worker",
+            nowMs: 20_000,
+            staleClaimTtlMs: 60_000,
+          });
+          assert.strictEqual(beforeTtl.length, 0);
+          // After TTL expires -> reclaimed and completed!
+          const afterTtl = yield* resumer.processPendingWakeups({
+            projectId: "proj-b",
+            claimerId: "recovery-worker",
+            nowMs: 80_000,
+            staleClaimTtlMs: 60_000,
+          });
+          assert.strictEqual(afterTtl.length, 1);
+          assert.strictEqual(afterTtl[0]!.status, "completed");
+        }).pipe(Effect.provide(Layer.mergeAll(sqlite, ledger, interpreter, resumerLayer)));
+      }),
   );
 });

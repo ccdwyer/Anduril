@@ -1,12 +1,27 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic ideation session/artifact identifiers and hashes.
 import * as NodeCrypto from "node:crypto";
 
+import {
+  CommandId,
+  CriterionId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryStepId,
+  Sha256Hex,
+  TrimmedNonEmptyString,
+  type CriterionSpec,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 
 import {
   FACTORY_YEET_ACTOR,
@@ -473,6 +488,48 @@ export class IdeationEngine extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const ledgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
+  const verdictsOpt = yield* Effect.serviceOption(VerdictPort);
+  const coordinatorOpt = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
+
+  const syncIntentRevisionAdvance = Effect.fn("IdeationEngine.syncIntentRevisionAdvance")(
+    function* (requestId: string, targetRevision: number, nowMs: number) {
+      const typedRequestId = FactoryRequestId.make(requestId);
+      let effectiveRevision = targetRevision;
+      if (Option.isSome(coordinatorOpt)) {
+        const current = yield* coordinatorOpt.value
+          .currentIntentRevision(typedRequestId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (current !== null) {
+          const advanced = yield* coordinatorOpt.value
+            .advanceIntentRevision({
+              requestId: typedRequestId,
+              expected: current,
+              commandId: CommandId.make(`cmd:ideation-revise:${NodeCrypto.randomUUID()}`),
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (advanced !== null) {
+            effectiveRevision = Math.max(effectiveRevision, advanced);
+          }
+        }
+      }
+      if (Option.isSome(ledgerOpt)) {
+        const corrOpt = yield* ledgerOpt.value
+          .getCorrelationByRequest(requestId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(corrOpt)) {
+          const nextRev = Math.max(corrOpt.value.intentRevision + 1, effectiveRevision);
+          yield* ledgerOpt.value
+            .updateCorrelation(corrOpt.value.correlationId, {
+              intentRevision: nextRev,
+              criteriaHash: null,
+              nowMs,
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+    },
+  );
 
   const mapSqlError = (err: unknown): IdeationError =>
     new IdeationError({
@@ -1359,6 +1416,9 @@ const make = Effect.gen(function* () {
       WHERE session_id = ${input.sessionId}
     `.pipe(Effect.mapError(mapSqlError));
 
+    // H-7: Advance FactoryCoordinator & ExecutionLedgerStore intentRevision on material spec revision.
+    yield* syncIntentRevisionAdvance(session.request_id, nextIntentRevision, nowMs);
+
     return yield* hydrateSession(yield* loadSessionRow(input.sessionId));
   });
 
@@ -1423,7 +1483,71 @@ const make = Effect.gen(function* () {
       WHERE session_id = ${input.sessionId}
     `.pipe(Effect.mapError(mapSqlError));
 
-    return yield* hydrateSession(yield* loadSessionRow(input.sessionId));
+    const refreshed = yield* loadSessionRow(input.sessionId);
+
+    // H-7: Freeze scenario criteria into VerdictPort so live verifiers execute real criteria.
+    if (Option.isSome(verdictsOpt)) {
+      const typedRequestId = FactoryRequestId.make(refreshed.request_id);
+      const typedRev = FactoryIntentRevision.make(refreshed.intent_revision);
+      const specs: ReadonlyArray<CriterionSpec> = input.criteria.map((c) => {
+        const expectation = `${c.title.trim()}: ${c.expectedObservations.join("; ")}`;
+        return {
+          criterionId: CriterionId.make(c.criterionId.trim()),
+          requestId: typedRequestId,
+          intentRevision: typedRev,
+          platform: "web",
+          title: TrimmedNonEmptyString.make(c.title.trim()),
+          expectationText: TrimmedNonEmptyString.make(expectation),
+          textSha256: Sha256Hex.make(
+            NodeCrypto.createHash("sha256").update(expectation).digest("hex"),
+          ),
+          scopeStepIds: [FactoryStepId.make(`step:${c.criterionId.trim()}`)],
+          createdAtMs: nowMs,
+        };
+      });
+      yield* verdictsOpt.value
+        .freezeCriteria({
+          requestId: typedRequestId,
+          intentRevision: typedRev,
+          criteria: specs,
+        })
+        .pipe(Effect.ignore);
+    }
+
+    // H-6 & H-7: Bind specId, criteriaHash, and sticky YOLO/YEET provenance on ExecutionLedgerStore.
+    if (Option.isSome(ledgerOpt)) {
+      const corrOpt = yield* ledgerOpt.value
+        .getCorrelationByRequest(refreshed.request_id)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(corrOpt)) {
+        yield* ledgerOpt.value
+          .updateCorrelation(corrOpt.value.correlationId, {
+            specId: refreshed.session_id,
+            criteriaHash: criteriaSha,
+            nowMs,
+          })
+          .pipe(Effect.ignore);
+        if (
+          refreshed.yolo_enabled === 1 ||
+          refreshed.yeet_enabled === 1 ||
+          refreshed.yolo_built === 1 ||
+          refreshed.yeet_built === 1
+        ) {
+          yield* ledgerOpt.value
+            .markBuiltModes({
+              correlationId: corrOpt.value.correlationId,
+              yoloEnabled: refreshed.yolo_enabled === 1,
+              yeetEnabled: refreshed.yeet_enabled === 1,
+              yoloBuilt: refreshed.yolo_built === 1,
+              yeetBuilt: refreshed.yeet_built === 1,
+              nowMs,
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+    }
+
+    return yield* hydrateSession(refreshed);
   });
 
   const submitScreenshotAnnotations: IdeationEngine["Service"]["submitScreenshotAnnotations"] =
@@ -1578,10 +1702,11 @@ const make = Effect.gen(function* () {
       // Material revision invalidation: submitting screenshot feedback advances intentRevision and
       // moves the session into revise so a new verified build is required before approval!
       if (session !== undefined) {
+        const nextIntentRevision = session.intent_revision + 1;
         yield* sql`
           UPDATE factory_ideation_sessions
           SET
-            intent_revision = ${session.intent_revision + 1},
+            intent_revision = ${nextIntentRevision},
             stage = 'revise',
             frozen_criteria_json = NULL,
             frozen_criteria_sha256 = NULL,
@@ -1589,6 +1714,10 @@ const make = Effect.gen(function* () {
             updated_at_ms = ${nowMs}
           WHERE session_id = ${session.session_id}
         `.pipe(Effect.mapError(mapSqlError));
+        // H-7: Propagate intentRevision bump to FactoryCoordinator & ExecutionLedgerStore.
+        yield* syncIntentRevisionAdvance(input.requestId, nextIntentRevision, nowMs);
+      } else {
+        yield* syncIntentRevisionAdvance(input.requestId, input.intentRevision + 1, nowMs);
       }
 
       const [inserted] = yield* sql<AnnotationRow>`

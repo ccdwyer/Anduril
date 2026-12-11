@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { LeasePort } from "../c1/ports/LeasePort.ts";
+import { YoloYeetModeService } from "../ideation/YoloYeetModeService.ts";
 import {
   ExecutionLedgerStore,
   type CandidateManifestRecord,
@@ -89,6 +90,8 @@ export interface FinalizeCandidateInput {
   readonly testReport?: Schema.Json | null;
   readonly sensitiveClearedBy?: SensitiveClearedBy | null;
   readonly sensitivePaths?: ReadonlyArray<string>;
+  /** Project-configured Partial YOLO safe path globs (used when YOLO mode is active). */
+  readonly yoloSafePaths?: ReadonlyArray<string>;
   readonly requireCommitAdvance?: boolean;
   readonly nowMs?: number;
 }
@@ -298,6 +301,15 @@ const computeLockfileDigest = (
 const make = Effect.gen(function* () {
   const ledger = yield* ExecutionLedgerStore;
   const leasePort = yield* LeasePort;
+  const yoloYeetOpt = yield* Effect.serviceOption(YoloYeetModeService);
+
+  const resolveEnvYoloSafePaths = (): ReadonlyArray<string> => {
+    const raw = process.env.T3CODE_FACTORY_YOLO_SAFE_PATHS ?? "";
+    return raw
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+  };
 
   const prepareSession: WorktreeSessionCoordinator["Service"]["prepareSession"] = Effect.fn(
     "WorktreeSessionCoordinator.prepareSession",
@@ -416,9 +428,16 @@ const make = Effect.gen(function* () {
     }
 
     const finalWorkspacePath = yield* assertContainedPath(input.worktreeRoot, workspacePath);
+    const realWorktreeRoot = yield* Effect.sync(() => {
+      try {
+        return NodeFS.realpathSync(NodePath.resolve(input.worktreeRoot));
+      } catch {
+        return NodePath.resolve(input.worktreeRoot);
+      }
+    });
     const lockfileDigest = yield* computeLockfileDigest(finalWorkspacePath);
 
-    // Best-effort sync of preRunTreeSha & prBranch onto correlation if it already exists
+    // Best-effort sync of workspace/repo/base metadata onto correlation if it already exists
     const corrOpt = yield* ledger.getCorrelationById(input.correlationId).pipe(
       Effect.mapError(
         (err) =>
@@ -429,10 +448,18 @@ const make = Effect.gen(function* () {
       ),
     );
     if (Option.isSome(corrOpt)) {
+      const looksLikeBranchName = !/^[0-9a-fA-F]{40}$/.test(input.baseRef.trim());
       yield* ledger
         .updateCorrelation(input.correlationId, {
           preRunTreeSha: corrOpt.value.preRunTreeSha ?? preRunTreeSha,
           prBranch: branchName,
+          repoPath: corrOpt.value.repoPath ?? repoRoot,
+          worktreeRoot: corrOpt.value.worktreeRoot ?? realWorktreeRoot,
+          workspacePath: finalWorkspacePath,
+          baseSha,
+          ...(corrOpt.value.baseBranch === null && looksLikeBranchName
+            ? { baseBranch: input.baseRef.trim() }
+            : {}),
         })
         .pipe(
           Effect.mapError(
@@ -567,6 +594,59 @@ const make = Effect.gen(function* () {
     const buildId =
       input.buildId?.trim() || `build:${headSha.slice(0, 12)}:${buildDigest.slice(0, 12)}`;
 
+    // 5b. H-5 & H-6: When YoloYeetModeService is mounted, sync sticky YOLO/YEET provenance
+    // and evaluate real git-reading Partial YOLO clearance directly against the git repo.
+    let resolvedSensitiveClearedBy: SensitiveClearedBy | null = input.sensitiveClearedBy ?? null;
+    let resolvedSensitivePaths: ReadonlyArray<string> = input.sensitivePaths ?? [];
+
+    if (Option.isSome(yoloYeetOpt)) {
+      const modeOpt = yield* yoloYeetOpt.value
+        .getModeStateByRequest(input.requestId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(modeOpt)) {
+        const mode = modeOpt.value;
+        if (mode.yoloEnabled || mode.yeetEnabled || mode.yoloBuilt || mode.yeetBuilt) {
+          yield* ledger
+            .markBuiltModes({
+              correlationId: input.correlationId,
+              yoloEnabled: mode.yoloEnabled,
+              yeetEnabled: mode.yeetEnabled,
+              yoloBuilt: mode.yoloEnabled || mode.yoloBuilt,
+              yeetBuilt: mode.yeetEnabled || mode.yeetBuilt,
+              ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+            })
+            .pipe(Effect.ignore);
+        }
+        if (mode.yoloEnabled && input.sensitiveClearedBy === undefined) {
+          const safePaths =
+            input.yoloSafePaths !== undefined ? input.yoloSafePaths : resolveEnvYoloSafePaths();
+          if (safePaths.length > 0) {
+            const gitClearance = yield* yoloYeetOpt.value
+              .evaluatePartialYoloClearanceFromGit({
+                sessionId: mode.sessionId,
+                repoPath: verifiedWorkspacePath,
+                baseSha: input.baseSha,
+                headSha,
+                safePaths,
+                ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            if (gitClearance !== null && gitClearance.cleared) {
+              resolvedSensitiveClearedBy = "yolo";
+              resolvedSensitivePaths =
+                gitClearance.decision.paths.length > 0 ? gitClearance.decision.paths : changedPaths;
+            } else {
+              resolvedSensitiveClearedBy = "none";
+              resolvedSensitivePaths =
+                gitClearance !== null && gitClearance.decision.paths.length > 0
+                  ? gitClearance.decision.paths
+                  : changedPaths;
+            }
+          }
+        }
+      }
+    }
+
     // 6. Persist immutable CandidateManifest into ExecutionLedgerStore
     return yield* ledger
       .recordCandidateManifest({
@@ -587,8 +667,8 @@ const make = Effect.gen(function* () {
         buildDigest,
         changedPaths,
         testReport: input.testReport ?? null,
-        sensitiveClearedBy: input.sensitiveClearedBy ?? null,
-        sensitivePaths: input.sensitivePaths ?? [],
+        sensitiveClearedBy: resolvedSensitiveClearedBy,
+        sensitivePaths: resolvedSensitivePaths,
         status: "committed",
         ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
       })

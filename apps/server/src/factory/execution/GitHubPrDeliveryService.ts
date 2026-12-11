@@ -471,6 +471,23 @@ const make = Effect.gen(function* () {
     // Step 1: Server-side eligibility check BEFORE PR open / push
     const preOpenCheck = yield* assertEligible("pre_pr_open", input);
     const { correlation, manifest } = preOpenCheck;
+
+    // H-4: Refuse repo/baseBranch mismatch against server-persisted correlation binding.
+    if (correlation.repo !== null && correlation.repo !== input.repo) {
+      return yield* new GitHubPrDeliveryError({
+        reason: "eligibility_failed",
+        message: `Refusing PR delivery: repo "${input.repo}" does not match server-bound correlation repo "${correlation.repo}".`,
+        blockingReasons: ["repo_mismatch"],
+      });
+    }
+    if (correlation.baseBranch !== null && correlation.baseBranch !== input.baseBranch) {
+      return yield* new GitHubPrDeliveryError({
+        reason: "eligibility_failed",
+        message: `Refusing PR delivery: baseBranch "${input.baseBranch}" does not match server-bound correlation baseBranch "${correlation.baseBranch}".`,
+        blockingReasons: ["base_branch_mismatch"],
+      });
+    }
+
     const requestMarker = buildRequestMarker(correlation.correlationId, correlation.requestId);
     const prBody = renderFactoryPrBody({
       correlation,
@@ -507,6 +524,8 @@ const make = Effect.gen(function* () {
       const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
       yield* ledger
         .updateCorrelation(correlation.correlationId, {
+          repo: correlation.repo ?? input.repo,
+          baseBranch: correlation.baseBranch ?? input.baseBranch,
           prNumber: existingMerged.prNumber,
           prUrl: existingMerged.prUrl,
           prBranch: manifest.branchName,
@@ -583,6 +602,8 @@ const make = Effect.gen(function* () {
     // Record open PR identity durably before merge attempt
     yield* ledger
       .updateCorrelation(correlation.correlationId, {
+        repo: correlation.repo ?? input.repo,
+        baseBranch: correlation.baseBranch ?? input.baseBranch,
         prNumber: activePr.prNumber,
         prUrl: activePr.prUrl,
         prBranch: manifest.branchName,
@@ -624,6 +645,8 @@ const make = Effect.gen(function* () {
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
     yield* ledger
       .updateCorrelation(correlation.correlationId, {
+        repo: correlation.repo ?? input.repo,
+        baseBranch: correlation.baseBranch ?? input.baseBranch,
         prNumber: activePr.prNumber,
         prUrl: activePr.prUrl,
         prBranch: manifest.branchName,

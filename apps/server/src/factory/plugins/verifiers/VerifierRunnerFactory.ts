@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto/path to synthesize non-persisting capture verdict IDs and resolve candidate dist/ dirs.
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/path to run validated preset builds, synthesize capture IDs, and resolve candidate dist/ dirs.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
@@ -369,8 +370,12 @@ export interface ProductionWebRunnerOptions {
   readonly targetInspector?: WebTargetInspector["Service"];
   /** When no custom `browserDriver` is provided, defaults to `true` (Playwright Chromium). */
   readonly preferPlaywright?: boolean;
-  /** When `true`, automatically verifies & serves `<repoPath>/dist` on `127.0.0.1:0` when present. */
+  /** When `true` (default), automatically verifies & serves the candidate's immutable build output dir on `127.0.0.1:0` when present (`H-8`). */
   readonly serveImmutableBuildDir?: boolean;
+  /** Relative build output directory inside the leased worktree (default: `"dist"`). */
+  readonly buildOutputDir?: string;
+  /** When `true`, executes the validated preset `buildCommand` inside the leased worktree if the build output dir is not yet populated (`H-8`). */
+  readonly runPresetBuildCommand?: boolean;
   readonly evaluator?: WebCriterionEvaluator;
   readonly markEvaluator?: WebMarkEvaluator;
   readonly marksResolver?: (
@@ -426,6 +431,75 @@ export interface ProductionVerifierRunners {
   readonly get: (pluginName: string) => VerifierPluginRunner | undefined;
 }
 
+const ALLOWED_WEB_BUILD_BINARIES = new Set(["pnpm", "npm", "yarn", "bun", "npx", "node", "vite"]);
+const SHELL_META_RE = /[;&|`$<>()\\\n\r]/;
+const WEB_BUILD_TIMEOUT_MS = 180_000;
+
+const parseSafeBuildArgv = (
+  command: string,
+): { readonly binary: string; readonly args: ReadonlyArray<string> } | null => {
+  const trimmed = command.trim();
+  if (trimmed.length === 0 || trimmed === "true" || SHELL_META_RE.test(trimmed)) {
+    return null;
+  }
+  const parts = trimmed.split(/\s+/).filter((part) => part.length > 0);
+  const binary = parts[0];
+  if (binary === undefined || !ALLOWED_WEB_BUILD_BINARIES.has(binary)) {
+    return null;
+  }
+  return { binary, args: parts.slice(1) };
+};
+
+const buildWebBuildEnv = (repoPath: string): NodeJS.ProcessEnv => ({
+  PATH: process.env.PATH ?? "/usr/bin:/bin",
+  HOME: repoPath,
+  TMPDIR: process.env.TMPDIR ?? "/tmp",
+  NODE_ENV: "production",
+  CI: "1",
+});
+
+const runValidatedPresetBuild = (
+  repoPath: string,
+  buildCommand: string,
+): Effect.Effect<{ readonly ok: true } | { readonly ok: false; readonly detail: string }> => {
+  const parsed = parseSafeBuildArgv(buildCommand);
+  if (parsed === null) {
+    return Effect.succeed({
+      ok: false as const,
+      detail: `Refusing unsafe or unsupported preset buildCommand "${buildCommand}".`,
+    });
+  }
+  const env = buildWebBuildEnv(repoPath);
+  return Effect.callback((resume) => {
+    const child = NodeChildProcess.execFile(
+      parsed.binary,
+      [...parsed.args],
+      {
+        cwd: repoPath,
+        env,
+        timeout: WEB_BUILD_TIMEOUT_MS,
+        maxBuffer: 8 * 1024 * 1024,
+        encoding: "utf8",
+      },
+      (error, _stdout, stderr) => {
+        if (error === null) {
+          resume(Effect.succeed({ ok: true as const }));
+          return;
+        }
+        resume(
+          Effect.succeed({
+            ok: false as const,
+            detail: `Preset buildCommand "${buildCommand}" failed: ${(stderr ?? error.message).trim().slice(0, 500)}`,
+          }),
+        );
+      },
+    );
+    return Effect.sync(() => {
+      child.kill("SIGTERM");
+    });
+  });
+};
+
 const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): VerifierPluginRunner => {
   const webOpts = options.web ?? {};
   const browserDriver =
@@ -459,15 +533,56 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
 
       let candidateBuildDir: string | undefined;
       let candidateBuildDigest: string | undefined;
-      if (webOpts.serveImmutableBuildDir === true) {
-        const distDir = NodePath.join(runInput.repoPath, "dist");
-        const digestInfo = yield* Effect.tryPromise({
-          try: () => computeBuildDirectoryDigest(distDir),
-          catch: () => null,
-        }).pipe(Effect.orElseSucceed(() => null));
-        if (digestInfo !== null) {
-          candidateBuildDir = distDir;
-          candidateBuildDigest = digestInfo.digest;
+      if (webOpts.serveImmutableBuildDir !== false) {
+        const presetRecord = runInput.preset as unknown as Record<string, unknown>;
+        const rawOutputDir =
+          typeof presetRecord.buildOutputDir === "string" &&
+          presetRecord.buildOutputDir.trim().length > 0
+            ? presetRecord.buildOutputDir.trim()
+            : webOpts.buildOutputDir?.trim() || "dist";
+        const resolvedRepoRoot = NodePath.resolve(runInput.repoPath);
+        const resolvedBuildDir = NodePath.resolve(resolvedRepoRoot, rawOutputDir);
+        const isContained =
+          resolvedBuildDir !== resolvedRepoRoot &&
+          resolvedBuildDir.startsWith(`${resolvedRepoRoot}${NodePath.sep}`);
+
+        if (isContained) {
+          let digestInfo = yield* Effect.tryPromise({
+            try: () => computeBuildDirectoryDigest(resolvedBuildDir),
+            catch: () => null,
+          }).pipe(Effect.orElseSucceed(() => null));
+
+          if (
+            digestInfo === null &&
+            webOpts.runPresetBuildCommand === true &&
+            runInput.preset.buildCommand.trim().length > 0
+          ) {
+            const buildRes = yield* runValidatedPresetBuild(
+              resolvedRepoRoot,
+              runInput.preset.buildCommand,
+            );
+            if (!buildRes.ok) {
+              return makeBlockedRunOutput(
+                WEB_VERIFIER_MANIFEST,
+                "web",
+                runInput,
+                ctx,
+                "missing_candidate_manifest",
+                "build_mismatch",
+                buildRes.detail,
+                recordedAtMs,
+              );
+            }
+            digestInfo = yield* Effect.tryPromise({
+              try: () => computeBuildDirectoryDigest(resolvedBuildDir),
+              catch: () => null,
+            }).pipe(Effect.orElseSucceed(() => null));
+          }
+
+          if (digestInfo !== null) {
+            candidateBuildDir = resolvedBuildDir;
+            candidateBuildDigest = digestInfo.digest;
+          }
         }
       }
 

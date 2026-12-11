@@ -518,6 +518,10 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
                 enableWeb: webVerifierFlag !== "0",
                 enableIos: iosVerifierFlag === "1",
                 enableAndroid: androidVerifierFlag === "1",
+                web: {
+                  serveImmutableBuildDir: true,
+                  runPresetBuildCommand: true,
+                },
               }).verifierRunners
             : [];
       const defaultRunners = new Map<string, VerifierLauncher.VerifierPluginRunner>(

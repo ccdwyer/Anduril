@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:path for server-side worktree root derivation.
+import * as NodePath from "node:path";
+
 import {
   FactoryRequestId,
   ProjectId,
@@ -53,8 +56,10 @@ export interface GetCandidateManifestRpcInput {
 
 export interface DeliverMergedPrRpcInput {
   readonly correlationId: string;
-  readonly repo: string;
-  readonly baseBranch: string;
+  /** Optional assertion checked against server-persisted correlation.repo; never trusted as source of truth. */
+  readonly repo?: string;
+  /** Optional assertion checked against server-persisted correlation.baseBranch; never trusted as source of truth. */
+  readonly baseBranch?: string;
   readonly title: string;
   readonly summary: string;
   readonly decisionId: SteeringDecisionId;
@@ -67,13 +72,32 @@ export interface DeliverMergedPrRpcInput {
 
 export interface RevertRunRpcInput {
   readonly sourceCorrelationId: string;
-  readonly repo: string;
-  readonly repoPath: string;
-  readonly worktreeRoot: string;
-  readonly baseBranch: string;
+  /** Optional assertion checked against server-persisted correlation.repo; never trusted as source of truth. */
+  readonly repo?: string;
+  /** Optional assertion checked against server-persisted correlation.repoPath; never trusted as source of truth. */
+  readonly repoPath?: string;
+  /** Optional assertion checked against server-persisted correlation.worktreeRoot; never trusted as source of truth. */
+  readonly worktreeRoot?: string;
+  /** Optional assertion checked against server-persisted correlation.baseBranch; never trusted as source of truth. */
+  readonly baseBranch?: string;
   readonly reason: string;
+  /** Optional assertion checked against server-persisted correlation.sourceLandedShas; never trusted as source of truth. */
   readonly sourceLandedShas?: ReadonlyArray<string>;
   readonly revertMergeMethod?: ExecutionMergeMethod;
+}
+
+export interface ServerProjectWorkspaceBinding {
+  readonly repo?: string | null;
+  readonly repoPath?: string | null;
+  readonly worktreeRoot?: string | null;
+  readonly baseBranch?: string | null;
+}
+
+export interface ExecutionRpcOptions {
+  /** Server-configured project workspace lookup used when correlation fields need project defaults (never client-supplied). */
+  readonly resolveProjectWorkspace?: (
+    projectId: string,
+  ) => Effect.Effect<ServerProjectWorkspaceBinding | null>;
 }
 
 export interface ResumeApprovedRunsRpcInput {
@@ -111,12 +135,28 @@ export class ExecutionRpc extends Context.Service<
   }
 >()("t3/factory/execution/ExecutionRpc") {}
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOptions = {}) {
   const roles = yield* ProjectRolePort;
   const ledger = yield* ExecutionLedgerStore;
   const prDelivery = yield* GitHubPrDeliveryService;
   const revertService = yield* ApplicationRevertService;
   const resumeService = yield* DurableApprovalResumeService;
+
+  const assertOptionalClientMatch = (
+    field: string,
+    clientValue: string | undefined,
+    serverValue: string,
+  ): Effect.Effect<void, ExecutionRpcError> => {
+    if (clientValue !== undefined && clientValue.trim() !== serverValue) {
+      return Effect.fail(
+        new ExecutionRpcError({
+          reason: "not_permitted",
+          message: `Client-supplied ${field} does not match server-bound correlation ${field}.`,
+        }),
+      );
+    }
+    return Effect.void;
+  };
 
   const resolveAuthenticatedActor = Effect.fn("ExecutionRpc.resolveAuthenticatedActor")(function* (
     session: ProjectRoleSession,
@@ -343,18 +383,36 @@ const make = Effect.gen(function* () {
       });
     }
 
+    const correlation = corrOpt.value;
     const principal = yield* assertProjectAndRequestAccess({
       session,
-      projectId: corrOpt.value.projectId,
-      requestId: corrOpt.value.requestId,
+      projectId: correlation.projectId,
+      requestId: correlation.requestId,
       action: "approve",
     });
+
+    // H-4: Derive repo & baseBranch strictly from server-persisted ledger/project binding;
+    // NEVER trust client-supplied repo or baseBranch!
+    const projectBinding =
+      options.resolveProjectWorkspace !== undefined
+        ? yield* options.resolveProjectWorkspace(correlation.projectId)
+        : null;
+    const serverRepo = (correlation.repo ?? projectBinding?.repo ?? "").trim();
+    const serverBaseBranch = (correlation.baseBranch ?? projectBinding?.baseBranch ?? "").trim();
+    if (serverRepo.length === 0 || serverBaseBranch.length === 0) {
+      return yield* new ExecutionRpcError({
+        reason: "invalid_input",
+        message: `Correlation ${correlation.correlationId} is missing server-bound repo or baseBranch.`,
+      });
+    }
+    yield* assertOptionalClientMatch("repo", input.repo, serverRepo);
+    yield* assertOptionalClientMatch("baseBranch", input.baseBranch, serverBaseBranch);
 
     const delivery = yield* prDelivery
       .deliverMergedPr({
         correlationId: input.correlationId,
-        repo: input.repo,
-        baseBranch: input.baseBranch,
+        repo: serverRepo,
+        baseBranch: serverBaseBranch,
         title: input.title,
         summary: input.summary,
         decisionId: input.decisionId,
@@ -407,23 +465,83 @@ const make = Effect.gen(function* () {
         });
       }
 
+      const correlation = corrOpt.value;
       yield* assertProjectAccess({
         session,
-        projectId: ProjectId.make(corrOpt.value.projectId),
+        projectId: ProjectId.make(correlation.projectId),
         action: "manage_fleet",
       });
+
+      // H-4: Derive repo, repoPath, worktreeRoot, baseBranch, and sourceLandedShas strictly from
+      // server-persisted ledger/manifest/project config; NEVER trust client-supplied paths or SHAs!
+      const projectBinding =
+        options.resolveProjectWorkspace !== undefined
+          ? yield* options.resolveProjectWorkspace(correlation.projectId)
+          : null;
+      const manifestOpt = yield* ledger
+        .getLatestCandidateManifest(correlation.correlationId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const derivedWorktreeRoot =
+        correlation.worktreeRoot ??
+        projectBinding?.worktreeRoot ??
+        (Option.isSome(manifestOpt) ? NodePath.dirname(manifestOpt.value.workspacePath) : null);
+
+      const serverRepo = (correlation.repo ?? projectBinding?.repo ?? "").trim();
+      const serverRepoPath = (correlation.repoPath ?? projectBinding?.repoPath ?? "").trim();
+      const serverWorktreeRoot = (derivedWorktreeRoot ?? "").trim();
+      const serverBaseBranch = (correlation.baseBranch ?? projectBinding?.baseBranch ?? "").trim();
+
+      if (
+        serverRepo.length === 0 ||
+        serverRepoPath.length === 0 ||
+        serverWorktreeRoot.length === 0 ||
+        serverBaseBranch.length === 0
+      ) {
+        return yield* new ExecutionRpcError({
+          reason: "invalid_input",
+          message: `Correlation ${correlation.correlationId} is missing server-bound repo, repoPath, worktreeRoot, or baseBranch for revert.`,
+        });
+      }
+
+      yield* assertOptionalClientMatch("repo", input.repo, serverRepo);
+      yield* assertOptionalClientMatch(
+        "repoPath",
+        input.repoPath !== undefined ? NodePath.resolve(input.repoPath) : undefined,
+        NodePath.resolve(serverRepoPath),
+      );
+      yield* assertOptionalClientMatch(
+        "worktreeRoot",
+        input.worktreeRoot !== undefined ? NodePath.resolve(input.worktreeRoot) : undefined,
+        NodePath.resolve(serverWorktreeRoot),
+      );
+      yield* assertOptionalClientMatch("baseBranch", input.baseBranch, serverBaseBranch);
+
+      const serverSourceLandedShas = correlation.sourceLandedShas;
+      if (input.sourceLandedShas !== undefined) {
+        const clientShas = input.sourceLandedShas;
+        const matches =
+          clientShas.length === serverSourceLandedShas.length &&
+          clientShas.every((sha, idx) => sha === serverSourceLandedShas[idx]);
+        if (!matches) {
+          return yield* new ExecutionRpcError({
+            reason: "not_permitted",
+            message:
+              "Client-supplied sourceLandedShas do not match server-bound correlation sourceLandedShas.",
+          });
+        }
+      }
 
       const revert = yield* revertService
         .revertRun({
           session,
           sourceCorrelationId: input.sourceCorrelationId,
-          repo: input.repo,
-          repoPath: input.repoPath,
-          worktreeRoot: input.worktreeRoot,
-          baseBranch: input.baseBranch,
+          repo: serverRepo,
+          repoPath: serverRepoPath,
+          worktreeRoot: serverWorktreeRoot,
+          baseBranch: serverBaseBranch,
           reason: input.reason,
-          ...(input.sourceLandedShas !== undefined
-            ? { sourceLandedShas: input.sourceLandedShas }
+          ...(serverSourceLandedShas.length > 0
+            ? { sourceLandedShas: serverSourceLandedShas }
             : {}),
           ...(input.revertMergeMethod !== undefined
             ? { revertMergeMethod: input.revertMergeMethod }
@@ -459,8 +577,10 @@ const make = Effect.gen(function* () {
       action: "manage_fleet",
     });
 
+    // H-9: Scope wakeup claiming strictly to the authorized input.projectId!
     const outcomes = yield* resumeService
       .processPendingWakeups({
+        projectId: input.projectId,
         ...(input.claimerId !== undefined ? { claimerId: input.claimerId } : {}),
         ...(input.limit !== undefined ? { limit: input.limit } : {}),
       })
@@ -486,6 +606,18 @@ const make = Effect.gen(function* () {
   });
 });
 
+export const layerWith = (
+  options: ExecutionRpcOptions = {},
+): Layer.Layer<
+  ExecutionRpc,
+  never,
+  | ProjectRolePort
+  | ExecutionLedgerStore
+  | GitHubPrDeliveryService
+  | ApplicationRevertService
+  | DurableApprovalResumeService
+> => Layer.effect(ExecutionRpc, make(options));
+
 export const layer: Layer.Layer<
   ExecutionRpc,
   never,
@@ -494,4 +626,4 @@ export const layer: Layer.Layer<
   | GitHubPrDeliveryService
   | ApplicationRevertService
   | DurableApprovalResumeService
-> = Layer.effect(ExecutionRpc, make);
+> = layerWith();

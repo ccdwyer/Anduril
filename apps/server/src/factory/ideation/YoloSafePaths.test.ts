@@ -343,9 +343,16 @@ describe("YoloSafePaths", () => {
     assert.strictEqual(oversized.note, NOT_CHECKED);
   });
 
-  it("supports globMatch case-insensitivity and single-segment matching", () => {
+  it("supports globMatch Unicode case-insensitivity (u-flag) and fails closed on empty baseFiles", () => {
     assert.isTrue(globMatch("*.config.*", "src/sub/FOO.CONFIG.JS"));
     assert.isTrue(globMatch("**/plugins/**", "apps/mobile/plugins/custom.js"));
     assert.isFalse(globMatch("config/**", "src/config/local.ts"));
+    // M-1: Unicode case-folding (Latin long s U+017F, Kelvin sign U+212A) MUST match sensitive globs!
+    assert.isTrue(globMatch("**/plugins/**", "src/plugin\u017f/x.js"));
+    assert.isTrue(globMatch("package.json", "pac\u212aage.json"));
+    // H-5: Empty baseFiles MUST fail closed!
+    const emptyBase = evaluateYoloSafeBase([], ["src/**"]);
+    assert.isFalse(emptyBase.ok);
+    assert.strictEqual(emptyBase.note, NOT_CHECKED);
   });
 });

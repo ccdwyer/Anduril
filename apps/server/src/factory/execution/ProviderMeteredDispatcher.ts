@@ -1,7 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic dispatch and settlement keys.
 import * as NodeCrypto from "node:crypto";
 
-import { FactoryAuthoringError, FactoryRequestId, ProjectId } from "@t3tools/contracts";
+import {
+  FactoryAuthoringError,
+  FactoryRequestId,
+  FactoryStepId,
+  ProjectId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -10,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { LeasePort } from "../c1/ports/LeasePort.ts";
 import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
 import type { StepHandler } from "../interpreter/ControlFlowExecutor.ts";
 import {
@@ -23,11 +29,12 @@ import {
   buildSchemaRepairPrompt,
   validateStepOutputWithSchema,
 } from "./StepOutputContract.ts";
+import { WorktreeSessionCoordinator } from "./WorktreeSessionCoordinator.ts";
 
 const SUPPORTED_EXECUTION_PROVIDERS = ["claude", "codex", "grok", "gemini"] as const;
 export type SupportedExecutionProvider = (typeof SUPPORTED_EXECUTION_PROVIDERS)[number];
 
-const TARIFF_TABLE_VERSION = "2026-12-10-v1";
+const TARIFF_TABLE_VERSION = "2026-12-11-v2";
 
 export interface ProviderModelTariff {
   readonly providerFamily: SupportedExecutionProvider;
@@ -40,10 +47,27 @@ export interface ProviderModelTariff {
 
 /**
  * Pinned fallback tariff table for all 4 execution providers (`claude`, `codex`, `grok`, `gemini`).
+ * Covers current model generations across each family while keeping unknown arbitrary models fail-closed.
  * Used whenever the provider transport does not emit authoritative `providerReportedCostUsd`.
  */
 const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
   // Anthropic Claude
+  {
+    providerFamily: "claude",
+    modelPrefix: "claude-fable-5-2",
+    inputUsdPer1M: 15.0,
+    outputUsdPer1M: 75.0,
+    cachedInputUsdPer1M: 1.5,
+    fallbackTurnEstimateUsd: 0.25,
+  },
+  {
+    providerFamily: "claude",
+    modelPrefix: "claude-fable-5-1",
+    inputUsdPer1M: 15.0,
+    outputUsdPer1M: 75.0,
+    cachedInputUsdPer1M: 1.5,
+    fallbackTurnEstimateUsd: 0.25,
+  },
   {
     providerFamily: "claude",
     modelPrefix: "claude-opus-4",
@@ -54,7 +78,7 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
   },
   {
     providerFamily: "claude",
-    modelPrefix: "claude-sonnet-4",
+    modelPrefix: "claude-sonnet-",
     inputUsdPer1M: 3.0,
     outputUsdPer1M: 15.0,
     cachedInputUsdPer1M: 0.3,
@@ -62,13 +86,29 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
   },
   {
     providerFamily: "claude",
-    modelPrefix: "claude-haiku-4",
+    modelPrefix: "claude-haiku-",
     inputUsdPer1M: 0.8,
     outputUsdPer1M: 4.0,
     cachedInputUsdPer1M: 0.08,
     fallbackTurnEstimateUsd: 0.02,
   },
   // OpenAI Codex (ChatGPT)
+  {
+    providerFamily: "codex",
+    modelPrefix: "gpt-6.2-astra",
+    inputUsdPer1M: 5.0,
+    outputUsdPer1M: 20.0,
+    cachedInputUsdPer1M: 1.25,
+    fallbackTurnEstimateUsd: 0.12,
+  },
+  {
+    providerFamily: "codex",
+    modelPrefix: "gpt-6-astra",
+    inputUsdPer1M: 4.0,
+    outputUsdPer1M: 16.0,
+    cachedInputUsdPer1M: 1.0,
+    fallbackTurnEstimateUsd: 0.1,
+  },
   {
     providerFamily: "codex",
     modelPrefix: "gpt-5.3-codex",
@@ -83,6 +123,14 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 1.5,
     outputUsdPer1M: 6.0,
     cachedInputUsdPer1M: 0.375,
+    fallbackTurnEstimateUsd: 0.05,
+  },
+  {
+    providerFamily: "codex",
+    modelPrefix: "gpt-5.",
+    inputUsdPer1M: 1.5,
+    outputUsdPer1M: 10.0,
+    cachedInputUsdPer1M: 0.25,
     fallbackTurnEstimateUsd: 0.05,
   },
   {
@@ -110,7 +158,31 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     cachedInputUsdPer1M: 0.125,
     fallbackTurnEstimateUsd: 0.02,
   },
+  {
+    providerFamily: "grok",
+    modelPrefix: "grok-",
+    inputUsdPer1M: 3.0,
+    outputUsdPer1M: 15.0,
+    cachedInputUsdPer1M: 0.75,
+    fallbackTurnEstimateUsd: 0.08,
+  },
   // Google Gemini
+  {
+    providerFamily: "gemini",
+    modelPrefix: "gemini-4-neon",
+    inputUsdPer1M: 2.5,
+    outputUsdPer1M: 15.0,
+    cachedInputUsdPer1M: 0.625,
+    fallbackTurnEstimateUsd: 0.08,
+  },
+  {
+    providerFamily: "gemini",
+    modelPrefix: "gemini-4-",
+    inputUsdPer1M: 2.5,
+    outputUsdPer1M: 15.0,
+    cachedInputUsdPer1M: 0.625,
+    fallbackTurnEstimateUsd: 0.08,
+  },
   {
     providerFamily: "gemini",
     modelPrefix: "gemini-3-pro",
@@ -118,6 +190,14 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     outputUsdPer1M: 12.0,
     cachedInputUsdPer1M: 0.5,
     fallbackTurnEstimateUsd: 0.06,
+  },
+  {
+    providerFamily: "gemini",
+    modelPrefix: "gemini-3-",
+    inputUsdPer1M: 1.5,
+    outputUsdPer1M: 10.0,
+    cachedInputUsdPer1M: 0.375,
+    fallbackTurnEstimateUsd: 0.05,
   },
   {
     providerFamily: "gemini",
@@ -269,6 +349,7 @@ export class ProviderDispatchError extends Schema.TaggedError<ProviderDispatchEr
       "unsupported_provider",
       "pricing_unknown",
       "budget_cap_reached",
+      "workspace_not_leased",
       "timed_out",
       "interrupted",
       "provider_failed",
@@ -329,6 +410,13 @@ export interface InterpreterStepHookOptions {
   readonly defaultModel: string;
   readonly defaultTimeoutMs?: number;
   readonly resolveWorkspacePath?: (runId: string) => Effect.Effect<string | null>;
+  /** Fail closed (`workspace_not_leased`) if no isolated worktree is leased (default: true). */
+  readonly requireLeasedWorkspace?: boolean;
+  readonly worktreeCoordinator?: WorktreeSessionCoordinator["Service"];
+  readonly leasePort?: LeasePort["Service"];
+  readonly defaultWorktreeRoot?: string;
+  readonly defaultBaseRef?: string;
+  readonly defaultRepoPath?: string;
 }
 
 export class ProviderMeteredDispatcher extends Context.Service<
@@ -366,6 +454,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   const ledger = yield* ExecutionLedgerStore;
   const budget = yield* BudgetEnforcementPort;
   const transport = yield* AgentTurnTransportPort;
+  const ambientWorktreeOpt = yield* Effect.serviceOption(WorktreeSessionCoordinator);
+  const ambientLeaseOpt = yield* Effect.serviceOption(LeasePort);
 
   const defaultTimeoutMs = Math.max(100, options.defaultTimeoutMs ?? 300_000);
   const currentTimeMs = (): Effect.Effect<number> =>
@@ -806,10 +896,83 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         const requestId = FactoryRequestId.make(
           Option.isSome(corrOpt) ? corrOpt.value.requestId : `req:run:${context.runId}`,
         );
-        const workspacePath =
+        const corr = Option.getOrUndefined(corrOpt);
+        const worktreeCoordinator =
+          hookOptions.worktreeCoordinator ?? Option.getOrUndefined(ambientWorktreeOpt);
+        const leasePort = hookOptions.leasePort ?? Option.getOrUndefined(ambientLeaseOpt);
+
+        let workspacePath =
           hookOptions.resolveWorkspacePath !== undefined
             ? yield* hookOptions.resolveWorkspacePath(context.runId)
-            : null;
+            : (corr?.workspacePath ?? null);
+
+        if ((workspacePath === null || workspacePath.trim().length === 0) && corr !== undefined) {
+          const latestManifestOpt = yield* ledger
+            .getLatestCandidateManifest(corr.correlationId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isSome(latestManifestOpt)) {
+            workspacePath = latestManifestOpt.value.workspacePath;
+          }
+        }
+
+        let preparedBaseSha: string | null = corr?.baseSha ?? null;
+        let preparedBranchName: string | null = corr?.prBranch ?? null;
+        let preparedWorktreeRoot: string | null =
+          corr?.worktreeRoot ?? hookOptions.defaultWorktreeRoot ?? null;
+        let preparedLockfileDigest: string | undefined;
+
+        // C-1 & C-2: Automatically prepare isolated worktree session BEFORE dispatching builder
+        // when WorktreeSessionCoordinator is mounted and repo/baseRef are bound on the correlation.
+        if (
+          (workspacePath === null || workspacePath.trim().length === 0) &&
+          worktreeCoordinator !== undefined
+        ) {
+          const repoPath = corr?.repoPath ?? hookOptions.defaultRepoPath ?? null;
+          const baseRef = corr?.baseBranch ?? corr?.baseSha ?? hookOptions.defaultBaseRef ?? null;
+          if (
+            repoPath !== null &&
+            repoPath.trim().length > 0 &&
+            preparedWorktreeRoot !== null &&
+            preparedWorktreeRoot.trim().length > 0 &&
+            baseRef !== null &&
+            baseRef.trim().length > 0
+          ) {
+            const prepared = yield* worktreeCoordinator
+              .prepareSession({
+                repoPath,
+                worktreeRoot: preparedWorktreeRoot,
+                correlationId,
+                baseRef,
+                ...(preparedBranchName !== null ? { branchName: preparedBranchName } : {}),
+              })
+              .pipe(
+                Effect.mapError(
+                  (err) =>
+                    new FactoryAuthoringError({
+                      reason: "store",
+                      message: `Failed preparing isolated worktree session for run ${context.runId}: ${err.message}`,
+                    }),
+                ),
+              );
+            workspacePath = prepared.workspacePath;
+            preparedBaseSha = prepared.baseSha;
+            preparedBranchName = prepared.branchName;
+            preparedLockfileDigest = prepared.lockfileDigest;
+          }
+        }
+
+        // C-2: Fail closed with `workspace_not_leased` if no isolated worktree is leased.
+        // NEVER fall back to project root or process.cwd().
+        if (
+          (hookOptions.requireLeasedWorkspace ?? true) &&
+          (workspacePath === null || workspacePath.trim().length === 0)
+        ) {
+          return yield* new FactoryAuthoringError({
+            reason: "store",
+            message: `workspace_not_leased: Refusing to dispatch step "${context.node.nodeId}" for run ${context.runId} without an active leased worktree workspace.`,
+          });
+        }
+
         const timeoutMs =
           context.node.budget?.maxDurationMs ?? hookOptions.defaultTimeoutMs ?? defaultTimeoutMs;
 
@@ -835,6 +998,63 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               }),
           ),
         );
+
+        // C-1: Finalize CandidateManifest after builder step commits inside the leased worktree.
+        if (
+          worktreeCoordinator !== undefined &&
+          leasePort !== undefined &&
+          workspacePath !== null &&
+          workspacePath.trim().length > 0 &&
+          preparedWorktreeRoot !== null &&
+          preparedBaseSha !== null &&
+          preparedBranchName !== null
+        ) {
+          const typedStepId = FactoryStepId.make(context.node.nodeId);
+          const stepLeaseOpt = yield* leasePort
+            .getActiveLease(typedStepId, requestId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          const activeLease = Option.isSome(stepLeaseOpt)
+            ? stepLeaseOpt.value
+            : (yield* leasePort
+                .listLeases({ projectId, requestId, activeOnly: true })
+                .pipe(Effect.orElseSucceed(() => [])))[0];
+
+          if (activeLease !== undefined) {
+            yield* worktreeCoordinator
+              .finalizeCandidate({
+                worktreeRoot: preparedWorktreeRoot,
+                workspacePath,
+                correlationId,
+                projectId,
+                requestId,
+                runId: context.runId,
+                stepId: activeLease.stepId,
+                attemptId: activeLease.attemptId,
+                workerId: activeLease.workerId,
+                leaseId: activeLease.leaseId,
+                leaseFence: activeLease.fenceToken,
+                baseSha: preparedBaseSha,
+                branchName: preparedBranchName,
+                ...(preparedLockfileDigest !== undefined
+                  ? { lockfileDigest: preparedLockfileDigest }
+                  : {}),
+              })
+              .pipe(
+                Effect.catch((err) => {
+                  // Non-code steps that did not advance commits do not fail; security/fence/path errors propagate!
+                  if (err.reason === "no_commit_advance") {
+                    return Effect.void;
+                  }
+                  return Effect.fail(
+                    new FactoryAuthoringError({
+                      reason: "store",
+                      message: `Candidate finalization failed after step "${context.node.nodeId}" (${err.reason}): ${err.message}`,
+                    }),
+                  );
+                }),
+              );
+          }
+        }
 
         return {
           output: result.structuredOutput as Schema.Json,

@@ -52,6 +52,8 @@ export interface RevertRunInput {
   /** Optional explicit ordered commit SHAs (oldest first) for `rebase` merge reverts. */
   readonly sourceLandedShas?: ReadonlyArray<string>;
   readonly revertMergeMethod?: ExecutionMergeMethod;
+  /** When true, retries a previously `conflict_parked` revert operation instead of adopting it. */
+  readonly retryConflict?: boolean;
   /** Optional verification callback run on the isolated revert worktree before opening the PR. */
   readonly runVerificationCheck?: (input: {
     readonly workspacePath: string;
@@ -248,6 +250,41 @@ const make = Effect.gen(function* () {
       });
     }
 
+    // 2b. H-4: Refuse any mismatch against server-bound correlation repo/repoPath/baseBranch/worktreeRoot.
+    if (sourceCorrelation.repo !== null && sourceCorrelation.repo !== input.repo) {
+      return yield* new ApplicationRevertError({
+        reason: "invalid_state",
+        message: `Revert repo "${input.repo}" does not match server-bound correlation repo "${sourceCorrelation.repo}".`,
+      });
+    }
+    if (
+      sourceCorrelation.baseBranch !== null &&
+      sourceCorrelation.baseBranch !== input.baseBranch
+    ) {
+      return yield* new ApplicationRevertError({
+        reason: "invalid_state",
+        message: `Revert baseBranch "${input.baseBranch}" does not match server-bound correlation baseBranch "${sourceCorrelation.baseBranch}".`,
+      });
+    }
+    if (
+      sourceCorrelation.repoPath !== null &&
+      NodePath.resolve(sourceCorrelation.repoPath) !== NodePath.resolve(input.repoPath)
+    ) {
+      return yield* new ApplicationRevertError({
+        reason: "invalid_state",
+        message: "Revert repoPath does not match server-bound correlation repoPath.",
+      });
+    }
+    if (
+      sourceCorrelation.worktreeRoot !== null &&
+      NodePath.resolve(sourceCorrelation.worktreeRoot) !== NodePath.resolve(input.worktreeRoot)
+    ) {
+      return yield* new ApplicationRevertError({
+        reason: "invalid_state",
+        message: "Revert worktreeRoot does not match server-bound correlation worktreeRoot.",
+      });
+    }
+
     // 3. Idempotent adoption on retry
     const existingOpt = yield* ledger
       .findRevertBySourceCorrelation(sourceCorrelation.correlationId)
@@ -270,7 +307,7 @@ const make = Effect.gen(function* () {
           exactTreeMatch: existing.exactTreeMatch,
         };
       }
-      if (existing.status === "conflict_parked") {
+      if (existing.status === "conflict_parked" && input.retryConflict !== true) {
         return {
           operation: existing,
           adoptedExisting: true,
@@ -279,15 +316,19 @@ const make = Effect.gen(function* () {
       }
     }
 
+    const adoptExistingRecord =
+      Option.isSome(existingOpt) &&
+      existingOpt.value.status !== "conflict_parked" &&
+      existingOpt.value.status !== "failed";
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
-    const revertId = Option.isSome(existingOpt)
+    const revertId = adoptExistingRecord
       ? existingOpt.value.revertId
       : `rev-${NodeCrypto.randomUUID().slice(0, 12)}`;
-    const revertBranch = Option.isSome(existingOpt)
+    const revertBranch = adoptExistingRecord
       ? existingOpt.value.revertBranch
       : `factory/revert-${sanitizeSlug(revertId)}`;
 
-    let operation: RevertOperationRecord = Option.isSome(existingOpt)
+    let operation: RevertOperationRecord = adoptExistingRecord
       ? existingOpt.value
       : yield* ledger
           .recordRevertOperation({
@@ -322,38 +363,124 @@ const make = Effect.gen(function* () {
           message: `Invalid repoPath: ${String(cause)}`,
         }),
     });
-    NodeFS.mkdirSync(input.worktreeRoot, { recursive: true });
-    const realWorktreeRoot = NodeFS.realpathSync(NodePath.resolve(input.worktreeRoot));
+    const realWorktreeRoot = yield* Effect.try({
+      try: () => {
+        NodeFS.mkdirSync(input.worktreeRoot, { recursive: true });
+        return NodeFS.realpathSync(NodePath.resolve(input.worktreeRoot));
+      },
+      catch: (cause) =>
+        new ApplicationRevertError({
+          reason: "git_error",
+          message: `Invalid worktreeRoot: ${String(cause)}`,
+        }),
+    });
     const wtPath = NodePath.join(
       realWorktreeRoot,
       `revert-${sanitizeSlug(revertId)}-${NodeCrypto.randomUUID().slice(0, 6)}`,
     );
 
+    // H-3: Fetch remote `origin` when configured so real GitHub merge commits exist locally before revert!
+    const originRemoteCheck = yield* runGit(repoRoot, ["remote", "get-url", "origin"]);
+    const hasOriginRemote =
+      originRemoteCheck.code === 0 && originRemoteCheck.stdout.trim().length > 0;
+    if (hasOriginRemote) {
+      yield* runGitChecked(repoRoot, ["fetch", "origin"], "fetch origin");
+    }
+
+    const remoteBaseRef = `refs/remotes/origin/${input.baseBranch}`;
+    const hasRemoteBaseRef =
+      hasOriginRemote &&
+      (yield* runGit(repoRoot, ["show-ref", "--verify", "--quiet", remoteBaseRef])).code === 0;
+    const effectiveBaseRef = hasRemoteBaseRef ? remoteBaseRef : input.baseBranch;
+
     const baseSha = yield* runGitChecked(
       repoRoot,
-      ["rev-parse", "--verify", `${input.baseBranch}^{commit}`],
+      ["rev-parse", "--verify", `${effectiveBaseRef}^{commit}`],
       "rev-parse baseBranch",
     );
 
+    const authoritativeLandedShas =
+      sourceCorrelation.sourceLandedShas.length > 0
+        ? sourceCorrelation.sourceLandedShas
+        : input.sourceLandedShas;
     const targets: ReadonlyArray<string> =
       sourceCorrelation.mergeMethod === "rebase"
-        ? input.sourceLandedShas !== undefined && input.sourceLandedShas.length > 0
-          ? [...input.sourceLandedShas].toReversed()
+        ? authoritativeLandedShas !== undefined && authoritativeLandedShas.length > 0
+          ? [...authoritativeLandedShas].toReversed()
           : [sourceCorrelation.mergeCommitSha]
         : [sourceCorrelation.mergeCommitSha];
 
     let revertCommitSha: string | null = operation.revertCommitSha;
     let conflicted = false;
 
+    const runDefaultRevertIntegrityCheck = Effect.fn(
+      "ApplicationRevertService.runDefaultRevertIntegrityCheck",
+    )(function* (workspacePath: string, expectedRevertSha: string) {
+      const statusRes = yield* runGit(workspacePath, ["status", "--porcelain"]);
+      if (statusRes.code !== 0 || statusRes.stdout.trim().length > 0) {
+        return {
+          ok: false as const,
+          detail: "Revert worktree is not clean before PR open.",
+        };
+      }
+      const headRes = yield* runGit(workspacePath, ["rev-parse", "--verify", "HEAD"]);
+      if (headRes.code !== 0 || headRes.stdout.trim() !== expectedRevertSha) {
+        return {
+          ok: false as const,
+          detail: `Revert worktree HEAD (${headRes.stdout.trim()}) does not match expected revertCommitSha (${expectedRevertSha}).`,
+        };
+      }
+      const diffStatRes = yield* runGit(workspacePath, [
+        "diff",
+        "--stat",
+        `${baseSha}..${expectedRevertSha}`,
+      ]);
+      if (diffStatRes.code !== 0 || diffStatRes.stdout.trim().length === 0) {
+        return {
+          ok: false as const,
+          detail: "Revert commit produced an empty diff relative to base.",
+        };
+      }
+      const fsckRes = yield* runGit(workspacePath, [
+        "fsck",
+        "--no-progress",
+        "--connectivity-only",
+      ]);
+      if (fsckRes.code !== 0) {
+        return {
+          ok: false as const,
+          detail: `git fsck failed on revert worktree: ${fsckRes.stderr.trim() || fsckRes.stdout.trim()}`,
+        };
+      }
+      return { ok: true as const };
+    });
+
     yield* Effect.ensuring(
       Effect.gen(function* () {
-        if (revertCommitSha === null) {
-          const branchExists = yield* runGit(repoRoot, [
-            "show-ref",
-            "--verify",
-            "--quiet",
-            `refs/heads/${revertBranch}`,
-          ]);
+        const branchExists = yield* runGit(repoRoot, [
+          "show-ref",
+          "--verify",
+          "--quiet",
+          `refs/heads/${revertBranch}`,
+        ]);
+
+        if (revertCommitSha !== null) {
+          // H-3: On retry of an existing `checking`/`pr_opened` operation, re-materialize the
+          // isolated worktree from the stored revert branch or commit SHA so verification & push succeed!
+          if (branchExists.code === 0) {
+            yield* runGitChecked(
+              repoRoot,
+              ["worktree", "add", "--", wtPath, revertBranch],
+              "worktree add existing revert branch on retry",
+            );
+          } else {
+            yield* runGitChecked(
+              repoRoot,
+              ["worktree", "add", "-b", revertBranch, "--", wtPath, revertCommitSha],
+              "worktree add revert commit on retry",
+            );
+          }
+        } else {
           if (branchExists.code === 0) {
             yield* runGitChecked(
               repoRoot,
@@ -427,12 +554,15 @@ const make = Effect.gen(function* () {
             );
         }
 
-        // 5. Run verification checks before opening PR
-        if (input.runVerificationCheck !== undefined && revertCommitSha !== null) {
-          const check = yield* input.runVerificationCheck({
-            workspacePath: wtPath,
-            revertCommitSha,
-          });
+        // 5. H-3: Always run verification checks before opening/merging PR (never silently skipped!)
+        if (revertCommitSha !== null) {
+          const check =
+            input.runVerificationCheck !== undefined
+              ? yield* input.runVerificationCheck({
+                  workspacePath: wtPath,
+                  revertCommitSha,
+                })
+              : yield* runDefaultRevertIntegrityCheck(wtPath, revertCommitSha);
           if (!check.ok) {
             yield* ledger
               .updateRevertOperation(revertId, {
@@ -582,7 +712,11 @@ const make = Effect.gen(function* () {
             ),
           );
 
-        // 8. Verify target tree parity (`git diff --exit-code <preRunTreeSha> <postRevertTreeSha>`)
+        // 8. H-3: Fetch remote (when present) and enforce tree parity BEFORE setting `verified_restored`!
+        if (hasOriginRemote && input.resolvePostRevertTreeSha === undefined) {
+          yield* runGit(repoRoot, ["fetch", "origin"]).pipe(Effect.ignore);
+        }
+        const postRevertRef = hasRemoteBaseRef ? remoteBaseRef : input.baseBranch;
         const postRevertTreeSha =
           input.resolvePostRevertTreeSha !== undefined
             ? yield* input.resolvePostRevertTreeSha({
@@ -592,11 +726,12 @@ const make = Effect.gen(function* () {
               })
             : yield* runGitChecked(
                 repoRoot,
-                ["rev-parse", "--verify", `${input.baseBranch}^{tree}`],
+                ["rev-parse", "--verify", `${postRevertRef}^{tree}`],
                 "rev-parse post-revert tree",
               );
 
         let exactTreeMatch: boolean | null = null;
+        let parityVerified = true;
         if (sourceCorrelation.preRunTreeSha !== null) {
           const treeDiff = yield* runGit(repoRoot, [
             "diff",
@@ -604,10 +739,81 @@ const make = Effect.gen(function* () {
             sourceCorrelation.preRunTreeSha,
             postRevertTreeSha,
           ]);
-          exactTreeMatch = treeDiff.code === 0;
+          if (treeDiff.code === 0) {
+            exactTreeMatch = true;
+          } else {
+            exactTreeMatch = false;
+            // Allow non-identical full tree ONLY when unrelated intervening commits landed after
+            // `sourceMergeSha` AND path-scoped diff over all paths touched by the reverted commits is clean!
+            const hasInterveningCommits = baseSha !== sourceCorrelation.mergeCommitSha;
+            const touchedPaths = new Set<string>();
+            const manifestOpt = yield* ledger
+              .getLatestCandidateManifest(sourceCorrelation.correlationId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isSome(manifestOpt)) {
+              for (const p of manifestOpt.value.changedPaths) {
+                touchedPaths.add(p);
+              }
+            }
+            for (const targetSha of targets) {
+              const dt = yield* runGit(repoRoot, [
+                "diff-tree",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "-m",
+                "--first-parent",
+                targetSha,
+              ]);
+              if (dt.code === 0) {
+                for (const line of dt.stdout.split("\n")) {
+                  const trimmed = line.trim();
+                  if (trimmed.length > 0) touchedPaths.add(trimmed);
+                }
+              }
+            }
+            if (hasInterveningCommits && touchedPaths.size > 0) {
+              const scopedDiff = yield* runGit(repoRoot, [
+                "diff",
+                "--exit-code",
+                sourceCorrelation.preRunTreeSha,
+                postRevertTreeSha,
+                "--",
+                ...touchedPaths,
+              ]);
+              parityVerified = scopedDiff.code === 0;
+            } else {
+              parityVerified = false;
+            }
+          }
         }
 
         const completedAtMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+        if (!parityVerified) {
+          operation = yield* ledger
+            .updateRevertOperation(revertId, {
+              postRevertTreeSha,
+              exactTreeMatch: false,
+              status: "failed",
+              errorMessage: `tree_parity_mismatch: post-revert tree ${postRevertTreeSha} does not match pre-run tree ${sourceCorrelation.preRunTreeSha}.`,
+              completedAtMs,
+            })
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new ApplicationRevertError({
+                    reason: "ledger_error",
+                    message: `Failed recording tree_parity_mismatch: ${err.message}`,
+                  }),
+              ),
+            );
+          return yield* new ApplicationRevertError({
+            reason: "verification_failed",
+            message: `tree_parity_mismatch: post-revert tree ${postRevertTreeSha} does not match pre-run tree ${sourceCorrelation.preRunTreeSha}.`,
+            revertOperation: operation,
+          });
+        }
+
         operation = yield* ledger
           .updateRevertOperation(revertId, {
             postRevertTreeSha,

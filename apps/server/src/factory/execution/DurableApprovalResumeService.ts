@@ -47,8 +47,14 @@ export interface WakeupExecutionOutcome {
 
 export interface ProcessPendingWakeupsInput {
   readonly claimerId?: string;
+  /** Optional project scope so project-authorized callers only claim wakeups for their project (`H-9`). */
+  readonly projectId?: string;
   readonly limit?: number;
   readonly nowMs?: number;
+  /** Stale claimed wakeup recovery TTL in ms (default: 60_000). */
+  readonly staleClaimTtlMs?: number;
+  /** Bounded retry attempts for transient wakeup failures (default: 3). */
+  readonly maxAttempts?: number;
 }
 
 export interface OuterRunSyncPayload {
@@ -176,8 +182,13 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
       const claimed = yield* ledger
         .claimPendingWakeups({
           claimerId,
+          ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
           ...(input.limit !== undefined ? { limit: input.limit } : {}),
           ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+          ...(input.staleClaimTtlMs !== undefined
+            ? { staleClaimTtlMs: input.staleClaimTtlMs }
+            : {}),
+          ...(input.maxAttempts !== undefined ? { maxAttempts: input.maxAttempts } : {}),
         })
         .pipe(
           Effect.mapError(
@@ -204,6 +215,7 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
             .failWakeup({
               wakeupId: wakeup.wakeupId,
               claimerId,
+              errorMessage: errMessage,
               nowMs,
             })
             .pipe(Effect.ignore);

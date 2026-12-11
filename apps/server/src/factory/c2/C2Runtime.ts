@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  FactoryRequestId,
   FactoryRunId,
   TrimmedNonEmptyString,
   WorkflowDefId,
@@ -209,8 +210,108 @@ export const makeInProcessWorkflowStarterLayer = (
               .pipe(Effect.orElseSucceed(() => Option.none()));
             if (Option.isSome(publishedOpt)) {
               const published = publishedOpt.value;
+              const payloadObj =
+                input.payload !== null &&
+                typeof input.payload === "object" &&
+                !Array.isArray(input.payload)
+                  ? (input.payload as Record<string, unknown>)
+                  : null;
+              const optionalNonEmptyString = (key: string): string | undefined => {
+                const val = payloadObj?.[key];
+                return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined;
+              };
+              const rawRequestId = optionalNonEmptyString("requestId") ?? input.runId;
+              const preAllocatedInterpretedRunId = FactoryRunId.make(
+                `interp-run-${NodeCrypto.randomUUID()}`,
+              );
+
+              // H-1 & M-4: Create/persist ExecutionLedgerStore correlation BEFORE calling
+              // startInterpretedRun so first-segment dispatches ALWAYS find the real correlation,
+              // enforce the real request budget, and prevent cross-project requestId hijacking.
+              let boundCorrelationId: string | null = null;
+              if (Option.isSome(executionLedgerOpt)) {
+                const existingCorrOpt = yield* executionLedgerOpt.value
+                  .getCorrelationByRequest(rawRequestId)
+                  .pipe(
+                    Effect.mapError(
+                      (err) =>
+                        new WorkflowStarterError({
+                          reason: "engine",
+                          message: `Failed reading execution correlation for request ${rawRequestId}: ${err.message}`,
+                        }),
+                    ),
+                  );
+                const repo = optionalNonEmptyString("repo");
+                const repoPath = optionalNonEmptyString("repoPath");
+                const worktreeRoot = optionalNonEmptyString("worktreeRoot");
+                const baseBranch = optionalNonEmptyString("baseBranch");
+                const preRunTreeSha = optionalNonEmptyString("preRunTreeSha");
+
+                if (Option.isSome(existingCorrOpt)) {
+                  if (existingCorrOpt.value.projectId !== input.projectId) {
+                    return yield* new WorkflowStarterError({
+                      reason: "invalid_input",
+                      message: `Request "${rawRequestId}" is already bound to project "${existingCorrOpt.value.projectId}" and cannot be reused by project "${input.projectId}".`,
+                    });
+                  }
+                  const updatedCorr = yield* executionLedgerOpt.value
+                    .updateCorrelation(existingCorrOpt.value.correlationId, {
+                      outerRunId: input.runId,
+                      interpretedRunId: preAllocatedInterpretedRunId,
+                      workflowId: published.definition.workflowId,
+                      workflowVersion: published.definition.version,
+                      workflowDigest: published.canonicalSha256,
+                      ...(repo !== undefined ? { repo } : {}),
+                      ...(repoPath !== undefined ? { repoPath } : {}),
+                      ...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
+                      ...(baseBranch !== undefined ? { baseBranch } : {}),
+                      ...(preRunTreeSha !== undefined ? { preRunTreeSha } : {}),
+                      status: "running",
+                    })
+                    .pipe(
+                      Effect.mapError(
+                        (err) =>
+                          new WorkflowStarterError({
+                            reason: "engine",
+                            message: `Failed pre-run correlation update for request ${rawRequestId}: ${err.message}`,
+                          }),
+                      ),
+                    );
+                  boundCorrelationId = updatedCorr.correlationId;
+                } else {
+                  const createdCorr = yield* executionLedgerOpt.value
+                    .createCorrelation({
+                      projectId: input.projectId,
+                      requestId: rawRequestId,
+                      outerRunId: input.runId,
+                      interpretedRunId: preAllocatedInterpretedRunId,
+                      workflowId: published.definition.workflowId,
+                      workflowVersion: published.definition.version,
+                      workflowDigest: published.canonicalSha256,
+                      ...(repo !== undefined ? { repo } : {}),
+                      ...(repoPath !== undefined ? { repoPath } : {}),
+                      ...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
+                      ...(baseBranch !== undefined ? { baseBranch } : {}),
+                      ...(preRunTreeSha !== undefined ? { preRunTreeSha } : {}),
+                      status: "running",
+                    })
+                    .pipe(
+                      Effect.mapError(
+                        (err) =>
+                          new WorkflowStarterError({
+                            reason: "engine",
+                            message: `Failed creating pre-run correlation for request ${rawRequestId}: ${err.message}`,
+                          }),
+                      ),
+                    );
+                  boundCorrelationId = createdCorr.correlationId;
+                }
+              }
+
               const interpreted = yield* delegate
                 .startInterpretedRun({
+                  runId: preAllocatedInterpretedRunId,
+                  requestId: FactoryRequestId.make(rawRequestId),
                   projectId: input.projectId,
                   workflowId: published.definition.workflowId,
                   version: published.definition.version,
@@ -263,47 +364,23 @@ export const makeInProcessWorkflowStarterLayer = (
                 `.pipe(Effect.ignore);
               }
 
-              // Astra Handoff 1: Persist outerRunId <-> interpretedRunId correlation in ExecutionLedgerStore.
-              if (Option.isSome(executionLedgerOpt)) {
-                const payloadObj =
-                  input.payload !== null &&
-                  typeof input.payload === "object" &&
-                  !Array.isArray(input.payload)
-                    ? (input.payload as Record<string, unknown>)
-                    : null;
-                const rawRequestId =
-                  typeof payloadObj?.["requestId"] === "string" &&
-                  payloadObj["requestId"].trim().length > 0
-                    ? payloadObj["requestId"].trim()
-                    : input.runId;
-                const existingCorrOpt = yield* executionLedgerOpt.value
-                  .getCorrelationByRequest(rawRequestId)
-                  .pipe(Effect.orElseSucceed(() => Option.none()));
-                if (Option.isSome(existingCorrOpt)) {
-                  yield* executionLedgerOpt.value
-                    .updateCorrelation(existingCorrOpt.value.correlationId, {
-                      outerRunId: input.runId,
-                      interpretedRunId: interpreted.runId,
-                      workflowId: published.definition.workflowId,
-                      workflowVersion: published.definition.version,
-                      workflowDigest: interpreted.pin.canonicalSha256,
-                      status: interpreted.status,
-                    })
-                    .pipe(Effect.ignore);
-                } else {
-                  yield* executionLedgerOpt.value
-                    .createCorrelation({
-                      projectId: input.projectId,
-                      requestId: rawRequestId,
-                      outerRunId: input.runId,
-                      interpretedRunId: interpreted.runId,
-                      workflowId: published.definition.workflowId,
-                      workflowVersion: published.definition.version,
-                      workflowDigest: interpreted.pin.canonicalSha256,
-                      status: interpreted.status,
-                    })
-                    .pipe(Effect.ignore);
-                }
+              // Sync final post-segment status and canonical interpretedRunId (handles idempotent dedup).
+              if (Option.isSome(executionLedgerOpt) && boundCorrelationId !== null) {
+                yield* executionLedgerOpt.value
+                  .updateCorrelation(boundCorrelationId, {
+                    interpretedRunId: interpreted.runId,
+                    workflowDigest: interpreted.pin.canonicalSha256,
+                    status: interpreted.status,
+                  })
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("C2Runtime post-start correlation sync failed", {
+                        correlationId: boundCorrelationId,
+                        interpretedRunId: interpreted.runId,
+                        cause,
+                      }),
+                    ),
+                  );
               }
 
               return { version: published.definition.version };

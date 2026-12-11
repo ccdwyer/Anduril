@@ -88,6 +88,13 @@ export interface ExecutionCorrelationRecord {
   readonly mergeCommitSha: string | null;
   readonly mergeMethod: ExecutionMergeMethod | null;
   readonly preRunTreeSha: string | null;
+  readonly repo: string | null;
+  readonly repoPath: string | null;
+  readonly worktreeRoot: string | null;
+  readonly baseBranch: string | null;
+  readonly workspacePath: string | null;
+  readonly baseSha: string | null;
+  readonly sourceLandedShas: ReadonlyArray<string>;
   readonly status: string;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
@@ -112,6 +119,13 @@ export interface CreateCorrelationInput {
   readonly yoloBuilt?: boolean;
   readonly yeetBuilt?: boolean;
   readonly preRunTreeSha?: string | null;
+  readonly repo?: string | null;
+  readonly repoPath?: string | null;
+  readonly worktreeRoot?: string | null;
+  readonly baseBranch?: string | null;
+  readonly workspacePath?: string | null;
+  readonly baseSha?: string | null;
+  readonly sourceLandedShas?: ReadonlyArray<string>;
   readonly status?: string;
   readonly nowMs?: number;
 }
@@ -136,6 +150,13 @@ export interface UpdateCorrelationPatch {
   readonly mergeCommitSha?: string | null;
   readonly mergeMethod?: ExecutionMergeMethod | null;
   readonly preRunTreeSha?: string | null;
+  readonly repo?: string | null;
+  readonly repoPath?: string | null;
+  readonly worktreeRoot?: string | null;
+  readonly baseBranch?: string | null;
+  readonly workspacePath?: string | null;
+  readonly baseSha?: string | null;
+  readonly sourceLandedShas?: ReadonlyArray<string>;
   readonly status?: string;
   readonly nowMs?: number;
 }
@@ -275,6 +296,8 @@ export interface ApprovalWakeupRecord {
   readonly claimedBy: string | null;
   readonly claimedAtMs: number | null;
   readonly completedAtMs: number | null;
+  readonly attemptCount: number;
+  readonly lastError: string | null;
   readonly createdAtMs: number;
 }
 
@@ -400,8 +423,11 @@ export class ExecutionLedgerStore extends Context.Service<
     ) => Effect.Effect<EnqueueApprovalWakeupResult, ExecutionLedgerError>;
     readonly claimPendingWakeups: (input: {
       readonly claimerId: string;
+      readonly projectId?: string;
       readonly limit?: number;
       readonly nowMs?: number;
+      readonly staleClaimTtlMs?: number;
+      readonly maxAttempts?: number;
     }) => Effect.Effect<ReadonlyArray<ApprovalWakeupRecord>, ExecutionLedgerError>;
     readonly completeWakeup: (input: {
       readonly wakeupId: string;
@@ -411,6 +437,7 @@ export class ExecutionLedgerStore extends Context.Service<
     readonly failWakeup: (input: {
       readonly wakeupId: string;
       readonly claimerId?: string;
+      readonly errorMessage?: string | null;
       readonly nowMs?: number;
     }) => Effect.Effect<ApprovalWakeupRecord, ExecutionLedgerError>;
     readonly getWakeupByDecisionId: (
@@ -458,6 +485,13 @@ interface CorrelationRow {
   readonly merge_commit_sha: string | null;
   readonly merge_method: ExecutionMergeMethod | null;
   readonly pre_run_tree_sha: string | null;
+  readonly repo: string | null;
+  readonly repo_path: string | null;
+  readonly worktree_root: string | null;
+  readonly base_branch: string | null;
+  readonly workspace_path: string | null;
+  readonly base_sha: string | null;
+  readonly source_landed_shas_json: string | null;
   readonly status: string;
   readonly created_at_ms: number;
   readonly updated_at_ms: number;
@@ -521,6 +555,8 @@ interface ApprovalWakeupRow {
   readonly claimed_by: string | null;
   readonly claimed_at_ms: number | null;
   readonly completed_at_ms: number | null;
+  readonly attempt_count: number;
+  readonly last_error: string | null;
   readonly created_at_ms: number;
 }
 
@@ -612,6 +648,16 @@ const rowToCorrelation = (row: CorrelationRow): ExecutionCorrelationRecord => ({
   mergeCommitSha: row.merge_commit_sha,
   mergeMethod: row.merge_method,
   preRunTreeSha: row.pre_run_tree_sha,
+  repo: row.repo ?? null,
+  repoPath: row.repo_path ?? null,
+  worktreeRoot: row.worktree_root ?? null,
+  baseBranch: row.base_branch ?? null,
+  workspacePath: row.workspace_path ?? null,
+  baseSha: row.base_sha ?? null,
+  sourceLandedShas:
+    row.source_landed_shas_json === null || row.source_landed_shas_json === undefined
+      ? []
+      : decodeStringArray(row.source_landed_shas_json),
   status: row.status,
   createdAtMs: row.created_at_ms,
   updatedAtMs: row.updated_at_ms,
@@ -675,6 +721,8 @@ const rowToWakeup = (row: ApprovalWakeupRow): ApprovalWakeupRecord => ({
   claimedBy: row.claimed_by,
   claimedAtMs: row.claimed_at_ms,
   completedAtMs: row.completed_at_ms,
+  attemptCount: row.attempt_count ?? 0,
+  lastError: row.last_error ?? null,
   createdAtMs: row.created_at_ms,
 });
 
@@ -752,20 +800,28 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     const intentRevision = input.intentRevision ?? 0;
     const status = input.status?.trim() || "admitted";
 
+    const sourceLandedShasJson =
+      input.sourceLandedShas !== undefined ? encodeJson([...input.sourceLandedShas]) : null;
+
     yield* sql`
       INSERT INTO factory_execution_correlations (
         correlation_id, project_id, request_id, pm_thread_id, pm_actor_id,
         outer_run_id, interpreted_run_id, workflow_id, workflow_version, workflow_digest,
         intent_revision, spec_id, criteria_hash,
         yolo_enabled, yeet_enabled, yolo_built, yeet_built,
-        pre_run_tree_sha, status, created_at_ms, updated_at_ms
+        pre_run_tree_sha, repo, repo_path, worktree_root, base_branch,
+        workspace_path, base_sha, source_landed_shas_json,
+        status, created_at_ms, updated_at_ms
       ) VALUES (
         ${correlationId}, ${projectId}, ${requestId}, ${input.pmThreadId ?? null}, ${input.pmActorId ?? null},
         ${input.outerRunId ?? null}, ${input.interpretedRunId ?? null}, ${input.workflowId ?? null},
         ${input.workflowVersion ?? null}, ${input.workflowDigest ?? null},
         ${intentRevision}, ${input.specId ?? null}, ${input.criteriaHash ?? null},
         ${yoloEnabled}, ${yeetEnabled}, ${yoloBuilt}, ${yeetBuilt},
-        ${input.preRunTreeSha ?? null}, ${status}, ${nowMs}, ${nowMs}
+        ${input.preRunTreeSha ?? null}, ${input.repo ?? null}, ${input.repoPath ?? null},
+        ${input.worktreeRoot ?? null}, ${input.baseBranch ?? null},
+        ${input.workspacePath ?? null}, ${input.baseSha ?? null}, ${sourceLandedShasJson},
+        ${status}, ${nowMs}, ${nowMs}
       )
     `.pipe(Effect.mapError(mapStoreError("createCorrelation")));
 
@@ -838,6 +894,19 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     const mergeMethod = patch.mergeMethod !== undefined ? patch.mergeMethod : prev.mergeMethod;
     const preRunTreeSha =
       patch.preRunTreeSha !== undefined ? patch.preRunTreeSha : prev.preRunTreeSha;
+    const repo = patch.repo !== undefined ? patch.repo : prev.repo;
+    const repoPath = patch.repoPath !== undefined ? patch.repoPath : prev.repoPath;
+    const worktreeRoot = patch.worktreeRoot !== undefined ? patch.worktreeRoot : prev.worktreeRoot;
+    const baseBranch = patch.baseBranch !== undefined ? patch.baseBranch : prev.baseBranch;
+    const workspacePath =
+      patch.workspacePath !== undefined ? patch.workspacePath : prev.workspacePath;
+    const baseSha = patch.baseSha !== undefined ? patch.baseSha : prev.baseSha;
+    const sourceLandedShasJson =
+      patch.sourceLandedShas !== undefined
+        ? encodeJson([...patch.sourceLandedShas])
+        : prev.sourceLandedShas.length > 0
+          ? encodeJson([...prev.sourceLandedShas])
+          : null;
     const status = patch.status !== undefined ? patch.status.trim() : prev.status;
 
     yield* sql`
@@ -861,6 +930,13 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
           merge_commit_sha = ${mergeCommitSha},
           merge_method = ${mergeMethod},
           pre_run_tree_sha = ${preRunTreeSha},
+          repo = ${repo},
+          repo_path = ${repoPath},
+          worktree_root = ${worktreeRoot},
+          base_branch = ${baseBranch},
+          workspace_path = ${workspacePath},
+          base_sha = ${baseSha},
+          source_landed_shas_json = ${sourceLandedShasJson},
           status = ${status},
           updated_at_ms = ${nowMs}
       WHERE correlation_id = ${correlationId}
@@ -1225,27 +1301,64 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     const claimerId = yield* requireNonEmpty(input.claimerId, "claimerId");
     const limit = Math.max(1, Math.min(200, Math.floor(input.limit ?? 20)));
     const nowMs = yield* currentTimeMs(input.nowMs);
+    const staleClaimTtlMs = Math.max(1_000, Math.floor(input.staleClaimTtlMs ?? 60_000));
+    const maxAttempts = Math.max(1, Math.floor(input.maxAttempts ?? 3));
+    const staleCutoffMs = nowMs - staleClaimTtlMs;
+    const scopedProjectId =
+      input.projectId !== undefined && input.projectId.trim().length > 0
+        ? input.projectId.trim()
+        : null;
 
     return yield* sql
       .withTransaction(
         Effect.gen(function* () {
-          const pending = yield* sql<ApprovalWakeupRow>`
-          SELECT * FROM factory_approval_wakeups
-          WHERE status = 'pending'
-          ORDER BY created_at_ms ASC, wakeup_id ASC
-          LIMIT ${limit}
-        `;
+          const pending =
+            scopedProjectId !== null
+              ? yield* sql<ApprovalWakeupRow>`
+                  SELECT w.*
+                  FROM factory_approval_wakeups w
+                  JOIN factory_execution_correlations c
+                    ON c.correlation_id = w.correlation_id
+                  WHERE c.project_id = ${scopedProjectId}
+                    AND w.attempt_count < ${maxAttempts}
+                    AND (
+                      w.status = 'pending'
+                      OR (w.status = 'claimed' AND w.claimed_at_ms IS NOT NULL AND w.claimed_at_ms < ${staleCutoffMs})
+                      OR w.status = 'failed'
+                    )
+                  ORDER BY w.created_at_ms ASC, w.wakeup_id ASC
+                  LIMIT ${limit}
+                `
+              : yield* sql<ApprovalWakeupRow>`
+                  SELECT *
+                  FROM factory_approval_wakeups
+                  WHERE attempt_count < ${maxAttempts}
+                    AND (
+                      status = 'pending'
+                      OR (status = 'claimed' AND claimed_at_ms IS NOT NULL AND claimed_at_ms < ${staleCutoffMs})
+                      OR status = 'failed'
+                    )
+                  ORDER BY created_at_ms ASC, wakeup_id ASC
+                  LIMIT ${limit}
+                `;
 
           const claimed: Array<ApprovalWakeupRecord> = [];
           for (const row of pending) {
             const updated = yield* sql<ApprovalWakeupRow>`
-            UPDATE factory_approval_wakeups
-            SET status = 'claimed',
-                claimed_by = ${claimerId},
-                claimed_at_ms = ${nowMs}
-            WHERE wakeup_id = ${row.wakeup_id} AND status = 'pending'
-            RETURNING *
-          `;
+              UPDATE factory_approval_wakeups
+              SET status = 'claimed',
+                  claimed_by = ${claimerId},
+                  claimed_at_ms = ${nowMs},
+                  attempt_count = attempt_count + 1
+              WHERE wakeup_id = ${row.wakeup_id}
+                AND attempt_count < ${maxAttempts}
+                AND (
+                  status = 'pending'
+                  OR (status = 'claimed' AND claimed_at_ms IS NOT NULL AND claimed_at_ms < ${staleCutoffMs})
+                  OR status = 'failed'
+                )
+              RETURNING *
+            `;
             if (updated[0]) {
               claimed.push(rowToWakeup(updated[0]));
             }
@@ -1320,6 +1433,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     yield* sql`
       UPDATE factory_approval_wakeups
       SET status = 'failed',
+          last_error = ${input.errorMessage ?? null},
           completed_at_ms = ${nowMs}
       WHERE wakeup_id = ${input.wakeupId} AND status IN ('pending', 'claimed')
     `.pipe(Effect.mapError(mapStoreError("failWakeup")));

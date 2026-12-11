@@ -1,5 +1,6 @@
 import type {
   FactoryAuthoringError,
+  FactoryRequestId,
   FactoryRunId,
   ProjectId,
   Sha256Hex,
@@ -24,6 +25,10 @@ export interface StartInterpretedRunInput {
   readonly workflowId: WorkflowDefId;
   readonly input: Schema.Json;
   readonly idempotencyKey: string;
+  /** Optional pre-allocated interpreted run ID so ExecutionLedgerStore correlations bind BEFORE execution starts (`H-1`). */
+  readonly runId?: FactoryRunId;
+  /** Optional real FactoryRequestId so approval gates bind to the real request instead of synthetic `req:<runId>` (`C-3`). */
+  readonly requestId?: FactoryRequestId;
   /** Optional explicit version override; defaults to the workflow's active published pointer. */
   readonly version?: number;
   readonly nowMs?: number;

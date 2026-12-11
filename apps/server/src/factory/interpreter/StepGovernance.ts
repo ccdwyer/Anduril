@@ -14,6 +14,7 @@ import {
   SteeringDecisionId,
   type StepBudgetSpec,
   ThreadId,
+  TrimmedNonEmptyString,
   type WorkerCapability,
   type WorkerOs,
   type WorkflowApprovalGateNode,
@@ -31,6 +32,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { STRICT_ROLE_STRENGTH } from "../authoring/drafts/DraftStore.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import { HarnessCapabilityPolicyPort } from "../e/ports/HarnessCapabilityPolicyPort.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { SteeringDecisions } from "../steering/SteeringDecisions.ts";
 
 const isFactoryAgentRole = Schema.is(FactoryAgentRole);
@@ -243,6 +245,7 @@ const makeStepGovernance = Effect.gen(function* () {
   const decisionsOpt = yield* Effect.serviceOption(SteeringDecisions);
   const constructedHarnessPolicy = yield* Effect.serviceOption(HarnessCapabilityPolicyPort);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedExecutionLedger = yield* Effect.serviceOption(ExecutionLedgerStore);
 
   // In-memory fallback stores used only when SQLite / SteeringDecisions are absent in lightweight tests.
   const memoryBudgets = new Map<string, StepBudgetSnapshot>();
@@ -479,7 +482,27 @@ const makeStepGovernance = Effect.gen(function* () {
       input.node.approvalGate.gateId,
     );
     const stepId = FactoryStepId.make(`step:${input.node.nodeId}`);
-    const requestId = input.requestId ?? FactoryRequestId.make(`req:${input.runId}`);
+    const executionLedgerOpt = Option.orElse(
+      yield* Effect.serviceOption(ExecutionLedgerStore),
+      () => constructedExecutionLedger,
+    );
+    const corrOpt = Option.isSome(executionLedgerOpt)
+      ? yield* executionLedgerOpt.value
+          .getCorrelationByInterpretedRun(input.runId)
+          .pipe(Effect.orElseSucceed(() => Option.none()))
+      : Option.none();
+    const latestManifestOpt =
+      Option.isSome(executionLedgerOpt) && Option.isSome(corrOpt)
+        ? yield* executionLedgerOpt.value
+            .getLatestCandidateManifest(corrOpt.value.correlationId)
+            .pipe(Effect.orElseSucceed(() => Option.none()))
+        : Option.none();
+
+    const requestId =
+      input.requestId ??
+      (Option.isSome(corrOpt)
+        ? FactoryRequestId.make(corrOpt.value.requestId)
+        : FactoryRequestId.make(`req:${input.runId}`));
     const sourceThreadId = input.sourceThreadId ?? ThreadId.make(`thread:${input.runId}`);
     const projectRolesOpt = Option.orElse(
       yield* Effect.serviceOption(ProjectRolePort),
@@ -504,10 +527,18 @@ const makeStepGovernance = Effect.gen(function* () {
     }
     const owner =
       resolvedOwner ?? SteeringAuthorId.make(`role:${input.node.approvalGate.requiredRole}`);
+    // C-3: Bind approval card to the real correlation intentRevision and latest CandidateManifest
+    // (headSha + buildId) when available, instead of synthetic null/0 bindings!
     const binding: SteeringDecisionBinding = input.binding ?? {
-      intentRevision: FactoryIntentRevision.make(0),
-      headRevision: null,
-      build: null,
+      intentRevision: FactoryIntentRevision.make(
+        Option.isSome(corrOpt) ? corrOpt.value.intentRevision : 0,
+      ),
+      headRevision: Option.isSome(latestManifestOpt)
+        ? TrimmedNonEmptyString.make(latestManifestOpt.value.headSha)
+        : null,
+      build: Option.isSome(latestManifestOpt)
+        ? TrimmedNonEmptyString.make(latestManifestOpt.value.buildId)
+        : null,
     };
 
     const card: SteeringDecisionCard = {
@@ -594,12 +625,35 @@ const makeStepGovernance = Effect.gen(function* () {
     }
 
     // Verify B1 approval validity against binding (headRevision, build, intentRevision)
+    // If a newer CandidateManifest exists in ExecutionLedgerStore for this request, validate against it!
+    let expectedHead =
+      input.headRevision !== undefined ? input.headRevision : record.card.binding.headRevision;
+    let expectedBuild = input.build !== undefined ? input.build : record.card.binding.build;
+    if (input.headRevision === undefined && input.build === undefined) {
+      const executionLedgerOpt = Option.orElse(
+        yield* Effect.serviceOption(ExecutionLedgerStore),
+        () => constructedExecutionLedger,
+      );
+      if (Option.isSome(executionLedgerOpt)) {
+        const corrOpt = yield* executionLedgerOpt.value
+          .getCorrelationByRequest(record.card.requestId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(corrOpt)) {
+          const latestManifestOpt = yield* executionLedgerOpt.value
+            .getLatestCandidateManifest(corrOpt.value.correlationId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isSome(latestManifestOpt)) {
+            expectedHead = TrimmedNonEmptyString.make(latestManifestOpt.value.headSha);
+            expectedBuild = TrimmedNonEmptyString.make(latestManifestOpt.value.buildId);
+          }
+        }
+      }
+    }
     const valid = yield* decisionsOpt.value
       .approvalValid({
         decisionId: input.decisionId,
-        headRevision:
-          input.headRevision !== undefined ? input.headRevision : record.card.binding.headRevision,
-        build: input.build !== undefined ? input.build : record.card.binding.build,
+        headRevision: expectedHead,
+        build: expectedBuild,
       })
       .pipe(
         Effect.mapError(

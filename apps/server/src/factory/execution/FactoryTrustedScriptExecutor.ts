@@ -67,8 +67,10 @@ export interface FactoryTrustedScriptExecutorOptions {
 }
 
 export interface InterpreterTrustedActionHookOptions {
-  readonly workspaceRoot: string;
-  readonly resolveWorkspaceRoot?: (runId: string) => Effect.Effect<string>;
+  readonly workspaceRoot?: string;
+  readonly resolveWorkspaceRoot?: (runId: string) => Effect.Effect<string | null>;
+  /** Fail closed (`workspace_not_leased`) when no leased worktree path is resolved (default: true). */
+  readonly requireLeasedWorkspace?: boolean;
   readonly defaultTimeoutMs?: number;
 }
 
@@ -421,10 +423,24 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
   const makeInterpreterTrustedActionHook: FactoryTrustedScriptExecutor["Service"]["makeInterpreterTrustedActionHook"] =
     (hookOptions) => (context) =>
       Effect.gen(function* () {
-        const workspaceRoot =
+        const resolvedWorkspaceRoot =
           hookOptions.resolveWorkspaceRoot !== undefined
             ? yield* hookOptions.resolveWorkspaceRoot(context.runId)
-            : hookOptions.workspaceRoot;
+            : (hookOptions.workspaceRoot ?? null);
+
+        if (
+          resolvedWorkspaceRoot === null ||
+          resolvedWorkspaceRoot.trim().length === 0 ||
+          (hookOptions.requireLeasedWorkspace === true &&
+            hookOptions.resolveWorkspaceRoot === undefined &&
+            hookOptions.workspaceRoot === undefined)
+        ) {
+          return yield* new FactoryAuthoringError({
+            reason: "store",
+            message: `workspace_not_leased: Refusing to execute trusted action "${context.node.trustedAction.actionId}" for run ${context.runId} without an active leased worktree workspace.`,
+          });
+        }
+        const workspaceRoot = resolvedWorkspaceRoot.trim();
 
         const ext = (context.node.extensions ?? {}) as Record<string, unknown>;
         const fixedArgs = Array.isArray(ext.args)

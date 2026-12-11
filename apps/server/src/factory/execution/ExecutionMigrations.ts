@@ -231,12 +231,30 @@ const migration0005RevertOperations = Effect.gen(function* () {
   `;
 });
 
+const migration0006CorrelationRepoBindingAndWakeupAttempts = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN repo TEXT`;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN repo_path TEXT`;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN worktree_root TEXT`;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN base_branch TEXT`;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN workspace_path TEXT`;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN base_sha TEXT`;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN source_landed_shas_json TEXT`;
+  yield* sql`
+    ALTER TABLE factory_approval_wakeups
+    ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0)
+  `;
+  yield* sql`ALTER TABLE factory_approval_wakeups ADD COLUMN last_error TEXT`;
+});
+
 const FACTORY_EXECUTION_MIGRATIONS = {
   "1_ExecutionCorrelations": migration0001ExecutionCorrelations,
   "2_CandidateManifests": migration0002CandidateManifests,
   "3_DispatchOutbox": migration0003DispatchOutbox,
   "4_ApprovalWakeups": migration0004ApprovalWakeups,
   "5_RevertOperations": migration0005RevertOperations,
+  "6_CorrelationRepoBindingAndWakeupAttempts": migration0006CorrelationRepoBindingAndWakeupAttempts,
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

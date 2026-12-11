@@ -1,11 +1,19 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic intent-revision advancement command IDs.
+import * as NodeCrypto from "node:crypto";
+
+import { CommandId, FactoryRequestId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import {
+  checkYoloSafeGitDiff,
   evaluateYoloSafeDiff,
   type BaseFileEntry,
   type YoloSafeDecision,
@@ -353,12 +361,24 @@ const toSessionState = (row: SessionRow): YoloYeetSessionState => ({
   updateWaitStartedAtMs: row.update_wait_started_at_ms,
 });
 
+export interface EvaluatePartialYoloFromGitInput {
+  readonly sessionId: string;
+  readonly repoPath: string;
+  readonly baseSha: string;
+  readonly headSha: string;
+  readonly safePaths: ReadonlyArray<string>;
+  readonly nowMs?: number;
+}
+
 export class YoloYeetModeService extends Context.Service<
   YoloYeetModeService,
   {
     readonly getModeState: (
       sessionId: string,
     ) => Effect.Effect<YoloYeetSessionState, YoloYeetError>;
+    readonly getModeStateByRequest: (
+      requestId: string,
+    ) => Effect.Effect<Option.Option<YoloYeetSessionState>, YoloYeetError>;
     readonly setYolo: (
       sessionId: string,
       on: boolean,
@@ -398,11 +418,75 @@ export class YoloYeetModeService extends Context.Service<
     readonly evaluatePartialYoloClearance: (
       input: EvaluatePartialYoloInput,
     ) => Effect.Effect<EvaluatePartialYoloResult, YoloYeetError>;
+    readonly evaluatePartialYoloClearanceFromGit: (
+      input: EvaluatePartialYoloFromGitInput,
+    ) => Effect.Effect<EvaluatePartialYoloResult, YoloYeetError>;
   }
 >()("t3/factory/ideation/YoloYeetModeService") {}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const ledgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
+  const coordinatorOpt = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
+
+  const syncExecutionLedgerModes = Effect.fn("YoloYeetModeService.syncExecutionLedgerModes")(
+    function* (state: YoloYeetSessionState, nowMs: number) {
+      if (Option.isNone(ledgerOpt)) return;
+      const corrOpt = yield* ledgerOpt.value
+        .getCorrelationByRequest(state.requestId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(corrOpt)) return;
+      yield* ledgerOpt.value
+        .markBuiltModes({
+          correlationId: corrOpt.value.correlationId,
+          yoloEnabled: state.yoloEnabled,
+          yeetEnabled: state.yeetEnabled,
+          yoloBuilt: state.yoloBuilt,
+          yeetBuilt: state.yeetBuilt,
+          nowMs,
+        })
+        .pipe(Effect.ignore);
+    },
+  );
+
+  const syncIntentRevisionAdvance = Effect.fn("YoloYeetModeService.syncIntentRevisionAdvance")(
+    function* (requestId: string, targetRevision: number, nowMs: number) {
+      const typedRequestId = FactoryRequestId.make(requestId);
+      let effectiveRevision = targetRevision;
+      if (Option.isSome(coordinatorOpt)) {
+        const current = yield* coordinatorOpt.value
+          .currentIntentRevision(typedRequestId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (current !== null) {
+          const advanced = yield* coordinatorOpt.value
+            .advanceIntentRevision({
+              requestId: typedRequestId,
+              expected: current,
+              commandId: CommandId.make(`cmd:ideation-override:${NodeCrypto.randomUUID()}`),
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (advanced !== null) {
+            effectiveRevision = Math.max(effectiveRevision, advanced);
+          }
+        }
+      }
+      if (Option.isSome(ledgerOpt)) {
+        const corrOpt = yield* ledgerOpt.value
+          .getCorrelationByRequest(requestId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(corrOpt)) {
+          const nextRev = Math.max(corrOpt.value.intentRevision + 1, effectiveRevision);
+          yield* ledgerOpt.value
+            .updateCorrelation(corrOpt.value.correlationId, {
+              intentRevision: nextRev,
+              criteriaHash: null,
+              nowMs,
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+    },
+  );
 
   const mapSqlError = (err: unknown): YoloYeetError =>
     new YoloYeetError({
@@ -436,6 +520,21 @@ const make = Effect.gen(function* () {
     return toSessionState(row);
   });
 
+  const getModeStateByRequest: YoloYeetModeService["Service"]["getModeStateByRequest"] = Effect.fn(
+    "YoloYeetModeService.getModeStateByRequest",
+  )(function* (requestId) {
+    const rows = yield* sql<SessionRow>`
+      SELECT
+        session_id, project_id, request_id, owner_actor_id, stage, current_version,
+        intent_revision, yolo_enabled, yeet_enabled, yolo_built, yeet_built,
+        yolo_sensitive_json, owner_wait_started_at_ms, update_wait_started_at_ms
+      FROM factory_ideation_sessions
+      WHERE request_id = ${requestId}
+      LIMIT 1
+    `.pipe(Effect.mapError(mapSqlError));
+    return rows[0] ? Option.some(toSessionState(rows[0])) : Option.none();
+  });
+
   const setYolo: YoloYeetModeService["Service"]["setYolo"] = Effect.fn(
     "YoloYeetModeService.setYolo",
   )(function* (sessionId, on, actorId, nowMs) {
@@ -465,7 +564,9 @@ const make = Effect.gen(function* () {
       WHERE session_id = ${sessionId}
     `.pipe(Effect.mapError(mapSqlError));
 
-    return toSessionState(yield* loadSession(sessionId));
+    const updatedState = toSessionState(yield* loadSession(sessionId));
+    yield* syncExecutionLedgerModes(updatedState, resolvedNowMs);
+    return updatedState;
   });
 
   const setYeet: YoloYeetModeService["Service"]["setYeet"] = Effect.fn(
@@ -493,7 +594,9 @@ const make = Effect.gen(function* () {
       WHERE session_id = ${sessionId}
     `.pipe(Effect.mapError(mapSqlError));
 
-    return toSessionState(yield* loadSession(sessionId));
+    const updatedState = toSessionState(yield* loadSession(sessionId));
+    yield* syncExecutionLedgerModes(updatedState, resolvedNowMs);
+    return updatedState;
   });
 
   const markBuildProvenance: YoloYeetModeService["Service"]["markBuildProvenance"] = Effect.fn(
@@ -513,7 +616,9 @@ const make = Effect.gen(function* () {
         WHERE session_id = ${sessionId}
       `.pipe(Effect.mapError(mapSqlError));
     }
-    return toSessionState(yield* loadSession(sessionId));
+    const updatedState = toSessionState(yield* loadSession(sessionId));
+    yield* syncExecutionLedgerModes(updatedState, resolvedNowMs);
+    return updatedState;
   });
 
   const applyYoloYeetAutoAnswers: YoloYeetModeService["Service"]["applyYoloYeetAutoAnswers"] =
@@ -725,6 +830,10 @@ const make = Effect.gen(function* () {
         `.pipe(Effect.mapError(mapSqlError));
       }
 
+      if (nextYoloBuilt === 1 || nextYeetBuilt === 1) {
+        yield* syncExecutionLedgerModes(toSessionState(yield* loadSession(sessionId)), nowMs);
+      }
+
       return {
         answeredQuestions,
         acceptedNoteIds,
@@ -880,6 +989,10 @@ const make = Effect.gen(function* () {
       WHERE session_id = ${input.sessionId}
     `.pipe(Effect.mapError(mapSqlError));
 
+    // H-7: Advance FactoryCoordinator & ExecutionLedgerStore intentRevision so human override
+    // genuinely invalidates prior approvals & evidence!
+    yield* syncIntentRevisionAdvance(session.request_id, nextIntentRevision, nowMs);
+
     return {
       questionId: question.question_id,
       answerText: trimmedAnswer,
@@ -962,6 +1075,8 @@ const make = Effect.gen(function* () {
         WHERE session_id = ${input.sessionId}
       `.pipe(Effect.mapError(mapSqlError));
 
+      yield* syncExecutionLedgerModes(toSessionState(yield* loadSession(input.sessionId)), nowMs);
+
       return {
         cleared: true,
         decision,
@@ -969,8 +1084,71 @@ const make = Effect.gen(function* () {
       };
     });
 
+  const evaluatePartialYoloClearanceFromGit: YoloYeetModeService["Service"]["evaluatePartialYoloClearanceFromGit"] =
+    Effect.fn("YoloYeetModeService.evaluatePartialYoloClearanceFromGit")(function* (input) {
+      const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+      const session = yield* loadSession(input.sessionId);
+
+      if (session.yolo_enabled !== 1) {
+        return {
+          cleared: false,
+          decision: {
+            ok: false,
+            note: "YOLO mode is off. An engineer must examine sensitive code.",
+            paths: [],
+          },
+          recordedEntry: null,
+        };
+      }
+
+      const gitCheck = checkYoloSafeGitDiff(
+        input.repoPath,
+        input.baseSha,
+        input.headSha,
+        input.safePaths,
+      );
+
+      if (!gitCheck.decision.ok) {
+        return {
+          cleared: false,
+          decision: gitCheck.decision,
+          recordedEntry: null,
+        };
+      }
+
+      const existing = parseSensitiveJson(session.yolo_sensitive_json);
+      const alreadyRecorded = existing.some(
+        (e) => e.sha === input.headSha && e.diffHash === gitCheck.diffHash,
+      );
+      const entry: YoloClearedEntry = {
+        sha: input.headSha,
+        diffHash: gitCheck.diffHash,
+        paths: [...gitCheck.decision.paths],
+        by: "YOLO mode",
+      };
+      const updated = alreadyRecorded ? existing : [...existing, entry];
+
+      yield* sql`
+        UPDATE factory_ideation_sessions
+        SET
+          yolo_built = 1,
+          yolo_sensitive_json = ${encodeUnknownJson(updated)},
+          updated_at_ms = ${nowMs}
+        WHERE session_id = ${input.sessionId}
+      `.pipe(Effect.mapError(mapSqlError));
+
+      yield* syncExecutionLedgerModes(toSessionState(yield* loadSession(input.sessionId)), nowMs);
+
+      return {
+        cleared: true,
+        decision: gitCheck.decision,
+        recordedEntry: entry,
+      };
+    });
+
   return YoloYeetModeService.of({
     getModeState,
+    getModeStateByRequest,
     setYolo,
     setYeet,
     markBuildProvenance,
@@ -979,6 +1157,7 @@ const make = Effect.gen(function* () {
     overrideAnswer,
     overrideAnswersFromMessage,
     evaluatePartialYoloClearance,
+    evaluatePartialYoloClearanceFromGit,
   });
 });
 
