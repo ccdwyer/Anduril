@@ -63,6 +63,11 @@ import * as DecisionRpc from "../evidence/decisions/DecisionRpc.ts";
 import * as EvidenceInvalidation from "../evidence/verdicts/EvidenceInvalidation.ts";
 import * as IdeationEngine from "../ideation/IdeationEngine.ts";
 import * as IdeationRuntime from "../ideation/IdeationRuntime.ts";
+import {
+  checkYoloSafeGitDiff,
+  evaluateYoloSafeBase,
+  globMatch,
+} from "../ideation/YoloSafePaths.ts";
 import * as YoloYeetModeService from "../ideation/YoloYeetModeService.ts";
 import { makeProductionVerifierRunners } from "../plugins/verifiers/VerifierRunnerFactory.ts";
 import { WEB_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/web/manifest.ts";
@@ -371,6 +376,14 @@ const buildAcceptanceLayer = (
     ),
   );
 
+  const layerIdeation = IdeationRuntime.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerC1, layerExecutionLedger, layerB2, layerCoordinator)),
+  );
+
+  const layerWorktreeCoordinator = WorktreeSessionCoordinator.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerExecutionLedger, layerC1, layerIdeation)),
+  );
+
   const layerD = DRuntime.layerWith({
     workspaceDir: options.repoPath,
   }).pipe(
@@ -381,6 +394,8 @@ const buildAcceptanceLayer = (
         layerC1,
         layerC2,
         layerE,
+        layerExecutionLedger,
+        layerWorktreeCoordinator,
         layerWorkflowBridge,
       ),
     ),
@@ -401,6 +416,7 @@ const buildAcceptanceLayer = (
     Layer.provide(
       Layer.mergeAll(
         layerExecutionLedger,
+        layerWorktreeCoordinator,
         layerApprovalBridge,
         layerB2,
         layerC1,
@@ -409,8 +425,6 @@ const buildAcceptanceLayer = (
       ),
     ),
   );
-
-  const layerIdeation = IdeationRuntime.layer.pipe(Layer.provide(layerC1));
   const layerSteeringCoordinator = SteeringCoordinatorAdapter.layer.pipe(
     Layer.provide(Layer.mergeAll(layerCoordinator, SteeringIdentity.layer)),
   );
@@ -608,6 +622,8 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                 projectId,
                 requestId,
                 intentRevision: 0,
+                repo: "org/factory-app",
+                baseBranch: "main",
               });
 
               const session = yield* worktree.prepareSession({
@@ -1535,6 +1551,18 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                 },
                 ownerSession,
               );
+              // C-3: DecisionRpc immediately drains the approval wakeup live (without waiting for restart)!
+              assert.strictEqual(resumeCalls, 1);
+
+              // Also enqueue a second durable wakeup directly (simulating a crash between enqueue and drain)
+              // to verify restart recovery resumes it exactly once across process restart!
+              yield* ledger.enqueueApprovalWakeup({
+                decisionId: "dec:t4-restart-crash-window",
+                correlationId: correlation.correlationId,
+                interpretedRunId,
+                gateId: "gate:t4-restart-crash-window",
+                intentRevision: 0,
+              });
 
               // Crash after remote PR #77 is created, before merge confirmation!
               const crashErr = yield* Effect.flip(
@@ -1607,14 +1635,22 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                 yield* DurableApprovalResumeService.DurableApprovalResumeService;
               const prDelivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
 
-              // Invoke processPendingWakeups TWICE (duplicate wakeup!) -> resumes EXACTLY ONCE!
-              const pass1 = yield* resumeService.processPendingWakeups({ claimerId: "restart-1" });
-              const pass2 = yield* resumeService.processPendingWakeups({ claimerId: "restart-2" });
+              // Invoke processPendingWakeups TWICE (duplicate wakeup!) -> resumes the crash-window wakeup EXACTLY ONCE!
+              const pass1 = yield* resumeService.processPendingWakeups({
+                projectId,
+                claimerId: "restart-1",
+              });
+              const pass2 = yield* resumeService.processPendingWakeups({
+                projectId,
+                claimerId: "restart-2",
+              });
               assert.strictEqual(pass1.length, 1);
+              assert.strictEqual(pass1[0]!.decisionId, "dec:t4-restart-crash-window");
               assert.strictEqual(pass1[0]!.status, "completed");
               assert.strictEqual(pass1[0]!.interpretedStatus, "completed");
               assert.strictEqual(pass2.length, 0);
-              assert.strictEqual(resumeCalls, 1);
+              // 1 live drain from DecisionRpc.decide (C-3) + 1 crash-window recovery on restart = 2 total!
+              assert.strictEqual(resumeCalls, 2);
 
               // Retry PR delivery after restart -> adopts existing PR #77 with ZERO duplicate PRs!
               const adopted = yield* prDelivery.deliverMergedPr({
@@ -1949,7 +1985,6 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
               const runId = FactoryRunId.make("run:yolo-yeet");
               const stepId = FactoryStepId.make("step:yolo-yeet");
               const attemptId = FactoryAttemptId.make("attempt:yolo-yeet-1");
-              const rev0 = FactoryIntentRevision.make(0);
 
               const { ownerActor, ownerSession, workerId, lease } =
                 yield* setupProjectRolesAndWorker(projectId, requestId, runId, stepId, attemptId);
@@ -2031,7 +2066,17 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                 ],
               });
 
+              // Create correlation BEFORE enabling YOLO/YEET so H-6 live propagation writes directly to ExecutionLedgerStore!
+              const correlation = yield* ledger.createCorrelation({
+                projectId,
+                requestId,
+                intentRevision: 0,
+                repo: "org/factory-app",
+                baseBranch: "main",
+              });
+
               // Enable YOLO via IdeationRpcGateway -> auto-answers engineer & routine product, leaves ownerDecides open
+              // AND automatically propagates sticky yoloBuilt to ExecutionLedgerStore (H-6)!
               const yoloOn = yield* ideationGateway.setYolo(
                 { sessionId, enabled: true },
                 ownerSession,
@@ -2048,85 +2093,13 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
               assert.isTrue(answeredIdsAfterYolo.includes("q2"));
               assert.isFalse(answeredIdsAfterYolo.includes("q3"));
 
-              // yolo_safe: safe path clears, operator-only path (.github/workflows/ci.yml) is BLOCKED!
-              const safeRes = yield* yoloYeet.evaluatePartialYoloClearance({
-                sessionId,
-                headSha: "abc1234",
-                diffHash: sha256Hex("safe-diff"),
-                changedPaths: ["apps/web/src/widget.ts"],
-                linkPaths: [],
-                safePaths: ["apps/web/src/**"],
-                baseFiles: [],
-              });
-              assert.isTrue(safeRes.cleared);
+              // H-5 & M-1: Empty baseFiles MUST fail closed, and Unicode u-flag MUST catch ſ / Kelvin K!
+              assert.isFalse(evaluateYoloSafeBase([], ["apps/web/src/**"]).ok);
+              assert.isTrue(globMatch("**/plugins/**", "src/plugin\u017f/x.js"));
+              assert.isTrue(globMatch("package.json", "pac\u212aage.json"));
 
-              const operatorPathRes = yield* yoloYeet.evaluatePartialYoloClearance({
-                sessionId,
-                headSha: "abc1234",
-                diffHash: sha256Hex("op-diff"),
-                changedPaths: [".github/workflows/ci.yml"],
-                linkPaths: [],
-                safePaths: ["apps/web/src/**", ".github/workflows/**"],
-                baseFiles: [],
-              });
-              assert.isFalse(operatorPathRes.cleared);
-
-              // Enable YEET via IdeationRpcGateway -> auto-answers ownerDecides product question q3
-              const yeetOn = yield* ideationGateway.setYeet(
-                { sessionId, enabled: true },
-                ownerSession,
-              );
-              assert.isTrue(yeetOn.mode.yeetEnabled);
-              assert.isTrue(yeetOn.mode.yeetBuilt);
-
-              const afterYeet = yield* yoloYeet.applyYoloYeetAutoAnswers(
-                sessionId,
-                1_765_000_001_000,
-              );
-              assert.isTrue(afterYeet.answeredQuestions.some((q) => q.questionId === "q3"));
-
-              // Human override wins over Factory's YEET answer!
-              const overrideRes = yield* ideationGateway.overrideAnswer(
-                {
-                  sessionId,
-                  questionId: "q3",
-                  answerText: "Include CSV export on free tier too",
-                },
-                ownerSession,
-              );
-              assert.strictEqual(
-                overrideRes.override.answerText,
-                "Include CSV export on free tier too",
-              );
-
-              // Turn YOLO & YEET OFF -> sticky yoloBuilt & yeetBuilt MUST remain true!
-              const yoloOff = yield* ideationGateway.setYolo(
-                { sessionId, enabled: false },
-                ownerSession,
-              );
-              const yeetOff = yield* ideationGateway.setYeet(
-                { sessionId, enabled: false },
-                ownerSession,
-              );
-              assert.isFalse(yoloOff.mode.yoloEnabled);
-              assert.isTrue(yoloOff.mode.yoloBuilt);
-              assert.isFalse(yeetOff.mode.yeetEnabled);
-              assert.isTrue(yeetOff.mode.yeetBuilt);
-
-              // Propagate sticky YOLO/YEET provenance into ExecutionLedgerStore and deliver merged PR
-              const correlation = yield* ledger.createCorrelation({
-                projectId,
-                requestId,
-                intentRevision: 0,
-              });
-              yield* ledger.markBuiltModes({
-                correlationId: correlation.correlationId,
-                yoloBuilt: yoloOff.mode.yoloBuilt,
-                yeetBuilt: yeetOff.mode.yeetBuilt,
-                yoloEnabled: false,
-                yeetEnabled: false,
-              });
-
+              // Real git-reading yolo_safe check (H-5): prepare leased worktree, commit safe file under apps/web/src/,
+              // and verify WorktreeSessionCoordinator.finalizeCandidate automatically records sensitiveClearedBy="yolo"!
               const wt = yield* worktree.prepareSession({
                 repoPath: ws.repoPath,
                 worktreeRoot: ws.worktreeRoot,
@@ -2134,17 +2107,42 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                 baseRef: "main",
                 branchName: "factory/yolo-yeet-widget",
               });
+              NodeFS.mkdirSync(NodePath.join(wt.workspacePath, "apps", "web", "src"), {
+                recursive: true,
+              });
               NodeFS.writeFileSync(
-                NodePath.join(wt.workspacePath, "widget.ts"),
+                NodePath.join(wt.workspacePath, "apps", "web", "src", "widget.ts"),
                 "export const widget = 'yolo-yeet';\n",
               );
-              runGitSync(wt.workspacePath, ["add", "widget.ts"]);
+              runGitSync(wt.workspacePath, ["add", "apps/web/src/widget.ts"]);
               runGitSync(wt.workspacePath, ["commit", "-m", "feat: yolo yeet widget"]);
+              const safeHeadSha = runGitSync(wt.workspacePath, ["rev-parse", "HEAD"]);
+
+              // Real git-reading check clears safe path and blocks operator path (.github/workflows/ci.yml)
+              const safeGitCheck = checkYoloSafeGitDiff(wt.workspacePath, wt.baseSha, safeHeadSha, [
+                "apps/web/src/**",
+              ]);
+              assert.isTrue(safeGitCheck.decision.ok);
+              assert.deepStrictEqual(safeGitCheck.changedPaths, ["apps/web/src/widget.ts"]);
+
+              const operatorPathRes = yield* yoloYeet.evaluatePartialYoloClearance({
+                sessionId,
+                headSha: safeHeadSha,
+                diffHash: sha256Hex("op-diff"),
+                changedPaths: [".github/workflows/ci.yml"],
+                linkPaths: [],
+                safePaths: ["apps/web/src/**", ".github/workflows/**"],
+                baseFiles: [{ path: "package.json", mode: "100644", content: '{"name":"demo"}' }],
+              });
+              assert.isFalse(operatorPathRes.cleared);
+
               const builtIdYy = yield* buildWebDistAndComputeId(
                 wt.workspacePath,
                 "YOLO/YEET widget",
               );
 
+              // Finalize candidate WHILE YOLO is enabled (WITHOUT passing manual sensitiveClearedBy!)
+              // WorktreeSessionCoordinator automatically runs real git checkYoloSafeGitDiff and records "yolo"!
               const manifest = yield* worktree.finalizeCandidate({
                 worktreeRoot: ws.worktreeRoot,
                 workspacePath: wt.workspacePath,
@@ -2160,9 +2158,62 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                 baseSha: wt.baseSha,
                 branchName: wt.branchName,
                 buildId: builtIdYy,
-                sensitiveClearedBy: "yolo",
-                sensitivePaths: ["apps/web/src/widget.ts"],
+                yoloSafePaths: ["apps/web/src/**"],
               });
+              assert.strictEqual(manifest.sensitiveClearedBy, "yolo");
+              assert.deepStrictEqual(manifest.sensitivePaths, ["apps/web/src/widget.ts"]);
+
+              // Enable YEET via IdeationRpcGateway -> auto-answers ownerDecides product question q3
+              // AND automatically propagates sticky yeetBuilt to ExecutionLedgerStore (H-6)!
+              const yeetOn = yield* ideationGateway.setYeet(
+                { sessionId, enabled: true },
+                ownerSession,
+              );
+              assert.isTrue(yeetOn.mode.yeetEnabled);
+              assert.isTrue(yeetOn.mode.yeetBuilt);
+
+              const afterYeet = yield* yoloYeet.applyYoloYeetAutoAnswers(
+                sessionId,
+                1_765_000_001_000,
+              );
+              assert.isTrue(afterYeet.answeredQuestions.some((q) => q.questionId === "q3"));
+
+              // Human override wins over Factory's YEET answer AND advances intentRevision in ExecutionLedgerStore (H-7)!
+              const overrideRes = yield* ideationGateway.overrideAnswer(
+                {
+                  sessionId,
+                  questionId: "q3",
+                  answerText: "Include CSV export on free tier too",
+                },
+                ownerSession,
+              );
+              assert.strictEqual(
+                overrideRes.override.answerText,
+                "Include CSV export on free tier too",
+              );
+              const postOverrideCorrOpt = yield* ledger.getCorrelationById(
+                correlation.correlationId,
+              );
+              assert.strictEqual(postOverrideCorrOpt._tag, "Some");
+              const postOverrideCorr =
+                postOverrideCorrOpt._tag === "Some" ? postOverrideCorrOpt.value : null;
+              assert.isNotNull(postOverrideCorr);
+              assert.isAbove(postOverrideCorr!.intentRevision, 0);
+              const activeRev = FactoryIntentRevision.make(postOverrideCorr!.intentRevision);
+
+              // Turn YOLO & YEET OFF -> sticky yoloBuilt & yeetBuilt MUST remain true in BOTH ideation & ExecutionLedgerStore!
+              const yoloOff = yield* ideationGateway.setYolo(
+                { sessionId, enabled: false },
+                ownerSession,
+              );
+              const yeetOff = yield* ideationGateway.setYeet(
+                { sessionId, enabled: false },
+                ownerSession,
+              );
+              assert.isFalse(yoloOff.mode.yoloEnabled);
+              assert.isTrue(yoloOff.mode.yoloBuilt);
+              assert.isFalse(yeetOff.mode.yeetEnabled);
+              assert.isTrue(yeetOff.mode.yeetBuilt);
 
               const criterionId = CriterionId.make("crit:yy:widget");
               const expectation = TrimmedNonEmptyString.make(
@@ -2170,12 +2221,12 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
               );
               yield* verdicts.freezeCriteria({
                 requestId,
-                intentRevision: rev0,
+                intentRevision: activeRev,
                 criteria: [
                   {
                     criterionId,
                     requestId,
-                    intentRevision: rev0,
+                    intentRevision: activeRev,
                     platform: "web",
                     title: TrimmedNonEmptyString.make("Widget visible"),
                     expectationText: expectation,
@@ -2191,7 +2242,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                 runId,
                 stepId,
                 attemptId,
-                intentRevision: rev0,
+                intentRevision: activeRev,
                 viewers: [ownerActor],
               });
               assert.isTrue(verified.evaluation?.acceptance.accepted);
@@ -2205,7 +2256,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                 title: "Approve YOLO/YEET widget PR",
                 headSha: manifest.headSha,
                 buildId: manifest.buildId,
-                intentRevision: rev0,
+                intentRevision: activeRev,
               });
               yield* decisions.open(gate);
               yield* decisionRpc.decide(
@@ -2230,7 +2281,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                 viewerActorId: ownerActor,
                 expectedHeadSha: manifest.headSha,
                 expectedBuildId: manifest.buildId,
-                expectedIntentRevision: rev0,
+                expectedIntentRevision: activeRev,
               });
 
               assert.isTrue(delivered.body.includes("Built in YOLO mode"));

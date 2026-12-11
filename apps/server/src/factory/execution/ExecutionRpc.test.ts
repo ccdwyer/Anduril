@@ -130,12 +130,14 @@ const makeTestLayer = () => {
     }),
   );
 
+  let lastResumeProjectId: string | undefined;
   const resumeService = Layer.succeed(
     DurableApprovalResumeService.DurableApprovalResumeService,
     DurableApprovalResumeService.DurableApprovalResumeService.of({
       notifyDecisionApproved: () => Effect.die("unused"),
-      processPendingWakeups: () =>
-        Effect.succeed([
+      processPendingWakeups: (input) => {
+        lastResumeProjectId = input?.projectId;
+        return Effect.succeed([
           {
             wakeupId: "wk-1",
             decisionId: "dec-1",
@@ -146,7 +148,8 @@ const makeTestLayer = () => {
             outerRunUpdated: true,
             errorMessage: null,
           },
-        ]),
+        ]);
+      },
     }),
   );
 
@@ -154,14 +157,18 @@ const makeTestLayer = () => {
     Layer.provide(Layer.mergeAll(roles, ledger, prDelivery, revertService, resumeService)),
   );
 
-  return Layer.mergeAll(sqlite, ledger, roles, prDelivery, revertService, resumeService, rpc);
+  return {
+    layer: Layer.mergeAll(sqlite, ledger, roles, prDelivery, revertService, resumeService, rpc),
+    getLastResumeProjectId: () => lastResumeProjectId,
+  };
 };
 
 describe("ExecutionRpc", () => {
   it.effect(
-    "enforces strict project-role ACLs across all 5 execution RPCs and prevents cross-project access",
-    () =>
-      Effect.gen(function* () {
+    "enforces strict project-role ACLs across all 5 execution RPCs, derives repo/paths from server ledger (H-4), and scopes resume by projectId (H-9)",
+    () => {
+      const env = makeTestLayer();
+      return Effect.gen(function* () {
         yield* runFactoryExecutionMigrations();
         const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
         const rpc = yield* ExecutionRpc.ExecutionRpc;
@@ -171,6 +178,10 @@ describe("ExecutionRpc", () => {
           projectId: "proj-a",
           requestId: "req-a-1",
           intentRevision: 1,
+          repo: "org/repo",
+          repoPath: "/tmp/repo",
+          worktreeRoot: "/tmp/wt",
+          baseBranch: "main",
         });
         yield* ledger.recordCandidateManifest({
           candidateId: "cand-a-1",
@@ -224,8 +235,6 @@ describe("ExecutionRpc", () => {
         const prRes = yield* rpc.deliverMergedPr(
           {
             correlationId: "corr-a-1",
-            repo: "org/repo",
-            baseBranch: "main",
             title: "Ship feature",
             summary: "Verified",
             decisionId: SteeringDecisionId.make("dec-1"),
@@ -238,6 +247,41 @@ describe("ExecutionRpc", () => {
         assert.strictEqual(prRes.delivery.prNumber, 77);
         assert.strictEqual(prRes.delivery.mergeCommitSha, "merge-77");
 
+        // 2b. H-4: Client-supplied mismatched repo/repoPath are REJECTED (never trusted!)
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              rpc.deliverMergedPr(
+                {
+                  correlationId: "corr-a-1",
+                  repo: "evil/other-repo",
+                  title: "Hijack",
+                  summary: "Hijack",
+                  decisionId: SteeringDecisionId.make("dec-1"),
+                  expectedHeadSha: "head-1",
+                  expectedBuildId: "build-1",
+                  expectedIntentRevision: FactoryIntentRevision.make(1),
+                },
+                pmA,
+              ),
+            ),
+          ),
+        );
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              rpc.revertRun(
+                {
+                  sourceCorrelationId: "corr-a-1",
+                  repoPath: "/tmp/evil-repo",
+                  reason: "hijack",
+                },
+                opA,
+              ),
+            ),
+          ),
+        );
+
         // 3. PM without manage_fleet cannot revert or resumeApprovedRuns, while operator CAN
         assert.isTrue(
           Exit.isFailure(
@@ -245,10 +289,6 @@ describe("ExecutionRpc", () => {
               rpc.revertRun(
                 {
                   sourceCorrelationId: "corr-a-1",
-                  repo: "org/repo",
-                  repoPath: "/tmp/repo",
-                  worktreeRoot: "/tmp/wt",
-                  baseBranch: "main",
                   reason: "rollback",
                 },
                 pmA,
@@ -267,10 +307,6 @@ describe("ExecutionRpc", () => {
         const revertRes = yield* rpc.revertRun(
           {
             sourceCorrelationId: "corr-a-1",
-            repo: "org/repo",
-            repoPath: "/tmp/repo",
-            worktreeRoot: "/tmp/wt",
-            baseBranch: "main",
             reason: "rollback",
           },
           opA,
@@ -283,6 +319,8 @@ describe("ExecutionRpc", () => {
         );
         assert.strictEqual(resumeRes.outcomes.length, 1);
         assert.strictEqual(resumeRes.outcomes[0]!.status, "completed");
-      }).pipe(Effect.provide(makeTestLayer())),
+        assert.strictEqual(env.getLastResumeProjectId(), "proj-a");
+      }).pipe(Effect.provide(env.layer));
+    },
   );
 });

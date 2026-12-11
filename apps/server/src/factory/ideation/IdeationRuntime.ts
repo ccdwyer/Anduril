@@ -314,6 +314,13 @@ const layerGateway = Layer.effect(
   }),
 );
 
+const layerIdeationCore = Layer.mergeAll(
+  IdeationEngine.layer,
+  YoloYeetModeService.layer,
+  DeclarativeFixtureService.layer,
+);
+const layerIdeationRpc = IdeationRpc.layer.pipe(Layer.provide(layerIdeationCore));
+
 /**
  * Composes `IdeationEngine`, `YoloYeetModeService`, `DeclarativeFixtureService`,
  * `IdeationRpc`, and `IdeationRpcGateway`.
@@ -327,17 +334,7 @@ export const layer: Layer.Layer<
   never,
   SqlClient.SqlClient | ProjectRolePort
 > = Layer.mergeAll(
-  IdeationEngine.layer,
-  YoloYeetModeService.layer,
-  DeclarativeFixtureService.layer,
-  IdeationRpc.layer.pipe(
-    Layer.provide(Layer.mergeAll(IdeationEngine.layer, YoloYeetModeService.layer)),
-  ),
-  layerGateway.pipe(
-    Layer.provide(
-      IdeationRpc.layer.pipe(
-        Layer.provide(Layer.mergeAll(IdeationEngine.layer, YoloYeetModeService.layer)),
-      ),
-    ),
-  ),
+  layerIdeationCore,
+  layerIdeationRpc,
+  layerGateway.pipe(Layer.provide(layerIdeationRpc)),
 );

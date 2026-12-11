@@ -27,9 +27,11 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -291,12 +293,22 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
               }
 
               threadId = ThreadId.make(deterministicId);
-              const workspaceStrategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy =
-                request.workspacePath !== undefined &&
-                request.workspacePath !== null &&
-                request.workspacePath.trim().length > 0
-                  ? { type: "existing_worktree", worktreePath: request.workspacePath }
-                  : { type: "root" };
+              // C-2: NEVER launch a live builder agent in the unleased project root (`{ type: "root" }`).
+              if (
+                request.workspacePath === undefined ||
+                request.workspacePath === null ||
+                request.workspacePath.trim().length === 0
+              ) {
+                return yield* new ProviderMeteredDispatcher.AgentTurnTransportError({
+                  reason: "invalid_input",
+                  message: `workspace_not_leased: Refusing live agent launch for ${request.providerFamily}/${request.model} without an isolated worktree workspacePath.`,
+                  threadId,
+                });
+              }
+              const workspaceStrategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy = {
+                type: "existing_worktree",
+                worktreePath: request.workspacePath.trim(),
+              };
 
               const launched = yield* launches
                 .launch({
@@ -344,6 +356,79 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
               runId = launchedRun.id;
             }
 
+            const interruptActiveTurn = (reason: string) =>
+              threads
+                .interruptThread({
+                  projectId,
+                  commandId: CommandId.make(
+                    `factory-int:${hash.slice(0, 24)}:${NodeCrypto.randomUUID().slice(0, 8)}`,
+                  ),
+                  threadId,
+                  runId,
+                  reason,
+                })
+                .pipe(Effect.asVoid, Effect.ignore);
+
+            const extractTurnUsageFromProviderTurns = (
+              providerTurns: ReadonlyArray<{
+                readonly turnTokenUsage?:
+                  | {
+                      readonly inputTokens?: number | undefined;
+                      readonly outputTokens?: number | undefined;
+                      readonly cachedInputTokens?: number | undefined;
+                    }
+                  | undefined;
+                readonly tokenUsage?:
+                  | {
+                      readonly usedTokens: number;
+                      readonly inputTokens?: number | undefined;
+                      readonly outputTokens?: number | undefined;
+                      readonly cachedInputTokens?: number | undefined;
+                    }
+                  | undefined;
+              }>,
+            ): ProviderMeteredDispatcher.TurnTokenUsage | undefined => {
+              for (let i = providerTurns.length - 1; i >= 0; i -= 1) {
+                const turn = providerTurns[i]!;
+                const ttu = turn.turnTokenUsage;
+                if (
+                  ttu !== undefined &&
+                  typeof ttu.inputTokens === "number" &&
+                  typeof ttu.outputTokens === "number"
+                ) {
+                  return {
+                    inputTokens: ttu.inputTokens,
+                    outputTokens: ttu.outputTokens,
+                    ...(typeof ttu.cachedInputTokens === "number"
+                      ? { cachedInputTokens: ttu.cachedInputTokens }
+                      : {}),
+                  };
+                }
+                const tu = turn.tokenUsage;
+                if (tu !== undefined) {
+                  if (typeof tu.inputTokens === "number" && typeof tu.outputTokens === "number") {
+                    return {
+                      inputTokens: tu.inputTokens,
+                      outputTokens: tu.outputTokens,
+                      ...(typeof tu.cachedInputTokens === "number"
+                        ? { cachedInputTokens: tu.cachedInputTokens }
+                        : {}),
+                    };
+                  }
+                  if (tu.usedTokens > 0) {
+                    return {
+                      inputTokens: tu.usedTokens,
+                      outputTokens: 0,
+                      ...(typeof tu.cachedInputTokens === "number"
+                        ? { cachedInputTokens: tu.cachedInputTokens }
+                        : {}),
+                    };
+                  }
+                }
+              }
+              return undefined;
+            };
+
             const waited = yield* threads
               .waitForThread({
                 projectId,
@@ -352,6 +437,11 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                 timeoutMs: request.timeoutMs,
               })
               .pipe(
+                Effect.onInterrupt(() =>
+                  interruptActiveTurn(
+                    `Factory dispatch ${request.dispatchId} interrupted before completion.`,
+                  ),
+                ),
                 Effect.mapError(
                   (cause) =>
                     new ProviderMeteredDispatcher.AgentTurnTransportError({
@@ -364,6 +454,10 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
               );
 
             if (waited.timedOut || waited.run === null) {
+              // H-2: Actively stop the timed-out provider turn so it cannot keep running and spending!
+              yield* interruptActiveTurn(
+                `Agent turn ${runId} timed out after ${request.timeoutMs}ms.`,
+              );
               return yield* new ProviderMeteredDispatcher.AgentTurnTransportError({
                 reason: "interrupted",
                 message: `Agent turn ${runId} timed out after ${request.timeoutMs}ms.`,
@@ -373,18 +467,6 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
             }
 
             const finalRun = waited.run;
-            if (finalRun.status !== "completed") {
-              const status =
-                finalRun.status === "failed" ? ("failed" as const) : ("interrupted" as const);
-              return {
-                threadId,
-                turnId: finalRun.id,
-                text: "",
-                status,
-                errorMessage: `Agent turn ended with status "${finalRun.status}".`,
-              };
-            }
-
             const records = yield* threads
               .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {
                 messageRoles: ["assistant"],
@@ -406,12 +488,28 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                 ),
               );
 
+            const extractedUsage = extractTurnUsageFromProviderTurns(records.providerTurns);
+
+            if (finalRun.status !== "completed") {
+              const status =
+                finalRun.status === "failed" ? ("failed" as const) : ("interrupted" as const);
+              return {
+                threadId,
+                turnId: finalRun.id,
+                text: "",
+                status,
+                ...(extractedUsage !== undefined ? { usage: extractedUsage } : {}),
+                errorMessage: `Agent turn ended with status "${finalRun.status}".`,
+              };
+            }
+
             const replyText = subagentResultForRun(records, finalRun).text;
             return {
               threadId,
               turnId: finalRun.id,
               text: replyText,
               status: "completed" as const,
+              ...(extractedUsage !== undefined ? { usage: extractedUsage } : {}),
             };
           },
         ),
@@ -781,6 +879,10 @@ export interface ExecutionRuntimeOptions {
   readonly githubPrTransport?: GitHubPrDeliveryService.GitHubPrTransportPort["Service"];
   /** Whether to run a non-blocking startup wakeup scan when `T3CODE_FACTORY=1` (default: true). */
   readonly startupResume?: boolean;
+  /** Interval in ms for periodic live approval wakeup draining (default: 5000 when `startupResume !== false`; 0 disables). */
+  readonly wakeupDrainIntervalMs?: number;
+  /** Optional server-side project workspace resolver for `ExecutionRpc` (never client-supplied). */
+  readonly executionRpc?: ExecutionRpc.ExecutionRpcOptions;
 }
 
 const forwardAmbientLedger = (options: ExecutionRuntimeOptions) =>
@@ -853,7 +955,15 @@ export const layerWith = (
           ),
         );
 
-  const layerWorktree = WorktreeSessionCoordinator.layer.pipe(Layer.provide(layerLedger));
+  const layerWorktree = Layer.unwrap(
+    Effect.serviceOption(WorktreeSessionCoordinator.WorktreeSessionCoordinator).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt)
+          ? Layer.succeed(WorktreeSessionCoordinator.WorktreeSessionCoordinator, opt.value)
+          : WorktreeSessionCoordinator.layer.pipe(Layer.provide(layerLedger)),
+      ),
+    ),
+  );
 
   const layerTrustedScript =
     options.trustedScriptExecutor !== undefined
@@ -902,7 +1012,11 @@ export const layerWith = (
           ),
         );
 
-  const layerRpc = ExecutionRpc.layer.pipe(
+  const layerRpc = (
+    options.executionRpc !== undefined
+      ? ExecutionRpc.layerWith(options.executionRpc)
+      : ExecutionRpc.layer
+  ).pipe(
     Layer.provide(Layer.mergeAll(layerLedger, layerPrDelivery, layerRevert, layerApprovalResume)),
   );
 
@@ -943,8 +1057,8 @@ export const layerWith = (
             .deliverMergedPr(
               {
                 correlationId: input.correlationId,
-                repo: input.repo,
-                baseBranch: input.baseBranch,
+                ...(input.repo !== undefined ? { repo: input.repo } : {}),
+                ...(input.baseBranch !== undefined ? { baseBranch: input.baseBranch } : {}),
                 title: input.title,
                 summary: input.summary,
                 decisionId: input.decisionId,
@@ -965,10 +1079,10 @@ export const layerWith = (
             .revertRun(
               {
                 sourceCorrelationId: input.sourceCorrelationId,
-                repo: input.repo,
-                repoPath: input.repoPath,
-                worktreeRoot: input.worktreeRoot,
-                baseBranch: input.baseBranch,
+                ...(input.repo !== undefined ? { repo: input.repo } : {}),
+                ...(input.repoPath !== undefined ? { repoPath: input.repoPath } : {}),
+                ...(input.worktreeRoot !== undefined ? { worktreeRoot: input.worktreeRoot } : {}),
+                ...(input.baseBranch !== undefined ? { baseBranch: input.baseBranch } : {}),
                 reason: input.reason,
                 ...(input.sourceLandedShas !== undefined
                   ? { sourceLandedShas: input.sourceLandedShas }
@@ -1017,6 +1131,22 @@ export const layerWith = (
             ),
           ),
         );
+
+        // C-3: Periodic live wakeup drainer so approvals & transient failures recover without server restart.
+        const drainIntervalMs = options.wakeupDrainIntervalMs ?? 5_000;
+        if (drainIntervalMs > 0) {
+          yield* Effect.forkScoped(
+            Effect.repeat(
+              resumeService.processPendingWakeups({ claimerId: "periodic-approval-drainer" }).pipe(
+                Effect.asVoid,
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("factory.execution.periodic-approval-resume-failed", { cause }),
+                ),
+              ),
+              Schedule.spaced(Duration.millis(drainIntervalMs)),
+            ),
+          );
+        }
       }
     }),
   ).pipe(Layer.provide(Layer.mergeAll(layerApprovalResume, forwardAmbientApprovalBridge)));

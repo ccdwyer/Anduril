@@ -90,6 +90,8 @@ export const FactoryExecutionCorrelationView = Schema.Struct({
   mergeCommitSha: Schema.NullOr(Schema.String),
   mergeMethod: Schema.NullOr(FactoryExecutionMergeMethod),
   preRunTreeSha: Schema.NullOr(Schema.String),
+  repo: Schema.optional(Schema.NullOr(Schema.String)),
+  baseBranch: Schema.optional(Schema.NullOr(Schema.String)),
   status: Schema.String,
   createdAtMs: Schema.Number,
   updatedAtMs: Schema.Number,
@@ -204,8 +206,10 @@ export type FactoryExecutionGetCandidateManifestResult =
 
 export const FactoryExecutionDeliverMergedPrInput = Schema.Struct({
   correlationId: Schema.String,
-  repo: Schema.String,
-  baseBranch: Schema.String,
+  /** Deprecated: server derives repo from ExecutionLedgerStore correlation; mismatched values are rejected. */
+  repo: Schema.optional(Schema.String),
+  /** Deprecated: server derives baseBranch from ExecutionLedgerStore correlation; mismatched values are rejected. */
+  baseBranch: Schema.optional(Schema.String),
   title: Schema.String,
   summary: Schema.String,
   decisionId: SteeringDecisionId,
@@ -225,11 +229,16 @@ export type FactoryExecutionDeliverMergedPrResult =
 
 export const FactoryExecutionRevertRunInput = Schema.Struct({
   sourceCorrelationId: Schema.String,
-  repo: Schema.String,
-  repoPath: Schema.String,
-  worktreeRoot: Schema.String,
-  baseBranch: Schema.String,
+  /** Deprecated: server derives repo from ExecutionLedgerStore correlation; mismatched values are rejected. */
+  repo: Schema.optional(Schema.String),
+  /** Deprecated: server derives repoPath from ExecutionLedgerStore correlation; mismatched values are rejected. */
+  repoPath: Schema.optional(Schema.String),
+  /** Deprecated: server derives worktreeRoot from ExecutionLedgerStore correlation; mismatched values are rejected. */
+  worktreeRoot: Schema.optional(Schema.String),
+  /** Deprecated: server derives baseBranch from ExecutionLedgerStore correlation; mismatched values are rejected. */
+  baseBranch: Schema.optional(Schema.String),
   reason: Schema.String,
+  /** Deprecated: server derives sourceLandedShas from ExecutionLedgerStore correlation; mismatched values are rejected. */
   sourceLandedShas: Schema.optional(Schema.Array(Schema.String)),
   revertMergeMethod: Schema.optional(FactoryExecutionMergeMethod),
 });

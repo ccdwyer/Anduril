@@ -12,7 +12,7 @@ import {
 
 describe("ExecutionMigrations", () => {
   it.effect(
-    "applies all 5 execution migrations cleanly and stays read-only safe under PRAGMA query_only = ON",
+    "applies all 6 execution migrations cleanly and stays read-only safe under PRAGMA query_only = ON",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -25,6 +25,7 @@ describe("ExecutionMigrations", () => {
           [3, "DispatchOutbox"],
           [4, "ApprovalWakeups"],
           [5, "RevertOperations"],
+          [6, "CorrelationRepoBindingAndWakeupAttempts"],
         ]);
         assert.isFalse(yield* hasPendingFactoryExecutionMigrations());
 

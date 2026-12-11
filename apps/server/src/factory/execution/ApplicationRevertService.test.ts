@@ -419,4 +419,70 @@ describe("ApplicationRevertService", () => {
         }
       }),
   );
+
+  it.effect(
+    "fails with tree_parity_mismatch and status=failed when post-revert tree does not restore pre-run state (H-3)",
+    () =>
+      Effect.gen(function* () {
+        const { tempDir, repoPath, worktreeRoot } = initTempRepo();
+        try {
+          NodeFS.writeFileSync(NodePath.join(repoPath, "app.txt"), "line1\nbad-change\nline2\n");
+          gitSync(repoPath, ["add", "app.txt"]);
+          gitSync(repoPath, ["commit", "-m", "feat: bad change"]);
+          const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
+          const wrongPreRunTreeSha = gitSync(repoPath, ["rev-parse", "HEAD^{tree}"]);
+
+          const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+          const roles = makeRoleLayer();
+          const { layer: transport } = makeRealGitPrTransport(repoPath);
+          const revertLayer = ApplicationRevertService.layer.pipe(
+            Layer.provide(Layer.mergeAll(roles, ledger, transport)),
+          );
+
+          yield* Effect.gen(function* () {
+            yield* runFactoryExecutionMigrations();
+            const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+            const service = yield* ApplicationRevertService.ApplicationRevertService;
+
+            yield* store.createCorrelation({
+              correlationId: "corr-parity-fail",
+              projectId: "proj-1",
+              requestId: "req-parity-fail",
+              preRunTreeSha: wrongPreRunTreeSha,
+            });
+            yield* store.updateCorrelation("corr-parity-fail", {
+              prNumber: 40,
+              mergeCommitSha: mergeSha,
+              mergeMethod: "squash",
+              status: "merged",
+            });
+
+            const err = yield* Effect.flip(
+              service.revertRun({
+                session: { subject: "operator-1", scopes: [] as never },
+                sourceCorrelationId: "corr-parity-fail",
+                repo: "org/app",
+                repoPath,
+                worktreeRoot,
+                baseBranch: "main",
+                reason: "Check parity failure handling",
+              }),
+            );
+            assert.strictEqual(err.reason, "verification_failed");
+            assert.include(err.message, "tree_parity_mismatch");
+
+            const recorded = yield* store.findRevertBySourceCorrelation("corr-parity-fail");
+            assert.strictEqual(recorded._tag, "Some");
+            if (recorded._tag === "Some") {
+              assert.strictEqual(recorded.value.status, "failed");
+              assert.isFalse(recorded.value.exactTreeMatch);
+              assert.include(recorded.value.errorMessage ?? "", "tree_parity_mismatch");
+            }
+          }).pipe(Effect.provide(Layer.mergeAll(sqlite, ledger, roles, transport, revertLayer)));
+        } finally {
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        }
+      }),
+  );
 });

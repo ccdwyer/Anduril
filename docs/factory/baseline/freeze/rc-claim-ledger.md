@@ -1,6 +1,7 @@
 # Release-Candidate Qualification Claim Ledger (`factory/rc-execution-plane`)
 
-**Candidate reconciliation commit:** `bed2a3c08adf045dec2258815f6eea3804b70c34`
+**Current candidate baseline:** `factory/rc-execution-plane` (execution-plane + Fable 5.2 audit remediation pass on top of `64628f9b9f`)
+**Phase 0 reconciliation merge commit:** `bed2a3c08adf045dec2258815f6eea3804b70c34`
 **Parents:**
 
 1. First parent (`factory/integration`): `81f58bcde1` (B1 implementation + signed automated exit receipt)

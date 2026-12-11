@@ -17,6 +17,7 @@ import * as DryRunSandbox from "../authoring/sandbox/DryRunSandbox.ts";
 import * as PromptTemplateResolverLive from "../authoring/templates/PromptTemplateResolverLive.ts";
 import * as PromptTemplateStore from "../authoring/templates/PromptTemplateStore.ts";
 import * as WorkflowValidator from "../authoring/validator/WorkflowValidator.ts";
+import { LeasePort } from "../c1/ports/LeasePort.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as C2Runtime from "../c2/C2Runtime.ts";
 import { WorkflowCompositionPort } from "../c2/ports/WorkflowCompositionPort.ts";
@@ -26,11 +27,13 @@ import { TrustedActionRegistryPort } from "./ports/TrustedActionRegistryPort.ts"
 import { WorkflowInterpreterPort } from "./ports/WorkflowInterpreterPort.ts";
 import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { FactoryTrustedScriptExecutor } from "../execution/FactoryTrustedScriptExecutor.ts";
 import {
   ProviderMeteredDispatcher,
   type SupportedExecutionProvider,
 } from "../execution/ProviderMeteredDispatcher.ts";
+import { WorktreeSessionCoordinator } from "../execution/WorktreeSessionCoordinator.ts";
 import { CanaryVersionOverridePort } from "../f/ports/CanaryVersionOverridePort.ts";
 import * as FactoryWorkflowInterpreter from "../interpreter/FactoryWorkflowInterpreter.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
@@ -208,6 +211,14 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
     ),
   );
 
+  const layerAmbientExecutionLedger = Layer.unwrap(
+    Effect.serviceOption(ExecutionLedgerStore).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(ExecutionLedgerStore, opt.value) : Layer.empty,
+      ),
+    ),
+  );
+
   const layerPromptTemplateStore = (
     options.promptTemplateStore === undefined
       ? PromptTemplateStore.layer
@@ -292,6 +303,15 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
 
       const dispatcherOpt = yield* Effect.serviceOption(ProviderMeteredDispatcher);
       const scriptExecutorOpt = yield* Effect.serviceOption(FactoryTrustedScriptExecutor);
+      const ledgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
+      const worktreeOpt = yield* Effect.serviceOption(WorktreeSessionCoordinator);
+      const leasePortOpt = yield* Effect.serviceOption(LeasePort);
+
+      if (Option.isNone(dispatcherOpt) || Option.isNone(scriptExecutorOpt)) {
+        yield* Effect.logWarning(
+          "factory.d.execution-enabled-missing-executors: T3CODE_FACTORY_EXECUTION_ENABLED=1 but ProviderMeteredDispatcher or FactoryTrustedScriptExecutor is absent from layer; falling back to fail-closed handlers.",
+        );
+      }
 
       const envProvider = (
         (yield* readEnvString("T3CODE_FACTORY_DEFAULT_PROVIDER")) ?? "claude"
@@ -303,17 +323,49 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
       const defaultModel =
         ((yield* readEnvString("T3CODE_FACTORY_DEFAULT_MODEL")) ?? "claude-sonnet-4-5").trim() ||
         "claude-sonnet-4-5";
+      const envWorktreeRoot = ((yield* readEnvString("T3CODE_FACTORY_WORKTREE_ROOT")) ?? "").trim();
+
+      // C-1 & C-2: Resolve active leased worktree path strictly from ExecutionLedgerStore.
+      // NEVER fall back to project root or process.cwd()!
+      const resolveLeasedWorkspacePath = Effect.fn("DRuntime.resolveLeasedWorkspacePath")(
+        function* (runId: string) {
+          if (Option.isNone(ledgerOpt)) return null;
+          const corrOpt = yield* ledgerOpt.value
+            .getCorrelationByInterpretedRun(runId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isNone(corrOpt)) return null;
+          if (
+            corrOpt.value.workspacePath !== null &&
+            corrOpt.value.workspacePath.trim().length > 0
+          ) {
+            return corrOpt.value.workspacePath;
+          }
+          const manifestOpt = yield* ledgerOpt.value
+            .getLatestCandidateManifest(corrOpt.value.correlationId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isSome(manifestOpt) && manifestOpt.value.workspacePath.trim().length > 0) {
+            return manifestOpt.value.workspacePath;
+          }
+          return null;
+        },
+      );
 
       return {
         stepHandler: Option.isSome(dispatcherOpt)
           ? dispatcherOpt.value.makeInterpreterStepHook({
               defaultProviderFamily,
               defaultModel,
+              resolveWorkspacePath: resolveLeasedWorkspacePath,
+              requireLeasedWorkspace: true,
+              ...(Option.isSome(worktreeOpt) ? { worktreeCoordinator: worktreeOpt.value } : {}),
+              ...(Option.isSome(leasePortOpt) ? { leasePort: leasePortOpt.value } : {}),
+              ...(envWorktreeRoot.length > 0 ? { defaultWorktreeRoot: envWorktreeRoot } : {}),
             })
           : failClosedStepHandler,
         trustedActionHandler: Option.isSome(scriptExecutorOpt)
           ? scriptExecutorOpt.value.makeInterpreterTrustedActionHook({
-              workspaceRoot: resolvedWorkspaceDir,
+              resolveWorkspaceRoot: resolveLeasedWorkspacePath,
+              requireLeasedWorkspace: true,
             })
           : failClosedTrustedActionHandler,
       };
@@ -331,6 +383,7 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
         layerWorkflowComposition,
         layerProjectRoles,
         layerInterpreterHooks,
+        layerAmbientExecutionLedger,
       ),
     ),
   );

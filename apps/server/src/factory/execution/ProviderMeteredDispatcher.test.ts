@@ -340,4 +340,101 @@ describe("ProviderMeteredDispatcher", () => {
         );
       }),
   );
+
+  it.effect(
+    "prices current model families (H-2) and refuses unleased workspace dispatch with workspace_not_leased (C-2)",
+    () =>
+      Effect.gen(function* () {
+        const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const budgetState: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
+        const budgetLayer = makeMockBudgetLayer(budgetState);
+        const transportLayer = Layer.succeed(
+          ProviderMeteredDispatcher.AgentTurnTransportPort,
+          ProviderMeteredDispatcher.AgentTurnTransportPort.of({
+            dispatchTurn: (req) =>
+              Effect.succeed({
+                threadId: `th-${req.providerFamily}`,
+                turnId: `tu-${req.dispatchId}`,
+                text: "ok",
+                status: "completed" as const,
+                usage: { inputTokens: 1_000, outputTokens: 500 },
+              }),
+          }),
+        );
+        const dispLayer = ProviderMeteredDispatcher.layer.pipe(
+          Layer.provide(Layer.mergeAll(ledger, budgetLayer, transportLayer)),
+        );
+
+        yield* Effect.gen(function* () {
+          yield* runFactoryExecutionMigrations();
+          const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+
+          for (const [family, model] of [
+            ["claude", "claude-fable-5-2"],
+            ["codex", "gpt-6.2-astra"],
+            ["grok", "grok-4"],
+            ["gemini", "gemini-4-neon"],
+          ] as const) {
+            const res = yield* dispatcher.dispatchStep({
+              correlationId: `corr-${family}`,
+              projectId: ProjectId.make("proj-1"),
+              requestId: FactoryRequestId.make("req-1"),
+              nodeId: "n1",
+              stepId: "s1",
+              attemptId: `a-${family}`,
+              providerFamily: family,
+              model,
+              prompt: "hello",
+            });
+            assert.isAbove(res.costUsd, 0);
+            assert.strictEqual(res.pricingSource, "tariff_estimate");
+          }
+
+          // Unknown arbitrary model still fails closed!
+          const unknownErr = yield* Effect.flip(
+            dispatcher.dispatchStep({
+              correlationId: "corr-unknown",
+              projectId: ProjectId.make("proj-1"),
+              requestId: FactoryRequestId.make("req-1"),
+              nodeId: "n1",
+              stepId: "s1",
+              attemptId: "a-unknown",
+              providerFamily: "claude",
+              model: "arbitrary-unpriced-model-999",
+              prompt: "hello",
+            }),
+          );
+          assert.strictEqual(unknownErr.reason, "pricing_unknown");
+
+          // C-2: Interpreter step hook fails closed with `workspace_not_leased` when no worktree is leased!
+          const stepHook = dispatcher.makeInterpreterStepHook({
+            defaultProviderFamily: "claude",
+            defaultModel: "claude-fable-5-2",
+            resolveWorkspacePath: () => Effect.succeed(null),
+          });
+          const unleasedErr = yield* Effect.flip(
+            stepHook({
+              runId: "run-unleased" as never,
+              definition: {
+                workflowId: "wf-1" as never,
+                projectId: ProjectId.make("proj-1"),
+              } as never,
+              node: {
+                nodeId: "build-node" as never,
+                kind: "step",
+                label: "Build",
+                extensions: {},
+              } as never,
+              pinnedTemplateVersion: null,
+              input: {},
+              outputs: {},
+            }),
+          );
+          assert.include(unleasedErr.message, "workspace_not_leased");
+        }).pipe(
+          Effect.provide(Layer.mergeAll(sqlite, ledger, budgetLayer, transportLayer, dispLayer)),
+        );
+      }),
+  );
 });

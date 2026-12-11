@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto for real git-reading Partial YOLO checks.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+
 /**
  * Partial YOLO safe-path evaluator — exact TypeScript port of `damage-control/factory/yolo_safe.py`
  * (and `glob_match` from `damage-control/factory/sensitive.py`).
@@ -204,7 +208,7 @@ const compileGlob = (pattern: string): RegExp => {
     }
   }
   out.push("$");
-  const rx = new RegExp(out.join(""), "is");
+  const rx = new RegExp(out.join(""), "isu");
   globCache.set(pattern, rx);
   return rx;
 };
@@ -701,7 +705,7 @@ export const evaluateYoloSafeBase = (
   safePaths: ReadonlyArray<string>,
 ): YoloSafeDecision => {
   const usable = usableSafePaths(safePaths);
-  if (usable.length === 0) {
+  if (usable.length === 0 || baseFiles.length === 0) {
     return { ok: false, note: NOT_CHECKED, paths: [] };
   }
 
@@ -777,4 +781,211 @@ export const evaluateYoloSafeDiff = (
   }
   const baseCheck = evaluateYoloSafeBase(baseFiles, usable);
   return baseCheck.ok ? pathCheck : baseCheck;
+};
+
+const GIT_YOLO_TIMEOUT_MS = 30_000;
+const GIT_YOLO_MAX_BUFFER_BYTES = MAX_BASE_FILE + 1024 * 1024;
+const GIT_SHA_RE = /^[0-9a-fA-F]{7,64}$/;
+
+const execGitBuffer = (
+  repoPath: string,
+  args: ReadonlyArray<string>,
+  maxBuffer = GIT_YOLO_MAX_BUFFER_BYTES,
+): Buffer | null => {
+  try {
+    return NodeChildProcess.execFileSync(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false", ...args],
+      {
+        cwd: repoPath,
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          HOME: repoPath,
+          LANG: "C",
+          LC_ALL: "C",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+        timeout: GIT_YOLO_TIMEOUT_MS,
+        maxBuffer,
+      },
+    );
+  } catch {
+    return null;
+  }
+};
+
+export interface YoloSafeGitDiffResult {
+  readonly decision: YoloSafeDecision;
+  readonly changedPaths: ReadonlyArray<string>;
+  readonly linkPaths: ReadonlyArray<string>;
+  readonly diffHash: string;
+}
+
+/**
+ * Exact TypeScript port of Python `yolo_safe.py:check()`:
+ * reads changed paths, modes, link/submodule entries, base tree, and bounded operator/symlink
+ * blobs directly from git (`git diff --raw`, `git ls-tree -r`, `git show <baseSha>:<path>`),
+ * failing closed (`NOT_CHECKED`) on any git error, empty diff, empty tree, or size cap violation.
+ */
+export const checkYoloSafeGitDiff = (
+  repoPath: string,
+  baseSha: string,
+  headSha: string,
+  safePaths: ReadonlyArray<string>,
+): YoloSafeGitDiffResult => {
+  const failClosed = (
+    changedPaths: ReadonlyArray<string> = [],
+    linkPaths: ReadonlyArray<string> = [],
+    diffHash = "",
+  ): YoloSafeGitDiffResult => ({
+    decision: { ok: false, note: NOT_CHECKED, paths: [] },
+    changedPaths,
+    linkPaths,
+    diffHash,
+  });
+
+  if (
+    repoPath.trim().length === 0 ||
+    !GIT_SHA_RE.test(baseSha.trim()) ||
+    !GIT_SHA_RE.test(headSha.trim())
+  ) {
+    return failClosed();
+  }
+
+  const usable = usableSafePaths(safePaths);
+  if (usable.length === 0) {
+    return failClosed();
+  }
+
+  // 1. Read exact raw diff (modes + paths, NUL-delimited, no renames) directly from git
+  const rawDiffBuf = execGitBuffer(repoPath, [
+    "diff",
+    "--raw",
+    "--no-renames",
+    "-z",
+    baseSha.trim(),
+    headSha.trim(),
+  ]);
+  if (rawDiffBuf === null) {
+    return failClosed();
+  }
+
+  const diffHash = NodeCrypto.createHash("sha256").update(rawDiffBuf).digest("hex");
+  const rawDiffText = rawDiffBuf.toString("utf8");
+  const parts = rawDiffText.split("\0");
+
+  const changedPaths: Array<string> = [];
+  const linkPaths: Array<string> = [];
+
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const meta = parts[i];
+    const filePath = parts[i + 1];
+    if (!meta || !filePath) continue;
+    // Format: ":<oldMode> <newMode> <oldSha> <newSha> <status>"
+    const header = meta.startsWith(":") ? meta.slice(1) : meta;
+    const fields = header.trim().split(/\s+/);
+    if (fields.length < 5) {
+      return failClosed(changedPaths, linkPaths, diffHash);
+    }
+    const oldMode = fields[0]!;
+    const newMode = fields[1]!;
+    changedPaths.push(filePath);
+    if (
+      LINK_MODES.includes(oldMode) ||
+      LINK_MODES.includes(newMode) ||
+      (oldMode !== "000000" && !REGULAR_MODES.includes(oldMode)) ||
+      (newMode !== "000000" && !REGULAR_MODES.includes(newMode))
+    ) {
+      linkPaths.push(filePath);
+    }
+  }
+
+  const pathCheck = pathsDecision(changedPaths, linkPaths, usable);
+  if (!pathCheck.ok) {
+    return {
+      decision: pathCheck,
+      changedPaths,
+      linkPaths,
+      diffHash,
+    };
+  }
+
+  // 2. Read complete merge-base tree directly from git (`git ls-tree -r -z <baseSha>`)
+  const lsTreeBuf = execGitBuffer(repoPath, ["ls-tree", "-r", "-z", baseSha.trim()]);
+  if (lsTreeBuf === null || lsTreeBuf.length === 0) {
+    return failClosed(changedPaths, linkPaths, diffHash);
+  }
+
+  const treeEntries = lsTreeBuf
+    .toString("utf8")
+    .split("\0")
+    .filter((entry) => entry.length > 0);
+  if (treeEntries.length === 0) {
+    return failClosed(changedPaths, linkPaths, diffHash);
+  }
+
+  const baseFiles: Array<BaseFileEntry> = [];
+  let totalReadBytes = 0;
+
+  for (const line of treeEntries) {
+    const tabIdx = line.indexOf("\t");
+    if (tabIdx === -1) {
+      return failClosed(changedPaths, linkPaths, diffHash);
+    }
+    const left = line.slice(0, tabIdx);
+    const filePath = line.slice(tabIdx + 1);
+    const metaParts = left.trim().split(/\s+/);
+    if (metaParts.length < 3) {
+      return failClosed(changedPaths, linkPaths, diffHash);
+    }
+    const mode = metaParts[0]!;
+    const blobSha = metaParts[2]!;
+
+    const needsBlobRead =
+      (REGULAR_MODES.includes(mode) && operatorPattern(filePath) !== null) || mode === "120000";
+
+    if (!needsBlobRead) {
+      baseFiles.push({ path: filePath, mode });
+      continue;
+    }
+
+    // Enforce MAX_BASE_FILE and MAX_BASE_TOTAL BEFORE reading blob bytes
+    const sizeBuf = execGitBuffer(repoPath, ["cat-file", "-s", blobSha], 1024);
+    if (sizeBuf === null) {
+      return failClosed(changedPaths, linkPaths, diffHash);
+    }
+    const blobSize = Number.parseInt(sizeBuf.toString("utf8").trim(), 10);
+    if (!Number.isFinite(blobSize) || blobSize < 0 || blobSize > MAX_BASE_FILE) {
+      return failClosed(changedPaths, linkPaths, diffHash);
+    }
+    totalReadBytes += blobSize;
+    if (totalReadBytes > MAX_BASE_TOTAL) {
+      return failClosed(changedPaths, linkPaths, diffHash);
+    }
+
+    const blobContent = execGitBuffer(
+      repoPath,
+      ["show", `${baseSha.trim()}:${filePath}`],
+      Math.max(1024, blobSize + 64),
+    );
+    if (blobContent === null) {
+      return failClosed(changedPaths, linkPaths, diffHash);
+    }
+
+    baseFiles.push({
+      path: filePath,
+      mode,
+      content: new Uint8Array(blobContent.buffer, blobContent.byteOffset, blobContent.byteLength),
+      size: blobContent.byteLength,
+    });
+  }
+
+  const baseCheck = evaluateYoloSafeBase(baseFiles, usable);
+  return {
+    decision: baseCheck.ok ? pathCheck : baseCheck,
+    changedPaths,
+    linkPaths,
+    diffHash,
+  };
 };

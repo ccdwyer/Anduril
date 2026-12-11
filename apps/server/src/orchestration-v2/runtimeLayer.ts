@@ -21,6 +21,7 @@ import * as ExecutionLedgerStore from "../factory/execution/ExecutionLedgerStore
 import * as ExecutionRuntime from "../factory/execution/ExecutionRuntime.ts";
 import * as FactoryTrustedScriptExecutor from "../factory/execution/FactoryTrustedScriptExecutor.ts";
 import * as ProviderMeteredDispatcher from "../factory/execution/ProviderMeteredDispatcher.ts";
+import * as WorktreeSessionCoordinator from "../factory/execution/WorktreeSessionCoordinator.ts";
 import * as FRuntime from "../factory/f/FRuntime.ts";
 import * as IdeationRuntime from "../factory/ideation/IdeationRuntime.ts";
 import * as LiveViewingRuntime from "../factory/liveViewing/LiveViewingRuntime.ts";
@@ -646,11 +647,26 @@ const layerFactoryC2 = C2Runtime.layer.pipe(
     ),
   ),
 );
+const layerFactoryIdeation = IdeationRuntime.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerFactoryC1,
+      layerFactoryExecutionLedger,
+      layerFactoryB2,
+      layerFactoryCoordinator,
+    ),
+  ),
+);
+const layerFactoryWorktreeCoordinator = WorktreeSessionCoordinator.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFactoryExecutionLedger, layerFactoryC1, layerFactoryIdeation)),
+);
 const layerFactoryExecutionDispatchers = Layer.mergeAll(
   ProviderMeteredDispatcher.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerFactoryExecutionLedger,
+        layerFactoryWorktreeCoordinator,
+        layerFactoryC1,
         layerFactoryE,
         ExecutionRuntime.makeLiveAgentTurnTransportLayer().pipe(
           Layer.provide(Layer.mergeAll(layerThreadLaunchProvided, layerThreadManagementProvided)),
@@ -673,6 +689,8 @@ const layerFactoryD = DRuntime.layer.pipe(
       layerFactoryFMemory,
       layerFactoryDTargetStores,
       layerFactoryTrustedActions,
+      layerFactoryExecutionLedger,
+      layerFactoryWorktreeCoordinator,
       layerFactoryExecutionDispatchers,
       layerFactoryWorkflowBridge,
     ),
@@ -682,6 +700,7 @@ const layerFactoryExecution = ExecutionRuntime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerFactoryExecutionLedger,
+      layerFactoryWorktreeCoordinator,
       layerFactoryApprovalWakeupBridge,
       layerFactoryTrustedActions,
       layerFactoryExecutionDispatchers,
@@ -694,7 +713,6 @@ const layerFactoryExecution = ExecutionRuntime.layer.pipe(
     ),
   ),
 );
-const layerFactoryIdeation = IdeationRuntime.layer.pipe(Layer.provide(layerFactoryC1));
 const layerFactoryLiveViewing = LiveViewingRuntime.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryEFoundation)),
 );

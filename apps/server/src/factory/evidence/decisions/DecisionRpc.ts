@@ -331,13 +331,25 @@ const makeRpc = Effect.gen(function* () {
             const resumeOpt = yield* resolveApprovalResume();
             if (Option.isSome(resumeOpt)) {
               yield* resumeOpt.value.notifyDecisionApproved(wakeupInput).pipe(
+                // C-3: Immediately drain pending wakeups for this project so the paused run
+                // resumes live without waiting for a server restart!
+                Effect.andThen(
+                  resumeOpt.value.processPendingWakeups({
+                    projectId: corrOpt.value.projectId,
+                    claimerId: `decision-rpc:${result.decision.decisionId}`,
+                    limit: 10,
+                  }),
+                ),
                 Effect.asVoid,
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("DecisionRpc.decide approval wakeup notification failed", {
-                    decisionId: result.decision.decisionId,
-                    correlationId: corrOpt.value.correlationId,
-                    cause,
-                  }),
+                  Effect.logWarning(
+                    "DecisionRpc.decide approval wakeup notification/drain failed",
+                    {
+                      decisionId: result.decision.decisionId,
+                      correlationId: corrOpt.value.correlationId,
+                      cause,
+                    },
+                  ),
                 ),
               );
             } else {
