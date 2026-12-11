@@ -6,9 +6,13 @@ import {
   WorkflowNodeId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   WorkflowInterpreterPort,
@@ -318,6 +322,122 @@ describe("DurableApprovalResumeService", () => {
           });
           assert.strictEqual(afterTtl.length, 1);
           assert.strictEqual(afterTtl[0]!.status, "completed");
+        }).pipe(Effect.provide(Layer.mergeAll(sqlite, ledger, interpreter, resumerLayer)));
+      }),
+  );
+
+  it.effect(
+    "refreshes claimed_at_ms heartbeat during long resumeRun and prevents concurrent double-resume (N-1)",
+    () =>
+      Effect.gen(function* () {
+        let nowMs = 1_000;
+        let activeResumes = 0;
+        let maxConcurrentResumes = 0;
+        let totalResumeCalls = 0;
+        const enteredResume = yield* Deferred.make<void>();
+        const releaseResume = yield* Deferred.make<void>();
+
+        const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+        const ledger = ExecutionLedgerStore.layerWith({ now: () => nowMs }).pipe(
+          Layer.provide(sqlite),
+        );
+        const interpreter = Layer.succeed(
+          WorkflowInterpreterPort,
+          WorkflowInterpreterPort.of({
+            startInterpretedRun: () => Effect.die("unused"),
+            resumeRun: (runId) =>
+              Effect.gen(function* () {
+                totalResumeCalls += 1;
+                activeResumes += 1;
+                maxConcurrentResumes = Math.max(maxConcurrentResumes, activeResumes);
+                yield* Deferred.succeed(enteredResume, undefined).pipe(Effect.ignore);
+                yield* Deferred.await(releaseResume);
+                activeResumes -= 1;
+                return {
+                  runId,
+                  pin: {
+                    runId,
+                    projectId: ProjectId.make("proj-1"),
+                    workflowId: WorkflowDefId.make("wf-long"),
+                    version: 1,
+                    canonicalSha256: "d".repeat(64) as never,
+                    pinnedTemplates: {},
+                    nodeIds: [WorkflowNodeId.make("step-long")],
+                    pinnedAtMs: 1_000,
+                  },
+                  status: "completed",
+                  currentNodeId: null,
+                  completedNodeIds: [WorkflowNodeId.make("step-long")],
+                  idempotencyKey: "idem-long",
+                  startedAtMs: 1_000,
+                  updatedAtMs: nowMs,
+                  failureReason: null,
+                } satisfies InterpretedRunRecord;
+              }),
+            getRunNodePin: () => Effect.succeedNone,
+          }),
+        );
+        const resumerLayer = DurableApprovalResumeService.layerWith({
+          now: () => nowMs,
+          claimHeartbeatIntervalMs: 50,
+        }).pipe(Layer.provide(Layer.mergeAll(sqlite, ledger, interpreter)));
+
+        yield* Effect.gen(function* () {
+          yield* runFactoryExecutionMigrations();
+          const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+          const resumer = yield* DurableApprovalResumeService.DurableApprovalResumeService;
+
+          yield* store.createCorrelation({
+            correlationId: "corr-long-1",
+            projectId: "proj-1",
+            requestId: "req-long-1",
+            interpretedRunId: "interp-long-1",
+            status: "waiting_approval",
+          });
+          yield* resumer.notifyDecisionApproved({
+            decisionId: "dec-long-1",
+            correlationId: "corr-long-1",
+            interpretedRunId: "interp-long-1",
+            gateId: "gate-long",
+            intentRevision: 1,
+            nowMs: 1_000,
+          });
+
+          // Start first drain fiber (blocks inside interpreter.resumeRun)
+          const drain1 = yield* Effect.forkChild(
+            resumer.processPendingWakeups({
+              claimerId: "drainer-1",
+              staleClaimTtlMs: 60_000,
+            }),
+          );
+          yield* Deferred.await(enteredResume);
+
+          // Advance synthetic clock by 80s (> 60s stale TTL) and advance TestClock so heartbeat fires!
+          nowMs = 81_000;
+          yield* TestClock.adjust(Duration.millis(120));
+
+          // Verify heartbeat refreshed `claimed_at_ms` past initial 1_000!
+          const wkMid = yield* store.getWakeupByDecisionId("dec-long-1");
+          assert.isTrue(Option.isSome(wkMid));
+          if (Option.isSome(wkMid)) {
+            assert.strictEqual(wkMid.value.claimedAtMs, 81_000);
+          }
+
+          // Overlapping drain (even with tiny staleClaimTtlMs) MUST NOT concurrently resume the same run!
+          const overlapping = yield* resumer.processPendingWakeups({
+            claimerId: "drainer-2",
+            nowMs: 200_000,
+            staleClaimTtlMs: 1_000,
+          });
+          assert.strictEqual(overlapping.length, 0);
+          assert.strictEqual(maxConcurrentResumes, 1);
+
+          // Unblock drain1 and verify clean single completion
+          yield* Deferred.succeed(releaseResume, undefined);
+          const outcomes1 = yield* Fiber.join(drain1);
+          assert.strictEqual(outcomes1.length, 1);
+          assert.strictEqual(outcomes1[0]!.status, "completed");
+          assert.strictEqual(totalResumeCalls, 1);
         }).pipe(Effect.provide(Layer.mergeAll(sqlite, ledger, interpreter, resumerLayer)));
       }),
   );

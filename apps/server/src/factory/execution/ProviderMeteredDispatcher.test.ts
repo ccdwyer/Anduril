@@ -1,3 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/fs/os/path for real git worktree test fixtures.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
 import { FactoryRequestId, ProjectId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -9,15 +15,24 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { LeasePort } from "../c1/ports/LeasePort.ts";
+import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
 import {
   BudgetEnforcementPort,
   type RecordBudgetUsageDelta,
 } from "../e/ports/BudgetEnforcementPort.ts";
+import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
+import * as LeaseStore from "../fleet/leases/LeaseStore.ts";
+import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
+import { computeDirectoryBuildId } from "../plugins/verifiers/web/WebVerifierPlugin.ts";
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
+import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
+import * as WorktreeSessionCoordinator from "./WorktreeSessionCoordinator.ts";
 
 const OutputSchema = Schema.Struct({
   summary: Schema.String,
@@ -372,17 +387,19 @@ describe("ProviderMeteredDispatcher", () => {
 
           for (const [family, model] of [
             ["claude", "claude-fable-5-2"],
+            ["claude", "claude-opus-5-5"],
+            ["claude", "claude-opus-4-6"],
             ["codex", "gpt-6.2-astra"],
             ["grok", "grok-4"],
             ["gemini", "gemini-4-neon"],
           ] as const) {
             const res = yield* dispatcher.dispatchStep({
-              correlationId: `corr-${family}`,
+              correlationId: `corr-${family}-${model}`,
               projectId: ProjectId.make("proj-1"),
               requestId: FactoryRequestId.make("req-1"),
               nodeId: "n1",
               stepId: "s1",
-              attemptId: `a-${family}`,
+              attemptId: `a-${family}-${model}`,
               providerFamily: family,
               model,
               prompt: "hello",
@@ -435,6 +452,185 @@ describe("ProviderMeteredDispatcher", () => {
         }).pipe(
           Effect.provide(Layer.mergeAll(sqlite, ledger, budgetLayer, transportLayer, dispLayer)),
         );
+      }),
+  );
+
+  it.effect(
+    "auto-acquires scoped C1 lease in makeInterpreterStepHook, finalizes web-build CandidateManifest, releases lease, and resolves server project binding (Glue 1, Glue 2, N-3)",
+    () =>
+      Effect.gen(function* () {
+        const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pmd-auto-lease-"));
+        const repoPath = NodePath.join(tmpRoot, "repo");
+        const worktreeRoot = NodePath.join(tmpRoot, "worktrees");
+        NodeFS.mkdirSync(repoPath, { recursive: true });
+        NodeFS.mkdirSync(worktreeRoot, { recursive: true });
+
+        const git = (cwd: string, args: ReadonlyArray<string>): string =>
+          NodeChildProcess.execFileSync("git", [...args], {
+            cwd,
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              GIT_AUTHOR_NAME: "Test",
+              GIT_AUTHOR_EMAIL: "test@example.com",
+              GIT_COMMITTER_NAME: "Test",
+              GIT_COMMITTER_EMAIL: "test@example.com",
+            },
+          }).trim();
+
+        try {
+          git(repoPath, ["init", "-b", "main"]);
+          NodeFS.writeFileSync(NodePath.join(repoPath, "index.html"), "<h1>Base</h1>\n");
+          git(repoPath, ["add", "."]);
+          git(repoPath, ["commit", "-m", "initial"]);
+
+          const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+          const workerRegistry = WorkerRegistry.layer.pipe(Layer.provide(sqlite));
+          const leaseStore = LeaseStore.layer.pipe(
+            Layer.provide(Layer.mergeAll(sqlite, workerRegistry)),
+          );
+          const worktree = WorktreeSessionCoordinator.layer.pipe(
+            Layer.provide(Layer.mergeAll(ledger, leaseStore)),
+          );
+          const budgetLayer = makeMockBudgetLayer({ allowed: true, maxTurns: 10, recorded: [] });
+
+          // Transport simulates a real builder committing a change + dist/ output inside the leased worktree.
+          const transportLayer = Layer.succeed(
+            ProviderMeteredDispatcher.AgentTurnTransportPort,
+            ProviderMeteredDispatcher.AgentTurnTransportPort.of({
+              dispatchTurn: (req) =>
+                Effect.sync(() => {
+                  assert.isNotNull(req.workspacePath);
+                  const ws = req.workspacePath!;
+                  NodeFS.writeFileSync(NodePath.join(ws, "index.html"), "<h1>Built</h1>\n");
+                  const distDir = NodePath.join(ws, "dist");
+                  NodeFS.mkdirSync(distDir, { recursive: true });
+                  NodeFS.writeFileSync(
+                    NodePath.join(distDir, "index.html"),
+                    "<html><body><h1>Built</h1></body></html>",
+                  );
+                  git(ws, ["add", "."]);
+                  git(ws, ["commit", "-m", "feat: builder commit with dist"]);
+                  return {
+                    threadId: "th-auto-lease",
+                    turnId: "tu-auto-lease",
+                    text: JSON.stringify({ ok: true }),
+                    status: "completed" as const,
+                    usage: { inputTokens: 500, outputTokens: 200 },
+                  };
+                }),
+            }),
+          );
+
+          const dispLayer = ProviderMeteredDispatcher.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                ledger,
+                budgetLayer,
+                transportLayer,
+                worktree,
+                leaseStore,
+                workerRegistry,
+              ),
+            ),
+          );
+
+          yield* Effect.gen(function* () {
+            yield* runFleetMigrations();
+            yield* runFactoryExecutionMigrations();
+            const sql = yield* SqlClient.SqlClient;
+            const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+            const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+            const leases = yield* LeasePort;
+            const workers = yield* WorkerRegistryPort;
+            const worktreeCoord = yield* WorktreeSessionCoordinator.WorktreeSessionCoordinator;
+
+            // Glue 1: Verify server-side project repo binding resolves from SQLite `projects` table!
+            yield* sql`CREATE TABLE projects (id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL)`;
+            yield* sql`INSERT INTO projects (id, workspace_root) VALUES ('proj-glue-1', ${repoPath})`;
+            const binding = yield* resolveServerProjectWorkspaceBinding(
+              "proj-glue-1",
+              Option.some(sql),
+            );
+            assert.isNotNull(binding);
+            assert.strictEqual(binding!.repoPath, repoPath);
+            assert.strictEqual(binding!.baseBranch, "main");
+
+            // Create correlation with server-bound repoPath/baseBranch/worktreeRoot (NO pre-acquired lease!)
+            yield* store.createCorrelation({
+              correlationId: "corr-auto-lease",
+              projectId: "proj-glue-1",
+              requestId: "req-auto-lease",
+              interpretedRunId: "run-auto-lease",
+              repoPath: binding!.repoPath!,
+              baseBranch: binding!.baseBranch!,
+              worktreeRoot,
+              status: "running",
+            });
+
+            const hook = dispatcher.makeInterpreterStepHook({
+              defaultProviderFamily: "claude",
+              defaultModel: "claude-opus-5-5",
+              worktreeCoordinator: worktreeCoord,
+              leasePort: leases,
+              workerRegistry: workers,
+              defaultWorktreeRoot: worktreeRoot,
+            });
+
+            yield* hook({
+              runId: "run-auto-lease" as never,
+              definition: {
+                workflowId: "wf-glue" as never,
+                projectId: ProjectId.make("proj-glue-1"),
+              } as never,
+              node: {
+                nodeId: "build-web" as never,
+                kind: "step",
+                label: "Build Web",
+                extensions: {},
+              } as never,
+              pinnedTemplateVersion: null,
+              input: {},
+              outputs: {},
+            });
+
+            // Glue 2 & N-3: CandidateManifest was genuinely written with matching `web-build:` buildId!
+            const manifestOpt = yield* store.getLatestCandidateManifest("corr-auto-lease");
+            assert.isTrue(Option.isSome(manifestOpt));
+            if (Option.isSome(manifestOpt)) {
+              const expectedWebBuildId = yield* Effect.promise(() =>
+                computeDirectoryBuildId(manifestOpt.value.workspacePath),
+              );
+              assert.isNotNull(expectedWebBuildId);
+              assert.strictEqual(manifestOpt.value.buildId, expectedWebBuildId);
+              assert.isTrue(manifestOpt.value.buildId.startsWith("web-build:"));
+            }
+
+            // Glue 2: Auto-acquired lease was cleanly released after finalization!
+            const activeAfter = yield* leases.listLeases({
+              projectId: ProjectId.make("proj-glue-1"),
+              requestId: FactoryRequestId.make("req-auto-lease"),
+              activeOnly: true,
+            });
+            assert.strictEqual(activeAfter.length, 0);
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                sqlite,
+                ledger,
+                workerRegistry,
+                leaseStore,
+                worktree,
+                budgetLayer,
+                transportLayer,
+                dispLayer,
+              ),
+            ),
+          );
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
       }),
   );
 });

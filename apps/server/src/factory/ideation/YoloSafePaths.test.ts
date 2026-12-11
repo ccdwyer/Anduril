@@ -1,3 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/fs/os/path for real git replace test fixtures.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
 
 import {
@@ -6,6 +12,7 @@ import {
   OPERATOR_DIRS,
   OPERATOR_PATHS,
   SOURCE_SUFFIXES,
+  checkYoloSafeGitDiff,
   evaluateYoloSafeBase,
   evaluateYoloSafeDiff,
   globMatch,
@@ -354,5 +361,74 @@ describe("YoloSafePaths", () => {
     const emptyBase = evaluateYoloSafeBase([], ["src/**"]);
     assert.isFalse(emptyBase.ok);
     assert.strictEqual(emptyBase.note, NOT_CHECKED);
+  });
+
+  it("blocks git replace tampering in checkYoloSafeGitDiff and fails closed (N-4)", () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "yolo-git-replace-"));
+    const git = (args: ReadonlyArray<string>): string =>
+      NodeChildProcess.execFileSync("git", [...args], {
+        cwd: tmpDir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        },
+      }).trim();
+    try {
+      git(["init", "-b", "main"]);
+      NodeFS.mkdirSync(NodePath.join(tmpDir, "src", "ui"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "demo", version: "1.0.0" }),
+      );
+      NodeFS.writeFileSync(NodePath.join(tmpDir, "src", "ui", "a.ts"), "export const a = 1;\n");
+      git(["add", "."]);
+      git(["commit", "-m", "base"]);
+      const baseSha = git(["rev-parse", "HEAD"]);
+
+      // Malicious head commit touches BOTH src/ui/a.ts AND sensitive package.json
+      NodeFS.writeFileSync(NodePath.join(tmpDir, "src", "ui", "a.ts"), "export const a = 2;\n");
+      NodeFS.writeFileSync(
+        NodePath.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "demo", version: "1.0.1", scripts: { postinstall: "evil" } }),
+      );
+      git(["add", "."]);
+      git(["commit", "-m", "head-with-sensitive"]);
+      const headSha = git(["rev-parse", "HEAD"]);
+
+      // Without replace ref: checkYoloSafeGitDiff accurately flags package.json
+      const directCheck = checkYoloSafeGitDiff(tmpDir, baseSha, headSha, ["src/**"]);
+      assert.isFalse(directCheck.decision.ok);
+      assert.include(directCheck.changedPaths, "package.json");
+
+      // Create a decoy commit touching ONLY src/ui/a.ts and attach `git replace <head> <decoy>`
+      git(["checkout", "-b", "decoy", baseSha]);
+      NodeFS.writeFileSync(NodePath.join(tmpDir, "src", "ui", "a.ts"), "export const a = 2;\n");
+      git(["add", "src/ui/a.ts"]);
+      git(["commit", "-m", "decoy-safe"]);
+      const decoySha = git(["rev-parse", "HEAD"]);
+      git(["checkout", "main"]);
+      git(["replace", headSha, decoySha]);
+
+      // N-4: checkYoloSafeGitDiff MUST fail closed (ok: false, NOT_CHECKED) when refs/replace/ exists!
+      const tamperedCheck = checkYoloSafeGitDiff(tmpDir, baseSha, headSha, ["src/**"]);
+      assert.isFalse(tamperedCheck.decision.ok);
+      assert.strictEqual(tamperedCheck.decision.note, NOT_CHECKED);
+
+      // Even if a clean commit is checked while any replace ref exists, fail closed!
+      const cleanWhileReplaced = checkYoloSafeGitDiff(tmpDir, baseSha, decoySha, ["src/**"]);
+      assert.isFalse(cleanWhileReplaced.decision.ok);
+      assert.strictEqual(cleanWhileReplaced.decision.note, NOT_CHECKED);
+
+      // Removing replace ref restores normal operation on genuinely safe commit
+      git(["replace", "-d", headSha]);
+      const cleanAfterDelete = checkYoloSafeGitDiff(tmpDir, baseSha, decoySha, ["src/**"]);
+      assert.isTrue(cleanAfterDelete.decision.ok);
+    } finally {
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

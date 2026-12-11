@@ -30,6 +30,7 @@ import {
   type SteeringDecisionCard,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1348,6 +1349,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
           const dbPath = NodePath.join(ws.root, "t4-restart.sqlite");
           try {
             let resumeCalls = 0;
+            const firstResumeDone = yield* Deferred.make<void>();
             const makeCountingInterpreter = (
               interpretedRunId: FactoryRunId,
               projectId: ProjectId,
@@ -1375,31 +1377,30 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                     failureReason: null,
                   }),
                 ),
-                resumeRun: Effect.fn("T4Interpreter.resumeRun")(() =>
-                  Effect.sync((): InterpretedRunRecord => {
-                    resumeCalls += 1;
-                    return {
+                resumeRun: Effect.fn("T4Interpreter.resumeRun")(function* () {
+                  resumeCalls += 1;
+                  yield* Deferred.succeed(firstResumeDone, undefined).pipe(Effect.ignore);
+                  return {
+                    runId: interpretedRunId,
+                    pin: {
                       runId: interpretedRunId,
-                      pin: {
-                        runId: interpretedRunId,
-                        projectId,
-                        workflowId: "wf:t4" as never,
-                        version: 1,
-                        canonicalSha256: sha256Hex("wf:t4:v1"),
-                        pinnedTemplates: {},
-                        nodeIds: ["approve_release" as never],
-                        pinnedAtMs: 1_765_000_000_000,
-                      },
-                      status: "completed",
-                      currentNodeId: null,
-                      completedNodeIds: ["approve_release" as never],
-                      idempotencyKey: "t4-key",
-                      startedAtMs: 1_765_000_000_000,
-                      updatedAtMs: 1_765_000_010_000,
-                      failureReason: null,
-                    };
-                  }),
-                ),
+                      projectId,
+                      workflowId: "wf:t4" as never,
+                      version: 1,
+                      canonicalSha256: sha256Hex("wf:t4:v1"),
+                      pinnedTemplates: {},
+                      nodeIds: ["approve_release" as never],
+                      pinnedAtMs: 1_765_000_000_000,
+                    },
+                    status: "completed",
+                    currentNodeId: null,
+                    completedNodeIds: ["approve_release" as never],
+                    idempotencyKey: "t4-key",
+                    startedAtMs: 1_765_000_000_000,
+                    updatedAtMs: 1_765_000_010_000,
+                    failureReason: null,
+                  } satisfies InterpretedRunRecord;
+                }),
                 getRunNodePin: Effect.fn("T4Interpreter.getRunNodePin")(() => Effect.succeedNone),
               });
 
@@ -1551,7 +1552,9 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
                 },
                 ownerSession,
               );
-              // C-3: DecisionRpc immediately drains the approval wakeup live (without waiting for restart)!
+              // C-3 & N-2: DecisionRpc forks an immediate non-blocking daemon drain so decide()
+              // returns promptly and the paused run still resumes live without waiting for restart!
+              yield* Deferred.await(firstResumeDone);
               assert.strictEqual(resumeCalls, 1);
 
               // Also enqueue a second durable wakeup directly (simulating a crash between enqueue and drain)

@@ -485,4 +485,139 @@ describe("ApplicationRevertService", () => {
         }
       }),
   );
+
+  it.effect("fails closed with missing_pre_run_tree when preRunTreeSha is null (H-3)", () =>
+    Effect.gen(function* () {
+      const { tempDir, repoPath, worktreeRoot } = initTempRepo();
+      try {
+        NodeFS.writeFileSync(NodePath.join(repoPath, "app.txt"), "line1\nchange\nline2\n");
+        gitSync(repoPath, ["add", "app.txt"]);
+        gitSync(repoPath, ["commit", "-m", "feat: change without preRunTreeSha"]);
+        const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
+
+        const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const roles = makeRoleLayer();
+        const { layer: transport } = makeRealGitPrTransport(repoPath);
+        const revertLayer = ApplicationRevertService.layer.pipe(
+          Layer.provide(Layer.mergeAll(roles, ledger, transport)),
+        );
+
+        yield* Effect.gen(function* () {
+          yield* runFactoryExecutionMigrations();
+          const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+          const service = yield* ApplicationRevertService.ApplicationRevertService;
+
+          yield* store.createCorrelation({
+            correlationId: "corr-null-tree",
+            projectId: "proj-1",
+            requestId: "req-null-tree",
+            preRunTreeSha: null,
+          });
+          yield* store.updateCorrelation("corr-null-tree", {
+            prNumber: 41,
+            mergeCommitSha: mergeSha,
+            mergeMethod: "squash",
+            status: "merged",
+          });
+
+          const err = yield* Effect.flip(
+            service.revertRun({
+              session: { subject: "operator-1", scopes: [] as never },
+              sourceCorrelationId: "corr-null-tree",
+              repo: "org/app",
+              repoPath,
+              worktreeRoot,
+              baseBranch: "main",
+              reason: "Verify null preRunTreeSha fails closed",
+            }),
+          );
+          assert.strictEqual(err.reason, "verification_failed");
+          assert.include(err.message, "missing_pre_run_tree");
+
+          const recorded = yield* store.findRevertBySourceCorrelation("corr-null-tree");
+          assert.strictEqual(recorded._tag, "Some");
+          if (recorded._tag === "Some") {
+            assert.strictEqual(recorded.value.status, "failed");
+            assert.include(recorded.value.errorMessage ?? "", "missing_pre_run_tree");
+          }
+        }).pipe(Effect.provide(Layer.mergeAll(sqlite, ledger, roles, transport, revertLayer)));
+      } finally {
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect(
+    "verifies path-scoped revert parity against merge parent when unrelated PR landed BEFORE sourceMergeSha (N-5)",
+    () =>
+      Effect.gen(function* () {
+        const { tempDir, repoPath, worktreeRoot, preRunTreeSha } = initTempRepo();
+        try {
+          const prepareBaseSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
+
+          // Unrelated PR lands on main BETWEEN prepareSession and sourceMergeSha
+          NodeFS.writeFileSync(NodePath.join(repoPath, "other.txt"), "unrelated PR\n");
+          gitSync(repoPath, ["add", "other.txt"]);
+          gitSync(repoPath, ["commit", "-m", "chore: unrelated PR landed before merge"]);
+
+          // Now source PR merges onto main
+          NodeFS.writeFileSync(NodePath.join(repoPath, "app.txt"), "line1\nfeature\nline2\n");
+          gitSync(repoPath, ["add", "app.txt"]);
+          gitSync(repoPath, ["commit", "-m", "feat: source PR"]);
+          const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
+
+          const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+          const roles = makeRoleLayer();
+          const { layer: transport } = makeRealGitPrTransport(repoPath);
+          const revertLayer = ApplicationRevertService.layer.pipe(
+            Layer.provide(Layer.mergeAll(roles, ledger, transport)),
+          );
+
+          yield* Effect.gen(function* () {
+            yield* runFactoryExecutionMigrations();
+            const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+            const service = yield* ApplicationRevertService.ApplicationRevertService;
+
+            yield* store.createCorrelation({
+              correlationId: "corr-pre-merge-intervening",
+              projectId: "proj-1",
+              requestId: "req-pre-merge-intervening",
+              baseSha: prepareBaseSha,
+              preRunTreeSha,
+            });
+            yield* store.updateCorrelation("corr-pre-merge-intervening", {
+              prNumber: 42,
+              mergeCommitSha: mergeSha,
+              mergeMethod: "squash",
+              status: "merged",
+            });
+
+            const res = yield* service.revertRun({
+              session: { subject: "operator-1", scopes: [] as never },
+              sourceCorrelationId: "corr-pre-merge-intervening",
+              repo: "org/app",
+              repoPath,
+              worktreeRoot,
+              baseBranch: "main",
+              reason: "Revert with unrelated PR landed before source merge",
+            });
+
+            assert.strictEqual(res.operation.status, "verified_restored");
+            assert.isFalse(res.exactTreeMatch);
+            assert.strictEqual(
+              NodeFS.readFileSync(NodePath.join(repoPath, "app.txt"), "utf8"),
+              "line1\nline2\n",
+            );
+            assert.strictEqual(
+              NodeFS.readFileSync(NodePath.join(repoPath, "other.txt"), "utf8"),
+              "unrelated PR\n",
+            );
+          }).pipe(Effect.provide(Layer.mergeAll(sqlite, ledger, roles, transport, revertLayer)));
+        } finally {
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        }
+      }),
+  );
 });

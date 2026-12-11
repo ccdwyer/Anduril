@@ -2,11 +2,19 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  FactoryAttemptId,
   FactoryAuthoringError,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
   FactoryRequestId,
   FactoryStepId,
   ProjectId,
+  SlotId,
+  TrimmedNonEmptyString,
+  WorkerId,
+  type LeaseRecord,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -16,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { LeasePort } from "../c1/ports/LeasePort.ts";
+import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
 import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
 import type { StepHandler } from "../interpreter/ControlFlowExecutor.ts";
 import {
@@ -70,7 +79,23 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
   },
   {
     providerFamily: "claude",
+    modelPrefix: "claude-opus-5-5",
+    inputUsdPer1M: 15.0,
+    outputUsdPer1M: 75.0,
+    cachedInputUsdPer1M: 1.5,
+    fallbackTurnEstimateUsd: 0.25,
+  },
+  {
+    providerFamily: "claude",
     modelPrefix: "claude-opus-4",
+    inputUsdPer1M: 15.0,
+    outputUsdPer1M: 75.0,
+    cachedInputUsdPer1M: 1.5,
+    fallbackTurnEstimateUsd: 0.25,
+  },
+  {
+    providerFamily: "claude",
+    modelPrefix: "claude-opus-",
     inputUsdPer1M: 15.0,
     outputUsdPer1M: 75.0,
     cachedInputUsdPer1M: 1.5,
@@ -414,6 +439,7 @@ export interface InterpreterStepHookOptions {
   readonly requireLeasedWorkspace?: boolean;
   readonly worktreeCoordinator?: WorktreeSessionCoordinator["Service"];
   readonly leasePort?: LeasePort["Service"];
+  readonly workerRegistry?: WorkerRegistryPort["Service"];
   readonly defaultWorktreeRoot?: string;
   readonly defaultBaseRef?: string;
   readonly defaultRepoPath?: string;
@@ -456,6 +482,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   const transport = yield* AgentTurnTransportPort;
   const ambientWorktreeOpt = yield* Effect.serviceOption(WorktreeSessionCoordinator);
   const ambientLeaseOpt = yield* Effect.serviceOption(LeasePort);
+  const ambientWorkerRegistryOpt = yield* Effect.serviceOption(WorkerRegistryPort);
 
   const defaultTimeoutMs = Math.max(100, options.defaultTimeoutMs ?? 300_000);
   const currentTimeMs = (): Effect.Effect<number> =>
@@ -900,6 +927,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         const worktreeCoordinator =
           hookOptions.worktreeCoordinator ?? Option.getOrUndefined(ambientWorktreeOpt);
         const leasePort = hookOptions.leasePort ?? Option.getOrUndefined(ambientLeaseOpt);
+        const workerRegistry =
+          hookOptions.workerRegistry ?? Option.getOrUndefined(ambientWorkerRegistryOpt);
 
         let workspacePath =
           hookOptions.resolveWorkspacePath !== undefined
@@ -976,30 +1005,13 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         const timeoutMs =
           context.node.budget?.maxDurationMs ?? hookOptions.defaultTimeoutMs ?? defaultTimeoutMs;
 
-        const result = yield* dispatchStep({
-          correlationId,
-          projectId,
-          requestId,
-          nodeId: context.node.nodeId,
-          stepId: context.node.nodeId,
-          attemptId: `${context.runId}:${context.node.nodeId}`,
-          providerFamily: rawProvider as ExecutionProviderFamily,
-          model,
-          prompt,
-          workspacePath,
-          role: context.node.role ?? null,
-          timeoutMs,
-        }).pipe(
-          Effect.mapError(
-            (err) =>
-              new FactoryAuthoringError({
-                reason: err.reason === "unsupported_provider" ? "invalid_input" : "store",
-                message: `Provider step "${context.node.nodeId}" failed (${err.reason}): ${err.message}`,
-              }),
-          ),
-        );
+        // Glue 2 (C-1): Resolve or auto-acquire a scoped C1 lease when WorktreeSessionCoordinator
+        // & LeasePort are mounted so interpreter builder steps genuinely finalize a CandidateManifest
+        // in production (and release auto-acquired leases cleanly on completion or failure).
+        const typedStepId = FactoryStepId.make(context.node.nodeId);
+        let activeLease: LeaseRecord | undefined;
+        let autoAcquiredLease: LeaseRecord | null = null;
 
-        // C-1: Finalize CandidateManifest after builder step commits inside the leased worktree.
         if (
           worktreeCoordinator !== undefined &&
           leasePort !== undefined &&
@@ -1009,59 +1021,174 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
           preparedBaseSha !== null &&
           preparedBranchName !== null
         ) {
-          const typedStepId = FactoryStepId.make(context.node.nodeId);
           const stepLeaseOpt = yield* leasePort
             .getActiveLease(typedStepId, requestId)
             .pipe(Effect.orElseSucceed(() => Option.none()));
-          const activeLease = Option.isSome(stepLeaseOpt)
+          activeLease = Option.isSome(stepLeaseOpt)
             ? stepLeaseOpt.value
             : (yield* leasePort
                 .listLeases({ projectId, requestId, activeOnly: true })
                 .pipe(Effect.orElseSucceed(() => [])))[0];
 
-          if (activeLease !== undefined) {
-            yield* worktreeCoordinator
-              .finalizeCandidate({
-                worktreeRoot: preparedWorktreeRoot,
-                workspacePath,
-                correlationId,
-                projectId,
-                requestId,
-                runId: context.runId,
-                stepId: activeLease.stepId,
-                attemptId: activeLease.attemptId,
-                workerId: activeLease.workerId,
-                leaseId: activeLease.leaseId,
-                leaseFence: activeLease.fenceToken,
-                baseSha: preparedBaseSha,
-                branchName: preparedBranchName,
-                ...(preparedLockfileDigest !== undefined
-                  ? { lockfileDigest: preparedLockfileDigest }
-                  : {}),
-              })
-              .pipe(
-                Effect.catch((err) => {
-                  // Non-code steps that did not advance commits do not fail; security/fence/path errors propagate!
-                  if (err.reason === "no_commit_advance") {
-                    return Effect.void;
-                  }
-                  return Effect.fail(
-                    new FactoryAuthoringError({
-                      reason: "store",
-                      message: `Candidate finalization failed after step "${context.node.nodeId}" (${err.reason}): ${err.message}`,
-                    }),
+          if (activeLease === undefined) {
+            const localWorkerId = WorkerId.make("worker:local-coordinator");
+            let workerReady = workerRegistry === undefined;
+            if (workerRegistry !== undefined) {
+              const existingWorkerOpt = yield* workerRegistry
+                .getWorker(localWorkerId)
+                .pipe(Effect.orElseSucceed(() => Option.none()));
+              if (Option.isSome(existingWorkerOpt)) {
+                workerReady = existingWorkerOpt.value.status === "active";
+              } else {
+                const platform = yield* HostProcess.Platform;
+                const workerOs =
+                  platform === "darwin" ? "macos" : platform === "win32" ? "windows" : "linux";
+                const enrolled = yield* workerRegistry
+                  .enroll({
+                    workerId: localWorkerId,
+                    hostName: "local-coordinator",
+                    os: workerOs,
+                    capabilities: [TrimmedNonEmptyString.make("headless.build")],
+                    interactiveSlotsTotal: 1,
+                    headlessSlotsTotal: 8,
+                    allowedProjectIds: null,
+                  })
+                  .pipe(
+                    Effect.as(true),
+                    Effect.catch((err) => Effect.succeed(err.reason === "already_exists")),
                   );
-                }),
-              );
+                workerReady = enrolled;
+              }
+            }
+
+            if (workerReady) {
+              const acquired = yield* leasePort
+                .acquire({
+                  workerId: localWorkerId,
+                  projectId,
+                  requestId,
+                  runId: context.runId,
+                  stepId: typedStepId,
+                  attemptId: FactoryAttemptId.make(`${context.runId}:${context.node.nodeId}`),
+                  slotId: SlotId.make(`slot:local:${context.node.nodeId}`),
+                  poolKind: "headless",
+                  emitterId: FactoryEmitterId.make(`emitter:local:${localWorkerId}`),
+                  emitterEpoch: FactoryEmitterEpoch.make(1),
+                  ttlMs: Math.max(60_000, timeoutMs + 60_000),
+                })
+                .pipe(Effect.orElseSucceed(() => null));
+              if (acquired !== null) {
+                activeLease = acquired;
+                autoAcquiredLease = acquired;
+              }
+            }
           }
         }
 
-        return {
-          output: result.structuredOutput as Schema.Json,
-          turnsUsed: result.turnsUsed,
-          durationMs: result.durationMs,
-          costUsd: result.costUsd,
-        };
+        const runAndFinalize = Effect.gen(function* () {
+          const result = yield* dispatchStep({
+            correlationId,
+            projectId,
+            requestId,
+            nodeId: context.node.nodeId,
+            stepId: context.node.nodeId,
+            attemptId: `${context.runId}:${context.node.nodeId}`,
+            providerFamily: rawProvider as ExecutionProviderFamily,
+            model,
+            prompt,
+            workspacePath,
+            role: context.node.role ?? null,
+            timeoutMs,
+          }).pipe(
+            Effect.mapError(
+              (err) =>
+                new FactoryAuthoringError({
+                  reason: err.reason === "unsupported_provider" ? "invalid_input" : "store",
+                  message: `Provider step "${context.node.nodeId}" failed (${err.reason}): ${err.message}`,
+                }),
+            ),
+          );
+
+          // C-1: Finalize CandidateManifest after builder step commits inside the leased worktree.
+          if (
+            worktreeCoordinator !== undefined &&
+            leasePort !== undefined &&
+            workspacePath !== null &&
+            workspacePath.trim().length > 0 &&
+            preparedWorktreeRoot !== null &&
+            preparedBaseSha !== null &&
+            preparedBranchName !== null
+          ) {
+            // Re-check lease in case an external worker acquired one during the step.
+            const leaseForFinalize =
+              activeLease ??
+              Option.getOrUndefined(
+                yield* leasePort
+                  .getActiveLease(typedStepId, requestId)
+                  .pipe(Effect.orElseSucceed(() => Option.none())),
+              ) ??
+              (yield* leasePort
+                .listLeases({ projectId, requestId, activeOnly: true })
+                .pipe(Effect.orElseSucceed(() => [])))[0];
+
+            if (leaseForFinalize !== undefined) {
+              yield* worktreeCoordinator
+                .finalizeCandidate({
+                  worktreeRoot: preparedWorktreeRoot,
+                  workspacePath,
+                  correlationId,
+                  projectId,
+                  requestId,
+                  runId: context.runId,
+                  stepId: leaseForFinalize.stepId,
+                  attemptId: leaseForFinalize.attemptId,
+                  workerId: leaseForFinalize.workerId,
+                  leaseId: leaseForFinalize.leaseId,
+                  leaseFence: leaseForFinalize.fenceToken,
+                  baseSha: preparedBaseSha,
+                  branchName: preparedBranchName,
+                  ...(preparedLockfileDigest !== undefined
+                    ? { lockfileDigest: preparedLockfileDigest }
+                    : {}),
+                })
+                .pipe(
+                  Effect.catch((err) => {
+                    // Non-code steps that did not advance commits do not fail; security/fence/path errors propagate!
+                    if (err.reason === "no_commit_advance") {
+                      return Effect.void;
+                    }
+                    return Effect.fail(
+                      new FactoryAuthoringError({
+                        reason: "store",
+                        message: `Candidate finalization failed after step "${context.node.nodeId}" (${err.reason}): ${err.message}`,
+                      }),
+                    );
+                  }),
+                );
+            }
+          }
+
+          return {
+            output: result.structuredOutput as Schema.Json,
+            turnsUsed: result.turnsUsed,
+            durationMs: result.durationMs,
+            costUsd: result.costUsd,
+          };
+        });
+
+        return yield* autoAcquiredLease !== null && leasePort !== undefined
+          ? runAndFinalize.pipe(
+              Effect.ensuring(
+                leasePort
+                  .release({
+                    leaseId: autoAcquiredLease.leaseId,
+                    workerId: autoAcquiredLease.workerId,
+                    fenceToken: autoAcquiredLease.fenceToken,
+                  })
+                  .pipe(Effect.ignore),
+              ),
+            )
+          : runAndFinalize;
       });
 
   return ProviderMeteredDispatcher.of({

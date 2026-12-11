@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 
 import { LeasePort } from "../c1/ports/LeasePort.ts";
 import { YoloYeetModeService } from "../ideation/YoloYeetModeService.ts";
+import { computeDirectoryBuildId } from "../plugins/verifiers/web/WebVerifierPlugin.ts";
 import {
   ExecutionLedgerStore,
   type CandidateManifestRecord,
@@ -126,6 +127,7 @@ const buildIsolatedGitEnv = (cwd: string): NodeJS.ProcessEnv => ({
   HOME: process.env.HOME ?? cwd,
   LANG: "C",
   LC_ALL: "C",
+  GIT_NO_REPLACE_OBJECTS: "1",
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_TERMINAL_PROMPT: "0",
 });
@@ -141,7 +143,14 @@ const runGit = (
     const env = buildIsolatedGitEnv(cwd);
     const child = NodeChildProcess.execFile(
       "git",
-      ["-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false", ...args],
+      [
+        "--no-replace-objects",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "advice.detachedHead=false",
+        ...args,
+      ],
       {
         cwd,
         env,
@@ -591,8 +600,17 @@ const make = Effect.gen(function* () {
         }),
       )
       .digest("hex");
+    // N-3: When the candidate worktree contains a built web output directory (`dist/`), compute
+    // the exact `web-build:<24-hex>` identity matching `WebVerifierPlugin` so verification never
+    // fails with `build_mismatch` on a hook-produced manifest!
+    const detectedWebBuildId =
+      input.buildId?.trim() ||
+      (yield* Effect.tryPromise({
+        try: () => computeDirectoryBuildId(verifiedWorkspacePath),
+        catch: () => null,
+      }).pipe(Effect.orElseSucceed(() => null)));
     const buildId =
-      input.buildId?.trim() || `build:${headSha.slice(0, 12)}:${buildDigest.slice(0, 12)}`;
+      detectedWebBuildId ?? `build:${headSha.slice(0, 12)}:${buildDigest.slice(0, 12)}`;
 
     // 5b. H-5 & H-6: When YoloYeetModeService is mounted, sync sticky YOLO/YEET provenance
     // and evaluate real git-reading Partial YOLO clearance directly against the git repo.

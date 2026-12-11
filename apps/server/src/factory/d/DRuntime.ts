@@ -19,6 +19,7 @@ import * as PromptTemplateStore from "../authoring/templates/PromptTemplateStore
 import * as WorkflowValidator from "../authoring/validator/WorkflowValidator.ts";
 import { LeasePort } from "../c1/ports/LeasePort.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
 import * as C2Runtime from "../c2/C2Runtime.ts";
 import { WorkflowCompositionPort } from "../c2/ports/WorkflowCompositionPort.ts";
 import { WorkflowExecutionBridge } from "../c2/ports/WorkflowStarterPort.ts";
@@ -306,6 +307,7 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
       const ledgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
       const worktreeOpt = yield* Effect.serviceOption(WorktreeSessionCoordinator);
       const leasePortOpt = yield* Effect.serviceOption(LeasePort);
+      const workerRegistryOpt = yield* Effect.serviceOption(WorkerRegistryPort);
 
       if (Option.isNone(dispatcherOpt) || Option.isNone(scriptExecutorOpt)) {
         yield* Effect.logWarning(
@@ -359,6 +361,9 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
               requireLeasedWorkspace: true,
               ...(Option.isSome(worktreeOpt) ? { worktreeCoordinator: worktreeOpt.value } : {}),
               ...(Option.isSome(leasePortOpt) ? { leasePort: leasePortOpt.value } : {}),
+              ...(Option.isSome(workerRegistryOpt)
+                ? { workerRegistry: workerRegistryOpt.value }
+                : {}),
               ...(envWorktreeRoot.length > 0 ? { defaultWorktreeRoot: envWorktreeRoot } : {}),
             })
           : failClosedStepHandler,
