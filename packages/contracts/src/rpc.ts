@@ -297,6 +297,44 @@ import {
   FactoryLiveViewingStartSessionResult,
 } from "./factoryLiveViewing.ts";
 import {
+  FACTORY_EXECUTION_WS_METHODS,
+  FactoryExecutionDeliverMergedPrInput,
+  FactoryExecutionDeliverMergedPrResult,
+  FactoryExecutionError,
+  FactoryExecutionGetCandidateManifestInput,
+  FactoryExecutionGetCandidateManifestResult,
+  FactoryExecutionGetCorrelationInput,
+  FactoryExecutionGetCorrelationResult,
+  FactoryExecutionResumeApprovedRunsInput,
+  FactoryExecutionResumeApprovedRunsResult,
+  FactoryExecutionRevertRunInput,
+  FactoryExecutionRevertRunResult,
+} from "./factoryExecution.ts";
+import {
+  FACTORY_IDEATION_WS_METHODS,
+  FactoryIdeationAcceptVersionInput,
+  FactoryIdeationAcceptVersionResult,
+  FactoryIdeationApproveDraftsInput,
+  FactoryIdeationApproveDraftsResult,
+  FactoryIdeationError,
+  FactoryIdeationGetSessionInput,
+  FactoryIdeationGetSessionResult,
+  FactoryIdeationListScreenshotAnnotationsInput,
+  FactoryIdeationListScreenshotAnnotationsResult,
+  FactoryIdeationOverrideAnswerInput,
+  FactoryIdeationOverrideAnswerResult,
+  FactoryIdeationSelectShortPathInput,
+  FactoryIdeationSelectShortPathResult,
+  FactoryIdeationStartSessionInput,
+  FactoryIdeationStartSessionResult,
+  FactoryIdeationSubmitAnswersInput,
+  FactoryIdeationSubmitAnswersResult,
+  FactoryIdeationSubmitScreenshotAnnotationsInput,
+  FactoryIdeationSubmitScreenshotAnnotationsResult,
+  FactoryIdeationToggleModeInput,
+  FactoryIdeationToggleModeResult,
+} from "./factoryIdeation.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -3655,6 +3693,105 @@ const WsFactoryLiveViewingGetSessionStateRpc = Rpc.make(
   },
 );
 
+const factoryExecutionError = Schema.Union([FactoryExecutionError, EnvironmentAuthorizationError]);
+const WsFactoryExecutionGetCorrelationRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.getCorrelation, {
+  payload: FactoryExecutionGetCorrelationInput,
+  success: FactoryExecutionGetCorrelationResult,
+  error: factoryExecutionError,
+});
+const WsFactoryExecutionGetCandidateManifestRpc = Rpc.make(
+  FACTORY_EXECUTION_WS_METHODS.getCandidateManifest,
+  {
+    payload: FactoryExecutionGetCandidateManifestInput,
+    success: FactoryExecutionGetCandidateManifestResult,
+    error: factoryExecutionError,
+  },
+);
+const WsFactoryExecutionDeliverMergedPrRpc = Rpc.make(
+  FACTORY_EXECUTION_WS_METHODS.deliverMergedPr,
+  {
+    payload: FactoryExecutionDeliverMergedPrInput,
+    success: FactoryExecutionDeliverMergedPrResult,
+    error: factoryExecutionError,
+  },
+);
+const WsFactoryExecutionRevertRunRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.revertRun, {
+  payload: FactoryExecutionRevertRunInput,
+  success: FactoryExecutionRevertRunResult,
+  error: factoryExecutionError,
+});
+const WsFactoryExecutionResumeApprovedRunsRpc = Rpc.make(
+  FACTORY_EXECUTION_WS_METHODS.resumeApprovedRuns,
+  {
+    payload: FactoryExecutionResumeApprovedRunsInput,
+    success: FactoryExecutionResumeApprovedRunsResult,
+    error: factoryExecutionError,
+  },
+);
+
+const factoryIdeationError = Schema.Union([FactoryIdeationError, EnvironmentAuthorizationError]);
+const WsFactoryIdeationGetSessionRpc = Rpc.make(FACTORY_IDEATION_WS_METHODS.getSession, {
+  payload: FactoryIdeationGetSessionInput,
+  success: FactoryIdeationGetSessionResult,
+  error: factoryIdeationError,
+});
+const WsFactoryIdeationListScreenshotAnnotationsRpc = Rpc.make(
+  FACTORY_IDEATION_WS_METHODS.listScreenshotAnnotations,
+  {
+    payload: FactoryIdeationListScreenshotAnnotationsInput,
+    success: FactoryIdeationListScreenshotAnnotationsResult,
+    error: factoryIdeationError,
+  },
+);
+const WsFactoryIdeationStartSessionRpc = Rpc.make(FACTORY_IDEATION_WS_METHODS.startSession, {
+  payload: FactoryIdeationStartSessionInput,
+  success: FactoryIdeationStartSessionResult,
+  error: factoryIdeationError,
+});
+const WsFactoryIdeationSubmitAnswersRpc = Rpc.make(FACTORY_IDEATION_WS_METHODS.submitAnswers, {
+  payload: FactoryIdeationSubmitAnswersInput,
+  success: FactoryIdeationSubmitAnswersResult,
+  error: factoryIdeationError,
+});
+const WsFactoryIdeationOverrideAnswerRpc = Rpc.make(FACTORY_IDEATION_WS_METHODS.overrideAnswer, {
+  payload: FactoryIdeationOverrideAnswerInput,
+  success: FactoryIdeationOverrideAnswerResult,
+  error: factoryIdeationError,
+});
+const WsFactoryIdeationAcceptVersionRpc = Rpc.make(FACTORY_IDEATION_WS_METHODS.acceptVersion, {
+  payload: FactoryIdeationAcceptVersionInput,
+  success: FactoryIdeationAcceptVersionResult,
+  error: factoryIdeationError,
+});
+const WsFactoryIdeationSelectShortPathRpc = Rpc.make(FACTORY_IDEATION_WS_METHODS.selectShortPath, {
+  payload: FactoryIdeationSelectShortPathInput,
+  success: FactoryIdeationSelectShortPathResult,
+  error: factoryIdeationError,
+});
+const WsFactoryIdeationApproveDraftsRpc = Rpc.make(FACTORY_IDEATION_WS_METHODS.approveDrafts, {
+  payload: FactoryIdeationApproveDraftsInput,
+  success: FactoryIdeationApproveDraftsResult,
+  error: factoryIdeationError,
+});
+const WsFactoryIdeationSetYoloRpc = Rpc.make(FACTORY_IDEATION_WS_METHODS.setYolo, {
+  payload: FactoryIdeationToggleModeInput,
+  success: FactoryIdeationToggleModeResult,
+  error: factoryIdeationError,
+});
+const WsFactoryIdeationSetYeetRpc = Rpc.make(FACTORY_IDEATION_WS_METHODS.setYeet, {
+  payload: FactoryIdeationToggleModeInput,
+  success: FactoryIdeationToggleModeResult,
+  error: factoryIdeationError,
+});
+const WsFactoryIdeationSubmitScreenshotAnnotationsRpc = Rpc.make(
+  FACTORY_IDEATION_WS_METHODS.submitScreenshotAnnotations,
+  {
+    payload: FactoryIdeationSubmitScreenshotAnnotationsInput,
+    success: FactoryIdeationSubmitScreenshotAnnotationsResult,
+    error: factoryIdeationError,
+  },
+);
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -4047,4 +4184,22 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryLiveViewingAuthorizeCaptureSourceRpc,
   WsFactoryLiveViewingReportStreamEventRpc,
   WsFactoryLiveViewingGetSessionStateRpc,
+  // Factory Execution Plane
+  WsFactoryExecutionGetCorrelationRpc,
+  WsFactoryExecutionGetCandidateManifestRpc,
+  WsFactoryExecutionDeliverMergedPrRpc,
+  WsFactoryExecutionRevertRunRpc,
+  WsFactoryExecutionResumeApprovedRunsRpc,
+  // Factory PM Ideation, YOLO/YEET & Screenshot Annotations
+  WsFactoryIdeationGetSessionRpc,
+  WsFactoryIdeationListScreenshotAnnotationsRpc,
+  WsFactoryIdeationStartSessionRpc,
+  WsFactoryIdeationSubmitAnswersRpc,
+  WsFactoryIdeationOverrideAnswerRpc,
+  WsFactoryIdeationAcceptVersionRpc,
+  WsFactoryIdeationSelectShortPathRpc,
+  WsFactoryIdeationApproveDraftsRpc,
+  WsFactoryIdeationSetYoloRpc,
+  WsFactoryIdeationSetYeetRpc,
+  WsFactoryIdeationSubmitScreenshotAnnotationsRpc,
 ).middleware(RpcScopeAuthorization);

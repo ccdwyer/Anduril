@@ -35,11 +35,7 @@ import {
   makeFakeIosAccountProvider,
   makeLiveIosAccountProvider,
 } from "./IosAccountProvider.ts";
-import {
-  layerSimctlIosSimulatorDriver,
-  makeFakeIosSimulatorDriver,
-  makeSimctlIosSimulatorDriver,
-} from "./IosSimulatorDriver.ts";
+import { makeFakeIosSimulatorDriver, makeSimctlIosSimulatorDriver } from "./IosSimulatorDriver.ts";
 import * as IosVerifierPlugin from "./IosVerifierPlugin.ts";
 import { IOS_VERIFIER_MANIFEST } from "./manifest.ts";
 
@@ -392,7 +388,6 @@ it.effect(
   "exposes live Wave 2 iOS layers, account provider (mode: none), and direct evaluator",
   () =>
     Effect.gen(function* () {
-      assert.isDefined(layerSimctlIosSimulatorDriver);
       assert.isDefined(makeSimctlIosSimulatorDriver());
       assert.isDefined(IosVerifierPlugin.layerLiveIosAppTargetInspector);
       assert.isDefined(makeLiveIosAccountProvider());
@@ -483,4 +478,173 @@ it.effect(
       );
       assert.strictEqual(badXcrunErr.reason, "boot_failed");
     }),
+);
+
+it("changes buildId deterministically on JS / Expo / Hermes / EXUpdates resource-only changes", () => {
+  const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ios-expo-js-digest-"));
+  const appDir = NodePath.join(tmpDir, "ExpoApp.app");
+  try {
+    NodeFS.mkdirSync(NodePath.join(appDir, "EXUpdates"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(appDir, "Info.plist"),
+      `<plist><dict>
+        <key>CFBundleIdentifier</key><string>com.example.expoblank</string>
+        <key>CFBundleExecutable</key><string>ExpoApp</string>
+        <key>CFBundleShortVersionString</key><string>1.2.0</string>
+      </dict></plist>`,
+    );
+    NodeFS.writeFileSync(NodePath.join(appDir, "ExpoApp"), Buffer.from("native-binary-unchanged"));
+    NodeFS.writeFileSync(NodePath.join(appDir, "main.jsbundle"), Buffer.from("console.log('v1');"));
+    NodeFS.writeFileSync(NodePath.join(appDir, "Expo.plist"), "<plist><dict/></plist>");
+    NodeFS.writeFileSync(NodePath.join(appDir, "app.manifest"), '{"version":"1"}');
+    NodeFS.writeFileSync(
+      NodePath.join(appDir, "EXUpdates", "bundle.hbc"),
+      Buffer.from("hermes-v1"),
+    );
+
+    const baseline = IosVerifierPlugin.computeIosAppBuildIdentity(appDir, "fallback.id");
+    assert.include(baseline.hashedComponents, "main.jsbundle");
+    assert.include(baseline.hashedComponents, "Expo.plist");
+    assert.include(baseline.hashedComponents, "app.manifest");
+    assert.include(baseline.hashedComponents, "EXUpdates/bundle.hbc");
+
+    // Mutate only main.jsbundle (native binary + Info.plist identical).
+    NodeFS.writeFileSync(NodePath.join(appDir, "main.jsbundle"), Buffer.from("console.log('v2');"));
+    const afterJsChange = IosVerifierPlugin.computeIosAppBuildIdentity(appDir, "fallback.id");
+    assert.notStrictEqual(afterJsChange.buildId, baseline.buildId);
+
+    // Mutate only EXUpdates Hermes bytecode asset.
+    NodeFS.writeFileSync(
+      NodePath.join(appDir, "EXUpdates", "bundle.hbc"),
+      Buffer.from("hermes-v2"),
+    );
+    const afterHermesChange = IosVerifierPlugin.computeIosAppBuildIdentity(appDir, "fallback.id");
+    assert.notStrictEqual(afterHermesChange.buildId, afterJsChange.buildId);
+
+    // Mutate only Expo.plist.
+    NodeFS.writeFileSync(
+      NodePath.join(appDir, "Expo.plist"),
+      "<plist><dict><key>EXUpdatesURL</key><string>https://u.expo.dev/test</string></dict></plist>",
+    );
+    const afterExpoPlistChange = IosVerifierPlugin.computeIosAppBuildIdentity(
+      appDir,
+      "fallback.id",
+    );
+    assert.notStrictEqual(afterExpoPlistChange.buildId, afterHermesChange.buildId);
+  } finally {
+    NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+it.effect(
+  "returns structured markDispositions (changed | unchanged | unchecked) in output and evidence metadata",
+  () => {
+    const fakeB2 = makeFakeB2Layer();
+    const fakeSim = makeFakeIosSimulatorDriver({
+      simulatorUdid: "SIM-UDID-MARKS",
+      inspect: () => ({
+        simulatorUdid: "SIM-UDID-MARKS",
+        bundleId: "com.example.expoblank",
+        launchUrl: "expoblank://home",
+        activeScreen: "Home",
+        visibleTexts: ["Archive", "Legacy Banner"],
+        accessibilityTree: [
+          { role: "button", label: "Archive", enabled: true, visible: true },
+          { role: "staticText", label: "Legacy Banner", enabled: true, visible: true },
+        ],
+        crashReports: [],
+        consoleErrors: [],
+        layoutIssues: [],
+        screenshotPng: MINIMAL_PNG_BYTES,
+        assertionsExecuted: 1,
+      }),
+    });
+    const testLayer = IosVerifierPlugin.layer.pipe(
+      Layer.provideMerge(fakeB2.layer),
+      Layer.provideMerge(fakeSim.layer),
+      Layer.provideMerge(layerFakeIosAccountProvider()),
+      Layer.provideMerge(
+        IosVerifierPlugin.layerFakeIosAppTargetInspector(() => ({
+          headRevision: HEAD_REV,
+          buildId: BUILD_ID,
+          appPath: "/workspace/expo-blank/ios/build/App.app",
+          bundleId: "com.example.expoblank",
+          binaryKind: "ios_simulator_build",
+          runtimeVersion: "1.0.0",
+        })),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const verdictPort = yield* VerdictPort;
+      const artifactStore = yield* ArtifactStorePort;
+      const plugin = yield* IosVerifierPlugin.IosVerifierPlugin;
+      const criterion = makeIosCriterion(
+        "crit:ios:archive",
+        "Archive button visible",
+        "Home screen displays 'Archive'",
+      );
+      yield* verdictPort.freezeCriteria({
+        requestId: REQUEST_ID,
+        intentRevision: INTENT_REV,
+        criteria: [criterion],
+      });
+
+      const output = yield* plugin.verify({
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        stepId: STEP_ID,
+        attemptId: ATTEMPT_ID,
+        projectId: PROJECT_ID,
+        intentRevision: INTENT_REV,
+        headRevision: HEAD_REV,
+        buildId: BUILD_ID,
+        repoPath: TrimmedNonEmptyString.make("/workspace/expo-blank"),
+        viewers: [OWNER],
+        criteria: [criterion],
+        preset: PUBLIC_EXPO_PRESET,
+        marks: [
+          {
+            markId: "mark-1",
+            note: "Rename button to 'Archive'",
+            region: { x: 0.2, y: 0.5, width: 0.3, height: 0.1 },
+          },
+          {
+            markId: "mark-2",
+            note: "Remove 'Legacy Banner' from header",
+            region: { x: 0.1, y: 0.1 },
+          },
+          {
+            markId: "mark-3",
+            note: "Adjust icon spacing slightly",
+          },
+        ],
+      });
+
+      // Criterion passes on its own Expects; marks do not override criterion verdict.
+      assert.strictEqual(output.observations[0]?.verdict, "pass");
+      assert.isDefined(output.markDispositions);
+      assert.strictEqual(output.markDispositions?.length, 3);
+      assert.strictEqual(output.markDispositions?.[0]?.status, "changed");
+      assert.strictEqual(output.markDispositions?.[1]?.status, "unchanged");
+      assert.strictEqual(output.markDispositions?.[2]?.status, "unchecked");
+
+      // Verify markDispositions persisted inside accessibility_tree proof artifact.
+      const a11yArt = fakeB2.handles.artifacts
+        .snapshot()
+        .find((art) => art.kind === "accessibility_tree");
+      assert.isDefined(a11yArt);
+      const bytes = yield* artifactStore.readBytes(a11yArt!.artifactId, OWNER);
+      const decoded = JSON.parse(new TextDecoder().decode(bytes.bytes)) as {
+        readonly markDispositions?: ReadonlyArray<{
+          readonly markId: string;
+          readonly status: string;
+        }>;
+      };
+      assert.strictEqual(decoded.markDispositions?.length, 3);
+      assert.strictEqual(decoded.markDispositions?.[0]?.status, "changed");
+      assert.strictEqual(decoded.markDispositions?.[1]?.status, "unchanged");
+      assert.strictEqual(decoded.markDispositions?.[2]?.status, "unchecked");
+    }).pipe(Effect.provide(testLayer));
+  },
 );

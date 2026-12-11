@@ -4,7 +4,9 @@ import {
   FACTORY_COMPLIANCE_WS_METHODS,
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
+  FACTORY_EXECUTION_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
+  FACTORY_IDEATION_WS_METHODS,
   FACTORY_IMPROVEMENT_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
   FACTORY_LIVE_VIEWING_WS_METHODS,
@@ -422,6 +424,24 @@ const RPC_AGGREGATES = {
   [FACTORY_LIVE_VIEWING_WS_METHODS.authorizeCaptureSource]: "factory",
   [FACTORY_LIVE_VIEWING_WS_METHODS.reportStreamEvent]: "factory",
   [FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState]: "factory",
+  // Factory Execution Plane
+  [FACTORY_EXECUTION_WS_METHODS.getCorrelation]: "factory",
+  [FACTORY_EXECUTION_WS_METHODS.getCandidateManifest]: "factory",
+  [FACTORY_EXECUTION_WS_METHODS.deliverMergedPr]: "factory",
+  [FACTORY_EXECUTION_WS_METHODS.revertRun]: "factory",
+  [FACTORY_EXECUTION_WS_METHODS.resumeApprovedRuns]: "factory",
+  // Factory PM Ideation, YOLO/YEET & Screenshot Annotations
+  [FACTORY_IDEATION_WS_METHODS.getSession]: "factory",
+  [FACTORY_IDEATION_WS_METHODS.listScreenshotAnnotations]: "factory",
+  [FACTORY_IDEATION_WS_METHODS.startSession]: "factory",
+  [FACTORY_IDEATION_WS_METHODS.submitAnswers]: "factory",
+  [FACTORY_IDEATION_WS_METHODS.overrideAnswer]: "factory",
+  [FACTORY_IDEATION_WS_METHODS.acceptVersion]: "factory",
+  [FACTORY_IDEATION_WS_METHODS.selectShortPath]: "factory",
+  [FACTORY_IDEATION_WS_METHODS.approveDrafts]: "factory",
+  [FACTORY_IDEATION_WS_METHODS.setYolo]: "factory",
+  [FACTORY_IDEATION_WS_METHODS.setYeet]: "factory",
+  [FACTORY_IDEATION_WS_METHODS.submitScreenshotAnnotations]: "factory",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

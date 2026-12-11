@@ -35,7 +35,9 @@ import {
   FACTORY_COMPLIANCE_WS_METHODS,
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
+  FACTORY_EXECUTION_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
+  FACTORY_IDEATION_WS_METHODS,
   FACTORY_IMPROVEMENT_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
   FACTORY_LIVE_VIEWING_WS_METHODS,
@@ -397,6 +399,24 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_LIVE_VIEWING_WS_METHODS.authorizeCaptureSource]: AuthOrchestrationOperateScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.reportStreamEvent]: AuthOrchestrationOperateScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState]: AuthOrchestrationReadScope,
+  // Factory Execution Plane
+  [FACTORY_EXECUTION_WS_METHODS.getCorrelation]: AuthOrchestrationReadScope,
+  [FACTORY_EXECUTION_WS_METHODS.getCandidateManifest]: AuthOrchestrationReadScope,
+  [FACTORY_EXECUTION_WS_METHODS.deliverMergedPr]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.revertRun]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.resumeApprovedRuns]: AuthOrchestrationOperateScope,
+  // Factory PM Ideation, YOLO/YEET & Screenshot Annotations
+  [FACTORY_IDEATION_WS_METHODS.getSession]: AuthOrchestrationReadScope,
+  [FACTORY_IDEATION_WS_METHODS.listScreenshotAnnotations]: AuthOrchestrationReadScope,
+  [FACTORY_IDEATION_WS_METHODS.startSession]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.submitAnswers]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.overrideAnswer]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.acceptVersion]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.selectShortPath]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.approveDrafts]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.setYolo]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.setYeet]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.submitScreenshotAnnotations]: AuthOrchestrationOperateScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

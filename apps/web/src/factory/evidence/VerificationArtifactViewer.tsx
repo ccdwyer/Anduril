@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 export interface VerificationArtifactViewerProps {
   readonly artifacts: ReadonlyArray<VerificationArtifact>;
   readonly contentUrlFor?: (artifact: VerificationArtifact) => string;
+  readonly onAnnotateScreenshot?: (artifact: VerificationArtifact) => void;
 }
 
 const defaultContentUrl = (artifact: VerificationArtifact): string =>
@@ -22,7 +23,7 @@ function formatBytes(bytes: number): string {
  */
 export function VerificationArtifactViewer(props: VerificationArtifactViewerProps) {
   const gt = useGT();
-  const { artifacts, contentUrlFor = defaultContentUrl } = props;
+  const { artifacts, contentUrlFor = defaultContentUrl, onAnnotateScreenshot } = props;
 
   return (
     <section
@@ -70,15 +71,28 @@ export function VerificationArtifactViewer(props: VerificationArtifactViewerProp
                       </span>
                     ) : null}
                   </div>
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noreferrer"
-                    data-testid={`artifact-link-${artifact.artifactId}`}
-                    className="rounded border border-border bg-background px-2 py-0.5 text-2xs font-medium underline-offset-2 hover:underline"
-                  >
-                    {gt`Open proof`}
-                  </a>
+                  <div className="flex items-center gap-1.5">
+                    {onAnnotateScreenshot !== undefined &&
+                    (artifact.kind === "screenshot" || artifact.mimeType.startsWith("image/")) ? (
+                      <button
+                        type="button"
+                        data-testid={`artifact-annotate-${artifact.artifactId}`}
+                        onClick={() => onAnnotateScreenshot(artifact)}
+                        className="rounded border border-primary/40 bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:bg-primary/20"
+                      >
+                        {gt`Annotate`}
+                      </button>
+                    ) : null}
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noreferrer"
+                      data-testid={`artifact-link-${artifact.artifactId}`}
+                      className="rounded border border-border bg-background px-2 py-0.5 text-2xs font-medium underline-offset-2 hover:underline"
+                    >
+                      {gt`Open proof`}
+                    </a>
+                  </div>
                 </div>
 
                 <dl className="grid grid-cols-1 gap-x-3 gap-y-1 font-mono text-2xs text-muted-foreground sm:grid-cols-2">

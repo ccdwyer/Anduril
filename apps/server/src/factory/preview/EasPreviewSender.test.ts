@@ -14,6 +14,7 @@ import {
   EasRemoteRefPayload,
   makeLoopbackEasTransport,
   registerEasPreviewSenders,
+  sanitizeEasPreviewUrl,
 } from "./EasPreviewSender.ts";
 
 const decodeRemoteRef = Schema.decodeSync(Schema.fromJsonString(EasRemoteRefPayload));
@@ -86,5 +87,27 @@ it.effect(
       assert.isDefined(parsed.installableBinaryId);
       assert.notStrictEqual(parsed.installableBinaryId, "sim-binary-001");
       assert.strictEqual(parsed.expiresAtMs, 1_700_003_600_000);
+      assert.strictEqual(parsed.provenance, "eas_device_build");
+      assert.strictEqual(parsed.deviceInstallVerified, false);
     }).pipe(Effect.provideService(OutboundSenderRegistryPort, makeFakeOutboundSenderRegistry())),
+);
+
+it.effect(
+  "sanitizes EAS preview URLs by stripping credentials and sensitive password/token params",
+  () =>
+    Effect.gen(function* () {
+      const clean = yield* sanitizeEasPreviewUrl(
+        "https://user:cleartext@expo.dev/accounts/org/projects/app/builds/1?install=internal&password=secret&token=tok",
+      );
+      assert.strictEqual(
+        clean,
+        "https://expo.dev/accounts/org/projects/app/builds/1?install=internal",
+      );
+      assert.notInclude(clean, "cleartext");
+      assert.notInclude(clean, "secret");
+      assert.notInclude(clean, "tok");
+
+      const invalid = yield* Effect.flip(sanitizeEasPreviewUrl("file:///etc/passwd"));
+      assert.strictEqual(invalid.operation, "preview.eas.invalid_url");
+    }),
 );

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto/fs/http/os/path for deterministic test fixtures and loopback server.
+// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- Uses node:crypto/fs/http/os/path and fetch for deterministic test fixtures and loopback server.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { makeFakeB2Layer } from "../../../b2/fakes/FakeB2Ports.ts";
+import { ArtifactStorePort } from "../../../b2/ports/ArtifactStorePort.ts";
 import { VerdictPort } from "../../../b2/ports/VerdictPort.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
 import { WEB_VERIFIER_MANIFEST } from "./manifest.ts";
@@ -550,6 +551,184 @@ it.effect(
         assert.isNull(buildId);
       } finally {
         NodeFS.rmSync(tmpRepo, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "serveCandidateBuildDir verifies SHA-256 digest before serving on 127.0.0.1:0, blocks traversal & tampering, and auto-closes in Scope",
+  () =>
+    Effect.gen(function* () {
+      const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "web-candidate-serve-"));
+      const buildDir = NodePath.join(tmpRoot, "dist");
+      NodeFS.mkdirSync(buildDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(tmpRoot, "secret.txt"), "TOP_SECRET_OUTSIDE_DIST");
+      NodeFS.writeFileSync(
+        NodePath.join(buildDir, "index.html"),
+        "<html><head><title>Candidate</title></head><body><h1>Archive Ready</h1></body></html>",
+      );
+
+      try {
+        const digestInfo = yield* Effect.promise(() =>
+          WebVerifierPlugin.computeBuildDirectoryDigest(buildDir),
+        );
+        assert.isNotNull(digestInfo);
+
+        // Wrong digest must fail BEFORE binding a port.
+        const mismatchErr = yield* Effect.flip(
+          Effect.scoped(WebVerifierPlugin.serveCandidateBuildDir(buildDir, "0".repeat(64))),
+        );
+        assert.strictEqual(mismatchErr.reason, "build_digest_mismatch");
+
+        let capturedPort = 0;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const served = yield* WebVerifierPlugin.serveCandidateBuildDir(
+              buildDir,
+              digestInfo!.digest,
+            );
+            capturedPort = served.port;
+            assert.strictEqual(served.host, "127.0.0.1");
+            assert.isAbove(served.port, 0);
+            assert.strictEqual(served.digest, digestInfo!.digest);
+
+            const okRes = yield* Effect.promise(() => fetch(served.url));
+            assert.strictEqual(okRes.status, 200);
+            assert.strictEqual(okRes.headers.get("x-candidate-digest"), digestInfo!.digest);
+            const html = yield* Effect.promise(() => okRes.text());
+            assert.include(html, "Archive Ready");
+
+            // Traversal attempt must never leak parent file.
+            const escapeRes = yield* Effect.promise(() => fetch(`${served.url}%2e%2e/secret.txt`));
+            assert.isTrue(escapeRes.status === 403 || escapeRes.status === 404);
+            const escapeBody = yield* Effect.promise(() => escapeRes.text());
+            assert.notInclude(escapeBody, "TOP_SECRET_OUTSIDE_DIST");
+
+            // Mid-run tampering must be detected via per-file SHA-256 verification.
+            NodeFS.writeFileSync(
+              NodePath.join(buildDir, "index.html"),
+              "<html><body>TAMPERED</body></html>",
+            );
+            const tamperedRes = yield* Effect.promise(() => fetch(served.url));
+            assert.strictEqual(tamperedRes.status, 500);
+          }),
+        );
+
+        // After Scope exits, the ephemeral server must be closed.
+        const postCloseError = yield* Effect.tryPromise({
+          try: () => fetch(`http://127.0.0.1:${capturedPort}/`),
+          catch: () => "closed" as const,
+        }).pipe(Effect.flip);
+        assert.strictEqual(postCloseError, "closed");
+      } finally {
+        NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "verifies immutable candidateBuildDir with live HTTP-DOM driver and emits structured markDispositions",
+  () =>
+    Effect.gen(function* () {
+      const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "web-verify-marks-"));
+      const buildDir = NodePath.join(tmpRoot, "dist");
+      NodeFS.mkdirSync(buildDir, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(buildDir, "index.html"),
+        "<html><head><title>Dashboard</title></head><body><button>Archive</button><p>Old Notice</p></body></html>",
+      );
+
+      try {
+        const digestInfo = yield* Effect.promise(() =>
+          WebVerifierPlugin.computeBuildDirectoryDigest(buildDir),
+        );
+        assert.isNotNull(digestInfo);
+        const expectedBuildId = TrimmedNonEmptyString.make(digestInfo!.buildId);
+
+        const fakeB2 = makeFakeB2Layer();
+        const liveLayer = WebVerifierPlugin.layer.pipe(
+          Layer.provideMerge(fakeB2.layer),
+          Layer.provideMerge(layerHttpDomWebBrowserDriver),
+          Layer.provideMerge(layerLiveWebAccountProvider),
+          Layer.provideMerge(
+            WebVerifierPlugin.layerFakeWebTargetInspector(() => ({
+              headRevision: HEAD_REV,
+              buildId: expectedBuildId,
+            })),
+          ),
+        );
+
+        const output = yield* Effect.gen(function* () {
+          const verdictPort = yield* VerdictPort;
+          const artifactStore = yield* ArtifactStorePort;
+          const plugin = yield* WebVerifierPlugin.WebVerifierPlugin;
+          const criterion = makeWebCriterion(
+            "crit:web:archive-btn",
+            "Archive button",
+            "Page renders 'Archive'",
+          );
+          yield* verdictPort.freezeCriteria({
+            requestId: REQUEST_ID,
+            intentRevision: INTENT_REV,
+            criteria: [criterion],
+          });
+
+          const res = yield* plugin.verify({
+            requestId: REQUEST_ID,
+            runId: RUN_ID,
+            stepId: STEP_ID,
+            attemptId: ATTEMPT_ID,
+            projectId: PROJECT_ID,
+            intentRevision: INTENT_REV,
+            headRevision: HEAD_REV,
+            buildId: expectedBuildId,
+            repoPath: TrimmedNonEmptyString.make(tmpRoot),
+            viewers: [OWNER],
+            criteria: [criterion],
+            preset: {
+              ...PUBLIC_VITE_PRESET,
+              // Even though preset points to an unreachable port, candidateBuildDir serves on 127.0.0.1:0!
+              targetUrl: TrimmedNonEmptyString.make("http://127.0.0.1:1"),
+            },
+            candidateBuildDir: buildDir,
+            candidateBuildDigest: digestInfo!.digest,
+            marks: [
+              {
+                markId: "m1",
+                note: "Button label should read 'Archive'",
+                region: { x: 10, y: 20 },
+              },
+              { markId: "m2", note: "Remove 'Old Notice' banner", region: { x: 10, y: 60 } },
+              { markId: "m3", note: "Make padding feel roomier" },
+            ],
+          });
+
+          // Verify markDispositions persisted inside console_log proof artifact.
+          const consoleArt = fakeB2.handles.artifacts
+            .snapshot()
+            .find((art) => art.kind === "console_log");
+          assert.isDefined(consoleArt);
+          const artBytes = yield* artifactStore.readBytes(consoleArt!.artifactId, OWNER);
+          const decoded = JSON.parse(new TextDecoder().decode(artBytes.bytes)) as {
+            readonly markDispositions?: ReadonlyArray<{
+              readonly markId: string;
+              readonly status: string;
+            }>;
+          };
+          assert.strictEqual(decoded.markDispositions?.length, 3);
+          assert.strictEqual(decoded.markDispositions?.[0]?.status, "changed");
+          assert.strictEqual(decoded.markDispositions?.[1]?.status, "unchanged");
+          assert.strictEqual(decoded.markDispositions?.[2]?.status, "unchecked");
+          return res;
+        }).pipe(Effect.provide(liveLayer));
+
+        assert.strictEqual(output.observations[0]?.verdict, "pass");
+        assert.strictEqual(output.markDispositions?.length, 3);
+        assert.strictEqual(output.markDispositions?.[0]?.status, "changed");
+        assert.strictEqual(output.markDispositions?.[1]?.status, "unchanged");
+        assert.strictEqual(output.markDispositions?.[2]?.status, "unchecked");
+      } finally {
+        NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
       }
     }),
 );

@@ -1,8 +1,10 @@
 import {
+  type FactoryLeaseFence,
   type PluginManifest,
   type VerdictRecord,
   type VerifierRunInput,
   type VerifierRunOutput,
+  type WorkerId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -97,6 +99,10 @@ export interface LaunchVerifierInput {
   readonly baseEnv?: Readonly<Record<string, string | undefined>>;
   /** Optional explicit verifier prompt template; defaults to registered `verifier@1`. */
   readonly template?: PromptTemplate;
+  /** Optional worker identity from committed CandidateManifest for C1 lease-fenced ArtifactStore writes. */
+  readonly workerId?: WorkerId;
+  /** Optional lease fence from committed CandidateManifest for C1 lease-fenced ArtifactStore writes. */
+  readonly leaseFence?: FactoryLeaseFence;
 }
 
 export interface LaunchVerifierResult {
@@ -182,7 +188,16 @@ const make = Effect.gen(function* () {
               message: `Isolated verifier runner cannot record artifacts outside (${runInput.requestId}, ${runInput.runId}, ${runInput.attemptId}).`,
             });
           }
-          return yield* artifacts.record(recInput);
+          return yield* artifacts.record({
+            ...recInput,
+            projectId: recInput.projectId ?? runInput.projectId,
+            ...(input.workerId !== undefined && recInput.workerId === undefined
+              ? { workerId: input.workerId }
+              : {}),
+            ...(input.leaseFence !== undefined && recInput.leaseFence === undefined
+              ? { leaseFence: input.leaseFence }
+              : {}),
+          });
         });
         const denyGet: ArtifactStorePort["Service"]["get"] = () => deny("get");
         const denyListByRequest: ArtifactStorePort["Service"]["listByRequest"] = () =>

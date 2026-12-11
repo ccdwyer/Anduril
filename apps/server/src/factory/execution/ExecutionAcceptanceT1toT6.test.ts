@@ -1,0 +1,2246 @@
+// @effect-diagnostics nodeBuiltinImport:off -- End-to-end T1-T6 acceptance suite creates real temp git repos, worktrees, and PNG proof fixtures.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  CommandId,
+  CriterionId,
+  FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  ProjectId,
+  SlotId,
+  SteeringAuthorId,
+  SteeringDecisionId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  WorkerId,
+  type CriterionSpec,
+  type SteeringDecisionCard,
+} from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
+
+import * as ServerConfig from "../../config.ts";
+import { hasPendingMigrations, runMigrations } from "../../persistence/Migrations.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import * as B2Runtime from "../b2/B2Runtime.ts";
+import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
+import { PluginHostPort } from "../b2/ports/PluginHostPort.ts";
+import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import * as C1Runtime from "../c1/C1Runtime.ts";
+import { LeasePort } from "../c1/ports/LeasePort.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
+import * as C2Runtime from "../c2/C2Runtime.ts";
+import {
+  WorkflowStarterPort,
+  makeWorkflowExecutionBridgeLayer,
+} from "../c2/ports/WorkflowStarterPort.ts";
+import * as DRuntime from "../d/DRuntime.ts";
+import {
+  WorkflowInterpreterPort,
+  type InterpretedRunRecord,
+} from "../d/ports/WorkflowInterpreterPort.ts";
+import * as ERuntime from "../e/ERuntime.ts";
+import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import * as DecisionRpc from "../evidence/decisions/DecisionRpc.ts";
+import * as EvidenceInvalidation from "../evidence/verdicts/EvidenceInvalidation.ts";
+import * as IdeationEngine from "../ideation/IdeationEngine.ts";
+import * as IdeationRuntime from "../ideation/IdeationRuntime.ts";
+import * as YoloYeetModeService from "../ideation/YoloYeetModeService.ts";
+import { makeProductionVerifierRunners } from "../plugins/verifiers/VerifierRunnerFactory.ts";
+import { WEB_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/web/manifest.ts";
+import type { WebBrowserDriver } from "../plugins/verifiers/web/WebBrowserDriver.ts";
+import { computeDirectoryBuildId } from "../plugins/verifiers/web/WebVerifierPlugin.ts";
+import * as SteeringCoordinatorAdapter from "../steering/SteeringCoordinatorAdapter.ts";
+import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
+import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
+import * as ApplicationRevertService from "./ApplicationRevertService.ts";
+import * as BoundedArtifactFinalizer from "./BoundedArtifactFinalizer.ts";
+import * as DurableApprovalResumeService from "./DurableApprovalResumeService.ts";
+import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
+import * as ExecutionRuntime from "./ExecutionRuntime.ts";
+import * as GitHubPrDeliveryService from "./GitHubPrDeliveryService.ts";
+import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
+import * as WorktreeSessionCoordinator from "./WorktreeSessionCoordinator.ts";
+
+const PNG_HEADER = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+]);
+
+const sha256Hex = (data: string | Buffer): string =>
+  NodeCrypto.createHash("sha256").update(data).digest("hex");
+
+const runGitSync = (cwd: string, args: ReadonlyArray<string>): string =>
+  NodeChildProcess.execFileSync(
+    "git",
+    [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "user.name=Factory Acceptance Bot",
+      "-c",
+      "user.email=factory-acceptance@local",
+      ...args,
+    ],
+    { cwd, encoding: "utf8" },
+  ).trim();
+
+const makeTempGitWorkspace = () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-t1-t6-"));
+  const repoPath = NodePath.join(root, "repo");
+  const worktreeRoot = NodePath.join(root, "worktrees");
+  const scratchDir = NodePath.join(root, "scratch");
+  NodeFS.mkdirSync(repoPath, { recursive: true });
+  NodeFS.mkdirSync(worktreeRoot, { recursive: true });
+  NodeFS.mkdirSync(scratchDir, { recursive: true });
+
+  runGitSync(repoPath, ["init", "-b", "main"]);
+  NodeFS.writeFileSync(NodePath.join(repoPath, ".gitignore"), "dist/\n");
+  NodeFS.writeFileSync(NodePath.join(repoPath, "README.md"), "# Factory Acceptance Repo\n");
+  NodeFS.writeFileSync(NodePath.join(repoPath, "package-lock.json"), '{"lockfileVersion":3}\n');
+  runGitSync(repoPath, ["add", "."]);
+  runGitSync(repoPath, ["commit", "-m", "chore: initial commit"]);
+
+  return {
+    root,
+    repoPath,
+    worktreeRoot,
+    scratchDir,
+    cleanup: () => {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    },
+  };
+};
+
+const buildWebDistAndComputeId = Effect.fn("Acceptance.buildWebDistAndComputeId")(function* (
+  workspacePath: string,
+  htmlContent: string,
+) {
+  const distDir = NodePath.join(workspacePath, "dist");
+  NodeFS.mkdirSync(distDir, { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(distDir, "index.html"),
+    `<!doctype html><html><body>${htmlContent}</body></html>`,
+  );
+  const buildId = yield* Effect.promise(() => computeDirectoryBuildId(workspacePath));
+  assert.isNotNull(buildId);
+  return buildId!;
+});
+
+const makeDeterministicWebBrowserDriver = (htmlBody: string): WebBrowserDriver["Service"] => ({
+  openSession: Effect.fn("TestWebBrowserDriver.openSession")(() =>
+    Effect.succeed({
+      inspect: Effect.fn("TestWebBrowserDriver.inspect")((input) =>
+        Effect.succeed({
+          url: input.url,
+          httpStatus: 200,
+          title: "Factory Acceptance Dashboard",
+          domHtml: `<html><body><h1>${htmlBody}</h1></body></html>`,
+          visibleText: htmlBody,
+          consoleErrors: [],
+          networkErrors: [],
+          layoutIssues: [],
+          screenshotPng: new Uint8Array(Buffer.concat([PNG_HEADER, Buffer.from(htmlBody)])),
+          elements: {},
+          assertionsExecuted: 1,
+        }),
+      ),
+      close: Effect.fn("TestWebBrowserDriver.close")(() => Effect.void),
+    }),
+  ),
+});
+
+interface LocalGitPrTransportOptions {
+  readonly repoPath: string;
+  readonly failFirstMerge?: boolean;
+}
+
+/**
+ * Local real-git `GitHubPrTransportPort` backed by a real repository checkout.
+ * Never skips PR creation/readback and performs real `git merge --no-ff` onto `baseBranch`
+ * when `mergePullRequest` is invoked, returning real git merge commit SHAs for T1/T4/T6.
+ */
+const makeLocalGitPrTransport = (options: LocalGitPrTransportOptions) => {
+  const prs: Array<GitHubPrDeliveryService.RemotePullRequestView> = [];
+  let nextPrNumber = 77;
+  let createCalls = 0;
+  let mergeCalls = 0;
+  let failedOnce = false;
+
+  const transport: GitHubPrDeliveryService.GitHubPrTransportPort["Service"] =
+    GitHubPrDeliveryService.GitHubPrTransportPort.of({
+      pushBranch: Effect.fn("LocalGitPrTransport.pushBranch")((input) =>
+        Effect.sync(() => {
+          // Branch ref in a worktree already exists in the shared repo gitdir; update only if missing/stale.
+          let currentRef = "";
+          try {
+            currentRef = runGitSync(options.repoPath, [
+              "rev-parse",
+              `refs/heads/${input.branchName}`,
+            ]);
+          } catch {
+            currentRef = "";
+          }
+          if (currentRef !== input.headSha) {
+            runGitSync(options.repoPath, ["branch", "-f", input.branchName, input.headSha]);
+          }
+          return { pushed: true as const };
+        }),
+      ),
+      findPullRequests: Effect.fn("LocalGitPrTransport.findPullRequests")((input) =>
+        Effect.sync(() =>
+          prs.filter(
+            (pr) =>
+              pr.baseBranch === input.baseBranch &&
+              pr.headBranch === input.headBranch &&
+              (input.requestMarker.length === 0 || pr.body.includes(input.requestMarker)),
+          ),
+        ),
+      ),
+      createPullRequest: Effect.fn("LocalGitPrTransport.createPullRequest")((input) =>
+        Effect.sync(() => {
+          createCalls += 1;
+          const headSha = runGitSync(options.repoPath, ["rev-parse", input.headBranch]);
+          const prNumber = nextPrNumber++;
+          const pr: GitHubPrDeliveryService.RemotePullRequestView = {
+            prNumber,
+            prUrl: `https://github.com/${input.repo}/pull/${prNumber}`,
+            state: "open",
+            baseBranch: input.baseBranch,
+            headBranch: input.headBranch,
+            headSha,
+            body: input.body,
+            mergeCommitSha: null,
+            mergeMethod: null,
+          };
+          prs.push(pr);
+          return pr;
+        }),
+      ),
+      mergePullRequest: Effect.fn("LocalGitPrTransport.mergePullRequest")((input) =>
+        Effect.suspend(() => {
+          mergeCalls += 1;
+          if (options.failFirstMerge === true && !failedOnce) {
+            failedOnce = true;
+            return Effect.fail(
+              new GitHubPrDeliveryService.GitHubPrTransportError({
+                reason: "merge_failed",
+                message: "Simulated crash right after PR creation before merge confirmation.",
+              }),
+            );
+          }
+          const idx = prs.findIndex((candidate) => candidate.prNumber === input.prNumber);
+          if (idx < 0) {
+            return Effect.fail(
+              new GitHubPrDeliveryService.GitHubPrTransportError({
+                reason: "merge_failed",
+                message: `PR #${input.prNumber} not found.`,
+              }),
+            );
+          }
+          const pr = prs[idx]!;
+          if (pr.headSha !== input.expectedHeadSha) {
+            return Effect.fail(
+              new GitHubPrDeliveryService.GitHubPrTransportError({
+                reason: "merge_failed",
+                message: `Head SHA mismatch on PR #${pr.prNumber}.`,
+              }),
+            );
+          }
+
+          runGitSync(options.repoPath, ["checkout", pr.baseBranch]);
+          runGitSync(options.repoPath, [
+            "merge",
+            "--no-ff",
+            "-m",
+            `Merge pull request #${pr.prNumber} from ${pr.headBranch}`,
+            pr.headSha,
+          ]);
+          const mergeCommitSha = runGitSync(options.repoPath, ["rev-parse", "HEAD"]);
+          prs[idx] = {
+            ...pr,
+            state: "merged",
+            mergeCommitSha,
+            mergeMethod: input.mergeMethod,
+          };
+          return Effect.succeed({
+            merged: true,
+            mergeCommitSha,
+            mergeMethod: input.mergeMethod,
+          });
+        }),
+      ),
+    });
+
+  return {
+    transport,
+    getPrs: () => [...prs],
+    getCreateCalls: () => createCalls,
+    getMergeCalls: () => mergeCalls,
+  };
+};
+
+interface AcceptanceHarnessOptions {
+  readonly repoPath: string;
+  readonly enableWebVerifier?: boolean;
+  readonly webHtmlBody?: string;
+  readonly failFirstMerge?: boolean;
+  readonly agentTurnTransport?: ProviderMeteredDispatcher.AgentTurnTransportPort["Service"];
+  readonly customInterpreter?: WorkflowInterpreterPort["Service"];
+}
+
+const buildAcceptanceLayer = (
+  sqlLayer: Layer.Layer<SqlClient.SqlClient, SqlError.SqlError>,
+  options: AcceptanceHarnessOptions,
+) => {
+  const localGit = makeLocalGitPrTransport({
+    repoPath: options.repoPath,
+    ...(options.failFirstMerge !== undefined ? { failFirstMerge: options.failFirstMerge } : {}),
+  });
+
+  const verifierRunners = makeProductionVerifierRunners({
+    enableWeb: options.enableWebVerifier ?? true,
+    enableIos: false,
+    enableAndroid: false,
+    web: {
+      browserDriver: makeDeterministicWebBrowserDriver(
+        options.webHtmlBody ?? "Checkout banner rendered with verified status",
+      ),
+    },
+  }).verifierRunners;
+
+  const layerC1Guards = C1Runtime.layerGuardPorts;
+  const layerE = ERuntime.layer.pipe(Layer.provide(layerC1Guards));
+  const layerCoordinator = FactoryCoordinator.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerC1Guards, layerE)),
+  );
+  const layerC1 = C1Runtime.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerCoordinator, layerC1Guards, layerE)),
+  );
+  const layerExecutionLedger = ExecutionLedgerStore.layer;
+  const layerApprovalBridge = ExecutionRuntime.makeApprovalWakeupBridgeLayer();
+  const layerWorkflowBridge = makeWorkflowExecutionBridgeLayer();
+
+  const layerB2 = B2Runtime.layerWith({
+    verifierRunners,
+    useLoopbackPreviewTransports: false,
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerCoordinator,
+        layerC1Guards,
+        layerE,
+        layerExecutionLedger,
+        layerApprovalBridge,
+      ),
+    ),
+  );
+
+  const layerC2 = C2Runtime.layerWith({
+    backgroundWorkers: { enabled: false },
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerCoordinator,
+        layerC1Guards,
+        layerE,
+        layerB2,
+        layerC1,
+        layerWorkflowBridge,
+        layerExecutionLedger,
+      ),
+    ),
+  );
+
+  const layerD = DRuntime.layerWith({
+    workspaceDir: options.repoPath,
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerCoordinator,
+        layerC1Guards,
+        layerC1,
+        layerC2,
+        layerE,
+        layerWorkflowBridge,
+      ),
+    ),
+  );
+
+  const effectiveDLayer =
+    options.customInterpreter !== undefined
+      ? Layer.merge(layerD, Layer.succeed(WorkflowInterpreterPort, options.customInterpreter))
+      : layerD;
+
+  const layerExecution = ExecutionRuntime.layerWith({
+    githubPrTransport: localGit.transport,
+    ...(options.agentTurnTransport !== undefined
+      ? { agentTurnTransport: options.agentTurnTransport }
+      : {}),
+    startupResume: false,
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerExecutionLedger,
+        layerApprovalBridge,
+        layerB2,
+        layerC1,
+        effectiveDLayer,
+        layerE,
+      ),
+    ),
+  );
+
+  const layerIdeation = IdeationRuntime.layer.pipe(Layer.provide(layerC1));
+  const layerSteeringCoordinator = SteeringCoordinatorAdapter.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerCoordinator, SteeringIdentity.layer)),
+  );
+  const layerSteeringDecisions = SteeringDecisions.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerSteeringCoordinator, layerC1Guards)),
+  );
+
+  const migratedSqlLayer = Layer.effectDiscard(runMigrations()).pipe(Layer.provideMerge(sqlLayer));
+  const baseLayer = Layer.mergeAll(
+    migratedSqlLayer,
+    ServerConfig.layerTest(options.repoPath, { prefix: "factory-t1-t6-" }),
+  ).pipe(Layer.provideMerge(NodeServices.layer));
+
+  const fullLayer = Layer.mergeAll(
+    layerCoordinator,
+    layerC1Guards,
+    layerC1,
+    layerB2,
+    layerC2,
+    effectiveDLayer,
+    layerE,
+    layerExecution,
+    layerIdeation,
+    layerSteeringDecisions,
+  ).pipe(Layer.provideMerge(baseLayer));
+
+  return { fullLayer, localGit };
+};
+
+const setupProjectRolesAndWorker = Effect.fn("Acceptance.setupProjectRolesAndWorker")(function* (
+  projectId: ProjectId,
+  requestId: FactoryRequestId,
+  runId: FactoryRunId,
+  stepId: FactoryStepId,
+  attemptId: FactoryAttemptId,
+) {
+  const roles = yield* ProjectRolePort;
+  const workers = yield* WorkerRegistryPort;
+  const leases = yield* LeasePort;
+
+  const ownerActor = SteeringAuthorId.make("owner-1");
+  const operatorActor = SteeringAuthorId.make("operator-1");
+  yield* roles.setRole({
+    projectId,
+    actorId: ownerActor,
+    role: "owner",
+  });
+  yield* roles.setRole({
+    projectId,
+    actorId: operatorActor,
+    role: "operator",
+  });
+  yield* roles.bindRequestProject(requestId, projectId);
+
+  const workerId = WorkerId.make(`worker:${requestId}`);
+  yield* workers.enroll({
+    workerId,
+    hostName: "127.0.0.1",
+    os: "macos",
+    labels: { platform: "web" },
+    capabilities: ["web_browser"],
+    interactiveSlotsTotal: 2,
+    headlessSlotsTotal: 2,
+  });
+
+  const lease = yield* leases.acquire({
+    workerId,
+    projectId,
+    requestId,
+    runId,
+    stepId,
+    attemptId,
+    slotId: SlotId.make(`slot:${attemptId}`),
+    poolKind: "headless",
+    emitterId: FactoryEmitterId.make(`emitter:${attemptId}`),
+    emitterEpoch: FactoryEmitterEpoch.make(1),
+    ttlMs: 300_000,
+  });
+
+  return {
+    ownerActor,
+    operatorActor,
+    ownerSession: {
+      subject: "owner-1",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    },
+    operatorSession: {
+      subject: "operator-1",
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    },
+    workerId,
+    lease,
+  };
+});
+
+const makeApprovalCard = (input: {
+  readonly decisionId: string;
+  readonly projectId: ProjectId;
+  readonly requestId: FactoryRequestId;
+  readonly stepId: FactoryStepId;
+  readonly owner: SteeringAuthorId;
+  readonly title: string;
+  readonly headSha: string;
+  readonly buildId: string;
+  readonly intentRevision: FactoryIntentRevision;
+}): SteeringDecisionCard => ({
+  decisionId: SteeringDecisionId.make(input.decisionId),
+  requestId: input.requestId,
+  projectId: TrimmedNonEmptyString.make(input.projectId),
+  stepId: input.stepId,
+  sourceThreadId: ThreadId.make(`thread:${input.requestId}`),
+  title: TrimmedNonEmptyString.make(input.title),
+  owner: input.owner,
+  permittedActions: ["approve", "reject"],
+  scopeStepIds: [input.stepId],
+  binding: {
+    intentRevision: input.intentRevision,
+    headRevision: TrimmedNonEmptyString.make(input.headSha),
+    build: TrimmedNonEmptyString.make(input.buildId),
+  },
+  supersedes: null,
+});
+
+const bindConcreteWebVerifier = Effect.fn("Acceptance.bindConcreteWebVerifier")(function* (
+  projectId: ProjectId,
+) {
+  const plugins = yield* PluginHostPort;
+  yield* plugins.bindProject({
+    pluginName: WEB_VERIFIER_PLUGIN_NAME,
+    projectId,
+    enabled: true,
+    config: {
+      schemaVersion: 1,
+      presetId: "web-acceptance",
+      platform: "web",
+      buildCommand: "pnpm build",
+      previewCommand: "pnpm preview",
+      targetUrl: "http://127.0.0.1:4173/dashboard",
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    },
+    secretBindings: {},
+  });
+});
+
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
+  "Factory Execution Plane T1–T6 + YOLO/YEET Acceptance Suite",
+  (it) => {
+    it.effect(
+      "T1 (Golden Path): migrations under query_only + real worktree commit -> CandidateManifest -> VerifierRunnerFactory -> BoundedArtifactFinalizer -> DecisionRpc approval -> GitHubPrDeliveryService merged PR",
+      () =>
+        Effect.gen(function* () {
+          const ws = makeTempGitWorkspace();
+          try {
+            // Verify migrations + PRAGMA query_only = ON read-only safety on a fresh SQLite ledger
+            yield* Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              assert.isTrue(yield* hasPendingMigrations());
+              yield* runMigrations();
+              assert.isFalse(yield* hasPendingMigrations());
+              yield* sql`PRAGMA query_only = ON`;
+              assert.isFalse(yield* hasPendingMigrations());
+              yield* sql`PRAGMA query_only = OFF`;
+            }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
+
+            const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+            const { fullLayer, localGit } = buildAcceptanceLayer(sqlLayer, {
+              repoPath: ws.repoPath,
+              enableWebVerifier: true,
+            });
+
+            yield* Effect.gen(function* () {
+              const projectId = ProjectId.make("proj:t1-golden");
+              const requestId = FactoryRequestId.make("req:t1-golden");
+              const runId = FactoryRunId.make("run:t1-golden");
+              const stepId = FactoryStepId.make("step:t1-build");
+              const attemptId = FactoryAttemptId.make("attempt:t1-1");
+              const rev0 = FactoryIntentRevision.make(0);
+
+              const { ownerActor, ownerSession, workerId, lease } =
+                yield* setupProjectRolesAndWorker(projectId, requestId, runId, stepId, attemptId);
+              yield* bindConcreteWebVerifier(projectId);
+
+              const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+              const worktree = yield* WorktreeSessionCoordinator.WorktreeSessionCoordinator;
+              const verdicts = yield* VerdictPort;
+              const pipeline = yield* B2Runtime.FactoryVerificationPipeline;
+              const finalizer = yield* BoundedArtifactFinalizer.BoundedArtifactFinalizer;
+              const artifacts = yield* ArtifactStorePort;
+              const decisions = yield* SteeringDecisions.SteeringDecisions;
+              const decisionRpc = yield* DecisionRpc.DecisionRpc;
+              const execGateway = yield* ExecutionRuntime.ExecutionRpcGateway;
+
+              const correlation = yield* ledger.createCorrelation({
+                projectId,
+                requestId,
+                intentRevision: 0,
+              });
+
+              const session = yield* worktree.prepareSession({
+                repoPath: ws.repoPath,
+                worktreeRoot: ws.worktreeRoot,
+                correlationId: correlation.correlationId,
+                baseRef: "main",
+                branchName: "factory/t1-feature",
+              });
+
+              NodeFS.writeFileSync(
+                NodePath.join(session.workspacePath, "feature-t1.ts"),
+                "export const banner = 'Checkout banner rendered with verified status';\n",
+              );
+              runGitSync(session.workspacePath, ["add", "feature-t1.ts"]);
+              runGitSync(session.workspacePath, ["commit", "-m", "feat: add checkout banner"]);
+              const builtId = yield* buildWebDistAndComputeId(
+                session.workspacePath,
+                "Checkout banner rendered with verified status",
+              );
+
+              const manifest = yield* worktree.finalizeCandidate({
+                worktreeRoot: ws.worktreeRoot,
+                workspacePath: session.workspacePath,
+                correlationId: correlation.correlationId,
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId,
+                workerId,
+                leaseId: lease.leaseId,
+                leaseFence: lease.fenceToken,
+                baseSha: session.baseSha,
+                branchName: session.branchName,
+                buildId: builtId,
+              });
+              assert.strictEqual(manifest.changedPaths.includes("feature-t1.ts"), true);
+
+              // Freeze real acceptance criteria (NOT generic placeholder)
+              const criterionId = CriterionId.make("crit:t1:checkout-banner");
+              const expectation = TrimmedNonEmptyString.make(
+                'Page renders "Checkout banner rendered with verified status" on /dashboard',
+              );
+              const criterion: CriterionSpec = {
+                criterionId,
+                requestId,
+                intentRevision: rev0,
+                platform: "web",
+                title: TrimmedNonEmptyString.make("Checkout banner visible"),
+                expectationText: expectation,
+                textSha256: sha256Hex(expectation),
+                scopeStepIds: [stepId],
+                createdAtMs: 1_765_000_000_000,
+              };
+              yield* verdicts.freezeCriteria({
+                requestId,
+                intentRevision: rev0,
+                criteria: [criterion],
+              });
+
+              // Run real FactoryVerificationPipeline picking up CandidateManifest from ExecutionLedgerStore
+              const verifyRes = yield* pipeline.runVerificationForAttempt({
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId,
+                intentRevision: rev0,
+                viewers: [ownerActor],
+              });
+              assert.isFalse(verifyRes.skipped);
+              assert.deepStrictEqual(verifyRes.launchedPlugins, [WEB_VERIFIER_PLUGIN_NAME]);
+              assert.strictEqual(verifyRes.candidateBuildDigest, manifest.buildDigest);
+              assert.isNotNull(verifyRes.evaluation);
+              assert.isTrue(verifyRes.evaluation!.acceptance.accepted);
+              assert.strictEqual(verifyRes.evaluation!.accounting.executed, 1);
+
+              // Verify real proof artifact persisted in ArtifactStore
+              const storedArtifacts = yield* artifacts.listByRequest(requestId, ownerActor, {
+                runId,
+              });
+              assert.isAbove(storedArtifacts.length, 0);
+
+              // Also ingest scratch proof file via BoundedArtifactFinalizer
+              const scratchProof = NodePath.join(ws.scratchDir, "t1-proof.png");
+              NodeFS.writeFileSync(
+                scratchProof,
+                Buffer.concat([PNG_HEADER, Buffer.from("t1-scratch-proof")]),
+              );
+              const finalized = yield* finalizer.finalizeScratchArtifacts({
+                scratchDir: ws.scratchDir,
+                requestId,
+                runId,
+                stepId,
+                attemptId,
+                buildId: manifest.buildId,
+                headRevision: manifest.headSha,
+                criterionId,
+                toolCallId: "tool:t1-finalizer",
+                intentRevision: rev0,
+                viewers: [ownerActor],
+                projectId,
+                workerId,
+                leaseFence: lease.fenceToken,
+                requiredRelativePaths: ["t1-proof.png"],
+                stabilityWaitMs: 0,
+              });
+              assert.strictEqual(finalized.ingested.length, 1);
+
+              // Open and approve release decision via DecisionRpc
+              const gateCard = makeApprovalCard({
+                decisionId: "dec:t1-approve",
+                projectId,
+                requestId,
+                stepId,
+                owner: ownerActor,
+                title: "Approve T1 verified checkout banner PR",
+                headSha: manifest.headSha,
+                buildId: manifest.buildId,
+                intentRevision: rev0,
+              });
+              yield* decisions.open(gateCard);
+              yield* decisionRpc.decide(
+                {
+                  commandId: CommandId.make("cmd:t1-approve"),
+                  decisionId: gateCard.decisionId,
+                  action: "approve",
+                  seenBinding: gateCard.binding,
+                  rationale: TrimmedNonEmptyString.make(
+                    "Verified screenshot and passing criteria.",
+                  ),
+                  alternativesConsidered: [TrimmedNonEmptyString.make("Hold")],
+                },
+                ownerSession,
+              );
+
+              // Deliver merged PR via ExecutionRpcGateway
+              const delivered = yield* execGateway.deliverMergedPr(
+                {
+                  correlationId: correlation.correlationId,
+                  repo: "org/factory-app",
+                  baseBranch: "main",
+                  title: "feat: add verified checkout banner",
+                  summary: "Added verified checkout banner to dashboard.",
+                  decisionId: gateCard.decisionId,
+                  expectedHeadSha: manifest.headSha,
+                  expectedBuildId: manifest.buildId,
+                  expectedIntentRevision: rev0,
+                },
+                ownerSession,
+              );
+              assert.strictEqual(delivered.delivery.headSha, manifest.headSha);
+              assert.isFalse(delivered.delivery.adoptedExistingPr);
+              assert.isFalse(delivered.delivery.alreadyMerged);
+              assert.isAbove(delivered.delivery.mergeCommitSha.length, 6);
+              assert.strictEqual(localGit.getPrs().length, 1);
+              assert.strictEqual(localGit.getPrs()[0]!.state, "merged");
+
+              // Read back correlation & manifest via ExecutionRpcGateway
+              const readCorr = yield* execGateway.getCorrelation(
+                { correlationId: correlation.correlationId },
+                ownerSession,
+              );
+              assert.strictEqual(readCorr.correlation.status, "merged");
+              assert.strictEqual(readCorr.correlation.prHeadSha, manifest.headSha);
+              assert.strictEqual(
+                readCorr.correlation.mergeCommitSha,
+                delivered.delivery.mergeCommitSha,
+              );
+
+              const readManifest = yield* execGateway.getCandidateManifest(
+                { correlationId: correlation.correlationId },
+                ownerSession,
+              );
+              assert.strictEqual(readManifest.manifest.candidateId, manifest.candidateId);
+            }).pipe(Effect.provide(fullLayer));
+          } finally {
+            ws.cleanup();
+          }
+        }),
+    );
+
+    it.effect(
+      "T2 (Honest Failure): removing web verifier runner produces executed:false + driver_unavailable and strictly REFUSES PR delivery even with prior green evidence",
+      () =>
+        Effect.gen(function* () {
+          const ws = makeTempGitWorkspace();
+          try {
+            const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+            const { fullLayer } = buildAcceptanceLayer(sqlLayer, {
+              repoPath: ws.repoPath,
+              enableWebVerifier: false,
+            });
+
+            yield* Effect.gen(function* () {
+              yield* runMigrations();
+              const projectId = ProjectId.make("proj:t2-honest");
+              const requestId = FactoryRequestId.make("req:t2-honest");
+              const runId = FactoryRunId.make("run:t2-honest");
+              const stepId = FactoryStepId.make("step:t2-build");
+              const attempt1 = FactoryAttemptId.make("attempt:t2-1");
+              const attempt2 = FactoryAttemptId.make("attempt:t2-2");
+              const rev0 = FactoryIntentRevision.make(0);
+
+              const { ownerActor, ownerSession, workerId, lease } =
+                yield* setupProjectRolesAndWorker(projectId, requestId, runId, stepId, attempt1);
+              yield* bindConcreteWebVerifier(projectId);
+
+              const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+              const worktree = yield* WorktreeSessionCoordinator.WorktreeSessionCoordinator;
+              const verdicts = yield* VerdictPort;
+              const artifacts = yield* ArtifactStorePort;
+              const pipeline = yield* B2Runtime.FactoryVerificationPipeline;
+              const decisions = yield* SteeringDecisions.SteeringDecisions;
+              const decisionRpc = yield* DecisionRpc.DecisionRpc;
+              const prDelivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+
+              const correlation = yield* ledger.createCorrelation({
+                projectId,
+                requestId,
+                intentRevision: 0,
+              });
+
+              const session = yield* worktree.prepareSession({
+                repoPath: ws.repoPath,
+                worktreeRoot: ws.worktreeRoot,
+                correlationId: correlation.correlationId,
+                baseRef: "main",
+                branchName: "factory/t2-feature",
+              });
+
+              // Attempt 1 commit + prior green evidence
+              NodeFS.writeFileSync(
+                NodePath.join(session.workspacePath, "t2.ts"),
+                "export const v = 1;\n",
+              );
+              runGitSync(session.workspacePath, ["add", "t2.ts"]);
+              runGitSync(session.workspacePath, ["commit", "-m", "feat: attempt 1"]);
+              const manifest1 = yield* worktree.finalizeCandidate({
+                worktreeRoot: ws.worktreeRoot,
+                workspacePath: session.workspacePath,
+                correlationId: correlation.correlationId,
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId: attempt1,
+                workerId,
+                leaseId: lease.leaseId,
+                leaseFence: lease.fenceToken,
+                baseSha: session.baseSha,
+                branchName: session.branchName,
+              });
+
+              const criterionId = CriterionId.make("crit:t2:web-check");
+              const expectation = TrimmedNonEmptyString.make("Pricing table shows monthly toggle");
+              yield* verdicts.freezeCriteria({
+                requestId,
+                intentRevision: rev0,
+                criteria: [
+                  {
+                    criterionId,
+                    requestId,
+                    intentRevision: rev0,
+                    platform: "web",
+                    title: TrimmedNonEmptyString.make("Pricing table toggle"),
+                    expectationText: expectation,
+                    textSha256: sha256Hex(expectation),
+                    scopeStepIds: [stepId],
+                    createdAtMs: 1_765_000_000_000,
+                  },
+                ],
+              });
+
+              // Record green evidence for attempt 1
+              const art1 = yield* artifacts.record({
+                requestId,
+                runId,
+                stepId,
+                projectId,
+                workerId,
+                leaseFence: lease.fenceToken,
+                kind: "screenshot",
+                mimeType: TrimmedNonEmptyString.make("image/png"),
+                binding: {
+                  intentRevision: rev0,
+                  headRevision: TrimmedNonEmptyString.make(manifest1.headSha),
+                  buildId: TrimmedNonEmptyString.make(manifest1.buildId),
+                  attemptId: attempt1,
+                  toolCallId: TrimmedNonEmptyString.make("tool:t2-green"),
+                  criterionId,
+                  contentSha256: sha256Hex(PNG_HEADER),
+                  viewers: [ownerActor],
+                },
+                bytes: PNG_HEADER,
+              });
+              yield* verdicts.submit({
+                criterionId,
+                requestId,
+                runId,
+                attemptId: attempt1,
+                intentRevision: rev0,
+                headRevision: TrimmedNonEmptyString.make(manifest1.headSha),
+                buildId: TrimmedNonEmptyString.make(manifest1.buildId),
+                pluginName: TrimmedNonEmptyString.make(WEB_VERIFIER_PLUGIN_NAME),
+                pluginVersion: TrimmedNonEmptyString.make("1.0.0"),
+                verdict: "pass",
+                executed: true,
+                expectedSummary: expectation,
+                observedSummary: TrimmedNonEmptyString.make("Attempt 1 passed"),
+                artifactIds: [art1.artifactId],
+              });
+
+              // Advance to attempt 2 commit (new headSha + buildId) with fresh lease and run pipeline WITHOUT web runner
+              const leases = yield* LeasePort;
+              yield* leases.release({
+                leaseId: lease.leaseId,
+                workerId,
+                fenceToken: lease.fenceToken,
+              });
+              const lease2 = yield* leases.acquire({
+                workerId,
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId: attempt2,
+                slotId: SlotId.make(`slot:${attempt2}`),
+                poolKind: "headless",
+                emitterId: FactoryEmitterId.make(`emitter:${attempt2}`),
+                emitterEpoch: FactoryEmitterEpoch.make(1),
+                ttlMs: 300_000,
+              });
+              NodeFS.writeFileSync(
+                NodePath.join(session.workspacePath, "t2.ts"),
+                "export const v = 2;\n",
+              );
+              runGitSync(session.workspacePath, ["add", "t2.ts"]);
+              runGitSync(session.workspacePath, ["commit", "-m", "feat: attempt 2"]);
+              const builtId2 = yield* buildWebDistAndComputeId(session.workspacePath, "t2 v2");
+              const manifest2 = yield* worktree.finalizeCandidate({
+                worktreeRoot: ws.worktreeRoot,
+                workspacePath: session.workspacePath,
+                correlationId: correlation.correlationId,
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId: attempt2,
+                workerId,
+                leaseId: lease2.leaseId,
+                leaseFence: lease2.fenceToken,
+                baseSha: session.baseSha,
+                branchName: session.branchName,
+                buildId: builtId2,
+              });
+
+              const verify2 = yield* pipeline.runVerificationForAttempt({
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId: attempt2,
+                intentRevision: rev0,
+                viewers: [ownerActor],
+              });
+              assert.isFalse(verify2.skipped);
+              assert.isNotNull(verify2.evaluation);
+              assert.isFalse(verify2.evaluation!.acceptance.accepted);
+              const blockedVerdict = verify2.evaluation!.verdicts.find(
+                (v) => v.attemptId === attempt2,
+              );
+              assert.isDefined(blockedVerdict);
+              assert.strictEqual(blockedVerdict!.executed, false);
+              assert.strictEqual(blockedVerdict!.verdict, "blocked");
+              assert.strictEqual(blockedVerdict!.blockedCause, "driver_unavailable");
+
+              const gateCard = makeApprovalCard({
+                decisionId: "dec:t2-release",
+                projectId,
+                requestId,
+                stepId,
+                owner: ownerActor,
+                title: "Attempt T2 release",
+                headSha: manifest2.headSha,
+                buildId: manifest2.buildId,
+                intentRevision: rev0,
+              });
+              yield* decisions.open(gateCard);
+              yield* decisionRpc.decide(
+                {
+                  commandId: CommandId.make("cmd:t2-approve"),
+                  decisionId: gateCard.decisionId,
+                  action: "approve",
+                  seenBinding: gateCard.binding,
+                  rationale: TrimmedNonEmptyString.make("Testing honest failure refusal"),
+                  alternativesConsidered: [TrimmedNonEmptyString.make("Block")],
+                },
+                ownerSession,
+              );
+
+              // PR delivery MUST be refused despite prior green attempt 1 evidence!
+              const err = yield* Effect.flip(
+                prDelivery.deliverMergedPr({
+                  correlationId: correlation.correlationId,
+                  repo: "org/factory-app",
+                  baseBranch: "main",
+                  title: "feat: t2 blocked",
+                  summary: "Should be refused.",
+                  decisionId: gateCard.decisionId,
+                  viewerActorId: ownerActor,
+                  expectedHeadSha: manifest2.headSha,
+                  expectedBuildId: manifest2.buildId,
+                  expectedIntentRevision: rev0,
+                }),
+              );
+              assert.strictEqual(err.reason, "eligibility_failed");
+            }).pipe(Effect.provide(fullLayer));
+          } finally {
+            ws.cleanup();
+          }
+        }),
+    );
+
+    it.effect(
+      "T3 (Steering Changes Work): material steer advances intentRevision, invalidates old evidence, blocks old revision, and ships revised verified commit",
+      () =>
+        Effect.gen(function* () {
+          const ws = makeTempGitWorkspace();
+          try {
+            const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+            const { fullLayer } = buildAcceptanceLayer(sqlLayer, {
+              repoPath: ws.repoPath,
+              enableWebVerifier: true,
+              webHtmlBody: "Updated green checkout CTA rendered cleanly",
+            });
+
+            yield* Effect.gen(function* () {
+              yield* runMigrations();
+              const projectId = ProjectId.make("proj:t3-steer");
+              const requestId = FactoryRequestId.make("req:t3-steer");
+              const runId = FactoryRunId.make("run:t3-steer");
+              const stepId = FactoryStepId.make("step:t3-build");
+              const attempt1 = FactoryAttemptId.make("attempt:t3-1");
+              const attempt2 = FactoryAttemptId.make("attempt:t3-2");
+              const rev0 = FactoryIntentRevision.make(0);
+              const rev1 = FactoryIntentRevision.make(1);
+
+              const { ownerActor, ownerSession, workerId, lease } =
+                yield* setupProjectRolesAndWorker(projectId, requestId, runId, stepId, attempt1);
+              yield* bindConcreteWebVerifier(projectId);
+
+              const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+              const worktree = yield* WorktreeSessionCoordinator.WorktreeSessionCoordinator;
+              const verdicts = yield* VerdictPort;
+              const pipeline = yield* B2Runtime.FactoryVerificationPipeline;
+              const invalidator = yield* EvidenceInvalidation.EvidenceInvalidation;
+              const decisions = yield* SteeringDecisions.SteeringDecisions;
+              const decisionRpc = yield* DecisionRpc.DecisionRpc;
+              const prDelivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+
+              const correlation = yield* ledger.createCorrelation({
+                projectId,
+                requestId,
+                intentRevision: 0,
+              });
+              const session = yield* worktree.prepareSession({
+                repoPath: ws.repoPath,
+                worktreeRoot: ws.worktreeRoot,
+                correlationId: correlation.correlationId,
+                baseRef: "main",
+                branchName: "factory/t3-steer",
+              });
+
+              // Rev 0 commit + verification
+              NodeFS.writeFileSync(
+                NodePath.join(session.workspacePath, "cta.ts"),
+                "export const color = 'blue';\n",
+              );
+              runGitSync(session.workspacePath, ["add", "cta.ts"]);
+              runGitSync(session.workspacePath, ["commit", "-m", "feat: blue CTA"]);
+              const builtId0 = yield* buildWebDistAndComputeId(session.workspacePath, "Blue CTA");
+              const manifest0 = yield* worktree.finalizeCandidate({
+                worktreeRoot: ws.worktreeRoot,
+                workspacePath: session.workspacePath,
+                correlationId: correlation.correlationId,
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId: attempt1,
+                workerId,
+                leaseId: lease.leaseId,
+                leaseFence: lease.fenceToken,
+                baseSha: session.baseSha,
+                branchName: session.branchName,
+                buildId: builtId0,
+              });
+
+              const crit0 = CriterionId.make("crit:t3:cta-rev0");
+              const exp0 = TrimmedNonEmptyString.make(
+                'Page renders "Updated green checkout CTA rendered cleanly" on dashboard',
+              );
+              yield* verdicts.freezeCriteria({
+                requestId,
+                intentRevision: rev0,
+                criteria: [
+                  {
+                    criterionId: crit0,
+                    requestId,
+                    intentRevision: rev0,
+                    platform: "web",
+                    title: TrimmedNonEmptyString.make("Blue CTA"),
+                    expectationText: exp0,
+                    textSha256: sha256Hex(exp0),
+                    scopeStepIds: [stepId],
+                    createdAtMs: 1_765_000_000_000,
+                  },
+                ],
+              });
+              const v0 = yield* pipeline.runVerificationForAttempt({
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId: attempt1,
+                intentRevision: rev0,
+                viewers: [ownerActor],
+              });
+              assert.isTrue(v0.evaluation?.acceptance.accepted);
+
+              const gate0 = makeApprovalCard({
+                decisionId: "dec:t3-rev0",
+                projectId,
+                requestId,
+                stepId,
+                owner: ownerActor,
+                title: "Approve rev0",
+                headSha: manifest0.headSha,
+                buildId: manifest0.buildId,
+                intentRevision: rev0,
+              });
+              yield* decisions.open(gate0);
+              yield* decisionRpc.decide(
+                {
+                  commandId: CommandId.make("cmd:t3-approve-0"),
+                  decisionId: gate0.decisionId,
+                  action: "approve",
+                  seenBinding: gate0.binding,
+                  rationale: TrimmedNonEmptyString.make("Rev 0 approved before steer"),
+                  alternativesConsidered: [TrimmedNonEmptyString.make("Wait")],
+                },
+                ownerSession,
+              );
+
+              // Material steer advances intentRevision 0 -> 1 in FactoryCoordinator and invalidates rev0 evidence
+              const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+              const advancedRev = yield* coordinator.advanceIntentRevision({
+                requestId,
+                expected: rev0,
+                commandId: CommandId.make("cmd:t3-steer-green"),
+              });
+              assert.strictEqual(advancedRev, rev1);
+              yield* invalidator.invalidateOnMaterialSteer({
+                requestId,
+                commandId: CommandId.make("cmd:t3-steer-green"),
+                affectedStepIds: [stepId],
+              });
+              yield* ledger.updateCorrelation(correlation.correlationId, { intentRevision: 1 });
+
+              // Old rev0 CANNOT ship after material steer!
+              const staleErr = yield* Effect.flip(
+                prDelivery.deliverMergedPr({
+                  correlationId: correlation.correlationId,
+                  repo: "org/factory-app",
+                  baseBranch: "main",
+                  title: "feat: stale blue CTA",
+                  summary: "Must be rejected",
+                  decisionId: gate0.decisionId,
+                  viewerActorId: ownerActor,
+                  expectedHeadSha: manifest0.headSha,
+                  expectedBuildId: manifest0.buildId,
+                  expectedIntentRevision: rev0,
+                }),
+              );
+              assert.strictEqual(staleErr.reason, "eligibility_failed");
+
+              // Revised commit at rev1 passes fresh verification & ships cleanly
+              const leases = yield* LeasePort;
+              yield* leases.release({
+                leaseId: lease.leaseId,
+                workerId,
+                fenceToken: lease.fenceToken,
+              });
+              const lease2 = yield* leases.acquire({
+                workerId,
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId: attempt2,
+                slotId: SlotId.make(`slot:${attempt2}`),
+                poolKind: "headless",
+                emitterId: FactoryEmitterId.make(`emitter:${attempt2}`),
+                emitterEpoch: FactoryEmitterEpoch.make(1),
+                ttlMs: 300_000,
+              });
+              NodeFS.writeFileSync(
+                NodePath.join(session.workspacePath, "cta.ts"),
+                "export const color = 'green';\n",
+              );
+              runGitSync(session.workspacePath, ["add", "cta.ts"]);
+              runGitSync(session.workspacePath, [
+                "commit",
+                "-m",
+                "feat: switch CTA to green per steer",
+              ]);
+              const builtId1 = yield* buildWebDistAndComputeId(
+                session.workspacePath,
+                "Updated green checkout CTA rendered cleanly",
+              );
+              const manifest1 = yield* worktree.finalizeCandidate({
+                worktreeRoot: ws.worktreeRoot,
+                workspacePath: session.workspacePath,
+                correlationId: correlation.correlationId,
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId: attempt2,
+                workerId,
+                leaseId: lease2.leaseId,
+                leaseFence: lease2.fenceToken,
+                baseSha: session.baseSha,
+                branchName: session.branchName,
+                buildId: builtId1,
+              });
+
+              const crit1 = CriterionId.make("crit:t3:cta-rev1");
+              const exp1 = TrimmedNonEmptyString.make(
+                'Page renders "Updated green checkout CTA rendered cleanly" after steer',
+              );
+              yield* verdicts.freezeCriteria({
+                requestId,
+                intentRevision: rev1,
+                criteria: [
+                  {
+                    criterionId: crit1,
+                    requestId,
+                    intentRevision: rev1,
+                    platform: "web",
+                    title: TrimmedNonEmptyString.make("Green CTA"),
+                    expectationText: exp1,
+                    textSha256: sha256Hex(exp1),
+                    scopeStepIds: [stepId],
+                    createdAtMs: 1_765_000_001_000,
+                  },
+                ],
+              });
+              const v1 = yield* pipeline.runVerificationForAttempt({
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId: attempt2,
+                intentRevision: rev1,
+                viewers: [ownerActor],
+              });
+              assert.isTrue(v1.evaluation?.acceptance.accepted);
+
+              const gate1 = makeApprovalCard({
+                decisionId: "dec:t3-rev1",
+                projectId,
+                requestId,
+                stepId,
+                owner: ownerActor,
+                title: "Approve rev1 green CTA",
+                headSha: manifest1.headSha,
+                buildId: manifest1.buildId,
+                intentRevision: rev1,
+              });
+              yield* decisions.open(gate1);
+              yield* decisionRpc.decide(
+                {
+                  commandId: CommandId.make("cmd:t3-approve-1"),
+                  decisionId: gate1.decisionId,
+                  action: "approve",
+                  seenBinding: gate1.binding,
+                  rationale: TrimmedNonEmptyString.make("Verified revised green CTA."),
+                  alternativesConsidered: [TrimmedNonEmptyString.make("Hold")],
+                },
+                ownerSession,
+              );
+
+              const delivered = yield* prDelivery.deliverMergedPr({
+                correlationId: correlation.correlationId,
+                repo: "org/factory-app",
+                baseBranch: "main",
+                title: "feat: green checkout CTA",
+                summary: "Implemented steered green CTA.",
+                decisionId: gate1.decisionId,
+                viewerActorId: ownerActor,
+                expectedHeadSha: manifest1.headSha,
+                expectedBuildId: manifest1.buildId,
+                expectedIntentRevision: rev1,
+              });
+              assert.strictEqual(delivered.headSha, manifest1.headSha);
+              assert.isTrue(delivered.body.includes("Intent Revision: `1`"));
+            }).pipe(Effect.provide(fullLayer));
+          } finally {
+            ws.cleanup();
+          }
+        }),
+    );
+
+    it.effect(
+      "T4 (Restart Exactly Once at Approval & PR): duplicate approval wakeup resumes D run exactly once across restart, and crash after PR create adopts existing remote PR with zero duplicates",
+      () =>
+        Effect.gen(function* () {
+          const ws = makeTempGitWorkspace();
+          const dbPath = NodePath.join(ws.root, "t4-restart.sqlite");
+          try {
+            let resumeCalls = 0;
+            const makeCountingInterpreter = (
+              interpretedRunId: FactoryRunId,
+              projectId: ProjectId,
+            ): WorkflowInterpreterPort["Service"] =>
+              WorkflowInterpreterPort.of({
+                startInterpretedRun: Effect.fn("T4Interpreter.startInterpretedRun")(() =>
+                  Effect.succeed<InterpretedRunRecord>({
+                    runId: interpretedRunId,
+                    pin: {
+                      runId: interpretedRunId,
+                      projectId,
+                      workflowId: "wf:t4" as never,
+                      version: 1,
+                      canonicalSha256: sha256Hex("wf:t4:v1"),
+                      pinnedTemplates: {},
+                      nodeIds: ["approve_release" as never],
+                      pinnedAtMs: 1_765_000_000_000,
+                    },
+                    status: "waiting_approval",
+                    currentNodeId: "approve_release" as never,
+                    completedNodeIds: [],
+                    idempotencyKey: "t4-key",
+                    startedAtMs: 1_765_000_000_000,
+                    updatedAtMs: 1_765_000_000_000,
+                    failureReason: null,
+                  }),
+                ),
+                resumeRun: Effect.fn("T4Interpreter.resumeRun")(() =>
+                  Effect.sync((): InterpretedRunRecord => {
+                    resumeCalls += 1;
+                    return {
+                      runId: interpretedRunId,
+                      pin: {
+                        runId: interpretedRunId,
+                        projectId,
+                        workflowId: "wf:t4" as never,
+                        version: 1,
+                        canonicalSha256: sha256Hex("wf:t4:v1"),
+                        pinnedTemplates: {},
+                        nodeIds: ["approve_release" as never],
+                        pinnedAtMs: 1_765_000_000_000,
+                      },
+                      status: "completed",
+                      currentNodeId: null,
+                      completedNodeIds: ["approve_release" as never],
+                      idempotencyKey: "t4-key",
+                      startedAtMs: 1_765_000_000_000,
+                      updatedAtMs: 1_765_000_010_000,
+                      failureReason: null,
+                    };
+                  }),
+                ),
+                getRunNodePin: Effect.fn("T4Interpreter.getRunNodePin")(() => Effect.succeedNone),
+              });
+
+            const projectId = ProjectId.make("proj:t4-restart");
+            const requestId = FactoryRequestId.make("req:t4-restart");
+            const outerRunId = FactoryRunId.make("run:t4-outer");
+            const interpretedRunId = FactoryRunId.make("run:t4-interpreted");
+            const stepId = FactoryStepId.make("step:t4-build");
+            const attemptId = FactoryAttemptId.make("attempt:t4-1");
+            const rev0 = FactoryIntentRevision.make(0);
+
+            // Process 1: create worktree candidate, verify, approve via DecisionRpc (durably enqueues wakeup),
+            // and crash right after remote PR creation before local confirmation!
+            const sqlLayer1 = NodeSqliteClient.layer({ filename: dbPath });
+            const boot1 = buildAcceptanceLayer(sqlLayer1, {
+              repoPath: ws.repoPath,
+              enableWebVerifier: true,
+              failFirstMerge: true,
+              customInterpreter: makeCountingInterpreter(interpretedRunId, projectId),
+            });
+
+            const savedState = yield* Effect.gen(function* () {
+              yield* runMigrations();
+              const { ownerActor, ownerSession, workerId, lease } =
+                yield* setupProjectRolesAndWorker(
+                  projectId,
+                  requestId,
+                  outerRunId,
+                  stepId,
+                  attemptId,
+                );
+              yield* bindConcreteWebVerifier(projectId);
+
+              const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+              const worktree = yield* WorktreeSessionCoordinator.WorktreeSessionCoordinator;
+              const verdicts = yield* VerdictPort;
+              const pipeline = yield* B2Runtime.FactoryVerificationPipeline;
+              const decisions = yield* SteeringDecisions.SteeringDecisions;
+              const decisionRpc = yield* DecisionRpc.DecisionRpc;
+              const prDelivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+              const starter = yield* WorkflowStarterPort;
+
+              yield* starter.startWorkflow({
+                runId: outerRunId,
+                workflowName: "wf:t4",
+                idempotencyKey: "t4-start",
+                input: { requestId },
+                projectId,
+              });
+
+              const correlation = yield* ledger.createCorrelation({
+                projectId,
+                requestId,
+                outerRunId,
+                interpretedRunId,
+                workflowId: "wf:t4",
+                workflowVersion: 1,
+                intentRevision: 0,
+                status: "waiting_approval",
+              });
+
+              const session = yield* worktree.prepareSession({
+                repoPath: ws.repoPath,
+                worktreeRoot: ws.worktreeRoot,
+                correlationId: correlation.correlationId,
+                baseRef: "main",
+                branchName: "factory/t4-idempotent",
+              });
+              NodeFS.writeFileSync(
+                NodePath.join(session.workspacePath, "t4.ts"),
+                "export const idempotent = true;\n",
+              );
+              runGitSync(session.workspacePath, ["add", "t4.ts"]);
+              runGitSync(session.workspacePath, ["commit", "-m", "feat: t4 idempotent delivery"]);
+              const builtIdT4 = yield* buildWebDistAndComputeId(
+                session.workspacePath,
+                "T4 idempotent delivery",
+              );
+              const manifest = yield* worktree.finalizeCandidate({
+                worktreeRoot: ws.worktreeRoot,
+                workspacePath: session.workspacePath,
+                correlationId: correlation.correlationId,
+                projectId,
+                requestId,
+                runId: outerRunId,
+                stepId,
+                attemptId,
+                workerId,
+                leaseId: lease.leaseId,
+                leaseFence: lease.fenceToken,
+                baseSha: session.baseSha,
+                branchName: session.branchName,
+                buildId: builtIdT4,
+              });
+
+              const criterionId = CriterionId.make("crit:t4:check");
+              const expectation = TrimmedNonEmptyString.make(
+                'Dashboard renders "Checkout banner rendered with verified status"',
+              );
+              yield* verdicts.freezeCriteria({
+                requestId,
+                intentRevision: rev0,
+                criteria: [
+                  {
+                    criterionId,
+                    requestId,
+                    intentRevision: rev0,
+                    platform: "web",
+                    title: TrimmedNonEmptyString.make("T4 check"),
+                    expectationText: expectation,
+                    textSha256: sha256Hex(expectation),
+                    scopeStepIds: [stepId],
+                    createdAtMs: 1_765_000_000_000,
+                  },
+                ],
+              });
+              const v = yield* pipeline.runVerificationForAttempt({
+                projectId,
+                requestId,
+                runId: outerRunId,
+                stepId,
+                attemptId,
+                intentRevision: rev0,
+                viewers: [ownerActor],
+              });
+              assert.isTrue(v.evaluation?.acceptance.accepted);
+
+              // Approve via DecisionRpc -> durably enqueues approval wakeup in SQLite!
+              const gate = makeApprovalCard({
+                decisionId: "dec:t4-approve",
+                projectId,
+                requestId,
+                stepId,
+                owner: ownerActor,
+                title: "Approve T4",
+                headSha: manifest.headSha,
+                buildId: manifest.buildId,
+                intentRevision: rev0,
+              });
+              yield* decisions.open(gate);
+              yield* decisionRpc.decide(
+                {
+                  commandId: CommandId.make("cmd:t4-approve"),
+                  decisionId: gate.decisionId,
+                  action: "approve",
+                  seenBinding: gate.binding,
+                  rationale: TrimmedNonEmptyString.make("T4 approved before crash"),
+                  alternativesConsidered: [TrimmedNonEmptyString.make("Hold")],
+                },
+                ownerSession,
+              );
+
+              // Crash after remote PR #77 is created, before merge confirmation!
+              const crashErr = yield* Effect.flip(
+                prDelivery.deliverMergedPr({
+                  correlationId: correlation.correlationId,
+                  repo: "org/factory-app",
+                  baseBranch: "main",
+                  title: "feat: t4 idempotent PR",
+                  summary: "T4 summary",
+                  decisionId: gate.decisionId,
+                  viewerActorId: ownerActor,
+                  expectedHeadSha: manifest.headSha,
+                  expectedBuildId: manifest.buildId,
+                  expectedIntentRevision: rev0,
+                }),
+              );
+              assert.strictEqual(crashErr.reason, "transport_error");
+              assert.strictEqual(boot1.localGit.getCreateCalls(), 1);
+              assert.strictEqual(boot1.localGit.getPrs().length, 1);
+
+              return {
+                correlationId: correlation.correlationId,
+                decisionId: gate.decisionId,
+                manifest,
+                ownerActor,
+              };
+            }).pipe(Effect.provide(boot1.fullLayer));
+
+            // Process 2 (simulated restart on SAME SQLite file + SAME remote PR store!)
+            const sqlLayer2 = NodeSqliteClient.layer({ filename: dbPath });
+            const layerC1Guards2 = C1Runtime.layerGuardPorts;
+            const layerE2 = ERuntime.layer.pipe(Layer.provide(layerC1Guards2));
+            const layerCoordinator2 = FactoryCoordinator.layer.pipe(
+              Layer.provide(Layer.mergeAll(layerC1Guards2, layerE2)),
+            );
+            const layerC12 = C1Runtime.layer.pipe(
+              Layer.provide(Layer.mergeAll(layerCoordinator2, layerC1Guards2, layerE2)),
+            );
+            const layerLedger2 = ExecutionLedgerStore.layer;
+            const layerB22 = B2Runtime.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(layerCoordinator2, layerC1Guards2, layerE2, layerLedger2),
+              ),
+            );
+            const layerD2 = Layer.merge(
+              DRuntime.layerWith({ workspaceDir: ws.repoPath }).pipe(
+                Layer.provide(Layer.mergeAll(layerCoordinator2, layerC1Guards2, layerC12, layerE2)),
+              ),
+              Layer.succeed(
+                WorkflowInterpreterPort,
+                makeCountingInterpreter(interpretedRunId, projectId),
+              ),
+            );
+            const layerExec2 = ExecutionRuntime.layerWith({
+              githubPrTransport: boot1.localGit.transport,
+              startupResume: false,
+            }).pipe(
+              Layer.provide(Layer.mergeAll(layerLedger2, layerB22, layerC12, layerD2, layerE2)),
+            );
+            const restartedBase = Layer.mergeAll(
+              sqlLayer2,
+              ServerConfig.layerTest(ws.repoPath, { prefix: "factory-t4-restart-" }),
+            ).pipe(Layer.provideMerge(NodeServices.layer));
+            const restartedLayer = Layer.mergeAll(layerExec2, layerLedger2).pipe(
+              Layer.provideMerge(restartedBase),
+            );
+
+            yield* Effect.gen(function* () {
+              const resumeService =
+                yield* DurableApprovalResumeService.DurableApprovalResumeService;
+              const prDelivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+
+              // Invoke processPendingWakeups TWICE (duplicate wakeup!) -> resumes EXACTLY ONCE!
+              const pass1 = yield* resumeService.processPendingWakeups({ claimerId: "restart-1" });
+              const pass2 = yield* resumeService.processPendingWakeups({ claimerId: "restart-2" });
+              assert.strictEqual(pass1.length, 1);
+              assert.strictEqual(pass1[0]!.status, "completed");
+              assert.strictEqual(pass1[0]!.interpretedStatus, "completed");
+              assert.strictEqual(pass2.length, 0);
+              assert.strictEqual(resumeCalls, 1);
+
+              // Retry PR delivery after restart -> adopts existing PR #77 with ZERO duplicate PRs!
+              const adopted = yield* prDelivery.deliverMergedPr({
+                correlationId: savedState.correlationId,
+                repo: "org/factory-app",
+                baseBranch: "main",
+                title: "feat: t4 idempotent PR",
+                summary: "T4 summary",
+                decisionId: savedState.decisionId,
+                viewerActorId: savedState.ownerActor,
+                expectedHeadSha: savedState.manifest.headSha,
+                expectedBuildId: savedState.manifest.buildId,
+                expectedIntentRevision: rev0,
+              });
+              assert.isTrue(adopted.adoptedExistingPr);
+              assert.strictEqual(adopted.prNumber, 77);
+              assert.strictEqual(boot1.localGit.getCreateCalls(), 1);
+              assert.strictEqual(boot1.localGit.getPrs().length, 1);
+              assert.strictEqual(boot1.localGit.getPrs()[0]!.state, "merged");
+            }).pipe(Effect.provide(restartedLayer));
+          } finally {
+            ws.cleanup();
+          }
+        }),
+    );
+
+    it.effect(
+      "T5 (Budget Cap): metered turn settles real USD into BudgetTracker hitting cap, halting next chargeable step AND competing project request while cleanup stays permitted",
+      () =>
+        Effect.gen(function* () {
+          const ws = makeTempGitWorkspace();
+          try {
+            let transportCalls = 0;
+            const meteredTransport = ProviderMeteredDispatcher.AgentTurnTransportPort.of({
+              dispatchTurn: Effect.fn("T5Transport.dispatchTurn")(() =>
+                Effect.sync(() => {
+                  transportCalls += 1;
+                  return {
+                    threadId: "thread:t5",
+                    turnId: `turn:t5-${transportCalls}`,
+                    text: '{"done":true}',
+                    status: "completed" as const,
+                    usage: {
+                      inputTokens: 1_000,
+                      outputTokens: 500,
+                      providerReportedCostUsd: 0.06,
+                    },
+                  };
+                }),
+              ),
+            });
+
+            const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+            const { fullLayer } = buildAcceptanceLayer(sqlLayer, {
+              repoPath: ws.repoPath,
+              agentTurnTransport: meteredTransport,
+            });
+
+            yield* Effect.gen(function* () {
+              yield* runMigrations();
+              const projectId = ProjectId.make("proj:t5-budget");
+              const reqA = FactoryRequestId.make("req:t5-a");
+              const reqB = FactoryRequestId.make("req:t5-b");
+
+              const budget = yield* BudgetEnforcementPort;
+              const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+              const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+              const worktree = yield* WorktreeSessionCoordinator.WorktreeSessionCoordinator;
+
+              // Set tight project USD budget cap ($0.05)
+              yield* budget.setBudgetCap({
+                scopeKind: "project",
+                scopeId: projectId,
+                projectId,
+                cap: { maxCostUsd: 0.05 },
+              });
+
+              const corrA = yield* ledger.createCorrelation({ projectId, requestId: reqA });
+              const corrB = yield* ledger.createCorrelation({ projectId, requestId: reqB });
+
+              // Prepare a worktree to verify cleanup still succeeds after budget cap breach
+              const wtSession = yield* worktree.prepareSession({
+                repoPath: ws.repoPath,
+                worktreeRoot: ws.worktreeRoot,
+                correlationId: corrA.correlationId,
+                baseRef: "main",
+                branchName: "factory/t5-cleanup-check",
+              });
+
+              // Step 1 settles $0.06 USD -> breaches $0.05 project cap!
+              const step1 = yield* dispatcher.dispatchStep({
+                correlationId: corrA.correlationId,
+                projectId,
+                requestId: reqA,
+                nodeId: "node:1",
+                stepId: "step:1",
+                attemptId: "attempt:1",
+                providerFamily: "claude",
+                model: "claude-sonnet-4-5",
+                prompt: "Implement feature",
+              });
+              assert.strictEqual(step1.costUsd, 0.06);
+              assert.strictEqual(transportCalls, 1);
+
+              // Step 2 on SAME request halted before invoking provider transport!
+              const errSame = yield* Effect.flip(
+                dispatcher.dispatchStep({
+                  correlationId: corrA.correlationId,
+                  projectId,
+                  requestId: reqA,
+                  nodeId: "node:2",
+                  stepId: "step:2",
+                  attemptId: "attempt:2",
+                  providerFamily: "claude",
+                  model: "claude-sonnet-4-5",
+                  prompt: "Next chargeable step",
+                }),
+              );
+              assert.strictEqual(errSame.reason, "budget_cap_reached");
+              assert.strictEqual(transportCalls, 1);
+
+              // Competing request B on SAME project ALSO halted cleanly!
+              const errCompeting = yield* Effect.flip(
+                dispatcher.dispatchStep({
+                  correlationId: corrB.correlationId,
+                  projectId,
+                  requestId: reqB,
+                  nodeId: "node:b1",
+                  stepId: "step:b1",
+                  attemptId: "attempt:b1",
+                  providerFamily: "codex",
+                  model: "gpt-5.3-codex",
+                  prompt: "Competing project request",
+                }),
+              );
+              assert.strictEqual(errCompeting.reason, "budget_cap_reached");
+              assert.strictEqual(transportCalls, 1);
+
+              // Cleanup & reconciliation remain permitted even after budget breach!
+              const cleaned = yield* worktree.cleanupSession({
+                repoPath: ws.repoPath,
+                worktreeRoot: ws.worktreeRoot,
+                workspacePath: wtSession.workspacePath,
+              });
+              assert.isTrue(cleaned.removed);
+            }).pipe(Effect.provide(fullLayer));
+          } finally {
+            ws.cleanup();
+          }
+        }),
+    );
+
+    it.effect(
+      "T6 (Checked Application-Code Revert): lands commit + unrelated intervening commit -> revert restores exact feature paths while preserving intervening file, and conflicting modification parks as conflict_parked",
+      () =>
+        Effect.gen(function* () {
+          const ws = makeTempGitWorkspace();
+          try {
+            const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+            const { fullLayer } = buildAcceptanceLayer(sqlLayer, {
+              repoPath: ws.repoPath,
+              enableWebVerifier: true,
+            });
+
+            yield* Effect.gen(function* () {
+              yield* runMigrations();
+              const projectId = ProjectId.make("proj:t6-revert");
+              const req1 = FactoryRequestId.make("req:t6-clean");
+              const req2 = FactoryRequestId.make("req:t6-conflict");
+              const runId = FactoryRunId.make("run:t6");
+              const stepId = FactoryStepId.make("step:t6");
+              const attemptId = FactoryAttemptId.make("attempt:t6-1");
+
+              const { operatorSession } = yield* setupProjectRolesAndWorker(
+                projectId,
+                req1,
+                runId,
+                stepId,
+                attemptId,
+              );
+
+              const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+              const revertService = yield* ApplicationRevertService.ApplicationRevertService;
+
+              // Part A: Clean revert with an unrelated intervening commit on main
+              const preTree1 = runGitSync(ws.repoPath, ["rev-parse", "main^{tree}"]);
+              runGitSync(ws.repoPath, ["checkout", "-b", "factory/t6-feat"]);
+              NodeFS.mkdirSync(NodePath.join(ws.repoPath, "src"), { recursive: true });
+              NodeFS.writeFileSync(
+                NodePath.join(ws.repoPath, "src/feature.ts"),
+                "export const t6Feature = 'landed';\n",
+              );
+              runGitSync(ws.repoPath, ["add", "src/feature.ts"]);
+              runGitSync(ws.repoPath, ["commit", "-m", "feat: t6 feature"]);
+              const featSha = runGitSync(ws.repoPath, ["rev-parse", "HEAD"]);
+              runGitSync(ws.repoPath, ["checkout", "main"]);
+              runGitSync(ws.repoPath, ["merge", "--no-ff", "-m", "Merge feat t6", featSha]);
+              const mergeSha1 = runGitSync(ws.repoPath, ["rev-parse", "HEAD"]);
+
+              // Intervening unrelated commit on main
+              NodeFS.mkdirSync(NodePath.join(ws.repoPath, "docs"), { recursive: true });
+              NodeFS.writeFileSync(
+                NodePath.join(ws.repoPath, "docs/unrelated.md"),
+                "# Unrelated intervening doc\n",
+              );
+              runGitSync(ws.repoPath, ["add", "docs/unrelated.md"]);
+              runGitSync(ws.repoPath, ["commit", "-m", "docs: unrelated intervening commit"]);
+
+              const corr1 = yield* ledger.createCorrelation({
+                projectId,
+                requestId: req1,
+                preRunTreeSha: preTree1,
+              });
+              yield* ledger.updateCorrelation(corr1.correlationId, {
+                prNumber: 101,
+                prUrl: "https://github.com/org/factory-app/pull/101",
+                prBranch: "factory/t6-feat",
+                prHeadSha: featSha,
+                mergeCommitSha: mergeSha1,
+                mergeMethod: "merge",
+                status: "merged",
+              });
+
+              const revertRes1 = yield* revertService.revertRun({
+                session: operatorSession,
+                sourceCorrelationId: corr1.correlationId,
+                repo: "org/factory-app",
+                repoPath: ws.repoPath,
+                worktreeRoot: ws.worktreeRoot,
+                baseBranch: "main",
+                reason: "Rollback T6 feature cleanly",
+              });
+              assert.strictEqual(revertRes1.operation.status, "verified_restored");
+              assert.isFalse(NodeFS.existsSync(NodePath.join(ws.repoPath, "src/feature.ts")));
+              assert.isTrue(NodeFS.existsSync(NodePath.join(ws.repoPath, "docs/unrelated.md")));
+              // Verify zero diff on feature path compared to pre-feature commit
+              const diffOut = runGitSync(ws.repoPath, [
+                "diff",
+                "--name-only",
+                `${mergeSha1}^1`,
+                "main",
+                "--",
+                "src/feature.ts",
+              ]);
+              assert.strictEqual(diffOut, "");
+
+              // Part B: Conflicting modification parks cleanly as conflict_parked!
+              NodeFS.mkdirSync(NodePath.join(ws.repoPath, "src"), { recursive: true });
+              NodeFS.writeFileSync(NodePath.join(ws.repoPath, "src/conflict.ts"), "line1\nline2\n");
+              runGitSync(ws.repoPath, ["add", "src/conflict.ts"]);
+              runGitSync(ws.repoPath, ["commit", "-m", "chore: seed conflict.ts"]);
+              const preTree2 = runGitSync(ws.repoPath, ["rev-parse", "main^{tree}"]);
+
+              runGitSync(ws.repoPath, ["checkout", "-b", "factory/t6-conflict"]);
+              NodeFS.writeFileSync(
+                NodePath.join(ws.repoPath, "src/conflict.ts"),
+                "line1-by-factory\nline2\n",
+              );
+              runGitSync(ws.repoPath, ["add", "src/conflict.ts"]);
+              runGitSync(ws.repoPath, ["commit", "-m", "feat: factory modifies conflict.ts"]);
+              const conflictFeatSha = runGitSync(ws.repoPath, ["rev-parse", "HEAD"]);
+              runGitSync(ws.repoPath, ["checkout", "main"]);
+              runGitSync(ws.repoPath, [
+                "merge",
+                "--no-ff",
+                "-m",
+                "Merge conflict feat",
+                conflictFeatSha,
+              ]);
+              const mergeSha2 = runGitSync(ws.repoPath, ["rev-parse", "HEAD"]);
+
+              // Conflicting later edit on main touching the exact same line
+              NodeFS.writeFileSync(
+                NodePath.join(ws.repoPath, "src/conflict.ts"),
+                "line1-by-later-human-hotfix\nline2\n",
+              );
+              runGitSync(ws.repoPath, ["add", "src/conflict.ts"]);
+              runGitSync(ws.repoPath, ["commit", "-m", "fix: conflicting hotfix on same line"]);
+
+              const corr2 = yield* ledger.createCorrelation({
+                projectId,
+                requestId: req2,
+                preRunTreeSha: preTree2,
+              });
+              yield* ledger.updateCorrelation(corr2.correlationId, {
+                prNumber: 102,
+                prUrl: "https://github.com/org/factory-app/pull/102",
+                prBranch: "factory/t6-conflict",
+                prHeadSha: conflictFeatSha,
+                mergeCommitSha: mergeSha2,
+                mergeMethod: "merge",
+                status: "merged",
+              });
+
+              const conflictRes = yield* revertService.revertRun({
+                session: operatorSession,
+                sourceCorrelationId: corr2.correlationId,
+                repo: "org/factory-app",
+                repoPath: ws.repoPath,
+                worktreeRoot: ws.worktreeRoot,
+                baseBranch: "main",
+                reason: "Attempt revert over conflicting hotfix",
+              });
+              assert.strictEqual(conflictRes.operation.status, "conflict_parked");
+
+              const parkedOpt = yield* ledger.findRevertBySourceCorrelation(corr2.correlationId);
+              if (Option.isNone(parkedOpt)) assert.fail("Expected parked revert record");
+              assert.strictEqual(parkedOpt.value.status, "conflict_parked");
+            }).pipe(Effect.provide(fullLayer));
+          } finally {
+            ws.cleanup();
+          }
+        }),
+    );
+
+    it.effect(
+      "YOLO / YEET + yolo_safe E2E: YOLO auto-answers engineer/routine & clears safe paths while blocking operator paths, YEET auto-answers product, human override wins, and sticky yolo_built/yeet_built appear in delivered PR body",
+      () =>
+        Effect.gen(function* () {
+          const ws = makeTempGitWorkspace();
+          try {
+            const sqlLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+            const { fullLayer } = buildAcceptanceLayer(sqlLayer, {
+              repoPath: ws.repoPath,
+              enableWebVerifier: true,
+            });
+
+            yield* Effect.gen(function* () {
+              yield* runMigrations();
+              const projectId = ProjectId.make("proj:yolo-yeet");
+              const requestId = FactoryRequestId.make("req:yolo-yeet");
+              const runId = FactoryRunId.make("run:yolo-yeet");
+              const stepId = FactoryStepId.make("step:yolo-yeet");
+              const attemptId = FactoryAttemptId.make("attempt:yolo-yeet-1");
+              const rev0 = FactoryIntentRevision.make(0);
+
+              const { ownerActor, ownerSession, workerId, lease } =
+                yield* setupProjectRolesAndWorker(projectId, requestId, runId, stepId, attemptId);
+              yield* bindConcreteWebVerifier(projectId);
+
+              const ideationGateway = yield* IdeationRuntime.IdeationRpcGateway;
+              const ideationEngine = yield* IdeationEngine.IdeationEngine;
+              const yoloYeet = yield* YoloYeetModeService.YoloYeetModeService;
+              const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+              const worktree = yield* WorktreeSessionCoordinator.WorktreeSessionCoordinator;
+              const verdicts = yield* VerdictPort;
+              const pipeline = yield* B2Runtime.FactoryVerificationPipeline;
+              const decisions = yield* SteeringDecisions.SteeringDecisions;
+              const decisionRpc = yield* DecisionRpc.DecisionRpc;
+              const prDelivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+
+              // Start ideation session via IdeationRpcGateway
+              const started = yield* ideationGateway.startSession(
+                { projectId, requestId },
+                ownerSession,
+              );
+              const sessionId = started.session.sessionId;
+
+              // Complete discuss -> plan -> draft stages so YOLO/YEET mark sticky yolo_built / yeet_built
+              yield* ideationEngine.recordRoundOutput({
+                sessionId,
+                stage: "discuss",
+                content: { summary: "Initial understanding for YOLO/YEET widget" },
+              });
+              yield* ideationGateway.acceptVersion(
+                {
+                  sessionId,
+                  stage: "discuss",
+                  versionNumber: 1,
+                  nextStage: "plan",
+                },
+                ownerSession,
+              );
+              yield* ideationEngine.recordRoundOutput({
+                sessionId,
+                stage: "plan",
+                content: { summary: "Implementation plan for YOLO/YEET widget" },
+              });
+              yield* ideationGateway.acceptVersion(
+                {
+                  sessionId,
+                  stage: "plan",
+                  versionNumber: 1,
+                  nextStage: "draft",
+                },
+                ownerSession,
+              );
+              yield* ideationEngine.recordRoundOutput({
+                sessionId,
+                stage: "draft",
+                content: { drafts: [{ id: "d1", title: "Ship YOLO/YEET widget" }] },
+                questions: [
+                  {
+                    questionId: "q1",
+                    text: "Use CSS grid or flexbox for card layout?",
+                    audience: "engineer",
+                    ownerDecides: false,
+                    recommended: "CSS grid",
+                  },
+                  {
+                    questionId: "q2",
+                    text: "Default sort order for audit log?",
+                    audience: "product",
+                    ownerDecides: false,
+                    recommended: "Newest first",
+                  },
+                  {
+                    questionId: "q3",
+                    text: "Should free tier include CSV export?",
+                    audience: "product",
+                    ownerDecides: true,
+                    recommended: "Pro tier only",
+                  },
+                ],
+              });
+
+              // Enable YOLO via IdeationRpcGateway -> auto-answers engineer & routine product, leaves ownerDecides open
+              const yoloOn = yield* ideationGateway.setYolo(
+                { sessionId, enabled: true },
+                ownerSession,
+              );
+              assert.isTrue(yoloOn.mode.yoloEnabled);
+              assert.isTrue(yoloOn.mode.yoloBuilt);
+
+              const afterYolo = yield* yoloYeet.applyYoloYeetAutoAnswers(
+                sessionId,
+                1_765_000_000_000,
+              );
+              const answeredIdsAfterYolo = afterYolo.answeredQuestions.map((q) => q.questionId);
+              assert.isTrue(answeredIdsAfterYolo.includes("q1"));
+              assert.isTrue(answeredIdsAfterYolo.includes("q2"));
+              assert.isFalse(answeredIdsAfterYolo.includes("q3"));
+
+              // yolo_safe: safe path clears, operator-only path (.github/workflows/ci.yml) is BLOCKED!
+              const safeRes = yield* yoloYeet.evaluatePartialYoloClearance({
+                sessionId,
+                headSha: "abc1234",
+                diffHash: sha256Hex("safe-diff"),
+                changedPaths: ["apps/web/src/widget.ts"],
+                linkPaths: [],
+                safePaths: ["apps/web/src/**"],
+                baseFiles: [],
+              });
+              assert.isTrue(safeRes.cleared);
+
+              const operatorPathRes = yield* yoloYeet.evaluatePartialYoloClearance({
+                sessionId,
+                headSha: "abc1234",
+                diffHash: sha256Hex("op-diff"),
+                changedPaths: [".github/workflows/ci.yml"],
+                linkPaths: [],
+                safePaths: ["apps/web/src/**", ".github/workflows/**"],
+                baseFiles: [],
+              });
+              assert.isFalse(operatorPathRes.cleared);
+
+              // Enable YEET via IdeationRpcGateway -> auto-answers ownerDecides product question q3
+              const yeetOn = yield* ideationGateway.setYeet(
+                { sessionId, enabled: true },
+                ownerSession,
+              );
+              assert.isTrue(yeetOn.mode.yeetEnabled);
+              assert.isTrue(yeetOn.mode.yeetBuilt);
+
+              const afterYeet = yield* yoloYeet.applyYoloYeetAutoAnswers(
+                sessionId,
+                1_765_000_001_000,
+              );
+              assert.isTrue(afterYeet.answeredQuestions.some((q) => q.questionId === "q3"));
+
+              // Human override wins over Factory's YEET answer!
+              const overrideRes = yield* ideationGateway.overrideAnswer(
+                {
+                  sessionId,
+                  questionId: "q3",
+                  answerText: "Include CSV export on free tier too",
+                },
+                ownerSession,
+              );
+              assert.strictEqual(
+                overrideRes.override.answerText,
+                "Include CSV export on free tier too",
+              );
+
+              // Turn YOLO & YEET OFF -> sticky yoloBuilt & yeetBuilt MUST remain true!
+              const yoloOff = yield* ideationGateway.setYolo(
+                { sessionId, enabled: false },
+                ownerSession,
+              );
+              const yeetOff = yield* ideationGateway.setYeet(
+                { sessionId, enabled: false },
+                ownerSession,
+              );
+              assert.isFalse(yoloOff.mode.yoloEnabled);
+              assert.isTrue(yoloOff.mode.yoloBuilt);
+              assert.isFalse(yeetOff.mode.yeetEnabled);
+              assert.isTrue(yeetOff.mode.yeetBuilt);
+
+              // Propagate sticky YOLO/YEET provenance into ExecutionLedgerStore and deliver merged PR
+              const correlation = yield* ledger.createCorrelation({
+                projectId,
+                requestId,
+                intentRevision: 0,
+              });
+              yield* ledger.markBuiltModes({
+                correlationId: correlation.correlationId,
+                yoloBuilt: yoloOff.mode.yoloBuilt,
+                yeetBuilt: yeetOff.mode.yeetBuilt,
+                yoloEnabled: false,
+                yeetEnabled: false,
+              });
+
+              const wt = yield* worktree.prepareSession({
+                repoPath: ws.repoPath,
+                worktreeRoot: ws.worktreeRoot,
+                correlationId: correlation.correlationId,
+                baseRef: "main",
+                branchName: "factory/yolo-yeet-widget",
+              });
+              NodeFS.writeFileSync(
+                NodePath.join(wt.workspacePath, "widget.ts"),
+                "export const widget = 'yolo-yeet';\n",
+              );
+              runGitSync(wt.workspacePath, ["add", "widget.ts"]);
+              runGitSync(wt.workspacePath, ["commit", "-m", "feat: yolo yeet widget"]);
+              const builtIdYy = yield* buildWebDistAndComputeId(
+                wt.workspacePath,
+                "YOLO/YEET widget",
+              );
+
+              const manifest = yield* worktree.finalizeCandidate({
+                worktreeRoot: ws.worktreeRoot,
+                workspacePath: wt.workspacePath,
+                correlationId: correlation.correlationId,
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId,
+                workerId,
+                leaseId: lease.leaseId,
+                leaseFence: lease.fenceToken,
+                baseSha: wt.baseSha,
+                branchName: wt.branchName,
+                buildId: builtIdYy,
+                sensitiveClearedBy: "yolo",
+                sensitivePaths: ["apps/web/src/widget.ts"],
+              });
+
+              const criterionId = CriterionId.make("crit:yy:widget");
+              const expectation = TrimmedNonEmptyString.make(
+                'Widget renders "Checkout banner rendered with verified status" on dashboard',
+              );
+              yield* verdicts.freezeCriteria({
+                requestId,
+                intentRevision: rev0,
+                criteria: [
+                  {
+                    criterionId,
+                    requestId,
+                    intentRevision: rev0,
+                    platform: "web",
+                    title: TrimmedNonEmptyString.make("Widget visible"),
+                    expectationText: expectation,
+                    textSha256: sha256Hex(expectation),
+                    scopeStepIds: [stepId],
+                    createdAtMs: 1_765_000_000_000,
+                  },
+                ],
+              });
+              const verified = yield* pipeline.runVerificationForAttempt({
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId,
+                intentRevision: rev0,
+                viewers: [ownerActor],
+              });
+              assert.isTrue(verified.evaluation?.acceptance.accepted);
+
+              const gate = makeApprovalCard({
+                decisionId: "dec:yy-approve",
+                projectId,
+                requestId,
+                stepId,
+                owner: ownerActor,
+                title: "Approve YOLO/YEET widget PR",
+                headSha: manifest.headSha,
+                buildId: manifest.buildId,
+                intentRevision: rev0,
+              });
+              yield* decisions.open(gate);
+              yield* decisionRpc.decide(
+                {
+                  commandId: CommandId.make("cmd:yy-approve"),
+                  decisionId: gate.decisionId,
+                  action: "approve",
+                  seenBinding: gate.binding,
+                  rationale: TrimmedNonEmptyString.make("Approved with YOLO/YEET provenance."),
+                  alternativesConsidered: [TrimmedNonEmptyString.make("Hold")],
+                },
+                ownerSession,
+              );
+
+              const delivered = yield* prDelivery.deliverMergedPr({
+                correlationId: correlation.correlationId,
+                repo: "org/factory-app",
+                baseBranch: "main",
+                title: "feat: YOLO/YEET widget",
+                summary: "Built with YOLO and YEET modes.",
+                decisionId: gate.decisionId,
+                viewerActorId: ownerActor,
+                expectedHeadSha: manifest.headSha,
+                expectedBuildId: manifest.buildId,
+                expectedIntentRevision: rev0,
+              });
+
+              assert.isTrue(delivered.body.includes("Built in YOLO mode"));
+              assert.isTrue(delivered.body.includes("Built in YEET mode"));
+              assert.isTrue(delivered.body.includes("YOLO mode** cleared sensitive paths"));
+            }).pipe(Effect.provide(fullLayer));
+          } finally {
+            ws.cleanup();
+          }
+        }),
+    );
+  },
+);

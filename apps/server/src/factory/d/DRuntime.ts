@@ -1,4 +1,5 @@
 import { FactoryAuthoringError } from "@t3tools/contracts";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -21,9 +22,15 @@ import * as C2Runtime from "../c2/C2Runtime.ts";
 import { WorkflowCompositionPort } from "../c2/ports/WorkflowCompositionPort.ts";
 import { WorkflowExecutionBridge } from "../c2/ports/WorkflowStarterPort.ts";
 import { WorkflowDefinitionStorePort } from "./ports/WorkflowDefinitionStorePort.ts";
+import { TrustedActionRegistryPort } from "./ports/TrustedActionRegistryPort.ts";
 import { WorkflowInterpreterPort } from "./ports/WorkflowInterpreterPort.ts";
 import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
+import { FactoryTrustedScriptExecutor } from "../execution/FactoryTrustedScriptExecutor.ts";
+import {
+  ProviderMeteredDispatcher,
+  type SupportedExecutionProvider,
+} from "../execution/ProviderMeteredDispatcher.ts";
 import { CanaryVersionOverridePort } from "../f/ports/CanaryVersionOverridePort.ts";
 import * as FactoryWorkflowInterpreter from "../interpreter/FactoryWorkflowInterpreter.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
@@ -128,12 +135,24 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
     );
 
   // R2-S3-04: Always wire workspaceDir into TrustedActionRegistry so on-disk SHA-256 verification runs.
+  // Reuse ambient TrustedActionRegistryPort when mounted by runtimeLayer so FactoryTrustedScriptExecutor shares one registry.
   const resolvedWorkspaceDir =
     options.trustedActionRegistry?.workspaceDir ?? options.workspaceDir ?? process.cwd();
-  const layerTrustedActions = TrustedActionRegistry.layerWith({
-    ...options.trustedActionRegistry,
-    workspaceDir: resolvedWorkspaceDir,
-  });
+  const layerTrustedActions: Layer.Layer<TrustedActionRegistryPort, never, SqlClient.SqlClient> =
+    options.trustedActionRegistry !== undefined || options.workspaceDir !== undefined
+      ? TrustedActionRegistry.layerWith({
+          ...options.trustedActionRegistry,
+          workspaceDir: resolvedWorkspaceDir,
+        })
+      : Layer.unwrap(
+          Effect.serviceOption(TrustedActionRegistryPort).pipe(
+            Effect.map((opt) =>
+              Option.isSome(opt)
+                ? Layer.succeed(TrustedActionRegistryPort, opt.value)
+                : TrustedActionRegistry.layerWith({ workspaceDir: resolvedWorkspaceDir }),
+            ),
+          ),
+        );
 
   const layerDraftStore =
     options.draftStore === undefined ? DraftStore.layer : DraftStore.layerWith(options.draftStore);
@@ -244,14 +263,62 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
       }),
     );
 
-  const layerInterpreterHooks = Layer.succeed(FactoryWorkflowInterpreter.FactoryInterpreterHooks, {
-    stepHandler: options.interpreterHooks?.stepHandler ?? failClosedStepHandler,
-    trustedActionHandler:
-      options.interpreterHooks?.trustedActionHandler ?? failClosedTrustedActionHandler,
-    ...(options.interpreterHooks?.workerProfile !== undefined
-      ? { workerProfile: options.interpreterHooks.workerProfile }
-      : {}),
-  });
+  const layerInterpreterHooks = Layer.effect(
+    FactoryWorkflowInterpreter.FactoryInterpreterHooks,
+    Effect.gen(function* () {
+      if (options.interpreterHooks !== undefined) {
+        return {
+          stepHandler: options.interpreterHooks.stepHandler ?? failClosedStepHandler,
+          trustedActionHandler:
+            options.interpreterHooks.trustedActionHandler ?? failClosedTrustedActionHandler,
+          ...(options.interpreterHooks.workerProfile !== undefined
+            ? { workerProfile: options.interpreterHooks.workerProfile }
+            : {}),
+        };
+      }
+
+      const readEnvString = (name: string) =>
+        Config.option(Config.String(name)).pipe(
+          Effect.map(Option.getOrUndefined),
+          Effect.orElseSucceed(() => undefined),
+        );
+      const executionEnabled = (yield* readEnvString("T3CODE_FACTORY_EXECUTION_ENABLED")) === "1";
+      if (!executionEnabled) {
+        return {
+          stepHandler: failClosedStepHandler,
+          trustedActionHandler: failClosedTrustedActionHandler,
+        };
+      }
+
+      const dispatcherOpt = yield* Effect.serviceOption(ProviderMeteredDispatcher);
+      const scriptExecutorOpt = yield* Effect.serviceOption(FactoryTrustedScriptExecutor);
+
+      const envProvider = (
+        (yield* readEnvString("T3CODE_FACTORY_DEFAULT_PROVIDER")) ?? "claude"
+      ).trim();
+      const defaultProviderFamily: SupportedExecutionProvider =
+        envProvider === "codex" || envProvider === "grok" || envProvider === "gemini"
+          ? envProvider
+          : "claude";
+      const defaultModel =
+        ((yield* readEnvString("T3CODE_FACTORY_DEFAULT_MODEL")) ?? "claude-sonnet-4-5").trim() ||
+        "claude-sonnet-4-5";
+
+      return {
+        stepHandler: Option.isSome(dispatcherOpt)
+          ? dispatcherOpt.value.makeInterpreterStepHook({
+              defaultProviderFamily,
+              defaultModel,
+            })
+          : failClosedStepHandler,
+        trustedActionHandler: Option.isSome(scriptExecutorOpt)
+          ? scriptExecutorOpt.value.makeInterpreterTrustedActionHook({
+              workspaceRoot: resolvedWorkspaceDir,
+            })
+          : failClosedTrustedActionHandler,
+      };
+    }),
+  );
 
   const layerInterpreter = FactoryWorkflowInterpreter.layer.pipe(
     Layer.provide(

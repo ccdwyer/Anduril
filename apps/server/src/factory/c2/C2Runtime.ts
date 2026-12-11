@@ -26,6 +26,7 @@ import { PluginHostPort } from "../b2/ports/PluginHostPort.ts";
 import { LeasePort } from "../c1/ports/LeasePort.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import { SchedulerPort } from "../c1/ports/SchedulerPort.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import * as LeaseStore from "../fleet/leases/LeaseStore.ts";
 import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
 import * as FleetScheduler from "../fleet/scheduler/FleetScheduler.ts";
@@ -148,6 +149,7 @@ export const makeInProcessWorkflowStarterLayer = (
     Effect.gen(function* () {
       const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
       const bridgeOpt = yield* Effect.serviceOption(WorkflowExecutionBridge);
+      const executionLedgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
       const runsById = new Map<FactoryRunId, WorkflowRunStatusRecord>();
       const runIdByWorkflowAndKey = new Map<string, FactoryRunId>();
       const childHandlers = new Map<string, Map<number, InProcessChildWorkflowHandler>>();
@@ -260,6 +262,50 @@ export const makeInProcessWorkflowStarterLayer = (
                   WHERE run_id = ${input.runId}
                 `.pipe(Effect.ignore);
               }
+
+              // Astra Handoff 1: Persist outerRunId <-> interpretedRunId correlation in ExecutionLedgerStore.
+              if (Option.isSome(executionLedgerOpt)) {
+                const payloadObj =
+                  input.payload !== null &&
+                  typeof input.payload === "object" &&
+                  !Array.isArray(input.payload)
+                    ? (input.payload as Record<string, unknown>)
+                    : null;
+                const rawRequestId =
+                  typeof payloadObj?.["requestId"] === "string" &&
+                  payloadObj["requestId"].trim().length > 0
+                    ? payloadObj["requestId"].trim()
+                    : input.runId;
+                const existingCorrOpt = yield* executionLedgerOpt.value
+                  .getCorrelationByRequest(rawRequestId)
+                  .pipe(Effect.orElseSucceed(() => Option.none()));
+                if (Option.isSome(existingCorrOpt)) {
+                  yield* executionLedgerOpt.value
+                    .updateCorrelation(existingCorrOpt.value.correlationId, {
+                      outerRunId: input.runId,
+                      interpretedRunId: interpreted.runId,
+                      workflowId: published.definition.workflowId,
+                      workflowVersion: published.definition.version,
+                      workflowDigest: interpreted.pin.canonicalSha256,
+                      status: interpreted.status,
+                    })
+                    .pipe(Effect.ignore);
+                } else {
+                  yield* executionLedgerOpt.value
+                    .createCorrelation({
+                      projectId: input.projectId,
+                      requestId: rawRequestId,
+                      outerRunId: input.runId,
+                      interpretedRunId: interpreted.runId,
+                      workflowId: published.definition.workflowId,
+                      workflowVersion: published.definition.version,
+                      workflowDigest: interpreted.pin.canonicalSha256,
+                      status: interpreted.status,
+                    })
+                    .pipe(Effect.ignore);
+                }
+              }
+
               return { version: published.definition.version };
             }
           }
@@ -825,6 +871,13 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
       ),
     ),
   );
+  const forwardAmbientExecutionLedger = Layer.unwrap(
+    Effect.serviceOption(ExecutionLedgerStore).pipe(
+      Effect.map((opt) =>
+        Option.isSome(opt) ? Layer.succeed(ExecutionLedgerStore, opt.value) : Layer.empty,
+      ),
+    ),
+  );
 
   const fallbackWorkflowStarter: Layer.Layer<WorkflowStarterPort, never, SqlClient.SqlClient> = (
     options.workflowStarter ?? makeInProcessWorkflowStarterLayer(options.inProcessWorkflowStarter)
@@ -833,6 +886,7 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
       Layer.mergeAll(
         forwardAmbientWorkflowBridge,
         forwardAmbientFactoryCoordinator,
+        forwardAmbientExecutionLedger,
         layerProjectRoles,
       ),
     ),
