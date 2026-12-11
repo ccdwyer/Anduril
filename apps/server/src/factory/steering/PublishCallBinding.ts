@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-/** The names the stock Claude and Codex adapters give T3 Code's server's fixture tool. */
+/** The names the stock Claude and Codex adapters give Anduril's server's fixture tool. */
 const TOOL_NAMES = new Set([
   "mcp__t3-code__factory_fixture_publish",
   "t3-code.factory_fixture_publish",

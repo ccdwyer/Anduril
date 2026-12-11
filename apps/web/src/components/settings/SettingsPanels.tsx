@@ -2542,6 +2542,15 @@ export function AboutSettingsPanel() {
             }
           />
         )}
+        <SettingsRow
+          {...setting("thanks-t3code")}
+          description={gt`Anduril was built with and based on T3 Code (t3code) by Theo and his team.`}
+          control={
+            <Button size="sm" variant="outline" render={<Link to="/thanks" />}>
+              <T>View tribute</T>
+            </Button>
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="legal" title={gt`Legal`}>
@@ -2549,7 +2558,7 @@ export function AboutSettingsPanel() {
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
+              ? gt`How we handle your data, including the pseudonymous product usage data Anduril collects.`
               : gt`How we handle your data. ${{ telemetryOff }}`
           }
           control={
@@ -2564,7 +2573,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by Anduril.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

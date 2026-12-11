@@ -1057,6 +1057,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("onboarding setup first run getting started agents import projects")],
   },
   {
+    id: "thanks-t3code",
+    title: msg("Thanks to Theo & T3 Code"),
+    to: "/settings/about",
+    searchTerms: [msg("credits attribution tribute thank you theo t3code ping labs")],
+  },
+  {
     id: "privacy-policy",
     title: msg("Privacy policy"),
     to: "/settings/about",
@@ -1304,7 +1310,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-links-open-in-app",
-    title: msg("Open pull requests in T3 Code"),
+    title: msg("Open pull requests in Anduril"),
     to: "/settings/diffs",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
@@ -1494,7 +1500,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "t3-connect",
     localEnvironmentOnly: true,
-    title: msg("T3 Connect"),
+    title: msg("Anduril Connect"),
     to: "/settings/access",
     targetId: "connections-environment",
     searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
