@@ -89,7 +89,7 @@ export const checkClientLaunchProvenance = Effect.fn("FactoryClientProvenance.ch
 type StoredTask = Pick<ScheduledTask, "createdBy" | "creationSource"> | undefined;
 
 const AGENT_TASK_REFUSAL =
-  "This task was created by an agent, not by a person in T3 Code, so it cannot be edited while " +
+  "This task was created by an agent, not by a person in Anduril, so it cannot be edited while " +
   "the factory is on. You can delete it and create a new one.";
 
 /**

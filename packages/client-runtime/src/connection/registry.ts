@@ -599,7 +599,7 @@ export const make = Effect.gen(function* () {
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         let entry = registered;
         if (previous !== undefined) {
-          // Keep the saved label (a local rename) unless T3 Connect, which owns relay labels, sent it.
+          // Keep the saved label (a local rename) unless Anduril Connect, which owns relay labels, sent it.
           const route =
             incoming.target._tag === "RelayConnectionTarget" ||
             options?.useRegistrationLabel === true
@@ -1078,11 +1078,11 @@ export const make = Effect.gen(function* () {
       environmentId,
       Effect.gen(function* () {
         const entry = yield* userEntry(environmentId);
-        // T3 Connect owns the label of relay environments and would overwrite a local rename.
+        // Anduril Connect owns the label of relay environments and would overwrite a local rename.
         if (hasRelayRoute(entry)) {
           return yield* new ConnectionBlockedError({
             reason: "unsupported",
-            ...translatableDetail(msg("T3 Connect environments cannot be renamed here.")),
+            ...translatableDetail(msg("Anduril Connect environments cannot be renamed here.")),
           });
         }
         const routes = connectionRoutes(entry);
